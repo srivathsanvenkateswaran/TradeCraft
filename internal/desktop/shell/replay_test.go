@@ -352,18 +352,76 @@ func TestExitGoesLive(t *testing.T) {
 
 func TestASymbolChangeEndsTheReplay(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
-	ts.startAt(0, 300)
+	at := ts.startAt(0, 300)
+	ts.togglePlay()
+	ts.w.Frame()
+	writes := ts.replayWrites(t)
 	ts.setSymbol("BINANCE:ETHUSDT")
 	waitForAll(t, ts)
 	ts.w.Frame()
-	if ts.rp.has {
+	if ts.rp.has || ts.rp.on {
 		t.Error("the replay goes on after a symbol change")
 	}
 	if _, ok := ts.cutOf(0); ok {
 		t.Error("the new symbol is cut")
 	}
-	if r := ts.savedReplay(); r != nil {
-		t.Errorf("the layout keeps the replay %+v", r)
+	// Written as the toolbar's exit writes it: paused, where it was, in one update.
+	if r := ts.savedReplay(); r == nil || *r.Playing || int64(*r.At) != at {
+		t.Errorf("the layout's replay is %+v, want it paused at %d", r, at)
+	}
+	if *writes != 1 {
+		t.Errorf("%d writes of the layouts' replay", *writes)
+	}
+}
+
+// In one-chart mode a click on another chart while picking makes it active and leaves the picking on the chart
+// that picks.
+func TestPickingInOneChartModeStaysOnItsChart(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}]}`, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	ts.w.Click(ts.inSlot(1, 0.5, 0.5))
+	ts.w.Frame()
+	ts.w.Frame()
+	if !ts.rp.on || !ts.slots[0].chart.PickingBar() || ts.active != 1 {
+		t.Errorf("a click on the other chart: replay mode %v, the first chart picking %v, active %d", ts.rp.on, ts.slots[0].chart.PickingBar(), ts.active)
+	}
+}
+
+// A grid that loses the chart that replays alone ends its replay, written as it was, rather than giving it to
+// another chart.
+func TestAGridWithoutTheReplayingChartEndsTheReplay(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}]}`, nil)
+	ts.startAt(1, 300)
+	ts.update(func(st *state.State) {
+		layouts.Edit(st, "", testStart, func(l *state.Layout) {
+			g := "s"
+			l.Grid = &g
+		})
+	})
+	waitForAll(t, ts)
+	ts.w.Frame()
+	if ts.rp.has {
+		t.Error("the replay went on to the chart that stayed")
+	}
+	if _, ok := ts.cutOf(0); ok {
+		t.Error("the chart that stayed is cut")
+	}
+	if r := ts.savedReplay(); r == nil || *r.Chart != 1 {
+		t.Errorf("the layout's replay is %+v", r)
+	}
+}
+
+// Leaving a layout whose replay is paused, and written as it is, writes nothing more for it.
+func TestLeavingAPausedReplayWritesNothingMore(t *testing.T) {
+	ts := replayShell(t, twoLayouts, nil)
+	ts.startAt(0, 300)
+	writes := ts.replayWrites(t)
+	ts.store.Update("test", func(st *state.State) { id := "B"; st.LayoutID = &id })
+	ts.w.Frame()
+	waitForAll(t, ts)
+	if *writes != 0 { // the other window's write is of layoutId alone
+		t.Errorf("%d writes of the layouts", *writes)
 	}
 }
 

@@ -38,6 +38,7 @@ type layoutReplay struct {
 	// on is replay mode: the toolbar shows and the header's button is marked. picking is whether the charts
 	// wait for the click that picks the start. has is whether there is a session.
 	on, picking, has bool
+	pickChart        int // the chart that picks in one-chart mode
 	sess             replay.Session
 	// stepping is whether a step to stepAt is under way: its cuts wait for their pages and studies. start is
 	// whether that step is the session's first.
@@ -134,8 +135,14 @@ func (s *Shell) startReplay() {
 func (s *Shell) startPicking() {
 	rp := &s.rp
 	rp.picking = true
+	// In one-chart mode the chart that replays picks, or the active one before there is a replay; a click on
+	// another chart makes that one active and leaves the picking as it is, as TradingView's one-chart mode does.
+	rp.pickChart = s.active
+	if rp.has && !rp.sess.All {
+		rp.pickChart = rp.sess.Chart
+	}
 	for i, sl := range s.slots {
-		on := rp.sess.All || i == s.active
+		on := rp.sess.All || i == rp.pickChart
 		sl.chart.PickBarWith(chart.BarPick{On: on, Line: on, DimRight: on})
 	}
 }
@@ -168,7 +175,7 @@ func (s *Shell) replayPicks() {
 		}
 	}
 	for i, sl := range s.slots {
-		if (rp.sess.All || i == s.active) && !sl.chart.PickingBar() {
+		if (rp.sess.All || i == rp.pickChart) && !sl.chart.PickingBar() {
 			s.stopReplay()
 			return
 		}
@@ -515,6 +522,9 @@ func (s *Shell) syncReplay() {
 			old, rec := rp.layoutID, (*state.ReplayState)(nil)
 			if rp.has {
 				rec = s.replayRecord(rp.sess.Playing)
+				if rp.known && replayKey(rec) == rp.saved {
+					rec = nil // the layout has it as it is
+				}
 			}
 			rp.layoutID, rp.saved, rp.known = id, "", false
 			s.endReplay()
@@ -533,16 +543,21 @@ func (s *Shell) syncReplay() {
 	if !rp.has {
 		return
 	}
-	rp.sess.Chart = min(rp.sess.Chart, len(s.slots)-1)
+	// The chart that replays alone gone from a smaller grid ends the replay, written as it was, rather than
+	// passing it to another chart. A symbol changed on a chart that replays ends it the same way, as the
+	// toolbar's exit does (P until measurements [A]).
+	end := !rp.sess.All && rp.sess.Chart >= len(s.slots)
 	for _, sl := range s.slots {
 		if rs := &sl.replay; rs.on && rs.symbol != "" && sl.shown.Symbol != rs.symbol {
-			rp.later = append(rp.later, func() {
-				if rp.has {
-					s.jumpToRealTime()
-				}
-			})
-			return
+			end = true
 		}
+	}
+	if end {
+		rp.later = append(rp.later, func() {
+			if rp.has {
+				s.stopReplay()
+			}
+		})
 	}
 }
 
