@@ -263,8 +263,15 @@ func TestHiddenChartsAskForNoFrames(t *testing.T) {
 	if feed == nil {
 		t.Fatal("no feed for the second chart")
 	}
-	for len(ts.data.woke) > 0 {
-		<-ts.data.woke
+	// The wakes of what the frames before started (a run of the indicators, the sources' check) come first:
+	// the window is quiet once none has come for a while, which in a page takes longer.
+	for quiet := false; !quiet; {
+		select {
+		case <-ts.data.woke:
+			ts.w.Frame()
+		case <-time.After(300 * time.Millisecond):
+			quiet = true
+		}
 	}
 	last := openBars[len(openBars)-1]
 	feed.tick(series.Candle{Time: last.Time, Open: last.Open, High: last.High + 5, Low: last.Low, Close: last.Close + 5})
