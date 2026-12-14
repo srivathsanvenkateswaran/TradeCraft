@@ -449,7 +449,7 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 	had := st.HasLayouts()
 	charts, adopt := Layout{}, false
 	if !had && sent {
-		charts, adopt = ChartsLayout(st, nowMS())
+		charts, adopt = ChartsLayout(st, NowMS())
 	}
 	// What goes into the sender's layout instead of the top level.
 	p, browser := patch, map[string]json.RawMessage{}

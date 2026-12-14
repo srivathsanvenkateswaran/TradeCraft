@@ -23,9 +23,9 @@ const twoLayouts = `{"layout":"1","panes":[{"symbol":"A1"}],"active":0,"watchlis
 func layoutsStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	delay(t, time.Hour)
-	old := nowMS
-	nowMS = func() float64 { return 1000 }
-	t.Cleanup(func() { nowMS = old })
+	old := NowMS
+	NowMS = func() float64 { return 1000 }
+	t.Cleanup(func() { NowMS = old })
 	dir := t.TempDir()
 	write(t, dir, twoLayouts)
 	return open(t, dir), dir
@@ -775,9 +775,9 @@ const chartsAsALayout = `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"},
 func chartsStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	delay(t, time.Hour)
-	old := nowMS
-	nowMS = func() float64 { return 1000 }
-	t.Cleanup(func() { nowMS = old })
+	old := NowMS
+	NowMS = func() float64 { return 1000 }
+	t.Cleanup(func() { NowMS = old })
 	dir := t.TempDir()
 	write(t, dir, fourCharts)
 	return open(t, dir), dir

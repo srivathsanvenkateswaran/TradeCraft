@@ -50,6 +50,9 @@ type world struct {
 	layouts      bool
 	loaded       string
 	browserEdits int
+	// late: the state starts without layouts, with its charts in the top-level keys, and gets its first
+	// layouts from whoever edits one first.
+	late bool
 
 	mu         sync.Mutex
 	opening    bool // a page is loading: its GET is answered at once
@@ -67,7 +70,8 @@ type visitor struct {
 	up     bool           // the stream is open
 	events []state.Change // sent on the stream, not yet at the page
 	// chose has every value that the user gave a part, as JSON text, "null" for a deletion. last is the
-	// latest one. The parts are "k:<key>" and "d:<symbol>".
+	// latest one. The parts are "k:<key>", "d:<symbol>" and "l:<layout id>". With layouts they also have what
+	// the page's store made of an edit (see pageUpdate).
 	chose map[string]map[string]bool
 	last  map[string]string
 	// For the tally parts, whose values are never chosen twice. acked has "<part>=<value>" for the values
@@ -91,6 +95,7 @@ type flown struct {
 	answer                     chan error
 	arrived, dropped, answered bool
 	refused                    bool // it arrived when the drawings had another revision
+	stale                      bool // it arrived with top-level charts when the server kept its charts in layouts
 }
 
 // asked is a GET with the answer that the server gave when it came.
@@ -170,6 +175,11 @@ const layoutsStart = `{"layout":"1","panes":[{"symbol":"S1"}],"shared":"a","tall
 	`"settings":{"syncCrosshair":true,"syncSymbol":false%s},"layoutId":"LS","layouts":{"LS":{"name":"a","layout":"s","panes":[{"symbol":"S1"}]},` +
 	`"LT":{"name":"start"},"L0":{"name":"a"},"L1":{"name":"a"},"LD":{"name":"a"}}}`
 
+// lateStart is where every third seed of TestLayoutsConverge starts: the same charts in a state from before
+// layouts. The pages load it so, and the first layout that anyone makes turns its charts into one.
+const lateStart = `{"layout":"1","panes":[{"symbol":"S1"}],"active":0,"shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"t","text":"start"}]},` +
+	`"settings":{"syncCrosshair":true,"syncSymbol":false%s}}`
+
 // layoutValues are what an edit gives a layout: few, so that an edit often goes back to an earlier value
 // or to what someone else chose. They are written as the state writes them.
 var layoutValues = []string{
@@ -230,6 +240,9 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	if mode == "layouts" {
 		// Every other seed with autosave off, so that the browser tab's charts go into a draft.
 		start = fmt.Sprintf(layoutsStart, []string{"", `,"autosave":false`}[seed%2])
+		if seed%3 == 0 {
+			start = fmt.Sprintf(lateStart, []string{"", `,"autosave":false`}[seed%2])
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(start), 0o644); err != nil {
 		t.Fatal(err)
@@ -241,7 +254,12 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	t.Cleanup(func() { store.Close() })
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
 	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts", "LS"
+	w.late = w.layouts && seed%3 == 0
 	w.clock.tr = w.tr
+	// The time that a store gives a layout it writes is the number of the edit, so that a seed repeats.
+	now := state.NowMS
+	state.NowMS = func() float64 { return float64(1000 + w.edits) }
+	t.Cleanup(func() { state.NowMS = now })
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
 			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}, touched: map[string]bool{}}
@@ -265,10 +283,10 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 }
 
 // stamp is the time that the server gives a layout it writes for the browser tab, which no run has twice.
-var stamp = regexp.MustCompile(`"updated":\d+`)
+var stamp = regexp.MustCompile(`"(updated|opened)":\d+`)
 
 func (w *world) note(format string, args ...any) {
-	w.log = append(w.log, stamp.ReplaceAllString(fmt.Sprintf(format, args...), `"updated":0`))
+	w.log = append(w.log, stamp.ReplaceAllString(fmt.Sprintf(format, args...), `"$1":0`))
 }
 
 func (w *world) fail(format string, args ...any) {
@@ -322,7 +340,8 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 // editLayouts is edit for a state with layouts. Besides a key and a symbol's drawings, as there, an actor
 // edits or deletes the shared layout LS or its own one (L0, L1, LD), gives the tally layout LT a new value,
 // which the desktop app also deletes, and opens a layout: the shared one, its own, or one that isn't there.
-// Nobody writes the mirror; the store derives it, and with it the two sync switches in the settings.
+// Here nobody writes the mirror; the store derives it, and with it the two sync switches in the settings.
+// chartEdit has the edits of the top-level charts.
 func (w *world) editLayouts(actor int) (patch map[string]json.RawMessage, chosen map[string]string) {
 	name := []string{"0", "1", "D"}[actor]
 	who := []string{"p0", "p1", "D"}[actor]
@@ -372,6 +391,163 @@ func (w *world) editLayouts(actor int) (patch map[string]json.RawMessage, chosen
 	return patch, chosen
 }
 
+// chartEdit is an edit as the shell makes it today, in the desktop app and in a page: of the top-level
+// charts, the two sync switches in the settings, or the theme, which is a setting of no layout. On a state
+// with layouts the actor's store puts the charts and the switches into the layout that is open there.
+//
+// The charts are edited only while that layout is nobody else's own or the tally's, so that the test still
+// knows who wrote those. changed is that layout's id, or "" when the edit is of no layout. stuck reports
+// whether a state shows the edit, as the actor's must right after it: the mirror derived from the layouts
+// has it only if the store put it into the open layout first.
+func (w *world) chartEdit(actor int) (fn func(*state.State), what, changed string, stuck func(*state.State) bool) {
+	who := []string{"p0", "p1", "D"}[actor]
+	var open string
+	var had bool
+	var symbol bool
+	look := func(st *state.State) {
+		open, had = st.OpenLayoutID()
+		symbol = st.Settings != nil && st.Settings.SyncSymbol != nil && *st.Settings.SyncSymbol
+	}
+	if actor == 2 {
+		w.store.View(look)
+	} else {
+		w.pages[actor].s.View(look)
+	}
+	others := []string{"L0", "L1", "LD", "LT"}
+	others = slices.DeleteFunc(others, func(id string) bool { return id == "L"+[]string{"0", "1", "D"}[actor] })
+	w.edits++
+	n := w.edits
+	kind := w.rng.IntN(5)
+	if slices.Contains(others, open) || kind == 3 && !had {
+		kind = 0
+	}
+	switch kind {
+	case 1:
+		return func(st *state.State) {
+				if len(st.Panes) == 0 {
+					st.Panes = []state.Pane{{}}
+				}
+				st.Panes[0].Symbol = ptr(fmt.Sprintf("%s-%d", who, n))
+			}, fmt.Sprintf("shows %s-%d in the first chart", who, n), open, func(st *state.State) bool {
+				return len(st.Panes) > 0 && st.Panes[0].Symbol != nil && *st.Panes[0].Symbol == fmt.Sprintf("%s-%d", who, n)
+			}
+	case 2:
+		grid := []string{"1", "2v", "4"}[w.rng.IntN(3)]
+		return func(st *state.State) { st.Layout = &grid }, "takes the grid " + grid, open, func(st *state.State) bool {
+			return st.Layout != nil && *st.Layout == grid
+		}
+	case 3:
+		return func(st *state.State) { st.Settings.SyncSymbol = ptr(!symbol) }, fmt.Sprintf("sets symbol sync to %v", !symbol), open, func(st *state.State) bool {
+			return st.Settings != nil && st.Settings.SyncSymbol != nil && *st.Settings.SyncSymbol == !symbol
+		}
+	case 4:
+		active := w.rng.IntN(2)
+		return func(st *state.State) { st.Active = &active }, fmt.Sprintf("makes chart %d the active one", active), open, func(st *state.State) bool {
+			return st.Active != nil && *st.Active == active
+		}
+	}
+	theme := []string{"dark", "light"}[w.rng.IntN(2)]
+	return func(st *state.State) {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			st.Settings.Theme = &theme
+		}, "takes the theme " + theme, "", func(st *state.State) bool {
+			return st.Settings != nil && st.Settings.Theme != nil && *st.Settings.Theme == theme
+		}
+}
+
+// chartsKept fails when a change gave a state its first layouts and the charts that its top-level keys had
+// are in none of them. before and after are the state's JSON. A writer that names one of its own layouts
+// as the open one, as the app's migration does, has said where the charts are, and nothing is checked.
+func (w *world) chartsKept(what, before, after string, own ...string) {
+	var was, now struct {
+		Panes    json.RawMessage
+		LayoutID string
+		Layouts  map[string]json.RawMessage
+	}
+	json.Unmarshal([]byte(before), &was)
+	json.Unmarshal([]byte(after), &now)
+	if len(was.Layouts) > 0 || len(now.Layouts) == 0 || len(was.Panes) == 0 || slices.Contains(own, now.LayoutID) {
+		return
+	}
+	for _, l := range now.Layouts {
+		if strings.Contains(string(l), `"panes":`+string(was.Panes)) {
+			return
+		}
+	}
+	w.fail("%s made the first layouts, and the charts %s are in none of them", what, was.Panes)
+}
+
+// unsynced is a "settings" value without the two sync switches, which a store derives from the open layout.
+func unsynced(settings json.RawMessage) string {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(settings, &keys) != nil {
+		return string(settings)
+	}
+	delete(keys, "syncSymbol")
+	delete(keys, "syncCrosshair")
+	return string(state.Join(keys))
+}
+
+// pageUpdate is an Update of a page by its user. With layouts, what the page's store makes of the edit is
+// the user's choice too, and what the page may send: a layout that the edit changed, made or removed (the
+// open one, when the user edited the top-level charts, and the one made of those charts when the user made
+// the state's first layout), the id of the open layout, the settings when more than the sync switches
+// changed in them, and the top-level charts while the page has no layouts.
+func (w *world) pageUpdate(i int, fn func(*state.State)) {
+	v := w.pages[i]
+	if !w.layouts {
+		v.s.Update("page", fn)
+		return
+	}
+	shot := func() (p parts) {
+		v.s.View(func(st *state.State) { p, _ = partsOf(st) })
+		return p
+	}
+	choose := func(id, value string) {
+		if v.chose[id] == nil {
+			v.chose[id] = map[string]bool{}
+		}
+		v.chose[id][value] = true
+		v.last[id] = value
+	}
+	before, text := shot(), view(v.s)
+	v.s.Update("page", fn)
+	after := shot()
+	var made []string
+	for id := range after.layouts {
+		if _, ok := before.layouts[id]; !ok {
+			made = append(made, id)
+		}
+	}
+	// The layout that the store made of the charts is the last one, and isn't the user's to name.
+	slices.Sort(made)
+	w.chartsKept(fmt.Sprintf("page %d", i), text, view(v.s), slices.DeleteFunc(made, func(id string) bool { return !strings.HasPrefix(id, "L") })...)
+	for id, l := range after.layouts {
+		if was, ok := before.layouts[id]; !ok || !bytes.Equal(was, l) {
+			choose("l:"+id, string(l))
+		}
+	}
+	for id := range before.layouts {
+		if _, ok := after.layouts[id]; !ok {
+			choose("l:"+id, "null")
+		}
+	}
+	for _, k := range append([]string{"layoutId", "settings"}, state.MirrorKeys()...) {
+		now, ok := after.keys[k]
+		switch was := before.keys[k]; {
+		case !ok || bytes.Equal(now, was):
+		case k == "settings":
+			if unsynced(now) != unsynced(was) {
+				choose("k:settings", unsynced(now))
+			}
+		case k == "layoutId" || len(after.layouts) == 0:
+			choose("k:"+k, string(now))
+		}
+	}
+}
+
 // layoutsOf is the server's layouts by id, as their JSON.
 func (w *world) layoutsOf() map[string]string {
 	var byID map[string]json.RawMessage
@@ -384,11 +560,12 @@ func (w *world) layoutsOf() map[string]string {
 }
 
 // othersKept fails when a change that was for these layouts alone left another layout different from what
-// it was before, or made or removed one.
+// it was before, or made or removed one. The first layouts of a state come with one more, which the store
+// makes of the top-level charts.
 func (w *world) othersKept(what string, before map[string]string, changed ...string) {
 	after := w.layoutsOf()
 	for id := range after {
-		if _, was := before[id]; !was && !slices.Contains(changed, id) {
+		if _, was := before[id]; !was && !slices.Contains(changed, id) && len(before) > 0 {
 			w.fail("%s made the layout %s: %s", what, id, after[id])
 		}
 	}
@@ -549,15 +726,24 @@ func (w *world) arrive(f *flown, drop bool) {
 	// symbol, after a PATCH that failed, and sends the symbol again. It changes nothing.
 	//
 	// Of the layouts it sends only those its user changed, each as the user left it: never one that it has
-	// from the server. And it never sends the mirror, nor, but for what the store derives in them, the
-	// settings.
+	// from the server. It never sends the mirror: the top-level charts go only from a page that had no
+	// layouts when its user edited them, and never with layouts. And it sends the settings only as its user
+	// left them, whatever the two sync switches in them are, which follow the open layout.
 	var sentLayouts []string
+	_, withLayouts := patch["layouts"]
+	charts := false
 	for k, val := range patch {
 		if w.layouts && slices.Contains(state.MirrorKeys(), k) {
-			w.fail("page %d sends the mirror key %s: %s", f.page, k, f.body)
+			if charts = true; withLayouts || !v.chose["k:"+k][string(val)] {
+				w.fail("page %d sends the mirror key %s: %s", f.page, k, f.body)
+			}
+			continue
 		}
 		if w.layouts && k == "settings" {
-			continue // the sync switches of the layout that the page has open
+			if !v.chose["k:settings"][unsynced(val)] {
+				w.fail("page %d sends the settings %s, which its user never chose", f.page, val)
+			}
+			continue
 		}
 		if k == "layouts" {
 			var byID map[string]json.RawMessage
@@ -619,11 +805,22 @@ func (w *world) arrive(f *flown, drop bool) {
 	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
-	layouts := w.layoutsOf()
-	if err := w.store.PatchIf(v.origin, patch, f.rev); err != nil {
+	layouts, before := w.layoutsOf(), string(w.store.Raw())
+	err := w.store.PatchIf(v.origin, patch, f.rev)
+	if errors.Is(err, state.ErrStaleLayout) {
+		// The page edited the top-level charts before it heard that the state has layouts.
+		if !charts || len(layouts) == 0 || string(w.store.Raw()) != before {
+			w.fail("the server refuses %s for its charts, or not whole", f.body)
+		}
+		f.stale = true
+		w.note("PATCH of page %d is refused, the state has layouts by now", f.page)
+		return
+	}
+	if err != nil {
 		w.fail("the server refuses %s: %v", f.body, err)
 	}
 	if w.layouts {
+		w.chartsKept(fmt.Sprintf("the PATCH of page %d", f.page), before, string(w.store.Raw()), sentLayouts...)
 		// What others saved in other layouts is as it was.
 		w.othersKept(fmt.Sprintf("the PATCH of page %d", f.page), layouts, sentLayouts...)
 		w.mirrorIsTheOpenLayouts()
@@ -677,6 +874,8 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		err = errors.New("no answer")
 	} else if f.refused {
 		err = fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
+	} else if f.stale {
+		err = fmt.Errorf("HTTP 409: %w", ErrStaleLayout)
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
 	v := w.pages[f.page]
@@ -754,6 +953,25 @@ func (w *world) step() {
 	switch n := w.rng.IntN(100); {
 	case n < 6 && w.layouts:
 		w.browser()
+	case n < 12 && w.layouts:
+		actor := w.rng.IntN(3)
+		edit, what, changed, stuck := w.chartEdit(actor)
+		shows := false
+		if actor < 2 {
+			w.note("page %d %s", actor, what)
+			w.pageUpdate(actor, edit)
+			w.pages[actor].s.View(func(st *state.State) { shows = stuck(st) })
+		} else {
+			w.note("the desktop app %s", what)
+			layouts := w.layoutsOf()
+			w.store.Update("desktop", edit)
+			w.othersKept("the desktop app's edit of its charts", layouts, changed)
+			w.mirrorIsTheOpenLayouts()
+			w.store.View(func(st *state.State) { shows = stuck(st) })
+		}
+		if !shows {
+			w.fail("the edit of the charts didn't stay: %s", what)
+		}
 	case n < 35 && w.many:
 		actor := 2
 		if n < 25 {
@@ -765,7 +983,7 @@ func (w *world) step() {
 			w.store.Update("desktop", edit)
 		} else {
 			w.note("page %d %s", actor, what)
-			w.pages[actor].s.Update("page", edit)
+			w.pageUpdate(actor, edit)
 		}
 	case n < 25:
 		i := w.rng.IntN(2)
@@ -779,7 +997,7 @@ func (w *world) step() {
 			v.last[id] = value
 		}
 		w.note("page %d edits: %v", i, chosen)
-		v.s.Update("page", func(st *state.State) {
+		w.pageUpdate(i, func(st *state.State) {
 			if err := st.Merge(patch); err != nil {
 				panic(err)
 			}
@@ -787,7 +1005,7 @@ func (w *world) step() {
 	case n < 35:
 		patch, chosen := w.edit(2)
 		w.note("the desktop app edits: %v", chosen)
-		layouts := w.layoutsOf()
+		layouts, before := w.layoutsOf(), string(w.store.Raw())
 		w.store.Update("desktop", func(st *state.State) {
 			if err := st.Merge(patch); err != nil {
 				panic(err)
@@ -798,6 +1016,7 @@ func (w *world) step() {
 			for id := range chosen {
 				changed = append(changed, strings.TrimPrefix(id, "l:"))
 			}
+			w.chartsKept("the desktop app's edit", before, string(w.store.Raw()), changed...)
 			w.othersKept("the desktop app's edit", layouts, changed...)
 			w.mirrorIsTheOpenLayouts()
 		}
@@ -1106,7 +1325,14 @@ func TestManyDrawingsConverge(t *testing.T) {
 //   - a value of the tally layout that the server took isn't sent again over a later one of someone else's,
 //     nor after the desktop app deleted the layout: nothing deleted comes back, unless the page has reason
 //     to send again, as for every tally part (arrive);
-//   - the server's mirror is its open layout's after every change (mirrorIsTheOpenLayouts).
+//   - the server's mirror is its open layout's after every change (mirrorIsTheOpenLayouts);
+//   - an edit of the top-level charts, as the shell makes it in the desktop app and in a page, stays: the
+//     actor's store shows it right after, from the open layout (chartEdit);
+//   - a page sends its settings only as its user left them, and not because the open layout's sync switches
+//     are others than the server's (arrive);
+//   - every third seed starts on a state from before layouts, and whoever makes its first layouts, there or
+//     after all were deleted, loses no charts: they are in a layout afterwards (chartsKept). A page that
+//     edited those charts before it heard of the layouts is refused, and comes to rest all the same.
 //
 // And in the end the layout that only one page edits is on the server as that page's user left it, deleted
 // when the user deleted it.

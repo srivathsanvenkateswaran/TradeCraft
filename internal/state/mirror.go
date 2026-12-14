@@ -2,7 +2,7 @@ package state
 
 import (
 	"bytes"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -23,8 +23,8 @@ func MirrorKeys() []string { return slices.Clone(mirrorKeys) }
 // ErrStaleLayout is PatchFrom's answer to a patch of the mirror keys that can't be put in a layout.
 var ErrStaleLayout = errors.New("the layout was opened elsewhere; reload to go on")
 
-// nowMS is the time that a layout written here gets as its "updated". A variable for the tests.
-var nowMS = func() float64 { return float64(time.Now().UnixMilli()) }
+// NowMS is the time that a layout written here gets as its "updated". A variable for the tests.
+var NowMS = func() float64 { return float64(time.Now().UnixMilli()) }
 
 // HasLayouts is whether the state keeps its charts in layouts. Then the top-level "layout", "panes" and
 // "active" are a mirror of the open one. An empty "layouts" object counts as none.
@@ -190,7 +190,7 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 		return false
 	}
 	if autosave {
-		at := nowMS()
+		at := NowMS()
 		c.Updated = &at
 	}
 	*l = c
@@ -226,43 +226,40 @@ func ChartsLayout(s *State, at float64) (l Layout, ok bool) {
 }
 
 // adoptCharts is for a state that has just got its first layouts from a writer that didn't move the
-// top-level charts into one. charts, the layout of those charts (ChartsLayout), joins the layouts under a
-// new id and is the open one, so that the mirror goes on showing them. When layoutId names a layout the
-// writer has said which one is open, as the app's own migration does (layouts.Ensure), and nothing is
-// added.
+// top-level charts into one. charts, the layout of those charts (ChartsLayout), joins the layouts and is the
+// open one, so that the mirror goes on showing them. When layoutId names a layout the writer has said which
+// one is open, as the app's own migration does (layouts.Ensure), and nothing is added.
+//
+// The layout's id is made from its charts, so that a page and the server, which both do this to the same
+// charts, make one layout and not two.
 func adoptCharts(s *State, charts Layout) {
 	if s.LayoutID != nil {
 		if _, ok := s.Layouts.Get(*s.LayoutID); ok {
 			return
 		}
 	}
-	id := newLayoutID(s.Layouts.Taken)
+	id := chartsID(charts, s.Layouts.Taken)
 	s.Layouts.Set(id, charts)
 	s.LayoutID = &id
 }
 
-// randRead fills b with random bytes. A variable for the tests.
-var randRead = rand.Read
-
-// newLayoutID is eight letters and digits, drawn again while taken says the id is in use, as the app's
-// layouts.NewID makes them.
-func newLayoutID(taken func(id string) bool) string {
+// chartsID is eight letters and digits from a hash of the layout without its times, and from another hash
+// while taken says the id is in use.
+func chartsID(l Layout, taken func(id string) bool) string {
 	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	for {
-		id := make([]byte, 0, 8)
-		for len(id) < cap(id) {
-			var b [16]byte
-			randRead(b[:]) // crypto/rand's Read doesn't fail
-			for _, x := range b {
-				// 248 is the most of the 256 values that the 62 characters share evenly.
-				if x < 248 && len(id) < cap(id) {
-					id = append(id, chars[int(x)%len(chars)])
-				}
-			}
+	l.Updated, l.Opened = nil, nil
+	w := &writer{}
+	recordCodec[Layout]().write(w, l)
+	for text := w.b; ; {
+		sum := sha256.Sum256(text)
+		id := make([]byte, 8)
+		for i := range id {
+			id[i] = chars[int(sum[i])%len(chars)]
 		}
 		if !taken(string(id)) {
 			return string(id)
 		}
+		text = sum[:]
 	}
 }
 
@@ -284,7 +281,7 @@ func SettleMirror(s *State, open string, had bool, before func(key string) json.
 		return
 	}
 	if !had {
-		if charts, ok := ChartsLayout(s, nowMS()); ok {
+		if charts, ok := ChartsLayout(s, NowMS()); ok {
 			adoptCharts(s, charts)
 		}
 		DeriveMirror(s)
