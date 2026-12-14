@@ -2,11 +2,14 @@ package shell
 
 import (
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/state"
 )
 
 // The dialogs that ask a layout's name: the first save of an Unnamed layout, Rename and Create new layout.
@@ -88,4 +91,64 @@ func (s *Shell) layoutLayoutNameDialog(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	return d.field.Layout(gtx, s.th, &s.focus)
+}
+
+// The question before the shell leaves a layout with changes that aren't saved: autosave is off and its
+// draft differs (decision 13). Each layout has its own draft, so the question is about this shell's layout
+// only. Its buttons are TradingView's likely three, Save, Don't save and Cancel, its sentence ours (P until
+// [A]). Save is layouts.Save and Don't save layouts.Discard, each in the same update as the opening.
+
+// leaveQuestion asks before the shell leaves its layout.
+type leaveQuestion struct {
+	dialog                kit.Dialog
+	cancel, discard, save kit.Button
+	then                  func() // what leaves the layout, once answered
+}
+
+func (q *leaveQuestion) init(s *Shell) {
+	q.cancel = kit.Button{Label: "Cancel"}
+	q.discard = kit.Button{Label: "Don't save"}
+	q.save = kit.Button{Label: "Save", Kind: kit.Primary}
+	q.dialog = kit.Dialog{Body: s.layoutLeaveQuestion, Foot: []*kit.Button{&q.cancel, &q.discard, &q.save}, Default: &q.save}
+}
+
+// beforeLeaving runs then, which leaves the shell's layout for another: at once while nothing is unsaved,
+// else once the question is answered with Save or Don't save. Cancel stays.
+func (s *Shell) beforeLeaving(then func()) {
+	o := s.shownLayout()
+	if !o.Unsaved || o.Autosave {
+		then()
+		return
+	}
+	q := &s.book.question
+	if q.dialog.Body == nil {
+		q.init(s)
+	}
+	q.then = then
+	q.dialog.Title = `Save the changes to "` + o.Name + `"?`
+	q.dialog.Open(&s.host, nil)
+}
+
+// layoutLeaveQuestion is the question's body, which is empty: the title asks, and the foot's buttons answer.
+func (s *Shell) layoutLeaveQuestion(gtx layout.Context) layout.Dimensions {
+	q := &s.book.question
+	answer := func(leave func(st *state.State, id string, now time.Time)) {
+		q.dialog.Close(&s.host)
+		then := q.then
+		q.then = nil
+		id := s.layoutID
+		s.book.leave = func(st *state.State, now time.Time) { leave(st, id, now) }
+		then()
+		s.book.leave = nil // an action that left nothing, as opening a layout that is gone
+	}
+	switch {
+	case q.cancel.Clicked(gtx):
+		q.dialog.Close(&s.host)
+		q.then = nil
+	case q.discard.Clicked(gtx):
+		answer(func(st *state.State, id string, _ time.Time) { layouts.Discard(st, id) })
+	case q.save.Clicked(gtx):
+		answer(func(st *state.State, id string, now time.Time) { layouts.Save(st, id, now) })
+	}
+	return layout.Dimensions{}
 }

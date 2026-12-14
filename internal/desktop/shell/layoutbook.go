@@ -2,6 +2,7 @@ package shell
 
 import (
 	"strings"
+	"time"
 
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
@@ -67,14 +68,16 @@ type book struct {
 	// asked is the name dialog that askLayoutName opened last (layoutdialogs.go).
 	asked layoutNameKind
 	// open is the shell's layout as of the last sync, which the header draws from.
-	open   layouts.Open
+	open layouts.Open
+	// leave is what the question's answer does to the layout left, in the update that leaves it: Save or
+	// Don't save (beforeLeaving). nil for nothing.
+	leave  func(st *state.State, now time.Time)
 	button saveButton       // savebutton.go
 	name   layoutNameDialog // layoutdialogs.go
 	load   loadDialog       // loaddialog.go
+	// question asks before the shell leaves a layout with changes that aren't saved (layoutdialogs.go).
+	question leaveQuestion
 }
-
-// beforeLeaving runs then, which leaves the shell's layout for another.
-func (s *Shell) beforeLeaving(then func()) { then() }
 
 // openLayout opens layout id in this shell: one update that sets layoutId and the layout's opened time, and
 // binds the shell to it. No chart is copied anywhere. The layout already shown, or one that isn't there,
@@ -88,9 +91,18 @@ func (s *Shell) openLayout(id string) {
 		if _, ok := st.Layouts.Get(id); !ok {
 			return
 		}
+		s.leaving(st, now)
 		layouts.SetOpen(st, id, now)
 		s.rebind(id)
 	})
+}
+
+// leaving does, in the update that leaves the shell's layout, what the question before it was answered with.
+func (s *Shell) leaving(st *state.State, now time.Time) {
+	if fn := s.book.leave; fn != nil {
+		s.book.leave = nil
+		fn(st, now)
+	}
 }
 
 // shownLayout is the layout the shell shows, as the state has it now.
@@ -182,6 +194,7 @@ func (s *Shell) newLayout(name string) {
 		if !st.HasLayouts() {
 			layouts.Ensure(st, now) // the charts shown so far stay, as an Unnamed layout
 		}
+		s.leaving(st, now)
 		active := 0
 		l := state.Layout{Grid: &grid, Panes: []state.Pane{{Symbol: &sym, TF: &tf}}, Active: &active}
 		s.rebind(layouts.Create(st, l, strings.TrimSpace(name), now))
