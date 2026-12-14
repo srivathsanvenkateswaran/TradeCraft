@@ -64,6 +64,9 @@ func (s *Shell) setSlots(g gridView) {
 	}
 	// The active one first, so that it is never one that goes.
 	if g.Active != s.active {
+		if !s.own { // another window's change: what was open on the active chart closes
+			s.closeDialogsOf(s.cur())
+		}
 		s.switchActive(s.slots[g.Active])
 	}
 	gone := s.slots[n:]
@@ -119,6 +122,8 @@ func (s *Shell) switchActive(sl *slot) {
 		sl.chart.ArmTool(tool)
 	}
 	old.chart.Select("")
+	// A range tab's bars and Go to's time wait for the old chart's load: the new one's mustn't take them.
+	s.ranges.pending, s.goTo.wait = nil, goToWait{}
 	s.active = i
 	if s.depth == 0 {
 		s.slot = sl

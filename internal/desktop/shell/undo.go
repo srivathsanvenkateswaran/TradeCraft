@@ -360,7 +360,7 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 	s.update(func(st *state.State) {
 		if e.Indicators != nil {
 			done += e.Indicators.applyTo(st, back, pane)
-			if r := e.Indicators; r.HiddenRow && !volumeShown(st) && sl.studies.volumeRow != back {
+			if r := e.Indicators; r.HiddenRow && pane >= 0 && !volumeShown(st) && sl.studies.volumeRow != back {
 				sl.studies.volumeRow = back // the sync after the update shows the row, or takes it
 				done++
 			}

@@ -99,6 +99,7 @@ func (s *Shell) newSlot() *slot {
 // run and their other timeframes' loads, its pages of older bars, and its chart's rebuild. Its results are
 // dropped, so nothing of it lands on another chart.
 func (s *Shell) closeSlot(sl *slot) {
+	s.closeDialogsOf(sl)
 	s.queue.drop(sl)
 	s.within(sl, func() {
 		s.stopFeed()
@@ -151,7 +152,7 @@ func (s *Shell) within(sl *slot, fn func()) {
 
 // onSlot runs fn within sl, and reports that it did, when sl is one of the window's slots and not the one the
 // shell works on. A dialog that was opened for a chart calls it first, so that it goes on editing that chart
-// after another has become active; once its chart is gone it works on the active one.
+// after another has become active. A chart that goes closes its dialogs first (closeDialogsOf).
 func (s *Shell) onSlot(sl *slot, fn func()) bool {
 	if sl == nil || sl == s.slot || !s.hasSlot(sl) {
 		return false
@@ -166,9 +167,43 @@ func (s *Shell) onSlotLayout(sl *slot, gtx layout.Context, w layout.Widget) (d l
 	return d, ok
 }
 
-// forEachSlot runs fn within each slot, in grid order.
+// forEachSlot runs fn within each slot, in grid order. A slot that an update in fn took out of the grid is
+// passed by.
 func (s *Shell) forEachSlot(fn func(sl *slot)) {
 	for _, sl := range s.slots {
-		s.within(sl, func() { fn(sl) })
+		if s.hasSlot(sl) {
+			s.within(sl, func() { fn(sl) })
+		}
+	}
+}
+
+// closeDialogsOf closes the dialogs that were opened for sl's chart: an indicator's settings (cancelled), Go
+// to, the change-interval box, symbol search and the indicator picker. With sl the active chart it closes the
+// drawing settings (cancelled, the chart's preview taken away) and the chart's and a drawing's menus too, which
+// act on the active chart. Its chart is going, or stops being the active one by another window's change.
+func (s *Shell) closeDialogsOf(sl *slot) {
+	if st := &s.settings; st.open && st.slot == sl {
+		// Its OnClose writes nothing and syncs nothing: closeDialogsOf runs inside a sync, whose view of the
+		// chart has the state's indicators again in place of the dialog's preview.
+		st.open = false
+		st.palette.Close(&s.host)
+		st.dialog.Close(&s.host)
+	}
+	if s.goTo.slot == sl && s.goTo.dialog.IsOpen(&s.host) {
+		s.goTo.dialog.Close(&s.host)
+	}
+	if s.box.slot == sl && s.host.IsOpen(&s.box.popup) {
+		s.host.Close(&s.box.popup)
+	}
+	if s.search.slot == sl && s.search.dialog.IsOpen(&s.host) {
+		s.closeSearch()
+	}
+	if s.picker.slot == sl && s.picker.dialog.IsOpen(&s.host) {
+		s.picker.dialog.Close(&s.host)
+	}
+	if sl == s.cur() {
+		s.within(sl, func() { s.closeDrawSettings(false) })
+		s.cmenu.menu.Close(&s.host)
+		s.dmenu.menu.Close(&s.host)
 	}
 }
