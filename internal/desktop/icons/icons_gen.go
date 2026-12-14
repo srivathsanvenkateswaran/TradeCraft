@@ -306,6 +306,19 @@ var (
 		14.5, 16.5,
 		14.5, 19.5,
 	}}
+	Login = &Icon{box: 24, stroke: 1.6, verbs: "MLCLCLMLMLL", coords: []float32{
+		14, 4,
+		18, 4,
+		19.1046, 4, 20, 4.8954, 20, 6,
+		20, 18,
+		20, 19.1046, 19.1046, 20, 18, 20,
+		14, 20,
+		4, 12,
+		15, 12,
+		11, 8,
+		15, 12,
+		11, 16,
+	}}
 	MagnetStrong = &Icon{box: 28, stroke: 1, verbs: "MLCCLLLCCLZMLMLMCCMCC", coords: []float32{
 		8.5, 4.5,
 		8.5, 13,
@@ -392,6 +405,20 @@ var (
 		12, 19,
 		5, 12,
 		19, 12,
+	}}
+	Proxy = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMLMCCCCZ", coords: []float32{
+		21, 12,
+		21, 16.9706, 16.9706, 21, 12, 21,
+		7.0294, 21, 3, 16.9706, 3, 12,
+		3, 7.0294, 7.0294, 3, 12, 3,
+		16.9706, 3, 21, 7.0294, 21, 12,
+		3, 12,
+		21, 12,
+		12, 3,
+		14.6, 5.4, 15.9, 8.4, 15.9, 12,
+		15.9, 15.6, 14.6, 18.6, 12, 21,
+		9.4, 18.6, 8.1, 15.6, 8.1, 12,
+		8.1, 8.4, 9.4, 5.4, 12, 3,
 	}}
 	Redo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
 		23.5, 10,
@@ -1213,6 +1240,7 @@ var all = []struct {
 	{"LineSolid", LineSolid},
 	{"LockOpen", LockOpen},
 	{"Lock", Lock},
+	{"Login", Login},
 	{"MagnetStrong", MagnetStrong},
 	{"Magnet", Magnet},
 	{"Measure", Measure},
@@ -1220,6 +1248,7 @@ var all = []struct {
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
+	{"Proxy", Proxy},
 	{"Redo", Redo},
 	{"Reset", Reset},
 	{"Scripts", Scripts},

@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,5 +135,32 @@ func TestDialsSocketsPing(t *testing.T) {
 	}
 	if err := ping("/deaf"); err == nil {
 		t.Error("a server that reads nothing answered the ping")
+	}
+}
+
+// Dial opens its socket with HTTPClient, which is how the desktop app gives it the proxy of the data requests
+// (cmd/tradecraft-desktop, httpx.SetProxy): the proxy is asked for the socket's address.
+func TestDialGoesThroughTheClient(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.String())
+		mu.Unlock()
+		http.Error(w, "no sockets here", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	HTTPClient = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+	defer func() { HTTPClient = nil }()
+
+	if c, err := Dial(context.Background(), "ws://stream.example.test/ws/btcusdt@kline_1h"); err == nil {
+		c.Close()
+		t.Fatal("the proxy refused the socket and Dial opened it")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || asked[0] != "http://stream.example.test/ws/btcusdt@kline_1h" {
+		t.Errorf("the proxy was asked for %v", asked)
 	}
 }

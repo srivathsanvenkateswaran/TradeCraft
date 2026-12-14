@@ -83,8 +83,12 @@ func drop(r *http.Request) (*http.Response, error) {
 
 var btc []series.Candle
 
+// realTransport is httpx.Client's own transport, which TestMain put aside for fakeRT; the proxy tests put it back.
+var realTransport http.RoundTripper
+
 func TestMain(m *testing.M) {
 	httpx.Timeout = 300 * time.Millisecond
+	realTransport = httpx.Client.Transport
 	httpx.Client.Transport = fakeRT{}
 	FixtureDir = filepath.Join("..", "..", "quant-terminal", "test", "fixtures")
 	dir, err := os.MkdirTemp("", "tc-providers-")
