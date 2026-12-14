@@ -344,7 +344,7 @@ that ends a quarter of 3,000 bars before the one before it (`fixtureData`, "DEMO
 stay still. Crosshair sync is on in that layout (its default), so the idle run has it on; the pointer over one chart is timed by the shell's
 `TestGridOpBuildBudget` in a test window, which CI's perf job runs, and `TestASyncedCrosshairRebuildsNoBody` shows that the
 synced crosshair builds no chart's body. A click with time sync on is covered by `TestTimeSyncBuildsEachBodyOncePerFrame`
-(each of 16 charts builds its body at most once in the frame after the click); its frame time wasn't measured in a window.
+(each of 16 charts builds its body at most once in the frame after the click); its frame time (12 ms, P) wasn't measured in a window, since `perf.sh` has no scripted click. Stage 3's PR 12, which checks the limits, measures it. Panning one of 16 charts under date range sync is covered the same way by `TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame`.
 
 Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 0eabd3bf, with `caffeinate -di cmd/tradecraft-desktop/perf.sh grid`:
 
