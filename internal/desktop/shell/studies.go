@@ -225,7 +225,7 @@ func (s *Shell) onLiveBars() {
 	defer st.mtfMu.Unlock()
 	for k, e := range st.mtf {
 		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > mtfMaxAge {
-			s.loadMTF(k, e)
+			s.loadMTF(st, k, e)
 		}
 	}
 }
@@ -535,7 +535,7 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 		if e == nil {
 			e = &mtfBarsOf{}
 			st.mtf[k] = e
-			s.loadMTF(k, e)
+			s.loadMTF(st, k, e)
 		}
 		if e.at.IsZero() {
 			return nil, nil, false
@@ -544,9 +544,10 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 	}
 }
 
-// loadMTF loads e's bars on a goroutine. What e had stays until they come. The caller holds mtfMu.
-func (s *Shell) loadMTF(k mtfKey, e *mtfBarsOf) {
-	st, data, now := &s.studies, s.cfg.Data, s.cfg.Now
+// loadMTF loads e's bars of st, a chart's studies, on a goroutine. What e had stays until they come. The caller
+// holds mtfMu. It may run on a run's goroutine, so it reads nothing of the slot the shell works on.
+func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf) {
+	data, now := s.cfg.Data, s.cfg.Now
 	ctx, cancel := context.WithTimeout(st.ctx, loadTimeout)
 	e.loading, e.cancel = true, cancel
 	go func() {
