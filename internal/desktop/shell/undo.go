@@ -19,8 +19,13 @@ import (
 
 // undoEntry is one edit to take back.
 type undoEntry struct {
-	Label   string // "move trendline"
-	Symbol  string
+	Label  string // "move trendline"
+	Symbol string
+	// Slot is the id of the chart the entry was made on (slot.go). A view, a scale, an interval and an
+	// indicator's removal belong to that chart, not to a symbol: with two charts of one symbol only the slot
+	// says which. Undo of one whose chart is gone drops it and tries the next. A drawing's entry goes by its
+	// symbol, on whichever chart shows it.
+	Slot    uint64
 	Changes []drawings.Change // nil for a view entry
 	View    *viewChange       // Task D43 and D67 fill it
 	// Scales is a change of how the scales are set: the price scale's, an indicator pane's, the panes' heights
@@ -91,10 +96,11 @@ func volumeShown(st *state.State) bool {
 	return st.Settings == nil || st.Settings.Volume == nil || *st.Settings.Volume
 }
 
-// applyTo puts r back into st, back, or takes it out again, and returns how many things it changed.
-func (r *removedIndicators) applyTo(st *state.State, back bool) int {
+// applyTo puts r back into pane p of st, back, or takes it out again, and returns how many things it changed.
+// A p out of range, as for a chart that is gone, leaves the panes as they are.
+func (r *removedIndicators) applyTo(st *state.State, back bool, p int) int {
 	n := 0
-	if p := activePane(st); p >= 0 {
+	if p >= 0 && p < len(st.Panes) {
 		inds, k := r.apply(cloneIndicators(st.Panes[p].Indicators), back)
 		if k > 0 {
 			if inds == nil {
@@ -232,7 +238,12 @@ func (s *Shell) applyScales(e undoEntry, back bool) bool {
 }
 
 // pushUndo adds e, and drops what could be redone.
-func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
+func (s *Shell) pushUndo(e undoEntry) {
+	if e.Slot == 0 {
+		e.Slot = s.slot.id
+	}
+	s.undos.Push(e)
+}
 
 // undo takes back the latest entry that can still be taken back. An entry none of whose changes apply any
 // more because its drawing is gone, removed by the other window, is dropped and the one before it tried.
@@ -269,24 +280,31 @@ func (s *Shell) step(back bool) bool {
 		if !ok {
 			return false
 		}
-		if e.View != nil { // the window's view: nothing is written
-			s.applyView(e.View, back)
+		sl := s.slotByID(e.Slot)
+		if sl == nil && (e.View != nil || e.Interval != nil || e.Scales != nil) { // its chart is gone
+			s.undos.Drop()
+			continue
+		}
+		if e.View != nil { // the chart's view: nothing is written
+			s.within(sl, func() { s.applyView(e.View, back) })
 			return true
 		}
-		if e.Interval != nil { // the window's: no symbol, no toast
+		if e.Interval != nil { // the chart's: no symbol, no toast
 			tf := e.Interval.After
 			if back {
 				tf = e.Interval.Before
 			}
-			if tf == s.shown.TF { // there already, as after another window picked it: as an entry that applies nothing
+			if tf == sl.shown.TF { // there already, as after another window picked it: as an entry that applies nothing
 				s.undos.Drop()
 				continue
 			}
-			s.setTf(tf)
+			s.within(sl, func() { s.setTf(tf) })
 			return true
 		}
 		if e.Scales != nil {
-			if !s.applyScales(e, back) {
+			applied := false
+			s.within(sl, func() { applied = s.applyScales(e, back) })
+			if !applied {
 				s.undos.Drop()
 				continue
 			}
@@ -331,11 +349,19 @@ func (s *Shell) step(back bool) bool {
 // a drawing that is still there (drawings.Try).
 func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 	done, stopped := 0, 0
+	// An indicator's removal goes back into the pane of the chart it was taken from; when that chart is gone,
+	// only its drawings and the volume do.
+	sl, pane := s.slotByID(e.Slot), -1
+	if sl == nil {
+		sl = s.slot
+	} else {
+		pane = sl.shown.Pane
+	}
 	s.update(func(st *state.State) {
 		if e.Indicators != nil {
-			done += e.Indicators.applyTo(st, back)
-			if r := e.Indicators; r.HiddenRow && !volumeShown(st) && s.studies.volumeRow != back {
-				s.studies.volumeRow = back // the sync after the update shows the row, or takes it
+			done += e.Indicators.applyTo(st, back, pane)
+			if r := e.Indicators; r.HiddenRow && pane >= 0 && !volumeShown(st) && sl.studies.volumeRow != back {
+				sl.studies.volumeRow = back // the sync after the update shows the row, or takes it
 				done++
 			}
 		}

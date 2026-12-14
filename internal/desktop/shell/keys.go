@@ -1,13 +1,9 @@
 package shell
 
 import (
-	"image"
-
 	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
@@ -109,7 +105,7 @@ type keys struct {
 	// go to it too: "1D", "ES1!" or "1INCH" typed faster than a frame stays in one box.
 	typedTo func(string)
 	filters []event.Filter // what readKeys reads; nil when it has to be made again
-	press   byte           // its address is the tag of the handler for presses on the chart
+	added   []binding      // the keys files added (bindings.go), read after the table
 }
 
 // readKeys reads the keys the window has for the shell: the shortcuts, letters and digits. It is the first
@@ -153,6 +149,7 @@ func (s *Shell) keyFilters() []event.Filter {
 			fs = append(fs, key.Filter{Name: key.Name(k.Key), Required: k.Mods})
 		}
 	}
+	fs = append(fs, s.addedFilters()...)
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
@@ -214,6 +211,9 @@ func (s *Shell) key(e key.Event) {
 			}
 			return
 		}
+	}
+	if s.keys.typedTo == nil && s.addedKey(e) {
+		return
 	}
 	if s.keys.typedTo == nil && s.drawKey(e) {
 		return
@@ -310,25 +310,3 @@ func (s *Shell) onLetter(fn func(letter string)) { s.keys.letter, s.keys.filters
 
 // onDigit has fn called with each digit 0 to 9 and each "," typed on the window, as onLetter does for letters.
 func (s *Shell) onDigit(fn func(digit string)) { s.keys.digit, s.keys.filters = fn, nil }
-
-// pressOnChart takes the keyboard from a text field when the chart, at r, gets a press, as a click outside
-// a field does on a web page: somebody who clicks the interval field, then the chart, and presses ⌥L gets
-// the log scale. Buttons do the same for their presses. Its handler is above the chart's and lets the
-// press through to it.
-func (s *Shell) pressOnChart(gtx layout.Context, r image.Rectangle) {
-	tag := &s.keys.press
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if _, ok := ev.(pointer.Event); ok {
-			gtx.Execute(key.FocusCmd{})
-		}
-	}
-	pass := pointer.PassOp{}.Push(gtx.Ops)
-	area := clip.Rect(r).Push(gtx.Ops)
-	event.Op(gtx.Ops, tag)
-	area.Pop()
-	pass.Pop()
-}

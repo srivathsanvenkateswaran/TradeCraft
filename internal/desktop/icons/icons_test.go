@@ -10,6 +10,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/layouts"
 )
 
 // opsLen is how many bytes of operations ops holds.
@@ -76,9 +78,24 @@ func TestTheShellsIcons(t *testing.T) {
 		"Minus": Minus, "ScrollLatest": ScrollLatest,
 		// The main menu's Launch at login and Proxy rows, which only the desktop app has (Task L8).
 		"Login": Login, "Proxy": Proxy,
+		// The hint beside each of the Layout setup menu's sync rows (Task L18).
+		"Info": Info,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic
+	}
+	// The Layout setup menu's 47 pictures, one for each of layouts.Grids' (Task L18).
+	for _, g := range layouts.Grids {
+		ic := Grid(g.Picture)
+		if ic == nil {
+			t.Errorf("no picture of grid %s (%s)", g.ID, g.Picture)
+			continue
+		}
+		for _, named := range all {
+			if named.icon == ic {
+				want[named.name] = ic
+			}
+		}
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {
@@ -99,7 +116,7 @@ func TestTheShellsIcons(t *testing.T) {
 func TestTablesAreWellFormed(t *testing.T) {
 	for _, named := range all {
 		ic := named.icon
-		if !(ic.box == 24 && ic.stroke == 1.6) && !(ic.box == 28 && ic.stroke == 1) {
+		if !(ic.box == 24 && ic.stroke == 1.6) && !(ic.box == 28 && ic.stroke == 1) && !(ic.box == 21 && ic.stroke == 1) {
 			t.Errorf("%s has the box %v and the stroke %v", named.name, ic.box, ic.stroke)
 		}
 		n, open := 0, false
@@ -268,8 +285,11 @@ func TestDrawOfNoSize(t *testing.T) {
 func TestEveryLineOfTheIconsIsPlaced(t *testing.T) {
 	for _, named := range all {
 		sizes := []int{14, 18, 21, 27, 28, 36, 42, 56}
-		if named.icon.box == 28 {
+		switch named.icon.box {
+		case 28:
 			sizes = []int{28, 35, 42, 49, 56, 84}
+		case 21: // the grid pictures, at 21 dp only
+			sizes = []int{21, 32, 42, 63}
 		}
 		for _, px := range sizes {
 			if _, _, unplaced := named.icon.fit(nil, px); unplaced != 0 {

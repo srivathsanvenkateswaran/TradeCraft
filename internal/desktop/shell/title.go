@@ -38,7 +38,7 @@ func (s *Shell) openInitial() {
 		}
 	}
 	var v view
-	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
+	s.cfg.State.View(func(st *state.State) { v = activeView(st) })
 	if sym == v.Symbol {
 		sym = ""
 	}

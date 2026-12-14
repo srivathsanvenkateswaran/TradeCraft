@@ -85,6 +85,7 @@ var priceSources = []string{"close", "open", "high", "low", "hl2", "hlc3", "ohlc
 
 // indSettings is the dialog and what the shell keeps for it.
 type indSettings struct {
+	slot   *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog kit.Dialog
 	tabs   kit.Tabs
 	tab    int // the tab that was used last, which the dialog opens on
@@ -225,7 +226,7 @@ func (s *Shell) openSettings(uid string) {
 		return
 	}
 	orig := cloneIndicators(s.shown.Indicators[i : i+1])[0]
-	*st = indSettings{tab: st.tab, anchor: st.anchor, open: true, uid: uid, def: def, orig: orig, paletteFor: -1}
+	*st = indSettings{slot: s.slot, tab: st.tab, anchor: st.anchor, open: true, uid: uid, def: def, orig: orig, paletteFor: -1}
 	sp := indicators.SpecsOf([]state.Indicator{orig})[0]
 	all := indicators.SpecsOf(s.shown.Indicators)
 	lib := s.settingsLib()
@@ -561,6 +562,9 @@ func settingsJSON(r settingsResult) (params, colors json.RawMessage, tf *string)
 // field that is being typed in is when it is left, and what changed is written. Otherwise the chart shows
 // the state's indicator again.
 func (s *Shell) settingsClosed() {
+	if s.onSlot(s.settings.slot, s.settingsClosed) {
+		return
+	}
 	st := &s.settings
 	if !st.open {
 		return
@@ -680,6 +684,9 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 
 // layoutSettings is the dialog's body: the tabs, and the form of the selected one.
 func (s *Shell) layoutSettings(gtx layout.Context) layout.Dimensions {
+	if d, ok := s.onSlotLayout(s.settings.slot, gtx, s.layoutSettings); ok {
+		return d
+	}
 	st, th := &s.settings, s.th
 	if gtx.Enabled() && !s.settingsEvents(gtx) {
 		return layout.Dimensions{}

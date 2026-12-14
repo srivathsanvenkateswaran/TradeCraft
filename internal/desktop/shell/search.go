@@ -117,6 +117,7 @@ func searchColoursOf(name string) searchColours {
 
 // search is the dialog's state, kept while the window is open.
 type search struct {
+	slot   *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog kit.Dialog
 	field  kit.TextField
 	list   kit.List
@@ -171,7 +172,7 @@ func (s *Shell) initSearch() {
 // at once, as on tradingview.com, whose symbol button opens the dialog with the symbol on the chart.
 func (s *Shell) openSearch(title, initial string, pick func(symbol string), from kit.Anchor) {
 	q := &s.search
-	q.pick, q.keep, q.has = pick, false, nil
+	q.pick, q.keep, q.has, q.slot = pick, false, nil, s.slot
 	q.results, q.resultsFor, q.list.Selected = nil, "", -1
 	q.runs.Stop()
 	q.field.SetText(initial)
@@ -359,6 +360,9 @@ func searchSize(gtx layout.Context, window image.Point) image.Point {
 // layoutSearch is the dialog's body: the field's row and the results under it. It has all of the card's
 // width and the height above the foot.
 func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
+	if d, ok := s.onSlotLayout(s.search.slot, gtx, s.layoutSearch); ok {
+		return d
+	}
 	q, th := &s.search, s.th
 	s.searchEvents(gtx)
 	size := gtx.Constraints.Max

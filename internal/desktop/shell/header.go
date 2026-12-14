@@ -134,6 +134,9 @@ type header struct {
 	checks    loader.Loader[sourceStatus]
 	sources   sourceStatus
 	hasSource bool
+
+	// items is the buttons that files add for themselves, by group and order (headeritems.go).
+	items []*headerItem
 }
 
 // tfButton is an interval's button in the header.
@@ -354,11 +357,17 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	Logo(gtx, image.Pt((menuW-mark)/2, (height-mark)/2), mark)
 	h.menu.Layout(gtx, th, menuRect.Size(), barRadius)
 
-	// Where the rest is, from the content's left edge.
+	// Where the rest is, from the content's left edge. The registered buttons lose their labels first when
+	// the header is narrower than its content (measurements 2.2), and then it scrolls.
 	room := r.Dx() - menuW
 	buttons := s.tfButtons()
+	full := h.itemsWidth(gtx, afterSymbol, false) + h.itemsWidth(gtx, afterIndicators, false) + h.itemsWidth(gtx, rightGroup, false)
+	narrowed := h.itemsWidth(gtx, afterSymbol, true) + h.itemsWidth(gtx, afterIndicators, true) + h.itemsWidth(gtx, rightGroup, true)
+	narrow := false
 	symbolX := dp(symbolMargin)
 	x := symbolX + dp(symbolWidth) + dp(symbolMargin)
+	symItemsX := x
+	x += h.itemsWidth(gtx, afterSymbol, narrow)
 	separatorX := x
 	x += dp(separatorWidth)
 	tfX := x
@@ -388,15 +397,35 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	indsX := x
 	indsW := dp(indsLeft) + dp(indsIcon) + dp(indsGap) + th.Measure(gtx, indsLabel, kit.Roomy).X + dp(indsRight)
 	x += indsW
+	indItemsX := x
+	x += h.itemsWidth(gtx, afterIndicators, narrow)
 	undoSeparatorX := x
 	x += dp(separatorWidth)
 	undoX := x
 	x += 2 * dp(undoButtonWidth)
-	content := x + dp(settingsButtonWidth) + dp(statusWidth)
+	content := x + h.itemsWidth(gtx, rightGroup, narrow) + dp(settingsButtonWidth) + dp(statusWidth)
+	if content > room && narrowed < full {
+		// The same with the labels left out: every x after the first group moves left by what it gave up.
+		narrow = true
+		d0 := h.itemsWidth(gtx, afterSymbol, false) - h.itemsWidth(gtx, afterSymbol, true)
+		d1 := d0 + h.itemsWidth(gtx, afterIndicators, false) - h.itemsWidth(gtx, afterIndicators, true)
+		separatorX -= d0
+		tfX -= d0
+		moreX -= d0
+		typeSeparatorX -= d0
+		typeX -= d0
+		indsSeparatorX -= d0
+		indsX -= d0
+		indItemsX -= d0
+		undoSeparatorX -= d1
+		undoX -= d1
+		content -= full - narrowed
+	}
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
 	statusX := max(room, content) - dp(statusWidth)
 	settingsX := statusX - dp(settingsButtonWidth)
+	rightX := settingsX - h.itemsWidth(gtx, rightGroup, narrow)
 
 	strip := image.Rect(menuW, 0, r.Dx(), height)
 	defer clip.Rect(strip).Push(gtx.Ops).Pop()
@@ -446,11 +475,11 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	})
 	reveal(&h.symbol, symbolX, pill.X)
 
-	// The separators: after the symbol, after the intervals and after the chart type.
-	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
-	for _, x := range [...]int{separatorX, typeSeparatorX, indsSeparatorX, undoSeparatorX} {
-		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
-	}
+	// The registered buttons, each group in its place, laid out in the order they are seen so that Tab
+	// goes through them in that order.
+	off := menuW - h.scroll
+	seps := []int{separatorX, typeSeparatorX, indsSeparatorX, undoSeparatorX}
+	seps = append(seps, h.layoutItems(gtx, afterSymbol, symItemsX, height, off, narrow, at)...)
 
 	// The intervals, and the button that opens their menu.
 	x = tfX
@@ -485,12 +514,26 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	at(indsX, 0, func() { s.layoutIndsButton(gtx, image.Pt(indsW, height), cols) })
 	reveal(&h.inds, indsX, indsW)
 
+	seps = append(seps, h.layoutItems(gtx, afterIndicators, indItemsX, height, off, narrow, at)...)
+
 	// Undo and Redo.
 	for i, a := range [...]*kit.Area{&h.undo, &h.redo} {
 		back := i == 0
 		x := undoX + i*dp(undoButtonWidth)
 		at(x, 0, func() { s.layoutUndoButton(gtx, a, back, image.Pt(dp(undoButtonWidth), height), cols) })
 		reveal(a, x, dp(undoButtonWidth))
+	}
+
+	seps = append(seps, h.layoutItems(gtx, rightGroup, rightX, height, off, narrow, at)...)
+	if len(h.shownItems(rightGroup)) > 0 {
+		seps = append(seps, settingsX-dp(separatorWidth))
+	}
+
+	// The separators: after the symbol, after the intervals, after the chart type, before Undo, and those of
+	// the registered buttons.
+	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
+	for _, x := range seps {
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
 	}
 
 	// Settings, at the right as on TradingView, before the dot.

@@ -37,6 +37,9 @@ type Prefs struct {
 	// Desktop is what only the desktop app reads: "desktop", left out while it has nothing. The page never
 	// sets it and keeps what it finds, as it keeps any key it doesn't know.
 	Desktop DesktopPrefs
+	// Charts is what stage 3 remembers per surface of the charts of a layout: "charts", left out while it
+	// has nothing.
+	Charts ChartsPrefs
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -63,10 +66,59 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return p.Draw.read(v)
 		case "desktop":
 			return p.Desktop.read(v)
+		case "charts":
+			return p.Charts.read(v)
 		}
 		return false
 	})
 	return nil
+}
+
+// ChartsPrefs is what stage 3 remembers per surface: Prefs's "charts" object.
+type ChartsPrefs struct {
+	ReplaySpeed float64 // replay's steps a second: "replaySpeed" (the update interval is saved with the layout, H2)
+	LoadSort    string  // the Load layout dialog's sort: "loadSort"
+	// CompareLabels is whether the first compare has turned the price scale's symbol labels on, which it
+	// does once (measurements 31.5): "compareLabels".
+	CompareLabels bool
+	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
+	Extra map[string]json.RawMessage
+}
+
+// read reads the charts object, and reports whether v is one.
+func (c *ChartsPrefs) read(v json.RawMessage) bool {
+	m, err := object(v)
+	if err != nil {
+		return false
+	}
+	*c = ChartsPrefs{}
+	c.Extra = readKeys(m, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "replaySpeed":
+			return readValue(v, &c.ReplaySpeed)
+		case "loadSort":
+			return readValue(v, &c.LoadSort)
+		case "compareLabels":
+			return readValue(v, &c.CompareLabels)
+		}
+		return false
+	})
+	return true
+}
+
+// members is the charts object's keys that are set.
+func (c ChartsPrefs) members() []member {
+	var ms []member
+	if c.ReplaySpeed != 0 {
+		ms = append(ms, member{"replaySpeed", c.ReplaySpeed})
+	}
+	if c.LoadSort != "" {
+		ms = append(ms, member{"loadSort", c.LoadSort})
+	}
+	if c.CompareLabels {
+		ms = append(ms, member{"compareLabels", true})
+	}
+	return ms
 }
 
 // DrawPrefs is what the drawing toolbar remembers in a window: Prefs's "draw" object.
@@ -256,6 +308,13 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 			return nil, err
 		}
 		known = append(known, member{"desktop", json.RawMessage(b)})
+	}
+	if cm := p.Charts.members(); len(cm) > 0 || len(p.Charts.Extra) > 0 {
+		b, err := writeObject(cm, p.Charts.Extra)
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, member{"charts", json.RawMessage(b)})
 	}
 	return writeObject(known, p.Extra)
 }

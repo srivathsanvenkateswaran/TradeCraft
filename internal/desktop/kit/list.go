@@ -677,6 +677,12 @@ func ListGroup(gtx layout.Context, th *Theme, title string, col color.NRGBA) lay
 	return layout.Dimensions{Size: size}
 }
 
+// Caps draws s, a heading in capitals, in style st with TradingView's letter-spacing of 0.4 px at 11 px, at
+// the origin in a line's height.
+func (th *Theme) Caps(gtx layout.Context, s string, st TextStyle, col color.NRGBA) layout.Dimensions {
+	return th.spaced(gtx, s, st, col)
+}
+
 // spaced is Label with capsSpacing after each letter, as CSS's letter-spacing.
 func (th *Theme) spaced(gtx layout.Context, s string, st TextStyle, col color.NRGBA) layout.Dimensions {
 	_, size := th.face(st)

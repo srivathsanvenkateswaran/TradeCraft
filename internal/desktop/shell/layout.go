@@ -74,32 +74,64 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.drawBarEvents(gtx)
 	s.drawToolbarEvents(gtx)
 	s.chartMenuEvents(gtx)
+	s.slotPresses(gtx) // a press on a chart that isn't active makes it active before the chart has the press
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
-	cgtx := gtx
-	cgtx.Constraints = layout.Exact(r.chart.Size())
-	t := op.Offset(r.chart.Min).Push(gtx.Ops)
-	s.chart.Layout(cgtx)
-	t.Pop()
-	s.placeInstant()
-	s.drawEvents(gtx)
+	if len(s.slots) > 1 {
+		paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.chart).Op()) // the gaps between the charts
+	}
+	rects := s.chartRects(gtx, r.chart)
+	for i, sl := range s.slots {
+		s.within(sl, func() {
+			s.rect = rects[i]
+			if s.hidden(sl) {
+				return
+			}
+			if sl != s.cur() {
+				s.syncModes() // the active chart's are set with the column's events
+			}
+			cgtx := gtx
+			cgtx.Constraints = layout.Exact(s.rect.Size())
+			t := op.Offset(s.rect.Min).Push(gtx.Ops)
+			s.chart.Layout(cgtx)
+			t.Pop()
+			s.placeInstant()
+			s.drawEvents(gtx)
+		})
+	}
 	s.layoutDrawBar(gtx)
 	s.layoutDrawToolbar(gtx)
 	s.watchRange()
 	s.layoutBottomBar(gtx, r.bottom)
-	s.legendEvents()
-	s.scaleEvents(gtx)
-	s.anchorEvents()
-	s.legendTooltip(gtx, r.chart.Min)
-	s.scaleTooltip(gtx, r.chart.Min)
-	s.navTooltip(gtx, r.chart.Min)
-	s.pressOnChart(gtx, r.chart)
-	s.layoutTextBox(gtx) // over the chart, and its handler for presses
-	s.layoutMessage(gtx)
+	s.forEachSlot(func(sl *slot) {
+		if s.hidden(sl) {
+			return
+		}
+		s.legendEvents()
+		s.scaleEvents(gtx)
+		s.anchorEvents()
+		s.legendTooltip(gtx, s.rect.Min)
+		s.scaleTooltip(gtx, s.rect.Min)
+		s.navTooltip(gtx, s.rect.Min)
+		s.pressOnChart(gtx, s.rect)
+	})
+	// The splitters over the charts' edges, then the text box over the chart with its handler for presses.
+	s.layoutSplitters(gtx, r.chart)
+	s.layoutTextBox(gtx)
+	s.forEachSlot(func(sl *slot) {
+		if s.hidden(sl) {
+			return
+		}
+		s.layoutMessage(gtx)
+		left, right := roundedCorners(s.rect, gtx.Constraints.Max.X)
+		roundTopCorners(gtx.Ops, s.rect, gtx.Dp(chartRadius), s.th.Page, left, right)
+	})
+	s.layoutFrame(gtx)
 	s.layoutSide(gtx)
-	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)
-	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), s.th.Page, left, right)
 }
+
+// hidden is whether sl isn't laid out: another chart is maximized.
+func (s *Shell) hidden(sl *slot) bool { return s.maximized != nil && s.maximized != sl }
 
 // roundedCorners is which of the top corners of the chart at r, in a window width px wide, are rounded:
 // those with the page colour beside them. A corner at the window's edge is square, as the corners of

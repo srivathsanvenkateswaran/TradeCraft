@@ -48,6 +48,7 @@ const intervalInfo = "A number is minutes: 5 is five minutes. A number and a let
 // on it and closes the box; Enter on what isn't an interval only closes it. Esc and a press outside close it
 // without a change, and the press reaches what it was on, as on tradingview.com, which draws no scrim.
 type intervalBox struct {
+	slot  *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	popup kit.Popup
 	field kit.TextField
 	// info is what the info icon's tooltip hangs from. It is Disabled, so that it takes neither the focus nor
@@ -71,7 +72,7 @@ func (s *Shell) typedInterval(k string) {
 	if !s.host.IsOpen(&b.popup) {
 		b.field.Size, b.field.Centered, b.field.Caps = kit.Tall, true, true
 		b.popup = kit.Popup{Place: kit.Centered, Content: s.layoutIntervalBox}
-		b.typed, b.start, b.fresh, b.over = "", "", true, false
+		b.typed, b.start, b.fresh, b.over, b.slot = "", "", true, false, s.slot
 		if k == "," {
 			b.start = boxText(s.shown.TF)
 		}
@@ -84,6 +85,9 @@ func (s *Shell) typedInterval(k string) {
 
 // layoutIntervalBox is the box's popup content.
 func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
+	if d, ok := s.onSlotLayout(s.box.slot, gtx, s.layoutIntervalBox); ok {
+		return d
+	}
 	b, th := &s.box, s.th
 	if b.fresh {
 		// A field that opens with text for more to come gets the focus first. The interval on screen is

@@ -5,6 +5,7 @@
 #   cmd/tradecraft-desktop/perf.sh candles pnf  only these
 #   cmd/tradecraft-desktop/perf.sh shell        the whole window instead, about 4 minutes (see below)
 #   cmd/tradecraft-desktop/perf.sh drawings     the whole window with 200 and 1,000 generated drawings, about 4 minutes
+#   cmd/tradecraft-desktop/perf.sh grid         the whole window with 16 charts of the fixture, about 3 minutes
 #
 # It opens one window after another, each of which comes to the front. Leave them uncovered, keep the
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
@@ -27,6 +28,12 @@
 # all 17 tools in turn over the last bars: idle with 200 and with 1,000 (footprint at 20 s and 29 s, CPU and
 # frames over 10 s) and panning 1,280 bars with 200 and with 1,000. A live symbol and dragging one drawing
 # aren't in it: they take a person (docs/desktop-perf.md, "Stage 2: drawings").
+#
+# With grid it measures the app's whole window (-shell -grid 16c4) with 16 charts, each on its own 3,000 bars
+# of the fixture: idle (footprint at 20 s and 29 s, CPU and frames over 10 s), and panning the active one
+# with 1,280 bars on screen while the other 15 stay still. The pointer moving over one chart with the
+# crosshair synced is PR 6's; until then the shell's TestGridOpBuildBudget times the pointer over one chart
+# (docs/desktop-perf.md, "Stage 3: many charts").
 #
 # BENCH and HOLD change how long it pans and how long it is still then (15s and 30s), to try the script.
 set -eu
@@ -63,6 +70,10 @@ section=types
 if [ "${1:-}" = shell ]; then
 	[ $# -eq 1 ] || die "shell measures the whole window and takes no chart types"
 	section=shell
+	shift
+elif [ "${1:-}" = grid ]; then
+	[ $# -eq 1 ] || die "grid measures the whole window and takes no chart types"
+	section=grid
 	shift
 elif [ "${1:-}" = drawings ]; then
 	[ $# -eq 1 ] || die "drawings measures the whole window and takes no chart types"
@@ -249,6 +260,13 @@ shell_idle() {
 }
 
 echo "perf.sh: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), commit $(git -C "$root" describe --always --dirty)" >&2
+if [ "$section" = grid ]; then
+	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Idle over 10 s'
+	row --- ---: ---: ---: ---: ---: ---: ---:
+	shell_idle 'Shell, 16 charts of 3,000 bars, idle' -shell -fixture "$fixture" -grid 16c4
+	shell_pan 'Shell, 16 charts, panning one with 1,280 bars' -grid 16c4 -bench-bars 1280
+	exit 0
+fi
 if [ "$section" = drawings ]; then
 	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Idle over 10 s'
 	row --- ---: ---: ---: ---: ---: ---: ---:

@@ -33,10 +33,11 @@ type icon struct {
 	segs   []segment
 }
 
-// The two icon families: the side of the box and the stroke width that goes with it.
+// The icon families: the side of the box and the stroke width that goes with it.
 var families = map[string]string{
 	"0 0 24 24": "1.6", // the browser UI's (web/css/app.css, svg)
 	"0 0 28 28": "1",   // TradingView's toolbar language, from stage 2
+	"0 0 21 21": "1",   // the Layout setup menu's grid pictures, 21 × 19 at most (measurements 31.2)
 }
 
 // What the root element may say besides its box and stroke width, so that a source file looks in a
@@ -126,7 +127,7 @@ func (ic *icon) readRoot(attrs map[string]string) error {
 	viewBox := strings.Join(strings.Fields(attrs["viewBox"]), " ")
 	width, ok := families[viewBox]
 	if !ok {
-		return fmt.Errorf("viewBox %q is neither 0 0 24 24 nor 0 0 28 28", attrs["viewBox"])
+		return fmt.Errorf("viewBox %q is none of 0 0 24 24, 0 0 28 28 and 0 0 21 21", attrs["viewBox"])
 	}
 	if attrs["stroke-width"] != width {
 		return fmt.Errorf("stroke-width is %q, and %s goes with viewBox %s", attrs["stroke-width"], width, viewBox)

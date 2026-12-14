@@ -90,7 +90,9 @@ func (s *Shell) drawKey(e key.Event) bool {
 			s.endEraser() // Esc ends the Eraser (spec 1.2)
 			s.syncModes()
 		default:
-			s.chart.CancelDrawing()
+			if !s.chart.CancelDrawing() && s.maximized != nil {
+				s.setMaximized(nil) // Esc with nothing else to stop brings the grid back
+			}
 		}
 		return true
 	}

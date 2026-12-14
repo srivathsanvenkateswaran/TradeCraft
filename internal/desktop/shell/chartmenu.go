@@ -63,7 +63,7 @@ func (s *Shell) openChartMenuAt(kind chartMenuKind, width unit.Dp, items []kit.M
 	m := &s.cmenu
 	m.kind, m.acts, m.subs, m.copyPrice = kind, acts, nil, false
 	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, width, items
-	p := s.regions.chart.Min.Add(at)
+	p := s.rect.Min.Add(at)
 	m.menu.OpenAt(&s.host, image.Rectangle{Min: p, Max: p})
 }
 
@@ -141,7 +141,7 @@ func (s *Shell) openPlusMenu(e chart.DrawingEvent) {
 	m := &s.cmenu
 	m.kind, m.acts, m.subs, m.copyPrice = chartPaneMenu, acts, nil, false
 	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, chartMenuWidth, items
-	m.menu.OpenUnder(&s.host, e.Rect.Add(s.regions.chart.Min))
+	m.menu.OpenUnder(&s.host, e.Rect.Add(s.rect.Min))
 }
 
 // lastClose is the last bar's close on the chart, NaN without one.

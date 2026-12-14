@@ -50,6 +50,8 @@ type goldenScene struct {
 	// pane is the pane's keys besides the symbol and the interval, each with a comma before it, and state
 	// the state's besides the panes and the settings.
 	pane, state string
+	// panes is the panes after the first, each with a comma before it: the other charts of a grid.
+	panes string
 	// size is the window in dp, goldenSize when zero; crop is the part of it in the picture, all when zero.
 	size, crop image.Point
 	// data changes what the data answers before the first load starts.
@@ -314,8 +316,8 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	if scene.size != (image.Point{}) {
 		size = scene.size
 	}
-	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
-		goldenSymbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
+	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}%s],"settings":{"theme":%q,"utc":true}%s}`,
+		goldenSymbol, fixture.Tf, scene.pane, scene.panes, gc.Tokens.Name, scene.state)
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).In(time.FixedZone("", 5*3600+1800))
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider

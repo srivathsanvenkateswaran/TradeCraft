@@ -1,0 +1,124 @@
+package shell
+
+import (
+	"slices"
+	"sync"
+)
+
+// maxLoads is how many chart loads run at once in a window (decision 19, P): sixteen charts asking at once
+// would trip a source's rate limit.
+const maxLoads = 4
+
+// loadQueue runs at most maxLoads loads at once for the window, the active slot's first, then in grid order.
+// A load counts from when it starts until its goroutine has returned, also when a newer load of its chart
+// cancelled it, so that a source never has more than maxLoads requests of the window's.
+//
+// want, drop, hold and release are called on the window's goroutine; a load's goroutine calls done.
+type loadQueue struct {
+	mu      sync.Mutex
+	running int
+	waiting []queuedLoad
+	held    bool // a sync is making its loads: they start together when it releases them, the active one first
+	wake    func()
+}
+
+// queuedLoad is a load waiting its turn: the slot's id and what starts it.
+type queuedLoad struct {
+	slot  uint64
+	start func()
+}
+
+// want queues start, a load of slot sl, in the place of one it had waiting, and starts what may start.
+func (q *loadQueue) want(s *Shell, sl *slot, start func()) {
+	q.mu.Lock()
+	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
+	q.waiting = append(q.waiting, queuedLoad{sl.id, start})
+	held := q.held
+	q.mu.Unlock()
+	if !held {
+		q.pump(s)
+	}
+}
+
+// drop forgets sl's waiting load: its chart is gone, or loads something else.
+func (q *loadQueue) drop(sl *slot) {
+	q.mu.Lock()
+	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
+	q.mu.Unlock()
+}
+
+// waits is whether sl has a load waiting its turn.
+func (q *loadQueue) waits(sl *slot) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
+}
+
+// inFlight is how many loads are running.
+func (q *loadQueue) inFlight() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.running
+}
+
+// hold keeps what is wanted from starting until release.
+func (q *loadQueue) hold() {
+	q.mu.Lock()
+	q.held = true
+	q.mu.Unlock()
+}
+
+// release lets what was wanted since hold start.
+func (q *loadQueue) release(s *Shell) {
+	q.mu.Lock()
+	q.held = false
+	q.mu.Unlock()
+	q.pump(s)
+}
+
+// done is called by a load's goroutine when it returns. A load that is waiting may start then, in the next
+// frame, which it asks for.
+func (q *loadQueue) done() {
+	q.mu.Lock()
+	q.running--
+	waiting := len(q.waiting) > 0
+	wake := q.wake
+	q.mu.Unlock()
+	if waiting && wake != nil {
+		wake()
+	}
+}
+
+// pump starts waiting loads while fewer than maxLoads run: the active slot's first, then in grid order. A
+// load whose slot is gone is dropped.
+func (q *loadQueue) pump(s *Shell) {
+	for {
+		q.mu.Lock()
+		if q.running >= maxLoads || len(q.waiting) == 0 || q.held {
+			q.mu.Unlock()
+			return
+		}
+		best, bestRank := -1, 0
+		for i, w := range q.waiting {
+			rank := slices.IndexFunc(s.slots, func(sl *slot) bool { return sl.id == w.slot })
+			switch {
+			case rank < 0:
+				rank = 1 << 30 // gone: dropped below
+			case rank == s.active:
+				rank = -1
+			}
+			if best < 0 || rank < bestRank {
+				best, bestRank = i, rank
+			}
+		}
+		w := q.waiting[best]
+		q.waiting = slices.Delete(q.waiting, best, best+1)
+		if bestRank == 1<<30 {
+			q.mu.Unlock()
+			continue
+		}
+		q.running++
+		q.mu.Unlock()
+		w.start()
+	}
+}
