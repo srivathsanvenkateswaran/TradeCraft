@@ -89,6 +89,8 @@ type frame struct {
 	panes []paneFrame
 	// gridSlot is which of the grid's column images drawGrid uses: 0 for the price pane, k+1 for panes[k].
 	gridSlot int
+	// cut is how many of a study's values are drawn in replay, 0 for all (Chart.valuesEnd).
+	cut int
 	// wholeLines is BatchPaths: a line is one path (see fillPieces).
 	wholeLines bool
 }
@@ -186,6 +188,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		c.ranged = timeRange{}
 	}
 	f.view = c.view
+	f.cut = c.valuesEnd()
 	f.lo, f.hi = c.view.Visible()
 	f.dlo, f.dhi = c.view.Drawn()
 	f.last = n - 1

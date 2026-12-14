@@ -47,6 +47,7 @@ type batch struct {
 	upVol, downVol, grid, dash     []rect
 	percentBase                    []rect    // see percentBaseLine
 	syncDash                       []rect    // the synced crosshair's dashes (drawSynced)
+	pickLine, pickDim              []rect    // the picking line and what it dims (drawPickLine)
 	levels, separators             []rect    // see studyLevels and drawPanes
 	tags                           []axisTag // see paneTags and lastPrice
 	order                          []int     // see spreadTags

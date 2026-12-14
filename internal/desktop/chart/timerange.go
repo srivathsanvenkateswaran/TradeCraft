@@ -18,7 +18,7 @@ func (c *Chart) SetShift(shift int64) {
 	c.data.Shift = shift
 	c.dropRebuilds()
 	c.dataVer++
-	c.disp = buildDisplay(c.disp.typ, c.data.Bars, shift)
+	c.disp = buildDisplay(c.disp.typ, c.rawBars(), shift)
 	c.setWeights(0)
 	c.view.N = len(c.disp.bars)
 	if c.hold.on {

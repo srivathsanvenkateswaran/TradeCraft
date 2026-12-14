@@ -239,6 +239,8 @@ func (c *Chart) dragPlot(pane int, from, to f32.Point, r float64) {
 // barPick is the state of PickBar.
 type barPick struct {
 	on      bool      // the next click on the plot is a pick
+	line    bool      // with the start line at the bar under the pointer (PickBarWith)
+	dim     bool      // and what is right of it dimmed
 	pressed bool      // a press on the plot that can become that click
 	at      f32.Point // where it was
 	picked  bool      // a bar was picked and PickedBar hasn't said so yet

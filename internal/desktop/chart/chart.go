@@ -182,9 +182,11 @@ type Chart struct {
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
 	lastPress           axisPress
-	heldKey             key.Name  // the shortcut that is down (see handleKeys)
-	pick                barPick   // see PickBar
-	sync                syncCross // see ShowCrosshairAt
+	heldKey             key.Name        // the shortcut that is down (see handleKeys)
+	pick                barPick         // see PickBar
+	sync                syncCross       // see ShowCrosshairAt
+	replay              *Replay         // see SetReplay
+	cutBuf              []series.Candle // the cut bars with a forming one (rawBars)
 
 	counting    bool    // see Counting
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
@@ -362,7 +364,7 @@ func (c *Chart) reset(t Type) {
 	var raw []series.Candle
 	var shift int64
 	if c.data != nil {
-		raw, shift = c.data.Bars, c.data.Shift
+		raw, shift = c.rawBars(), c.data.Shift
 	}
 	c.disp = buildDisplay(t, raw, shift)
 	c.setWeights(0)
@@ -615,12 +617,15 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 		}
 		c.syncLines()
 	}
+	if c.afterCut(b.Time) {
+		return // in replay, kept for when it ends
+	}
 	if c.rebuildsAway() {
 		c.markRebuild()
 		return
 	}
 	c.dataVer++
-	if c.disp.typ.rebuilt() {
+	if c.disp.typ.rebuilt() || c.replay != nil {
 		c.rebuild()
 		return
 	}
@@ -658,12 +663,15 @@ func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
 			}
 		}
 	}
+	if c.afterCut(b.Time) {
+		return
+	}
 	if c.rebuildsAway() {
 		c.markRebuild()
 		return
 	}
 	c.dataVer++
-	if c.disp.typ.rebuilt() {
+	if c.disp.typ.rebuilt() || c.replay != nil {
 		c.rebuild()
 		return
 	}
@@ -688,7 +696,7 @@ type hold struct {
 // follows it.
 func (c *Chart) rebuild() {
 	old, oldBox := c.disp.times, c.disp.box
-	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
+	c.disp = buildDisplay(c.disp.typ, c.rawBars(), c.data.Shift)
 	n := len(c.disp.times)
 	same := c.studiesMoved(old, oldBox) // bars at the start whose times, and so weights, are as they were
 	if same < 2 {

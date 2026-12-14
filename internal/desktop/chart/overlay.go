@@ -32,6 +32,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	// The crosshair's vertical line is on the bar under it in every pane, the horizontal one at the pointer.
 	// The pointer's mode says which of them are drawn, and their labels go with them (cursor.go).
 	horizontal, vertical := c.pointerMode.cursor.crosshairParts()
+	c.drawPickLine(gtx, f)
 	if f.hover >= 0 {
 		b := &c.batch
 		b.dash = c.crosshairLines(b.dash[:0], f, horizontal, vertical)
