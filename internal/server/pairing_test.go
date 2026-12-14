@@ -236,7 +236,12 @@ func TestPairWithTheCode(t *testing.T) {
 		t.Error("the code didn't change after it paired a browser")
 	}
 	// A made-up cookie is no pairing.
-	fake := caller{addr: phone.addr, host: phone.host, cookies: []*http.Cookie{{Name: k.Name, Value: "x" + k.Value[1:]}}}
+	// The first character is swapped for another, so the forgery never equals the real value.
+	first := "x"
+	if strings.HasPrefix(k.Value, first) {
+		first = "y"
+	}
+	fake := caller{addr: phone.addr, host: phone.host, cookies: []*http.Cookie{{Name: k.Name, Value: first + k.Value[1:]}}}
 	if w := fake.do(s, "GET", "/api/health", ""); w.Code != 401 {
 		t.Errorf("a forged cookie: %d", w.Code)
 	}
