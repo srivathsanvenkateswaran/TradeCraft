@@ -487,6 +487,23 @@ func TestJumpToRealTimeRemovesIt(t *testing.T) {
 	}
 }
 
+// A replay that was saved playing (the window closed while it played) resumes paused, and Jump to real-time
+// still takes it out of the layout.
+func TestJumpToRealTimeRemovesAResumedPlayingReplay(t *testing.T) {
+	at := replay.End(openBars[300].Time, "1h")
+	js := strings.Replace(twoLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
+	ts := replayShell(t, js, nil)
+	waitReplay(t, ts)
+	if !ts.rp.has || ts.rp.sess.Playing {
+		t.Fatalf("resumed %v, playing %v", ts.rp.has, ts.rp.sess.Playing)
+	}
+	ts.jumpToRealTime()
+	ts.w.Frame()
+	if r := ts.savedReplay(); r != nil {
+		t.Errorf("Jump to real-time left the layout's replay: %+v", r)
+	}
+}
+
 func TestTheModeChoiceIsSaved(t *testing.T) {
 	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}]}`, nil)
 	ts.startAt(0, 300)

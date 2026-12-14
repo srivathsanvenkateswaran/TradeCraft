@@ -51,10 +51,12 @@ type layoutReplay struct {
 	// forward is whether a step that forward asked for waits for a page, and is taken when it comes.
 	forward bool
 	// layoutID is the layout the window shows, and synced whether the first sync has read its replay.
-	// saved is the replay as it was last written for it, so that the same isn't written again.
+	// saved is the replay as it was last written for it, so that the same isn't written again, while known
+	// says that the layout has it; a layout opened with a replay that differs from what the window shows doesn't.
 	layoutID string
 	synced   bool
 	saved    string
+	known    bool
 	// syncAll is settings.syncReplay: the mode of a replay started in a layout that has none.
 	syncAll bool
 	// later is what a sync found to do that writes the state, done at the next frame's start.
@@ -217,10 +219,8 @@ func (s *Shell) resumeReplay(r *state.ReplayState) {
 	if r.Chart != nil {
 		rp.sess.Chart = min(max(*r.Chart, 0), len(s.slots)-1)
 	}
-	rp.saved = replayKey(s.replayRecord(false))
-	if r.Playing != nil && *r.Playing {
-		rp.saved = "" // it is paused now, which the next write says
-	}
+	// A record saved playing is paused now, which the next write says.
+	rp.saved, rp.known = replayKey(s.replayRecord(false)), r.Playing == nil || !*r.Playing
 	s.keyFiltersChanged()
 	s.forEachSlot(func(sl *slot) {
 		if s.replaying(sl) {
@@ -466,10 +466,10 @@ func (s *Shell) saveReplay() {
 func (s *Shell) writeReplay(id string, r *state.ReplayState) {
 	rp := &s.rp
 	key := replayKey(r)
-	if key == rp.saved && id == rp.layoutID {
+	if rp.known && key == rp.saved && id == rp.layoutID {
 		return
 	}
-	rp.saved = key
+	rp.saved, rp.known = key, true
 	now := s.cfg.Now()
 	s.update(func(st *state.State) { layouts.SetReplay(st, id, now, r) })
 }
@@ -509,7 +509,7 @@ func (s *Shell) syncReplay() {
 			if rp.has {
 				rec = s.replayRecord(rp.sess.Playing)
 			}
-			rp.layoutID, rp.saved = id, replayKey(saved)
+			rp.layoutID, rp.saved, rp.known = id, "", false
 			s.endReplay()
 			rp.later = append(rp.later, func() {
 				if rec != nil {
