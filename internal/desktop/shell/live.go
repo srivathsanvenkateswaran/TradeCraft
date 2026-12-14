@@ -50,9 +50,6 @@ type liveChart struct {
 	missing  []live.Update
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
-
-	prices map[string]float64 // see price
-	hooks  []func()           // see onBars
 }
 
 // startFeed asks Data for a feed that keeps d, a load just applied, up to date, after stopping any feed
@@ -328,7 +325,7 @@ func (s *Shell) barsApplied() {
 	d := s.chart.Data()
 	s.setPrice(d.Symbol, d.Bars[len(d.Bars)-1].Close)
 	s.titlePrice.live = true
-	for _, fn := range s.live.hooks {
+	for _, fn := range s.barHooks {
 		fn()
 	}
 }
@@ -337,19 +334,19 @@ func (s *Shell) barsApplied() {
 // symbol one, as a quote's new price does (Shell.applyQuotes), and forgetPrice takes it away, as a quote
 // that is gone does.
 func (s *Shell) price(symbol string) (float64, bool) {
-	p, ok := s.live.prices[symbol]
+	p, ok := s.prices[symbol]
 	return p, ok
 }
 
 func (s *Shell) setPrice(symbol string, p float64) {
-	if s.live.prices == nil {
-		s.live.prices = map[string]float64{}
+	if s.prices == nil {
+		s.prices = map[string]float64{}
 	}
-	s.live.prices[symbol] = p
+	s.prices[symbol] = p
 }
 
-func (s *Shell) forgetPrice(symbol string) { delete(s.live.prices, symbol) }
+func (s *Shell) forgetPrice(symbol string) { delete(s.prices, symbol) }
 
 // onBars has fn called in each frame that applied new bars to the chart, live or reloaded: the watchlist
 // draws the chart's symbol's new price from it, and the indicators are computed again (onLiveBars).
-func (s *Shell) onBars(fn func()) { s.live.hooks = append(s.live.hooks, fn) }
+func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }

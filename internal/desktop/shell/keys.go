@@ -110,6 +110,7 @@ type keys struct {
 	typedTo func(string)
 	filters []event.Filter // what readKeys reads; nil when it has to be made again
 	press   byte           // its address is the tag of the handler for presses on the chart
+	added   []binding      // the keys files added (bindings.go), read after the table
 }
 
 // readKeys reads the keys the window has for the shell: the shortcuts, letters and digits. It is the first
@@ -153,6 +154,7 @@ func (s *Shell) keyFilters() []event.Filter {
 			fs = append(fs, key.Filter{Name: key.Name(k.Key), Required: k.Mods})
 		}
 	}
+	fs = append(fs, s.addedFilters()...)
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
@@ -214,6 +216,9 @@ func (s *Shell) key(e key.Event) {
 			}
 			return
 		}
+	}
+	if s.keys.typedTo == nil && s.addedKey(e) {
+		return
 	}
 	if s.keys.typedTo == nil && s.drawKey(e) {
 		return

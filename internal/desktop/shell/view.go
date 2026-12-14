@@ -84,6 +84,75 @@ type view struct {
 	drawingsAs string
 }
 
+// slotView is what the window shows of one pane of the open layout, with the defaults filled in.
+type slotView struct {
+	Pane               int // index into the open layout's panes
+	Symbol, TF, TypeID string
+	Type               chart.Type
+	Log, Inverted      bool
+	Scale              string
+	Indicators         []state.Indicator
+	Compares           []string
+	CompareOpts        map[string]state.CompareOpt
+	Heights            map[string]float64 // each pane's share by its owner's uid, "" the price pane
+	Look               state.Look         // the pane's own look, which goes over settings.look (H4)
+	SyncGroup          string             // the chart's sync tag, "" for none (H5)
+	ChartDrawings      []state.Drawing    // this chart's own drawings, sync off (H1)
+}
+
+// slotViewOf is pane p of panes as the window shows it. p out of range is the default chart.
+func slotViewOf(panes []state.Pane, p int) slotView {
+	v := slotView{Pane: p, Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles}
+	if p < 0 || p >= len(panes) {
+		return v
+	}
+	pane := &panes[p]
+	if pane.Symbol != nil && *pane.Symbol != "" {
+		v.Symbol = *pane.Symbol
+	}
+	if pane.TF != nil && *pane.TF != "" {
+		v.TF = *pane.TF
+	}
+	if pane.Type != nil {
+		v.TypeID = *pane.Type
+		v.Type, _ = chart.ParseType(v.TypeID)
+	}
+	v.Log = pane.Log != nil && *pane.Log
+	if pane.Scale != nil && knownScale(*pane.Scale) {
+		v.Scale = *pane.Scale
+	}
+	v.Inverted = pane.Inverted != nil && *pane.Inverted
+	v.Indicators = cloneIndicators(pane.Indicators)
+	v.Compares = slices.Clone(pane.Compare)
+	if o := pane.CompareOpts; o != nil {
+		v.CompareOpts = map[string]state.CompareOpt{}
+		for _, k := range o.Keys() {
+			c, _ := o.Get(k)
+			v.CompareOpts[k] = c
+		}
+	}
+	if h := pane.Heights; h != nil && h.ByOwner != nil {
+		v.Heights = map[string]float64{}
+		for _, k := range h.ByOwner.Keys() {
+			v.Heights[k], _ = h.ByOwner.Get(k)
+		}
+	}
+	if pane.Look != nil {
+		v.Look = *pane.Look
+	}
+	if pane.SyncGroup != nil {
+		v.SyncGroup = *pane.SyncGroup
+	}
+	v.ChartDrawings = slices.Clone(pane.Drawings)
+	return v
+}
+
+// setPane puts what the view shows of a pane into v.
+func (v *view) setPane(p slotView) {
+	v.Pane, v.Symbol, v.TF, v.TypeID, v.Type = p.Pane, p.Symbol, p.TF, p.TypeID, p.Type
+	v.Log, v.Scale, v.Inverted, v.Indicators = p.Log, p.Scale, p.Inverted, p.Indicators
+}
+
 // watchList is one watchlist of the view.
 type watchList struct {
 	Name    string
@@ -111,24 +180,7 @@ func viewOf(s *state.State) view {
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
 	if p := activePane(s); p >= 0 {
-		pane := &s.Panes[p]
-		v.Pane = p
-		if pane.Symbol != nil && *pane.Symbol != "" {
-			v.Symbol = *pane.Symbol
-		}
-		if pane.TF != nil && *pane.TF != "" {
-			v.TF = *pane.TF
-		}
-		if pane.Type != nil {
-			v.TypeID = *pane.Type
-			v.Type, _ = chart.ParseType(v.TypeID)
-		}
-		v.Log = pane.Log != nil && *pane.Log
-		if pane.Scale != nil && knownScale(*pane.Scale) {
-			v.Scale = *pane.Scale
-		}
-		v.Inverted = pane.Inverted != nil && *pane.Inverted
-		v.Indicators = cloneIndicators(pane.Indicators)
+		v.setPane(slotViewOf(s.Panes, p))
 	}
 	if st := s.Settings; st != nil {
 		if st.Theme != nil {

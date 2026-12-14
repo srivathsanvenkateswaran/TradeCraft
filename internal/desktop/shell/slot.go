@@ -1,0 +1,138 @@
+package shell
+
+import (
+	"context"
+	"image"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/loader"
+	"tradecraft/internal/desktop/theme"
+)
+
+// slot is one chart of the window and everything that belongs to it alone: its chart, what it shows of its
+// pane, its load, its live feed, its indicators' runs and its drawings' bookkeeping. A grid of the open
+// layout has one slot per chart (grid.go).
+//
+// The Shell embeds the slot it is working on: s.chart, s.shown, s.loads and the rest are that slot's. It is
+// the active slot, but while within runs a function for another slot, which is how a load, a live update,
+// a run of the indicators or a frame of a chart that isn't active is done by the same code that does them
+// for the active one.
+type slot struct {
+	id    uint64 // never reused in a shell's life: what a goroutine's result is matched by
+	chart *chart.Chart
+	// shown is what this chart shows of the state, as of the last sync: the window's view with this chart's
+	// pane in it (view.forPane).
+	shown view
+	// chose is whether this window chose the symbol the chart shows (or found it there at the start), and
+	// resolved the last symbol that the data resolved to another id (applyLoad).
+	chose    bool
+	resolved resolvedSymbol
+
+	loads     loader.Loader[*loaded]
+	asked     loadKey // what the latest load asked for
+	askedBars int     // and for how many bars
+	loadErr   error   // why the latest load failed, which the chart area says
+	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
+	// timeframe again retries it.
+	emptyLoad bool
+	// loading is whether a load was in flight, or waits in the queue, at the start of this frame, before its
+	// result was taken: the chart area's dots and message go by it, so that a result that arrives during the
+	// frame doesn't show a message for a chart it hasn't reached yet.
+	loading bool
+	// msgButton is the button under the chart area's message, which opens symbol search.
+	msgButton kit.Button
+
+	live    liveChart  // live.go
+	studies studies    // studies.go
+	draw    drawState  // drawings.go
+	older   *olderBars // olderbars.go: replay's and compare's pages of older bars (PR 7 and PR 8)
+	compare compareState
+	replay  replayState
+
+	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
+}
+
+// newSlot makes a slot with a chart set up as every chart of the window is. It isn't in s.slots yet.
+func (s *Shell) newSlot() *slot {
+	s.slotSeq++
+	sl := &slot{id: s.slotSeq}
+	c := chart.New(s.shaper, chart.ThemeFor(theme.Dark))
+	if s.slot != nil {
+		c.Theme = s.chart.Theme // the window's theme, with its text weights
+	}
+	c.SetClock(s.cfg.Now)
+	// Renko and the other types rebuilt from all raw bars do that on a goroutine after a live update.
+	c.Wake = s.cfg.Wake
+	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
+	// the keyboard.
+	c.Shortcuts = false
+	// A new drawing's id is in the browser's form, as an indicator's uid.
+	c.NewID = s.nextUID
+	// A drawing being placed is in its tool's remembered style from its first point (drawstyle.go).
+	c.ToolStyle = s.withToolStyle
+	// On a Mac a Ctrl-click is a right click: it opens a drawing's menu (drawmenu.go).
+	c.CtrlClickMenu = s.cfg.GOOS == "darwin"
+	s.prefs.view(func(p *Prefs) { c.LegendCollapsed = p.LegendCollapsed })
+	sl.chart = c
+	sl.loads.Timeout, sl.loads.Wake = loadTimeout, s.cfg.Wake
+	sl.live.reloads.Timeout, sl.live.reloads.Wake = loadTimeout, s.cfg.Wake
+	st := &sl.studies
+	st.studyDefs = &s.defs
+	st.runs.Timeout, st.runs.Wake = runTimeout, s.cfg.Wake
+	st.mtf = map[mtfKey]*mtfBarsOf{}
+	st.ctx, st.cancel = context.WithCancel(context.Background())
+	sl.older = newOlderBars(s.cfg.Wake)
+	return sl
+}
+
+// closeSlot stops everything of sl that runs on its own: its load, its feed and its reload, its indicators'
+// run and their other timeframes' loads, its pages of older bars, and its chart's rebuild. Its results are
+// dropped, so nothing of it lands on another chart.
+func (s *Shell) closeSlot(sl *slot) {
+	s.within(sl, func() {
+		s.stopFeed()
+		s.loads.Stop()
+		s.stopStudies()
+		s.older.stop()
+		s.chart.Close()
+	})
+}
+
+// cur is the active slot: the chart that the header, the bottom bar, the keys and the dialogs act on.
+func (s *Shell) cur() *slot { return s.slots[s.active] }
+
+// slotByID is the slot with the id, or nil when it is gone.
+func (s *Shell) slotByID(id uint64) *slot {
+	for _, sl := range s.slots {
+		if sl.id == id {
+			return sl
+		}
+	}
+	return nil
+}
+
+// slotAt is the slot whose rectangle of the last frame has p, in px of the window.
+func (s *Shell) slotAt(p image.Point) (*slot, bool) {
+	for _, sl := range s.slots {
+		if p.In(sl.rect) {
+			return sl, true
+		}
+	}
+	return nil, false
+}
+
+// within runs fn with sl as the slot the shell works on, and then goes back to the one it worked on before.
+func (s *Shell) within(sl *slot, fn func()) {
+	was := s.slot
+	s.slot = sl
+	defer func() { s.slot = was }()
+	fn()
+}
+
+// forEachSlot runs fn within each slot, in grid order.
+func (s *Shell) forEachSlot(fn func(sl *slot)) {
+	for _, sl := range s.slots {
+		s.within(sl, func() { fn(sl) })
+	}
+}

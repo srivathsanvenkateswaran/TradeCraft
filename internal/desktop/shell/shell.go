@@ -41,8 +41,6 @@ import (
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/desktop/loader"
-	"tradecraft/internal/desktop/theme"
 )
 
 // loadTimeout bounds one chart load; 50 pages of 1m bars take 10 to 15 s.
@@ -93,38 +91,31 @@ type Shell struct {
 	th     *kit.Theme // the state's theme; a theme switch makes a new one with the same Host
 	host   kit.Host
 	focus  kit.FocusSet // every text field of the window is laid out with it (Tasks 23 to 27)
-	chart  *chart.Chart
 
-	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
-	// there was one, and syncs how many. dirty is set by the state's subscription and read in the next
-	// frame.
-	shown  view
+	// slot is the chart the shell works on: the active one, or the one within runs a function for (slot.go).
+	// slots is every chart of the window in grid order, active the index of the active one, and slotSeq the
+	// last slot id given.
+	*slot
+	slots   []*slot
+	active  int
+	slotSeq uint64
+	// defs is the list of indicators that every chart's studies share (studies.go).
+	defs studyDefs
+	// prices is the last close a feed or a quote delivered for each symbol (live.go's price), and barHooks
+	// what new bars on any chart call (onBars).
+	prices   map[string]float64
+	barHooks []func()
+
+	// synced is whether there was a sync of the view of the state, and syncs how many. Each slot's shown is
+	// what it shows as of the last one. dirty is set by the state's subscription and read in the next frame.
 	synced bool
-	// own is whether the change that is being synced is the window's own, chose whether the window chose the
-	// symbol it shows (or found it there at the start), and resolved the last symbol that the data resolved to
-	// another id (applyLoad).
-	own, chose  bool
-	resolved    resolvedSymbol
+	// own is whether the change that is being synced is the window's own.
+	own         bool
 	syncs       uint64
 	dirty       atomic.Bool
 	reconnected atomic.Bool // set by Reconnected
 	unsubscribe func()
 
-	loads     loader.Loader[*loaded]
-	asked     loadKey // what the latest load asked for
-	askedBars int     // and for how many bars
-	loadErr   error   // why the latest load failed, which the chart area says
-	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
-	// timeframe again retries it.
-	emptyLoad bool
-	// loading is whether a load was in flight at the start of this frame, before its result was taken:
-	// the chart area's dots and message go by it, so that a result that arrives during the frame doesn't
-	// show a message for a chart it hasn't reached yet.
-	loading bool
-	// msgButton is the button under the chart area's message, which opens symbol search.
-	msgButton kit.Button
-
-	live       liveChart  // live.go
 	told       toldTitle  // title.go
 	titleQuote titleQuote // title.go
 	titlePrice titlePrice // title.go
@@ -174,15 +165,13 @@ type Shell struct {
 	goTo          goToDialog      // goto.go
 	desk          desktopSettings // desktopsettings.go
 
-	studies studies                   // studies.go
-	draw    drawState                 // drawings.go
-	bar     drawBar                   // drawbar.go
-	tbar    drawToolbar               // drawtoolbar.go
-	dset    drawSettings              // drawsettings.go
-	dmenu   drawMenu                  // drawmenu.go
-	cmenu   chartMenu                 // the chart's, the price scale's and the time scale's menus (chartmenu.go)
-	text    textBox                   // drawtext.go
-	undos   drawings.Stack[undoEntry] // undo.go
+	bar   drawBar                   // drawbar.go
+	tbar  drawToolbar               // drawtoolbar.go
+	dset  drawSettings              // drawsettings.go
+	dmenu drawMenu                  // drawmenu.go
+	cmenu chartMenu                 // the chart's, the price scale's and the time scale's menus (chartmenu.go)
+	text  textBox                   // drawtext.go
+	undos drawings.Stack[undoEntry] // undo.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)
@@ -215,21 +204,10 @@ func New(cfg Config) *Shell {
 	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
 	// system's fonts.
 	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
-	s.chart = chart.New(s.shaper, chart.ThemeFor(theme.Dark))
-	s.chart.SetClock(cfg.Now)
-	// Renko and the other types rebuilt from all raw bars do that on a goroutine after a live update.
-	s.chart.Wake = cfg.Wake
-	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
-	// the keyboard.
-	s.chart.Shortcuts = false
-	// A new drawing's id is in the browser's form, as an indicator's uid.
-	s.chart.NewID = s.nextUID
-	// A drawing being placed is in its tool's remembered style from its first point (drawstyle.go).
-	s.chart.ToolStyle = s.withToolStyle
-	// On a Mac a Ctrl-click is a right click: it opens a drawing's menu (drawmenu.go).
-	s.chart.CtrlClickMenu = cfg.GOOS == "darwin"
-	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
-	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
+	s.initStudies() // the list of indicators, which every slot's studies share
+	s.slot = s.newSlot()
+	s.slots = []*slot{s.slot}
+	s.defs.join(&s.studies.rerun)
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
 	s.ranges.hist.probe.Timeout, s.ranges.hist.probe.Wake = probeTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
@@ -239,7 +217,6 @@ func New(cfg Config) *Shell {
 	s.initWatchlist()
 	s.initPicker()
 	s.initSettings()
-	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
 	s.initDesktopSettings()
@@ -352,7 +329,7 @@ func (s *Shell) keepOpenSettings() {
 func (s *Shell) Chart() *chart.Chart { return s.chart }
 
 // ChartRect is where the chart was laid out in the last frame, in px of the window.
-func (s *Shell) ChartRect() image.Rectangle { return s.regions.chart }
+func (s *Shell) ChartRect() image.Rectangle { return s.cur().rect }
 
 // Settled is whether the chart shows what the state asks for: it has bars, and no load and no run of the
 // indicators is under way, due, or done with a result that the next frame would take. The measurement
@@ -404,16 +381,16 @@ func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
-		s.stopFeed()
-		s.loads.Stop()
+		for _, sl := range s.slots {
+			s.closeSlot(sl)
+		}
+		s.defs.defsCancel()
 		s.header.checks.Stop()
 		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()
-		s.stopStudies()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
 		s.titleQuote.feed.stop()
-		s.chart.Close()
 		s.prefs.close()
 	})
 }

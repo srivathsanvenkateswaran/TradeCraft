@@ -304,7 +304,7 @@ func (s *Shell) pickerDefs() {
 	if !fresh && p.triedFor != want+1 {
 		p.triedFor = want + 1
 		go func() {
-			ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+			ctx, cancel := context.WithTimeout(st.defsCtx, runTimeout)
 			defer cancel()
 			s.indicatorDefs(ctx, true)
 			s.cfg.Wake()

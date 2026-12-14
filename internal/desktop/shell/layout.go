@@ -76,6 +76,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.chartMenuEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
+	s.rect = r.chart
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(r.chart.Size())
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)

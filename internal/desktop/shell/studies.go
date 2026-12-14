@@ -63,6 +63,35 @@ type studies struct {
 	// changed, or another timeframe's bars came.
 	rerun atomic.Bool
 
+	// studyDefs is the window's list of indicators, which every chart's studies share.
+	*studyDefs
+
+	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last. mtfSymbol is
+	// the symbol of the chart being loaded or shown: a run of another, which a newer one is about to
+	// replace, starts no loads of its other timeframes.
+	mtfMu     sync.Mutex
+	mtf       map[mtfKey]*mtfBarsOf
+	mtfSymbol string
+
+	ctx    context.Context // ended by Close: the other timeframes' loads
+	cancel context.CancelFunc
+
+	tip legendTip // the tooltip of the legend button under the pointer
+
+	// volumeRow is whether the volume, while it is off, keeps its legend row with Show: it was hidden with
+	// the row's button in this window. A volume turned on from anywhere ends it. It isn't saved: the state
+	// has only settings.volume, which the browser reads, so after a restart, or in the browser, a volume
+	// that was hidden has no row, as one that was removed. TradingView keeps a hidden volume's row.
+	volumeRow bool
+
+	// What the last run was started with, for the rows of a run that fails as a whole.
+	runSpecs []indicators.Spec
+	runTf    string
+}
+
+// studyDefs is the list of indicators that every chart of the window runs its indicators with, asked of Data
+// once for all of them.
+type studyDefs struct {
 	// The list of indicators from Data.Indicators, by id. asked counts IndicatorsChanged; the list is as of
 	// defsAsOf of them, and asked again by a run that finds it older. While defsOK is false defs is nil or
 	// the part of the list that came with an error: the built-in indicators, in a page whose server didn't
@@ -86,27 +115,31 @@ type studies struct {
 	// couldn't be: the list starts a run when it comes. defsRetrying is whether retryDefs is asking for it.
 	defsMissed, defsRetrying bool
 
-	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last. mtfSymbol is
-	// the symbol of the chart being loaded or shown: a run of another, which a newer one is about to
-	// replace, starts no loads of its other timeframes.
-	mtfMu     sync.Mutex
-	mtf       map[mtfKey]*mtfBarsOf
-	mtfSymbol string
+	// defsCtx is ended by Close: the questions for the list, and the retries. reruns is the rerun flag of
+	// each chart's studies, under defsMu, which a list that came late sets.
+	defsCtx    context.Context
+	defsCancel context.CancelFunc
+	reruns     []*atomic.Bool
+}
 
-	ctx    context.Context // ended by Close: the other timeframes' loads
-	cancel context.CancelFunc
+// rerunAll has every chart's studies start a run at the next frame. The caller holds defsMu.
+func (d *studyDefs) rerunAll() {
+	for _, r := range d.reruns {
+		r.Store(true)
+	}
+}
 
-	tip legendTip // the tooltip of the legend button under the pointer
+// join adds the rerun flag of a chart's studies, and leave takes it out again.
+func (d *studyDefs) join(r *atomic.Bool) {
+	d.defsMu.Lock()
+	d.reruns = append(d.reruns, r)
+	d.defsMu.Unlock()
+}
 
-	// volumeRow is whether the volume, while it is off, keeps its legend row with Show: it was hidden with
-	// the row's button in this window. A volume turned on from anywhere ends it. It isn't saved: the state
-	// has only settings.volume, which the browser reads, so after a restart, or in the browser, a volume
-	// that was hidden has no row, as one that was removed. TradingView keeps a hidden volume's row.
-	volumeRow bool
-
-	// What the last run was started with, for the rows of a run that fails as a whole.
-	runSpecs []indicators.Spec
-	runTf    string
+func (d *studyDefs) leave(r *atomic.Bool) {
+	d.defsMu.Lock()
+	d.reruns = slices.DeleteFunc(d.reruns, func(x *atomic.Bool) bool { return x == r })
+	d.defsMu.Unlock()
 }
 
 // studyRun is a run's result: the chart's studies, computed on the display bars of the chart's Generation
@@ -137,44 +170,45 @@ type legendTip struct {
 	spot *kit.Spot
 }
 
-// initStudies sets up what runs the indicators. New calls it.
+// initStudies sets up the window's list of indicators, and asks for it. New calls it, before the first slot is
+// made.
 func (s *Shell) initStudies() {
-	st := &s.studies
-	st.runs.Timeout, st.runs.Wake = runTimeout, s.cfg.Wake
-	st.mtf = map[mtfKey]*mtfBarsOf{}
-	st.ctx, st.cancel = context.WithCancel(context.Background())
+	d := &s.defs
+	d.defsCtx, d.defsCancel = context.WithCancel(context.Background())
 	// The list is asked for at once, since the picker and addIndicator's toast read it. What goes wrong is
 	// said by the first run that needs it.
 	go func() {
-		ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+		ctx, cancel := context.WithTimeout(d.defsCtx, runTimeout)
 		defer cancel()
 		s.indicatorDefs(ctx, false)
 	}()
-	s.prefs.view(func(p *Prefs) { s.chart.LegendCollapsed = p.LegendCollapsed })
 	s.onBars(s.onLiveBars)
 }
 
-// stopStudies cancels the run in flight and the other timeframes' loads. Close calls it.
+// stopStudies cancels the run in flight and the other timeframes' loads of the slot the shell works on.
 func (s *Shell) stopStudies() {
 	s.studies.runs.Stop()
 	s.studies.cancel()
+	s.defs.leave(&s.studies.rerun)
 }
 
 // IndicatorsChanged says that the list of indicators changed: a custom one was saved or deleted. The list
 // is asked of Data.Indicators again, and a run starts at the next frame, which it asks for. It may be
 // called on any goroutine.
 func (s *Shell) IndicatorsChanged() {
-	st := &s.studies
-	st.asked.Add(1)
-	st.rerun.Store(true)
+	d := &s.defs
+	d.asked.Add(1)
+	d.defsMu.Lock()
+	d.rerunAll()
+	d.defsMu.Unlock()
 	s.cfg.Wake()
 	// The list is asked for now, not only by a run, which a chart without indicators doesn't start: the
 	// picker and the toasts read it. Its frame shows what changed.
 	go func() {
-		ctx, cancel := context.WithTimeout(st.ctx, runTimeout) // a Data that never answers doesn't keep it
+		ctx, cancel := context.WithTimeout(d.defsCtx, runTimeout) // a Data that never answers doesn't keep it
 		defer cancel()
 		s.indicatorDefs(ctx, false)
-		if st.ctx.Err() == nil {
+		if d.defsCtx.Err() == nil {
 			s.cfg.Wake()
 		}
 	}()
@@ -333,7 +367,7 @@ func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any
 // is true. A shell without a list takes the part that came with the error. Either way the list is asked
 // for again until it comes (retryDefs), and then starts a run. It runs on a goroutine of its own.
 func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.Def {
-	st := &s.studies
+	st := &s.defs
 	want := st.asked.Load()
 	st.defsMu.Lock()
 	for {
@@ -373,8 +407,10 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 	}
 	rerun := false
 	defer func() { // after the lock is free and the waiters go on
-		if rerun && st.ctx.Err() == nil {
-			st.rerun.Store(true)
+		if rerun && st.defsCtx.Err() == nil {
+			st.defsMu.Lock()
+			st.rerunAll()
+			st.defsMu.Unlock()
 			s.cfg.Wake()
 		}
 	}()
@@ -428,14 +464,14 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 // retryDefs asks for the list of indicators again after it couldn't be read, until the shell has the list as
 // of the last change or is closed. Nothing else would: a chart without live bars starts no runs.
 func (s *Shell) retryDefs() {
-	st := &s.studies
+	st := &s.defs
 	for wait := defsRetryFirst; ; wait = min(2*wait, defsRetryMost) {
 		select {
-		case <-st.ctx.Done():
+		case <-st.defsCtx.Done():
 			return
 		case <-time.After(wait):
 		}
-		ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+		ctx, cancel := context.WithTimeout(st.defsCtx, runTimeout)
 		s.indicatorDefs(ctx, false)
 		cancel()
 		st.defsMu.Lock()
@@ -474,7 +510,7 @@ var defsWaiting func()
 
 // defName is the name of indicator id as the list has it, or id while the list doesn't have it.
 func (s *Shell) defName(id string) string {
-	st := &s.studies
+	st := &s.defs
 	st.defsMu.Lock()
 	defer st.defsMu.Unlock()
 	if d, ok := st.defs[id]; ok {
