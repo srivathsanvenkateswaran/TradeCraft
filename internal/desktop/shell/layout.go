@@ -99,6 +99,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			s.drawEvents(gtx)
 		})
 	}
+	s.syncCrosshair(gtx) // after every chart's own crosshair is known
 	s.layoutDrawBar(gtx)
 	s.layoutDrawToolbar(gtx)
 	s.watchRange()
