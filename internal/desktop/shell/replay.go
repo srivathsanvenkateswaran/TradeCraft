@@ -185,11 +185,13 @@ func (s *Shell) replayFrom(at int64, chartIdx int) {
 	rp.waiting = false
 	s.keyFiltersChanged()
 	s.forEachSlot(func(sl *slot) {
-		if s.replay.on {
-			s.leaveReplay() // its window and pages are for the old start
-		}
-		if s.replaying(sl) {
+		switch {
+		case s.replaying(sl) && s.replay.on:
+			s.restartReplay(at)
+		case s.replaying(sl):
 			s.enterReplay()
+		case s.replay.on:
+			s.leaveReplay()
 		}
 	})
 	rp.start = true
@@ -237,6 +239,25 @@ func (s *Shell) enterReplay() {
 	}
 	pages := rs.lower.pages
 	*rs = replayState{on: true, joined: true, lower: lowerBars{pages: pages}}
+}
+
+// restartReplay readies the chart the shell works on, which replays, for a new start at the moment at. It
+// keeps its cut until the new one shows, so that no bar after either shows meanwhile. A window that doesn't
+// hold the new start gives way to the load's bars, from which a new one is asked for when needed.
+func (s *Shell) restartReplay(at int64) {
+	rs := &s.replay
+	d := s.chart.Data()
+	if !rs.window || d == nil {
+		return
+	}
+	if len(d.Bars) > 0 && at >= replay.End(d.Bars[0].Time, d.Tf) && (rs.joined || at <= rs.to) {
+		return
+	}
+	s.older.stop()
+	nd := *d
+	nd.Bars = rs.loaded
+	s.chart.SetSeries(&nd)
+	rs.data, rs.window, rs.loaded, rs.to, rs.joined, rs.ask = &nd, false, nil, 0, true, pageAsk{}
 }
 
 // leaveReplay shows the chart the shell works on live again: its cut goes, and a chart whose bars are a
