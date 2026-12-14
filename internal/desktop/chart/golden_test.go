@@ -1476,8 +1476,13 @@ func TestLegendPixels(t *testing.T) {
 			starts("the collapse button's arrow", f, ink(img, f, 73.5, 94.5), 9+1+(27-15)/2.0+3)
 			edge := f.plot.Max.X - f.px(8)
 			all := ink(img, f, 0, 600)
-			if all.Max.X > edge || prices.Max.X < edge-f.px(3) {
-				t.Errorf("%g×, %d dp wide: the legend reaches to %d, the prices to %d, and is cut at %d", ratio, width, all.Max.X, prices.Max.X, edge)
+			if all.Max.X > edge {
+				t.Errorf("%g×, %d dp wide: the legend reaches to %d, over its edge at %d", ratio, width, all.Max.X, edge)
+			}
+			// The close and its change are whole at 300, and the close with "…" at 260 (fitPrices).
+			want := map[int]float64{300: 187, 260: 85}[width]
+			if w := float64(prices.Dx()) / f.ratio; math.Abs(w-want) > 8 {
+				t.Errorf("%g×, %d dp wide: the prices are %g dp wide, want about %g", ratio, width, w, want)
 			}
 		}
 	}
