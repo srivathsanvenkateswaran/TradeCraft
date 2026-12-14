@@ -107,7 +107,8 @@ func waitReplay(t *testing.T, ts *testShell) {
 		select {
 		case <-ts.data.woke:
 		case <-deadline:
-			t.Fatal("the replay's step didn't show")
+			sl := ts.slots[0]
+			t.Fatalf("the replay's step didn't show: stepping %v, the first chart's cut known %v, page %+v, update interval page %+v", ts.rp.stepping, sl.replay.cutOK, sl.replay.ask, sl.replay.lower.asked)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

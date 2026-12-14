@@ -339,6 +339,38 @@ func TestUpdateIntervalBuildsTheFormingBar(t *testing.T) {
 	}
 }
 
+// A new start months earlier with an update interval asks for that interval's bars around the new start, a
+// few pages at most, and Forward goes one hour from it.
+func TestAnEarlierStartWithAnUpdateInterval(t *testing.T) {
+	day := testStart.Truncate(24 * time.Hour)
+	daily := barsOf("1D", 300, day.Add(-24*time.Hour))
+	hourly := barsOf("1h", 24*300, testStart.Truncate(time.Hour).Add(-time.Hour))
+	ts := replayShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D"}]}`, func(f *fakeData) {
+		f.tfBars["1D"] = daily
+		f.older = olderFrom(map[string][]series.Candle{"1D": daily, "1h": hourly})
+	})
+	ts.startAt(0, 250)
+	ts.setReplayStep("1h")
+	waitReplay(t, ts)
+	ts.forward(t)
+	n0 := len(ts.data.beforeCalls())
+	at := ts.startAt(0, 100)
+	waitReplay(t, ts)
+	ts.forward(t)
+	for range 20 {
+		ts.w.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	if n := len(ts.data.beforeCalls()) - n0; n > 4 {
+		t.Errorf("the earlier start asked for %d pages", n)
+	}
+	r, _ := ts.slots[0].chart.Replay()
+	want, _ := replay.Forming(hourly, "1h", daily[101].Time, at+3600)
+	if ts.rp.sess.At != at+3600 || r.End != daily[101].Time || r.Forming == nil || *r.Forming != want {
+		t.Errorf("forward from %v went to %v with the cut %+v", time.Unix(at, 0).UTC(), time.Unix(ts.rp.sess.At, 0).UTC(), r)
+	}
+}
+
 func TestComparesAreCutToo(t *testing.T) {
 	t.Skip("needs compare (PR 8)")
 }

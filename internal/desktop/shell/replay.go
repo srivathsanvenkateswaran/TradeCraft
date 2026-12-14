@@ -248,6 +248,11 @@ func (s *Shell) enterReplay() {
 // hold the new start gives way to the load's bars, from which a new one is asked for when needed.
 func (s *Shell) restartReplay(at int64) {
 	rs := &s.replay
+	// The update interval's bars are for the old start: those of the new one are asked for when needed.
+	if lb := &rs.lower; lb.pages != nil {
+		lb.pages.stop()
+	}
+	rs.lower = lowerBars{pages: rs.lower.pages}
 	d := s.chart.Data()
 	if !rs.window || d == nil {
 		return
@@ -770,7 +775,7 @@ func (s *Shell) nextMoment(at int64, step string, now int64) (next int64, ok, wa
 	tf := d.Tf
 	if fs := s.formingStep(tf); fs != "" {
 		lb := &s.replay.lower
-		if !lb.done && lb.to <= replay.End(at, fs) {
+		if lb.from > at || !lb.done && lb.to <= replay.End(at, fs) {
 			s.askLower(at)
 			return 0, false, true
 		}
@@ -857,7 +862,7 @@ func (s *Shell) prepareCut() {
 	if fs := s.formingStep(tf); fs != "" && k+1 < len(bars) && bars[k+1].Time < at {
 		open := bars[k+1].Time
 		lb := &rs.lower
-		if !lb.done && (lb.to < at || lb.from > open) {
+		if lb.from > open || !lb.done && lb.to < at {
 			s.askLower(open)
 			if !lb.none {
 				return

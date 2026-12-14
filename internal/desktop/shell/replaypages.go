@@ -237,14 +237,16 @@ func (s *Shell) addLower(p olderPage) {
 	bars, _ := cleanBars(slices.Clone(p.bars))
 	dur := replay.Duration(lb.tf)
 	from := p.end - int64(replayPage)*dur
-	if len(lb.bars) == 0 || from > lb.to {
-		lb.bars, lb.from = bars, from
-	} else {
-		lb.bars = joinNewer(lb.bars, bars)
-	}
 	if len(bars) < replayPage {
-		lb.from = min(lb.from, p.end-int64(len(bars))*dur) // the source ran out: what is there is all
+		from = min(from, p.end-int64(len(bars))*dur) // the source ran out: what is there is all
 	}
-	lb.to = max(lb.to, p.end)
+	switch {
+	case len(lb.bars) == 0 || from > lb.to || p.end < lb.from: // apart from what there is: in its place
+		lb.bars, lb.from, lb.to = bars, from, p.end
+	case from < lb.from: // an older page
+		lb.bars, lb.from, lb.to = joinOlder(bars, lb.bars), from, max(lb.to, p.end)
+	default:
+		lb.bars, lb.to = joinNewer(lb.bars, bars), max(lb.to, p.end)
+	}
 	lb.done = lb.to > s.cfg.Now().Unix()
 }
