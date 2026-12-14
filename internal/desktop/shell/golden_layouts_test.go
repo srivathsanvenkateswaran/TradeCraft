@@ -45,6 +45,11 @@ func init() {
 		ts.w.Frame()
 		ts.w.Frame()
 	}}
+	goldenPoses["layouts-globe-menu"] = goldenScene{crop: image.Pt(420, 800), pose: func(t *testing.T, ts *testShell, _ float32) {
+		ts.setDrawingsSync(syncLayout)
+		ts.w.Frame()
+		ts.openStrip(t, "sync")
+	}}
 	goldenPoses["layouts-load"] = goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
 		dailyLayouts(t, ts)
 		ts.openLoadDialog()

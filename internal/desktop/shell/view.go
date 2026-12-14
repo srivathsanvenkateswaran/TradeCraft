@@ -506,7 +506,7 @@ func (s *Shell) sync() {
 	}
 	s.cfg.State.View(func(st *state.State) {
 		for i := range views {
-			views[i].Drawings, views[i].drawingsAs = drawingsOf(st, views[i].Symbol)
+			views[i].Drawings, _, views[i].drawingsAs = s.readDrawings(st, views[i].Pane, views[i].Symbol)
 		}
 	})
 	// The text box on the chart ends before the chart shows another symbol, interval or type, its text written

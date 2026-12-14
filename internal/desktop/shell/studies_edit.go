@@ -116,8 +116,8 @@ func (s *Shell) removeIndicator(uid string) {
 		r := &removedIndicators{Inds: cloneIndicators(inds[k : k+1]), At: []int{k}}
 		kept := slices.Delete(cloneIndicators(inds), k, k+1)
 		s.editPane(st, s.shown.Pane, func(p *state.Pane) { p.Indicators = kept })
-		own, others := paneDrawingsGone(st, []string{uid}, sym)
-		e = &undoEntry{Label: "remove indicator", Symbol: sym, Changes: own, Others: others, Indicators: r}
+		own, others, scopes := s.paneDrawingsGone(st, []string{uid}, sym)
+		e = &undoEntry{Label: "remove indicator", Symbol: sym, Changes: own, Others: others, Indicators: r, Scopes: scopes}
 		if len(own) == 0 {
 			e.Symbol = "" // the pane's indicators belong to no symbol, as removeAll's
 		}

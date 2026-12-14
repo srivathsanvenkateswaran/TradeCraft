@@ -419,7 +419,7 @@ func TestBottomBarUnderADialog(t *testing.T) {
 func TestClockMenuByKeyboard(t *testing.T) {
 	ist := time.FixedZone("", 5*3600+1800)
 	ts := clockShell(t, hourly, ist, closedBars, image.Pt(300, 800), 1)
-	for i := 0; i < 40 && !ts.bottom.clock.Focused(); i++ {
+	for i := 0; i < 60 && !ts.bottom.clock.Focused(); i++ {
 		ts.w.Press(key.NameTab, 0)
 	}
 	if !ts.bottom.clock.Focused() {

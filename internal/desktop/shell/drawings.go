@@ -125,13 +125,22 @@ func (s *Shell) editSteps(steps ...step) []drawings.Change {
 func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), steps ...step) []drawings.Change {
 	var all []drawings.Change
 	var entries []undoEntry
+	p := s.shown.Pane
 	write(func(st *state.State) {
-		list, _ := drawingsOf(st, sym)
+		list, scopes, _ := s.readDrawings(st, p, sym)
+		scopeOf := scopeFrom(st, scopes, nil)
 		changed := false
 		for _, sp := range steps {
 			next := sp.Fn(slices.Clone(list))
 			if cs := drawings.Diff(list, next); len(cs) > 0 {
-				entries = append(entries, undoEntry{Label: sp.Label, Symbol: sym, Changes: cs})
+				// A new drawing goes where settings.drawingsSync says; the entry names where each is kept (H1).
+				kept := map[string]drawScope{}
+				for _, c := range cs {
+					if c.ID != "" {
+						kept[c.ID] = scopeOf(c.ID)
+					}
+				}
+				entries = append(entries, undoEntry{Label: sp.Label, Symbol: sym, Changes: cs, Scopes: kept})
 				all = append(all, cs...)
 				changed = true
 			}
@@ -140,10 +149,7 @@ func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), st
 		if !changed {
 			return
 		}
-		if st.Drawings == nil {
-			st.Drawings = state.NewOrdered[[]state.Drawing]()
-		}
-		st.Drawings.Set(sym, list)
+		s.writeDrawings(st, p, sym, list, scopeOf)
 	})
 	for _, e := range entries {
 		s.pushUndo(e)
@@ -278,7 +284,7 @@ func (s *Shell) removeSelectedDrawing() bool {
 func (s *Shell) removeDrawing(id string) {
 	var name string
 	s.cfg.State.View(func(st *state.State) {
-		list, _ := drawingsOf(st, s.shown.Symbol)
+		list, _, _ := s.readDrawings(st, s.shown.Pane, s.shown.Symbol)
 		if i := indexOf(list, id); i >= 0 {
 			name = toolName(list[i])
 		}

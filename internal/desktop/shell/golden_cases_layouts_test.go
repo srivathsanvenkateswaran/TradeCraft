@@ -9,5 +9,6 @@ func init() {
 		"layouts-save-dialog", // the first save of an Unnamed layout, a name typed
 		"layouts-rename",      // the rename dialog of Daily
 		"layouts-load",        // the Load layout dialog with three layouts, the pointer on the second
+		"layouts-globe-menu",  // the drawing column's globe and its menu, new drawings synced in layout
 	)
 }

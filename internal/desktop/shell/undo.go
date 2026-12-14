@@ -38,23 +38,36 @@ type undoEntry struct {
 	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
 	// that went (paneDrawingsGone).
 	Others map[string][]drawings.Change
+	// Scopes is where each drawing that the changes name was kept (H1): its own chart's list, the layout's or
+	// the global one, which undo puts it back into. The chart's own is that of the entry's slot.
+	Scopes map[string]drawScope
+	// Moved is a drawing's move between those lists (setDrawingScope).
+	Moved *scopeMove
 }
 
-// paneDrawingsGone takes out of st the drawings in the panes of the indicators uids, on every symbol, as
-// TradingView removes a pane's drawings with its indicator (P: not tried with drawings on another symbol). It
-// returns the changes of sym's drawings and those of the others.
-func paneDrawingsGone(st *state.State, uids []string, sym string) (own []drawings.Change, others map[string][]drawings.Change) {
-	if st.Drawings == nil || len(uids) == 0 {
-		return nil, nil
+// paneDrawingsGone takes out of st the drawings in the panes of the indicators uids, on every symbol and from
+// each of the three lists the chart shows (H1), as TradingView removes a pane's drawings with its indicator
+// (P: not tried with drawings on another symbol). It returns the changes of sym's drawings and those of the
+// others, and where each drawing taken was kept, for undo.
+func (s *Shell) paneDrawingsGone(st *state.State, uids []string, sym string) (own []drawings.Change, others map[string][]drawings.Change, scopes map[string]drawScope) {
+	if len(uids) == 0 {
+		return nil, nil, nil
 	}
-	for _, k := range st.Drawings.Keys() {
-		list, _ := drawingsOf(st, k)
+	p := s.shown.Pane
+	for _, k := range s.symbolsWithDrawings(st, p) {
+		list, was, _ := s.readDrawings(st, p, k)
 		kept := slices.DeleteFunc(slices.Clone(list), func(d state.Drawing) bool { return d.Pane != nil && slices.Contains(uids, *d.Pane) })
 		cs := drawings.Diff(list, kept)
 		if len(cs) == 0 {
 			continue
 		}
-		st.Drawings.Set(k, kept)
+		s.writeDrawings(st, p, k, kept, scopeFrom(st, was, nil))
+		for id, sc := range scopesOf(cs, was, nil) {
+			if scopes == nil {
+				scopes = map[string]drawScope{}
+			}
+			scopes[id] = sc
+		}
 		if k == sym {
 			own = cs
 			continue
@@ -64,7 +77,7 @@ func paneDrawingsGone(st *state.State, uids []string, sym string) (own []drawing
 		}
 		others[k] = cs
 	}
-	return own, others
+	return own, others, scopes
 }
 
 // uidsOf is the uids of inds.
@@ -368,18 +381,19 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 				done++
 			}
 		}
+		p := sl.shown.Pane
 		apply := func(sym string, cs []drawings.Change) {
-			list, _ := drawingsOf(st, sym)
+			list, scopes, _ := s.readDrawings(st, p, sym)
 			out, n, b := drawings.Try(list, cs, back)
 			stopped += b
 			if n == 0 {
 				return
 			}
 			done += n
-			if st.Drawings == nil {
-				st.Drawings = state.NewOrdered[[]state.Drawing]()
-			}
-			st.Drawings.Set(sym, out)
+			s.writeDrawings(st, p, sym, out, scopeFrom(st, scopes, e.Scopes))
+		}
+		if e.Moved != nil && s.applyMove(st, p, e.Symbol, e.Moved, back) {
+			done++
 		}
 		if len(e.Changes) > 0 {
 			apply(e.Symbol, e.Changes)
