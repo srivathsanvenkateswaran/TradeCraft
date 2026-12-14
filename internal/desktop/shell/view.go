@@ -481,6 +481,7 @@ func (s *Shell) sync() {
 		win = viewOf(st, s.layoutID)
 		win.Theme = s.withShownTheme(win.Theme)
 		g = gridViewOf(st, s.layoutID)
+		s.book.open = layouts.OpenOf(st, s.layoutID)
 	})
 	s.leaveLayout()
 	oldTheme, first := s.slots[0].shown.Theme, !s.synced

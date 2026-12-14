@@ -411,10 +411,21 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if !ts.gridMenu.button.Focused() {
 		t.Error("the thirteenth Tab didn't reach Layout setup")
 	}
+	// Save and Manage layouts.
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if !ts.book.button.save.Focused() {
+		t.Error("the fourteenth Tab didn't reach Save")
+	}
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if !ts.book.button.more.Focused() {
+		t.Error("the fifteenth Tab didn't reach Manage layouts")
+	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()
 	if r := button(t, ts.w, settingsName); !ts.header.settings.Focused() || r.Max.X > 300 {
-		t.Errorf("the fourteenth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
+		t.Errorf("the sixteenth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
 	}
 	// The dot is no stop: the next are the drawing column's buttons, which a narrow window keeps (30.8),
 	// then two of the bottom bar's, which in a window this narrow has the ranges' menu button and the clock.
@@ -565,15 +576,15 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(56, 42) || r.Max.Y != 761 || r.Max.X != side.Min.X || side.Empty() {
 		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
-	// Everything fits at 807, with Undo and Redo and Layout setup after its separator: nothing is left out
-	// and nothing scrolls.
-	ts.w.Resize(image.Pt(807, 800))
+	// Everything fits at 896, with Undo and Redo, Layout setup, Save and Manage layouts after its separator:
+	// nothing is left out and nothing scrolls.
+	ts.w.Resize(image.Pt(896, 800))
 	ts.w.Frame()
-	if r := ts.header.dotRect; r.Max.X != 807 {
+	if r := ts.header.dotRect; r.Max.X != 896 {
 		t.Errorf("the status is at %v", r)
 	}
 	if ts.header.most != 0 {
-		t.Errorf("at 807 the header can scroll by %d", ts.header.most)
+		t.Errorf("at 896 the header can scroll by %d", ts.header.most)
 	}
 
 	// Narrower than its content the header keeps every item and scrolls sideways, as tradingview.com's

@@ -66,10 +66,15 @@ type book struct {
 	left bool // the shell was bound to another layout since the last sync
 	// asked is the name dialog that askLayoutName opened last (layoutdialogs.go).
 	asked layoutNameKind
+	// open is the shell's layout as of the last sync, which the header draws from.
+	open   layouts.Open
+	button saveButton       // savebutton.go
+	name   layoutNameDialog // layoutdialogs.go
+	load   loadDialog       // loaddialog.go
 }
 
-// askLayoutName opens the dialog that asks a layout's name for kind.
-func (s *Shell) askLayoutName(kind layoutNameKind) { s.book.asked = kind }
+// beforeLeaving runs then, which leaves the shell's layout for another.
+func (s *Shell) beforeLeaving(then func()) { then() }
 
 // openLayout opens layout id in this shell: one update that sets layoutId and the layout's opened time, and
 // binds the shell to it. No chart is copied anywhere. The layout already shown, or one that isn't there,

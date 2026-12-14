@@ -239,6 +239,7 @@ func New(cfg Config) *Shell {
 	s.initGoTo()
 	s.initDesktopSettings()
 	s.initLayoutMenu()
+	s.initSaveButton()
 	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()

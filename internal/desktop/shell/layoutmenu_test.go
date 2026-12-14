@@ -42,13 +42,13 @@ func (ts *testShell) openLayoutNow() layouts.Open {
 	return o
 }
 
-// The button is in the header's right group, 38 × 38, before Settings and its separator (31.1).
+// The button is in the header's right group, 38 × 38, before Save, Manage layouts, a separator and Settings (31.1).
 func TestTheLayoutButtonIsInTheRightGroup(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.w.Frame()
 	r := ts.headerItemRect("layout")
 	settings := button(t, ts.w, settingsName)
-	if r.Dx() != 38 || r.Dy() != 38 || r.Max.X != settings.Min.X-separatorWidth {
+	if r.Dx() != 38 || r.Dy() != 38 || r.Max.X != ts.headerItemRect("save").Min.X || ts.headerItemRect("layouts").Max.X != settings.Min.X-separatorWidth {
 		t.Errorf("Layout setup at %v, Settings at %v", r, settings)
 	}
 	if got := button(t, ts.w, "Layout setup"); got != r {
