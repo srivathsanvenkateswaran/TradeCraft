@@ -6,8 +6,8 @@
 // `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
 // when the page loaded (`layoutId`). This page keeps `layouts` as it found them and sends its charts as
 // ever, with the id of that layout in a header (layoutHeaders): the server puts them into that layout,
-// also when another one has been opened since. Without a layout to put them in it refuses the PATCH, and
-// the page must be reloaded (see Saver.done).
+// also when another one has been opened since. Without a layout to put them in it refuses the PATCH. From
+// then on the page sends everything but its charts, and must be reloaded to save those (see Saver.done).
 
 import { mergeDrawings, same } from "./drawings-merge.js";
 
@@ -58,6 +58,10 @@ export function snapshot(state) {
   const { drawings, ...rest } = state;
   return { keys: texts(rest), drawings: texts(drawings) };
 }
+
+// The top-level keys that hold the charts: the server's copy of one layout, once it has layouts.
+const CHART_KEYS = ["layout", "panes", "active"];
+const chartsText = (state) => JSON.stringify(CHART_KEYS.map((k) => state?.[k] ?? null));
 
 // The values of obj whose text isn't in sent, and null for those that are gone. null when there are none.
 function changes(sent, now, obj) {
@@ -126,7 +130,8 @@ const KEEPALIVE_BYTES = 60000;
  *                           status 409
  *   onError(e)              a save failed. Called once for the edits made since the last time. With
  *                           e.staleLayout the server refused the page's charts because they can't be
- *                           put in a layout, and nothing more is sent: the page must be reloaded
+ *                           put in a layout. They aren't sent again and the rest is: the page must
+ *                           be reloaded to save charts
  *   fetchDrawings()         resolves to { rev, drawings }: the server's drawings and their
  *                           revision. Given, a changed symbol's list is merged with the server's
  *                           current one before it is sent (see sendMerged), so a stale list from
@@ -152,18 +157,31 @@ export class Saver {
     this.failing = false; // the last save failed, and its changes still wait
     this.told = false;
     // The server refused this page's charts: it keeps them in layouts, and has none for these (the page
-    // was loaded before there were layouts, or its layout was deleted). Trying again can't work, and what
-    // the page shows is no longer what is saved, so it sends nothing more.
+    // was loaded before there were layouts, or its layout was deleted). Trying again can't work, so
+    // `layout`, `panes` and `active` are sent no more. The watchlists, the settings, the drawings and
+    // every other key are saved as before: they belong to no layout.
     this.stale = false;
+    this.refused = ""; // the charts at the refusal, or at the last chartsChanged since
     this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PATCHes
   }
 
   /** Something in the state was changed. It is sent after a pause. */
   changed() {
-    if (this.stale) return;
     this.dirty = true;
     this.told = false;
     this.later(this.delay);
+  }
+
+  /**
+   * After a refusal for the layout: whether the charts are other than at the last call, or at the
+   * refusal. Such a change isn't saved, and the page says so again.
+   */
+  chartsChanged() {
+    if (!this.stale) return false;
+    const now = chartsText(this.state);
+    const changed = now !== this.refused;
+    this.refused = now;
+    return changed;
   }
 
   /** The page filled in a default under a top-level key. That alone is nothing to send. */
@@ -184,7 +202,7 @@ export class Saver {
 
   /** Sends the changes now, or after the PATCH that is under way. */
   async save() {
-    if (this.stale || !this.dirty || this.saving || this.underway.all) return;
+    if (!this.dirty || this.saving || this.underway.all) return;
     clearTimeout(this.timer);
     this.saving = true;
     let error;
@@ -216,17 +234,24 @@ export class Saver {
     // With drawings merging on, unsent drawings are never safe to send from here: they would go
     // out as this page's stale whole list (see sendLeaving). They are still waiting, or a merged
     // save is between reading the server's lists and its answer, so the changes can still get lost.
-    if (this.stale) return true; // nothing of this page can be saved any more, and its user was told
     const drawingsWaiting = !!this.fetchDrawings &&
-      (this.mergedSends > 0 || !!changedKeys(this.sent, this.state).patch?.drawings);
+      (this.mergedSends > 0 || !!this.changes().patch?.drawings);
     if (this.failing) this.save();
     else if (this.dirty) this.send(true).then(() => this.done(), (e) => this.done(e));
     return !drawingsWaiting && !this.failing && !this.underway.others;
   }
 
+  // changedKeys since the last PATCH, without the charts once the server has refused them (see `stale`).
+  changes() {
+    const { patch, next } = changedKeys(this.sent, this.state);
+    if (!patch || !this.stale) return { patch, next };
+    for (const k of CHART_KEYS) delete patch[k];
+    return { patch: Object.keys(patch).length ? patch : null, next };
+  }
+
   async send(leaving = false) {
     this.dirty = false;
-    const { patch, next } = changedKeys(this.sent, this.state);
+    const { patch, next } = this.changes();
     if (!patch) return;
     if (this.fetchDrawings && patch.drawings && !leaving) return this.sendMerged(patch, next);
     if (this.fetchDrawings && patch.drawings && leaving) return this.sendLeaving(patch, next);
@@ -401,16 +426,14 @@ export class Saver {
   }
 
   done(error) {
-    if (error?.staleLayout) {
-      // Not tried again: see `stale`. Said also when another failure was said for these edits.
-      const first = !this.stale;
+    if (error?.staleLayout && !this.stale) {
+      // Said also when another failure was said for these edits. The PATCH changed nothing on the server,
+      // so what it had beside the charts goes again, now, and isn't a failure of the server's.
       this.stale = true;
-      this.failing = true;
-      clearTimeout(this.timer);
-      if (first) this.onError(error);
-      return;
+      this.refused = chartsText(this.state);
+      this.onError(error);
+      error = undefined;
     }
-    if (this.stale) return;
     this.failing = !!error && this.dirty;
     if (this.dirty) this.later(error ? this.wait : 0);
     this.wait = error ? Math.min(2 * this.wait, this.maxRetry) : this.retry;

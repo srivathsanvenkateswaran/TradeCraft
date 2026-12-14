@@ -563,37 +563,86 @@ test("the layout the browser loaded when layoutId names none", () => {
   }
 });
 
-test("a 409 stops the retries and says to reload", async (t) => {
+test("a 409 for the layout says to reload, and the page goes on saving all but its charts", async (t) => {
   const state = layoutsFixture();
   const patches = [], errors = [];
   const refusal = () => Object.assign(new Error("the layout was opened elsewhere; reload to go on"), { status: 409, staleLayout: true });
+  const charts = (patch) => ["layout", "panes", "active"].some((k) => Object.hasOwn(patch, k));
   const saver = new Saver({
     state,
     ready: async () => {},
-    patch: (patch) => (patches.push(structuredClone(patch)), Promise.reject(refusal())),
+    // The server's rule: a PATCH with the charts is refused whole, one without them is taken.
+    patch: (patch) => (patches.push(structuredClone(patch)), charts(patch) ? Promise.reject(refusal()) : Promise.resolve()),
     onError: (e) => errors.push(e),
   });
   const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  assert.equal(saver.chartsChanged(), false);
   state.panes[0].tf = "15m";
+  state.watchlists.Main.push("US:MSFT");
   saver.changed();
   await tick(400);
-  assert.equal(patches.length, 1);
   assert.equal(errors.length, 1);
   assert.equal(errors[0].staleLayout, true);
   assert.equal(saver.stale, true);
-  // It isn't tried again, however long the page stays, and later edits aren't sent either.
+  // The refused PATCH changed nothing, so the watchlists go again at once, without the charts.
+  await tick(0);
+  assert.equal(patches.length, 2);
+  assert.deepEqual(Object.keys(patches[0]).sort(), ["panes", "watchlists"]);
+  assert.deepEqual(patches[1], { watchlists: state.watchlists });
+  // The charts aren't tried again, however long the page stays.
   await tick(5000);
   await tick(60000);
-  state.watchlists.Main.push("US:MSFT");
+  assert.equal(patches.length, 2);
+  // A later edit of a chart sends nothing, and the page is told once per edit to say so again.
+  assert.equal(saver.chartsChanged(), false);
+  state.panes[0].tf = "1h";
   saver.changed();
-  await tick(60000);
-  await saver.save();
-  assert.equal(patches.length, 1);
+  assert.equal(saver.chartsChanged(), true);
+  assert.equal(saver.chartsChanged(), false);
+  await tick(400);
+  assert.equal(patches.length, 2);
+  // A later edit of anything else is saved as ever.
+  state.settings = { ...state.settings, theme: "light" };
+  state.active = 1;
+  saver.changed();
+  await tick(400);
+  assert.equal(patches.length, 3);
+  assert.deepEqual(patches[2], { settings: state.settings });
   assert.equal(errors.length, 1);
-  // Leaving sends nothing, and the browser has nothing to ask: the reload is what the page asked for.
+  // Leaving has nothing left to send but the charts, which a reload is for.
   assert.equal(saver.leave(), true);
   await settle();
-  assert.equal(patches.length, 1);
+  assert.equal(patches.length, 3);
+});
+
+test("after a 409 for the layout the page still saves its drawings", async (t) => {
+  const state = layoutsFixture();
+  const server = { rev: "r1", drawings: {} };
+  const patches = [], errors = [];
+  const saver = new Saver({
+    state,
+    ready: async () => {},
+    patch: async (patch, _keepalive, rev) => {
+      patches.push(structuredClone(patch));
+      if (["layout", "panes", "active"].some((k) => Object.hasOwn(patch, k)))
+        throw Object.assign(new Error("reload to go on"), { status: 409, staleLayout: true });
+      if (patch.drawings) {
+        assert.equal(rev, server.rev);
+        Object.assign(server.drawings, patch.drawings);
+      }
+    },
+    fetchDrawings: async () => structuredClone(server),
+    onError: (e) => errors.push(e.message),
+  });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  state.active = 0;
+  (state.drawings ||= {})["US:AAPL"] = [{ id: "d1", type: "hline", points: [{ t: 1, p: 2 }] }];
+  saver.changed();
+  await tick(400);
+  await tick(0);
+  assert.deepEqual(errors, ["reload to go on"]);
+  assert.deepEqual(server.drawings["US:AAPL"], state.drawings["US:AAPL"]);
+  assert.equal(patches.some((p, i) => i > 0 && Object.hasOwn(p, "active")), false);
 });
 
 test("a refusal for the layout comes after another failure of the same edits", async (t) => {

@@ -18,7 +18,7 @@ import { activeList } from "./watchlist.js";
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 // What the page says when the server refused its charts for good (see persist.js, Saver.stale).
-const STALE_LAYOUT = "Not saved: the layouts were changed elsewhere since this tab was loaded, and its charts no longer belong to one. Reload the page to go on. Changes made here since then aren't saved.";
+const STALE_LAYOUT = "Charts not saved: the layouts were changed elsewhere since this tab was loaded, and its charts no longer belong to one. Reload the page to go on. Changes to the charts made here since then aren't saved; watchlists, settings and drawings still are.";
 
 const DEFAULT_WATCHLISTS = {
   Main: [
@@ -145,9 +145,10 @@ class App {
   }
   persist() {
     this.collectPanes();
-    if (this.saver?.stale) this.toast(STALE_LAYOUT, "err", 8000);
-    else if (this.saver) this.saver.changed();
-    else this.toast("Not saved: your charts, lists and drawings couldn't be loaded. Reload the page to try again.", "err");
+    if (this.saver) {
+      this.saver.changed();
+      if (this.saver.chartsChanged()) this.toast(STALE_LAYOUT, "err", 8000);
+    } else this.toast("Not saved: your charts, lists and drawings couldn't be loaded. Reload the page to try again.", "err");
   }
   /** A value for a key that has none. Until it is changed it isn't saved, so that looking at the paper
    * account in one tab doesn't reset the account of another. */
