@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"image"
@@ -389,6 +390,40 @@ func TestShellDrawingsFlag(t *testing.T) {
 		t.Errorf("the state has %d drawings", n)
 	}
 	for _, args := range []string{"-fixture x -drawings 5", "-shell -fixture x -drawings -1", "-shell -fixture x -drawings x"} {
+		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
+			t.Errorf("%s was taken", args)
+		}
+	}
+}
+
+// -grid 16c4 lays the measured shell out in sixteen charts, each on its own 3,000 bars of the fixture, for
+// docs/desktop-perf.md's "Stage 3: many charts".
+func TestShellGridFlag(t *testing.T) {
+	noServer(t)
+	o := mustParse(t, "-shell", "-fixture", fixtureFile, "-grid", "16c4")
+	m, _ := openTestMeasured(t, o)
+	var panes int
+	var grid string
+	m.state.View(func(st *state.State) {
+		panes = len(st.Panes)
+		if st.Layout != nil {
+			grid = *st.Layout
+		}
+	})
+	if panes != 16 || grid != "16" { // the browser's id of 16c4
+		t.Errorf("%d panes in grid %q", panes, grid)
+	}
+	bars, err := fixture.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := fixtureData{bars}
+	a, _ := d.Candles(context.Background(), fixture.Symbol, fixture.Tf, 3000)
+	b, _ := d.Candles(context.Background(), fixture.Symbol+"~2", fixture.Tf, 3000)
+	if len(b.Candles) != 3000 || b.Candles[2999].Time != a.Candles[2999-1500].Time {
+		t.Error("the third chart's bars aren't 1,500 bars earlier")
+	}
+	for _, args := range []string{"-fixture x -grid 4", "-shell -fixture x -grid 7x"} {
 		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
 			t.Errorf("%s was taken", args)
 		}

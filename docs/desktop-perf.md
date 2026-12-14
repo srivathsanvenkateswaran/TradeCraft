@@ -321,6 +321,29 @@ when the drawings are first laid out.
 
 Not measured, because they take a person: a live symbol with 200 drawings for 60 s, and dragging one drawing.
 
+## Stage 3: many charts
+
+A window shows up to 16 charts. Each chart records its body and replays it, so a frame in which one chart pans
+or only the pointer moves builds that chart's body alone (`TestPanningOneChartBuildsOneBody`), 16 idle charts ask
+for no frame but the bottom bar's clock's (`TestSixteenChartsAskForNoFrames`), and at most four loads run at
+once, the active chart's first (`TestAtMostFourLoadsAtOnce`). A chart hidden under a maximized one asks for no
+frame for its live bars (`TestHiddenChartsAskForNoFrames`).
+
+The overview's bounds for a grid, at 1280 × 800 and 2×, each chart on its own 3,000 bars of the fixture:
+
+| What | Bound | Checked by | Measured |
+|---|---|---|---|
+| 16 charts idle for 10 s | no frame but the clock's | `TestSixteenChartsAskForNoFrames`; `perf.sh grid` | test passes; the window's run is to come |
+| The pointer over one of 16 charts | no body built again; the frame's op build p99 at most 2.0 ms over one chart's (CI 4.0 ms) | `TestGridOpBuildBudget` | on a busy M4 with `TRADECRAFT_PERF_BUDGET=ci`, not a measured run: p99 310 µs with 16 charts, 221 µs with one |
+| Panning one of 16 charts | that chart's body only; frame p99 at most 8 ms | `TestPanningOneChartBuildsOneBody`; `perf.sh grid` | test passes; the window's run is to come |
+| Footprint of 16 idle charts | at most 450 MB (P) | `perf.sh grid` | to come |
+
+`perf.sh grid` opens the window as `-shell -fixture … -grid 16c4`: sixteen charts, each a slice of the fixture
+that ends a quarter of 3,000 bars before the one before it (`fixtureData`, "DEMO~3"). It measures idle (footprint at
+20 s and 29 s, CPU and frames over 10 s) and panning the active chart with 1,280 bars in view while the other 15
+stay still. The pointer over one chart with the crosshair synced comes with PR 6's sync; until then the shell's
+`TestGridOpBuildBudget` times the pointer over one chart in a test window, and CI's perf job runs it.
+
 ## Generated fixture
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the

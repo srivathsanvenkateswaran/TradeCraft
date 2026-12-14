@@ -115,8 +115,9 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 		s.navTooltip(gtx, s.rect.Min)
 		s.pressOnChart(gtx, s.rect)
 	})
-	s.layoutSplitters(gtx, r.chart) // over the charts' edges
-	s.layoutTextBox(gtx) // over the chart, and its handler for presses
+	// The splitters over the charts' edges, then the text box over the chart with its handler for presses.
+	s.layoutSplitters(gtx, r.chart)
+	s.layoutTextBox(gtx)
 	s.forEachSlot(func(sl *slot) {
 		if s.hidden(sl) {
 			return

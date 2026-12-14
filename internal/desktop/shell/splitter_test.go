@@ -15,7 +15,7 @@ import (
 // columnGap is the middle of the gap between slots i and j side by side, at a height of the first.
 func (ts *testShell) columnGap(i, j int) (float32, float32) {
 	a, b := ts.slots[i].rect, ts.slots[j].rect
-	return float32(a.Max.X+b.Min.X) / 2, float32(a.Min.Y+a.Dy()/2)
+	return float32(a.Max.X+b.Min.X) / 2, float32(a.Min.Y + a.Dy()/2)
 }
 
 // rowGap is the middle of the gap between slots i and j one above the other.

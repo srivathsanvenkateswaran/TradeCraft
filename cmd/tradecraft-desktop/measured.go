@@ -26,6 +26,7 @@ import (
 
 	"tradecraft/internal/desktop/bench"
 	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/pinch"
 	"tradecraft/internal/desktop/shell"
@@ -65,6 +66,9 @@ func parseIndicators(s string) ([]measuredIndicator, error) {
 
 // fixtureData is the measured shell's shell.Data: the fixture's bars for any symbol, on the fixture's
 // timeframe only, and ta's built-in indicators. It has no feed, no quotes, no search and no data sources.
+//
+// A symbol with a slice number after the fixture's, "DEMO~3", has bars that end that many times a quarter of
+// the limit earlier: the charts of a grid (-grid) each have their own bars, as charts of their own symbols do.
 type fixtureData struct {
 	bars []series.Candle
 }
@@ -74,8 +78,14 @@ func (f fixtureData) Candles(_ context.Context, symbol, tf string, limit int) (s
 	if tf != fixture.Tf {
 		return series.Chart{}, fmt.Errorf("the measured shell has %s bars only", fixture.Tf)
 	}
-	n := min(limit, len(f.bars))
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: fixture.Provider, Candles: f.bars[len(f.bars)-n:], Reached: n == len(f.bars)}, nil
+	end := len(f.bars)
+	if _, k, ok := strings.Cut(symbol, "~"); ok {
+		if i, err := strconv.Atoi(k); err == nil && i > 0 {
+			end = max(min(limit, end), end-i*limit/4)
+		}
+	}
+	n := min(limit, end)
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: fixture.Provider, Candles: f.bars[end-n : end], Reached: n == end}, nil
 }
 
 // CandlesBefore is the fixture's bars before end.
@@ -162,6 +172,19 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 			"symbol": fixture.Symbol, "tf": fixture.Tf, "type": o.typ.ID(), "indicators": inds,
 		}},
 		"settings": map[string]any{"theme": o.theme.Name, "volume": o.volume, "bars": series.MaxBars},
+	}
+	if o.grid != "" { // -grid: as many charts, each on its own slice of 3,000 bars
+		g, _ := layouts.Of(o.grid)
+		panes := make([]any, g.Count)
+		for i := range panes {
+			sym := fixture.Symbol
+			if i > 0 {
+				sym += "~" + strconv.Itoa(i)
+			}
+			panes[i] = map[string]any{"symbol": sym, "tf": fixture.Tf, "type": o.typ.ID(), "indicators": inds}
+		}
+		st["layout"], st["panes"] = state.BrowserGrid(o.grid), panes // the top-level key has the browser's id
+		st["settings"].(map[string]any)["bars"] = 3000
 	}
 	if o.drawings > 0 { // -drawings: all 17 tools in turn over the last bars (bench.Drawings)
 		st["drawings"] = map[string]any{fixture.Symbol: bench.Drawings(bars, o.drawings)}

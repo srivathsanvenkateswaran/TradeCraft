@@ -56,6 +56,7 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/version"
 )
@@ -122,6 +123,7 @@ type options struct {
 	shell      bool                // -shell: the app's window on the fixture, for measurements (measured.go)
 	indicators []measuredIndicator // -indicators: on the measured shell's chart
 	drawings   int                 // -drawings: generated drawings on the measured shell's chart
+	grid       string              // -grid: the measured shell's grid of charts, TradingView's id
 }
 
 // parseFlags reads the command line without the program's name. With -h it prints the flags to help and
@@ -167,6 +169,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs.BoolVar(&o.shell, "shell", false, "with -fixture: open the app's window instead of the bare one, on the fixture's bars, with no server, no lock and its state in a temp folder, for measurements")
 	fs.BoolVar(&o.version, "version", false, "print the version and exit")
 	fs.IntVar(&o.drawings, "drawings", 0, "with -shell: put this many generated drawings on the chart, all 17 tools in turn")
+	fs.StringVar(&o.grid, "grid", "", "with -shell: show a grid of charts, TradingView's `id` (16c4 is four by four), each on its own 3,000 bars of the fixture")
 	fs.Func("indicators", "with -shell: the indicators on the chart, as `id[:length],...` (e.g. ema:21,rsi,macd)", func(s string) (err error) {
 		o.indicators, err = parseIndicators(s)
 		return err
@@ -224,6 +227,11 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	if o.drawings < 0 {
 		return nil, fmt.Errorf("-drawings %d isn't a number of drawings", o.drawings)
 	}
+	if set["grid"] {
+		if g, known := layouts.Of(o.grid); !known || g.ID != o.grid {
+			return nil, fmt.Errorf("-grid %q isn't one of TradingView's grids", o.grid)
+		}
+	}
 	if o.shell {
 		return o, checkShell(set)
 	}
@@ -232,6 +240,9 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	if set["drawings"] {
 		return nil, errors.New("-drawings only works with -shell")
+	}
+	if set["grid"] {
+		return nil, errors.New("-grid only works with -shell")
 	}
 	// Every flag but the app's own is 1a's and opens the bare window, except the measurements of idle time
 	// and of the start, which beside the app's own flags measure the app.
@@ -261,7 +272,7 @@ var appMeasures = map[string]bool{"idle": true, "timing": true, "launch-ns": tru
 
 // shellTakes is the flags that go with -shell besides 1a's measurement flags: the shell has no place for
 // the others, and it has no data folder or server for -home and -port.
-var shellTakes = map[string]bool{"shell": true, "fixture": true, "indicators": true, "drawings": true, "type": true, "theme": true, "volume": true}
+var shellTakes = map[string]bool{"shell": true, "fixture": true, "indicators": true, "drawings": true, "grid": true, "type": true, "theme": true, "volume": true}
 
 // checkShell is whether the flags in set go with -shell, which the window then opens.
 func checkShell(set map[string]bool) error {
