@@ -14,11 +14,12 @@ func pageQuery(window js.Value) string { return text(window.Get("location").Get(
 // pagePath is the path the page was opened at, "/app" or "/app/chart/<id>/".
 func pagePath(window js.Value) string { return text(window.Get("location").Get("pathname")) }
 
-// showAddress shows path, the address of the layout the page shows now, in the place of the page's own,
-// without an entry in the history: Back still leaves the page.
+// showAddress shows path, the address of the layout the page shows now, in the place of the page's own, with the
+// query the page was opened with, as TradingView keeps it on /chart/<id>/; without an entry in the history:
+// Back still leaves the page.
 func showAddress(window js.Value, path string) {
 	if h := window.Get("history"); h.Type() == js.TypeObject {
-		h.Call("replaceState", nil, "", path)
+		h.Call("replaceState", nil, "", path+pageQuery(window))
 	}
 }
 

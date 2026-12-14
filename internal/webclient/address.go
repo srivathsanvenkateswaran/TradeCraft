@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"tradecraft/internal/desktop/layouts"
 )
 
 // maxAddress is how long a symbol or an interval in the page's address may be, in bytes. The longest there
@@ -47,14 +49,8 @@ func LayoutOfPath(path string) string {
 	if !ok {
 		return ""
 	}
-	id = strings.TrimSuffix(id, "/")
-	if id == "" || len(id) > 32 {
+	if id = strings.TrimSuffix(id, "/"); !layouts.ValidID(id) {
 		return ""
-	}
-	for _, r := range id {
-		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') {
-			return ""
-		}
 	}
 	return id
 }

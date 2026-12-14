@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"tradecraft/internal/desktop/layouts"
 )
 
 //go:embed dist
@@ -100,16 +102,7 @@ func chartPage(path string) bool {
 	if !ok {
 		return false
 	}
-	id = strings.TrimSuffix(id, "/")
-	if id == "" || len(id) > 32 {
-		return false
-	}
-	for _, r := range id {
-		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') {
-			return false
-		}
-	}
-	return true
+	return layouts.ValidID(strings.TrimSuffix(id, "/"))
 }
 
 func notFound(w http.ResponseWriter) {
