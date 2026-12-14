@@ -1266,3 +1266,30 @@ func TestLegendVolumeRedrawsTheLegend(t *testing.T) {
 		t.Error("the legend wasn't drawn again when its volume was switched on")
 	}
 }
+
+// The sync button is after the title, never over it, whether the prices are beside the title or under it.
+func TestLegendSyncButtonIsAfterTheTitle(t *testing.T) {
+	for _, width := range []int{1000, 500, 436} {
+		c := testChart()
+		c.data.Symbol, c.data.Tf, c.data.Provider = "BINANCE:BTCUSDT", "1h", "Generated"
+		c.SyncIcon = true
+		var r input.Router
+		layoutAt(c, &r, width, 600, 1)
+		var title, sync image.Rectangle
+		for _, h := range c.leg.hits {
+			switch h.act {
+			case ActTitle:
+				title = h.r
+			case ActSync:
+				sync = h.r
+			}
+		}
+		if sync.Empty() || title.Empty() {
+			t.Fatalf("width %d: title %v, sync %v", width, title, sync)
+		}
+		t.Logf("width %d: title %v sync %v", width, title, sync)
+		if sync.Min.X < title.Max.X {
+			t.Errorf("width %d: the sync button %v starts before the title ends %v", width, sync, title)
+		}
+	}
+}
