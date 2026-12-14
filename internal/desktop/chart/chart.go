@@ -106,6 +106,10 @@ type Chart struct {
 	// update and leave it; Close ends what is under way.
 	Wake func()
 
+	// SymbolLabels puts a compare's symbol name before its value on its price scale's label, as the Settings
+	// dialog's "Symbol labels" does (state's Look.SymbolLabels).
+	SymbolLabels bool
+
 	// Notes are the data provider's notes, drawn under the legend's rows.
 	Notes []string
 	// LegendCollapsed hides the legend's rows on the price pane below the prices: the volume and the
@@ -186,6 +190,14 @@ type Chart struct {
 	pick                barPick         // see PickBar
 	sync                syncCross       // see ShowCrosshairAt
 	replay              *Replay         // see SetReplay
+	compares            []CompareSeries // see SetCompares
+	cmpVer              uint64
+	cmp                 []cmpState
+	cmpAt               compareAt
+	cmpPercent          bool            // a compare put the scale in percent
+	cmpMode             scale.Mode      // the mode before it did
+	leftW               int             // the left axis' width in dp, 0 without one (leftaxis.go)
+	leftPx              int             // and in device pixels in the last layout
 	cutBuf              []series.Candle // the cut bars with a forming one (rawBars)
 
 	counting    bool    // see Counting
@@ -776,7 +788,7 @@ func (c *Chart) BodyBuilds() int { return c.bodyBuilds }
 
 // SetHover puts the crosshair at pt, in the chart's local device pixels, as if the pointer
 // were there (for screenshots).
-func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = pt, true }
+func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = c.inPt(pt), true }
 
 // Pan scrolls by dx dp (used by the benchmark).
 func (c *Chart) Pan(dx float64) {
@@ -832,7 +844,7 @@ func (c *Chart) IndexAt(x float32) float64 {
 	if !c.ready() || c.ratio == 0 {
 		return math.NaN()
 	}
-	return c.view.FloatIndex(float64(x) / c.ratio)
+	return c.view.FloatIndex(float64(x-float32(c.leftPx)) / c.ratio)
 }
 
 // PlotWidth is the plot width of the last frame, in dp.
@@ -840,4 +852,4 @@ func (c *Chart) PlotWidth() float64 { return c.view.Width }
 
 // PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
 // chart's origin.
-func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }
+func (c *Chart) PlotRect() image.Rectangle { return c.outRect(c.last.plot) }

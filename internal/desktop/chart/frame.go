@@ -89,6 +89,10 @@ type frame struct {
 	panes []paneFrame
 	// gridSlot is which of the grid's column images drawGrid uses: 0 for the price pane, k+1 for panes[k].
 	gridSlot int
+	// left is the scale of the compares on a price scale of their own, on the left axis, with its ticks; zero
+	// without one.
+	left      scale.PriceScale
+	leftTicks []scale.PriceTick
 	// cut is how many of a study's values are drawn in replay, 0 for all (Chart.valuesEnd).
 	cut int
 	// wholeLines is BatchPaths: a line is one path (see fillPieces).
@@ -196,6 +200,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	if f.lo > f.hi {
 		return NoPrices
 	}
+	c.compareFrame(f)
 
 	// Autoscale on the bars in the strict visible range and the studies' values there, as the price
 	// scale does; drawing covers one bar more each side.
@@ -239,6 +244,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		}
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
+	c.leftScale(f)
 	c.paneScales(f)
 	f.labels = scale.Labels(c.view, &c.marks, c.axisTimes(), c.data.Time)
 	return Ready

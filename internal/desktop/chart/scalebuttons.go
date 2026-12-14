@@ -82,7 +82,7 @@ type scaleState struct {
 func (c *Chart) ScaleButton(pane int, act ScaleAct) (image.Rectangle, bool) {
 	for _, h := range c.modes.hits {
 		if h.pane == pane && h.act == act {
-			return h.r, true
+			return c.outRect(h.r), true
 		}
 	}
 	return image.Rectangle{}, false
@@ -114,7 +114,7 @@ func (c *Chart) ScaleHover() (act ScaleAct, pane int, r image.Rectangle, ok bool
 	if !ok || !c.hovering {
 		return 0, 0, image.Rectangle{}, false
 	}
-	return h.act, h.pane, h.r, true
+	return h.act, h.pane, c.outRect(h.r), true
 }
 
 // ScaleTip is the name of the button that ScaleHover reports, as tradingview.com's tooltips have them, or

@@ -62,6 +62,11 @@ func (c *Chart) paneNumbers(dst []int) []int {
 			dst = append(dst, p)
 		}
 	}
+	for k := range c.compares {
+		if p := c.comparePane(k); p > 0 {
+			dst = append(dst, p)
+		}
+	}
 	slices.Sort(dst)
 	return dst
 }
@@ -142,6 +147,9 @@ func keepLeast(hs []int, least int) {
 // paneOwnerOf is the owner of the indicator pane of Study.Pane num: its first study's ID, or "pane N" for a study
 // without one (paneFrame.owner).
 func (c *Chart) paneOwnerOf(num int) string {
+	if k := num - comparePaneBase; k >= 0 && k < len(c.compares) {
+		return comparePrefix + c.compares[k].Symbol
+	}
 	for i := range c.studies {
 		if c.studies[i].Pane == num {
 			if id := c.studies[i].ID; id != "" {
@@ -269,6 +277,9 @@ func (c *Chart) paneScales(f *frame) {
 				break
 			}
 		}
+		if k := p.pane - comparePaneBase; k >= 0 && k < len(c.compares) {
+			p.dec = c.cmp[k].dec // a compare's pane is in its own prices
+		}
 		minMove := scale.MinMove(p.dec) // the finest step that the labels can write
 		switch {
 		case p.volume:
@@ -387,14 +398,16 @@ func (c *Chart) paneTags(f *frame, k int, dst []axisTag) []axisTag {
 	if p.empty {
 		return dst[:0]
 	}
-	return c.studyTags(f, p.pane, p.h, &p.ps, p, dst[:0])
+	dst = c.studyTags(f, p.pane, p.h, &p.ps, p, dst[:0])
+	return c.compareTags(f, p.pane, p.h, &p.ps, p, dst)
 }
 
 // priceTags is paneTags for the price pane: tradingview.com has a tag for each line of an indicator there
 // too (an EMA's, the three of Bollinger Bands), which the browser version doesn't. They are
 // in the price scale's mode, as the last price is.
 func (c *Chart) priceTags(f *frame, dst []axisTag) []axisTag {
-	return c.studyTags(f, 0, f.plotH, &f.ps, nil, dst[:0])
+	dst = c.studyTags(f, 0, f.plotH, &f.ps, nil, dst[:0])
+	return c.compareTags(f, 0, f.plotH, &f.ps, nil, dst)
 }
 
 // studyTags appends the tags of the studies drawn in pane, which is h dp high and has the scale ps. p is

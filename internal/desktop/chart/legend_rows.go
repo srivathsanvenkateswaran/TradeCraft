@@ -27,7 +27,7 @@ const (
 	legendButtonH = 22.0
 	legendButtonR = 2.0 // of the fill under a button
 	legendIcon    = 18.0
-	legendButtons = 3 // Hide, Settings, Remove; the volume's row has no Settings
+	legendButtons = 4 // Hide, Settings, Remove, and More on a compare's row; the volume's row has no Settings
 	// The box of the buttons is n buttons wide, then 1 dp of margin after the last one and the border.
 	legendBoxExtra = 2
 
@@ -53,6 +53,9 @@ type rowSpec struct {
 	// noSettings leaves Settings out of the buttons: the volume's row, whose volume has no settings yet.
 	noSettings bool
 	loading    bool // loading dots follow
+	// compare is a compare's row (measurements 31.6): its exchange in the name's colour, the More button after
+	// the others, and under the pointer the title and the buttons on the pane's fill with no border.
+	compare bool
 }
 
 // hasRow is whether s has a row in the legend. Every study has one, also while it is hidden, failed or
@@ -83,6 +86,24 @@ func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area imag
 		}
 	}
 	return y + f.px(legendRowH*float64(n))
+}
+
+// compareRows draws a row for each compare of the pane from y down, within area, and returns where they end.
+func (c *Chart) compareRows(gtx layout.Context, f *frame, pane, bar int, area image.Rectangle, y int) int {
+	var buf [4]legendPart
+	for k := range c.compares {
+		if c.comparePane(k) != pane {
+			continue
+		}
+		cs := &c.compares[k]
+		spec := rowSpec{
+			id: comparePrefix + cs.Symbol, parts: c.compareParts(buf[:0], k, bar), args: compareExchange(cs.Symbol) != "",
+			hidden: cs.Hidden, compare: true,
+		}
+		c.legendRow(gtx, f, &spec, area, y)
+		y += f.px(legendRowH)
+	}
+	return y
 }
 
 // studyParts appends to dst what s's row says for display bar bar: the name, the inputs if it has any,
@@ -179,6 +200,9 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 		acts = append(acts, legendAction{ActSettings, icons.Settings})
 	}
 	acts = append(acts, legendAction{ActRemove, icons.Close})
+	if spec.compare {
+		acts = append(acts, legendAction{ActMore, icons.More})
+	}
 	buttons := image.Rectangle{}
 	switch {
 	case spec.id == "":
@@ -192,12 +216,16 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	// The fills: a veil of the pane's colour under the text, and under the pointer the title's box.
 	title := image.Rect(x0, y, titleEnd, y+h)
 	line, rad := f.lineWidth(), f.px(legendRadius)
-	if hovered {
+	switch {
+	case hovered && spec.compare:
+		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
+		paint.FillShape(ops, th.Bg, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
+	case hovered:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
 		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
 		in := image.Rect(title.Min.X+line, title.Min.Y+line, title.Max.X, title.Max.Y-line)
 		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NW: rad - line, SW: rad - line}.Op(ops))
-	} else {
+	default:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(row).Op())
 	}
 
@@ -220,7 +248,10 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	if buttons.Empty() {
 		return
 	}
-	if hovered {
+	switch {
+	case hovered && spec.compare:
+		paint.FillShape(ops, th.Bg, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
+	case hovered:
 		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
 		in := image.Rect(buttons.Min.X, buttons.Min.Y+line, buttons.Max.X-line, buttons.Max.Y-line)
 		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NE: rad - line, SE: rad - line}.Op(ops))

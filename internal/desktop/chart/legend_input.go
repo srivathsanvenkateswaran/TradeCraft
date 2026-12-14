@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -24,6 +25,8 @@ const (
 	ActRemove
 	// ActCollapse is the button under the price pane's rows that hides them and shows them again.
 	ActCollapse
+	// ActMore is a compare row's last button, More, for its menu.
+	ActMore
 
 	// actRow is an indicator's row outside its buttons, which a click does nothing on.
 	actRow LegendAct = 255
@@ -33,7 +36,9 @@ const (
 // indicator, opens its settings, or sets LegendCollapsed.
 type LegendEvent struct {
 	Act   LegendAct
-	Study string // the study's ID, or LegendVolume; "" for ActTitle and ActCollapse
+	Study string // the study's ID, or LegendVolume; "" for ActTitle, ActCollapse and a compare's row
+	// Compare is the symbol of the compare whose row's button it is: Hide, Settings, Remove or More.
+	Compare string
 }
 
 // legendTarget is a part of the legend that takes the pointer: the title, an indicator's row or one of
@@ -118,7 +123,7 @@ func (c *Chart) LegendHover() (act LegendAct, r image.Rectangle, ok bool) {
 	}
 	for _, h := range l.hits {
 		if h.legendTarget == l.hover {
-			return h.act, h.r, true
+			return h.act, c.outRect(h.r), true
 		}
 	}
 	return 0, image.Rectangle{}, false
@@ -136,6 +141,9 @@ func (c *Chart) LegendTip() string {
 		if c.leg.hover.study == LegendVolume && !c.ShowVolume {
 			return "Show"
 		}
+		if k := c.compareOf(c.leg.hover.study); k >= 0 && c.compares[k].Hidden {
+			return "Show"
+		}
 		for i := range c.studies {
 			if c.studies[i].ID == c.leg.hover.study && c.studies[i].Hidden {
 				return "Show"
@@ -146,6 +154,8 @@ func (c *Chart) LegendTip() string {
 		return "Settings"
 	case ActRemove:
 		return "Remove"
+	case ActMore:
+		return "More"
 	case ActCollapse:
 		// TradingView's says "indicator" for one row and "indicators" for more.
 		tip := "Hide indicator"
@@ -213,7 +223,11 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 		case pointer.Release:
 			h, ok := l.at(e.Position)
 			if ok && l.press.ok && h.legendTarget == l.press && l.press.act != actRow {
-				l.events = append(l.events, LegendEvent{Act: l.press.act, Study: l.press.study})
+				ev := LegendEvent{Act: l.press.act, Study: l.press.study}
+				if sym, ok := strings.CutPrefix(ev.Study, comparePrefix); ok {
+					ev.Study, ev.Compare = "", sym
+				}
+				l.events = append(l.events, ev)
 			}
 			l.pos, l.inside, l.press = e.Position, ok, legendTarget{}
 		case pointer.Scroll:

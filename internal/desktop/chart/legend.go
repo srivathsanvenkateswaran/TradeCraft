@@ -383,6 +383,9 @@ type legendKey struct {
 	collapsed bool
 	bar       int
 	barCol    color.NRGBA // a baseline chart's goes by where the view puts the base
+	// compares is their version, and the bars in view, which their 0% goes by; zero without compares.
+	compares uint64
+	lo, hi   int
 	hover     legendTarget
 	press     legendTarget
 }
@@ -402,6 +405,9 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 		ratio: gtx.Metric.PxPerDp, ratioSp: gtx.Metric.PxPerSp, locale: gtx.Locale,
 		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, inPrices: c.LegendVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press,
+	}
+	if len(c.compares) > 0 {
+		key.compares, key.lo, key.hi = c.cmpVer, f.lo, f.hi
 	}
 	// The rows can move under a pointer that doesn't: when one is removed, or grows. Then what the pointer
 	// is on is another row or button, which is drawn as that in the same frame. A row under the pointer
@@ -445,6 +451,7 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	y := c.legendMain(gtx, f, rows[:2])
 
 	cl := clip.Rect(area).Push(gtx.Ops)
+	y = c.compareRows(gtx, f, 0, bar, area, y) // under the series' row, before the indicators' (31.6)
 	if !collapsed {
 		if volume != nil {
 			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume, hidden: !c.ShowVolume, noSettings: true}, area, y)
@@ -462,7 +469,8 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 		p := &f.panes[k]
 		area := p.rect.Intersect(image.Rect(0, 0, f.plot.Max.X-f.px(legendRight+legendPaneRight), f.size.Y))
 		cl := clip.Rect(area).Push(gtx.Ops)
-		c.studyRows(gtx, f, p.pane, bar, area, p.rect.Min.Y+f.px(legendX))
+		y := c.compareRows(gtx, f, p.pane, bar, area, p.rect.Min.Y+f.px(legendX))
+		c.studyRows(gtx, f, p.pane, bar, area, y)
 		cl.Pop()
 	}
 }

@@ -177,7 +177,13 @@ func (c *Chart) DrawingEvents() []DrawingEvent {
 	return evs
 }
 
-func (c *Chart) emit(e DrawingEvent) { c.drawIn.events = append(c.drawIn.events, e) }
+func (c *Chart) emit(e DrawingEvent) {
+	if c.leftPx > 0 { // in the chart's local device pixels (leftaxis.go)
+		e.At = e.At.Add(image.Pt(c.leftPx, 0))
+		e.Rect = c.outRect(e.Rect)
+	}
+	c.drawIn.events = append(c.drawIn.events, e)
+}
 
 // CancelDrawing is Esc: it drops the drawing in progress and disarms, else disarms, else removes a fixed
 // measure, else deselects. It says whether it did anything.
@@ -228,6 +234,7 @@ func (c *Chart) selectDrawing(id string, tell bool) {
 // that isn't built or takes more than one click, for a position outside the price pane's plot, and while a
 // drawing is being dragged.
 func (c *Chart) PlaceAt(id string, at f32.Point) bool {
+	at = c.inPt(at)
 	info, ok := drawings.InfoOf(id)
 	if !ok || info.Clicks != 1 || c.NewID == nil || !c.inPricePlot(at) || c.drawIn.drag.on {
 		return false // a drawing being dragged is the chart's own copy, which a new one mustn't replace
@@ -260,7 +267,7 @@ func (c *Chart) Pointer() (at f32.Point, ok bool) {
 	if !c.hovering || !c.enabled || !c.inPricePlot(c.hover) {
 		return f32.Point{}, false
 	}
-	return c.hover, true
+	return c.outPt(c.hover), true
 }
 
 // setFinger notes whether the last press, or the mouse's last move, was a finger's.
@@ -359,7 +366,7 @@ func (c *Chart) askText() {
 		return
 	}
 	d := in.textAsk
-	r, _ := c.TextRect(d.ID()) // while textAskOn: the build that calls this has the scenes
+	r, _ := c.textRect(d.ID()) // while textAskOn: the build that calls this has the scenes
 	in.textAsk, in.textAskOn = drawings.Drawing{}, false
 	if c.draw.ownOn && c.draw.own.ID() == d.ID() {
 		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
@@ -374,6 +381,12 @@ func (c *Chart) askText() {
 // build, and for one whose text is outside its pane's plot: the price pane's, or the indicator's whose pane the
 // drawing is in (drawpanes.go).
 func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
+	r, ok := c.textRect(id)
+	return c.outRect(r), ok
+}
+
+// textRect is TextRect in the inner area's pixels (leftaxis.go).
+func (c *Chart) textRect(id string) (image.Rectangle, bool) {
 	d := &c.draw
 	i := c.shownIndex(id)
 	if i < 0 || i >= len(d.scenes) || !d.ok && !c.drawIn.textAskOn { // !ok: a SetDrawings since the last build
@@ -781,7 +794,7 @@ func (c *Chart) releaseDrawing() {
 	g := c.drawIn.drag
 	c.drawIn.drag = bodyDrag{}
 	if !g.moved && g.text {
-		r, _ := c.TextRect(g.id)
+		r, _ := c.textRect(g.id)
 		c.emit(DrawingEvent{Act: DrawText, ID: g.id, Drawing: g.orig.Raw, Rect: r})
 		return
 	}
@@ -863,6 +876,12 @@ func (c *Chart) shownIndex(id string) int {
 // DrawingBox is the box around a drawing on screen, for what hangs from it, in device pixels at the
 // chart's origin. It is false for a drawing the layer didn't draw.
 func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
+	r, ok := c.drawingBox(id)
+	return c.outRect(r), ok
+}
+
+// drawingBox is DrawingBox in the inner area's pixels (leftaxis.go).
+func (c *Chart) drawingBox(id string) (image.Rectangle, bool) {
 	d := &c.draw
 	if id == "" || !d.ok {
 		return image.Rectangle{}, false

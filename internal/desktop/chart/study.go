@@ -299,5 +299,5 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 			}
 		}
 	}
-	return lo, hi
+	return c.compareSpan(f, pane, lo, hi)
 }
