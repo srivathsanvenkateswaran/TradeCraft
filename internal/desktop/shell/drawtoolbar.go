@@ -400,7 +400,7 @@ func (s *Shell) closeToolbarPopups() {
 
 // keepToolbarAt keeps where the grip has put the card, in dp from the chart's top left corner.
 func (s *Shell) keepToolbarAt(gtx layout.Context, at image.Point) {
-	c := s.regions.chart.Min
+	c := s.rect.Min
 	ppdp := max(gtx.Metric.PxPerDp, 1e-6)
 	dp := [2]int{int(float32(at.X-c.X)/ppdp + 0.5), int(float32(at.Y-c.Y)/ppdp + 0.5)}
 	s.prefs.change(func(p *Prefs) bool {
@@ -415,7 +415,7 @@ func (s *Shell) keepToolbarAt(gtx layout.Context, at image.Point) {
 // toolbarAt is where the card goes, in px of the window: where it was moved to, or its left edge on the
 // window's middle and its top 10 dp under the chart's.
 func (s *Shell) toolbarAt(gtx layout.Context) image.Point {
-	c := s.regions.chart.Min
+	c := s.rect.Min
 	var at *[2]int
 	s.prefs.view(func(p *Prefs) { at = p.Draw.ToolbarAt })
 	if at != nil {
@@ -462,7 +462,7 @@ func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
 		}
 		return layout.Dimensions{Size: image.Pt(x, gtx.Dp(tbButton))}
 	}
-	t.card.Layout(gtx, th, s.toolbarAt(gtx), s.regions.chart)
+	t.card.Layout(gtx, th, s.toolbarAt(gtx), s.rect)
 	// The buttons' places in the window, for tests and for what hangs from them.
 	grip := t.card.Rect().Min.Add(image.Pt(gtx.Dp(24), 0))
 	for i := range t.controls {

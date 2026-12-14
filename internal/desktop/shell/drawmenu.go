@@ -47,7 +47,7 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 		{},
 		{Label: menuSettings},
 	}}
-	p := s.regions.chart.Min.Add(at)
+	p := s.rect.Min.Add(at)
 	m.menu.OpenAt(&s.host, image.Rectangle{Min: p, Max: p})
 }
 

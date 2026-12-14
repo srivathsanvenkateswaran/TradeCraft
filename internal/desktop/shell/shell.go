@@ -99,6 +99,11 @@ type Shell struct {
 	slots   []*slot
 	active  int
 	slotSeq uint64
+	depth   int // how many withins are running
+	// queue runs the charts' loads, four at a time (loadqueue.go); maximized is the chart that fills the grid's
+	// place, nil for none (splitter.go).
+	queue     loadQueue
+	maximized *slot
 	// defs is the list of indicators that every chart's studies share (studies.go).
 	defs studyDefs
 	// prices is the last close a feed or a quote delivered for each symbol (live.go's price), and barHooks
@@ -207,9 +212,9 @@ func New(cfg Config) *Shell {
 	// system's fonts.
 	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
 	s.initStudies() // the list of indicators, which every slot's studies share
+	s.queue.wake = cfg.Wake
 	s.slot = s.newSlot()
 	s.slots = []*slot{s.slot}
-	s.defs.join(&s.studies.rerun)
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
 	s.ranges.hist.probe.Timeout, s.ranges.hist.probe.Wake = probeTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
@@ -245,35 +250,51 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.takeReconnected()
 	s.takeSources()
 	s.takeProbe()
-	s.loading = s.loads.Pending() != ""
-	if s.applyLoad() {
-		s.loading = false
-		s.loaded = true
-		if s.badInitial != "" {
-			s.Toast(s.badInitial, kit.Failure, 0)
-			s.badInitial = ""
+	s.queue.pump(s)
+	s.forEachSlot(func(sl *slot) {
+		s.loading = s.loads.Pending() != "" || s.queue.waits(sl)
+		if s.applyLoad() {
+			s.loading = false
+			s.loaded = true
+			if s.badInitial != "" {
+				s.Toast(s.badInitial, kit.Failure, 0)
+				s.badInitial = ""
+			}
 		}
-	}
+	})
 	s.showToasts()
-	s.applyLive(gtx)
-	s.takeStudies()
-	s.chart.Loading = s.loading
+	s.forEachSlot(func(sl *slot) {
+		if s.hidden(sl) {
+			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
+		}
+		s.applyLive(gtx)
+		s.takeStudies()
+		s.chart.Loading = s.loading
+	})
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
-	if at, ok := s.chart.NextFrame(); ok && s.host.Modal() {
-		// The chart's frames (the countdown, the loading dots) under a modal popup, which lays it out
-		// disabled: a disabled context drops what it asks for. The settings dialog previews on it.
-		gtx.Execute(op.InvalidateCmd{At: at})
+	if s.host.Modal() {
+		for _, sl := range s.slots {
+			if at, ok := sl.chart.NextFrame(); ok && !s.hidden(sl) {
+				// The chart's frames (the countdown, the loading dots) under a modal popup, which lays it out
+				// disabled: a disabled context drops what it asks for. The settings dialog previews on it.
+				gtx.Execute(op.InvalidateCmd{At: at})
+			}
+		}
 	}
 	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
-	s.runStudies(gtx)
+	s.forEachSlot(func(sl *slot) {
+		if !s.hidden(sl) {
+			s.runStudies(gtx)
+		}
+	})
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
@@ -311,10 +332,10 @@ func (s *Shell) applyPinches() {
 	if s.host.Modal() {
 		return
 	}
-	r := s.regions.chart
 	for _, p := range ps {
-		if at := image.Pt(int(p.at.X), int(p.at.Y)); at.In(r) && !s.host.Covers(at) {
-			s.chart.Pinch(p.factor)
+		at := image.Pt(int(p.at.X), int(p.at.Y))
+		if sl, ok := s.slotAt(at); ok && !s.host.Covers(at) {
+			sl.chart.Pinch(p.factor)
 		}
 	}
 }
@@ -327,14 +348,14 @@ func (s *Shell) keepOpenSettings() {
 	s.chartSettings.dialog.Close(&s.host)
 }
 
-// Chart is the chart on screen. The measurements of the desktop app and the page (internal/desktop/bench) pan
+// Chart is the active chart. The measurements of the desktop app and the page (internal/desktop/bench) pan
 // and zoom it by script; nothing else outside the shell should change it.
 func (s *Shell) Chart() *chart.Chart { return s.chart }
 
-// ChartRect is where the chart was laid out in the last frame, in px of the window.
+// ChartRect is where the active chart was laid out in the last frame, in px of the window.
 func (s *Shell) ChartRect() image.Rectangle { return s.cur().rect }
 
-// Settled is whether the chart shows what the state asks for: it has bars, and no load and no run of the
+// Settled is whether the active chart shows what the state asks for: it has bars, and no load and no run of the
 // indicators is under way, due, or done with a result that the next frame would take. The measurement
 // hooks start measuring then, with the indicators drawn.
 func (s *Shell) Settled() bool {

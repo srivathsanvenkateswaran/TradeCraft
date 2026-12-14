@@ -25,6 +25,7 @@ type loadKey struct{ symbol, tf string }
 // loaded is a load's result: the chart's data and the symbol that was asked for, which the data's may
 // differ from when Data resolved it.
 type loaded struct {
+	slot    uint64 // the id of the slot it is for: a result for another, or for one that is gone, is dropped
 	asked   string
 	data    *chart.Data
 	dropped int // bars cleanBars dropped
@@ -45,25 +46,38 @@ type loaded struct {
 //
 // No range tab is marked from here on: the load's bars are shown as a new chart's are. A range that waits
 // for another symbol or interval than this load's is dropped; one that waits for this load is shown when
-// its bars come (applyLoad).
+// its bars come (applyLoad). The range tabs, Go to and the history probe are the active chart's: a load of
+// another chart leaves them as they are.
+//
+// The load waits its turn in the window's queue (loadqueue.go), which runs four at once.
 func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	utc := s.shown.UTC
 	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
-	if r := &s.ranges; r.pendingFor != s.asked {
-		r.pending = nil
+	if s.slot == s.cur() {
+		if r := &s.ranges; r.pendingFor != s.asked {
+			r.pending = nil
+		}
+		s.ranges.active = nil
+		if g := &s.goTo; g.wait.key != s.asked || g.wait.bars != bars {
+			g.wait = goToWait{}
+		}
+		s.stopProbe(symbol)
 	}
-	s.ranges.active = nil
-	if g := &s.goTo; g.wait.key != s.asked || g.wait.bars != bars {
-		g.wait = goToWait{}
-	}
-	s.stopProbe(symbol)
 	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
-	s.loads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-		return s.fetch(ctx, symbol, tf, bars, utc)
+	sl, q := s.slot, &s.queue
+	q.want(s, sl, func() {
+		sl.loads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
+			defer q.done()
+			l, err := s.fetch(ctx, symbol, tf, bars, utc)
+			if l != nil {
+				l.slot = sl.id
+			}
+			return l, err
+		})
 	})
 }
 
@@ -124,14 +138,23 @@ func (s *Shell) applyLoad() bool {
 	if !ok {
 		return false
 	}
+	if r.Err == nil && r.Val.slot != s.slot.id {
+		return false // another chart's
+	}
+	active := s.slot == s.cur()
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
 	// New bars, or none: the indicators are computed again.
 	s.studies.due = true
-	waiting := s.ranges.pending
-	s.ranges.pending = nil
+	var waiting *rangeTab
+	if active {
+		waiting = s.ranges.pending
+		s.ranges.pending = nil
+	}
 	if r.Err != nil {
-		s.goTo.wait = goToWait{}
+		if active {
+			s.goTo.wait = goToWait{}
+		}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		s.showDrawings(&s.shown)
@@ -143,14 +166,16 @@ func (s *Shell) applyLoad() bool {
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
-	if s.goToKeepsView(l) {
+	if active && s.goToKeepsView(l) {
 		s.chart.ReplaceSeries(l.data)
 	} else {
 		s.chart.SetSeries(l.data)
 	}
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
-		s.learnFromLoad(l)
+		if active {
+			s.learnFromLoad(l)
+		}
 		switch {
 		case waiting == nil:
 		case s.rangeTf(waiting) != s.asked.tf:
@@ -161,7 +186,9 @@ func (s *Shell) applyLoad() bool {
 			s.applyRange(waiting)
 		}
 	}
-	s.goToLoaded(l)
+	if active {
+		s.goToLoaded(l)
+	}
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got
@@ -213,7 +240,7 @@ func (s *Shell) message() (title, detail string, another bool) {
 // Status is current.
 func (s *Shell) layoutMessage(gtx layout.Context) {
 	title, detail, another := s.message()
-	r := s.regions.chart
+	r := s.rect
 	// The button's clicks are read also when it isn't drawn any more, so that none is left for later.
 	for s.msgButton.Clicked(gtx) {
 		if another && s.header.onSymbol != nil {

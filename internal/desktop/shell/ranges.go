@@ -257,7 +257,7 @@ func (s *Shell) watchRange() {
 	if r.active == nil {
 		return
 	}
-	spacing, offset, width := s.chart.Spacing(), s.chart.RightOffset(), s.regions.chart.Dx()
+	spacing, offset, width := s.chart.Spacing(), s.chart.RightOffset(), s.rect.Dx()
 	if r.settle {
 		if !s.chart.RangePending() {
 			r.spacing, r.offset, r.width, r.settle = spacing, offset, width, false

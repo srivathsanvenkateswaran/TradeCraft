@@ -248,6 +248,7 @@ type goToWait struct {
 
 // goToDialog is the Go to dialog and what it remembers while the app runs.
 type goToDialog struct {
+	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog     kit.Dialog
 	tabs       kit.Tabs
 	single     dateRow // the Date tab's
@@ -335,6 +336,7 @@ func (s *Shell) openGoTo() {
 	} else {
 		g.single.set(s.today(), 0)
 	}
+	g.slot = s.slot
 	s.showGoToTab()
 	g.dialog.Open(&s.host, &s.bottom.goTo.Button)
 }
@@ -378,6 +380,9 @@ func (s *Shell) goToReady() bool {
 // layoutGoTo is the dialog's body: the tabs, the fields of the selected one and the calendar. It reads
 // what they were asked to do first.
 func (s *Shell) layoutGoTo(gtx layout.Context) layout.Dimensions {
+	if d, ok := s.onSlotLayout(s.goTo.slot, gtx, s.layoutGoTo); ok {
+		return d
+	}
 	g, th := &s.goTo, s.th
 	ranged := g.tabs.Selected == goToRange
 	if g.tabs.Changed(gtx) {

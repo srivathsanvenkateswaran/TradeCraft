@@ -185,6 +185,7 @@ type pickerRow struct {
 
 // picker is the dialog's state, kept while the window is open.
 type picker struct {
+	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog kit.Dialog
 	field  kit.TextField
 	list   kit.List
@@ -263,7 +264,7 @@ func (s *Shell) openPicker() {
 	p.field.SetText("")
 	p.list.Selected, p.built, p.triedFor = -1, pickerBuilt{}, 0
 	p.list.ScrollTo(0)
-	p.focus = true
+	p.focus, p.slot = true, s.slot
 	p.dialog.Open(&s.host, &s.header.inds.Button)
 }
 
@@ -523,6 +524,9 @@ func (s *Shell) pickerEvents(gtx layout.Context) {
 // layoutPicker is the dialog's body: the field, and under it the column of collections and the list. It has
 // all of the card's width and its height under the head.
 func (s *Shell) layoutPicker(gtx layout.Context) layout.Dimensions {
+	if d, ok := s.onSlotLayout(s.picker.slot, gtx, s.layoutPicker); ok {
+		return d
+	}
 	p := &s.picker
 	size := gtx.Constraints.Max
 	s.pickerEvents(gtx)

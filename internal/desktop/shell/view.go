@@ -279,9 +279,11 @@ func (s *Shell) update(fn func(st *state.State)) {
 			before, _ = st.Marshal()
 		}
 		fn(st)
-		if p := activePane(st); p >= 0 && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == s.resolved.asked && s.resolved.asked != "" {
-			got := s.resolved.got
-			st.Panes[p].Symbol = &got
+		for _, sl := range s.slots {
+			if p := sl.shown.Pane; sl.viewed && p < len(st.Panes) && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == sl.resolved.asked && sl.resolved.asked != "" {
+				got := sl.resolved.got
+				st.Panes[p].Symbol = &got
+			}
 		}
 		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
 			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
@@ -298,21 +300,38 @@ func (s *Shell) update(fn func(st *state.State)) {
 	s.own = false
 }
 
-// change changes the pane on screen with fn. Otherwise only what fn sets is written: the defaults the view
-// fills in stay out of the file. When the state has no panes key, panes[0] is first the new chart's
-// (defaultPane), as the browser writes a whole pane on its first save; when it has an empty list, panes[0]
-// starts empty, which both read as the default chart without indicators.
+// change changes the pane of the chart the shell works on with fn: the active chart's, or the one within
+// runs for. Otherwise only what fn sets is written: the defaults the view fills in stay out of the file.
+// When the state has no panes key, panes[0] is first the new chart's (defaultPane), as the browser writes a
+// whole pane on its first save; when it has an empty list, panes[0] starts empty, which both read as the
+// default chart without indicators. A chart of the grid beyond the panes the state has gets empty ones up to
+// its own.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 	s.update(func(st *state.State) {
-		p := activePane(st)
+		p := s.shown.Pane
+		if !s.slot.viewed { // before the first sync: the active chart of the state
+			p = gridViewOf(st).Active
+		}
 		switch {
 		case st.Panes == nil:
-			st.Panes, p = []state.Pane{defaultPane()}, 0
-		case p < 0:
-			st.Panes, p = []state.Pane{{}}, 0
+			st.Panes = []state.Pane{defaultPane()}
+		case len(st.Panes) == 0:
+			st.Panes = []state.Pane{{}}
+		}
+		for len(st.Panes) <= p {
+			st.Panes = append(st.Panes, state.Pane{})
 		}
 		fn(st, &st.Panes[p])
 	})
+}
+
+// activeView is the view of st with its active chart's pane in it, as the window shows it: the grid's
+// active chart, which for a grid of fewer charts than the state's active one is its last.
+func activeView(st *state.State) view {
+	v := viewOf(st)
+	g := gridViewOf(st)
+	v.setPane(g.Panes[g.Active])
+	return v
 }
 
 // setSymbol shows sym on the chart. As the browser does, it also takes sym out of the pane's compare
@@ -358,9 +377,11 @@ func (s *Shell) takeReconnected() {
 	if !s.reconnected.Swap(false) || !s.synced {
 		return
 	}
-	if s.loadErr != nil {
-		s.retry()
-	}
+	s.forEachSlot(func(*slot) {
+		if s.loadErr != nil {
+			s.retry()
+		}
+	})
 	s.checkSources()
 }
 
@@ -407,46 +428,72 @@ func viewKey(key string) bool {
 	return false
 }
 
-// sync shows what changed in the state since the last sync: a new symbol, timeframe, number of bars or
-// time zone loads the chart again, the rest is applied to what is on screen.
+// sync shows what changed in the state since the last sync: the open layout's grid gets a slot for each of its
+// charts, and in each chart a new symbol, timeframe, number of bars or time zone loads it again, the rest is
+// applied to what is on screen. The loads it starts wait their turn in the queue, the active chart's first.
 func (s *Shell) sync() {
 	s.dirty.Store(false)
 	s.syncs++
-	var v view
-	read := func() {
-		s.cfg.State.View(func(st *state.State) {
-			v = viewOf(st)
-			v.Theme = s.withShownTheme(v.Theme)
-			if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
-				v.Symbol = s.resolved.got
-			}
-			v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
-			s.grid = gridViewOf(st)
-		})
+	var win view
+	var g gridView
+	s.cfg.State.View(func(st *state.State) {
+		win = viewOf(st)
+		win.Theme = s.withShownTheme(win.Theme)
+		g = gridViewOf(st)
+	})
+	oldTheme, first := s.slots[0].shown.Theme, !s.synced
+	s.grid = g
+	s.setSlots(g)
+	views := make([]view, len(s.slots))
+	for i, sl := range s.slots {
+		v := win
+		v.setPane(g.Panes[i])
+		if v.Symbol == sl.resolved.asked && sl.resolved.asked != "" { // another window's, which it writes resolved itself
+			v.Symbol = sl.resolved.got
+		}
+		views[i] = v
 	}
-	read()
+	s.cfg.State.View(func(st *state.State) {
+		for i := range views {
+			views[i].Drawings, views[i].drawingsAs = drawingsOf(st, views[i].Symbol)
+		}
+	})
 	// The text box on the chart ends before the chart shows another symbol, interval or type, its text written
-	// to its own symbol; the state then has it.
-	if old := s.shown; s.synced && (s.text.open || s.text.left != nil) && (v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type) {
-		s.endTextForView()
-		read()
+	// to its own symbol; the state then has it, and a sync of its own after.
+	if cur, v := s.cur(), views[s.active]; cur.viewed && (s.text.open || s.text.left != nil) &&
+		(v.Symbol != cur.shown.Symbol || v.TF != cur.shown.TF || v.Type != cur.shown.Type) {
+		s.within(cur, s.endTextForView)
+		s.sync()
+		return
 	}
 	if s.chartSettings.previewing {
-		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
+		for i := range views {
+			s.chartSettings.draft.preview(&views[i]) // what the Settings dialog has, until it closes
+		}
 	}
-	old, first := s.shown, !s.synced
+	s.synced = true
+	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
+	if first || win.Theme != oldTheme {
+		s.applyTheme(win.Theme)
+	}
+	s.queue.hold()
+	for i, sl := range s.slots {
+		s.within(sl, func() { s.syncSlot(views[i]) })
+	}
+	s.queue.release(s)
+}
+
+// syncSlot shows v on the chart the shell works on.
+func (s *Shell) syncSlot(v view) {
+	old, first := s.shown, !s.slot.viewed
 	if first || v.Symbol != old.Symbol {
 		s.chose = first || s.own
 	}
 	if !first {
 		s.dropDrawingInProgress(v, old)
 	}
-	s.shown, s.synced = v, true
+	s.shown, s.slot.viewed = v, true
 	s.showDrawings(&v)
-	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
-	if first || v.Theme != old.Theme {
-		s.applyTheme(v.Theme)
-	}
 	if first || v.Type != old.Type {
 		s.chart.SetType(v.Type)
 		s.studies.due = true
@@ -499,7 +546,9 @@ func (s *Shell) applyTheme(name string) {
 	}
 	th.Host = &s.host
 	s.th = th
-	ct := chart.ThemeFor(tokens)
-	ct.SmallWeight = s.chart.Theme.SmallWeight
-	s.chart.Theme = ct
+	for _, sl := range s.slots {
+		ct := chart.ThemeFor(tokens)
+		ct.SmallWeight = sl.chart.Theme.SmallWeight
+		sl.chart.Theme = ct
+	}
 }

@@ -285,7 +285,7 @@ func (s *Shell) layoutTextBox(gtx layout.Context) {
 	b.fresh = false
 	// The field doesn't wrap, as the drawn text doesn't, and what goes past the plot of the drawing's pane is
 	// cut off there, as the drawing's text is.
-	cr := s.regions.chart
+	cr := s.rect
 	b.clip = s.chart.DrawingPlot(b.id).Add(cr.Min).Intersect(cr)
 	defer clip.Rect(b.clip).Push(gtx.Ops).Pop()
 	// The field's text starts 1 dp in, after half of its caret.

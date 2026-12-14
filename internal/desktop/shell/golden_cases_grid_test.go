@@ -4,5 +4,8 @@ package shell
 func init() {
 	addGoldenScenes(
 		"grid-menu", // the Layout setup menu on a layout of two columns, the pointer on the 2-2 grid
+		"grid-2h",   // two columns, the second active
+		"grid-4",    // two by two, the first active
+		"grid-16c4", // four by four, the sixth active
 	)
 }

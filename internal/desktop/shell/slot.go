@@ -3,6 +3,9 @@ package shell
 import (
 	"context"
 	"image"
+	"slices"
+
+	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
@@ -24,6 +27,8 @@ type slot struct {
 	// shown is what this chart shows of the state, as of the last sync: the window's view with this chart's
 	// pane in it (view.forPane).
 	shown view
+	// viewed is whether a sync has given it its view.
+	viewed bool
 	// chose is whether this window chose the symbol the chart shows (or found it there at the start), and
 	// resolved the last symbol that the data resolved to another id (applyLoad).
 	chose    bool
@@ -51,6 +56,9 @@ type slot struct {
 	replay  replayState
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
+	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't
+	// active makes it active, and takes the keyboard from a text field (pressOnChart).
+	press byte
 }
 
 // newSlot makes a slot with a chart set up as every chart of the window is. It isn't in s.slots yet.
@@ -58,8 +66,8 @@ func (s *Shell) newSlot() *slot {
 	s.slotSeq++
 	sl := &slot{id: s.slotSeq}
 	c := chart.New(s.shaper, chart.ThemeFor(theme.Dark))
-	if s.slot != nil {
-		c.Theme = s.chart.Theme // the window's theme, with its text weights
+	if len(s.slots) > 0 {
+		c.Theme = s.slots[0].chart.Theme // the window's theme, with its text weights
 	}
 	c.SetClock(s.cfg.Now)
 	// Renko and the other types rebuilt from all raw bars do that on a goroutine after a live update.
@@ -82,6 +90,7 @@ func (s *Shell) newSlot() *slot {
 	st.runs.Timeout, st.runs.Wake = runTimeout, s.cfg.Wake
 	st.mtf = map[mtfKey]*mtfBarsOf{}
 	st.ctx, st.cancel = context.WithCancel(context.Background())
+	s.defs.join(&st.rerun)
 	sl.older = newOlderBars(s.cfg.Wake)
 	return sl
 }
@@ -90,6 +99,7 @@ func (s *Shell) newSlot() *slot {
 // run and their other timeframes' loads, its pages of older bars, and its chart's rebuild. Its results are
 // dropped, so nothing of it lands on another chart.
 func (s *Shell) closeSlot(sl *slot) {
+	s.queue.drop(sl)
 	s.within(sl, func() {
 		s.stopFeed()
 		s.loads.Stop()
@@ -122,12 +132,38 @@ func (s *Shell) slotAt(p image.Point) (*slot, bool) {
 	return nil, false
 }
 
-// within runs fn with sl as the slot the shell works on, and then goes back to the one it worked on before.
+// within runs fn with sl as the slot the shell works on, and then goes back to the one it worked on before,
+// or to the active one when fn's change of the grid took that one away.
 func (s *Shell) within(sl *slot, fn func()) {
 	was := s.slot
 	s.slot = sl
-	defer func() { s.slot = was }()
+	s.depth++
+	defer func() {
+		s.depth--
+		if slices.Contains(s.slots, was) {
+			s.slot = was
+		} else {
+			s.slot = s.cur()
+		}
+	}()
 	fn()
+}
+
+// onSlot runs fn within sl, and reports that it did, when sl is one of the window's slots and not the one the
+// shell works on. A dialog that was opened for a chart calls it first, so that it goes on editing that chart
+// after another has become active; once its chart is gone it works on the active one.
+func (s *Shell) onSlot(sl *slot, fn func()) bool {
+	if sl == nil || sl == s.slot || !s.hasSlot(sl) {
+		return false
+	}
+	s.within(sl, fn)
+	return true
+}
+
+// onSlotLayout is onSlot for a dialog's widget.
+func (s *Shell) onSlotLayout(sl *slot, gtx layout.Context, w layout.Widget) (d layout.Dimensions, ok bool) {
+	ok = s.onSlot(sl, func() { d = w(gtx) })
+	return d, ok
 }
 
 // forEachSlot runs fn within each slot, in grid order.

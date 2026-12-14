@@ -182,11 +182,17 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 		t.Errorf("after setType: %v", got)
 	}
 
-	// The pane on screen is the one changed.
+	// The active chart's pane is the one changed.
+	ts = openTestShell(t, `{"layout":"2v","active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.setTf("1h")
+	if got := written(t, ts); !isJSON(t, got, `{"layout":"2v","active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}],"settings":{"utc":false}}`) {
+		t.Errorf("with active 1: %v", got)
+	}
+	// One chart shows the first pane whatever active says, as the browser's Math.min(active, count-1).
 	ts = openTestShell(t, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("1h")
-	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}],"settings":{"utc":false}}`) {
-		t.Errorf("with active 1: %v", got)
+	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE","tf":"1h"},{"symbol":"A:TWO"}],"settings":{"utc":false}}`) {
+		t.Errorf("one chart with active 1: %v", got)
 	}
 }
 

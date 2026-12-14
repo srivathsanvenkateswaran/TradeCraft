@@ -51,8 +51,9 @@ func initialShell(t *testing.T, stateJSON, sym, tf string) (ts *testShell, chang
 	return ts, changes
 }
 
-const twoPanes = `{"active":1,"panes":[{"symbol":"US:KO","tf":"1W"},` +
-	`{"symbol":"BINANCE:BTCUSDT","tf":"1D","type":"line","compare":["US:AAPL","US:KO"]}]}`
+// twoPanes is a state of one chart, the first pane's, with a second pane beyond the grid.
+const twoPanes = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","type":"line","compare":["US:AAPL","US:KO"]},` +
+	`{"symbol":"US:KO","tf":"1W"}]}`
 
 func TestInitialOpensTheAddressesChart(t *testing.T) {
 	ts, changes := initialShell(t, twoPanes, "US:AAPL", "240")
@@ -60,7 +61,7 @@ func TestInitialOpensTheAddressesChart(t *testing.T) {
 		t.Errorf("loaded %v", got)
 	}
 	// The pane on screen has it, as if the symbol had been chosen, and nothing else is different.
-	if got := written(t, ts)["panes"]; !isJSON(t, got, `[{"symbol":"US:KO","tf":"1W"},{"symbol":"US:AAPL","tf":"4h","type":"line","compare":["US:KO"]}]`) {
+	if got := written(t, ts)["panes"]; !isJSON(t, got, `[{"symbol":"US:AAPL","tf":"4h","type":"line","compare":["US:KO"]},{"symbol":"US:KO","tf":"1W"}]`) {
 		t.Errorf("saved %v", got)
 	}
 	if n := changes.Load(); n != 1 {
