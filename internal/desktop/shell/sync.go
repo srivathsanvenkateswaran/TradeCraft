@@ -1,0 +1,119 @@
+package shell
+
+import (
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/state"
+)
+
+// Sync in a layout (PR 6). The symbol and the interval are writes: the change of the chart the shell works
+// on goes to the panes it syncs with, in one update. The crosshair, the click's time and the date range are
+// in memory only (below, and goto.go and ranges.go for the range).
+
+// syncTargets is the panes a change of pane i's symbol or interval goes to, in grid order, i among them:
+// every pane of the grid when the layout's switch is on, else every pane with i's sync tag when it has one
+// (H5). The layout's switch wins over tags.
+func (s *Shell) syncTargets(layoutOn bool, i int) []int {
+	n := len(s.grid.Panes)
+	if i < 0 || i >= n {
+		return []int{i}
+	}
+	if layoutOn {
+		out := make([]int, n)
+		for k := range out {
+			out[k] = k
+		}
+		return out
+	}
+	tag := s.grid.Panes[i].SyncGroup
+	if tag == "" {
+		return []int{i}
+	}
+	var out []int
+	for k, p := range s.grid.Panes {
+		if p.SyncGroup == tag {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// syncPanes writes put to the pane of the chart the shell works on and to the panes it syncs with: one
+// update of the open layout. A change of that pane alone is the pane's own edit, as it is without sync.
+func (s *Shell) syncPanes(layoutOn bool, put func(p *state.Pane)) {
+	i := s.indexOf(s.slot)
+	targets := s.syncTargets(layoutOn, i)
+	if len(targets) < 2 {
+		s.change(func(_ *state.State, p *state.Pane) { put(p) })
+		return
+	}
+	s.writePanes(targets, put)
+}
+
+// writePanes is one update of the open layout that puts put on each of the panes. A pane of the grid that
+// the layout has none for yet is made empty first, as change does.
+func (s *Shell) writePanes(targets []int, put func(p *state.Pane)) {
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		layouts.Edit(st, "", now, func(l *state.Layout) {
+			for _, t := range targets {
+				for len(l.Panes) <= t {
+					l.Panes = append(l.Panes, state.Pane{})
+				}
+				put(&l.Panes[t])
+			}
+		})
+	})
+}
+
+// syncSymbol writes sym to the active pane; to every pane of the layout when symbol sync is on; and else
+// to every pane with the active pane's sync tag, if it has one. One update. A pane whose compare list has
+// sym loses it there. Choosing the symbol on screen again is a retry, as ever.
+func (s *Shell) syncSymbol(sym string) {
+	same := sym == s.shown.Symbol
+	s.syncPanes(s.grid.Sync.Symbol, func(p *state.Pane) { putSymbol(p, sym) })
+	if same {
+		s.retry()
+	}
+}
+
+// syncInterval does the same for an interval.
+func (s *Shell) syncInterval(tf string) {
+	same := tf == s.shown.TF
+	s.syncPanes(s.grid.Sync.Interval, func(p *state.Pane) { p.TF = &tf })
+	if same {
+		s.retry()
+	}
+}
+
+// setSyncGroup sets or clears a pane's tag (H5): the status line's icon opens TradingView's list of tags.
+// "" clears it. It is the chart's own edit, one update.
+func (s *Shell) setSyncGroup(sl *slot, tag string) {
+	s.within(sl, func() {
+		s.change(func(_ *state.State, p *state.Pane) {
+			if tag == "" {
+				p.SyncGroup = nil
+				return
+			}
+			p.SyncGroup = &tag
+		})
+	})
+}
+
+// applySyncOn is what turning symbol or interval sync on does: the other panes take the active chart's
+// symbol or interval at once (P: no help page says, and a user's guide shows every chart switching together).
+// It runs inside the layout's edit that sets the switch.
+func (s *Shell) applySyncOn(l *state.Layout, flag string) {
+	cur := s.cur()
+	for len(l.Panes) < s.grid.Grid.Count {
+		l.Panes = append(l.Panes, state.Pane{})
+	}
+	for k := range l.Panes[:s.grid.Grid.Count] {
+		switch flag {
+		case "symbol":
+			putSymbol(&l.Panes[k], cur.shown.Symbol)
+		case "interval":
+			tf := cur.shown.TF
+			l.Panes[k].TF = &tf
+		}
+	}
+}
