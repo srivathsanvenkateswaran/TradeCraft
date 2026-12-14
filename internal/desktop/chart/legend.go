@@ -199,7 +199,15 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 		}
 	}
 	if c.SyncIcon {
-		x = c.legendSync(gtx, f, area, x+f.px(legendValueGap), y, h)
+		// In the title's row: after the values beside it, or after the title when they are under it.
+		at := titleEnd
+		if vy == y {
+			at = max(x, titleEnd)
+		}
+		x = c.legendSync(gtx, f, area, at+f.px(legendValueGap), y, h)
+		if vy != y {
+			x = vx + width
+		}
 	}
 	if c.Loading {
 		c.loadingDots(gtx, f, x, vy+vh/2)
