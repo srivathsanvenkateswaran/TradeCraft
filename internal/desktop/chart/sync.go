@@ -77,25 +77,24 @@ func (c *Chart) barAt(t int64) int {
 	if !ok {
 		i--
 	}
-	if i < n-1 || at == times[n-1] || !c.hasFuture() {
+	if i < n-1 || !c.hasFuture() {
 		return i
 	}
-	// After the last bar: among the bars to come that axisTimes has, then a bar's step at a time.
-	if k, ok := slices.BinarySearch(c.future, at); ok || k > 0 && k < len(c.future) {
+	// From the last bar on: among the bars to come that axisTimes has, then a bar's step at a time. A time
+	// before the first of them is still the last bar's.
+	last := times[n-1]
+	if len(c.future) > 0 {
+		k, ok := slices.BinarySearch(c.future, at)
 		if !ok {
 			k--
 		}
-		return n + k
+		i = n + k
+		if k < len(c.future)-1 {
+			return i
+		}
+		last = c.future[k]
 	}
-	last, k := times[n-1], -1
-	if len(c.future) > 0 {
-		last, k = c.future[len(c.future)-1], len(c.future)-1
-	}
-	step := c.tf.Seconds
-	if step <= 0 {
-		return n - 1
-	}
-	return n + k + int((at-last)/step)
+	return i + int((at-last)/c.tf.Seconds) // hasFuture: the step isn't 0
 }
 
 // setSynced puts the synced crosshair in f, when the chart's own pointer isn't on: its bar, and its price's

@@ -148,8 +148,8 @@ func engineGoldenStudies(kind string, bars []series.Candle) []Study {
 		}
 	}
 	return []Study{
-		engineStudy(bars, "ema", "EMA", "21", 0, map[string]any{"length": 21.0}),
-		engineStudy(bars, "rsi", "RSI", "14 14", 1, nil),
+		engineStudy(bars, "ema", "EMA", "21 close", 0, map[string]any{"length": 21.0}),
+		engineStudy(bars, "rsi", "RSI", "14 close 14", 1, nil),
 	}
 }
 

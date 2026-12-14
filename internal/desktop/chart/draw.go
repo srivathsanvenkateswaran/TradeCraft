@@ -79,8 +79,11 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	// A compare on a price scale of its own has the left axis, and the rest of the chart is right of it
 	// (leftaxis.go). Without one nothing moves.
 	whole := gtx
+	fresh, home, ranged, view, held := c.fresh, c.home, c.ranged, c.view, c.hold
 	ok := c.nextFrame(c.innerContext(&gtx))
 	if c.settleLeft(whole, ok) {
+		// The view was set up, and a range fitted, for a plot of another width: again, as compute does it.
+		c.fresh, c.home, c.ranged, c.view, c.hold = fresh, home, ranged, view, held
 		gtx = whole
 		ok = c.nextFrame(c.innerContext(&gtx))
 	}

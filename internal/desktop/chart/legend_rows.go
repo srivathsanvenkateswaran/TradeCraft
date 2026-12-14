@@ -71,39 +71,31 @@ func (c *Chart) hasRow(s *Study) bool {
 	return true
 }
 
-// studyRows draws a row for each study of the pane from y down, within area, and returns where they end.
-func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area image.Rectangle, y int) int {
-	n := 0
-	var buf [8]legendPart
+// studySpecs appends the row of each study of the pane, for display bar bar.
+func (c *Chart) studySpecs(dst []rowSpec, f *frame, pane, bar int) []rowSpec {
 	for k := range c.studies {
 		if s := &c.studies[k]; s.Pane == pane && c.hasRow(s) {
-			spec := rowSpec{
-				id: s.ID, parts: c.studyParts(buf[:0], s, bar, f.studyDecimals(pane)), args: s.Args != "",
+			dst = append(dst, rowSpec{
+				id: s.ID, parts: c.studyParts(nil, s, bar, f.studyDecimals(pane)), args: s.Args != "",
 				hidden: s.Hidden, loading: s.Pending && !s.Hidden && s.Err == "",
-			}
-			c.legendRow(gtx, f, &spec, area, y+f.px(legendRowH*float64(n)))
-			n++
+			})
 		}
 	}
-	return y + f.px(legendRowH*float64(n))
+	return dst
 }
 
-// compareRows draws a row for each compare of the pane from y down, within area, and returns where they end.
-func (c *Chart) compareRows(gtx layout.Context, f *frame, pane, bar int, area image.Rectangle, y int) int {
-	var buf [4]legendPart
+// compareSpecs appends the row of each compare of the pane, for display bar bar.
+func (c *Chart) compareSpecs(dst []rowSpec, f *frame, pane, bar int) []rowSpec {
 	for k := range c.compares {
-		if c.comparePane(k) != pane {
-			continue
+		if c.comparePane(k) == pane {
+			cs := &c.compares[k]
+			dst = append(dst, rowSpec{
+				id: comparePrefix + cs.Symbol, parts: c.compareParts(nil, k, bar, pointed(f)), args: compareExchange(cs.Symbol) != "",
+				hidden: cs.Hidden, compare: true,
+			})
 		}
-		cs := &c.compares[k]
-		spec := rowSpec{
-			id: comparePrefix + cs.Symbol, parts: c.compareParts(buf[:0], k, bar), args: compareExchange(cs.Symbol) != "",
-			hidden: cs.Hidden, compare: true,
-		}
-		c.legendRow(gtx, f, &spec, area, y)
-		y += f.px(legendRowH)
 	}
-	return y
+	return dst
 }
 
 // studyParts appends to dst what s's row says for display bar bar: the name, the inputs if it has any,
@@ -155,6 +147,9 @@ func (c *Chart) studyParts(dst []legendPart, s *Study, bar, dec int) []legendPar
 // Under the pointer the name is in a box with a border, and the buttons Hide, Settings and Remove are in
 // another one beside it, over the values. A hidden row has the first of them, Show, away from the pointer
 // too. A row without an id has no buttons and doesn't take the pointer.
+//
+// Where the row doesn't fit in area its texts are cut off with "…" and the values that don't fit whole are left
+// out.
 func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area image.Rectangle, y int) {
 	th, l, ops := &c.Theme, &c.leg, gtx.Ops
 	x0, h := f.px(legendX), f.px(legendRowH)
@@ -163,10 +158,11 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	// The texts are laid out before anything is drawn, as their fill goes under them.
 	var buf [8]piece
 	pieces := buf[:0]
-	for k := range spec.parts {
-		pieces = append(pieces, c.partPiece(gtx, &spec.parts[k]))
+	for _, p := range c.fitRow(gtx, f, spec, area.Max.X) {
+		pieces = append(pieces, c.partPiece(gtx, &p))
 	}
 	put := func(p piece, x int) int {
+		l.drew(p, image.Pt(x, y+(h-p.size.Y)/2))
 		drawAt(ops, p.call, image.Pt(x, y+(h-p.size.Y)/2))
 		return x + p.size.X
 	}
@@ -220,6 +216,7 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	case hovered && spec.compare:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
 		paint.FillShape(ops, th.Bg, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
+		l.fills = append(l.fills, legendFill{title, th.Bg})
 	case hovered:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
 		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
@@ -251,6 +248,7 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	switch {
 	case hovered && spec.compare:
 		paint.FillShape(ops, th.Bg, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
+		l.fills = append(l.fills, legendFill{buttons, th.Bg})
 	case hovered:
 		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
 		in := image.Rect(buttons.Min.X, buttons.Min.Y+line, buttons.Max.X-line, buttons.Max.Y-line)
@@ -265,6 +263,55 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 		c.legendButton(gtx, f, t, r, b.icon, legendIcon, th.Legend)
 		l.hit(t, r.Intersect(area))
 	}
+}
+
+// fitRow is spec's parts as they fit before x1.
+func (c *Chart) fitRow(gtx layout.Context, f *frame, spec *rowSpec, x1 int) []legendPart {
+	parts := spec.parts
+	x := f.px(legendX) + f.px(legendPad)
+	names := 1
+	if spec.args {
+		names = 2
+	}
+	width := func(k int) int { return c.partPiece(c.measuring(gtx), &parts[k]).size.X }
+	var cut []legendPart // a copy, once something is cut
+	for k := range parts {
+		end := x1
+		switch {
+		case k == names:
+			x += f.px(legendTitlePad) + f.px(legendValueGap)
+		case k > names:
+			x += f.px(legendValueStep)
+		case k == 1:
+			x += f.px(legendArgsGap)
+		}
+		if k < names {
+			end -= f.px(legendTitlePad)
+		}
+		w := width(k)
+		if x+w <= end {
+			x += w
+			continue
+		}
+		cut = append([]legendPart(nil), parts[:k]...)
+		p := parts[k]
+		switch {
+		case k < names || !p.perBar: // a name, the inputs or an error
+			p = c.elided(gtx, p, end-x)
+		default:
+			p.text, p.perBar, p.col = ellipsis, false, c.Theme.Legend
+			p = c.elided(gtx, p, end-x)
+		}
+		if p.text != "" || k < names {
+			cut = append(cut, p)
+		}
+		if k == 0 && spec.args { // the row needs its inputs, which have no room
+			p.text = ""
+			cut = append(cut, p)
+		}
+		return cut
+	}
+	return parts
 }
 
 // legendAction is a button of a legend row: what it reports and its icon.
@@ -285,6 +332,7 @@ func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r ima
 		top := r.Min.Y + (r.Dy()-f.px(legendButtonH))/2
 		in := image.Rect(r.Min.X, top, r.Max.X, top+f.px(legendButtonH))
 		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(in, f.px(legendButtonR)).Op(gtx.Ops))
+		l.fills = append(l.fills, legendFill{in, fill})
 	}
 	px := f.px(size)
 	o := op.Offset(image.Pt(r.Min.X+(r.Dx()-px)/2, r.Min.Y+(r.Dy()-px)/2)).Push(gtx.Ops)
@@ -296,15 +344,24 @@ func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r ima
 // below y, and returns where what follows it starts. While the rows are hidden its arrow points down and
 // it says how many there are.
 func (c *Chart) legendToggle(gtx layout.Context, f *frame, area image.Rectangle, y int, collapsed bool, folded int) int {
+	c.leg.folded = folded
+	if !collapsed {
+		folded = 0
+	}
+	return c.toggleButton(gtx, f, legendTarget{act: ActCollapse, ok: true}, area, y, folded)
+}
+
+// toggleButton draws legendToggle's button for t, with the number of hidden rows, or 0 while they show.
+func (c *Chart) toggleButton(gtx layout.Context, f *frame, t legendTarget, area image.Rectangle, y, hidden int) int {
 	th, l, ops := &c.Theme, &c.leg, gtx.Ops
-	t := legendTarget{act: ActCollapse, ok: true}
+	collapsed := hidden > 0
 	x, top, h := f.px(legendX+toggleX), y+f.px(toggleGap), f.px(toggleH)
 	line := f.lineWidth()
 	w, arrowW, icon := f.px(toggleW), f.px(toggleW)-2*line, icons.ChevronUp
 	var num op.CallOp
 	var numSize image.Point
 	if collapsed {
-		num, numSize = c.text(gtx, strconv.Itoa(folded), legendText, th.Legend, font.Normal)
+		num, numSize = c.text(gtx, strconv.Itoa(hidden), legendText, th.Legend, font.Normal)
 		arrowW, icon = f.px(toggleArrowW), icons.ChevronDown
 		w = 2*line + arrowW + numSize.X + f.px(toggleNumPad)
 	}
@@ -329,8 +386,48 @@ func (c *Chart) legendToggle(gtx layout.Context, f *frame, area image.Rectangle,
 		drawAt(ops, num, image.Pt(x+line+arrowW, top+(h-numSize.Y)/2))
 	}
 	l.hit(t, r.Intersect(area))
-	l.folded = folded
 	return top + h + f.px(toggleGap)
+}
+
+// chipText is the chip for n rows that don't fit, and chipWidth how wide it is with the legend's paddings.
+func chipText(n int) string { return "+" + strconv.Itoa(n) }
+
+func (c *Chart) chipWidth(gtx layout.Context, f *frame, n int) int {
+	return c.measuredText(gtx, chipText(n)) + f.px(legendPad+legendTitlePad)
+}
+
+// measuredText is how wide s is in the legend's rows.
+func (c *Chart) measuredText(gtx layout.Context, s string) int {
+	_, size := c.text(c.measuring(gtx), s, legendText, c.Theme.Legend, font.Normal)
+	return size.X
+}
+
+// measuring is gtx for texts that are only measured: their ops go nowhere.
+func (c *Chart) measuring(gtx layout.Context) layout.Context {
+	c.leg.scratch.Reset()
+	gtx.Ops = &c.leg.scratch
+	return gtx
+}
+
+// legendChip draws the chip for the n rows that aren't shown, in a row at (x, y): "+2", as an indicator's name
+// is written, with the fill of a button under the pointer.
+func (c *Chart) legendChip(gtx layout.Context, f *frame, t legendTarget, n int, area image.Rectangle, x, y int) {
+	th, l, ops := &c.Theme, &c.leg, gtx.Ops
+	r := image.Rect(x, y, x+c.chipWidth(gtx, f, n), y+f.px(legendRowH))
+	fill := th.LegendVeil
+	if l.hover == t {
+		fill = th.LegendButtonHover
+		if l.press == t {
+			fill = th.LegendButtonDown
+		}
+	}
+	in := image.Rect(r.Min.X, r.Min.Y+f.px(1), r.Max.X, r.Min.Y+f.px(1+legendButtonH))
+	paint.FillShape(ops, fill, clip.UniformRRect(in, f.px(legendButtonR)).Op(ops))
+	call, size := c.text(gtx, chipText(n), legendText, th.Legend, font.Normal)
+	at := image.Pt(x+f.px(legendPad), y+(r.Dy()-size.Y)/2)
+	l.drew(piece{call, size, chipText(n)}, at)
+	drawAt(ops, call, at)
+	l.hit(t, r.Intersect(area))
 }
 
 // legendNotes draws the notes from y down, each on as many lines as it needs to stay within 420 dp and

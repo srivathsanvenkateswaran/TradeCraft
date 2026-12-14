@@ -213,7 +213,7 @@ func TestAHiddenCompareIsntDrawn(t *testing.T) {
 // compareRowTexts is the texts of the compare's legend row for the legend's bar.
 func compareRowTexts(c *Chart) []string {
 	var out []string
-	for _, p := range c.compareParts(nil, 0, legendBar(&c.last)) {
+	for _, p := range c.compareParts(nil, 0, legendBar(&c.last), pointed(&c.last)) {
 		out = append(out, p.text)
 	}
 	return out
@@ -229,7 +229,7 @@ func TestACompareRowInTheLegend(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("row %q, want %q", got, want)
 	}
-	parts := c.compareParts(nil, 0, legendBar(&c.last))
+	parts := c.compareParts(nil, 0, legendBar(&c.last), pointed(&c.last))
 	if parts[0].col != c.Theme.Legend || parts[1].col != c.Theme.Legend || parts[2].col != msftBlue {
 		t.Errorf("colours %v %v %v", parts[0].col, parts[1].col, parts[2].col)
 	}
@@ -250,7 +250,63 @@ func TestACompareRowInTheLegend(t *testing.T) {
 	c.SetCompares([]CompareSeries{{Symbol: "NASDAQ:MSFT", Bars: cmpBars(1000), Color: msftBlue}}, 9)
 	m.frame()
 	if got := compareRowTexts(c)[2]; got != "—" {
-		t.Errorf("past the compare's last bar: %q, want —", got)
+		t.Errorf("hovering past the compare's last bar: %q, want —", got)
+	}
+}
+
+// Without a pointer the row shows the compare's last value, as its tag on the scale does: a stock on a crypto
+// chart at the weekend still has its Friday close. A bar that is pointed at, here or on a synced chart, and
+// has no value says so.
+func TestACompareRowKeepsItsLastValue(t *testing.T) {
+	c := testChart()
+	cb := cmpBars(1960) // its last bar is 40 bars before the chart's
+	c.SetCompares([]CompareSeries{{Symbol: "NASDAQ:MSFT", Bars: cb, Color: msftBlue}}, 1)
+	m := newMouse(c)
+	want := formatChange((cb[1959].Close - c.cmp[0].base) / c.cmp[0].base * 100)
+	if got := compareRowTexts(c)[2]; got != want {
+		t.Errorf("without a pointer: %q, want the last value's %q", got, want)
+	}
+	c.ShowCrosshairAt(c.data.Bars[1980].Time, 0, false)
+	m.frame()
+	if got := compareRowTexts(c)[2]; got != "—" {
+		t.Errorf("with a synced crosshair after its last bar: %q, want —", got)
+	}
+	c.HideSyncedCrosshair()
+	m.frame()
+	if !legendSays(c, want) {
+		t.Errorf("the legend isn't drawn with %q", want)
+	}
+	// The pointer on the chart's last bar, which the legend was for already, has another answer.
+	m.hover(float32(c.last.view.X(1999)*c.last.ratio), 300)
+	if !legendSays(c, "—") {
+		t.Error("hovering the last bar, the legend still has the older value")
+	}
+}
+
+// On a price scale or in a pane of its own a compare's row has its price and the change from its bar before,
+// in its colour (measured on the widget, section 31.6).
+func TestACompareOnItsOwnScaleShowsItsPrice(t *testing.T) {
+	cb := cmpBars(2000)
+	for _, sc := range []CompareScale{ComparePrice, ComparePane} {
+		m := compareMouse(t, sc)
+		c := m.c
+		row := func(i int) []string {
+			conv := scale.Conv{Fixed: true, Decimals: c.cmp[0].dec}
+			return []string{"MSFT", "NASDAQ", conv.PriceLabel(cb[i].Close), conv.FormatChange(cb[i-1].Close, cb[i].Close)}
+		}
+		if got, want := compareRowTexts(c), row(1999); !slices.Equal(got, want) {
+			t.Errorf("scale %d: %q, want %q", sc, got, want)
+		}
+		for _, p := range c.compareParts(nil, 0, 1999, false)[2:] {
+			if p.col != msftBlue {
+				t.Errorf("scale %d: %q is in %v", sc, p.text, p.col)
+			}
+		}
+		i := c.last.hi - 5
+		m.hover(float32(c.PlotRect().Min.X)+float32(c.last.view.X(float64(i))*c.last.ratio), 300)
+		if got, want := compareRowTexts(c), row(i); !slices.Equal(got, want) {
+			t.Errorf("scale %d, at bar %d: %q, want %q", sc, i, got, want)
+		}
 	}
 }
 
@@ -296,6 +352,19 @@ func TestTheCompareRowsButtonsOnHover(t *testing.T) {
 		if h.act != want[k] || h.r.Dx() != f.px(28) || h.r.Dy() != f.px(legendRowH) {
 			t.Errorf("button %d: %v %v, want %v 28 dp wide", k, h.act, h.r, want[k])
 		}
+	}
+	// The target is a row high; the button that is drawn, which its fill under the pointer shows, is 28 × 22.
+	// The title and the buttons are on the pane's fill with no border, unlike an indicator's row.
+	fills := c.leg.fills
+	if len(fills) != 2 || fills[0].col != c.Theme.Bg || fills[1].col != c.Theme.Bg || fills[0].r != image.Rect(row.Min.X, row.Min.Y, b[0].r.Min.X, row.Max.Y) ||
+		fills[1].r.Min != b[0].r.Min || fills[1].r.Max.X < b[3].r.Max.X {
+		t.Errorf("the fills under the title and the buttons are %+v", fills)
+	}
+	m.hover(float32(b[1].r.Min.X+5), float32(b[1].r.Min.Y+10))
+	fills = c.leg.fills
+	if at := b[1].r.Inset(0); len(fills) != 3 || fills[2].col != c.Theme.LegendButtonHover ||
+		fills[2].r != image.Rect(at.Min.X, at.Min.Y+f.px(1), at.Max.X, at.Min.Y+f.px(1)+f.px(22)) {
+		t.Errorf("under the pointer the Settings button's fill is %+v, want 28 × 22 dp", fills)
 	}
 	if !c.leg.hover.ok || c.leg.hover.study != comparePrefix+"NASDAQ:MSFT" {
 		t.Fatalf("the legend's hover is %+v", c.leg.hover)
@@ -349,7 +418,7 @@ func TestACompareErrorInTheLegend(t *testing.T) {
 	c := testChart()
 	c.SetCompares([]CompareSeries{{Symbol: "NASDAQ:MSFT", Color: msftBlue, Err: "No data"}}, 1)
 	m := newMouse(c)
-	parts := c.compareParts(nil, 0, legendBar(&m.c.last))
+	parts := c.compareParts(nil, 0, legendBar(&m.c.last), false)
 	if len(parts) != 3 || parts[2].text != "No data" || parts[2].col != c.Theme.Down {
 		t.Errorf("parts %+v", parts)
 	}

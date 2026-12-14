@@ -19,8 +19,8 @@ type Theme struct {
 	Crosshair, CrosshairLabel               color.NRGBA // the tokens'
 	// The dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as measured.
 	BaselineMiddle color.NRGBA
-	// The line at the price that Percent and Indexed measure from: #8c8c8c in both themes, the grey of
-	// BaselineMiddle. TradingView's line in these modes wasn't measured; the measurements file lists it as (P).
+	// The line at the price that Percent and Indexed measure from: #636363 and #b8b8b8, as measured on
+	// TradingView's embed widget.
 	PercentBase color.NRGBA
 	// PaneSeparator is the line between two panes: TradingView's page colour, #222222 and #ebebeb, as measured.
 	PaneSeparator        color.NRGBA
@@ -76,7 +76,7 @@ func ThemeFor(t theme.Tokens) Theme {
 		Crosshair:         t.Crosshair,
 		CrosshairLabel:    t.CrosshairLabel,
 		BaselineMiddle:    theme.Hex("#8c8c8c"),
-		PercentBase:       theme.Hex("#8c8c8c"),
+		PercentBase:       pick(theme.Hex("#636363"), theme.Hex("#b8b8b8")),
 		PaneSeparator:     t.Page,
 		LoadingDots:       t.Muted,
 		VolumeUp:          theme.RGBA(38, 166, 154, 0.5),

@@ -241,11 +241,20 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 func (c *Chart) percentBaseLine(f *frame) {
 	b := &c.batch
 	b.percentBase = b.percentBase[:0]
-	if m := f.ps.Conv.Mode; m == scale.Percent || m == scale.Indexed {
+	if y, ok := f.percentBaseY(); ok {
 		lw := f.lineWidth()
-		y := f.px(f.ps.Y(f.ps.Conv.Base)) - lw/2
+		y -= lw / 2
 		b.percentBase = append(b.percentBase, rect{0, y, f.plot.Dx(), y + lw})
 	}
+}
+
+// percentBaseY is the pixel row of the price that Percent and Indexed measure from, in the price pane. There is
+// none in the other modes, nor in an indicator's pane, which measures in its own values.
+func (f *frame) percentBaseY() (int, bool) {
+	if m := f.ps.Conv.Mode; f.gridSlot != 0 || m != scale.Percent && m != scale.Indexed {
+		return 0, false
+	}
+	return f.px(f.ps.Y(f.ps.Conv.Base)), true
 }
 
 // seriesRects lays out the bars in batch's up, down, upBorder and downBorder, as the chart type

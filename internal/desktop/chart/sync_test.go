@@ -249,8 +249,9 @@ func TestScrollToKeepsSpacing(t *testing.T) {
 			t.Errorf("bar %d: spacing %v, was %v", i, c.Spacing(), spacing)
 		}
 		v := c.view
-		if d := (v.Width - v.X(float64(i))) / v.Spacing; d < 0 || d > 1 {
-			t.Errorf("bar %d's middle is %.2f bars from the right edge, want within half a bar of the edge", i, d)
+		// The bar's middle is half a bar and scale.View.X's 1 dp from the edge.
+		if d := (v.Width - v.X(float64(i))) / v.Spacing; math.Abs(d-0.5-1/v.Spacing) > 1e-6 {
+			t.Errorf("bar %d's middle is %.3f bars from the right edge, want %.3f", i, d, 0.5+1/v.Spacing)
 		}
 	}
 }

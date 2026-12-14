@@ -396,7 +396,7 @@ func TestLegendBar(t *testing.T) {
 }
 
 // A row ends 8 dp before the plot's right edge, as TradingView's legend does, and so never on the price
-// axis. An indicator pane's rows end 112 dp before that.
+// axis. An indicator pane's rows end 112 dp before that, but in a narrow plot.
 func TestLegendArea(t *testing.T) {
 	c := testChart()
 	rsi := rsiStudy(2000, 1)
@@ -415,7 +415,11 @@ func TestLegendArea(t *testing.T) {
 				t.Errorf("%v at %g×: %v, want %v", size, ratio, got, want)
 			}
 			row, ok := hitOf(c, actRow, "rsi")
-			if limit := f.plot.Max.X - f.px(120); !ok || row.Max.X > limit || size.X == 300 && row.Max.X != limit {
+			limit := f.plot.Max.X - f.px(120)
+			if size.X == 300 { // a narrow plot leaves out the 112 (legendNarrow)
+				limit = f.plot.Max.X - f.px(8)
+			}
+			if !ok || row.Max.X > limit {
 				t.Errorf("%v at %g×: the pane's row is %v (%v), the limit %d", size, ratio, row, ok, limit)
 			}
 		}

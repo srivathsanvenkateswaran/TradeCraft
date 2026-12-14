@@ -40,11 +40,18 @@ func (c *Chart) innerContext(gtx *layout.Context) layout.Context {
 
 // settleLeft sets the left axis' width for the frame just computed, and says whether it changed: then the
 // frame is computed again in the new inner area. As the price axis, it widens at once and narrows only by more
-// than axisShrink, so that it doesn't jitter.
+// than axisShrink, so that it doesn't jitter. It stays while a compare is on the left scale, also when the view has
+// none of its values, so that the plot doesn't jump in the middle of a pan.
 func (c *Chart) settleLeft(gtx layout.Context, ok bool) bool {
 	need := 0
-	if ok && c.hasLeftScale() && c.last.left != (scale.PriceScale{}) {
+	switch {
+	case !c.hasLeftScale():
+	case ok && c.last.left != (scale.PriceScale{}):
 		need = c.leftAxisWidth(gtx, &c.last)
+	case c.leftW > 0:
+		return false // no value in view: the axis is empty
+	case ok:
+		need = c.axisW // and was from the start: as wide as the price axis
 	}
 	if need == c.leftW || need > 0 && need < c.leftW && need >= c.leftW-axisShrink {
 		return false

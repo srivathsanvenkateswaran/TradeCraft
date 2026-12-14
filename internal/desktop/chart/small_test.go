@@ -3,11 +3,15 @@ package chart
 import (
 	"image"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/chart/scale"
 )
 
 // smallMouse is the test chart in w × h dp at 2×, with an EMA on the price pane and an RSI pane, laid out.
@@ -25,7 +29,7 @@ func smallMouse(t *testing.T, w, h int) *mouse {
 func legendRects(c *Chart) []image.Rectangle {
 	var rs []image.Rectangle
 	for _, h := range c.leg.hits {
-		if h.act == actRow || h.act == ActTitle || h.act == ActCollapse {
+		if h.act == actRow || h.act == ActTitle || h.act == ActCollapse || h.act == actFold {
 			rs = append(rs, h.r)
 		}
 	}
@@ -68,6 +72,15 @@ func TestASixteenthHasNoOverlap(t *testing.T) {
 				t.Errorf("%v: a legend row %v is outside the panes", size, r)
 			}
 		}
+		// No text of the legend is cut by the legend's edge, in the price pane or in the RSI's.
+		for _, r := range c.leg.texts {
+			if r.r.Max.X > f.legendArea().Max.X {
+				t.Errorf("%v: %q at %v is cut off at %d", size, r.s, r.r, f.legendArea().Max.X)
+			}
+		}
+		if len(c.leg.texts) < 5 {
+			t.Errorf("%v: %d texts", size, len(c.leg.texts))
+		}
 		check("the last price and the time axis", last, timeAxis)
 		// A label moved into the pane can reach a pixel under it, as at any size (intoPlot goes by tagHalf).
 		if !last.In(image.Rect(price.Min.X, 0, f.size.X, f.plot.Max.Y+1)) {
@@ -84,34 +97,170 @@ func TestASixteenthHasNoOverlap(t *testing.T) {
 	}
 }
 
-// When the legend's rows don't fit in the price pane they fold behind the collapse button, and the first
-// line stays.
-func TestTheLegendFoldsInASmallChart(t *testing.T) {
-	m := smallMouse(t, 290, 120)
-	c := m.c
-	folded := false
+// foldChip is where the chip of the rows that don't fit, or the button that closes them, was last drawn.
+func foldChip(c *Chart) (image.Rectangle, bool) { return hitOf(c, actFold, "") }
+
+// rowsShown is the studies whose rows the legend last drew, in their order.
+func rowsShown(c *Chart) []string {
+	var ids []string
 	for _, h := range c.leg.hits {
-		if h.act == ActCollapse {
-			folded = true
-		}
-		if h.act == actRow && h.study == "e1" {
-			t.Error("the EMA's row is drawn in a chart too low for it")
+		if h.act == actRow {
+			ids = append(ids, h.study)
 		}
 	}
-	if !folded || c.leg.folded != 2 {
-		t.Errorf("no collapse button over %d folded rows", c.leg.folded)
+	return ids
+}
+
+// Where the legend's rows don't all fit in the price pane those that don't are behind a chip, "+2", after the
+// last one that does. A click on it shows the rest and another one closes them; neither is reported, as the
+// app would save it, and LegendCollapsed stays the user's.
+func TestTheLegendFoldsInASmallChart(t *testing.T) {
+	ema := func(id string) Study { s := emaStudy(2000); s.ID = id; return s }
+	open := func(h int, n int) *mouse {
+		c := testChart()
+		st := []Study{rsiStudy(2000, 1)}
+		for _, id := range []string{"a", "b", "c", "d", "e", "f", "g"}[:n] {
+			st = append(st, ema(id))
+		}
+		c.SetStudies(st)
+		m := newMouse(c)
+		m.gtx.Constraints = layout.Exact(image.Pt(580, 2*h))
+		m.frame()
+		return m
 	}
-	if c.LegendCollapsed {
-		t.Error("the fold set LegendCollapsed, which is the user's")
+	click := func(m *mouse) {
+		t.Helper()
+		r, ok := foldChip(m.c)
+		if !ok {
+			t.Fatal("no chip")
+		}
+		m.hover(middle(r))
+		m.click(middle(r))
+		if ev := m.c.LegendEvents(); len(ev) != 0 {
+			t.Errorf("a click on the chip reports %v", ev)
+		}
+		if m.c.LegendCollapsed {
+			t.Error("the chip set LegendCollapsed, which is the user's")
+		}
 	}
-	// In a large chart they show.
-	m = smallMouse(t, 800, 500)
-	shown := false
-	for _, h := range m.c.leg.hits {
-		shown = shown || h.act == actRow && h.study == "e1"
+	same := func(what string, c *Chart, want ...string) {
+		t.Helper()
+		if got := rowsShown(c); !slices.Equal(got, want) {
+			t.Errorf("%s: rows %q, want %q", what, got, want)
+		}
 	}
-	if !shown {
-		t.Error("the EMA's row is folded in a large chart")
+	vol := LegendVolume
+
+	// At 290 × 170 both rows are there over the chart, and no button under them, as on TradingView.
+	m := open(170, 1)
+	same("two rows at 290 × 170", m.c, vol, "a", "rsi")
+	if _, ok := foldChip(m.c); ok {
+		t.Error("a chip with nothing left out")
+	}
+	if _, ok := hitOf(m.c, ActCollapse, ""); ok {
+		t.Error("a collapse button that doesn't fit")
+	}
+
+	// One more: the chip is on the second row's place and says how many are left out.
+	m = open(170, 2)
+	c := m.c
+	same("three rows", c, vol, "rsi")
+	if !legendSays(c, "+2") {
+		t.Error("the chip doesn't say +2")
+	}
+	if r, _ := foldChip(c); r.Min != image.Pt(8, 2*(4+24)+37+48) {
+		t.Errorf("the chip is at %v", r)
+	}
+	click(m)
+	same("opened", c, "a", "b") // the rest, over the RSI pane, as all three don't fit in the chart
+	if legendSays(c, "+2") {
+		t.Error("opened, the chip still says +2")
+	}
+	click(m)
+	same("closed again", c, vol, "rsi")
+
+	// Where all of them fit over the panes below, they all show.
+	m = open(210, 3)
+	same("four rows at 290 × 210", m.c, vol, "a", "rsi")
+	click(m)
+	same("opened at 290 × 210", m.c, vol, "a", "b", "c")
+	click(m)
+	same("closed at 290 × 210", m.c, vol, "a", "rsi")
+
+	// More than fit in the whole chart: the rest, part by part, and then the first ones again.
+	m = open(170, 7)
+	c = m.c
+	seen := map[string]bool{}
+	for range 10 {
+		for _, id := range rowsShown(c) {
+			seen[id] = true
+		}
+		click(m)
+		if c.leg.fold == 0 {
+			break
+		}
+	}
+	for _, id := range []string{vol, "a", "b", "c", "d", "e", "f", "g"} {
+		if !seen[id] {
+			t.Errorf("no click shows the row of %q", id)
+		}
+	}
+	same("around again", c, vol, "rsi")
+
+	// With room for all of them the legend closes itself and has its button.
+	click(m)
+	m.gtx.Constraints = layout.Exact(image.Pt(1600, 1000))
+	m.frame()
+	if _, ok := hitOf(c, ActCollapse, ""); !ok || c.leg.fold != 0 || len(rowsShown(c)) != 9 {
+		t.Errorf("in a large chart: rows %q, fold %d, button %v", rowsShown(c), c.leg.fold, ok)
+	}
+
+	// Too low for a row under the prices: the chip is at the end of their line, and opens the rows.
+	m = open(120, 1)
+	same("at 290 × 120", m.c, "rsi")
+	if r, ok := foldChip(m.c); !ok || r.Max.X != m.c.last.legendArea().Max.X || r.Max.Y > m.c.last.plot.Max.Y {
+		t.Errorf("at 290 × 120 the chip is at %v", r)
+	}
+	click(m)
+	if got := rowsShown(m.c); len(got) == 0 || got[0] != vol {
+		t.Errorf("opened at 290 × 120: %q", got)
+	}
+}
+
+// legendSays is whether the legend last drew a text that is s.
+func legendSays(c *Chart, s string) bool {
+	return slices.ContainsFunc(c.leg.texts, func(t drawnText) bool { return t.s == s })
+}
+
+// What a narrow chart has no room for is left out whole: the open, high and low first, then the change, and the
+// title is cut off with "…".
+func TestTheFirstLinesInANarrowChart(t *testing.T) {
+	c := testChart()
+	c.data.Symbol = "TEST:LONGSYMBOLNAME"
+	c.SetSeries(c.data)
+	m := newMouse(c)
+	last := c.data.Bars[1999]
+	price := func(v float64) string { return scale.Conv{Fixed: true, Decimals: 2}.PriceLabel(v) }
+	change := scale.Conv{Fixed: true, Decimals: 2}.FormatChange(c.data.Bars[1998].Close, last.Close)
+	at := func(w int) func(string) bool {
+		m.gtx.Constraints = layout.Exact(image.Pt(2*w, 400))
+		m.frame()
+		return func(s string) bool { return legendSays(c, s) }
+	}
+	has := at(500)
+	if !has(price(last.High)) || !has(change) {
+		t.Error("at 500 dp the prices aren't all there")
+	}
+	has = at(250)
+	if has("O") || has("H") || has("L") || has(price(last.High)) || !has("C") || !has(price(last.Close)) || !has(change) {
+		t.Error("at 250 dp the line isn't the close and its change")
+	}
+	has = at(170)
+	if has("O") || has(change) || !has(price(last.Close)) || !has("…") {
+		t.Error("at 170 dp the line isn't the close and …")
+	}
+	if title := c.leg.texts[0].s; !strings.HasPrefix(title, "LONG") || !strings.HasSuffix(title, "…") {
+		t.Errorf("at 170 dp the title is %q", title)
 	}
 }
 

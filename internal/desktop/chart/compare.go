@@ -94,7 +94,9 @@ func (c *Chart) SetCompares(cs []CompareSeries, ver uint64) {
 		c.SetMode(scale.Percent)
 	case !percent && c.cmpPercent:
 		c.cmpPercent = false
-		c.SetMode(c.cmpMode)
+		if c.mode == scale.Percent { // another one is what the user picked since
+			c.SetMode(c.cmpMode)
+		}
 	}
 	if len(cs) == 0 {
 		c.leftW = 0
@@ -350,9 +352,11 @@ func formatChange(v float64) string {
 }
 
 // compareParts appends what compare k's legend row says at display bar bar: its name and exchange in the
-// legend's colour, then its change from its 0% to that bar in its own colour, "—" where it has no value, or
-// its error.
-func (c *Chart) compareParts(dst []legendPart, k, bar int) []legendPart {
+// legend's colour, then in its own colour its change from its 0% to that bar on Same % scale, and on a scale or
+// in a pane of its own its price and the change from its value before (measurements 31.6). pointed is whether a
+// pointer is on the bar: then the row has "—" where the compare has no value, and otherwise its last one up to
+// bar. A failed compare has its error.
+func (c *Chart) compareParts(dst []legendPart, k, bar int, pointed bool) []legendPart {
 	th := &c.Theme
 	cs := &c.compares[k]
 	part := func(str string, col color.NRGBA) legendPart {
@@ -366,21 +370,47 @@ func (c *Chart) compareParts(dst []legendPart, k, bar int) []legendPart {
 	if ex := compareExchange(cs.Symbol); ex != "" {
 		dst = append(dst, part(ex, col))
 	}
-	switch {
-	case cs.Err != "":
-		dst = append(dst, part(cs.Err, th.Down))
-	case cs.Hidden:
-	default:
-		st := &c.cmp[k]
-		v := "—"
-		if bar >= 0 && bar < len(st.vals) && finite(st.vals[bar]) && st.baseOK {
-			v = formatChange((st.vals[bar] - st.base) / st.base * 100)
-		}
-		p := part(v, withAlpha(cs.Color, 255))
+	if cs.Err != "" {
+		return append(dst, part(cs.Err, th.Down))
+	}
+	if cs.Hidden {
+		return dst
+	}
+	value := func(s string) {
+		p := part(s, withAlpha(cs.Color, 255))
 		p.perBar = true
 		dst = append(dst, p)
 	}
+	st := &c.cmp[k]
+	at := min(bar, len(st.vals)-1)
+	if !pointed {
+		at = lastFinite(st.vals, at)
+	}
+	switch {
+	case at < 0 || !finite(st.vals[at]):
+		value("—")
+	case cs.Scale != ComparePercent:
+		conv := scale.Conv{Fixed: true, Decimals: st.dec}
+		value(conv.PriceLabel(st.vals[at]))
+		if p := lastFinite(st.vals, at-1); p >= 0 {
+			if change := conv.FormatChange(st.vals[p], st.vals[at]); change != "" {
+				value(change)
+			}
+		}
+	case !st.baseOK:
+		value("—")
+	default:
+		value(formatChange((st.vals[at] - st.base) / st.base * 100))
+	}
 	return dst
+}
+
+// lastFinite is the last of vs up to i that is a number, or -1.
+func lastFinite(vs []float64, i int) int {
+	for i >= 0 && !finite(vs[i]) {
+		i--
+	}
+	return i
 }
 
 // compareOf is the index of the compare of a legend target's study, or -1.

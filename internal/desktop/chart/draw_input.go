@@ -307,8 +307,8 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space, uid string
 	return c.placed(raw)
 }
 
-// PlaceAtPrice places a one-click tool on the price pane at price, on the bar at x in device pixels at the
-// chart's origin: the plus button's menu's "Draw horizontal line at …" (30.12). The point has that price whatever
+// PlaceAtPrice places a one-click tool on the price pane at price, on the bar at x in the chart's local device
+// pixels, as DrawingEvent.At has it: the plus button's menu's "Draw horizontal line at …" (30.12). The point has that price whatever
 // the scale shows by then, and the magnet doesn't move it. It is false where PlaceAt is, and for a price that
 // isn't a number.
 func (c *Chart) PlaceAtPrice(id string, x float32, price float64) bool {
@@ -316,6 +316,7 @@ func (c *Chart) PlaceAtPrice(id string, x float32, price float64) bool {
 	if !ok || info.Clicks != 1 || c.NewID == nil || !finite(price) || c.drawIn.drag.on {
 		return false
 	}
+	x -= float32(c.leftPx)
 	f := &c.last
 	sp, ok := c.space(f)
 	if !ok || x < 0 || x >= float32(f.plot.Max.X) {

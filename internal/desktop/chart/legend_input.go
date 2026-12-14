@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"strings"
 
 	"gioui.org/f32"
@@ -30,6 +31,9 @@ const (
 
 	// actRow is an indicator's row outside its buttons, which a click does nothing on.
 	actRow LegendAct = 255
+	// actFold is the chip for the rows that don't fit, and the button that closes them again. The chart does it
+	// itself and reports nothing.
+	actFold LegendAct = 254
 )
 
 // LegendEvent is a click in the legend. The chart only reports it: the app hides or removes the
@@ -74,6 +78,29 @@ type legendState struct {
 	ok     bool
 	folded int // how many rows the collapse button hides, as it was last drawn
 	builds int // how often it was made, for tests
+	// fold is which rows of the price pane show where they don't all fit: 0 for the first, and otherwise one more
+	// than the index of the row that the opened legend starts with; foldNext is what a click on the chip makes it.
+	fold, foldNext int
+	fills          []legendFill // under a compare's row and a button, as last drawn, for tests
+	texts          []drawnText  // its texts, as last drawn, for tests
+	scratch        op.Ops       // for measuring
+}
+
+// drawnText is a text the legend drew, and where.
+type drawnText struct {
+	r image.Rectangle
+	s string
+}
+
+// legendFill is a fill the legend drew.
+type legendFill struct {
+	r   image.Rectangle
+	col color.NRGBA
+}
+
+// drew notes that a text was drawn at p.
+func (l *legendState) drew(t piece, p image.Point) {
+	l.texts = append(l.texts, drawnText{image.Rectangle{Min: p, Max: p.Add(t.size)}, t.text})
 }
 
 // hit notes that t was drawn in r, the part of it that shows.
@@ -118,7 +145,7 @@ func (c *Chart) LegendEvents() []LegendEvent {
 // chart's local device pixels. LegendTip has the tooltip's words.
 func (c *Chart) LegendHover() (act LegendAct, r image.Rectangle, ok bool) {
 	l := &c.leg
-	if !l.hover.ok || l.hover.act == ActTitle || l.hover.act == actRow {
+	if !l.hover.ok || l.hover.act == ActTitle || l.hover.act == actRow || l.hover.act == actFold {
 		return 0, image.Rectangle{}, false
 	}
 	for _, h := range l.hits {
@@ -222,7 +249,11 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 			}
 		case pointer.Release:
 			h, ok := l.at(e.Position)
-			if ok && l.press.ok && h.legendTarget == l.press && l.press.act != actRow {
+			switch {
+			case !ok || !l.press.ok || h.legendTarget != l.press || l.press.act == actRow:
+			case l.press.act == actFold:
+				l.fold = l.foldNext
+			default:
 				ev := LegendEvent{Act: l.press.act, Study: l.press.study}
 				if sym, ok := strings.CutPrefix(ev.Study, comparePrefix); ok {
 					ev.Study, ev.Compare = "", sym
