@@ -113,7 +113,7 @@ func (fixtureData) Live(string, string, string, func(live.Update)) shell.Feed { 
 
 // measuredShell is the shell that -shell opens, and the temp folder its state is in.
 type measuredShell struct {
-	replay float64 // -replay's speed, until the replay plays
+	replay *replayBench // -replay's, nil without it
 	dir    string
 	state  *state.Store
 	shell  *shell.Shell
@@ -135,7 +135,10 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &measuredShell{dir: dir, replay: o.replay}
+	m := &measuredShell{dir: dir}
+	if o.replay > 0 {
+		m.replay = &replayBench{speed: o.replay}
+	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), b, 0o644); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
@@ -203,7 +206,17 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 	if o.drawings > 0 { // -drawings: all 17 tools in turn over the last bars (bench.Drawings)
 		st["drawings"] = map[string]any{fixture.Symbol: bench.Drawings(bars, o.drawings)}
 	}
-	return json.Marshal(st)
+	b, err := json.Marshal(st)
+	if err != nil || o.replay == 0 {
+		return b, err
+	}
+	// With layouts the top-level keys are the open layout's mirror, as the store derives it.
+	parsed, err := state.Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	state.DeriveMirror(parsed)
+	return parsed.Marshal()
 }
 
 // measuredReplayBack is how many of the fixture's bars before its end the replay of -replay starts: before
@@ -275,16 +288,16 @@ func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 				m.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
 			}
 			gtx := app.NewContext(&ops, e)
-			if m.replay > 0 && m.shell.Settled() {
-				m.shell.PlayReplay(m.replay) // -replay plays once the charts show
-				m.replay = 0
-			}
+			m.replay.beforeFrame(m.shell) // -replay plays once the charts show
 			benching := d.step(m.shell)
 			d.hover(m.shell, gtx)
 			m.shell.Layout(gtx)
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			d.frameDone(m.shell, build, time.Since(t0), benching)
+			if m.replay.frameDone(m.shell, build, time.Since(t0)) {
+				return nil // measured: the window ends
+			}
 			left.giveBack(m.shell)
 		}
 		if end.Load() {

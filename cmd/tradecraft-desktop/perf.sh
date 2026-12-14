@@ -36,11 +36,11 @@
 # crosshair synced is PR 6's; until then the shell's TestGridOpBuildBudget times the pointer over one chart
 # (docs/desktop-perf.md, "Stage 3: many charts").
 #
-# With replay it measures the app's whole window (-shell -grid 16c4 -replay) with 16 charts replaying together
-# from 20,000 bars back, each asking for its own window and pages: playing at 10 steps a second (footprint at
-# 20 s and 29 s, CPU and frames over 10 s), and the same with an EMA 21 on every chart. A step's op build
-# and its body builds are the shell's TestReplayOpBuildBudget and TestSyncedReplayStepBuildsEachBodyOnce
-# (docs/desktop-perf.md, "Stage 3: bar replay").
+# With replay it measures the app's whole window (-shell -grid 16c4 -replay 10) with 16 charts replaying together
+# from 20,000 bars back, each asking for its own window and pages: from the first step shown, for 10 s, each
+# frame's build and its total with the submission, as the pan benchmark times them, the steps shown against
+# the 100 that 10 a second asks for, and the body builds per chart and step; without indicators and with an
+# EMA 21 on every chart (docs/desktop-perf.md, "Stage 3: bar replay").
 #
 # BENCH and HOLD change how long it pans and how long it is still then (15s and 30s), to try the script.
 set -eu
@@ -262,6 +262,34 @@ shell_pan() {
 	row "$name" "$n" "$build ms" "$frame ms" "$fps" "$peak" - -
 }
 
+# shell_replay measures the shell playing a replay: the run's name, then the flags besides -shell and -fixture,
+# -replay among them. The app ends by itself 10 s after the first step shows.
+shell_replay() {
+	name=$1
+	shift
+	start -shell -fixture "$fixture" "$@"
+	peak=0
+	while running; do
+		if sample '^BENCH replay' && [ "$mb" -gt "$peak" ]; then
+			peak=$mb
+		fi
+		sleep 0.8
+	done
+	finish
+	said '^BENCH replay' || die "the app ended before it measured the replay"
+	[ "$peak" -gt 0 ] || die "no footprint while it replayed"
+	number 'BENCH replay .* steps=@ .*'
+	steps=$n
+	number 'BENCH replay .* expected=@ .*'
+	expected=$n
+	number 'BENCH replay .* builds-per-chart-step=@ .*'
+	builds=$n
+	number 'BENCH build.* p99=@ms .*'
+	build=$n
+	number 'BENCH frame.* p99=@ms .*'
+	row "$name" "$steps of $expected" "$builds" "$build ms" "$n ms" "$peak"
+}
+
 # shell_idle measures a window idle: the run's name, then the flags.
 shell_idle() {
 	name=$1
@@ -279,10 +307,10 @@ if [ "$section" = grid ]; then
 	exit 0
 fi
 if [ "$section" = replay ]; then
-	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Playing over 10 s'
-	row --- ---: ---: ---: ---: ---: ---: ---:
-	shell_idle 'Shell, 16 charts replaying at 10x' -shell -fixture "$fixture" -grid 16c4 -replay 10
-	shell_idle 'Shell, 16 charts replaying at 10x, EMA 21 on each' -shell -fixture "$fixture" -grid 16c4 -replay 10 -indicators ema:21
+	row 'Run' 'Steps shown of expected' 'Body builds per chart and step' 'Build p99' 'Frame p99' 'Peak footprint, MB'
+	row --- ---: ---: ---: ---: ---:
+	shell_replay 'Shell, 16 charts replaying at 10x' -grid 16c4 -replay 10
+	shell_replay 'Shell, 16 charts replaying at 10x, EMA 21 on each' -grid 16c4 -replay 10 -indicators ema:21
 	exit 0
 fi
 if [ "$section" = drawings ]; then

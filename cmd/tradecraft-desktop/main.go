@@ -171,7 +171,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs.BoolVar(&o.version, "version", false, "print the version and exit")
 	fs.IntVar(&o.drawings, "drawings", 0, "with -shell: put this many generated drawings on the chart, all 17 tools in turn")
 	fs.StringVar(&o.grid, "grid", "", "with -shell: show a grid of charts, TradingView's `id` (16c4 is four by four), each on its own 3,000 bars of the fixture")
-	fs.Float64Var(&o.replay, "replay", 0, "with -shell: play a replay of all the charts at this `speed` in steps a second (10 is TradingView's fastest), from 20,000 bars before the fixture's end")
+	fs.Float64Var(&o.replay, "replay", 0, "with -shell: play a replay of all the charts at this `speed` in steps a second (10 is TradingView's fastest), from 20,000 bars before the fixture's end; from the first step shown, time the frames for 10s, print them and the steps shown and exit")
 	fs.Func("indicators", "with -shell: the indicators on the chart, as `id[:length],...` (e.g. ema:21,rsi,macd)", func(s string) (err error) {
 		o.indicators, err = parseIndicators(s)
 		return err
@@ -237,8 +237,11 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	if set["replay"] && o.replay <= 0 {
 		return nil, fmt.Errorf("-replay %v isn't a speed", o.replay)
 	}
-	if set["replay"] && set["bench"] {
-		return nil, errors.New("-replay and -bench can't measure in the same run")
+	if o.replay > 0 {
+		o.diag.timing = true // perf.sh waits for the first chart frame's line
+	}
+	if set["replay"] && (set["bench"] || set["idle"]) {
+		return nil, errors.New("-replay measures the replay itself: it doesn't go with -bench or -idle")
 	}
 	if o.shell {
 		return o, checkShell(set)

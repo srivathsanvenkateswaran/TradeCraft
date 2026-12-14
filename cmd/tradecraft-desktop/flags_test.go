@@ -443,10 +443,10 @@ func TestShellReplayFlag(t *testing.T) {
 			r, panes = l.Replay, len(l.Panes)
 		}
 	})
-	if r == nil || *r.Mode != "all" || panes != 16 || m.replay != 10 {
+	if r == nil || *r.Mode != "all" || panes != 16 || m.replay == nil || m.replay.speed != 10 {
 		t.Errorf("the measured layout's replay is %+v with %d panes", r, panes)
 	}
-	for _, args := range []string{"-shell -fixture x -replay 0", "-fixture x -replay 5", "-shell -fixture x -replay 5 -bench 5s"} {
+	for _, args := range []string{"-shell -fixture x -replay 0", "-fixture x -replay 5", "-shell -fixture x -replay 5 -bench 5s", "-shell -fixture x -replay 5 -idle 10s"} {
 		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
 			t.Errorf("%s was taken", args)
 		}

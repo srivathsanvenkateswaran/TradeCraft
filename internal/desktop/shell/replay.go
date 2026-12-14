@@ -39,6 +39,7 @@ type layoutReplay struct {
 	// wait for the click that picks the start. has is whether there is a session.
 	on, picking, has bool
 	pickChart        int // the chart that picks in one-chart mode
+	shown            int // steps shown that moved the moment (ReplayStats)
 	sess             replay.Session
 	// stepping is whether a step to stepAt is under way: its cuts wait for their pages and studies. start is
 	// whether that step is the session's first.
@@ -568,6 +569,19 @@ func (s *Shell) closeReplay() {
 	}
 }
 
+// ReplayStats is how many steps of the replay have shown since the window opened, how many charts replay, and
+// how many times all the charts have built their bodies: what the measured shell's -replay counts. It is for
+// the goroutine that lays the shell out.
+func (s *Shell) ReplayStats() (steps, charts, bodyBuilds int) {
+	for _, sl := range s.slots {
+		bodyBuilds += sl.chart.BodyBuilds()
+		if s.replaying(sl) {
+			charts++
+		}
+	}
+	return s.rp.shown, charts, bodyBuilds
+}
+
 // PlayReplay plays the open layout's replay at speed steps a second, as the toolbar's play does, without
 // remembering the speed: the measured shell's -replay (cmd/tradecraft-desktop). It does nothing without a
 // replay. It is for the goroutine that lays the shell out.
@@ -998,6 +1012,9 @@ func (s *Shell) tryApply() {
 		rs.cutOK, rs.readyOK, rs.ready, rs.pending, rs.same = false, false, nil, nil, false
 	})
 	rp.stepping, rp.start = false, false
+	if rp.stepAt != rp.sess.At {
+		rp.shown++
+	}
 	rp.sess.At = rp.stepAt
 	rp.due = rp.now.Add(s.stepEvery())
 }

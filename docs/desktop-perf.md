@@ -368,9 +368,12 @@ CI's perf job too), and playing asks for a frame at the next step's time and non
 
 `perf.sh replay` opens the window as `-shell -fixture … -grid 16c4 -replay 10`: the measured layout has a replay of
 all its charts 20,000 bars before the fixture's end, which the shell resumes paused and the window plays once the
-charts show, each chart asking `CandlesBefore` for its window and its pages as a replay into the past does. It
-measures the footprint at 20 s and 29 s and the CPU and frames over 10 s while playing, without indicators and
-with an EMA 21 on each chart.
+charts show, each chart asking `CandlesBefore` for its window and its pages as a replay into the past does. Since
+the review's fix round `-replay` measures itself: from the first step shown, for 10 s, it times each frame's build
+and its total with the submission as the pan benchmark does, counts the steps shown against the 100 that 10 a
+second asks for and the body builds per chart and step, and prints them as `BENCH` lines, which `perf.sh` reads
+with the peak footprint; without indicators and with an EMA 21 on each chart. That run waits for the reference
+Mac. The run before it, which measured footprint, CPU and frames over 10 s:
 
 Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit a14e855c, with `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
 
@@ -379,7 +382,7 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit a14e855c, wit
 | Shell, 16 charts replaying at 10x | 235 at 20 s, 235 at 29 s | 2247.24 ms of CPU, 152 frames |
 | Shell, 16 charts replaying at 10x, EMA 21 on each | 237 at 20 s, 238 at 29 s | 2711.98 ms of CPU, 163 frames |
 
-About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps. The run doesn't time frames while playing, so the 8 ms frame bound still rests on `TestReplayOpBuildBudget`'s op build p99.
+About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps. That run didn't time frames while playing, so until the timed run the 8 ms frame bound rests on `TestReplayOpBuildBudget`'s op build p99.
 
 ## Generated fixture
 
