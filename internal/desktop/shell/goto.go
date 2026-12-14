@@ -248,7 +248,7 @@ type goToWait struct {
 
 // goToDialog is the Go to dialog and what it remembers while the app runs.
 type goToDialog struct {
-	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
+	slot       *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog     kit.Dialog
 	tabs       kit.Tabs
 	single     dateRow // the Date tab's

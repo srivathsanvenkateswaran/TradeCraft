@@ -1,7 +1,6 @@
 package shell
 
 import (
-
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"

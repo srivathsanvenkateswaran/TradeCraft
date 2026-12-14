@@ -48,7 +48,7 @@ const intervalInfo = "A number is minutes: 5 is five minutes. A number and a let
 // on it and closes the box; Enter on what isn't an interval only closes it. Esc and a press outside close it
 // without a change, and the press reaches what it was on, as on tradingview.com, which draws no scrim.
 type intervalBox struct {
-	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
+	slot  *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	popup kit.Popup
 	field kit.TextField
 	// info is what the info icon's tooltip hangs from. It is Disabled, so that it takes neither the focus nor

@@ -185,7 +185,7 @@ type pickerRow struct {
 
 // picker is the dialog's state, kept while the window is open.
 type picker struct {
-	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
+	slot   *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog kit.Dialog
 	field  kit.TextField
 	list   kit.List

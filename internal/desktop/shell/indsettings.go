@@ -85,7 +85,7 @@ var priceSources = []string{"close", "open", "high", "low", "hl2", "hlc3", "ohlc
 
 // indSettings is the dialog and what the shell keeps for it.
 type indSettings struct {
-	slot *slot // the chart it was opened for, which it keeps until it closes (onSlot)
+	slot   *slot // the chart it was opened for, which it keeps until it closes (onSlot)
 	dialog kit.Dialog
 	tabs   kit.Tabs
 	tab    int // the tab that was used last, which the dialog opens on

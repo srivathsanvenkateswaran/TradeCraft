@@ -446,7 +446,9 @@ const twoRSIs = `{"layout":"2v","panes":[{"symbol":"BINANCE:BTCUSDT","indicators
 // Each chart keeps its own pane heights, through a symbol change of the other; undo of a drag acts on its chart.
 func TestEachChartKeepsItsPaneHeights(t *testing.T) {
 	ts := gridShell(t, twoRSIs)
-	waitFor(t, ts, "the studies", func() bool { return len(ts.slots[0].chart.PaneWeights()) == 2 && len(ts.slots[1].chart.PaneWeights()) == 2 })
+	waitFor(t, ts, "the studies", func() bool {
+		return len(ts.slots[0].chart.PaneWeights()) == 2 && len(ts.slots[1].chart.PaneWeights()) == 2
+	})
 	first := ts.slots[0].chart.PaneWeights()
 	ts.dragPaneLine(t, 1)
 	second := ts.slots[1].chart.PaneWeights()
@@ -463,7 +465,9 @@ func TestEachChartKeepsItsPaneHeights(t *testing.T) {
 // ⌘Z of a pane height dragged on the second chart, with the first active, puts the second's back.
 func TestUndoOfAPaneHeightActsOnItsChart(t *testing.T) {
 	ts := gridShell(t, twoRSIs)
-	waitFor(t, ts, "the studies", func() bool { return len(ts.slots[0].chart.PaneWeights()) == 2 && len(ts.slots[1].chart.PaneWeights()) == 2 })
+	waitFor(t, ts, "the studies", func() bool {
+		return len(ts.slots[0].chart.PaneWeights()) == 2 && len(ts.slots[1].chart.PaneWeights()) == 2
+	})
 	first, before := ts.slots[0].chart.PaneWeights(), ts.slots[1].chart.PaneWeights()
 	ts.dragPaneLine(t, 1)
 	ts.activate(ts.slots[0])
