@@ -525,6 +525,21 @@ func (s *Shell) closeReplay() {
 	}
 }
 
+// PlayReplay plays the open layout's replay at speed steps a second, as the toolbar's play does, without
+// remembering the speed: the measured shell's -replay (cmd/tradecraft-desktop). It does nothing without a
+// replay. It is for the goroutine that lays the shell out.
+func (s *Shell) PlayReplay(speed float64) {
+	rp := &s.rp
+	if !rp.has || speed <= 0 {
+		return
+	}
+	rp.sess.Speed = speed
+	if !rp.sess.Playing {
+		rp.sess.Playing, rp.due = true, time.Time{}
+	}
+	s.cfg.Wake()
+}
+
 // replayFrame is the replay's part of a frame, after the loads, the live bars and the studies' results were
 // taken: the pages that came, a step whose cuts and studies are all there shown at once, and while playing
 // the next step when it is due, or a frame asked for at its time.

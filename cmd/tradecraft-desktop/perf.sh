@@ -6,6 +6,7 @@
 #   cmd/tradecraft-desktop/perf.sh shell        the whole window instead, about 4 minutes (see below)
 #   cmd/tradecraft-desktop/perf.sh drawings     the whole window with 200 and 1,000 generated drawings, about 4 minutes
 #   cmd/tradecraft-desktop/perf.sh grid         the whole window with 16 charts of the fixture, about 3 minutes
+#   cmd/tradecraft-desktop/perf.sh replay       the whole window with 16 charts replaying at 10x, about 2 minutes
 #
 # It opens one window after another, each of which comes to the front. Leave them uncovered, keep the
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
@@ -34,6 +35,12 @@
 # with 1,280 bars on screen while the other 15 stay still. The pointer moving over one chart with the
 # crosshair synced is PR 6's; until then the shell's TestGridOpBuildBudget times the pointer over one chart
 # (docs/desktop-perf.md, "Stage 3: many charts").
+#
+# With replay it measures the app's whole window (-shell -grid 16c4 -replay) with 16 charts replaying together
+# from 20,000 bars back, each asking for its own window and pages: playing at 10 steps a second (footprint at
+# 20 s and 29 s, CPU and frames over 10 s), and the same with an EMA 21 on every chart. A step's op build
+# and its body builds are the shell's TestReplayOpBuildBudget and TestSyncedReplayStepBuildsEachBodyOnce
+# (docs/desktop-perf.md, "Stage 3: bar replay").
 #
 # BENCH and HOLD change how long it pans and how long it is still then (15s and 30s), to try the script.
 set -eu
@@ -74,6 +81,10 @@ if [ "${1:-}" = shell ]; then
 elif [ "${1:-}" = grid ]; then
 	[ $# -eq 1 ] || die "grid measures the whole window and takes no chart types"
 	section=grid
+	shift
+elif [ "${1:-}" = replay ]; then
+	[ $# -eq 1 ] || die "replay measures the whole window and takes no chart types"
+	section=replay
 	shift
 elif [ "${1:-}" = drawings ]; then
 	[ $# -eq 1 ] || die "drawings measures the whole window and takes no chart types"
@@ -265,6 +276,13 @@ if [ "$section" = grid ]; then
 	row --- ---: ---: ---: ---: ---: ---: ---:
 	shell_idle 'Shell, 16 charts of 3,000 bars, idle' -shell -fixture "$fixture" -grid 16c4
 	shell_pan 'Shell, 16 charts, panning one with 1,280 bars' -grid 16c4 -bench-bars 1280
+	exit 0
+fi
+if [ "$section" = replay ]; then
+	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Playing over 10 s'
+	row --- ---: ---: ---: ---: ---: ---: ---:
+	shell_idle 'Shell, 16 charts replaying at 10x' -shell -fixture "$fixture" -grid 16c4 -replay 10
+	shell_idle 'Shell, 16 charts replaying at 10x, EMA 21 on each' -shell -fixture "$fixture" -grid 16c4 -replay 10 -indicators ema:21
 	exit 0
 fi
 if [ "$section" = drawings ]; then

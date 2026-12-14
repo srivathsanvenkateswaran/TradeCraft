@@ -353,6 +353,25 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 0eabd3bf, wit
 | Shell, 16 charts of 3,000 bars, idle | - | - | - | - | - | 111 at 20 s, 111 at 29 s | 0.55 ms, 0 frames |
 | Shell, 16 charts, panning one with 1,280 bars | 276 | 1.20 ms | 5.67 ms | 60.0 | 228 | - | - |
 
+## Stage 3: bar replay
+
+Sixteen charts replaying together at 10 steps a second, the overview's bound: one body build per chart per step,
+and the frame's p99 at most 8 ms (P). A step shows once every chart has its cut and the indicators computed on
+it, all in one frame, so no chart builds its body twice for a step (`TestSyncedReplayStepBuildsEachBodyOnce`, in
+CI's perf job too), and playing asks for a frame at the next step's time and none between
+(`TestPlayAsksForTimedFrames`).
+
+| What | Bound | Checked by | Measured |
+|---|---|---|---|
+| A step of 16 synced charts at 10× | one body build per chart; the step's frame op build p99 at most 8 ms (CI 16 ms) | `TestSyncedReplayStepBuildsEachBodyOnce`; `TestReplayOpBuildBudget` | on an M4 with `TRADECRAFT_PERF_BUDGET=ci`, not a measured run: op build p99 2.37 ms over 200 steps, each chart on its own window of older bars |
+| 16 charts playing at 10× in a window | frame p99 at most 8 ms | `perf.sh replay` | not measured yet |
+
+`perf.sh replay` opens the window as `-shell -fixture … -grid 16c4 -replay 10`: the measured layout has a replay of
+all its charts 20,000 bars before the fixture's end, which the shell resumes paused and the window plays once the
+charts show, each chart asking `CandlesBefore` for its window and its pages as a replay into the past does. It
+measures the footprint at 20 s and 29 s and the CPU and frames over 10 s while playing, without indicators and
+with an EMA 21 on each chart. The run waits for the reference Mac.
+
 ## Generated fixture
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the
