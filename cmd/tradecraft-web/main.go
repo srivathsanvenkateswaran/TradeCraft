@@ -178,7 +178,8 @@ func open(client *webclient.Client, goos, path, query string, onTitle func(title
 		cfg.Prefs = nil // a page that measures has the defaults and its own chart, and keeps nothing
 	} else {
 		cfg.Initial.Layout, cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(path, query)
-		cfg.OnAddress = func(path string) { showAddress(js.Global(), path) }
+		shown := &webclient.Address{Opened: path, Query: query}
+		cfg.OnAddress = func(path string) { showAddress(js.Global(), shown.Show(path)) }
 	}
 	sh = shell.New(cfg)
 	if err := st.LoadErr(); err != nil {

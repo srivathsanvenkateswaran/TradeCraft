@@ -152,12 +152,12 @@ func (s *Shell) activate(sl *slot) {
 	s.switchActive(sl)
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
+		s.boundOrDropped(layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
 			for len(l.Panes) <= i { // a chart of the grid beyond the layout's panes gets one, as change does
 				l.Panes = append(l.Panes, state.Pane{})
 			}
 			l.Active = &i
-		})
+		}))
 	})
 }
 

@@ -217,3 +217,51 @@ func TestSyncWritesGoToTheBoundLayout(t *testing.T) {
 		t.Errorf("a sync write to the deleted B: toast %v, A %s", found, ts.layoutJSON(t, "A"))
 	}
 }
+
+// The name dialog that the leaving question's Save opened is about its layout: when the window leaves that
+// layout first, the dialog closes and can't name the other one.
+func TestTheQuestionsNameDialogIsAboutItsLayout(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"autosave":false},"layoutId":"U","layouts":{`+
+		`"U":{"layout":"s","panes":[{"symbol":"A:ONE","tf":"1h"}],"opened":9},`+
+		`"B":{"layout":"s","panes":[{"symbol":"B:ONE","tf":"1h"}],"opened":5}}}`)
+	ts.setTf("4h")
+	ts.beforeLeaving(func() { ts.newLayout("Fresh") })
+	ts.answer(t, "Save")
+	if !ts.book.name.dialog.IsOpen(&ts.host) {
+		t.Fatal("Save asked no name")
+	}
+	ts.store.Update("other", func(st *state.State) { st.Layouts.Delete("U") })
+	ts.w.Frame()
+	if ts.layoutID != "B" || ts.book.name.dialog.IsOpen(&ts.host) || ts.book.name.then != nil {
+		t.Errorf("on %q the name dialog is open %v, its leaving kept %v", ts.layoutID, ts.book.name.dialog.IsOpen(&ts.host), ts.book.name.then != nil)
+	}
+}
+
+// Every write of the layout's grid, sync switches, splitters and active chart says so when the layout was
+// deleted elsewhere a moment before.
+func TestLayoutWritesOfADeletedLayoutSaySo(t *testing.T) {
+	for name, write := range map[string]func(ts *testShell){
+		"grid":     func(ts *testShell) { ts.setGrid("4") },
+		"sync":     func(ts *testShell) { ts.setSyncFlag("symbol", true) },
+		"splits":   func(ts *testShell) { ts.writeSplits([]float64{2, 1}) },
+		"reset":    func(ts *testShell) { ts.resetSplits() },
+		"activate": func(ts *testShell) { ts.activate(ts.slots[1]) },
+	} {
+		ts, _ := bookShell(t, `{"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"2h","splits":[1,1],"panes":[{"symbol":"A:ONE","tf":"1h"},{"symbol":"A:TWO","tf":"1h"}],"opened":9},`+
+			`"B":{"name":"Beta","layout":"s","panes":[{"symbol":"B:ONE","tf":"1h"}],"opened":5}}}`)
+		ts.store.Update("other", func(st *state.State) {
+			st.Layouts.Delete("A")
+			b := "B"
+			st.LayoutID = &b
+		})
+		write(ts)
+		ts.w.Frame()
+		found := false
+		for _, x := range ts.w.Texts() {
+			found = found || strings.Contains(x.Text, "deleted in another window")
+		}
+		if !found {
+			t.Errorf("%s: no toast", name)
+		}
+	}
+}

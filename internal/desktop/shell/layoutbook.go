@@ -79,6 +79,10 @@ func (s *Shell) leaveLayout() {
 	}
 	s.book.left = false
 	s.book.question.close(s)
+	if d := &s.book.name; d.then != nil { // the question's name dialog was about the layout left
+		d.then = nil
+		d.dialog.Close(&s.host)
+	}
 	s.undos.Clear()
 	for _, sl := range s.slots {
 		s.closeDialogsOf(sl)

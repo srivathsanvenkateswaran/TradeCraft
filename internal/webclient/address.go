@@ -55,6 +55,35 @@ func LayoutOfPath(path string) string {
 	return id
 }
 
+// Address is what the page shows in the address bar as its shell moves from layout to layout. The query it
+// was opened with stays while the page is on the layout it was opened at, or, opened without one, on the
+// layout its first change made, as TradingView keeps its query on /chart/<id>/. Once the page has moved to
+// another layout the query is gone: a reload there mustn't put the query's symbol into that layout.
+type Address struct {
+	Opened, Query string // the path and the query the page was opened at
+
+	home  string // the layout the query belongs to, once known
+	moved bool   // the page has been on another layout
+}
+
+// Show is the address for path, a layout's page that the shell has moved to.
+func (a *Address) Show(path string) string {
+	l := LayoutOfPath(path)
+	if a.home == "" {
+		a.home = LayoutOfPath(a.Opened)
+		if a.home == "" {
+			a.home = l
+		}
+	}
+	if l != a.home {
+		a.moved = true
+	}
+	if a.moved {
+		return path
+	}
+	return path + a.Query
+}
+
 // LayoutPath is the address of layout id's page, and "/app/" for none.
 func LayoutPath(id string) string {
 	if id == "" {
