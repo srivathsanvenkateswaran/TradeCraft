@@ -68,10 +68,29 @@ func divides(step, tf series.TF) bool {
 	return tf.Seconds%step.Seconds == 0
 }
 
+// forDivision is tfs as they count for what divides them: in a list with a chart shorter than a week, a weekly
+// or monthly chart counts as a day, as TradingView's list is bounded by the smallest chart's interval and
+// holds what divides every chart's (section 33.8); a list of weekly and monthly charts alone keeps them.
+func forDivision(tfs []series.TF) []series.TF {
+	if !slices.ContainsFunc(tfs, func(t series.TF) bool { return !longBars(t) }) {
+		return tfs
+	}
+	day, _ := parse("1D")
+	out := make([]series.TF, len(tfs))
+	for i, t := range tfs {
+		out[i] = t
+		if longBars(t) {
+			out[i] = day
+		}
+	}
+	return out
+}
+
 // Steps is the update intervals offered for the chart intervals in tfs. An interval is offered only when it
 // divides every tf evenly. Intraday and daily charts go down to 1 minute. A weekly or monthly chart offers
 // only 1D. In a list for several charts, 1D is offered when every tf is daily, weekly or monthly (from
-// TradingView's help pages, section 33.8; decision 7). An interval that can't be read offers nothing.
+// TradingView's help pages, section 33.8; decision 7); a weekly or monthly chart among shorter ones counts as a
+// daily one (forDivision). An interval that can't be read offers nothing.
 func Steps(tfs ...string) []string {
 	parsed := make([]series.TF, 0, len(tfs))
 	for _, tf := range tfs {
@@ -84,6 +103,7 @@ func Steps(tfs ...string) []string {
 	if len(parsed) == 0 {
 		return nil
 	}
+	parsed = forDivision(parsed)
 	var out []string
 	for _, s := range stepList {
 		st, _ := parse(s)
@@ -112,6 +132,7 @@ func AutoStep(tfs ...string) string {
 	if !slices.ContainsFunc(tfs, func(tf string) bool { return tf != tfs[0] }) {
 		return tfs[0] // one chart, or several of the same interval
 	}
+	parsed = forDivision(parsed)
 	// The candidates: the menu's intervals and the charts' own, the longest that divides every chart's.
 	cands := append(slices.Clone(stepList), tfs...)
 	best, bestSec := "", int64(0)
@@ -235,13 +256,13 @@ func FirstAvailable(bars []series.Candle) (int64, bool) {
 	return bars[min(startMargin, len(bars)-1)].Time, true
 }
 
-// Random is the open time of a bar picked uniformly between the hundredth and the hundredth from the end,
+// Random is the open time of a bar picked uniformly from the hundredth to the hundredth from the end, both in,
 // or of the last bar when there are too few for that.
 func Random(bars []series.Candle, r *rand.Rand) (int64, bool) {
 	if len(bars) == 0 {
 		return 0, false
 	}
-	lo, hi := startMargin, len(bars)-1-startMargin
+	lo, hi := startMargin-1, len(bars)-startMargin // the 100th bar and the 100th from the end
 	if hi < lo {
 		return bars[len(bars)-1].Time, true
 	}

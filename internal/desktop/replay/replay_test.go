@@ -128,8 +128,13 @@ func TestStepsWithSeveralChartsDivideEveryInterval(t *testing.T) {
 	}{
 		{[]string{"5m", "1D"}, []string{"1m", "5m"}},
 		{[]string{"2m", "17m"}, []string{"1m"}},
-		{[]string{"1D", "1W"}, []string{"1D"}},
-		{[]string{"5m", "1W"}, nil},
+		{[]string{"1D", "1W"}, Steps("1D")},
+		{[]string{"1W", "1M"}, []string{"1D"}},
+		// With intraday charts in the list a weekly or monthly one counts as a day (TradingView's help pages,
+		// section 33.8: the list is bounded by the smallest chart and holds what divides every chart's).
+		{[]string{"5m", "1W"}, []string{"1m", "5m"}},
+		{[]string{"15m", "1D", "1W"}, []string{"1m", "3m", "5m", "15m"}},
+		{[]string{"1h", "1M"}, []string{"1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h"}},
 	} {
 		if got := Steps(c.tfs...); !slices.Equal(got, c.want) {
 			t.Errorf("Steps(%v) = %v, want %v", c.tfs, got, c.want)
@@ -151,6 +156,10 @@ func TestAutoStepIsTheLargestCommonInterval(t *testing.T) {
 		{[]string{"1D", "1W"}, "1D"},
 		{[]string{"1W", "1M"}, "1D"},
 		{[]string{"4h", "4h"}, "4h"},
+		{[]string{"1h", "1W"}, "1h"},
+		{[]string{"4h", "1W"}, "4h"},
+		{[]string{"1h", "1M"}, "1h"},
+		{[]string{"15m", "1D", "1W"}, "15m"},
 	} {
 		if got := AutoStep(c.tfs...); got != c.want {
 			t.Errorf("AutoStep(%v) = %q, want %q", c.tfs, got, c.want)
@@ -188,15 +197,16 @@ func TestRandomIsInItsRange(t *testing.T) {
 	bars := hourly(500, day)
 	r := rand.New(rand.NewPCG(1, 2))
 	seen := map[int64]bool{}
-	for range 2000 {
+	for range 4000 {
 		got, ok := Random(bars, r)
-		if !ok || got < bars[100].Time || got > bars[399].Time {
+		// The 100th bar is bars[99], the 100th from the end bars[400]: both are in the range.
+		if !ok || got < bars[99].Time || got > bars[400].Time {
 			t.Fatalf("Random = %d %v, out of the 100th to the 100th from the end", got, ok)
 		}
 		seen[got] = true
 	}
-	if len(seen) < 250 {
-		t.Errorf("Random picked %d different bars of 300", len(seen))
+	if len(seen) < 280 || !seen[bars[99].Time] || !seen[bars[400].Time] {
+		t.Errorf("Random picked %d different bars of 302, the ends %v %v", len(seen), seen[bars[99].Time], seen[bars[400].Time])
 	}
 	if got, ok := Random(bars[:20], r); !ok || got != bars[19].Time {
 		t.Errorf("Random of 20 bars = %d %v", got, ok)
