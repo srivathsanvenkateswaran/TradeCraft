@@ -250,6 +250,7 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 			l.pos, l.inside = e.Position, true
 			if h, ok := l.at(e.Position); ok && startsDrag(e) {
 				l.press = h.legendTarget
+				c.pressTaken = true
 			}
 		case pointer.Release:
 			h, ok := l.at(e.Position)

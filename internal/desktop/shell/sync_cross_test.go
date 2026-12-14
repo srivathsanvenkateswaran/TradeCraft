@@ -117,9 +117,16 @@ func TestASyncedCrosshairRebuildsNoBody(t *testing.T) {
 		ts.w.Frame()
 		ts.w.Frame()
 	}
-	// Each chart has its own slice of the fixture, so a time may lie outside some of them.
-	if on, _ := ts.syncedAt(); !anyOf(on) || on[5] {
-		t.Fatalf("synced crosshairs on %v", on)
+	// Each chart has its own slice of the fixture, so a time may lie outside a few of them.
+	on, _ := ts.syncedAt()
+	shown := 0
+	for _, v := range on {
+		if v {
+			shown++
+		}
+	}
+	if shown < 12 || on[5] {
+		t.Fatalf("%d of 15 charts show the crosshair: %v", shown, on)
 	}
 	for i, sl := range ts.slots {
 		if got := sl.chart.BodyBuilds() - builds[i]; got != 0 {

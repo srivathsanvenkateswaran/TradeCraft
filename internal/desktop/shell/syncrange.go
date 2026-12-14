@@ -4,6 +4,9 @@ import (
 	"maps"
 	"slices"
 
+	"gioui.org/layout"
+	"gioui.org/op"
+
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -39,7 +42,46 @@ func (s *Shell) eachRangeTarget(fn func(sl *slot)) {
 		fn(s.cur())
 		return
 	}
-	s.forEachSlot(fn)
+	s.forEachSlot(func(sl *slot) {
+		if sl == s.cur() || s.chart.Type().TimeBased() { // Renko, Kagi and the like have no date range to share
+			fn(sl)
+		}
+	})
+}
+
+// syncRangeView runs after the charts' Layout. When the user panned or zoomed a chart of a time-based type
+// under date range sync, every other chart of such a type fits the bars of its span (FitTimeRange, which
+// applies at its next layout and builds its body once). A chart that was told to move isn't a source:
+// ViewMoves counts the user's moves only.
+func (s *Shell) syncRangeView(gtx layout.Context) {
+	var src *slot
+	for _, sl := range s.slots {
+		m := sl.chart.ViewMoves()
+		if m == sl.moves {
+			continue
+		}
+		sl.moves = m
+		if src == nil && s.grid.Sync.DateRange && !s.hidden(sl) && sl.chart.Type().TimeBased() {
+			src = sl
+		}
+	}
+	if src == nil || len(s.slots) < 2 {
+		return
+	}
+	from, to, ok := src.chart.VisibleTimes()
+	if !ok {
+		return
+	}
+	moved := false
+	for _, sl := range s.slots {
+		if sl != src && !s.hidden(sl) && sl.chart.Type().TimeBased() && s.syncReady(sl) {
+			sl.chart.FitTimeRange(from, to)
+			moved = true
+		}
+	}
+	if moved {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 // pickRange shows the tab's range: on the active chart alone, or on every chart of the layout under date
@@ -152,7 +194,14 @@ func (s *Shell) followLoaded() {
 	f := s.follow
 	s.follow = follow{}
 	if f.tab != nil && f.key == s.asked {
-		s.applyFollowRange(f.tab)
+		if tf := s.rangeTf(f.tab); tf != s.asked.tf {
+			// The load told the history, and with it that the tab belongs on another interval (All): go on
+			// to it, as the active chart does (applyLoad).
+			s.follow = follow{tab: f.tab, key: loadKey{s.shown.Symbol, tf}}
+			s.change(func(_ *state.State, p *state.Pane) { p.TF = &tf })
+		} else {
+			s.applyFollowRange(f.tab)
+		}
 	}
 	if f.to.on && f.to.key == s.asked {
 		f.to.on = false

@@ -125,7 +125,17 @@ func (s *Shell) switchActive(sl *slot) {
 	}
 	old.chart.Select("")
 	// A range tab's bars and Go to's time wait for the old chart's load: the new one's mustn't take them.
-	s.ranges.pending, s.goTo.wait = nil, goToWait{}
+	// Under date range sync they wait for every chart's, so the waits go with their charts: the old chart's
+	// into its follow, and the new chart's follow into the waits the active chart has.
+	if s.grid.Sync.DateRange {
+		old.follow.tab, old.follow.key = s.ranges.pending, s.ranges.pendingFor
+		old.follow.to = s.goTo.wait
+		s.ranges.pending, s.ranges.pendingFor = sl.follow.tab, sl.follow.key
+		s.goTo.wait = sl.follow.to
+		sl.follow = follow{}
+	} else {
+		s.ranges.pending, s.goTo.wait = nil, goToWait{}
+	}
 	s.active = i
 	if s.depth == 0 {
 		s.slot = sl
@@ -210,6 +220,7 @@ func (s *Shell) slotPresses(gtx layout.Context) {
 				s.toggleMaximize(sl) // ⌥ + click (31.7)
 				continue
 			}
+			sl.chart.ClearPressTaken() // the chart's layout in this frame says whether the press was its own
 			sl.pressed = e.Buttons.Contain(pointer.ButtonPrimary) && sl.chart.Tool() == ""
 			sl.pressAt = e.Position
 			s.activate(sl)

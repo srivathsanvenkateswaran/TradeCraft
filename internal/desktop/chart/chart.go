@@ -177,6 +177,12 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
+	// pressTaken is whether a press since ClearPressTaken was one of the chart's own controls: the plus button,
+	// a navigation button, a line between panes, a legend button or a scale button, a drawing's menu, or a
+	// drawing's point or handle. The app's time sync doesn't take such a press for a click on the chart.
+	pressTaken bool
+	// moves counts the pans and zooms that came from input, for the app's date range sync (ViewMoves).
+	moves int
 	// buttonDown is whether a mouse button is down, from the events themselves: Esc, a modal dialog or a
 	// drag that began on an axis leaves the drawings' and the pan's state without a press while the button is
 	// still held (noteButtons).
@@ -799,6 +805,7 @@ func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = c.inPt(pt), true 
 func (c *Chart) Pan(dx float64) {
 	if c.ready() {
 		c.view.Pan(dx)
+		c.moves++
 	}
 }
 
@@ -806,6 +813,7 @@ func (c *Chart) Pan(dx float64) {
 func (c *Chart) ZoomAt(x, s float64) {
 	if c.ready() {
 		c.view.Zoom(x, s)
+		c.moves++
 	}
 }
 
@@ -825,6 +833,7 @@ func (c *Chart) Pinch(factor float64) {
 		return
 	}
 	c.view.ZoomRight(scale.WheelScale(scale.PinchDeltaY(factor)))
+	c.moves++
 }
 
 // VisibleBars is how many bars the last frame showed.
@@ -858,3 +867,15 @@ func (c *Chart) PlotWidth() float64 { return c.view.Width }
 // PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
 // chart's origin.
 func (c *Chart) PlotRect() image.Rectangle { return c.outRect(c.last.plot) }
+
+// ClearPressTaken forgets whether a press was the chart's own: the app calls it as a press arrives, before the
+// chart's layout reads it.
+func (c *Chart) ClearPressTaken() { c.pressTaken = false }
+
+// PressTaken is whether a press since ClearPressTaken was one of the chart's own controls (see pressTaken).
+func (c *Chart) PressTaken() bool { return c.pressTaken }
+
+// ViewMoves counts the pans and zooms the user made on the chart, by pointer, wheel, trackpad or finger. A
+// change of the view that the app asked for (ShowTimeRange, ScrollTo, a load) isn't counted, so that the
+// app can tell a chart that is being moved from one that was told to move.
+func (c *Chart) ViewMoves() int { return c.moves }

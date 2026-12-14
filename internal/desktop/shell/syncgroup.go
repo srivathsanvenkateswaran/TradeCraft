@@ -56,7 +56,7 @@ func (s *Shell) openSyncMenu(at image.Point) {
 	items := []kit.MenuItem{{Label: "None", Checked: sl.shown.SyncGroup == ""}}
 	acts := []func(){func() { s.setSyncGroup(sl, "") }}
 	for _, t := range syncTags {
-		items = append(items, kit.MenuItem{Label: t.name, Checked: sl.shown.SyncGroup == t.tag})
+		items = append(items, kit.MenuItem{Label: t.name, Checked: sl.shown.SyncGroup == t.tag, Swatch: t.col})
 		acts = append(acts, func() { s.setSyncGroup(sl, t.tag) })
 	}
 	if g := sl.shown.SyncGroup; g != "" && tagColour(g) == unknownTag {

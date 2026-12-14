@@ -84,13 +84,19 @@ func TestGoToWithDateRangeSync(t *testing.T) {
 	ts.w.Frame()
 	for i, sl := range ts.slots {
 		v := sl.chart.View()
-		idx := float64(barOf(sl.chart, at))
+		// The bar that holds the moment on the chart's own interval: the last one that opened at or before it.
+		idx := -1
+		for k, b := range sl.chart.Data().Bars {
+			if b.Time <= at {
+				idx = k
+			}
+		}
 		if idx < 0 {
-			// The chart's own bars are of its own interval: the bar that holds the time.
+			t.Errorf("chart %d has no bar at or before the moment", i)
 			continue
 		}
-		if idx < v.From || idx > v.To {
-			t.Errorf("chart %d shows bars %.0f to %.0f, not bar %.0f of the moment", i, v.From, v.To, idx)
+		if float64(idx) < v.From || float64(idx) > v.To {
+			t.Errorf("chart %d shows bars %.0f to %.0f, not bar %d that holds the moment", i, v.From, v.To, idx)
 		}
 	}
 	// Without the switch only the active chart goes there.

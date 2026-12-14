@@ -120,7 +120,9 @@ The window shows up to 16 charts, in TradingView's 55 grids. The Layout setup bu
 - **Symbol** and **Interval**: a symbol or interval chosen on the active chart goes to every chart of the layout, in one save. Turning either on gives the other charts the active chart's value at once. A symbol that another chart compares is taken out of that chart's compares.
 - **Crosshair**: the chart under the pointer shows its crosshair, and the others show a vertical line at the same time; a chart on the same symbol also gets the horizontal line. It is only drawn, never saved.
 - **Time**: a click on a chart (a press and release that doesn't pan) moves every other chart to that moment, each keeping its own bar spacing. A chart that is still loading takes the moment once its bars are there, and a chart in replay stops at its cut.
-- **Date range**: a range tab, Go to and a custom range act on every chart, each on the interval the tab gives it. Scrolling or zooming a chart doesn't move the others yet.
+- **Date range**: a range tab, Go to and a custom range act on every chart, each on the interval the tab gives it. Scrolling or zooming a chart shows the same span on the others. Only charts of the time-based types (bars, candles, hollow candles, line, area, baseline and Heikin Ashi) take part; Renko, line break, range bars, Kagi and point & figure charts are left as they are.
+
+A double click on a watchlist row sets every chart's symbol, with the switches off too.
 
 A chart can also have a sync tag: with more than one chart, the status line has a button after the prices that opens a list of colours. Charts with the same tag keep the same symbol and interval, and the layout's Symbol and Interval switches win over tags. The tag is kept in the layout as an emoji, as TradingView's are, and shown as a disc in its colour. The browser version at `/` reads the Symbol and Crosshair switches and has no tags.
 

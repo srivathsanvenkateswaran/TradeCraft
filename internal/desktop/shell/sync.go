@@ -79,6 +79,24 @@ func (s *Shell) syncSymbol(sym string) {
 	}
 }
 
+// setSymbolEverywhere writes sym to every pane of the grid, whatever the switches say: a double click on a
+// watchlist row does it on TradingView (help 33.4). One update.
+func (s *Shell) setSymbolEverywhere(sym string) {
+	targets := make([]int, len(s.grid.Panes))
+	for i := range targets {
+		targets[i] = i
+	}
+	if len(targets) < 2 {
+		s.setSymbol(sym)
+		return
+	}
+	same := sym == s.shown.Symbol
+	s.writePanes(targets, func(_ int, p *state.Pane) { putSymbol(p, sym) })
+	if same {
+		s.retry()
+	}
+}
+
 // syncInterval does the same for an interval.
 func (s *Shell) syncInterval(tf string) {
 	same := tf == s.shown.TF
@@ -91,6 +109,9 @@ func (s *Shell) syncInterval(tf string) {
 // setSyncGroup sets or clears a pane's tag (H5): the status line's icon opens TradingView's list of tags.
 // "" clears it. It is the chart's own edit, one update.
 func (s *Shell) setSyncGroup(sl *slot, tag string) {
+	if !s.hasSlot(sl) {
+		return
+	}
 	s.within(sl, func() {
 		s.change(func(_ *state.State, p *state.Pane) {
 			if tag == "" {
@@ -195,6 +216,9 @@ func (s *Shell) syncTime(gtx layout.Context) {
 			continue
 		}
 		src.clicked = false
+		if src.chart.PressTaken() { // a control of the chart's own took the press: the plus button, a legend or scale button, a drawing
+			continue
+		}
 		t, _, ok := src.chart.CrosshairAt()
 		if !ok || !s.grid.Sync.Time || len(s.slots) < 2 {
 			continue
@@ -202,12 +226,19 @@ func (s *Shell) syncTime(gtx layout.Context) {
 		for _, sl := range s.slots {
 			if sl != src {
 				at := t
-				sl.timeAt = &at
+				sl.timeAt, sl.timeKey = &at, loadKey{sl.shown.Symbol, sl.shown.TF}
 			}
 		}
 	}
 	for _, sl := range s.slots {
-		if sl.timeAt == nil || !s.syncReady(sl) {
+		if sl.timeAt == nil {
+			continue
+		}
+		if !s.grid.Sync.Time { // switched off while the chart waited for its bars
+			sl.timeAt = nil
+			continue
+		}
+		if !s.syncReady(sl) {
 			continue
 		}
 		t := *sl.timeAt

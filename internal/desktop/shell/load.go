@@ -66,6 +66,9 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	} else {
 		s.follow.dropFor(s.asked, bars)
 	}
+	if s.timeAt != nil && s.timeKey != s.asked { // a moment that waited for another symbol or interval
+		s.timeAt = nil
+	}
 	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
@@ -195,8 +198,11 @@ func (s *Shell) applyLoad() bool {
 	}
 	if active {
 		s.goToLoaded(l)
+		s.follow = follow{} // what waited for this chart as a follower is the active chart's now, or gone
 	} else if len(l.data.Bars) > 0 {
 		s.followLoaded()
+	} else {
+		s.follow = follow{}
 	}
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.

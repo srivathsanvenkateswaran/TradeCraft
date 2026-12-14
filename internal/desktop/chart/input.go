@@ -165,12 +165,15 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.dropTransient(true)
 			}
 			if c.asksForMenu(e) && c.menuPress(e.Position) {
+				c.pressTaken = true
 				break // a drawing's menu or the chart's (draw_selected.go)
 			}
 			if c.onControl(e.Position) {
+				c.pressTaken = true
 				break // the plus button's, a navigation button's or a line between panes (plusbutton.go)
 			}
 			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
+				c.pressTaken = true
 				break // a point or a drawing, not a pan
 			}
 			// While the chart waits for a pick the press pans as always, and is a pick if it is let go
@@ -231,6 +234,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 // pixels: the bars, and in the price pane the prices. The indicator panes' scales always fit their values.
 func (c *Chart) dragPlot(pane int, from, to f32.Point, r float64) {
 	c.view.Pan(float64(to.X-from.X) / r)
+	c.moves++
 	if pane == 0 {
 		c.scrollPrice(float64(from.Y)/r, float64(to.Y)/r)
 	}
@@ -318,12 +322,15 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	} else if dy != 0 {
 		if zoomsAtPointer(e.Modifiers) {
 			c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
+			c.moves++
 		} else {
 			c.view.ZoomRight(scale.WheelScale(dy))
+			c.moves++
 		}
 	}
 	if dx != 0 {
 		c.view.Pan(scale.WheelPan(dx))
+		c.moves++
 	}
 }
 

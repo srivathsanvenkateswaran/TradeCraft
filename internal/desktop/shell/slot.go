@@ -61,7 +61,9 @@ type slot struct {
 	// brought while this chart had no bars to show it on.
 	pressed, clicked bool
 	pressAt          f32.Point
+	moves            int // chart.ViewMoves as of the last frame (syncRangeView)
 	timeAt           *int64
+	timeKey          loadKey // what the chart asked for when timeAt came: another load drops it
 	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
 	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
 	// source has.
