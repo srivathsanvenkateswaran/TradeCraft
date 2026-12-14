@@ -63,6 +63,8 @@
       }
     ],
     "settings": {
+      "syncCrosshair": true,
+      "syncSymbol": false,
       "theme": "dark",
       "utc": false,
       "volume": false

@@ -163,7 +163,7 @@ func inLine(divs []layouts.Divider, d layouts.Divider) []layouts.Divider {
 func (s *Shell) writeSplits(splits []float64) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) { l.Splits = slices.Clone(splits) })
+		layouts.Edit(st, s.layoutID, now, func(l *state.Layout) { l.Splits = slices.Clone(splits) })
 	})
 }
 
@@ -175,7 +175,7 @@ func (s *Shell) resetSplits() {
 	}
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) { l.Splits = nil })
+		layouts.Edit(st, s.layoutID, now, func(l *state.Layout) { l.Splits = nil })
 	})
 }
 

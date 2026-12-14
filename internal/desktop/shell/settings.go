@@ -75,7 +75,7 @@ type settingsValues struct {
 // defaultSettings is what a state without settings shows, and what the Template menu's Apply defaults
 // puts back.
 func defaultSettings() settingsValues {
-	return chartSettingsOf(viewOf(&state.State{}))
+	return chartSettingsOf(viewOf(&state.State{}, ""))
 }
 
 // chartSettingsOf is the dialog's part of a view.

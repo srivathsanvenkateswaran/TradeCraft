@@ -11,6 +11,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/series"
@@ -159,16 +160,17 @@ type watchList struct {
 	Symbols []string
 }
 
-// viewOf is the view of s. It shares nothing with s, so it may be kept after State.View returns.
-//
-// The chart on screen is panes[active], or panes[0] when active is missing or out of range. 1b shows one
-// chart whatever layout says. A type the desktop doesn't know shows candles.
 // newState is whether st has nothing of a chart saved, as a new install's: no panes and no drawings.
 func newState(st *state.State) bool {
 	return st.Panes == nil && (st.Drawings == nil || st.Drawings.Len() == 0)
 }
 
-func viewOf(s *state.State) view {
+// viewOf is the view of s with layout id's active pane in it (layouts.OpenOf: "" is the open layout). It
+// shares nothing with s, so it may be kept after State.View returns.
+//
+// The pane is panes[active] of the layout's working copy, or panes[0] when active is missing or out of range.
+// A type the desktop doesn't know shows candles.
+func viewOf(s *state.State, id string) view {
 	v := view{
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
@@ -179,8 +181,8 @@ func viewOf(s *state.State) view {
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
-	if p := activePane(s); p >= 0 {
-		v.setPane(slotViewOf(s.Panes, p))
+	if o := layouts.OpenOf(s, id); len(o.Panes) > 0 {
+		v.setPane(slotViewOf(o.Panes, o.Active))
 	}
 	if st := s.Settings; st != nil {
 		if st.Theme != nil {
@@ -220,17 +222,6 @@ func viewOf(s *state.State) view {
 	v.ActiveList = activeList(s, lists)
 	v.ShowAll = s.WatchlistShowAll != nil && *s.WatchlistShowAll
 	return v
-}
-
-// activePane is the index of the pane on screen, or -1 when the state has none.
-func activePane(s *state.State) int {
-	if len(s.Panes) == 0 {
-		return -1
-	}
-	if s.Active != nil && *s.Active >= 0 && *s.Active < len(s.Panes) {
-		return *s.Active
-	}
-	return 0
 }
 
 // cloneIndicators is a copy of is that shares nothing with it.
@@ -279,12 +270,7 @@ func (s *Shell) update(fn func(st *state.State)) {
 			before, _ = st.Marshal()
 		}
 		fn(st)
-		for _, sl := range s.slots {
-			if p := sl.shown.Pane; sl.viewed && p < len(st.Panes) && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == sl.resolved.asked && sl.resolved.asked != "" {
-				got := sl.resolved.got
-				st.Panes[p].Symbol = &got
-			}
-		}
+		s.writeResolved(st)
 		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
 			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
 				utc := s.shown.UTC
@@ -306,30 +292,84 @@ func (s *Shell) update(fn func(st *state.State)) {
 // whole pane on its first save; when it has an empty list, panes[0] starts empty, which both read as the
 // default chart without indicators. A chart of the grid beyond the panes the state has gets empty ones up to
 // its own.
+//
+// The pane is in the working copy of the shell's layout (layouts.Edit), which a state without layouts gets
+// first: decision 1's migration. The store derives the mirror after.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 	s.update(func(st *state.State) {
 		p := s.shown.Pane
-		if !s.slot.viewed { // before the first sync: the active chart of the state
-			p = gridViewOf(st).Active
+		if !s.slot.viewed { // before the first sync: the active chart of the layout
+			p = gridViewOf(st, s.layoutID).Active
 		}
-		switch {
-		case st.Panes == nil:
-			st.Panes = []state.Pane{defaultPane()}
-		case len(st.Panes) == 0:
-			st.Panes = []state.Pane{{}}
-		}
-		for len(st.Panes) <= p {
-			st.Panes = append(st.Panes, state.Pane{})
-		}
-		fn(st, &st.Panes[p])
+		s.editPane(st, p, func(pane *state.Pane) { fn(st, pane) })
 	})
 }
 
+// editPane changes pane p of the shell's layout's working copy with fn, in an update: the layout's panes
+// are made as change says when it has none, and padded with empty ones up to p. A shell that had no layout
+// yet is bound to the one the edit made.
+func (s *Shell) editPane(st *state.State, p int, fn func(pane *state.Pane)) {
+	id := layouts.Edit(st, s.layoutID, s.cfg.Now(), func(l *state.Layout) {
+		switch {
+		case l.Panes == nil:
+			l.Panes = []state.Pane{defaultPane()}
+		case len(l.Panes) == 0:
+			l.Panes = []state.Pane{{}}
+		}
+		for len(l.Panes) <= p {
+			l.Panes = append(l.Panes, state.Pane{})
+		}
+		fn(&l.Panes[p])
+	})
+	if s.layoutID == "" {
+		s.layoutID = id
+	}
+}
+
+// paneIn is pane p of layout id's working copy in st, for reading only: nil when it has none. id "" or one
+// that names no layout is the open one, and a state without layouts has its panes at the top level.
+func paneIn(st *state.State, id string, p int) *state.Pane {
+	panes := st.Panes
+	if st.HasLayouts() {
+		l, ok := st.Layouts.Get(id)
+		if !ok {
+			open, _ := st.OpenLayoutID()
+			l, _ = st.Layouts.Get(open)
+		}
+		panes = l.Working().Panes
+	}
+	if p < 0 || p >= len(panes) {
+		return nil
+	}
+	return &panes[p]
+}
+
+// writeResolved writes, in an update, the id that the data resolved a chart's symbol to where the shell's
+// layout still has the symbol as it was asked for, so that the window's own write brings the state up to
+// date.
+func (s *Shell) writeResolved(st *state.State) {
+	for _, sl := range s.slots {
+		p, asked := sl.shown.Pane, sl.resolved.asked
+		if !sl.viewed || asked == "" {
+			continue
+		}
+		if pane := paneIn(st, s.layoutID, p); pane == nil || pane.Symbol == nil || *pane.Symbol != asked {
+			continue
+		}
+		got := sl.resolved.got
+		if !st.HasLayouts() {
+			st.Panes[p].Symbol = &got
+			continue
+		}
+		s.editPane(st, p, func(pane *state.Pane) { pane.Symbol = &got })
+	}
+}
+
 // activeView is the view of st with its active chart's pane in it, as the window shows it: the grid's
-// active chart, which for a grid of fewer charts than the state's active one is its last.
-func activeView(st *state.State) view {
-	v := viewOf(st)
-	g := gridViewOf(st)
+// active chart of layout id, which for a grid of fewer charts than the layout's active one is its last.
+func activeView(st *state.State, id string) view {
+	v := viewOf(st, id)
+	g := gridViewOf(st, id)
 	v.setPane(g.Panes[g.Active])
 	return v
 }
@@ -437,10 +477,12 @@ func (s *Shell) sync() {
 	var win view
 	var g gridView
 	s.cfg.State.View(func(st *state.State) {
-		win = viewOf(st)
+		s.rebind(boundLayout(st, s.layoutID))
+		win = viewOf(st, s.layoutID)
 		win.Theme = s.withShownTheme(win.Theme)
-		g = gridViewOf(st)
+		g = gridViewOf(st, s.layoutID)
 	})
+	s.leaveLayout()
 	oldTheme, first := s.slots[0].shown.Theme, !s.synced
 	s.grid = g
 	s.setSlots(g)

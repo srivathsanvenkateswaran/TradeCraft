@@ -321,10 +321,10 @@ func (s *Shell) keptByRemove(list []state.Drawing, uids []string) []state.Drawin
 	return keptByRemoveAll(list, s.removeLocked(), lockAll, uids)
 }
 
-// paneIndicatorsOf is the indicators of st's pane on screen.
-func paneIndicatorsOf(st *state.State) []state.Indicator {
-	if p := activePane(st); p >= 0 {
-		return st.Panes[p].Indicators
+// paneIndicators is the indicators of the pane of the chart the shell works on, in its layout in st.
+func (s *Shell) paneIndicators(st *state.State) []state.Indicator {
+	if p := paneIn(st, s.layoutID, s.shown.Pane); p != nil {
+		return p.Indicators
 	}
 	return nil
 }
@@ -344,7 +344,7 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		}()
 		if drawingsToo {
 			list, _ := drawingsOf(st, sym)
-			after := s.keptByRemove(list, uidsOf(paneIndicatorsOf(st)))
+			after := s.keptByRemove(list, uidsOf(s.paneIndicators(st)))
 			if cs := drawings.Diff(list, after); len(cs) > 0 {
 				if st.Drawings == nil {
 					st.Drawings = state.NewOrdered[[]state.Drawing]()
@@ -356,12 +356,12 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 			return
 		}
 		r := &removedIndicators{}
-		if p := activePane(st); p >= 0 && len(st.Panes[p].Indicators) > 0 {
-			r.Inds = cloneIndicators(st.Panes[p].Indicators)
+		if inds := s.paneIndicators(st); len(inds) > 0 {
+			r.Inds = cloneIndicators(inds)
 			for i := range r.Inds {
 				r.At = append(r.At, i)
 			}
-			st.Panes[p].Indicators = []state.Indicator{}
+			s.editPane(st, s.shown.Pane, func(p *state.Pane) { p.Indicators = []state.Indicator{} })
 		}
 		// The volume is an indicator on tradingview.com, which Remove counts and takes (the comparison of
 		// 2026-12-09); the state keeps it as settings.volume.

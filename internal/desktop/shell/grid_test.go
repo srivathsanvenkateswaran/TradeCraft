@@ -108,8 +108,8 @@ func TestAPressActivates(t *testing.T) {
 	if ts.active != 3 || ts.cur() != ts.slots[3] || *n != 1 {
 		t.Fatalf("active %d after a click on the fourth chart, %d updates", ts.active, *n)
 	}
-	if ts.openLayout().Active != 3 {
-		t.Errorf("the layout's active is %d", ts.openLayout().Active)
+	if ts.openLayoutNow().Active != 3 {
+		t.Errorf("the layout's active is %d", ts.openLayoutNow().Active)
 	}
 	if _, ok := ts.w.FindButton("EURUSD"); !ok {
 		t.Error("the header doesn't show EURUSD")
@@ -127,7 +127,7 @@ func TestTheHeaderActsOnTheActiveChart(t *testing.T) {
 	ts := gridShell(t, fourCharts)
 	ts.activate(ts.slots[2])
 	ts.pickTf("1W")
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	tfs := []string{}
 	for _, p := range o.Panes {
 		tfs = append(tfs, *p.TF)
@@ -280,8 +280,8 @@ func TestShrinkingTheGridKeepsTheActiveChart(t *testing.T) {
 	}
 	ts.setGrid("4")
 	ts.w.Frame()
-	if ts.active != 3 || ts.cur().shown.Symbol != "X:D" || ts.openLayout().Active != 3 {
-		t.Errorf("active %d on %s, the layout's %d", ts.active, ts.cur().shown.Symbol, ts.openLayout().Active)
+	if ts.active != 3 || ts.cur().shown.Symbol != "X:D" || ts.openLayoutNow().Active != 3 {
+		t.Errorf("active %d on %s, the layout's %d", ts.active, ts.cur().shown.Symbol, ts.openLayoutNow().Active)
 	}
 	if _, ok := ts.w.FindButton("D"); !ok {
 		t.Error("the header doesn't show the fourth chart's symbol")
@@ -293,7 +293,7 @@ func TestAGrowingGridWritesTheNewPanes(t *testing.T) {
 	ts := gridShell(t, `{"layout":"2v","active":1,"panes":[{"symbol":"X:A","tf":"1h","type":"line","indicators":[{"uid":"r","id":"rsi"}]},{"symbol":"X:B","tf":"4h"}]}`)
 	ts.setGrid("4")
 	waitForAll(t, ts)
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if len(o.Panes) != 4 || len(ts.slots) != 4 {
 		t.Fatalf("%d panes, %d slots", len(o.Panes), len(ts.slots))
 	}
@@ -311,7 +311,7 @@ func TestAGrowingGridWritesTheNewPanes(t *testing.T) {
 func TestPanesBeyondTheGridStayInTheFile(t *testing.T) {
 	ts := gridShell(t, fourCharts)
 	ts.setGrid("2h")
-	if o := ts.openLayout(); len(o.Panes) != 4 || len(ts.slots) != 2 {
+	if o := ts.openLayoutNow(); len(o.Panes) != 4 || len(ts.slots) != 2 {
 		t.Fatalf("%d panes, %d slots", len(o.Panes), len(ts.slots))
 	}
 	ts.setGrid("4")
@@ -334,7 +334,7 @@ func TestTheDialogKeepsItsChart(t *testing.T) {
 	ts.w.Frame()
 	ts.w.Press(key.NameReturn, 0)
 	ts.w.Frame()
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if *o.Panes[0].TF != "5m" || *o.Panes[1].TF != "4h" {
 		t.Errorf("the panes' intervals are %s and %s", *o.Panes[0].TF, *o.Panes[1].TF)
 	}
@@ -414,7 +414,7 @@ func TestUndoOfAScaleChangeActsOnItsChart(t *testing.T) {
 	if ts.slots[1].chart.Inverted() || ts.slots[0].chart.Inverted() {
 		t.Errorf("after ⌘Z inverted %v %v", ts.slots[0].chart.Inverted(), ts.slots[1].chart.Inverted())
 	}
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if o.Panes[1].Inverted != nil && *o.Panes[1].Inverted {
 		t.Error("the second pane is still inverted in the file")
 	}

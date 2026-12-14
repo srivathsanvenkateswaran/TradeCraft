@@ -108,17 +108,14 @@ func (s *Shell) removeIndicator(uid string) {
 	sym := s.shown.Symbol
 	var e *undoEntry
 	s.update(func(st *state.State) {
-		p := activePane(st)
-		if p < 0 {
-			return
-		}
-		inds := st.Panes[p].Indicators
+		inds := s.paneIndicators(st)
 		k := slices.IndexFunc(inds, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
 		if k < 0 {
 			return
 		}
 		r := &removedIndicators{Inds: cloneIndicators(inds[k : k+1]), At: []int{k}}
-		st.Panes[p].Indicators = slices.Delete(cloneIndicators(inds), k, k+1)
+		kept := slices.Delete(cloneIndicators(inds), k, k+1)
+		s.editPane(st, s.shown.Pane, func(p *state.Pane) { p.Indicators = kept })
 		own, others := paneDrawingsGone(st, []string{uid}, sym)
 		e = &undoEntry{Label: "remove indicator", Symbol: sym, Changes: own, Others: others, Indicators: r}
 		if len(own) == 0 {

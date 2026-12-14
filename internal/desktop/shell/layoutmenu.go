@@ -278,7 +278,7 @@ func (s *Shell) setGrid(id string) {
 	sym, tf := cur.shown.Symbol, cur.shown.TF
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) {
+		layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
 			grid := id
 			l.Grid, l.Splits = &grid, nil
 			switch {
@@ -305,7 +305,7 @@ func (s *Shell) setGrid(id string) {
 func (s *Shell) setSyncFlag(flag string, on bool) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) {
+		layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
 			if l.Sync == nil {
 				l.Sync = &state.Sync{}
 			}

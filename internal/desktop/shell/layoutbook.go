@@ -1,0 +1,208 @@
+package shell
+
+import (
+	"strings"
+
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/state"
+)
+
+// The book: TradingView's named layouts (Manage layouts, its dialogs and the Save button). Every action is
+// one State.Update through internal/desktop/layouts; the store derives the mirror for today's browser
+// version after it.
+//
+// A shell is bound to one layout (Shell.layoutID): Config.LayoutID, else the one open when it started or
+// that its page's address named. It shows and edits that layout and no other, whatever another window
+// opens meanwhile. Opening, creating or copying a layout here rebinds it and makes that one the state's open
+// layout (layoutId); nothing else moves either (decision 1).
+
+// layoutNameKind is what the dialog with a layout's name is for (layoutdialogs.go).
+type layoutNameKind uint8
+
+const (
+	nameSaveLayout   layoutNameKind = iota // the first save of an Unnamed layout, which names it
+	nameRenameLayout                       // another name for the layout
+	nameNewLayout                          // a new layout of one chart
+)
+
+// boundLayout is the layout a shell bound to id shows: id while st has it, else the open one (st's
+// layoutId, or the one opened last), "" for a state without layouts. A layout deleted elsewhere so leaves
+// its shells on the one opened instead.
+func boundLayout(st *state.State, id string) string {
+	if _, ok := st.Layouts.Get(id); ok && id != "" {
+		return id
+	}
+	open, _ := st.OpenLayoutID()
+	return open
+}
+
+// rebind binds the shell to layout id. It may run inside an update or a View: leaving one layout for
+// another only marks that the next sync drops what belonged to the old one's charts (leaveLayout).
+func (s *Shell) rebind(id string) {
+	if s.layoutID != "" && id != s.layoutID {
+		s.book.left = true
+	}
+	s.layoutID = id
+}
+
+// leaveLayout drops what belonged to the charts of the layout the shell has left: the undo stack, the
+// maximized chart and the dialogs opened for them. sync calls it before it shows the new one's charts.
+func (s *Shell) leaveLayout() {
+	if !s.book.left {
+		return
+	}
+	s.book.left = false
+	s.undos.Clear()
+	for _, sl := range s.slots {
+		s.closeDialogsOf(sl)
+	}
+	if s.maximized != nil {
+		s.setMaximized(nil)
+	}
+}
+
+// book is the shell's part of the layouts: what its menu and dialogs keep.
+type book struct {
+	left bool // the shell was bound to another layout since the last sync
+	// asked is the name dialog that askLayoutName opened last (layoutdialogs.go).
+	asked layoutNameKind
+}
+
+// askLayoutName opens the dialog that asks a layout's name for kind.
+func (s *Shell) askLayoutName(kind layoutNameKind) { s.book.asked = kind }
+
+// openLayout opens layout id in this shell: one update that sets layoutId and the layout's opened time, and
+// binds the shell to it. No chart is copied anywhere. The layout already shown, or one that isn't there,
+// changes nothing.
+func (s *Shell) openLayout(id string) {
+	if id == "" || id == s.layoutID {
+		return
+	}
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		if _, ok := st.Layouts.Get(id); !ok {
+			return
+		}
+		layouts.SetOpen(st, id, now)
+		s.rebind(id)
+	})
+}
+
+// shownLayout is the layout the shell shows, as the state has it now.
+func (s *Shell) shownLayout() layouts.Open {
+	var o layouts.Open
+	s.cfg.State.View(func(st *state.State) { o = layouts.OpenOf(st, s.layoutID) })
+	return o
+}
+
+// saveLayout is Save (⌘S): a layout with a name gets its draft saved, one update; an Unnamed one asks for a
+// name first (the save dialog), as TradingView's first save does.
+func (s *Shell) saveLayout() {
+	if o := s.shownLayout(); !o.Named {
+		s.askLayoutName(nameSaveLayout)
+		return
+	}
+	now := s.cfg.Now()
+	s.update(func(st *state.State) { layouts.Save(st, s.layoutID, now) })
+}
+
+// saveLayoutAs saves what the shell shows under name, in one update. An Unnamed layout is named where it is,
+// its draft saved: the first save of a state without layouts makes its one entry. A named one is left as it
+// was last saved, and a new layout with its working copy is made, opened and bound.
+func (s *Shell) saveLayoutAs(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		id := s.layoutID
+		if _, ok := st.Layouts.Get(id); !ok || id == "" {
+			id = layouts.Ensure(st, now)
+		}
+		if !layouts.OpenOf(st, id).Named {
+			layouts.Save(st, id, now)
+			layouts.Rename(st, id, name, now)
+			layouts.SetOpen(st, id, now)
+			s.rebind(id)
+			return
+		}
+		l, _ := layouts.WorkingCopy(st, id)
+		layouts.Discard(st, id)
+		s.rebind(layouts.Create(st, l, name, now))
+	})
+}
+
+// renameLayout gives the shell's layout another name, in one update. An empty name changes nothing.
+func (s *Shell) renameLayout(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		id := s.layoutID
+		if _, ok := st.Layouts.Get(id); !ok || id == "" {
+			id = layouts.Ensure(st, now)
+			s.rebind(id)
+		}
+		layouts.Rename(st, id, name, now)
+	})
+}
+
+// copyName is the name of a copy of a layout called name (P until [A]: "<name> copy").
+func copyName(name string) string { return name + " copy" }
+
+// copyLayout is Make a copy: a new layout with the shell's working copy, its indicators' uids kept, named
+// after it, opened and bound, in one update. The layout copied keeps what it has, its draft too.
+func (s *Shell) copyLayout() {
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		id := s.layoutID
+		if _, ok := st.Layouts.Get(id); !ok || id == "" {
+			id = layouts.Ensure(st, now)
+		}
+		l, _ := layouts.WorkingCopy(st, id)
+		s.rebind(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
+	})
+}
+
+// newLayout is Create new layout: a layout called name ("" for an Unnamed one) with one chart of the active
+// chart's symbol and interval (P until [A]), opened and bound, in one update.
+func (s *Shell) newLayout(name string) {
+	sym, tf := s.cur().shown.Symbol, s.cur().shown.TF
+	grid := "s"
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		if !st.HasLayouts() {
+			layouts.Ensure(st, now) // the charts shown so far stay, as an Unnamed layout
+		}
+		active := 0
+		l := state.Layout{Grid: &grid, Panes: []state.Pane{{Symbol: &sym, TF: &tf}}, Active: &active}
+		s.rebind(layouts.Create(st, l, strings.TrimSpace(name), now))
+	})
+}
+
+// deleteLayout takes layout id out of the state, in one update. When it was the open layout the one used
+// most recently of the others opens; when it was the last, the charts stay as an Unnamed layout without an
+// entry (layouts.Delete). A shell bound to it is bound to the one that opens.
+func (s *Shell) deleteLayout(id string) {
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		if _, ok := st.Layouts.Get(id); !ok {
+			return
+		}
+		layouts.Delete(st, id, now)
+		if id == s.layoutID {
+			s.rebind(boundLayout(st, ""))
+		}
+	})
+}
+
+// recentLayouts is at most n layouts by the time they were last opened, newest first: recently used, not
+// recently changed.
+func (s *Shell) recentLayouts(n int) []layouts.Open {
+	var out []layouts.Open
+	s.cfg.State.View(func(st *state.State) { out = layouts.Recent(st, n) })
+	return out
+}

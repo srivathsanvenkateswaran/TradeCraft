@@ -970,6 +970,7 @@ func TestTheBrowserReadsWhatTheSettingsWrite(t *testing.T) {
 	if err := json.Unmarshal([]byte(stateBytes(t, ts)), &st); err != nil {
 		t.Fatal(err)
 	}
+	dropLayouts(st)
 	labels := map[string]string{}
 	for _, s := range ts.chart.Studies() {
 		labels[s.ID] = browserLabel(ts, s.ID)
