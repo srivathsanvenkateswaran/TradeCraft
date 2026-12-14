@@ -2861,7 +2861,7 @@ The menu card opens under the button, its left edge on the button's left (797.3)
 | The current grid (`aria-checked`) | fill #f2f2f2, icon #000 / fill #222222, icon #fff |
 | Tooltips | none on the grid buttons |
 | Icons | an outline of about 19 × 17 (a 1 px line, rounded corners) cut into cells by 1 px lines, the cells as below |
-| A click on a grid of more than one chart | an upgrade card titled for several charts per tab, 616 × 618 at 332, 91, radius 16, #131313: it says the plan has a limit of one chart per tab and names the free Basic plan with 1 and the next plan with 2. Esc closes it; the grid stays one chart (`TradingViewApi.layout()` is `s`) and the menu is closed |
+| A click on a grid of more than one chart | an upgrade card titled for several charts per tab, 616 × 618 at 332, 91, radius 16, #131313: it says the plan has a limit of one chart per tab and names the free Basic plan with 1 and the next plan, Plus, with 4 (2026-12-14; 2 on 2026-12-09). Esc closes it; the grid stays one chart (`TradingViewApi.layout()` is `s`) and the menu is closed |
 
 The grids, row by row in their order, with TradingView's id (the button's `aria-label`) and the cells of its icon. Rows 11, 13 and 15 don't exist.
 
