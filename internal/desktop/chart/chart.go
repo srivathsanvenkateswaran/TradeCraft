@@ -182,8 +182,9 @@ type Chart struct {
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
 	lastPress           axisPress
-	heldKey             key.Name // the shortcut that is down (see handleKeys)
-	pick                barPick  // see PickBar
+	heldKey             key.Name  // the shortcut that is down (see handleKeys)
+	pick                barPick   // see PickBar
+	sync                syncCross // see ShowCrosshairAt
 
 	counting    bool    // see Counting
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
@@ -392,6 +393,8 @@ type timeRange struct {
 	// after from in the plot's middle instead of fitting a range (GoToTime), and nearest makes that the
 	// last bar for a time after it (GoToNearest).
 	tight, middle, nearest bool
+	// right puts the bar that holds from at the plot's right edge, keeping the spacing (ScrollTo).
+	right bool
 }
 
 // ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
@@ -411,6 +414,10 @@ func (c *Chart) showRange() {
 	var shift int64
 	if c.data != nil {
 		shift = c.data.Shift
+	}
+	if c.ranged.right {
+		c.scrollTo()
+		return
 	}
 	times := c.disp.times
 	first, _ := slices.BinarySearch(times, c.ranged.from+shift)

@@ -83,14 +83,20 @@ func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 // and the vertical line through every pane, its dashes starting at the top of each. Each pane cuts off what
 // is outside it.
 func (c *Chart) crosshairLines(dst []rect, f *frame, horizontal, vertical bool) []rect {
+	return c.crossDashes(dst, f, f.cross, f.hoverPane, f.hoverY, horizontal, vertical)
+}
+
+// crossDashes is crosshairLines for a crosshair at display bar cross, with its horizontal line at y dp in
+// pane.
+func (c *Chart) crossDashes(dst []rect, f *frame, cross, pane int, y float64, horizontal, vertical bool) []rect {
 	lw := f.lineWidth()
 	p := dash.Crosshair(float64(lw))
-	x := f.px(f.view.X(float64(f.cross))) - lw/2
-	top := f.paneTop(f.hoverPane)
+	x := f.px(f.view.X(float64(cross))) - lw/2
+	top := f.paneTop(pane)
 	n := len(dst)
 	if horizontal {
-		dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)
-		dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(f.hoverPane))))
+		dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(y)-lw/2, lw, p)
+		dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(pane))))
 	}
 	for i := 0; vertical && i <= len(f.panes); i++ {
 		r := f.plot

@@ -49,6 +49,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		}
 		pc.Pop()
 	}
+	c.drawSynced(gtx, f)
 
 	if horizontal {
 		c.paneCrosshairTag(gtx, f)

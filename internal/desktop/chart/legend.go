@@ -243,11 +243,14 @@ func (f *frame) legendArea() image.Rectangle {
 	return image.Rect(0, 0, f.plot.Max.X-f.px(legendRight), f.size.Y).Intersect(f.plot)
 }
 
-// legendBar is the bar the legend is for: the hovered one, or the last one that has a price.
+// legendBar is the bar the legend is for: the hovered one, the synced crosshair's (the last bar when that is
+// after it), or the last one that has a price.
 func legendBar(f *frame) int {
 	switch {
 	case f.hover >= 0:
 		return f.hover
+	case f.syncOn:
+		return min(f.synced, f.last)
 	case f.lineIdx >= 0:
 		return f.lineIdx
 	}

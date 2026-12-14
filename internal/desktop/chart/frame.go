@@ -78,6 +78,12 @@ type frame struct {
 	hoverY  float64 // crosshair y, dp from the top of the hovered pane
 	// hoverPane is the pane the crosshair's horizontal line is in: 0 for the price pane, k+1 for panes[k].
 	hoverPane int
+	// syncOn is whether a synced crosshair (ShowCrosshairAt) is drawn, while the chart's own isn't: at display
+	// bar synced, which can be one to come, with its horizontal line at syncY in the price pane when syncPrice.
+	syncOn    bool
+	synced    int
+	syncY     float64
+	syncPrice bool
 
 	// panes are the indicator panes under the price pane, whose plot is plot.
 	panes []paneFrame
@@ -292,6 +298,12 @@ func (c *Chart) priceDecimals() int {
 // the plot is dragged it stays on at the edge of the pane the drag started in
 // (PaneWidget._setCrosshairPosition).
 func (c *Chart) setHover(f *frame) {
+	c.ownHover(f)
+	c.setSynced(f)
+}
+
+// ownHover is setHover for the chart's own pointer.
+func (c *Chart) ownHover(f *frame) {
 	f.hover, f.hoverY, f.hoverPane = -1, 0, -1
 	if !c.hovering {
 		return
