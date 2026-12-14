@@ -68,6 +68,9 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
+	// The load before it is cancelled now, not when this one's turn comes: its result would land on the chart
+	// meanwhile. Its goroutine still counts against maxLoads until it returns.
+	s.loads.Stop()
 	sl, q := s.slot, &s.queue
 	q.want(s, sl, func() {
 		sl.loads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
@@ -138,8 +141,8 @@ func (s *Shell) applyLoad() bool {
 	if !ok {
 		return false
 	}
-	if r.Err == nil && r.Val.slot != s.slot.id {
-		return false // another chart's
+	if r.Err == nil && r.Val.slot != s.slot.id || r.Label != s.asked.symbol+" "+s.asked.tf {
+		return false // another chart's, or one this chart no longer asks for
 	}
 	active := s.slot == s.cur()
 	// How the data sources are is asked once the load has ended, whatever it brought.
