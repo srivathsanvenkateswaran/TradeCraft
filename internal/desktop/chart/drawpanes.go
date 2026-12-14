@@ -145,9 +145,9 @@ func (c *Chart) inPaneRect(pos f32.Point, k int) f32.Point {
 func (c *Chart) DrawingPlot(id string) image.Rectangle {
 	d := &c.draw
 	if i := c.shownIndex(id); i >= 0 && i < len(d.panes) && d.panes[i] != paneNone {
-		return paneRect(&c.last, d.panes[i])
+		return c.outRect(paneRect(&c.last, d.panes[i]))
 	}
-	return c.last.plot
+	return c.outRect(c.last.plot)
 }
 
 // DrawingSpace is the space drawing id is drawn in, as of the last frame: its pane's (spaceIn), or the price

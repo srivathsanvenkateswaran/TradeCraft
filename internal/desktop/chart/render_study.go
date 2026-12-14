@@ -43,6 +43,7 @@ func (c *Chart) drawStudies(ops *op.Ops, f *frame, pane int) {
 			}
 		}
 	}
+	c.drawCompares(ops, f, pane)
 }
 
 // contourPieces is how many straight pieces of a study's line are one polygon at most. A test sets it to 1

@@ -132,7 +132,13 @@ func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 	w, h := f.plot.Dx(), f.plot.Dy()
 	b.grid = b.grid[:0]
 	if !c.NoHorzGrid {
+		base, hasBase := f.percentBaseY()
 		for _, t := range f.ticks {
+			// The line of the 0% is opaque over its own grid line, whose two half rows at ratio 1 would leave one
+			// beside it.
+			if hasBase && f.px(t.Y) == base {
+				continue
+			}
 			from, to := gridSpan(f.px(t.Y), lw)
 			b.grid = append(b.grid, rect{0, from, w, to})
 		}

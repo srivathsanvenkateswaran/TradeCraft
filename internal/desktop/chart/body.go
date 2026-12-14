@@ -37,10 +37,12 @@ type preKey struct {
 	panes     uint32      // scaleState.ver, for the indicator panes' scales
 	volume    bool
 	margins   Margins
-	noVert    bool // NoVertGrid
-	noHorz    bool // NoHorzGrid
-	legendVol bool // LegendVolume
-	batch     bool // BatchPaths
+	noVert    bool   // NoVertGrid
+	noHorz    bool   // NoHorzGrid
+	legendVol bool   // LegendVolume
+	batch     bool   // BatchPaths
+	compares  uint64 // the compares' version (SetCompares)
+	symLabels bool   // SymbolLabels
 	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
 	// without one.
 	countdown string
@@ -72,6 +74,8 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 		noHorz:    c.NoHorzGrid,
 		legendVol: c.LegendVolume,
 		batch:     c.BatchPaths,
+		compares:  c.cmpVer,
+		symLabels: c.SymbolLabels,
 	}
 	if c.manual != nil {
 		k.manual = *c.manual
@@ -167,6 +171,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	lw := f.lineWidth()
 	b := &c.batch
+	b.compareLines = 0
 
 	// ---- plot ----
 	pc := clip.Rect(f.plot).Push(ops)
@@ -236,11 +241,20 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 func (c *Chart) percentBaseLine(f *frame) {
 	b := &c.batch
 	b.percentBase = b.percentBase[:0]
-	if m := f.ps.Conv.Mode; m == scale.Percent || m == scale.Indexed {
+	if y, ok := f.percentBaseY(); ok {
 		lw := f.lineWidth()
-		y := f.px(f.ps.Y(f.ps.Conv.Base)) - lw/2
+		y -= lw / 2
 		b.percentBase = append(b.percentBase, rect{0, y, f.plot.Dx(), y + lw})
 	}
+}
+
+// percentBaseY is the pixel row of the price that Percent and Indexed measure from, in the price pane. There is
+// none in the other modes, nor in an indicator's pane, which measures in its own values.
+func (f *frame) percentBaseY() (int, bool) {
+	if m := f.ps.Conv.Mode; f.gridSlot != 0 || m != scale.Percent && m != scale.Indexed {
+		return 0, false
+	}
+	return f.px(f.ps.Y(f.ps.Conv.Base)), true
 }
 
 // seriesRects lays out the bars in batch's up, down, upBorder and downBorder, as the chart type

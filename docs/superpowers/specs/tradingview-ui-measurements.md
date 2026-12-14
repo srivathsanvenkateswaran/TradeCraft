@@ -94,7 +94,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
 | ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
 | BaselineMiddle | the base line of a baseline chart, in the middle of the plot, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
-| PercentBase | the line at the price that the Percent and Indexed to 100 scales measure from, 1 px and solid | (P): not seen; BaselineMiddle's grey | #8c8c8c | #8c8c8c |
+| PercentBase | the line at the price that the Percent and Indexed to 100 scales measure from, 1 px and solid | px on the embed widget (31.5, 2026-12-14): one whole pixel row at ratio 1 | #b8b8b8 | #636363 |
 | AreaTop | an area chart's fill at the top of the plot | px down one column: the alpha falls evenly from 0.243 at row 140 to 0.012 at row 800 of a plot from 42 to 832, the same in both themes | rgba(41, 98, 255, 0.28) | rgba(41, 98, 255, 0.28) |
 | AreaBottom | the same fill at the bottom of the plot | px | rgba(41, 98, 255, 0) | rgba(41, 98, 255, 0) |
 | BaseTopFill1 | a baseline chart's fill above the base, a plot's height above it | px down one column, with the base in the middle of the plot: 0.166 at the plot's top, 0.05 at the base. That is half way from 0.05 to 0.28, so the gradient is taken to be a plot's height long; a chart with the base elsewhere wasn't measured | rgba(8, 153, 129, 0.28) | rgba(8, 153, 129, 0.28) |
@@ -120,7 +120,7 @@ Proposed (P), for the owner to judge, because TradingView's wasn't seen:
 - A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
 - A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
 
-Not measured: a danger button and a toast (see the proposed list), the line of the Percent and Indexed scales (PercentBase), a baseline chart whose base isn't in the middle of the plot. The volume is drawn over the grid and under the series (section 29.1).
+Not measured: a danger button and a toast (see the proposed list), a baseline chart whose base isn't in the middle of the plot. The volume is drawn over the grid and under the series (section 29.1).
 
 A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
 
@@ -960,6 +960,21 @@ Not measured or not followed, with what the chart does:
 What the chart takes: nothing yet. The volume's row has Hide and Remove without Settings. The dialog needs checkboxes, which the kit doesn't have (section 15.3), a volume moving average, which the chart doesn't draw, and settings for the colours and the average, which `state.json` doesn't have: `settings.volume`, whether the volume shows, is the browser version's only one.
 
 ---
+
+### 7.3 The legend in a small chart
+
+Measured on the embed widget at 290 × 170 and 200 × 120, dark and light, 2026-12-14, with an MA 9, the volume and an RSI 14, then with a compare added.
+
+| Part | Seen |
+|---|---|
+| Title | cut off with an ellipsis where it doesn't fit ("Bitcoin / Tethe…") |
+| Prices | the open, high and low are left out: "C47,381.01 −89.02 (−0.19%)". Narrower still the change is, too, with an ellipsis for it: "C47,336.22 …" |
+| Indicator rows | on the chart, 24 high each, also where they cover all of it. There is no collapse button |
+| Rows that don't fit | left out, with "+2" in a row of its own after the last one that fits, in the text of an indicator's name |
+| An indicator pane's row | goes past the 112 that 7.1 has it leave free at the right: "RSI 14 close 42.29" ends at 133 in a plot 227 wide |
+| 200 × 120 | the first indicator's row is cut in half by the pane's lower edge |
+
+What a click on "+2" does wasn't seen. (P) In TradeCraft it shows all the rows over the panes below, or, where those don't fit either, the ones that were left out; another click closes them.
 
 ## 8. Indicators dialog and indicator settings
 
@@ -2912,6 +2927,16 @@ So 55 grids and 47 pictures: `6v`, `8v`, `9v` and `10v` share the five-row pictu
 | Place | a 24-high row under the series' row, before the indicators' (section 7.1's rows) |
 | Content | a round logo 18 × 18, then the symbol's description ("Microsoft Corp.", "Ethereum / TetherUS"), 13px #dbdbdb, as a button with the tooltip "Change symbol"; then its exchange ("Cboe One", "Binance") in the same text; then one value: the change from its 0% to its last bar, in the compare's colour, 13px, a percent with two decimals, U+2212 for a minus and no plus ("0.16%", "−13.50%") |
 | Under the pointer | the title part takes the pane's fill (#000) with radius 4 0 0 4, and four buttons 28 × 22 appear after it on the same fill: Hide (an eye), Settings, Remove, More ("More options for Microsoft Corp."), icons 18 × 18 in #dbdbdb. More's tooltip is "More", 49 × 24, above the button |
+
+**A compare on its own scale, and the 0% line**, measured on the embed widget (the Advanced Chart widget, `compareSymbols` BINANCE:ETHUSDT on BINANCE:BTCUSDT, 1h, dark and light), 2026-12-14:
+
+| Part | Measure |
+|---|---|
+| New price scale, the row's value | the compare's price, then its change from the bar before and that change in percent, all in the compare's colour: "1,485.77 +1.93 (+0.13%)" |
+| New pane, the row's value | the same, in the row at the top left of the compare's pane: "1,486.75 +2.91 (+0.20%)" |
+| Same % scale, the row's value | a percent only, as above |
+| The line at 0% | 1 px, solid, on a whole pixel row, across the plot: #636363 dark, #b8b8b8 light; its label "0.00%" is bold |
+| New pane's height | about 30% of the chart's (175 of 560), under a 1 px separator |
 
 ### 31.7 Keys (drawer)
 

@@ -78,11 +78,23 @@ type frame struct {
 	hoverY  float64 // crosshair y, dp from the top of the hovered pane
 	// hoverPane is the pane the crosshair's horizontal line is in: 0 for the price pane, k+1 for panes[k].
 	hoverPane int
+	// syncOn is whether a synced crosshair (ShowCrosshairAt) is drawn, while the chart's own isn't: at display
+	// bar synced, which can be one to come, with its horizontal line at syncY in the price pane when syncPrice.
+	syncOn    bool
+	synced    int
+	syncY     float64
+	syncPrice bool
 
 	// panes are the indicator panes under the price pane, whose plot is plot.
 	panes []paneFrame
 	// gridSlot is which of the grid's column images drawGrid uses: 0 for the price pane, k+1 for panes[k].
 	gridSlot int
+	// left is the scale of the compares on a price scale of their own, on the left axis, with its ticks; zero
+	// without one.
+	left      scale.PriceScale
+	leftTicks []scale.PriceTick
+	// cut is how many of a study's values are drawn in replay, 0 for all (Chart.valuesEnd).
+	cut int
 	// wholeLines is BatchPaths: a line is one path (see fillPieces).
 	wholeLines bool
 }
@@ -180,6 +192,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		c.ranged = timeRange{}
 	}
 	f.view = c.view
+	f.cut = c.valuesEnd()
 	f.lo, f.hi = c.view.Visible()
 	f.dlo, f.dhi = c.view.Drawn()
 	f.last = n - 1
@@ -187,6 +200,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	if f.lo > f.hi {
 		return NoPrices
 	}
+	c.compareFrame(f)
 
 	// Autoscale on the bars in the strict visible range and the studies' values there, as the price
 	// scale does; drawing covers one bar more each side.
@@ -230,14 +244,17 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		}
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
+	c.leftScale(f)
 	c.paneScales(f)
 	f.labels = scale.Labels(c.view, &c.marks, c.axisTimes(), c.data.Time)
 	return Ready
 }
 
-// conv is the mode the frame is drawn in. Percent and Indexed measure from the close of the first
-// bar in view that has one (Series.firstValue). Without such a bar, or when the close is 0, there
-// is nothing to measure from and the frame shows prices.
+// conv is the mode the frame is drawn in. Percent and Indexed measure from the open of the first
+// bar in view that has one, as TradingView's main series does (its firstValue; measurements 31.5), where
+// Lightweight Charts takes the close. On the types whose bars are built (Heikin Ashi, Renko and the others)
+// it is the displayed bar's open (P). Without such a bar, or when the open is 0, there is nothing to measure
+// from and the frame shows prices.
 func (c *Chart) conv(f *frame) scale.Conv {
 	if c.mode != scale.Percent && c.mode != scale.Indexed {
 		return scale.Conv{Mode: c.mode, Fixed: true, Decimals: f.decimals}
@@ -248,16 +265,16 @@ func (c *Chart) conv(f *frame) scale.Conv {
 	return scale.Conv{Fixed: true, Decimals: f.decimals}
 }
 
-// baseIn is what Percent and Indexed measure from with the bars lo to hi in view: the close of the first
+// baseIn is what Percent and Indexed measure from with the bars lo to hi in view: the open of the first
 // of them that has one, false when there is none or it is 0.
 func (c *Chart) baseIn(lo, hi int) (float64, bool) {
 	lo, hi = max(lo, 0), min(hi, len(c.disp.bars)-1)
 	for i := lo; i <= hi; i++ {
 		b := c.disp.bars[i]
-		if !finite(b.Close) {
+		if !finite(b.Open) {
 			continue
 		}
-		return b.Close, b.Close != 0
+		return b.Open, b.Open != 0
 	}
 	return 0, false
 }
@@ -292,6 +309,12 @@ func (c *Chart) priceDecimals() int {
 // the plot is dragged it stays on at the edge of the pane the drag started in
 // (PaneWidget._setCrosshairPosition).
 func (c *Chart) setHover(f *frame) {
+	c.ownHover(f)
+	c.setSynced(f)
+}
+
+// ownHover is setHover for the chart's own pointer.
+func (c *Chart) ownHover(f *frame) {
 	f.hover, f.hoverY, f.hoverPane = -1, 0, -1
 	if !c.hovering {
 		return

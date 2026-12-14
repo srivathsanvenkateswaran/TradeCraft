@@ -248,6 +248,14 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		button = m.Stop()
 		height += gtx.Dp(msgButtonGap) + buttonSize.Y
 	}
+	// A chart too low for the whole card, as in a grid of many charts, keeps the title: the button goes first,
+	// then the line under the title (P until measurements [P]).
+	if height > r.Dy() && another {
+		another, height = false, height-gtx.Dp(msgButtonGap)-buttonSize.Y
+	}
+	if height > r.Dy() && detail != "" {
+		detail, height = "", height-gtx.Dp(msgGap)-body.size.Y
+	}
 	y := r.Min.Y + (r.Dy()-height)/2
 	head.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-head.size.X)/2, y))
 	y += head.size.Y

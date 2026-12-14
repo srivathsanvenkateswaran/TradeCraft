@@ -225,7 +225,7 @@ func (c *Chart) NavTip() (string, image.Rectangle, bool) {
 	if n.hot >= navCount || !c.hovering {
 		return "", image.Rectangle{}, false
 	}
-	return navNames[n.hot], n.rects[n.hot], true
+	return navNames[n.hot], c.outRect(n.rects[n.hot]), true
 }
 
 // addNavInput registers the buttons that can be clicked, above the panes, with the arrow for their pointer.

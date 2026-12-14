@@ -51,6 +51,9 @@ type goldenCase struct {
 	Positions string
 	// Texts is for Text, Note and the text on lines: textsGolden's scene of that name.
 	Texts string
+	// Stage3 is for stage 3's scenes of one chart (golden_cases_stage3_test.go), posed as golden_stage3_test.go
+	// says.
+	Stage3 string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

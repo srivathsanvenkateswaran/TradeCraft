@@ -46,6 +46,10 @@ type batch struct {
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	percentBase                    []rect    // see percentBaseLine
+	syncDash                       []rect    // the synced crosshair's dashes (drawSynced)
+	pickLine, pickDim              []rect    // the picking line and what it dims (drawPickLine)
+	compareLines                   int       // how many compares' lines the body has, for tests
+	leftLabels                     []string  // the left axis' texts in the last frame, for tests
 	levels, separators             []rect    // see studyLevels and drawPanes
 	tags                           []axisTag // see paneTags and lastPrice
 	order                          []int     // see spreadTags
@@ -72,7 +76,22 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.counting = false
 	c.dots = false
 	c.modes.hits = c.modes.hits[:0]
-	if c.nextFrame(gtx) {
+	// A compare on a price scale of its own has the left axis, and the rest of the chart is right of it
+	// (leftaxis.go). Without one nothing moves.
+	whole := gtx
+	fresh, home, ranged, view, held := c.fresh, c.home, c.ranged, c.view, c.hold
+	ok := c.nextFrame(c.innerContext(&gtx))
+	if c.settleLeft(whole, ok) {
+		// The view was set up, and a range fitted, for a plot of another width: again, as compute does it.
+		c.fresh, c.home, c.ranged, c.view, c.hold = fresh, home, ranged, view, held
+		gtx = whole
+		ok = c.nextFrame(c.innerContext(&gtx))
+	}
+	if c.leftPx > 0 {
+		c.drawLeftAxis(whole, &c.last, ok)
+		defer op.Offset(image.Pt(c.leftPx, 0)).Push(whole.Ops).Pop()
+	}
+	if ok {
 		c.addBody(gtx)
 		c.addDrawings(gtx)
 		c.drawOverlay(gtx, &c.last)

@@ -106,6 +106,10 @@ type Chart struct {
 	// update and leave it; Close ends what is under way.
 	Wake func()
 
+	// SymbolLabels puts a compare's symbol name before its value on its price scale's label, as the Settings
+	// dialog's "Symbol labels" does (state's Look.SymbolLabels).
+	SymbolLabels bool
+
 	// Notes are the data provider's notes, drawn under the legend's rows.
 	Notes []string
 	// LegendCollapsed hides the legend's rows on the price pane below the prices: the volume and the
@@ -182,8 +186,19 @@ type Chart struct {
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
 	lastPress           axisPress
-	heldKey             key.Name // the shortcut that is down (see handleKeys)
-	pick                barPick  // see PickBar
+	heldKey             key.Name        // the shortcut that is down (see handleKeys)
+	pick                barPick         // see PickBar
+	sync                syncCross       // see ShowCrosshairAt
+	replay              *Replay         // see SetReplay
+	compares            []CompareSeries // see SetCompares
+	cmpVer              uint64
+	cmp                 []cmpState
+	cmpAt               compareAt
+	cmpPercent          bool            // a compare put the scale in percent
+	cmpMode             scale.Mode      // the mode before it did
+	leftW               int             // the left axis' width in dp, 0 without one (leftaxis.go)
+	leftPx              int             // and in device pixels in the last layout
+	cutBuf              []series.Candle // the cut bars with a forming one (rawBars)
 
 	counting    bool    // see Counting
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
@@ -361,7 +376,7 @@ func (c *Chart) reset(t Type) {
 	var raw []series.Candle
 	var shift int64
 	if c.data != nil {
-		raw, shift = c.data.Bars, c.data.Shift
+		raw, shift = c.rawBars(), c.data.Shift
 	}
 	c.disp = buildDisplay(t, raw, shift)
 	c.setWeights(0)
@@ -392,6 +407,8 @@ type timeRange struct {
 	// after from in the plot's middle instead of fitting a range (GoToTime), and nearest makes that the
 	// last bar for a time after it (GoToNearest).
 	tight, middle, nearest bool
+	// right puts the bar that holds from at the plot's right edge, keeping the spacing (ScrollTo).
+	right bool
 }
 
 // ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
@@ -411,6 +428,10 @@ func (c *Chart) showRange() {
 	var shift int64
 	if c.data != nil {
 		shift = c.data.Shift
+	}
+	if c.ranged.right {
+		c.scrollTo()
+		return
 	}
 	times := c.disp.times
 	first, _ := slices.BinarySearch(times, c.ranged.from+shift)
@@ -438,7 +459,7 @@ func (c *Chart) showRange() {
 	}
 }
 
-// SetMode sets what the price axis measures. Percent and Indexed measure from the close of the first
+// SetMode sets what the price axis measures. Percent and Indexed measure from the open of the first
 // bar in view; a frame in which that is 0, or no bar in view has one, shows prices. Both always fit, so
 // they turn auto scale on.
 //
@@ -608,12 +629,15 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 		}
 		c.syncLines()
 	}
+	if c.afterCut(b.Time) {
+		return // in replay, kept for when it ends
+	}
 	if c.rebuildsAway() {
 		c.markRebuild()
 		return
 	}
 	c.dataVer++
-	if c.disp.typ.rebuilt() {
+	if c.disp.typ.rebuilt() || c.replay != nil {
 		c.rebuild()
 		return
 	}
@@ -651,12 +675,15 @@ func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
 			}
 		}
 	}
+	if c.afterCut(b.Time) {
+		return
+	}
 	if c.rebuildsAway() {
 		c.markRebuild()
 		return
 	}
 	c.dataVer++
-	if c.disp.typ.rebuilt() {
+	if c.disp.typ.rebuilt() || c.replay != nil {
 		c.rebuild()
 		return
 	}
@@ -681,7 +708,7 @@ type hold struct {
 // follows it.
 func (c *Chart) rebuild() {
 	old, oldBox := c.disp.times, c.disp.box
-	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
+	c.disp = buildDisplay(c.disp.typ, c.rawBars(), c.data.Shift)
 	n := len(c.disp.times)
 	same := c.studiesMoved(old, oldBox) // bars at the start whose times, and so weights, are as they were
 	if same < 2 {
@@ -761,7 +788,7 @@ func (c *Chart) BodyBuilds() int { return c.bodyBuilds }
 
 // SetHover puts the crosshair at pt, in the chart's local device pixels, as if the pointer
 // were there (for screenshots).
-func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = pt, true }
+func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = c.inPt(pt), true }
 
 // Pan scrolls by dx dp (used by the benchmark).
 func (c *Chart) Pan(dx float64) {
@@ -817,7 +844,7 @@ func (c *Chart) IndexAt(x float32) float64 {
 	if !c.ready() || c.ratio == 0 {
 		return math.NaN()
 	}
-	return c.view.FloatIndex(float64(x) / c.ratio)
+	return c.view.FloatIndex(float64(x-float32(c.leftPx)) / c.ratio)
 }
 
 // PlotWidth is the plot width of the last frame, in dp.
@@ -825,4 +852,4 @@ func (c *Chart) PlotWidth() float64 { return c.view.Width }
 
 // PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
 // chart's origin.
-func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }
+func (c *Chart) PlotRect() image.Rectangle { return c.outRect(c.last.plot) }

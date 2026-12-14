@@ -265,7 +265,15 @@ func (s *Series) colorAt(i int) color.NRGBA {
 // past the plot's right edge, which can be after the last bar. lo > hi when there are none.
 func (f *frame) studyDrawn(n int) (lo, hi int) {
 	_, right := f.view.Strict()
-	return f.dlo, min(right+1, n-1)
+	return f.dlo, min(right+1, f.values(n)-1)
+}
+
+// values is how many of n values f draws: all, or in replay those up to the cut.
+func (f *frame) values(n int) int {
+	if f.cut > 0 {
+		return min(n, f.cut)
+	}
+	return n
 }
 
 // studySpan widens lo..hi to the values of the studies on the pane that are in f's view, which are those
@@ -280,7 +288,8 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 		for j := range s.Series {
 			sr := &s.Series[j]
 			seen := false
-			for _, v := range sr.Values[min(f.lo, len(sr.Values)):min(right+1, len(sr.Values))] {
+			n := f.values(len(sr.Values))
+			for _, v := range sr.Values[min(f.lo, n):min(right+1, n)] {
 				if finite(v) {
 					lo, hi, seen = math.Min(lo, v), math.Max(hi, v), true
 				}
@@ -290,5 +299,5 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 			}
 		}
 	}
-	return lo, hi
+	return c.compareSpan(f, pane, lo, hi)
 }

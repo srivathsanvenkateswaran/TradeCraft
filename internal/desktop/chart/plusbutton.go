@@ -89,7 +89,7 @@ func (c *Chart) drawPlus(gtx layout.Context, f *frame) {
 }
 
 // PlusBox is where the plus button was drawn last, in the chart's local device pixels, while it is there.
-func (c *Chart) PlusBox() (image.Rectangle, bool) { return c.plus.box, c.plus.on }
+func (c *Chart) PlusBox() (image.Rectangle, bool) { return c.outRect(c.plus.box), c.plus.on }
 
 // onPlus is whether pos, in the chart's local device pixels, is on the button as it was drawn last.
 func (c *Chart) onPlus(pos f32.Point) bool {

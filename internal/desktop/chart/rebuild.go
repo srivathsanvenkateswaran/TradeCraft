@@ -58,7 +58,7 @@ func (c *Chart) startRebuild(gen uint64) {
 	r := &c.rebuilds
 	// The goroutine gets its own copy of the bars: the chart goes on writing to its own. No goroutine
 	// has r.bars now: the last one ended before running was cleared.
-	r.bars = append(r.bars[:0], c.data.Bars...)
+	r.bars = append(r.bars[:0], c.rawBars()...)
 	typ, raw, shift, wake, spare := c.disp.typ, r.bars, c.data.Shift, c.Wake, r.spare
 	r.spare = nil
 	go func() {
