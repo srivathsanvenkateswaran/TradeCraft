@@ -48,6 +48,8 @@ type layoutReplay struct {
 	// whether the next step waits for a page.
 	due, now time.Time
 	waiting  bool
+	// forward is whether a step that forward asked for waits for a page, and is taken when it comes.
+	forward bool
 	// layoutID is the layout the window shows, and synced whether the first sync has read its replay.
 	// saved is the replay as it was last written for it, so that the same isn't written again.
 	layoutID string
@@ -282,7 +284,7 @@ func (s *Shell) stopReplay() {
 func (s *Shell) endReplay() {
 	rp := &s.rp
 	s.endPicking()
-	rp.on, rp.has, rp.stepping, rp.waiting = false, false, false, false
+	rp.on, rp.has, rp.stepping, rp.waiting, rp.forward = false, false, false, false, false
 	rp.sess.Playing = false
 	s.closeReplayMenus()
 	s.keyFiltersChanged()
@@ -296,7 +298,7 @@ func (s *Shell) jumpToRealTime() {
 	if !rp.has {
 		return
 	}
-	rp.has, rp.stepping, rp.waiting, rp.sess.Playing = false, false, false, false
+	rp.has, rp.stepping, rp.waiting, rp.forward, rp.sess.Playing = false, false, false, false, false
 	s.forEachSlot(func(*slot) { s.leaveReplay() })
 	s.keyFiltersChanged()
 	s.writeReplay(s.grid.ID, nil)
@@ -331,6 +333,7 @@ func (s *Shell) stepForward() {
 	if !rp.has || rp.stepping {
 		return
 	}
+	rp.forward = true
 	s.stepOnce()
 }
 
@@ -564,6 +567,9 @@ func (s *Shell) replayFrame(gtx layout.Context) {
 		})
 		s.tryApply()
 	}
+	if !rp.stepping && rp.forward && !rp.waiting && !rp.sess.Playing {
+		s.stepOnce() // a forward that waited for its page
+	}
 	if !rp.stepping && rp.sess.Playing && !rp.waiting {
 		if rp.due.IsZero() {
 			rp.due = gtx.Now.Add(s.stepEvery())
@@ -621,6 +627,9 @@ func (s *Shell) stepOnce() {
 			next, found = n, true
 		}
 	})
+	if !wait {
+		rp.forward = false
+	}
 	switch {
 	case wait:
 		rp.waiting = true
@@ -760,9 +769,9 @@ func (s *Shell) prepareCut() {
 		s.setPending(&chart.Replay{End: bars[0].Time - 1}) // nothing has ended by then: no bars
 		return
 	}
-	if rs.window && !rs.joined && (k >= len(bars)-replayAhead || rs.to <= at) {
+	if rs.window && !rs.joined && (k >= len(bars)-replayAhead || rs.to < at) {
 		s.askNewer()
-		if rs.to <= at {
+		if rs.to < at {
 			return // the bar forming at at is in the page to come
 		}
 	}
