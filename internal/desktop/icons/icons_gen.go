@@ -1555,6 +1555,20 @@ var (
 		11, 22.5,
 		17, 22.5,
 	}}
+	SyncGroup = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCCCCZML", coords: []float32{
+		9.5, 12,
+		9.5, 13.6569, 8.1569, 15, 6.5, 15,
+		4.8431, 15, 3.5, 13.6569, 3.5, 12,
+		3.5, 10.3431, 4.8431, 9, 6.5, 9,
+		8.1569, 9, 9.5, 10.3431, 9.5, 12,
+		20.5, 12,
+		20.5, 13.6569, 19.1569, 15, 17.5, 15,
+		15.8431, 15, 14.5, 13.6569, 14.5, 12,
+		14.5, 10.3431, 15.8431, 9, 17.5, 9,
+		19.1569, 9, 20.5, 10.3431, 20.5, 12,
+		9.5, 12,
+		14.5, 12,
+	}}
 	TabCanvas = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMLMLML", coords: []float32{
 		4.5, 5.5,
 		23.5, 5.5,
@@ -2289,6 +2303,7 @@ var all = []struct {
 	{"StyleFill", StyleFill},
 	{"StyleLine", StyleLine},
 	{"StyleText", StyleText},
+	{"SyncGroup", SyncGroup},
 	{"TabCanvas", TabCanvas},
 	{"TabStatus", TabStatus},
 	{"ToolChannel", ToolChannel},

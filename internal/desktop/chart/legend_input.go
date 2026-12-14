@@ -28,6 +28,8 @@ const (
 	ActCollapse
 	// ActMore is a compare row's last button, More, for its menu.
 	ActMore
+	// ActSync is the status line's sync icon, which opens the list of sync tags (H5). It shows while SyncIcon is set.
+	ActSync
 
 	// actRow is an indicator's row outside its buttons, which a click does nothing on.
 	actRow LegendAct = 255
@@ -183,6 +185,8 @@ func (c *Chart) LegendTip() string {
 		return "Remove"
 	case ActMore:
 		return "More"
+	case ActSync:
+		return "Sync charts"
 	case ActCollapse:
 		// TradingView's says "indicator" for one row and "indicators" for more.
 		tip := "Hide indicator"
@@ -246,6 +250,7 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 			l.pos, l.inside = e.Position, true
 			if h, ok := l.at(e.Position); ok && startsDrag(e) {
 				l.press = h.legendTarget
+				c.pressTaken = true
 			}
 		case pointer.Release:
 			h, ok := l.at(e.Position)

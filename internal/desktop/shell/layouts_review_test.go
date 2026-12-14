@@ -192,3 +192,28 @@ func TestTheQuestionsSaveNamesAnUnnamedLayout(t *testing.T) {
 		t.Errorf("the window shows %q", o.Name)
 	}
 }
+
+// Sync in layout writes the panes of the layout the window is bound to: on a window of B while A is open, a
+// symbol picked with symbol sync on goes to B's charts and leaves A as it was; and B deleted meanwhile in
+// another window, the write is dropped and says so.
+func TestSyncWritesGoToTheBoundLayout(t *testing.T) {
+	const ab = `{"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"s","panes":[{"symbol":"A:ONE","tf":"1h"}],"opened":9},` +
+		`"B":{"name":"Beta","layout":"2h","sync":{"symbol":true},"panes":[{"symbol":"B:ONE","tf":"1h"},{"symbol":"B:TWO","tf":"1h"}],"opened":5}}}`
+	ts, n := bookShellWith(t, ab, func(_ *fakeData, c *Config) { c.LayoutID = "B" })
+	a := ts.layoutJSON(t, "A")
+	ts.setSymbol("X:NEW")
+	b, _ := ts.layoutOf("B")
+	if n.Load() != 1 || *b.Panes[0].Symbol != "X:NEW" || *b.Panes[1].Symbol != "X:NEW" || ts.layoutJSON(t, "A") != a || ts.openID() != "A" {
+		t.Errorf("after %d updates B is %s and A %s, layoutId %q", n.Load(), ts.layoutJSON(t, "B"), ts.layoutJSON(t, "A"), ts.openID())
+	}
+	ts.store.Update("other", func(st *state.State) { st.Layouts.Delete("B") })
+	ts.setSymbol("X:LATE")
+	ts.w.Frame()
+	found := false
+	for _, x := range ts.w.Texts() {
+		found = found || strings.Contains(x.Text, "deleted in another window")
+	}
+	if !found || ts.layoutJSON(t, "A") != a {
+		t.Errorf("a sync write to the deleted B: toast %v, A %s", found, ts.layoutJSON(t, "A"))
+	}
+}

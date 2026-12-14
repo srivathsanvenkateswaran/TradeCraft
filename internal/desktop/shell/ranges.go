@@ -225,6 +225,9 @@ func (s *Shell) rangeBars(symbol, tf string, bars int) int {
 	if t := s.ranges.pending; t != nil && s.ranges.pendingFor == (loadKey{symbol, tf}) {
 		return max(bars, s.needBars(t, tf, bars))
 	}
+	if f := &s.follow; f.tab != nil && f.key == (loadKey{symbol, tf}) {
+		return max(bars, s.needBars(f.tab, tf, bars))
+	}
 	return bars
 }
 
@@ -232,20 +235,27 @@ func (s *Shell) rangeBars(symbol, tf string, bars int) int {
 // range that none of the bars is in, such as YTD on a symbol whose last bar is from last year, moves
 // nothing and marks nothing.
 func (s *Shell) applyRange(t *rangeTab) {
-	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 {
-		return
-	}
-	now := s.rangeNow()
-	// The last bar belongs to the range, also one that the feed dated a moment after the clock's now.
-	last := d.Bars[len(d.Bars)-1].Time
-	from, to := rangeStart(t, now, d), max(now.Unix(), last)
-	if last < from {
+	from, to, ok := s.rangeSpan(t)
+	if !ok {
 		return
 	}
 	s.chart.ShowTimeRange(from, to)
 	r := &s.ranges
 	r.active, r.settle = t, true
+}
+
+// rangeSpan is the first and the last moment of the tab's range on the bars the chart has, and false when
+// the chart has none or none of them is in the range.
+func (s *Shell) rangeSpan(t *rangeTab) (from, to int64, ok bool) {
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 {
+		return 0, 0, false
+	}
+	now := s.rangeNow()
+	// The last bar belongs to the range, also one that the feed dated a moment after the clock's now.
+	last := d.Bars[len(d.Bars)-1].Time
+	from, to = rangeStart(t, now, d), max(now.Unix(), last)
+	return from, to, last >= from
 }
 
 // watchRange takes the mark from the active tab once the chart's time scale isn't where the range put it:

@@ -82,6 +82,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Info": Info,
 		// The drawing column's globe, where new drawings are kept (Task L54).
 		"Globe": Globe,
+		// The status line's sync button (Task L22).
+		"SyncGroup": SyncGroup,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

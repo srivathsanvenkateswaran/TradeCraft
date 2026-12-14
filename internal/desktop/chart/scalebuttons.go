@@ -264,6 +264,7 @@ func (c *Chart) handleScale(gtx layout.Context) {
 		case pointer.Press:
 			if h, ok := c.scaleAt(e.Position); ok && startsDrag(e) {
 				s.press = h.scaleTarget
+				c.pressTaken = true
 			}
 		case pointer.Release:
 			h, ok := c.scaleAt(e.Position)

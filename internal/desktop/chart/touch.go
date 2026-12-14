@@ -97,6 +97,7 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			_, spread := c.grip(r)
 			spacing := c.pair.spacing * spread / c.pair.spread
 			c.view.Zoom(c.pair.x, 10*(spacing/c.view.Spacing-1)) // Zoom counts in tenths
+			c.moves++
 		}
 	case pointer.Release:
 		if i < 0 {

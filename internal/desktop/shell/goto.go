@@ -536,7 +536,7 @@ func (s *Shell) goToGo() {
 		g.lastDay, g.lastMins, g.went = g.single.day, g.single.mins, true
 	}
 	g.dialog.Close(&s.host)
-	s.goToTime(goToWait{ranged: ranged, from: from, to: to})
+	s.goToCharts(goToWait{ranged: ranged, from: from, to: to})
 }
 
 // goToTime shows the time, or the range, that w has. When it starts before the bars on screen and the

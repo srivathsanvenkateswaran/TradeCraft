@@ -292,4 +292,5 @@ func (c *Chart) clickNav(b navButton) {
 		v.SetWidth(v.Width)
 	}
 	c.hold = hold{}
+	c.moves++
 }

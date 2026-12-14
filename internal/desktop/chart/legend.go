@@ -18,6 +18,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/icons"
 )
 
 // Where the legend is and how large its rows and text are, in dp and sp, as measured on tradingview.com
@@ -197,11 +198,44 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 			x = put(v, x, vy, vh) + gtx.Dp(parts[k].gapAfter)
 		}
 	}
+	if c.SyncIcon {
+		// In the title's row: after the values beside it, or after the title when they are under it.
+		at := titleEnd
+		if vy == y {
+			at = max(x, titleEnd)
+		}
+		x = c.legendSync(gtx, f, area, at+f.px(legendValueGap), y, h)
+		if vy != y {
+			x = vx + width
+		}
+	}
 	if c.Loading {
 		c.loadingDots(gtx, f, x, vy+vh/2)
 	}
 	return vy, vy + vh
 }
+
+// legendSync draws the sync button in a row at (x, y) h high, behind a veil of the pane's colour: the icon, or a
+// disc in the chart's tag colour while it has a tag. It returns where its right edge is.
+func (c *Chart) legendSync(gtx layout.Context, f *frame, area image.Rectangle, x, y, h int) int {
+	l, ops := &c.leg, gtx.Ops
+	r := image.Rect(x, y, x+f.px(legendButtonW), y+h)
+	paint.FillShape(ops, c.Theme.LegendVeil, clip.Rect(r).Op())
+	t := legendTarget{act: ActSync, ok: true}
+	if !c.SyncTag {
+		c.legendButton(gtx, f, t, r, icons.SyncGroup, legendIcon, c.Theme.Legend)
+	} else {
+		c.legendButton(gtx, f, t, r, nil, 0, color.NRGBA{})
+		d := f.px(syncDisc)
+		disc := image.Rect(0, 0, d, d).Add(image.Pt(r.Min.X+(r.Dx()-d)/2, r.Min.Y+(r.Dy()-d)/2))
+		paint.FillShape(ops, c.SyncTagColor, clip.UniformRRect(disc, d/2).Op(ops))
+	}
+	l.hit(t, r.Intersect(area))
+	return r.Max.X
+}
+
+// syncDisc is the diameter in dp of the disc that shows a sync tag.
+const syncDisc = 10.0
 
 // ellipsis is what stands for what a line of the legend leaves out.
 const ellipsis = "…"
@@ -485,12 +519,14 @@ type legendKey struct {
 	bar       int
 	barCol    color.NRGBA // a baseline chart's goes by where the view puts the base
 	// compares is their version, and the bars in view, which their 0% goes by; zero without compares.
-	compares uint64
-	lo, hi   int
-	pointed  bool // a compare's value goes by it, too
-	fold     int  // legendState.fold
-	hover    legendTarget
-	press    legendTarget
+	compares          uint64
+	lo, hi            int
+	pointed           bool // a compare's value goes by it, too
+	fold              int  // legendState.fold
+	syncIcon, syncTag bool
+	syncCol           color.NRGBA
+	hover             legendTarget
+	press             legendTarget
 }
 
 // legend draws the legend: at the top left of the price pane the title, the prices of the hovered bar or
@@ -508,6 +544,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 		ratio: gtx.Metric.PxPerDp, ratioSp: gtx.Metric.PxPerSp, locale: gtx.Locale,
 		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, inPrices: c.LegendVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press, fold: l.fold,
+		syncIcon: c.SyncIcon, syncTag: c.SyncTag, syncCol: c.SyncTagColor,
 	}
 	if len(c.compares) > 0 {
 		key.compares, key.lo, key.hi, key.pointed = c.cmpVer, f.lo, f.hi, pointed(f)

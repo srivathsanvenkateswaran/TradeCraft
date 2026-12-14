@@ -310,6 +310,9 @@ func (s *Shell) setSyncFlag(flag string, on bool) {
 				l.Sync = &state.Sync{}
 			}
 			v := on
+			if on {
+				s.applySyncOn(l, flag)
+			}
 			switch flag {
 			case "symbol":
 				l.Sync.Symbol = &v

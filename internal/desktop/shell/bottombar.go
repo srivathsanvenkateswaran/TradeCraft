@@ -268,7 +268,7 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 		s.openGoTo()
 	}
 	if picked != nil {
-		s.showRange(picked)
+		s.pickRange(picked)
 	}
 	s.followHistory()
 	for b.clock.Clicked(gtx) {
