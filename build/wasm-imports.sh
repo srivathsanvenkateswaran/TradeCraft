@@ -1,7 +1,7 @@
 #!/bin/sh
 # The shell, what the page links beside it (internal/webclient and internal/state/remote, the page's
-# state), internal/desktop/layouts, which the shell reads and writes layouts with, and what they are made
-# of must run in a browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with
+# state), internal/desktop/layouts, which the shell reads and writes layouts with, internal/desktop/replay,
+# which steps its replays, and what they are made of must run in a browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with
 # what breaks it otherwise.
 #
 # What they may be made of, of this module, is a list: allowed below. None of those packages may
@@ -15,7 +15,7 @@ layouts=./internal/desktop/layouts
 page="$shell ./internal/webclient ./internal/state/remote $layouts" # split at the spaces where it is used
 web=./cmd/tradecraft-web
 
-allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators|layouts))$'
+allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators|layouts|replay))$'
 
 bad=""
 report() { # report heading lines: keeps the lines, if there are any, under the heading
