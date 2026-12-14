@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/layout"
@@ -50,6 +51,8 @@ type liveChart struct {
 	missing  []live.Update
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
+	// quiet is whether the chart is hidden under another that is maximized: its updates ask for no frame.
+	quiet atomic.Bool
 }
 
 // startFeed asks Data for a feed that keeps d, a load just applied, up to date, after stopping any feed
@@ -81,8 +84,9 @@ func (s *Shell) startFeed(d *chart.Data) {
 		if l.saidIt = socket; socket {
 			l.said, l.saidState = u.Bars[0], u.State
 		}
-		// One frame takes everything that came before it: a queue that wasn't empty has asked for it.
-		wake := len(l.queue) == 0
+		// One frame takes everything that came before it: a queue that wasn't empty has asked for it. A chart
+		// that is hidden asks for none: its bars wait until it is shown again (splitter.go).
+		wake := len(l.queue) == 0 && !l.quiet.Load()
 		l.queue = addUpdate(l.queue, u)
 		l.mu.Unlock()
 		if wake {

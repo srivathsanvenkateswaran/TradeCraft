@@ -104,6 +104,7 @@ type Shell struct {
 	// place, nil for none (splitter.go).
 	queue     loadQueue
 	maximized *slot
+	split     splitter // splitter.go
 	// defs is the list of indicators that every chart's studies share (studies.go).
 	defs studyDefs
 	// prices is the last close a feed or a quote delivered for each symbol (live.go's price), and barHooks
@@ -228,6 +229,7 @@ func New(cfg Config) *Shell {
 	s.initGoTo()
 	s.initDesktopSettings()
 	s.initLayoutMenu()
+	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()
 	if !s.synced {

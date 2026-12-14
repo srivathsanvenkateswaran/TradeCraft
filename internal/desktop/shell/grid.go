@@ -75,7 +75,7 @@ func (s *Shell) setSlots(g gridView) {
 		s.keyFiltersChanged() // Tab moves between charts only while there are several
 	}
 	if s.maximized != nil && !s.hasSlot(s.maximized) {
-		s.maximized = nil
+		s.setMaximized(nil)
 	}
 	if s.depth == 0 {
 		s.slot = s.cur()
@@ -153,7 +153,7 @@ func (s *Shell) chartRects(gtx layout.Context, r image.Rectangle) []image.Rectan
 		return out
 	}
 	box := layouts.Rect{X: float64(r.Min.X), Y: float64(r.Min.Y), W: float64(r.Dx()), H: float64(r.Dy())}
-	rects := s.grid.Grid.Rects(box, float64(gtx.Dp(chartGap)), s.grid.Splits)
+	rects := s.grid.Grid.Rects(box, float64(gtx.Dp(chartGap)), s.splits())
 	for i := range out {
 		if i < len(rects) {
 			out[i] = pixelRect(rects[i])

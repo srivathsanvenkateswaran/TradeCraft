@@ -5,6 +5,8 @@ package shell
 import (
 	"strings"
 	"testing"
+
+	"gioui.org/io/key"
 )
 
 // gridPanes is the charts after the first of the grids' images: each on its own symbol and interval, all on
@@ -30,6 +32,12 @@ func init() {
 	goldenPoses["grid-4"] = goldenScene{panes: gridPanes, state: `,"layout":"4"`, pose: waitForGrid}
 	// Four by four, the sixth active.
 	goldenPoses["grid-16c4"] = goldenScene{panes: sixteenPanes, state: `,"layout":"16","active":5`, pose: waitForGrid}
+	// Two by two with the second chart maximized.
+	goldenPoses["grid-maximized"] = goldenScene{panes: gridPanes, state: `,"layout":"4","active":1`, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForAll(t, ts)
+		ts.w.Press(key.NameReturn, key.ModAlt)
+		ts.w.Frame()
+	}}
 }
 
 // waitForGrid waits until every chart of the grid has its bars.
