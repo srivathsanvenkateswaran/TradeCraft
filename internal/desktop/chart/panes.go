@@ -161,6 +161,10 @@ func (c *Chart) paneOwnerOf(num int) string {
 	return "pane " + strconv.Itoa(num)
 }
 
+// PaneOwners is the owner of each pane that PaneWeights returns, in the same order: "" for the price pane, and
+// the uid of the indicator whose pane it is for the others.
+func (c *Chart) PaneOwners() []string { return c.paneOwners() }
+
 // paneOwners is the owners of the panes the chart has now, the price pane's "" first.
 func (c *Chart) paneOwners() []string {
 	own := []string{""}

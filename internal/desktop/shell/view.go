@@ -60,11 +60,14 @@ type view struct {
 	Scale      string
 	Inverted   bool
 	Indicators []state.Indicator
-	Theme      string // "dark" or "light"
-	Volume     bool
-	Bars       int
-	UTC        bool
-	Keep       bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
+	// Heights and HeightsList are the pane's heights (slotView's).
+	Heights     map[string]float64
+	HeightsList []float64
+	Theme       string // "dark" or "light"
+	Volume      bool
+	Bars        int
+	UTC         bool
+	Keep        bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
@@ -96,6 +99,7 @@ type slotView struct {
 	Compares           []string
 	CompareOpts        map[string]state.CompareOpt
 	Heights            map[string]float64 // each pane's share by its owner's uid, "" the price pane
+	HeightsList        []float64          // a positional list of shares, the price pane's first, of an older file
 	Look               state.Look         // the pane's own look, which goes over settings.look (H4)
 	SyncGroup          string             // the chart's sync tag, "" for none (H5)
 	ChartDrawings      []state.Drawing    // this chart's own drawings, sync off (H1)
@@ -137,6 +141,8 @@ func slotViewOf(panes []state.Pane, p int) slotView {
 		for _, k := range h.ByOwner.Keys() {
 			v.Heights[k], _ = h.ByOwner.Get(k)
 		}
+	} else if h != nil {
+		v.HeightsList = slices.Clone(h.List)
 	}
 	if pane.Look != nil {
 		v.Look = *pane.Look
@@ -152,6 +158,7 @@ func slotViewOf(panes []state.Pane, p int) slotView {
 func (v *view) setPane(p slotView) {
 	v.Pane, v.Symbol, v.TF, v.TypeID, v.Type = p.Pane, p.Symbol, p.TF, p.TypeID, p.Type
 	v.Log, v.Scale, v.Inverted, v.Indicators = p.Log, p.Scale, p.Inverted, p.Indicators
+	v.Heights, v.HeightsList = p.Heights, p.HeightsList
 }
 
 // watchList is one watchlist of the view.
@@ -537,6 +544,7 @@ func (s *Shell) syncSlot(v view) {
 		s.dropDrawingInProgress(v, old)
 	}
 	s.shown, s.slot.viewed = v, true
+	s.wantHeights(v, first)
 	s.showDrawings(&v)
 	if first || v.Type != old.Type {
 		s.chart.SetType(v.Type)

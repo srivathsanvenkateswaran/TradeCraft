@@ -54,6 +54,7 @@ type slot struct {
 	older   *olderBars // olderbars.go: replay's and compare's pages of older bars (PR 7 and PR 8)
 	compare compareState
 	replay  replayState
+	heights paneHeights // paneheights.go
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

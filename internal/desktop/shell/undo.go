@@ -234,6 +234,9 @@ func (s *Shell) applyScales(e undoEntry, back bool) bool {
 	}
 	s.chart.ApplyScales(from, to)
 	s.saveScale()
+	if c.Before.HeightsOnly(c.After) {
+		s.saveHeights()
+	}
 	return true
 }
 

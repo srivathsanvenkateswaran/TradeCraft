@@ -217,6 +217,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 		case chart.ScaleDragged:
 			// A pane's height or an indicator pane's axis: an undo entry (30.6, 30.7).
 			s.pushUndo(undoEntry{Label: e.Label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: e.ScalesBefore, After: e.ScalesAfter, TF: s.shown.TF}})
+			if e.ScalesBefore.HeightsOnly(e.ScalesAfter) {
+				s.saveHeights() // the layout keeps them (paneheights.go)
+			}
 		case chart.PlusClicked:
 			s.openPlusMenu(e) // chartmenu.go
 		case chart.DrawSelected:
