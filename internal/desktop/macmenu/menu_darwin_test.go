@@ -109,7 +109,7 @@ func want(enabled, checked func(Command) bool) []string {
 // applicationShouldTerminate: still holds it until the app has stopped in order.
 func TestTheMenuBarIsTheTable(t *testing.T) {
 	enabled := func(c Command) bool { return c != Undo && c != Redo }
-	checked := func(c Command) bool { return c == ThemeDark }
+	checked := func(c Command) bool { return c == ThemeSystem }
 	b, _ := use(t, enabled, checked)
 	var got []string
 	onMain(func() { got = b.describe() })

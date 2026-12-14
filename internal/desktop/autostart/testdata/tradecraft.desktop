@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=TradeCraft
+Exec="/home/me/Trade Craft/tradecraft-desktop"
+Terminal=false
+X-GNOME-Autostart-enabled=true

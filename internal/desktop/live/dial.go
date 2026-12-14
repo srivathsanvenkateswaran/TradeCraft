@@ -4,6 +4,7 @@ package live
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
@@ -12,12 +13,18 @@ import (
 // dialTimeout is how long Dial waits for a socket to open before the next host is tried.
 const dialTimeout = 10 * time.Second
 
-// Dial opens a WebSocket to url with github.com/coder/websocket. It isn't in a js build: the browser
-// page brings its own WebSocket as a Conn.
+// HTTPClient is the client that Dial opens its sockets with, nil for the library's default. The desktop app
+// sets it to httpx.Client, so that a socket takes the proxy that the data requests take (decision 18): this
+// package doesn't import httpx itself, which the shell, that imports this one, may not be made of in a
+// browser. It must be set before the first Dial.
+var HTTPClient *http.Client
+
+// Dial opens a WebSocket to url with github.com/coder/websocket, through HTTPClient. It isn't in a js
+// build: the browser page brings its own WebSocket as a Conn.
 func Dial(ctx context.Context, url string) (Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, url, nil)
+	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: HTTPClient})
 	if err != nil {
 		return nil, err
 	}

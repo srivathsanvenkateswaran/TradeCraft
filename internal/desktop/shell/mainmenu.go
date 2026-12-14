@@ -25,11 +25,24 @@ const classicURL = "/"
 // theme's switch. TradingView's has its account entries, its own pages and a switch for the drawings panel
 // besides; those aren't TradeCraft's, and the drawings panel is stage 2's. The classic version goes with
 // stage 6, when the new one is complete.
+//
+// The desktop app (Config.Desktop) adds what only it has (desktopsettings.go): Launch at login, a switch,
+// and Proxy…, which opens a dialog; and on Windows and Linux, where the window has no menu bar of its own, the
+// theme's switch becomes a Color theme row with System, Dark and Light. On a Mac those three are in the menu
+// bar, as in TradingView Desktop, and the switch stays. Where each row is, is (P) until measurements section
+// [D] has TradingView Desktop's.
 type mainMenu struct {
 	menu kit.Menu
-	// The places of the classic version's item, -1 for none, and the theme's.
-	classic, dark int
+	// The places of the classic version's item, -1 for none, the theme's, the Launch at login switch's and
+	// the Proxy row's. theme is a Color theme row with a submenu when sub is set, and else the Dark theme
+	// switch.
+	classic, dark, login, proxy int
+	sub                         bool
 }
+
+// colorThemeRow is whether the desktop's main menu has the Color theme row, in place of the switch: it has no
+// menu bar to hold the three choices.
+func (s *Shell) colorThemeRow() bool { return s.cfg.Desktop != nil && s.cfg.GOOS != "darwin" }
 
 // toggleMainMenu opens the main menu to the right of its button, or closes it.
 func (s *Shell) toggleMainMenu() {
@@ -46,18 +59,47 @@ func (s *Shell) toggleMainMenu() {
 			items = append(items, kit.MenuItem{Label: "Classic version", Icon: icons.ChevronLeft})
 		}
 		items = append(items, kit.MenuItem{}) // a line
-		m.dark = len(items)
-		m.menu.Items = append(items, kit.MenuItem{Label: "Dark theme", Icon: icons.Moon, Trailing: kit.TrailingSwitch})
+		m.dark, m.login, m.proxy, m.sub = len(items), -1, -1, s.colorThemeRow()
+		if m.sub {
+			items = append(items, kit.MenuItem{Label: "Color theme", Icon: icons.Moon, Sub: s.colorThemeItems()})
+		} else {
+			items = append(items, kit.MenuItem{Label: "Dark theme", Icon: icons.Moon, Trailing: kit.TrailingSwitch})
+		}
+		if h := s.cfg.Desktop; h != nil {
+			if h.SetLoginItem != nil {
+				m.login = len(items)
+				items = append(items, kit.MenuItem{Label: "Launch at login", Icon: loginIcon, Trailing: kit.TrailingSwitch})
+			}
+			if h.SetProxy != nil {
+				m.proxy = len(items)
+				items = append(items, kit.MenuItem{Label: "Proxy…", Icon: proxyIcon})
+			}
+		}
+		m.menu.Items = items
 		m.menu.Flyout, m.menu.MinWidth, m.menu.Gap = true, mainMenuWidth, mainMenuGap
 		m.menu.Flush = true // from the window's top, where its button is
 	}
-	m.menu.Items[m.dark].On = s.shown.Theme == theme.Dark.Name
+	s.syncMainMenu()
+	if m.login >= 0 {
+		m.menu.Items[m.login].On = s.loginRow() // read as it opens: what is registered may have changed
+	}
 	m.menu.Open(&s.host, &s.header.menu.Button)
+}
+
+// syncMainMenu shows the theme as it is now: the switch, or the checked row of the Color theme submenu.
+func (s *Shell) syncMainMenu() {
+	m := &s.mainMenu
+	if m.sub {
+		m.menu.Items[m.dark].Sub = s.colorThemeItems()
+		return
+	}
+	m.menu.Items[m.dark].On = s.shown.Theme == theme.Dark.Name
 }
 
 // mainMenuEvents does what the main menu's rows ask for, before the header is drawn. Help opens the README
 // and Classic version today's page; the menu has closed by then. The theme's row switches the theme and
-// leaves the menu open, as tradingview.com's does.
+// leaves the menu open, as tradingview.com's does; Launch at login's switch does the same. Proxy… closes the
+// menu and opens its dialog.
 func (s *Shell) mainMenuEvents(gtx layout.Context) {
 	m := &s.mainMenu
 	if m.menu.Items == nil {
@@ -68,12 +110,21 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 		if !ok {
 			break
 		}
-		if i == m.dark {
+		switch i {
+		case m.dark:
 			if s.shown.Theme == theme.Dark.Name {
-				s.setTheme(theme.Light.Name)
+				s.pickTheme(theme.Light.Name)
 			} else {
-				s.setTheme(theme.Dark.Name)
+				s.pickTheme(theme.Dark.Name)
 			}
+		case m.login:
+			s.toggleLogin(!m.menu.Items[m.login].On)
+			m.menu.Items[m.login].On = s.loginRow() // what the system has now, which a failure leaves as it was
+		}
+	}
+	if m.sub {
+		if i, row, ok := m.menu.SubPicked(gtx); ok && i == m.dark {
+			s.colorThemePicked(row)
 		}
 	}
 	if i, ok := m.menu.Picked(gtx); ok {
@@ -82,8 +133,10 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 			s.cfg.OpenURL(helpURL)
 		case m.classic:
 			s.cfg.OpenURL(classicURL)
+		case m.proxy:
+			s.openProxyDialog()
 		}
 	}
 	// A browser tab may switch the theme while the menu is open.
-	m.menu.Items[m.dark].On = s.shown.Theme == theme.Dark.Name
+	s.syncMainMenu()
 }

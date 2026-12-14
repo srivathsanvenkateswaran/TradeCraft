@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,10 +33,11 @@ var Timeout = func() time.Duration {
 // Offline is true when QT_OFFLINE=1: providers serve fixtures instead of the network.
 var Offline = os.Getenv("QT_OFFLINE") == "1"
 
-// Client is shared by every outbound call. It honours HTTPS_PROXY / HTTP_PROXY natively.
+// Client is shared by every outbound call. It honours HTTPS_PROXY / HTTP_PROXY, unless SetProxy has set
+// another.
 var Client = &http.Client{
 	Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy:               proxyFor,
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:   true,
 		MaxIdleConns:        200,
@@ -43,6 +45,60 @@ var Client = &http.Client{
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 8 * time.Second,
 	},
+}
+
+// proxy is what SetProxy set, nil for the environment's.
+var proxy atomic.Pointer[func(*http.Request) (*url.URL, error)]
+
+// proxyFor is the transport's Proxy: what SetProxy set last, or the environment's.
+func proxyFor(req *http.Request) (*url.URL, error) {
+	if fn := proxy.Load(); fn != nil {
+		return (*fn)(req)
+	}
+	return http.ProxyFromEnvironment(req)
+}
+
+// SetProxy sets how every request and socket of the process finds its proxy; nil is the environment's
+// (http.ProxyFromEnvironment), as before. Client.Transport.Proxy calls what was set last, so the webhooks'
+// clients, which share the transport, and the sockets dialled with Client follow it too, without a new
+// transport. A change also drops the hosts that were skipped for failing (they may have failed because of the
+// old proxy) and the connections kept open for the old way.
+func SetProxy(fn func(*http.Request) (*url.URL, error)) {
+	if fn == nil {
+		proxy.Store(nil)
+	} else {
+		proxy.Store(&fn)
+	}
+	downMu.Lock()
+	clear(hostDownUntil)
+	downMu.Unlock()
+	if t, ok := Client.Transport.(*http.Transport); ok {
+		t.CloseIdleConnections()
+	}
+}
+
+// ProxyDown is the proxy that a request for target couldn't be sent through, as "http://host:port" without
+// the password, when err is that failing and not the host's; "" otherwise. For a caller that dials with
+// Client itself, as a WebSocket does, and words its own error.
+func ProxyDown(target string, err error) string {
+	u, perr := url.Parse(target)
+	if perr != nil {
+		return ""
+	}
+	return proxyFailure(&http.Request{URL: u, Header: http.Header{}}, err)
+}
+
+// proxyFailure is ProxyDown for a request.
+func proxyFailure(req *http.Request, err error) string {
+	var oe *net.OpError
+	if !errors.As(err, &oe) || oe.Op != "proxyconnect" {
+		return ""
+	}
+	u, perr := proxyFor(req)
+	if perr != nil || u == nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // Error is an upstream failure. The server answers it with 502 whatever Status says.
@@ -131,6 +187,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 			if errors.As(err, &ue) && ue.Err != nil {
 				why = ue.Err.Error()
 			}
+		}
+		if p := proxyFailure(req, err); p != "" {
+			return nil, Upstream(0, "%s couldn't be reached: the proxy %s didn't answer (%s)", host, p, why)
 		}
 		return nil, Upstream(0, "%s couldn't be reached (%s)", host, why)
 	}
