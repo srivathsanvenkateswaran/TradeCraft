@@ -98,8 +98,8 @@ func (c *Chart) partPiece(gtx layout.Context, p *legendPart) piece {
 // maybe the line of values, as emptyLegendRows has them. The title still takes a click.
 func (c *Chart) legendStatic(gtx layout.Context, f *frame, rows []legendRow) {
 	l := &c.leg
-	l.hits, l.ok = l.hits[:0], false
-	c.legendMain(gtx, f, rows, f.size.X)
+	l.hits, l.fills, l.texts, l.ok = l.hits[:0], l.fills[:0], l.texts[:0], false
+	c.legendMain(gtx, f, rows, f.size.X, f.size.X)
 }
 
 // emptyLegendRows is the legend of a chart with data but no bars to draw, as TradingView's is (measurements
@@ -128,14 +128,15 @@ const noValue = "∅"
 // legendMain draws the legend's first rows in the price pane: the title in rows[0], and the values in
 // rows[1], if there are any, beside it when they fit in the legend's area and on a line of their own under
 // it when they don't. While Loading the dots follow the values, or the title without any. It notes the
-// title's text as the target of ActTitle and returns where the rows end.
+// title's text as the target of ActTitle.
 //
 // In a chart too narrow for them the title is cut off with "…", and the line of prices leaves out parts and never
-// a piece of a number (fitPrices), as TradingView's does (measurements 7.3). The line ends right before x1.
+// a piece of a number (fitPrices), as TradingView's does (measurements 7.3). The line ends before x1 and the title
+// before titleX1. It returns where the last line starts and ends.
 //
 // Behind the text is a veil of the pane's colour, as behind an indicator's row, and under the pointer the
 // title is in a box with a border, with a fill behind its text.
-func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1 int) int {
+func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, titleX1 int) (top, bottom int) {
 	th, l, ops := &c.Theme, &c.leg, gtx.Ops
 	area := f.legendArea()
 	defer clip.Rect(area).Push(ops).Pop()
@@ -147,7 +148,7 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1 in
 	}
 
 	textX := x0 + f.px(legendPad)
-	titlePart := c.elided(gtx, rows[0].parts[0], area.Max.X-textX-f.px(legendTitlePad))
+	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad))
 	title := c.partPiece(gtx, &titlePart)
 	titleEnd := textX + title.size.X + f.px(legendTitlePad)
 	var buf [14]piece
@@ -163,10 +164,9 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1 in
 	}
 	// Where the values are: beside the title, or under it.
 	x1 = min(x1, area.Max.X)
-	vx, vy, vh, bottom := titleEnd+f.px(legendValueGap), y, h, y+h
+	vx, vy, vh := titleEnd+f.px(legendValueGap), y, h
 	if len(values) > 0 && vx+width > x1 {
 		vx, vy, vh = x0+f.px(legendValueGap), y+h, f.px(legendRowH+legendValuesH)-h
-		bottom = vy + vh
 		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx)
 	}
 
@@ -200,7 +200,7 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1 in
 	if c.Loading {
 		c.loadingDots(gtx, f, x, vy+vh/2)
 	}
-	return bottom
+	return vy, vy + vh
 }
 
 // ellipsis is what stands for what a line of the legend leaves out.
@@ -542,7 +542,9 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 // the last two. In a chart too low for the button the rows go on without it, over the chart, and those that don't
 // fit either are behind a chip after the last one that does, "+2", as on TradingView (measurements 7.3). A
 // click on the chip shows all of them over the panes below, or where those don't fit either the ones that
-// were left out, and another one closes them again. Only the chart knows that (legendState.fold):
+// were left out, and another one closes them again. Where there is no room under the rows for the chip or the
+// button that closes them, it is at the right end of the last line, and where there is none for a row under the
+// prices an opened row is in the prices' place. Only the chart knows that (legendState.fold):
 // LegendCollapsed is the user's.
 func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	l := &c.leg
@@ -563,16 +565,31 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	rowH, button := f.px(legendRowH), f.px(2*toggleGap+toggleH)
 	// A row's text ends 4 dp above the row's end, so a row can reach that far under what it is in.
 	end := f.plot.Max.Y + f.px(rowSlack)
-	// Without room for a row under the first lines the chip is at the end of the prices' line.
-	x1, under := f.size.X, f.px(legendX+legendRowH+legendValuesH)
-	chipW := 0
-	if len(rows) > 0 && under+rowH > end {
-		chipW = c.chipWidth(gtx, f, len(rows))
-		x1 = area.Max.X - chipW
+	l.folded = folded
+	if l.fold > len(rows) {
+		l.fold = 0
 	}
-	y := c.legendMain(gtx, f, main[:2], x1)
+	// What is at the right end of the last line takes that room from the prices: the chip where there is none
+	// for a row under them, and the opened legend's control where a row leaves none under it. A line that ends
+	// too near the pane's edge for it has it higher up, beside the title.
+	fullEnd := f.bottom() + f.px(rowSlack)
+	lines, under := main[:2], f.px(legendX+legendRowH+legendValuesH)+1 // a pixel for rounding
+	chipW := c.chipWidth(gtx, f, len(rows))
+	control := max(chipW, f.px(toggleW))
+	x1, titleX1 := f.size.X, f.size.X
+	if len(rows) > 0 && (l.fold == 0 && under+rowH > end || l.fold > 0 && under+rowH+button > f.bottom()) {
+		x1 = area.Max.X - control
+		if under+(rowH-f.px(legendValuesH))/2 > f.plot.Max.Y {
+			titleX1 = x1
+		}
+	}
+	bare := l.fold > 0 && under+rowH > fullEnd // the opened row is in the prices' place
+	if bare {
+		lines = main[:1]
+	}
+	top, y := c.legendMain(gtx, f, lines, x1, titleX1)
 	inPane := clip.Rect(area).Push(gtx.Ops)
-	if need := y + len(rows)*rowH; folded > 0 && need+button <= f.plot.Max.Y || need <= end || len(rows) == 0 {
+	if need := y + len(rows)*rowH; !bare && (folded > 0 && need+button <= f.plot.Max.Y || need <= end || len(rows) == 0) {
 		l.fold = 0
 		y = c.drawRows(gtx, f, rows, area, y)
 		if folded > 0 && (y+button <= f.plot.Max.Y || collapsed) {
@@ -584,19 +601,22 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 		return
 	}
 
-	if l.fold == 0 || l.fold > len(rows) {
-		l.fold = 0
+	if l.fold == 0 {
 		n := max((end-y)/rowH-1, 0) // the chip has a row of its own
 		chip := legendTarget{act: actFold, ok: true}
 		if y = c.drawRows(gtx, f, rows[:n], area, y); y+rowH <= end {
 			c.legendChip(gtx, f, chip, len(rows)-n, area, f.px(legendX), y)
 		} else {
-			// In the middle of the last line: the prices', or the title's with the prices beside it.
-			c.legendChip(gtx, f, chip, len(rows), area, area.Max.X-chipW, y-(y-under+f.px(legendValuesH)+rowH)/2)
+			at := min((top+y-rowH)/2, f.plot.Max.Y-rowH)
+			c.legendChip(gtx, f, chip, len(rows)-n, area, area.Max.X-chipW, at)
 		}
-		l.foldNext = 1
-		if y+(len(rows)-n)*rowH+button > f.bottom() {
+		switch {
+		case f.px(legendX+legendRowH)+rowH > fullEnd:
+			l.foldNext = 0 // no room for a row, not even in the prices' place
+		case y+(len(rows)-n)*rowH+button > f.bottom():
 			l.foldNext = min(n+1, len(rows))
+		default:
+			l.foldNext = 1
 		}
 		inPane.Pop()
 		c.paneLegends(gtx, f, bar, 0)
@@ -606,19 +626,41 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	// Open: from row fold-1 on, over the panes below, whose legends under it aren't drawn.
 	area.Max.Y = f.bottom()
 	from := l.fold - 1
-	n := min(max((f.bottom()-y-button)/rowH, 1), len(rows)-from)
+	room, inline := f.bottom()-y-button, y+rowH+button > f.bottom()
+	if inline {
+		room = fullEnd - y
+	}
+	n := min(max(room/rowH, 1), len(rows)-from)
 	rest := len(rows) - from - n
 	cl := clip.Rect(area).Push(gtx.Ops)
-	y = c.drawRows(gtx, f, rows[from:from+n], area, y)
+	if bare {
+		top = y // the control is on the row's line, which ends before it
+		y = c.drawRows(gtx, f, rows[from:from+n], image.Rect(area.Min.X, area.Min.Y, x1, area.Max.Y), y)
+	} else {
+		y = c.drawRows(gtx, f, rows[from:from+n], area, y)
+	}
+	t := legendTarget{act: actFold, ok: true}
+	lineEnd := top + rowH
+	if !bare {
+		lineEnd = y - n*rowH
+	}
+	chipX, chipY, toggleAt, toggleY := f.px(legendX), y, f.px(legendX+toggleX), y
+	if inline {
+		mid := min((top+lineEnd)/2, f.bottom()-rowH/2)
+		chipX, chipY, toggleAt, toggleY = area.Max.X-c.chipWidth(gtx, f, rest), mid-rowH/2, area.Max.X-f.px(toggleW), mid-button/2
+	}
 	if rest > 0 {
-		c.legendChip(gtx, f, legendTarget{act: actFold, ok: true}, rest, area, f.px(legendX), y)
+		c.legendChip(gtx, f, t, rest, area, chipX, chipY)
 		l.foldNext = from + n + 1
 	} else {
-		c.toggleButton(gtx, f, legendTarget{act: actFold, ok: true}, area, y, 0)
+		c.toggleButton(gtx, f, t, area, toggleAt, toggleY, 0)
 		l.foldNext = 0
 	}
 	cl.Pop()
-	c.paneLegends(gtx, f, bar, y+button)
+	if !inline {
+		y += button
+	}
+	c.paneLegends(gtx, f, bar, y)
 }
 
 // drawRows draws the rows from y down, within area, and returns where they end.

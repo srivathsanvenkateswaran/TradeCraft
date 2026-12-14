@@ -281,3 +281,114 @@ func TestAChartOfZeroSizeDrawsNothing(t *testing.T) {
 		}
 	}
 }
+
+// lowChart is the test chart in w × h dp with n EMAs on the price pane, and an RSI pane if rsi.
+func lowChart(w, h, n int, rsi bool) *mouse {
+	c := testChart()
+	var st []Study
+	if rsi {
+		st = append(st, rsiStudy(2000, 1))
+	}
+	for _, id := range []string{"a", "b", "c", "d"}[:n] {
+		s := emaStudy(2000)
+		s.ID = id
+		st = append(st, s)
+	}
+	c.SetStudies(st)
+	m := newMouse(c)
+	m.gtx.Constraints = layout.Exact(image.Pt(2*w, 2*h))
+	m.frame()
+	return m
+}
+
+// However low the chart is, what opens the legend can be closed again: each click leaves a control that is all
+// there, until the last one closes the legend. On the way every row shows, whole.
+func TestTheOpenLegendClosesInALowChart(t *testing.T) {
+	for _, size := range [][2]int{{400, 130}, {400, 110}, {400, 100}, {400, 90}, {400, 80}, {250, 100}, {290, 120}, {200, 120}} {
+		for _, rsi := range []bool{false, true} {
+			m := lowChart(size[0], size[1], 3, rsi)
+			c := m.c
+			f := &c.last
+			if _, ok := foldChip(c); !ok {
+				t.Errorf("%v, RSI %v: no chip", size, rsi)
+				continue
+			}
+			seen := map[string]bool{}
+			clicks := 0
+			for clicks < 10 {
+				r, ok := foldChip(c)
+				if !ok || r.Dy() < f.px(toggleH) || r.Dx() < f.px(toggleW)/2 || r.Max.X > f.legendArea().Max.X {
+					t.Errorf("%v, RSI %v, after %d clicks: the control is at %v (%v)", size, rsi, clicks, r, ok)
+					break
+				}
+				for _, x := range c.leg.texts {
+					if x.s != "" && x.s[0] != '+' && x.r.Overlaps(r) {
+						t.Errorf("%v, RSI %v, after %d clicks: %q at %v is under the control at %v", size, rsi, clicks, x.s, x.r, r)
+					}
+				}
+				m.click(middle(r))
+				clicks++
+				if c.leg.fold == 0 {
+					break
+				}
+				for _, h := range c.leg.hits {
+					if h.act == actRow && h.r.Dy() >= f.px(legendRowH-rowSlack) {
+						seen[h.study] = true
+					}
+				}
+			}
+			if c.leg.fold != 0 {
+				t.Errorf("%v, RSI %v: still open after %d clicks", size, rsi, clicks)
+			}
+			for _, id := range []string{LegendVolume, "a", "b", "c"} {
+				if !seen[id] && !slices.Contains(rowsShown(c), id) {
+					t.Errorf("%v, RSI %v: the row of %q never shows whole", size, rsi, id)
+				}
+			}
+		}
+	}
+	// Too low for any row: the chip counts them and opens nothing.
+	m := lowChart(400, 65, 2, false)
+	if r, ok := foldChip(m.c); ok {
+		m.click(middle(r))
+		if m.c.leg.fold != 0 {
+			t.Error("at 400 × 65 the chip opens a legend without room for a row")
+		}
+	}
+}
+
+// The chip is on the prices' line, beside the title or under it.
+func TestTheChipIsInTheMiddleOfTheLastLine(t *testing.T) {
+	for _, typ := range []Type{Line, Candles} {
+		m := lowChart(400, 80, 2, typ == Line) // the RSI's pane leaves no room under the title either
+		c := m.c
+		c.SetType(typ)
+		m.frame()
+		if beside := c.leg.texts[1].r.Min.Y < c.leg.texts[0].r.Max.Y; beside != (typ == Line) {
+			t.Fatalf("%v: the prices beside the title: %v", typ, beside)
+		}
+		r, ok := foldChip(c)
+		line := c.leg.texts[1].r // the first of the prices
+		if !ok || max(r.Min.Y+r.Max.Y-line.Min.Y-line.Max.Y, line.Min.Y+line.Max.Y-r.Min.Y-r.Max.Y) > 4 {
+			t.Errorf("%v: the chip is at %v (%v), the prices at %v", typ, r, ok, line)
+		}
+	}
+}
+
+// A chart with nothing to draw draws its legend in every frame, and keeps one frame's record of it.
+func TestTheStaticLegendKeepsOneFrame(t *testing.T) {
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h"})
+	c.Loading = true
+	m := newMouse(c)
+	n := len(c.leg.texts)
+	if n == 0 {
+		t.Fatal("the legend has no texts")
+	}
+	for range 200 {
+		m.frame()
+	}
+	if got := len(c.leg.texts); got != n {
+		t.Errorf("%d texts after 200 frames, %d after one", got, n)
+	}
+}

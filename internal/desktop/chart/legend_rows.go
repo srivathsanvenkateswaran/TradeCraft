@@ -344,18 +344,17 @@ func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r ima
 // below y, and returns where what follows it starts. While the rows are hidden its arrow points down and
 // it says how many there are.
 func (c *Chart) legendToggle(gtx layout.Context, f *frame, area image.Rectangle, y int, collapsed bool, folded int) int {
-	c.leg.folded = folded
 	if !collapsed {
 		folded = 0
 	}
-	return c.toggleButton(gtx, f, legendTarget{act: ActCollapse, ok: true}, area, y, folded)
+	return c.toggleButton(gtx, f, legendTarget{act: ActCollapse, ok: true}, area, f.px(legendX+toggleX), y, folded)
 }
 
-// toggleButton draws legendToggle's button for t, with the number of hidden rows, or 0 while they show.
-func (c *Chart) toggleButton(gtx layout.Context, f *frame, t legendTarget, area image.Rectangle, y, hidden int) int {
+// toggleButton draws legendToggle's button for t with its left edge at x, with the number of hidden rows, or 0 while they show.
+func (c *Chart) toggleButton(gtx layout.Context, f *frame, t legendTarget, area image.Rectangle, x, y, hidden int) int {
 	th, l, ops := &c.Theme, &c.leg, gtx.Ops
 	collapsed := hidden > 0
-	x, top, h := f.px(legendX+toggleX), y+f.px(toggleGap), f.px(toggleH)
+	top, h := y+f.px(toggleGap), f.px(toggleH)
 	line := f.lineWidth()
 	w, arrowW, icon := f.px(toggleW), f.px(toggleW)-2*line, icons.ChevronUp
 	var num op.CallOp
