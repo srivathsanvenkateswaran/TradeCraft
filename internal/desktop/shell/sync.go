@@ -180,3 +180,45 @@ func (s *Shell) syncCrosshair(gtx layout.Context) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 }
+
+// syncTime runs after the charts' Layout, with syncCrosshair. A click on a chart (a press and release that
+// is not a pan, with no drawing tool armed) moves every other chart of the layout to the clicked moment
+// when time sync is on (decision 22), each through ScrollTo, which keeps its own bar spacing; the clicked
+// chart doesn't move. The click's moment is the clicked chart's crosshair of this frame. A chart that is
+// loading or failed, or has other bars than its pane asks for, takes the moment once its bars are there. A
+// chart in replay is not moved past its cut. A frame is asked for when a chart was told to move: ScrollTo
+// applies at its next layout, which builds its body once.
+func (s *Shell) syncTime(gtx layout.Context) {
+	moved := false
+	for _, src := range s.slots {
+		if !src.clicked {
+			continue
+		}
+		src.clicked = false
+		t, _, ok := src.chart.CrosshairAt()
+		if !ok || !s.grid.Sync.Time || len(s.slots) < 2 {
+			continue
+		}
+		for _, sl := range s.slots {
+			if sl != src {
+				at := t
+				sl.timeAt = &at
+			}
+		}
+	}
+	for _, sl := range s.slots {
+		if sl.timeAt == nil || !s.syncReady(sl) {
+			continue
+		}
+		t := *sl.timeAt
+		sl.timeAt = nil
+		if r, ok := sl.chart.Replay(); ok {
+			t = min(t, r.End)
+		}
+		sl.chart.ScrollTo(t)
+		moved = true
+	}
+	if moved {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}

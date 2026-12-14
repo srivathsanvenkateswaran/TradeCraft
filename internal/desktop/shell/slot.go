@@ -5,6 +5,7 @@ import (
 	"image"
 	"slices"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
@@ -55,6 +56,12 @@ type slot struct {
 	compare compareState
 	replay  replayState
 
+	// pressed, pressAt: a primary press on the chart with no drawing tool armed, and where. clicked: it was let
+	// go within clickSlop of there, which syncTime takes the moment of. timeAt is a moment that time sync
+	// brought while this chart had no bars to show it on.
+	pressed, clicked bool
+	pressAt          f32.Point
+	timeAt           *int64
 	// cross is the synced crosshair this chart was told to show (syncCrosshair).
 	cross crossShown
 

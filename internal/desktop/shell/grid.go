@@ -22,6 +22,8 @@ import (
 const (
 	chartGap   = 4 // dp
 	frameWidth = 1 // dp
+	// clickSlop is how far a press may move and still be a click, which time sync takes the moment of.
+	clickSlop = 4 // dp
 )
 
 // frameColour is the active chart's frame (P).
@@ -179,9 +181,10 @@ func pixelRect(b layouts.Rect) image.Rectangle {
 // armed in the column places its drawing there. Any press on a chart takes the keyboard from a text field, as
 // a click outside a field does on a web page.
 func (s *Shell) slotPresses(gtx layout.Context) {
+	slop := float32(gtx.Dp(clickSlop))
 	for _, sl := range s.slots {
 		for {
-			ev, ok := gtx.Event(pointer.Filter{Target: &sl.press, Kinds: pointer.Press})
+			ev, ok := gtx.Event(pointer.Filter{Target: &sl.press, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
 			if !ok {
 				break
 			}
@@ -189,11 +192,26 @@ func (s *Shell) slotPresses(gtx layout.Context) {
 			if !ok {
 				continue
 			}
+			switch e.Kind {
+			case pointer.Cancel:
+				sl.pressed = false
+				continue
+			case pointer.Release:
+				// A press and release that didn't pan is a click: time sync takes its moment (syncTime).
+				d := e.Position.Sub(sl.pressAt)
+				if sl.pressed && d.X*d.X+d.Y*d.Y <= slop*slop {
+					sl.clicked = true
+				}
+				sl.pressed = false
+				continue
+			}
 			gtx.Execute(key.FocusCmd{})
 			if e.Modifiers.Contain(key.ModAlt) && e.Buttons.Contain(pointer.ButtonPrimary) && len(s.slots) > 1 {
 				s.toggleMaximize(sl) // ⌥ + click (31.7)
 				continue
 			}
+			sl.pressed = e.Buttons.Contain(pointer.ButtonPrimary) && sl.chart.Tool() == ""
+			sl.pressAt = e.Position
 			s.activate(sl)
 		}
 	}
