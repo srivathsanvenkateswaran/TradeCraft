@@ -27,3 +27,17 @@ func NewID(taken func(id string) bool) string {
 		}
 	}
 }
+
+// ValidID is whether id can be a layout's id in a page's address, /app/chart/<id>/: 1 to 32 letters and digits.
+// NewID's are 8 of them; one that a file has otherwise is a layout all the same, without an address.
+func ValidID(id string) bool {
+	if id == "" || len(id) > 32 {
+		return false
+	}
+	for _, r := range id {
+		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') {
+			return false
+		}
+	}
+	return true
+}

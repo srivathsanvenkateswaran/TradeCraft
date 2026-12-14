@@ -43,7 +43,20 @@ func (s *Shell) giveHeights() {
 		return
 	}
 	w, own := s.chart.PaneWeights(), s.chart.PaneOwners()
-	if !h.ready(own, s.shown.Indicators) {
+	// Once a run of the indicators has landed, with nothing due or pending, the panes there are are all that
+	// will come: a named indicator without a pane, or a list of another length, holds nothing back.
+	// The chart lays its panes out a frame after the run gives it its studies, so the run's panes must be among
+	// the chart's before anything is given.
+	studies := s.chart.Studies()
+	ran := len(studies) > 0 || !slices.ContainsFunc(s.shown.Indicators, func(in state.Indicator) bool {
+		return in.Hidden == nil || !*in.Hidden
+	})
+	for _, st := range studies {
+		if st.Pane > 0 && st.ID != "" && !slices.Contains(own, st.ID) {
+			ran = false
+		}
+	}
+	if !h.ready(own, s.shown.Indicators) && !ran {
 		return
 	}
 	h.due = false

@@ -169,6 +169,27 @@ func Edit(st *state.State, id string, now time.Time, fn func(l *state.Layout)) s
 	return id
 }
 
+// Normalize puts what fn changes into layout id's saved copy and into its draft when it has one, without
+// starting a draft or changing Updated: a correction that is no edit of the user's, such as a symbol written as
+// the id the data resolved it to. It reports whether it changed anything.
+func Normalize(st *state.State, id string, fn func(l *state.Layout)) bool {
+	l, ok := st.Layouts.Get(id)
+	if !ok {
+		return false
+	}
+	was := state.CloneLayout(l)
+	fn(&l)
+	if l.Draft != nil {
+		fn(l.Draft)
+	}
+	if state.SameLayout(l, was) {
+		st.Layouts.Set(id, was)
+		return false
+	}
+	st.Layouts.Set(id, l)
+	return true
+}
+
 // workingOf is the fields of l's working copy that an edit changes.
 func workingOf(l state.Layout) state.Layout {
 	w := l.Working()

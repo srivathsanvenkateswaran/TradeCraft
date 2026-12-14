@@ -376,7 +376,7 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		if drawingsToo {
 			after := s.keptByRemove(before, uidsOf(s.paneIndicators(st)))
 			if cs := drawings.Diff(before, after); len(cs) > 0 {
-				s.writeDrawings(st, p, sym, after, scopeFrom(st, was, nil))
+				s.writeDrawings(st, p, sym, after, nil)
 			}
 		}
 		if !indicatorsToo {

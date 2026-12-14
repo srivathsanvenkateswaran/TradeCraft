@@ -61,7 +61,7 @@ func (s *Shell) paneDrawingsGone(st *state.State, uids []string, sym string) (ow
 		if len(cs) == 0 {
 			continue
 		}
-		s.writeDrawings(st, p, k, kept, scopeFrom(st, was, nil))
+		s.writeDrawings(st, p, k, kept, nil)
 		for id, sc := range scopesOf(cs, was, nil) {
 			if scopes == nil {
 				scopes = map[string]drawScope{}
@@ -384,13 +384,20 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 		p := sl.shown.Pane
 		apply := func(sym string, cs []drawings.Change) {
 			list, scopes, _ := s.readDrawings(st, p, sym)
+			// A drawing that comes back goes into the list it was taken from.
+			returning := map[string]drawScope{}
+			for id, sc := range e.Scopes {
+				if _, there := scopes[id]; !there {
+					returning[id] = sc
+				}
+			}
 			out, n, b := drawings.Try(list, cs, back)
 			stopped += b
 			if n == 0 {
 				return
 			}
 			done += n
-			s.writeDrawings(st, p, sym, out, scopeFrom(st, scopes, e.Scopes))
+			s.writeDrawings(st, p, sym, out, returning)
 		}
 		if e.Moved != nil && s.applyMove(st, p, e.Symbol, e.Moved, back) {
 			done++

@@ -87,3 +87,44 @@ func TestRenameNamesIt(t *testing.T) {
 		t.Errorf("renamed, B is %+v", o)
 	}
 }
+
+func TestNormalizeStartsNoDraft(t *testing.T) {
+	st := parse(t, two)
+	st.Settings = &state.Settings{Autosave: ptr(false)}
+	fix := func(l *state.Layout) {
+		if *l.Panes[0].Symbol == "B1" {
+			l.Panes[0].Symbol = ptr("X:B1")
+		}
+	}
+	if !Normalize(st, "B", fix) {
+		t.Fatal("nothing was normalized")
+	}
+	b, _ := st.Layouts.Get("B")
+	if b.Draft != nil || b.Updated != nil || *b.Panes[0].Symbol != "X:B1" {
+		t.Errorf("B is %+v", b)
+	}
+	// A draft gets it too, and stays a draft.
+	st = parse(t, two)
+	st.Settings = &state.Settings{Autosave: ptr(false)}
+	Edit(st, "B", at, func(l *state.Layout) { l.Panes[1].Symbol = ptr("B9") })
+	Normalize(st, "B", fix)
+	b, _ = st.Layouts.Get("B")
+	if b.Draft == nil || *b.Draft.Panes[0].Symbol != "X:B1" || *b.Panes[0].Symbol != "X:B1" || *b.Draft.Panes[1].Symbol != "B9" {
+		t.Errorf("B is %s", text(t, st))
+	}
+	if Normalize(st, "B", fix) || Normalize(st, "none", fix) {
+		t.Error("a second normalization, or one of no layout, changed something")
+	}
+}
+
+func TestValidID(t *testing.T) {
+	for id, want := range map[string]bool{"AbCd1234": true, "a": true, "": false, "a-b": false, "é": false,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": true, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": false, "../x": false} {
+		if ValidID(id) != want {
+			t.Errorf("ValidID(%q) is %v", id, !want)
+		}
+	}
+	if id := NewID(nil); !ValidID(id) {
+		t.Errorf("NewID's %q isn't valid", id)
+	}
+}

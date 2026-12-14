@@ -22,7 +22,8 @@ type layoutNameDialog struct {
 	field      kit.TextField
 	cancel, ok kit.Button
 	kind       layoutNameKind
-	focus      bool // the field takes the keyboard at the next layout
+	focus      bool   // the field takes the keyboard at the next layout
+	then       func() // what a first save goes on with once the layout is named: the leaving question's Save
 }
 
 func (d *layoutNameDialog) init(s *Shell) {
@@ -38,7 +39,7 @@ func (s *Shell) askLayoutName(kind layoutNameKind) {
 	if d.dialog.Body == nil {
 		d.init(s)
 	}
-	d.kind, d.focus = kind, true
+	d.kind, d.focus, d.then = kind, true, nil
 	s.book.asked = kind
 	switch kind {
 	case nameSaveLayout:
@@ -81,6 +82,10 @@ func (s *Shell) layoutLayoutNameDialog(gtx layout.Context) layout.Dimensions {
 		switch d.kind {
 		case nameSaveLayout:
 			s.saveLayoutAs(name)
+			if then := d.then; then != nil {
+				d.then = nil
+				then()
+			}
 		case nameRenameLayout:
 			s.renameLayout(name)
 		case nameNewLayout:
@@ -103,6 +108,15 @@ type leaveQuestion struct {
 	dialog                kit.Dialog
 	cancel, discard, save kit.Button
 	then                  func() // what leaves the layout, once answered
+	id                    string // the layout it asks about
+}
+
+// close closes the question without an answer: the shell has left the layout it asked about.
+func (q *leaveQuestion) close(s *Shell) {
+	if q.dialog.Body != nil && q.dialog.IsOpen(&s.host) {
+		q.dialog.Close(&s.host)
+	}
+	q.then = nil
 }
 
 func (q *leaveQuestion) init(s *Shell) {
@@ -124,7 +138,7 @@ func (s *Shell) beforeLeaving(then func()) {
 	if q.dialog.Body == nil {
 		q.init(s)
 	}
-	q.then = then
+	q.then, q.id = then, s.layoutID
 	q.dialog.Title = `Save the changes to "` + o.Name + `"?`
 	q.dialog.Open(&s.host, nil)
 }
@@ -134,20 +148,30 @@ func (s *Shell) layoutLeaveQuestion(gtx layout.Context) layout.Dimensions {
 	q := &s.book.question
 	answer := func(leave func(st *state.State, id string, now time.Time)) {
 		q.dialog.Close(&s.host)
-		then := q.then
+		then, id := q.then, q.id
 		q.then = nil
-		id := s.layoutID
+		if then == nil || id != s.layoutID {
+			return // the window is on another layout by now
+		}
 		s.book.leave = func(st *state.State, now time.Time) { leave(st, id, now) }
 		then()
 		s.book.leave = nil // an action that left nothing, as opening a layout that is gone
 	}
+	save := q.save.Clicked(gtx)
 	switch {
 	case q.cancel.Clicked(gtx):
 		q.dialog.Close(&s.host)
 		q.then = nil
 	case q.discard.Clicked(gtx):
 		answer(func(st *state.State, id string, _ time.Time) { layouts.Discard(st, id) })
-	case q.save.Clicked(gtx):
+	case save && !s.shownLayout().Named:
+		// An Unnamed layout's first save asks for its name, and the leaving goes on once it has one.
+		q.dialog.Close(&s.host)
+		then := q.then
+		q.then = nil
+		s.askLayoutName(nameSaveLayout)
+		s.book.name.then = then
+	case save:
 		answer(func(st *state.State, id string, now time.Time) { layouts.Save(st, id, now) })
 	}
 	return layout.Dimensions{}

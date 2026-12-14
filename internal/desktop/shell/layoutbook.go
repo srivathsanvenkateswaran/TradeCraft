@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
 )
@@ -46,6 +47,30 @@ func (s *Shell) rebind(id string) {
 	s.layoutID = id
 }
 
+// droppedEdit is what a window says of an edit of its layout that another window deleted a moment before.
+const droppedEdit = "This layout was deleted in another window, so the change wasn't saved."
+
+// boundOrDropped follows an edit of the shell's layout that layouts.Edit wrote to id: a shell without a layout
+// is bound to the one the edit made, and one whose layout is gone, deleted elsewhere before this window's next
+// frame, had its edit dropped, which a toast says. The next sync shows the layout opened instead.
+func (s *Shell) boundOrDropped(id string) {
+	switch {
+	case s.layoutID == "":
+		s.layoutID = id
+	case id == "":
+		s.Toast(droppedEdit, kit.Failure, 0)
+	}
+}
+
+// switchTo binds the shell to another layout that it opens, creates or copies into: also when it showed a
+// state without layouts, whose charts' undo steps, maximized chart and dialogs don't belong to the new one.
+func (s *Shell) switchTo(id string) {
+	if id != s.layoutID {
+		s.book.left = true
+	}
+	s.layoutID = id
+}
+
 // leaveLayout drops what belonged to the charts of the layout the shell has left: the undo stack, the
 // maximized chart and the dialogs opened for them. sync calls it before it shows the new one's charts.
 func (s *Shell) leaveLayout() {
@@ -53,6 +78,7 @@ func (s *Shell) leaveLayout() {
 		return
 	}
 	s.book.left = false
+	s.book.question.close(s)
 	s.undos.Clear()
 	for _, sl := range s.slots {
 		s.closeDialogsOf(sl)
@@ -95,7 +121,7 @@ func (s *Shell) openLayout(id string) {
 		}
 		s.leaving(st, now)
 		layouts.SetOpen(st, id, now)
-		s.rebind(id)
+		s.switchTo(id)
 	})
 }
 
@@ -148,7 +174,7 @@ func (s *Shell) saveLayoutAs(name string) {
 		}
 		l, _ := layouts.WorkingCopy(st, id)
 		layouts.Discard(st, id)
-		s.rebind(layouts.Create(st, l, name, now))
+		s.switchTo(layouts.Create(st, l, name, now))
 	})
 }
 
@@ -182,7 +208,7 @@ func (s *Shell) copyLayout() {
 			id = layouts.Ensure(st, now)
 		}
 		l, _ := layouts.WorkingCopy(st, id)
-		s.rebind(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
+		s.switchTo(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
 	})
 }
 
@@ -199,7 +225,7 @@ func (s *Shell) newLayout(name string) {
 		s.leaving(st, now)
 		active := 0
 		l := state.Layout{Grid: &grid, Panes: []state.Pane{{Symbol: &sym, TF: &tf}}, Active: &active}
-		s.rebind(layouts.Create(st, l, strings.TrimSpace(name), now))
+		s.switchTo(layouts.Create(st, l, strings.TrimSpace(name), now))
 	})
 }
 

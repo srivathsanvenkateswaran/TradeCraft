@@ -127,7 +127,8 @@ func (s *Shell) scopeLists(st *state.State, p int, sym string) (lists [3][]state
 }
 
 // readDrawings is the one list of sym that the chart of pane p shows, a copy, with where each drawing is kept by
-// its id, and the list's JSON with the scopes, which tells a change.
+// its id (the first list that has it), and the list's JSON with the scopes, which tells a change. Each element is
+// as its list keeps it: a chart's own drawing has its "symbol".
 func (s *Shell) readDrawings(st *state.State, p int, sym string) (list []state.Drawing, scopes map[string]drawScope, as string) {
 	lists := s.scopeLists(st, p, sym)
 	scopes = map[string]drawScope{}
@@ -140,25 +141,86 @@ func (s *Shell) readDrawings(st *state.State, p int, sym string) (list []state.D
 					scopes[*d.ID] = drawScope(sc)
 				}
 			}
-			list = append(list, withoutSymbol(d))
+			list = append(list, d)
 		}
 		parts = append(parts, js)
 	}
 	return list, scopes, strings.Join(parts, "|")
 }
 
-// writeDrawings writes list, the one list of sym of the chart of pane p, back into the three: each drawing to
-// where scopeOf says it is kept. A list that is as it was isn't written. It runs in an update.
-func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.Drawing, scopeOf func(id string) drawScope) {
+// elemJSON is one drawing's JSON as its list writes it, which tells an element without an id of its own from
+// another.
+func elemJSON(d state.Drawing) string {
+	_, js := copyList([]state.Drawing{d})
+	return js
+}
+
+// writeDrawings writes list, the one list of sym of the chart of pane p, back into the three. Each element goes
+// to the list it came from: a drawing by its id when that id is in one place only, and an element without such an
+// id (none, one that two lists have, an element that isn't a drawing) by being the same as one of the lists' own.
+// override moves the drawings it names, and puts back the ones it names that aren't there; a new drawing goes
+// where settings.drawingsSync says. A drawing that joins the chart's own list gets its symbol, and one that
+// leaves it loses it. A list that is as it was isn't written. It runs in an update.
+func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.Drawing, override map[string]drawScope) {
+	type old struct {
+		js   string
+		id   string
+		sc   drawScope
+		used bool
+	}
+	was := s.scopeLists(st, p, sym)
+	var olds []*old
+	count := map[string]int{}
+	byID := map[string]drawScope{}
+	for sc, l := range was {
+		for _, d := range l {
+			o := &old{js: elemJSON(d), sc: drawScope(sc)}
+			if d.ID != nil {
+				o.id = *d.ID
+				count[o.id]++
+				byID[o.id] = drawScope(sc)
+			}
+			olds = append(olds, o)
+		}
+	}
+	def := scopeOfSetting(st)
 	var split [3][]state.Drawing
 	for _, d := range list {
-		sc := scopeGlobal
+		id := ""
 		if d.ID != nil {
-			sc = scopeOf(*d.ID)
+			id = *d.ID
+		}
+		sc, from, known := def, def, false
+		if id != "" && count[id] == 1 {
+			sc, from, known = byID[id], byID[id], true
+		} else {
+			js := elemJSON(d)
+			for _, o := range olds {
+				if !o.used && o.js == js && o.id == id {
+					o.used, sc, from, known = true, o.sc, o.sc, true
+					break
+				}
+			}
+			if !known && id != "" {
+				for _, o := range olds {
+					if !o.used && o.id == id {
+						o.used, sc, from, known = true, o.sc, o.sc, true
+						break
+					}
+				}
+			}
+		}
+		if to, ok := override[id]; ok && id != "" {
+			sc = to
+		}
+		switch {
+		case sc == scopeChart && (!known || from != scopeChart) && ownSymbol(d) == "":
+			d = withSymbol(d, sym)
+		case sc != scopeChart && known && from == scopeChart:
+			d = withoutSymbol(d)
 		}
 		split[sc] = append(split[sc], d)
 	}
-	was := s.scopeLists(st, p, sym)
 	same := func(sc drawScope) bool {
 		_, a := copyList(was[sc])
 		_, b := copyList(split[sc])
@@ -178,9 +240,7 @@ func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.D
 			}
 			l.Drawings.Set(sym, list)
 		})
-		if s.layoutID == "" {
-			s.layoutID = id
-		}
+		s.boundOrDropped(id)
 	}
 	if !same(scopeChart) {
 		own := split[scopeChart]
@@ -191,10 +251,7 @@ func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.D
 					kept = append(kept, d)
 				}
 			}
-			for _, d := range own {
-				kept = append(kept, withSymbol(d, sym))
-			}
-			pane.Drawings = kept
+			pane.Drawings = append(kept, own...)
 		})
 	}
 }
@@ -208,15 +265,11 @@ func emptyNotNil(list []state.Drawing) []state.Drawing {
 	return list
 }
 
-// scopeFrom is where a drawing is kept for writeDrawings: where scopes has it, else where the entry that
-// brings it back had it, else where new drawings go.
-func scopeFrom(st *state.State, scopes, kept map[string]drawScope) func(id string) drawScope {
+// scopeFrom is where a drawing is kept, for an undo entry: where scopes has it, else where new drawings go.
+func scopeFrom(st *state.State, scopes map[string]drawScope) func(id string) drawScope {
 	def := scopeOfSetting(st)
 	return func(id string) drawScope {
 		if sc, ok := scopes[id]; ok {
-			return sc
-		}
-		if sc, ok := kept[id]; ok {
 			return sc
 		}
 		return def
@@ -263,13 +316,12 @@ func (s *Shell) setDrawingScope(sl *slot, id string, to drawScope) {
 			if !ok || from == to {
 				return
 			}
-			scopes[id] = to
 			// It goes on top of the list it joins (P).
 			if i := indexOf(list, id); i >= 0 {
 				d := list[i]
 				list = append(slices.Delete(list, i, i+1), d)
 			}
-			s.writeDrawings(st, p, sym, list, scopeFrom(st, scopes, nil))
+			s.writeDrawings(st, p, sym, list, map[string]drawScope{id: to})
 			move = &scopeMove{ID: id, From: from, To: to}
 		})
 		if move != nil {
@@ -292,8 +344,7 @@ func (s *Shell) applyMove(st *state.State, p int, sym string, m *scopeMove, back
 	if sc, ok := scopes[m.ID]; !ok || sc != from {
 		return false
 	}
-	scopes[m.ID] = to
-	s.writeDrawings(st, p, sym, list, scopeFrom(st, scopes, nil))
+	s.writeDrawings(st, p, sym, list, map[string]drawScope{m.ID: to})
 	return true
 }
 

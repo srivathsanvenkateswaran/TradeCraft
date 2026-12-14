@@ -128,7 +128,7 @@ func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), st
 	p := s.shown.Pane
 	write(func(st *state.State) {
 		list, scopes, _ := s.readDrawings(st, p, sym)
-		scopeOf := scopeFrom(st, scopes, nil)
+		scopeOf := scopeFrom(st, scopes)
 		changed := false
 		for _, sp := range steps {
 			next := sp.Fn(slices.Clone(list))
@@ -149,7 +149,7 @@ func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), st
 		if !changed {
 			return
 		}
-		s.writeDrawings(st, p, sym, list, scopeOf)
+		s.writeDrawings(st, p, sym, list, nil)
 	})
 	for _, e := range entries {
 		s.pushUndo(e)

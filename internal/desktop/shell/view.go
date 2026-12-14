@@ -328,9 +328,7 @@ func (s *Shell) editPane(st *state.State, p int, fn func(pane *state.Pane)) {
 		}
 		fn(&l.Panes[p])
 	})
-	if s.layoutID == "" {
-		s.layoutID = id
-	}
+	s.boundOrDropped(id)
 }
 
 // paneIn is pane p of layout id's working copy in st, for reading only: nil when it has none. id "" or one
@@ -360,15 +358,20 @@ func (s *Shell) writeResolved(st *state.State) {
 		if !sl.viewed || asked == "" {
 			continue
 		}
-		if pane := paneIn(st, s.layoutID, p); pane == nil || pane.Symbol == nil || *pane.Symbol != asked {
-			continue
-		}
 		got := sl.resolved.got
-		if !st.HasLayouts() {
-			st.Panes[p].Symbol = &got
+		if st.HasLayouts() {
+			// A correction, not an edit: the saved copy and a draft get it, no draft is started and the
+			// layout's "updated" stays, so that a launch or an opening leaves nothing unsaved.
+			layouts.Normalize(st, boundLayout(st, s.layoutID), func(l *state.Layout) {
+				if p < len(l.Panes) && l.Panes[p].Symbol != nil && *l.Panes[p].Symbol == asked {
+					l.Panes[p].Symbol = &got
+				}
+			})
 			continue
 		}
-		s.editPane(st, p, func(pane *state.Pane) { pane.Symbol = &got })
+		if p < len(st.Panes) && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == asked {
+			st.Panes[p].Symbol = &got
+		}
 	}
 }
 
