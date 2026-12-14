@@ -137,7 +137,9 @@ func TestHeldKeysToggleOnce(t *testing.T) {
 	}
 }
 
-func TestPercentBaseIsFirstVisibleClose(t *testing.T) {
+// Percent and Indexed measure from the open of the first bar in view, as TradingView's main series does
+// (measurements 31.5), on bars whose opens and closes differ.
+func TestPercentBaseIsFirstVisibleOpen(t *testing.T) {
 	for _, mode := range []scale.Mode{scale.Percent, scale.Indexed} {
 		c := testChart()
 		c.SetMode(mode)
@@ -150,7 +152,10 @@ func TestPercentBaseIsFirstVisibleClose(t *testing.T) {
 			layoutFrame(c, &r, &ops)
 			f := &c.last
 			lo, _ := f.view.Strict()
-			want := c.disp.bars[max(lo, 0)].Close
+			want := c.disp.bars[max(lo, 0)].Open
+			if want == c.disp.bars[max(lo, 0)].Close {
+				t.Fatal("the bar opens where it closes")
+			}
 			if f.ps.Conv.Mode != mode || f.ps.Conv.Base != want {
 				t.Fatalf("panned by %v: mode %d from %v, want mode %d from %v", pan, f.ps.Conv.Mode, f.ps.Conv.Base, mode, want)
 			}
@@ -168,17 +173,26 @@ func TestPercentBaseIsFirstVisibleClose(t *testing.T) {
 			t.Fatalf("only %d bases", len(seen))
 		}
 
-		// A bar without a price can't be the base.
+	}
+}
+
+// A bar without an open can't be the base: the next one in view is.
+func TestABarWithoutAnOpenIsPassedOver(t *testing.T) {
+	for _, mode := range []scale.Mode{scale.Percent, scale.Indexed} {
+		c := testChart()
+		c.SetMode(mode)
+		var r input.Router
+		var ops op.Ops
 		c.view.RightOffset = -500
 		layoutFrame(c, &r, &ops)
 		lo := c.last.lo
 		for i, v := range []float64{nan, math.Inf(1), nan} {
-			c.data.Bars[lo+i].Close = v
+			c.data.Bars[lo+i].Open = v
 		}
 		c.dataVer++
 		layoutFrame(c, &r, &ops)
-		if got, want := c.last.ps.Conv.Base, c.disp.bars[lo+3].Close; c.last.lo != lo || got != want {
-			t.Fatalf("the first three bars have no price: base %v, want %v", got, want)
+		if got, want := c.last.ps.Conv.Base, c.disp.bars[lo+3].Open; c.last.lo != lo || got != want {
+			t.Fatalf("mode %d: the first three bars have no open: base %v, want %v", mode, got, want)
 		}
 	}
 }
@@ -296,9 +310,10 @@ func TestLogScaleWithZeroPricesDraws(t *testing.T) {
 	}
 }
 
-func TestPercentWithZeroBaseDraws(t *testing.T) {
+// An open of 0 leaves nothing to measure from: the frame shows prices, as it does without any open.
+func TestAZeroOpenShowsPrices(t *testing.T) {
 	for _, mode := range []scale.Mode{scale.Percent, scale.Indexed} {
-		for _, without := range []bool{false, true} { // no close at all instead of a close of 0
+		for _, without := range []bool{false, true} { // no open at all instead of an open of 0
 			c := testChart()
 			c.SetMode(mode)
 			var r input.Router
@@ -306,13 +321,13 @@ func TestPercentWithZeroBaseDraws(t *testing.T) {
 			layoutFrame(c, &r, &ops)
 			lo := c.last.lo
 			for i := lo - 5; i < lo+5; i++ { // which bar is the first depends on the axis' width, too
-				c.data.Bars[i].Close = 0
+				c.data.Bars[i].Open = 0
 			}
 			if without {
 				for i := range c.data.Bars {
-					c.data.Bars[i].Close = nan
+					c.data.Bars[i].Open = nan
 				}
-				// Candles without a close aren't drawn, so there has to be something else to fit.
+				// Candles without an open aren't drawn, so there has to be something else to fit.
 				c.SetLines([]Overlay{{Label: "EMA", Width: 1, Values: constant(len(c.data.Bars), 100)}})
 			}
 			c.dataVer++
@@ -456,7 +471,7 @@ func TestAxisTextsAreInTheModesUnits(t *testing.T) {
 				}
 				f := &c.last
 				text := func(p float64) string {
-					base := c.disp.bars[f.lo].Close
+					base := c.disp.bars[f.lo].Open
 					switch mode {
 					case scale.Percent:
 						return scale.FormatPercent((p - base) / base * 100)
@@ -553,14 +568,14 @@ func TestBaseLineInPercentAndIndexed(t *testing.T) {
 		f := &c.last
 		var want []rect
 		if mode == scale.Percent || mode == scale.Indexed {
-			y := priceY(f, c.disp.bars[f.lo].Close)
+			y := priceY(f, c.disp.bars[f.lo].Open)
 			want = []rect{{0, y - 1, f.plot.Dx(), y + 1}}
 		}
 		if !slices.Equal(c.batch.percentBase, want) {
 			t.Errorf("mode %d: %v, want %v", mode, c.batch.percentBase, want)
 		}
 		for i := range c.data.Bars {
-			c.data.Bars[i].Close = 0
+			c.data.Bars[i].Open = 0
 		}
 		c.dataVer++
 		frame()

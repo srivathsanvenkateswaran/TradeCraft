@@ -244,9 +244,11 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	return Ready
 }
 
-// conv is the mode the frame is drawn in. Percent and Indexed measure from the close of the first
-// bar in view that has one (Series.firstValue). Without such a bar, or when the close is 0, there
-// is nothing to measure from and the frame shows prices.
+// conv is the mode the frame is drawn in. Percent and Indexed measure from the open of the first
+// bar in view that has one, as TradingView's main series does (its firstValue; measurements 31.5), where
+// Lightweight Charts takes the close. On the types whose bars are built (Heikin Ashi, Renko and the others)
+// it is the displayed bar's open (P). Without such a bar, or when the open is 0, there is nothing to measure
+// from and the frame shows prices.
 func (c *Chart) conv(f *frame) scale.Conv {
 	if c.mode != scale.Percent && c.mode != scale.Indexed {
 		return scale.Conv{Mode: c.mode, Fixed: true, Decimals: f.decimals}
@@ -257,16 +259,16 @@ func (c *Chart) conv(f *frame) scale.Conv {
 	return scale.Conv{Fixed: true, Decimals: f.decimals}
 }
 
-// baseIn is what Percent and Indexed measure from with the bars lo to hi in view: the close of the first
+// baseIn is what Percent and Indexed measure from with the bars lo to hi in view: the open of the first
 // of them that has one, false when there is none or it is 0.
 func (c *Chart) baseIn(lo, hi int) (float64, bool) {
 	lo, hi = max(lo, 0), min(hi, len(c.disp.bars)-1)
 	for i := lo; i <= hi; i++ {
 		b := c.disp.bars[i]
-		if !finite(b.Close) {
+		if !finite(b.Open) {
 			continue
 		}
-		return b.Close, b.Close != 0
+		return b.Open, b.Open != 0
 	}
 	return 0, false
 }

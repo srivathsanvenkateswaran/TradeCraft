@@ -447,7 +447,7 @@ func (c *Chart) showRange() {
 	}
 }
 
-// SetMode sets what the price axis measures. Percent and Indexed measure from the close of the first
+// SetMode sets what the price axis measures. Percent and Indexed measure from the open of the first
 // bar in view; a frame in which that is 0, or no bar in view has one, shows prices. Both always fit, so
 // they turn auto scale on.
 //
