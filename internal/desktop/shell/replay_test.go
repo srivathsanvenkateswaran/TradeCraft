@@ -1,0 +1,545 @@
+package shell
+
+import (
+	"image"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/io/key"
+
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/desktop/replay"
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+)
+
+// barsOf is n bars of tf whose last one opened at last, each a step of tf before the next.
+func barsOf(tf string, n int, last time.Time) []series.Candle {
+	d := time.Duration(replay.Duration(tf)) * time.Second
+	bars := make([]series.Candle, n)
+	for i := range bars {
+		t := last.Add(-time.Duration(n-1-i) * d).Unix()
+		p := 100 + float64(i%37)
+		bars[i] = series.Candle{Time: t, Open: p, High: p + 2, Low: p - 2, Close: p + 1, Volume: 10}
+	}
+	return bars
+}
+
+// replayBars is what the replay tests' data serves for each interval: hourly bars whose last is still open,
+// and 4-hourly, daily and weekly ones that have all ended by testStart.
+func replayBars() map[string][]series.Candle {
+	day := testStart.Truncate(24 * time.Hour)
+	return map[string][]series.Candle{
+		"1h": openBars,
+		"4h": barsOf("4h", 500, testStart.Add(-4*time.Hour)),
+		"1D": barsOf("1D", 500, day.Add(-24*time.Hour)),
+		"1W": barsOf("1W", 200, day.Add(-7*24*time.Hour)),
+	}
+}
+
+const oneHourly = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]}`
+
+// replayShell is a shell on stateJSON whose charts have loaded, with replayBars, after setup.
+func replayShell(t *testing.T, stateJSON string, setup func(f *fakeData)) *testShell {
+	t.Helper()
+	ts := openTestShellWith(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
+		f.tfBars = replayBars()
+		if setup != nil {
+			setup(f)
+		}
+	})
+	waitForAll(t, ts)
+	return ts
+}
+
+// startAt starts a replay at the end of the bar at index i of slot k's bars, and lays out its frame.
+func (ts *testShell) startAt(k, i int) int64 {
+	d := ts.slots[k].chart.Data()
+	at := replay.End(d.Bars[i].Time, d.Tf)
+	ts.replayFrom(at, k)
+	ts.w.Frame()
+	return at
+}
+
+// cutOf is the open time of the last bar slot k shows in replay, and whether it replays.
+func (ts *testShell) cutOf(k int) (int64, bool) {
+	r, ok := ts.slots[k].chart.Replay()
+	return r.End, ok
+}
+
+// savedReplay is the open layout's replay as the store has it.
+func (ts *testShell) savedReplay() *state.ReplayState {
+	var r *state.ReplayState
+	ts.store.View(func(st *state.State) { r = layouts.OpenOf(st, "").Replay })
+	return r
+}
+
+// replayWrites counts the store's changes of the layouts from now on.
+func (ts *testShell) replayWrites(t *testing.T) *int {
+	n := new(int)
+	cancel := ts.store.Subscribe(func(c state.Change) {
+		if slices.Contains(c.Keys, "layouts") {
+			*n++
+		}
+	})
+	t.Cleanup(cancel)
+	return n
+}
+
+// waitReplay lays out frames until the step under way is shown and no page is in flight.
+func waitReplay(t *testing.T, ts *testShell) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		ts.w.Frame()
+		busy := ts.rp.stepping
+		for _, sl := range ts.slots {
+			if sl.replay.ask.kind != noPage || sl.replay.lower.asked.kind != noPage || sl.studies.runs.Busy() || sl.studies.due {
+				busy = true
+			}
+		}
+		if !busy {
+			return
+		}
+		select {
+		case <-ts.data.woke:
+		case <-deadline:
+			t.Fatal("the replay's step didn't show")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestTheReplayButton(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	r := ts.headerItemRect("replay")
+	inds := button(t, ts.w, indsLabel)
+	// After the Indicators button and a separator, where TradingView's Alert and Replay are (31.1); Alert is
+	// stage 4's.
+	if r.Min.X != inds.Max.X+separatorWidth || r.Dy() != 38 {
+		t.Errorf("Replay is at %v, the Indicators button at %v", r, inds)
+	}
+	if b := button(t, ts.w, replayLabel); b != r {
+		t.Errorf("the button called Replay is at %v, the item at %v", b, r)
+	}
+	if tip := ts.rp.button.Tip.Name; tip != "Bar replay" {
+		t.Errorf("its tooltip is %q", tip)
+	}
+	if _, ok := ts.w.FindButton(jumpToRealTime); ok {
+		t.Error("the toolbar shows before replay")
+	}
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if !ts.rp.on || ts.rp.bar.rect.Empty() {
+		t.Error("the button didn't start replay mode")
+	}
+	if ts.regions.chart.Max.Y != ts.rp.bar.rect.Min.Y || ts.rp.bar.rect.Max.Y != ts.regions.bottom.Min.Y {
+		t.Errorf("the toolbar at %v isn't between the charts %v and the bottom bar %v", ts.rp.bar.rect, ts.regions.chart, ts.regions.bottom)
+	}
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if ts.rp.on {
+		t.Error("the button didn't end replay mode")
+	}
+}
+
+func TestTheButtonStartsPicking(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}],"settings":{"syncReplay":true}}`, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	for i, sl := range ts.slots {
+		if !sl.chart.PickingBar() {
+			t.Errorf("chart %d isn't picking in all-charts mode", i)
+		}
+	}
+	ts.endReplay()
+	ts.update(func(st *state.State) { st.Settings.SyncReplay = nil })
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if !ts.slots[0].chart.PickingBar() || ts.slots[1].chart.PickingBar() {
+		t.Errorf("in one-chart mode the charts pick: %v %v", ts.slots[0].chart.PickingBar(), ts.slots[1].chart.PickingBar())
+	}
+}
+
+func TestAPickStartsTheReplay(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}],"settings":{"syncReplay":true}}`, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	ts.w.Move(ts.inSlot(0, 0.5, 0.5))
+	ts.w.Frame()
+	ts.w.Click(ts.inSlot(0, 0.5, 0.5))
+	ts.w.Frame()
+	if ts.rp.picking || !ts.rp.has {
+		t.Fatalf("the pick didn't start the replay: picking %v, has %v", ts.rp.picking, ts.rp.has)
+	}
+	at := ts.rp.sess.At
+	for i := range ts.slots {
+		end, ok := ts.cutOf(i)
+		if !ok || replay.End(end, "1h") != at {
+			t.Errorf("chart %d is cut at %d %v, want the bar that ends at %d", i, end, ok, at)
+		}
+	}
+	if d := ts.slots[0].chart.Data(); at >= replay.End(d.Bars[len(d.Bars)-1].Time, "1h") || at <= d.Bars[0].Time {
+		t.Errorf("the start %d isn't among the bars", at)
+	}
+	ts.store.View(func(st *state.State) {
+		o := layouts.OpenOf(st, "")
+		if len(o.Panes) != 2 || *o.Panes[0].Symbol != "A" || *o.Panes[0].TF != "1h" || o.Panes[0].Look != nil {
+			t.Errorf("the panes changed: %+v", o.Panes)
+		}
+	})
+	if r := ts.savedReplay(); r == nil || int64(*r.At) != at || *r.Mode != "all" || *r.Playing {
+		t.Errorf("the replay written is %+v", r)
+	}
+}
+
+func TestEscWhilePickingEnds(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	ts.w.Move(ts.inSlot(0, 0.5, 0.5))
+	ts.w.Frame()
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if ts.rp.on || ts.rp.picking || ts.slots[0].chart.PickingBar() {
+		t.Errorf("Esc left replay mode %v, picking %v", ts.rp.on, ts.slots[0].chart.PickingBar())
+	}
+}
+
+func TestSelectDateOpensTheCalendar(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	press(t, ts.w, selectBarLabel)
+	ts.w.Frame()
+	pressText(t, ts, selectDateLabel)
+	ts.w.Frame()
+	if !ts.rp.date.dialog.IsOpen(&ts.host) {
+		t.Fatal("Select date… didn't open the dialog")
+	}
+	if _, ok := ts.w.Find(selectDateTitle); !ok {
+		t.Errorf("no title %q among %v", selectDateTitle, ts.w.Texts())
+	}
+	// A day picked in the calendar and Start replay: the replay starts at that day's first bar.
+	d := ts.slots[0].chart.Data()
+	day := time.Unix(d.Bars[200].Time, 0).UTC().Truncate(24 * time.Hour)
+	ts.rp.date.row.set(day, 0)
+	press(t, ts.w, selectDateGo)
+	ts.w.Frame()
+	if !ts.rp.has {
+		t.Fatal("Start replay didn't start it")
+	}
+	// The bars open at half past: the day's first moment is in the bar that opened at 23:30 the day before.
+	if end, _ := ts.cutOf(0); end != day.Unix()-1800 {
+		t.Errorf("the replay starts at %v, want the bar that holds %v", time.Unix(end, 0).UTC(), day)
+	}
+}
+
+func TestFirstAvailableAndRandom(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	bars := ts.slots[0].chart.Data().Bars
+	ts.rp.on = true
+	ts.pickStart(startFirst)
+	ts.w.Frame()
+	if end, ok := ts.cutOf(0); !ok || end != bars[100].Time {
+		t.Errorf("the first available date is %d %v, want the 101st bar", end, ok)
+	}
+	for range 20 {
+		ts.pickStart(startRandom)
+		ts.w.Frame()
+		end, ok := ts.cutOf(0)
+		if !ok || end < bars[100].Time || end > bars[len(bars)-101].Time {
+			t.Fatalf("a random bar at %d %v is out of its range", end, ok)
+		}
+	}
+}
+
+func TestPlayAsksForTimedFrames(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	at := ts.startAt(0, 300)
+	ts.setReplaySpeed(2)
+	ts.w.Frame()
+	press(t, ts.w, "Play")
+	ts.w.Frame()
+	start := ts.w.Now()
+	if next, ok := ts.w.Wakeup(); !ok || !next.Equal(start.Add(500*time.Millisecond)) {
+		t.Fatalf("playing at 2 asks for a frame at %v %v, want 500 ms on", next.Sub(start), ok)
+	}
+	frames := ts.w.Frames()
+	ts.w.Advance(499 * time.Millisecond)
+	if ts.w.Frames() != frames || ts.rp.sess.At != at {
+		t.Errorf("%d frames before the step's time", ts.w.Frames()-frames)
+	}
+	ts.w.Advance(time.Millisecond)
+	if ts.rp.sess.At != at+3600 {
+		t.Errorf("after 500 ms the replay is at %d, want %d", ts.rp.sess.At, at+3600)
+	}
+	ts.w.Advance(2 * time.Second)
+	if ts.rp.sess.At != at+5*3600 {
+		t.Errorf("after 2.5 s the replay is at %d, want 5 steps on", (ts.rp.sess.At-at)/3600)
+	}
+	if !strings.Contains(ts.rp.bar.play.Tip.Name, "Pause") {
+		t.Errorf("the play button's tooltip is %q while playing", ts.rp.bar.play.Tip.Name)
+	}
+}
+
+func TestForwardSteps(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	at := ts.startAt(0, 300)
+	bars := ts.slots[0].chart.Data().Bars
+	press(t, ts.w, "Forward")
+	ts.w.Frame()
+	if end, _ := ts.cutOf(0); end != bars[301].Time || ts.rp.sess.At != at+3600 || ts.rp.sess.Playing {
+		t.Errorf("forward cut at %d, want the next bar %d", end, bars[301].Time)
+	}
+}
+
+func TestTheSpeedIsRemembered(t *testing.T) {
+	mem := &memPrefs{}
+	ts := openTestShellWith(t, oneHourly, mem, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.tfBars = replayBars() })
+	waitForAll(t, ts)
+	if v := ts.replaySpeed(); v != replay.DefaultSpeed {
+		t.Errorf("the speed is %v before one is chosen", v)
+	}
+	ts.startAt(0, 300)
+	press(t, ts.w, "1x")
+	ts.w.Frame()
+	pressText(t, ts, "3x")
+	ts.w.Frame()
+	if ts.rp.sess.Speed != 3 {
+		t.Errorf("the speed is %v", ts.rp.sess.Speed)
+	}
+	ts.Close()
+	if b, _ := mem.saved(); !strings.Contains(string(b), `"replaySpeed":3`) {
+		t.Errorf("the prefs saved are %s", b)
+	}
+	ts2 := openTestShell(t, oneHourly, mem, image.Pt(1280, 800), 1)
+	if v := ts2.replaySpeed(); v != 3 {
+		t.Errorf("a new window's speed is %v", v)
+	}
+}
+
+func TestExitGoesLive(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 300)
+	feeds := len(ts.data.feeds)
+	last := ts.slots[0].chart.Data().Bars[499]
+	// A live bar during the replay doesn't reach the chart.
+	moved := last
+	moved.Close += 50
+	ts.data.feeds[len(ts.data.feeds)-1].tick(moved)
+	ts.w.Frame()
+	if b := ts.slots[0].chart.Data().Bars[499]; b != last {
+		t.Errorf("a live bar reached the replay: %+v", b)
+	}
+	press(t, ts.w, "Exit replay")
+	ts.w.Frame()
+	waitForAll(t, ts)
+	if _, ok := ts.cutOf(0); ok || ts.rp.on {
+		t.Error("the chart is still in replay")
+	}
+	if len(ts.data.feeds) <= feeds {
+		t.Error("the chart that missed live bars wasn't loaded again with a new feed")
+	}
+	if r := ts.savedReplay(); r == nil || *r.Playing {
+		t.Errorf("the exit didn't keep the replay, paused: %+v", r)
+	}
+}
+
+func TestASymbolChangeEndsTheReplay(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 300)
+	ts.setSymbol("BINANCE:ETHUSDT")
+	waitForAll(t, ts)
+	ts.w.Frame()
+	if ts.rp.has {
+		t.Error("the replay goes on after a symbol change")
+	}
+	if _, ok := ts.cutOf(0); ok {
+		t.Error("the new symbol is cut")
+	}
+	if r := ts.savedReplay(); r != nil {
+		t.Errorf("the layout keeps the replay %+v", r)
+	}
+}
+
+func TestAnIntervalChangeKeepsTheMoment(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	at := ts.startAt(0, 301)
+	ts.setTf("4h")
+	waitForAll(t, ts)
+	waitReplay(t, ts)
+	if ts.rp.sess.At != at {
+		t.Errorf("the moment moved from %d to %d", at, ts.rp.sess.At)
+	}
+	four := ts.slots[0].chart.Data().Bars
+	want, _ := replay.Cut(four, "4h", at)
+	if end, ok := ts.cutOf(0); !ok || end != want {
+		t.Errorf("the 4h chart is cut at %d %v, want %d", end, ok, want)
+	}
+}
+
+func TestTheReplayKeys(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	at := ts.startAt(0, 300)
+	ts.w.Press(key.NameRightArrow, key.ModShift)
+	ts.w.Frame()
+	if ts.rp.sess.At != at+3600 {
+		t.Errorf("⇧→ didn't step: %d", ts.rp.sess.At-at)
+	}
+	ts.w.Press(key.NameDownArrow, key.ModShift)
+	ts.w.Frame()
+	if !ts.rp.sess.Playing {
+		t.Error("⇧↓ didn't play")
+	}
+	ts.w.Press(key.NameDownArrow, key.ModShift)
+	ts.w.Frame()
+	if ts.rp.sess.Playing {
+		t.Error("⇧↓ didn't pause")
+	}
+	// In a text field the keys are the field's.
+	ts.openSelectDate()
+	ts.w.Frame()
+	ts.w.Frame()
+	ts.w.Press(key.NameDownArrow, key.ModShift)
+	ts.w.Press(key.NameRightArrow, key.ModShift)
+	ts.w.Frame()
+	if ts.rp.sess.Playing || ts.rp.sess.At != at+3600 {
+		t.Error("a replay key fired in a text field")
+	}
+}
+
+func TestAReplayIsSavedWhenPaused(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 100)
+	writes := ts.replayWrites(t)
+	ts.togglePlay()
+	ts.w.Frame()
+	ts.w.Advance(20 * time.Second)
+	if *writes != 0 {
+		t.Errorf("%d writes while playing", *writes)
+	}
+	at := ts.rp.sess.At
+	ts.togglePlay()
+	ts.w.Frame()
+	if *writes != 1 {
+		t.Errorf("%d writes for the pause", *writes)
+	}
+	if r := ts.savedReplay(); r == nil || int64(*r.At) != at || *r.Playing {
+		t.Errorf("the pause wrote %+v, want the moment %d", r, at)
+	}
+}
+
+const twoLayouts = `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"layoutId":"A","layouts":{` +
+	`"A":{"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0},` +
+	`"B":{"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0}}}`
+
+func TestLeavingTheLayoutSavesIt(t *testing.T) {
+	ts := replayShell(t, twoLayouts, nil)
+	ts.startAt(0, 300)
+	ts.togglePlay()
+	ts.w.Frame()
+	ts.w.Advance(3 * time.Second)
+	at := ts.rp.sess.At
+	// Another window opens B.
+	ts.store.Update("test", func(st *state.State) { id := "B"; st.LayoutID = &id })
+	ts.w.Frame()
+	waitForAll(t, ts)
+	var a *state.ReplayState
+	ts.store.View(func(st *state.State) { a = layouts.OpenOf(st, "A").Replay })
+	if a == nil || int64(*a.At) != at {
+		t.Errorf("A's replay is %+v, want the moment %d", a, at)
+	}
+	if ts.rp.has {
+		t.Error("B, which has no replay, replays")
+	}
+}
+
+func TestReopeningTheLayoutResumesPaused(t *testing.T) {
+	at := replay.End(openBars[250].Time, "1h")
+	js := strings.Replace(twoLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
+	ts := replayShell(t, js, nil)
+	waitReplay(t, ts)
+	if !ts.rp.has || ts.rp.sess.Playing || ts.rp.sess.At != at {
+		t.Fatalf("the layout's replay is has %v, playing %v, at %d", ts.rp.has, ts.rp.sess.Playing, ts.rp.sess.At)
+	}
+	if end, ok := ts.cutOf(0); !ok || end != openBars[250].Time {
+		t.Errorf("the chart is cut at %d %v", end, ok)
+	}
+}
+
+func TestJumpToRealTimeRemovesIt(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 300)
+	press(t, ts.w, jumpToRealTime)
+	ts.w.Frame()
+	if _, ok := ts.cutOf(0); ok || ts.rp.has {
+		t.Error("the chart is still cut")
+	}
+	if !ts.rp.on {
+		t.Error("the toolbar went")
+	}
+	if r := ts.savedReplay(); r != nil {
+		t.Errorf("the layout keeps %+v", r)
+	}
+}
+
+func TestTheModeChoiceIsSaved(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"1h"}]}`, nil)
+	ts.startAt(0, 300)
+	if _, ok := ts.cutOf(1); ok {
+		t.Error("in one-chart mode the other chart replays")
+	}
+	press(t, ts.w, currentChartLabel)
+	ts.w.Frame()
+	pressText(t, ts, allChartsLabel)
+	ts.w.Frame()
+	if _, ok := ts.cutOf(1); !ok {
+		t.Error("in all-charts mode the other chart doesn't replay")
+	}
+	if r := ts.savedReplay(); r == nil || *r.Mode != "all" {
+		t.Errorf("the mode written is %+v", r)
+	}
+}
+
+func TestTheUpdateIntervalMenu(t *testing.T) {
+	ts := replayShell(t, `{"layout":"2h","panes":[{"symbol":"A","tf":"1h"},{"symbol":"B","tf":"4h"}]}`, nil)
+	ts.startAt(0, 300)
+	press(t, ts.w, autoStepLabel)
+	ts.w.Frame()
+	var labels []string
+	for _, it := range ts.rp.bar.stepMenu.Items {
+		labels = append(labels, it.Label)
+	}
+	want := []string{autoStepLabel}
+	for _, st := range replay.Steps("1h") {
+		want = append(want, tfLabel(st))
+	}
+	if !slices.Equal(labels, want) || !ts.rp.bar.stepMenu.Items[0].Checked {
+		t.Errorf("one chart's menu is %v, want %v with Auto ticked", labels, want)
+	}
+	ts.rp.bar.stepMenu.Close(&ts.host)
+	ts.setReplayMode(true)
+	ts.replayMenuItems()
+	labels = labels[:0]
+	for _, it := range ts.rp.bar.stepMenu.Items {
+		labels = append(labels, it.Label)
+	}
+	want = []string{autoStepLabel}
+	for _, st := range replay.Steps("1h", "4h") {
+		want = append(want, tfLabel(st))
+	}
+	if !slices.Equal(labels, want) {
+		t.Errorf("all charts' menu is %v, want %v", labels, want)
+	}
+	// A choice is written.
+	ts.setReplayStep("15m")
+	if r := ts.savedReplay(); r == nil || r.Step == nil || *r.Step != "15m" {
+		t.Errorf("the update interval written is %+v", r)
+	}
+}
+
+func itoa(v int64) string { return strconv.FormatInt(v, 10) }

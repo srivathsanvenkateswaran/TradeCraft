@@ -1,0 +1,965 @@
+package shell
+
+import (
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/indicators"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/desktop/replay"
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+)
+
+// Bar replay, as TradingView's (overview decisions 6 to 8, H2 and H3): the header's Replay button starts
+// picking a bar on the charts, and the bar picked, a date, the first available date or a random bar starts
+// the replay there. The replay toolbar under the charts plays, pauses and steps it, sets its speed, its
+// update interval and whether one chart or all charts replay, jumps back to real time and exits.
+//
+// A replay is one Session for the layout. Each chart that replays keeps its own replayState in its slot: its
+// cut, the pages of bars it asked for, the update interval's bars. A step goes from the session's moment to
+// the next one: every chart that replays is cut there, its studies are computed on the cut bars, and once
+// every chart has its studies, all of them show the step in one frame (tryApply). Playing asks for a frame
+// at the next step's time and for none between; nothing runs on a goroutine of the replay's own.
+//
+// The replay is written to layouts[id].replay when it starts, pauses, changes its mode or update interval,
+// and when its layout is left or its window closed; never while it plays (H2). Opening a layout that has
+// one resumes it, paused. Jump to real-time takes it out of the layout.
+
+// layoutReplay is the window's replay: the session, the picking of a start, and the toolbar.
+type layoutReplay struct {
+	// on is replay mode: the toolbar shows and the header's button is marked. picking is whether the charts
+	// wait for the click that picks the start. has is whether there is a session.
+	on, picking, has bool
+	sess             replay.Session
+	// stepping is whether a step to stepAt is under way: its cuts wait for their pages and studies. start is
+	// whether that step is the session's first.
+	stepping bool
+	stepAt   int64
+	start    bool
+	// due is when the next step is due while playing, now the time of the frame being laid out. waiting is
+	// whether the next step waits for a page.
+	due, now time.Time
+	waiting  bool
+	// layoutID is the layout the window shows, and synced whether the first sync has read its replay.
+	// saved is the replay as it was last written for it, so that the same isn't written again.
+	layoutID string
+	synced   bool
+	saved    string
+	// syncAll is settings.syncReplay: the mode of a replay started in a layout that has none.
+	syncAll bool
+	// later is what a sync found to do that writes the state, done at the next frame's start.
+	later []func()
+	rand  *rand.Rand
+
+	bar    replayBar  // replaybar.go
+	button kit.Area   // the header's Replay button
+	date   selectDate // the Select date dialog (replaybar.go)
+}
+
+// replayContext is how many bars a window keeps before the start, and replayPage how many bars a page asks
+// for after it (P); replayAhead is how near the window's end the cut comes before the next page is asked for.
+const (
+	replayContext = 500
+	replayPage    = 1000
+	replayAhead   = 100
+)
+
+// initReplay sets up the replay's button, toolbar and keys.
+func (s *Shell) initReplay() {
+	s.rp.rand = rand.New(rand.NewPCG(uint64(s.cfg.Now().UnixNano()), 7))
+	s.initReplayBar()
+}
+
+// replaying is whether sl replays: every chart in all-charts mode, the session's chart in one-chart mode.
+func (s *Shell) replaying(sl *slot) bool {
+	rp := &s.rp
+	return rp.has && (rp.sess.All || s.indexOf(sl) == rp.sess.Chart)
+}
+
+// replaySpeed is the speed the window remembers (Prefs.Charts.ReplaySpeed), DefaultSpeed when none.
+func (s *Shell) replaySpeed() float64 {
+	v := replay.DefaultSpeed
+	s.prefs.view(func(p *Prefs) {
+		if p.Charts.ReplaySpeed > 0 {
+			v = p.Charts.ReplaySpeed
+		}
+	})
+	return v
+}
+
+// stepEvery is how long a step lasts while playing.
+func (s *Shell) stepEvery() time.Duration {
+	sp := s.rp.sess.Speed
+	if sp <= 0 {
+		sp = replay.DefaultSpeed
+	}
+	return time.Duration(float64(time.Second) / sp)
+}
+
+// startReplay is the header's button: out of replay mode, it resumes the layout's saved replay, paused, or
+// starts picking a bar; in it, it exits.
+func (s *Shell) startReplay() {
+	rp := &s.rp
+	if rp.on {
+		s.stopReplay()
+		return
+	}
+	if r := s.savedReplay(); r != nil {
+		s.resumeReplay(r)
+		return
+	}
+	rp.on = true
+	rp.sess.All = rp.syncAll
+	s.keyFiltersChanged()
+	s.startPicking()
+}
+
+// startPicking has the charts wait for the click that picks a start: every chart in all-charts mode, the
+// active one otherwise, each with the start line under the pointer and what is right of it dimmed (PR 4's
+// look, P until measurements [A]).
+func (s *Shell) startPicking() {
+	rp := &s.rp
+	rp.picking = true
+	for i, sl := range s.slots {
+		on := rp.sess.All || i == s.active
+		sl.chart.PickBarWith(chart.BarPick{On: on, Line: on, DimRight: on})
+	}
+}
+
+// endPicking ends the charts' wait for a pick.
+func (s *Shell) endPicking() {
+	s.rp.picking = false
+	for _, sl := range s.slots {
+		if sl.chart.PickingBar() {
+			sl.chart.PickBar(false)
+		}
+	}
+}
+
+// replayPicks runs after the charts' Layout while the charts pick: a bar picked on one starts the replay at
+// that bar's end, so that the bar is the last one shown; Esc on one ends the picking and replay mode.
+func (s *Shell) replayPicks() {
+	rp := &s.rp
+	if !rp.picking {
+		return
+	}
+	for i, sl := range s.slots {
+		if t, ok := sl.chart.PickedBar(); ok {
+			tf := sl.shown.TF
+			if d := sl.chart.Data(); d != nil && d.Tf != "" {
+				tf = d.Tf
+			}
+			s.replayFrom(replay.End(t, tf), i)
+			return
+		}
+	}
+	for i, sl := range s.slots {
+		if (rp.sess.All || i == s.active) && !sl.chart.PickingBar() {
+			s.stopReplay()
+			return
+		}
+	}
+}
+
+// replayFrom starts a replay at the moment at, paused, with chart the pane it was started on: a picked
+// bar's end, a date, the first available date or a random bar. A replay under way starts again there.
+func (s *Shell) replayFrom(at int64, chartIdx int) {
+	rp := &s.rp
+	s.endPicking()
+	was := rp.has
+	rp.has, rp.on = true, true
+	if !was {
+		rp.sess.Speed, rp.sess.Step = s.replaySpeed(), ""
+	}
+	rp.sess.At, rp.sess.Playing, rp.sess.Chart = at, false, min(max(chartIdx, 0), len(s.slots)-1)
+	rp.waiting = false
+	s.keyFiltersChanged()
+	s.forEachSlot(func(sl *slot) {
+		if s.replay.on {
+			s.leaveReplay() // its window and pages are for the old start
+		}
+		if s.replaying(sl) {
+			s.enterReplay()
+		}
+	})
+	rp.start = true
+	s.stepTo(at)
+	s.saveReplay()
+}
+
+// resumeReplay shows a saved replay: cut at its moment, paused (H2).
+func (s *Shell) resumeReplay(r *state.ReplayState) {
+	rp := &s.rp
+	s.endPicking()
+	rp.has, rp.on, rp.waiting = true, true, false
+	rp.sess = replay.Session{Speed: s.replaySpeed(), All: rp.syncAll}
+	if r.At != nil {
+		rp.sess.At = int64(*r.At)
+	}
+	if r.Step != nil {
+		rp.sess.Step = *r.Step
+	}
+	if r.Mode != nil {
+		rp.sess.All = *r.Mode == "all"
+	}
+	if r.Chart != nil {
+		rp.sess.Chart = min(max(*r.Chart, 0), len(s.slots)-1)
+	}
+	rp.saved = replayKey(s.replayRecord(false))
+	if r.Playing != nil && *r.Playing {
+		rp.saved = "" // it is paused now, which the next write says
+	}
+	s.keyFiltersChanged()
+	s.forEachSlot(func(sl *slot) {
+		if s.replaying(sl) {
+			s.enterReplay()
+		}
+	})
+	rp.start = true
+	s.stepTo(rp.sess.At)
+}
+
+// enterReplay makes the chart the shell works on one that replays: its live bars are dropped from now on.
+func (s *Shell) enterReplay() {
+	rs := &s.replay
+	if rs.on {
+		return
+	}
+	pages := rs.lower.pages
+	*rs = replayState{on: true, joined: true, lower: lowerBars{pages: pages}}
+}
+
+// leaveReplay shows the chart the shell works on live again: its cut goes, and a chart whose bars are a
+// window or missed live bars is loaded again; the others compute their studies on all their bars again.
+func (s *Shell) leaveReplay() {
+	rs := &s.replay
+	if !rs.on {
+		return
+	}
+	s.older.stop()
+	if rs.lower.pages != nil {
+		rs.lower.pages.stop()
+	}
+	window, stale := rs.window, rs.stale
+	pages := rs.lower.pages
+	*rs = replayState{lower: lowerBars{pages: pages}}
+	s.chart.SetReplay(nil)
+	if window || stale {
+		s.load(s.shown.Symbol, s.shown.TF, s.rangeBars(s.shown.Symbol, s.shown.TF, s.shown.Bars))
+	} else {
+		s.studies.due = true
+	}
+}
+
+// stopReplayState ends the slot's replay when the slot goes: its pages stop.
+func (s *Shell) stopReplayPages() {
+	if p := s.replay.lower.pages; p != nil {
+		p.stop()
+	}
+}
+
+// stopReplay is the toolbar's exit, the header's button in replay mode, and Esc while picking: the replay is
+// written as it is, paused (H2: "Bar Replay automatically saves your current session when you exit"), every
+// chart is live again and the toolbar goes.
+func (s *Shell) stopReplay() {
+	rp := &s.rp
+	if rp.has {
+		rp.sess.Playing = false
+		s.saveReplay()
+	}
+	s.endReplay()
+}
+
+// endReplay ends replay mode without writing anything.
+func (s *Shell) endReplay() {
+	rp := &s.rp
+	s.endPicking()
+	rp.on, rp.has, rp.stepping, rp.waiting = false, false, false, false
+	rp.sess.Playing = false
+	s.closeReplayMenus()
+	s.keyFiltersChanged()
+	s.forEachSlot(func(*slot) { s.leaveReplay() })
+}
+
+// jumpToRealTime is the toolbar's Jump to real-time: every chart live again and the replay taken out of the
+// layout; the toolbar stays, so that another start can be picked from its menu.
+func (s *Shell) jumpToRealTime() {
+	rp := &s.rp
+	if !rp.has {
+		return
+	}
+	rp.has, rp.stepping, rp.waiting, rp.sess.Playing = false, false, false, false
+	s.forEachSlot(func(*slot) { s.leaveReplay() })
+	s.keyFiltersChanged()
+	s.writeReplay(s.grid.ID, nil)
+}
+
+// togglePlay plays or pauses. A pause is written (H2); playing writes nothing until it pauses.
+func (s *Shell) togglePlay() {
+	rp := &s.rp
+	if !rp.has {
+		return
+	}
+	rp.sess.Playing = !rp.sess.Playing
+	rp.due = time.Time{}
+	if rp.sess.Playing {
+		rp.due = rp.now.Add(s.stepEvery())
+		return
+	}
+	rp.waiting = false
+	s.saveReplay()
+}
+
+// pauseReplay pauses a replay that plays, and writes it.
+func (s *Shell) pauseReplay() {
+	if s.rp.has && s.rp.sess.Playing {
+		s.togglePlay()
+	}
+}
+
+// stepForward is the toolbar's forward button and ⇧→: one step, unless one is under way.
+func (s *Shell) stepForward() {
+	rp := &s.rp
+	if !rp.has || rp.stepping {
+		return
+	}
+	s.stepOnce()
+}
+
+// setReplaySpeed sets the speed and remembers it (Prefs.Charts.ReplaySpeed, decision 8).
+func (s *Shell) setReplaySpeed(v float64) {
+	rp := &s.rp
+	rp.sess.Speed = v
+	if rp.sess.Playing {
+		rp.due = rp.now.Add(s.stepEvery())
+	}
+	s.prefs.change(func(p *Prefs) bool {
+		if p.Charts.ReplaySpeed == v {
+			return false
+		}
+		p.Charts.ReplaySpeed = v
+		return true
+	})
+}
+
+// setReplayStep sets the update interval, "" for Auto: the charts are cut again at the moment, with a
+// forming bar where the interval is shorter than theirs. It is written (H2).
+func (s *Shell) setReplayStep(step string) {
+	rp := &s.rp
+	if !rp.has || rp.sess.Step == step {
+		return
+	}
+	rp.sess.Step = step
+	s.forEachSlot(func(sl *slot) {
+		if s.replaying(sl) {
+			if p := s.replay.lower.pages; p != nil {
+				p.stop()
+			}
+			s.replay.lower = lowerBars{pages: s.replay.lower.pages}
+		}
+	})
+	s.stepTo(rp.sess.At)
+	s.saveReplay()
+}
+
+// setReplayMode is the toolbar's choice of one chart or all charts (H3): charts that join are cut at the
+// moment, charts that leave are live again. In one-chart mode the active chart replays. It is written.
+func (s *Shell) setReplayMode(all bool) {
+	rp := &s.rp
+	if rp.sess.All == all {
+		return
+	}
+	rp.sess.All = all
+	if !all {
+		rp.sess.Chart = s.active
+	}
+	if !rp.has {
+		if rp.picking {
+			s.startPicking()
+		}
+		return
+	}
+	s.forEachSlot(func(sl *slot) {
+		switch {
+		case s.replaying(sl) && !s.replay.on:
+			s.enterReplay()
+		case !s.replaying(sl) && s.replay.on:
+			s.leaveReplay()
+		}
+	})
+	if !rp.stepping {
+		s.stepTo(rp.sess.At)
+	}
+	s.saveReplay()
+}
+
+// replayRecord is the session as layouts[id].replay has it.
+func (s *Shell) replayRecord(playing bool) *state.ReplayState {
+	rp := &s.rp
+	at := float64(rp.sess.At)
+	mode := "one"
+	if rp.sess.All {
+		mode = "all"
+	}
+	chartIdx := rp.sess.Chart
+	r := &state.ReplayState{At: &at, Mode: &mode, Chart: &chartIdx, Playing: &playing}
+	if rp.sess.Step != "" {
+		step := rp.sess.Step
+		r.Step = &step
+	}
+	return r
+}
+
+// replayKey is a record as text, to tell whether it changed.
+func replayKey(r *state.ReplayState) string {
+	if r == nil {
+		return ""
+	}
+	k := strconv.FormatFloat(*r.At, 'f', -1, 64) + " " + *r.Mode + " " + strconv.Itoa(*r.Chart) + " " + strconv.FormatBool(*r.Playing)
+	if r.Step != nil {
+		k += " " + *r.Step
+	}
+	return k
+}
+
+// saveReplay writes the session into the open layout, when it isn't what was written last.
+func (s *Shell) saveReplay() {
+	if s.rp.has {
+		s.writeReplay(s.grid.ID, s.replayRecord(s.rp.sess.Playing))
+	}
+}
+
+// writeReplay writes r as layout id's replay, nil to remove it, in one update, unless it is what was
+// written last.
+func (s *Shell) writeReplay(id string, r *state.ReplayState) {
+	rp := &s.rp
+	key := replayKey(r)
+	if key == rp.saved && id == rp.layoutID {
+		return
+	}
+	rp.saved = key
+	now := s.cfg.Now()
+	s.update(func(st *state.State) { layouts.SetReplay(st, id, now, r) })
+}
+
+// savedReplay is the open layout's replay, nil when it has none.
+func (s *Shell) savedReplay() *state.ReplayState {
+	var r *state.ReplayState
+	s.cfg.State.View(func(st *state.State) { r = layouts.OpenOf(st, "").Replay })
+	return r
+}
+
+// syncReplay follows a sync of the state: the mode a new replay starts in, the open layout (another one is
+// left, its replay written, and the new one's resumed, paused), the grid's charts, and the symbols of the
+// charts that replay, whose change ends the replay (P until measurements [A]). What writes the state waits
+// for the next frame, as a sync runs inside an update.
+func (s *Shell) syncReplay() {
+	rp := &s.rp
+	var id string
+	var saved *state.ReplayState
+	s.cfg.State.View(func(st *state.State) {
+		o := layouts.OpenOf(st, "")
+		id, saved = o.ID, o.Replay
+		rp.syncAll = st.Settings != nil && st.Settings.SyncReplay != nil && *st.Settings.SyncReplay
+	})
+	if !rp.synced {
+		rp.synced, rp.layoutID = true, id
+		if saved != nil {
+			s.resumeReplay(saved)
+		}
+		return
+	}
+	if id != rp.layoutID {
+		if rp.layoutID == "" { // the first layout edit made the Unnamed layout: the same charts
+			rp.layoutID = id
+		} else {
+			old, rec := rp.layoutID, (*state.ReplayState)(nil)
+			if rp.has {
+				rec = s.replayRecord(rp.sess.Playing)
+			}
+			rp.layoutID, rp.saved = id, replayKey(saved)
+			s.endReplay()
+			rp.later = append(rp.later, func() {
+				if rec != nil {
+					now := s.cfg.Now()
+					s.update(func(st *state.State) { layouts.SetReplay(st, old, now, rec) })
+				}
+			})
+			if saved != nil {
+				s.resumeReplay(saved)
+			}
+			return
+		}
+	}
+	if !rp.has {
+		return
+	}
+	rp.sess.Chart = min(rp.sess.Chart, len(s.slots)-1)
+	for _, sl := range s.slots {
+		if rs := &sl.replay; rs.on && rs.symbol != "" && sl.shown.Symbol != rs.symbol {
+			rp.later = append(rp.later, func() {
+				if rp.has {
+					s.jumpToRealTime()
+				}
+			})
+			return
+		}
+	}
+}
+
+// closeReplay writes the replay as it is when the window closes (H2).
+func (s *Shell) closeReplay() {
+	if s.rp.has {
+		s.saveReplay()
+	}
+}
+
+// replayFrame is the replay's part of a frame, after the loads, the live bars and the studies' results were
+// taken: the pages that came, a step whose cuts and studies are all there shown at once, and while playing
+// the next step when it is due, or a frame asked for at its time.
+func (s *Shell) replayFrame(gtx layout.Context) {
+	rp := &s.rp
+	rp.now = gtx.Now
+	for len(rp.later) > 0 {
+		fn := rp.later[0]
+		rp.later = rp.later[1:]
+		fn()
+	}
+	if !rp.has {
+		return
+	}
+	s.forEachSlot(func(sl *slot) {
+		switch {
+		case s.replaying(sl):
+			s.enterReplay()
+			s.takeReplayPages()
+		case s.replay.on:
+			s.leaveReplay()
+		}
+	})
+	if !rp.stepping {
+		// A load that came, of an interval changed during the replay or of a chart added to the grid, is cut at
+		// the moment.
+		for _, sl := range s.slots {
+			if d := sl.chart.Data(); s.replaying(sl) && d != nil && d != sl.replay.data && sl.loads.Pending() == "" {
+				s.stepTo(rp.sess.At)
+				break
+			}
+		}
+	}
+	if rp.stepping {
+		s.forEachSlot(func(sl *slot) {
+			if rs := &s.replay; s.replaying(sl) && (!rs.cutOK || rs.data != s.chart.Data()) {
+				rs.cutOK = false
+				s.prepareCut()
+			}
+		})
+		s.tryApply()
+	}
+	if !rp.stepping && rp.sess.Playing && !rp.waiting {
+		if rp.due.IsZero() {
+			rp.due = gtx.Now.Add(s.stepEvery())
+		}
+		if !gtx.Now.Before(rp.due) {
+			s.stepOnce()
+		}
+	}
+	if !rp.stepping && rp.sess.Playing && !rp.waiting {
+		gtx.Execute(op.InvalidateCmd{At: rp.due})
+	}
+	for _, sl := range s.slots {
+		if rs := &sl.replay; s.replaying(sl) && (rs.waitLoad || rs.ask.kind != noPage || rs.lower.asked.kind != noPage) {
+			sl.chart.Loading = true
+		}
+	}
+}
+
+// stepTo starts a step to the moment at: each chart that replays is cut there, and the step shows once every
+// cut has its page and its studies (tryApply), which may be in this frame.
+func (s *Shell) stepTo(at int64) {
+	rp := &s.rp
+	rp.stepping, rp.stepAt, rp.waiting = true, at, false
+	s.forEachSlot(func(sl *slot) {
+		if s.replaying(sl) {
+			rs := &s.replay
+			rs.at, rs.cutOK, rs.readyOK, rs.ready, rs.pending = at, false, false, nil, nil
+			s.prepareCut()
+		}
+	})
+	s.tryApply()
+}
+
+// stepOnce takes the next step from the session's moment: the earliest next moment of the charts that
+// replay, on the update interval or, with Auto, the largest interval common to them (from TradingView's help
+// pages, section 33.8). A chart whose next bars are in a page that hasn't come makes the step wait. When no
+// chart has a bar after the moment, the replay has reached the present and stops playing there (P until
+// measurements [A]).
+func (s *Shell) stepOnce() {
+	rp := &s.rp
+	at, step := rp.sess.At, s.stepInterval()
+	now := s.cfg.Now().Unix()
+	next, found, wait := int64(0), false, false
+	s.forEachSlot(func(sl *slot) {
+		if !s.replaying(sl) {
+			return
+		}
+		if s.loads.Pending() != "" {
+			wait = true
+			return
+		}
+		n, ok, w := s.nextMoment(at, step, now)
+		wait = wait || w
+		if ok && (!found || n < next) {
+			next, found = n, true
+		}
+	})
+	switch {
+	case wait:
+		rp.waiting = true
+	case !found:
+		if rp.sess.Playing {
+			rp.sess.Playing = false
+			s.saveReplay()
+		}
+		s.host.Toast("The replay has reached the latest bars.", kit.Info)
+	default:
+		s.stepTo(next)
+	}
+}
+
+// stepInterval is the interval the session steps by: the chosen update interval, or Auto's.
+func (s *Shell) stepInterval() string {
+	if s.rp.sess.Step != "" {
+		return s.rp.sess.Step
+	}
+	var tfs []string
+	for _, sl := range s.slots {
+		if s.replaying(sl) {
+			tfs = append(tfs, slotTf(sl))
+		}
+	}
+	return replay.AutoStep(tfs...)
+}
+
+// slotTf is the interval of sl's bars: its data's, or what its pane asks for.
+func slotTf(sl *slot) string {
+	if d := sl.chart.Data(); d != nil && d.Tf != "" {
+		return d.Tf
+	}
+	return sl.shown.TF
+}
+
+// formingStep is the update interval the chart the shell works on builds a forming bar with: the chosen one
+// when it is shorter than the chart's interval and divides it, "" otherwise and with Auto, where a longer
+// interval waits for its bars (H3: "charts with larger intervals wait for data from charts with smaller
+// intervals"; P until measurements [P]).
+func (s *Shell) formingStep(tf string) string {
+	step := s.rp.sess.Step
+	if step == "" || step == tf || s.replay.lower.none {
+		return ""
+	}
+	if !slices.Contains(replay.Steps(tf), step) {
+		return ""
+	}
+	return step
+}
+
+// nextMoment is the moment of the next step of the chart the shell works on after at: ok is false when it
+// has no bar after at that has ended by now, and wait true when that bar is in a page still to come.
+func (s *Shell) nextMoment(at int64, step string, now int64) (next int64, ok, wait bool) {
+	rs := &s.replay
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 {
+		return 0, false, false
+	}
+	tf := d.Tf
+	if fs := s.formingStep(tf); fs != "" {
+		lb := &s.replay.lower
+		if !lb.done && lb.to <= replay.End(at, fs) {
+			s.askLower(at)
+			return 0, false, true
+		}
+		k := afterTime(lb.bars, at-replay.Duration(fs))
+		for k < len(lb.bars) && replay.End(lb.bars[k].Time, fs) <= at {
+			k++
+		}
+		if k < len(lb.bars) {
+			if n := replay.End(lb.bars[k].Time, fs); n <= now {
+				return n, true, false
+			}
+		}
+		return 0, false, false
+	}
+	k, cut := replay.CutIndex(d.Bars, tf, at)
+	i := 0
+	if cut {
+		i = k + 1
+	}
+	if i >= len(d.Bars) || !rs.joined && d.Bars[len(d.Bars)-1].Time < at {
+		if !rs.joined && !rs.noHistory {
+			s.askNewer()
+			return 0, false, true
+		}
+		return 0, false, false
+	}
+	n := replay.Next(d.Bars, tf, at, step)
+	if n > now {
+		return 0, false, false
+	}
+	return n, true, false
+}
+
+// afterTime is the index of the first bar of bars that opened after t.
+func afterTime(bars []series.Candle, t int64) int {
+	i, _ := slices.BinarySearchFunc(bars, t+1, func(b series.Candle, t int64) int {
+		switch {
+		case b.Time < t:
+			return -1
+		case b.Time > t:
+			return 1
+		}
+		return 0
+	})
+	return i
+}
+
+// prepareCut finds the cut of the chart the shell works on at its replay's moment: the last bar that has
+// ended by then, or the bar forming then built from the update interval's bars. A cut that needs a page asks
+// for it and waits.
+func (s *Shell) prepareCut() {
+	rs := &s.replay
+	at := rs.at
+	if s.loads.Pending() != "" || s.queue.waits(s.slot) {
+		rs.waitLoad = true
+		return
+	}
+	rs.waitLoad = false
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 {
+		rs.data = d
+		s.setPending(nil)
+		return
+	}
+	if d != rs.data {
+		s.newReplayData(d)
+	}
+	bars, tf := d.Bars, d.Tf
+	k, ok := replay.CutIndex(bars, tf, at)
+	if !ok {
+		if s.askWindow(at) {
+			return
+		}
+		s.setPending(&chart.Replay{End: bars[0].Time - 1}) // nothing has ended by then: no bars
+		return
+	}
+	if rs.window && !rs.joined && (k >= len(bars)-replayAhead || rs.to <= at) {
+		s.askNewer()
+		if rs.to <= at {
+			return // the bar forming at at is in the page to come
+		}
+	}
+	r := chart.Replay{End: bars[k].Time}
+	if fs := s.formingStep(tf); fs != "" && k+1 < len(bars) && bars[k+1].Time < at {
+		open := bars[k+1].Time
+		lb := &rs.lower
+		if !lb.done && (lb.to < at || lb.from > open) {
+			s.askLower(open)
+			if !lb.none {
+				return
+			}
+		} else if f, ok := replay.Forming(lb.bars, fs, open, at); ok {
+			r = chart.Replay{End: open, Forming: &f}
+		}
+	}
+	s.setPending(&r)
+}
+
+// setPending makes r the cut of the step for the chart the shell works on, nil for a chart without bars,
+// and has its studies computed on it unless the chart shows it already.
+func (s *Shell) setPending(r *chart.Replay) {
+	rs := &s.replay
+	rs.cutOK, rs.pending, rs.readyOK, rs.ready = true, r, false, nil
+	cur, has := s.chart.Replay()
+	rs.same = r == nil || has && sameCut(cur, *r)
+	if !rs.same && s.needsRun() {
+		s.studies.due = true
+	}
+}
+
+// sameCut is whether two cuts show the same bars.
+func sameCut(a, b chart.Replay) bool {
+	if a.End != b.End || (a.Forming == nil) != (b.Forming == nil) {
+		return false
+	}
+	return a.Forming == nil || *a.Forming == *b.Forming
+}
+
+// needsRun is whether the chart the shell works on has indicators to compute.
+func (s *Shell) needsRun() bool { return len(indicators.SpecsOf(s.shown.Indicators)) > 0 }
+
+// tryApply shows the step once every chart that replays has its cut and, unless the cut is the one it shows
+// or the chart is hidden, the studies computed on it: each chart gets its cut and its studies in the same
+// frame. Playing, the next step is due a step's time on.
+func (s *Shell) tryApply() {
+	rp := &s.rp
+	if !rp.stepping {
+		return
+	}
+	for _, sl := range s.slots {
+		rs := &sl.replay
+		if !s.replaying(sl) {
+			continue
+		}
+		if !rs.cutOK {
+			return
+		}
+		if !rs.same && !rs.readyOK && !s.hidden(sl) && len(indicators.SpecsOf(sl.shown.Indicators)) > 0 {
+			return
+		}
+	}
+	s.forEachSlot(func(sl *slot) {
+		if !s.replaying(sl) {
+			return
+		}
+		rs := &s.replay
+		if !rs.same {
+			s.chart.SetReplay(rs.pending)
+			switch {
+			case rs.readyOK:
+				gen := s.chart.Generation()
+				for i := range rs.ready {
+					rs.ready[i].Generation = gen // computed on exactly the bars the cut shows
+				}
+				s.chart.SetStudies(rs.ready)
+			case s.needsRun():
+				s.studies.due = true // a hidden chart: computed when it shows again
+			}
+		}
+		rs.symbol = s.shown.Symbol
+		rs.cutOK, rs.readyOK, rs.ready, rs.pending, rs.same = false, false, nil, nil, false
+	})
+	rp.stepping, rp.start = false, false
+	rp.sess.At = rp.stepAt
+	rp.due = rp.now.Add(s.stepEvery())
+}
+
+// replayCutOf is the cut the studies of the chart the shell works on are computed on: the step's under way,
+// or the one the chart shows. ok is false when the chart doesn't replay.
+func (s *Shell) replayCutOf() (r chart.Replay, at int64, ok bool) {
+	rs := &s.replay
+	if !rs.on {
+		return chart.Replay{}, 0, false
+	}
+	if rs.cutOK && rs.pending != nil {
+		return *rs.pending, rs.at, true
+	}
+	if cur, has := s.chart.Replay(); has {
+		return cur, s.rp.sess.At, true
+	}
+	return chart.Replay{}, 0, false
+}
+
+// cutBars is raw cut at r as the chart shows it: the bars that opened up to r.End, with the forming bar in
+// place of the last. It is a new slice.
+func cutBars(raw []series.Candle, r chart.Replay) []series.Candle {
+	k := afterTime(raw, r.End)
+	out := slices.Clone(raw[:k])
+	if r.Forming != nil {
+		if n := len(out); n > 0 && r.Forming.Time <= out[n-1].Time {
+			out[n-1] = *r.Forming
+		} else {
+			out = append(out, *r.Forming)
+		}
+	}
+	return out
+}
+
+// replayRun is what a run of the studies of a chart in replay is computed on: the cut bars, and the bars of
+// other intervals that ended by the cut's moment, as the browser's computeIndicator filters them.
+func (s *Shell) replayRun(raw []series.Candle, mtf indicators.MTF) ([]series.Candle, indicators.MTF, *chart.Replay) {
+	r, at, ok := s.replayCutOf()
+	if !ok {
+		return raw, mtf, nil
+	}
+	cut := cutBars(raw, r)
+	return cut, func(tf string) ([]series.Candle, error, bool) {
+		bars, err, ready := mtf(tf)
+		if !ready || err != nil {
+			return bars, err, ready
+		}
+		k, ok := replay.CutIndex(bars, tf, at)
+		if !ok {
+			return nil, nil, true
+		}
+		return bars[: k+1 : k+1], nil, true
+	}, &r
+}
+
+// holdReplayRun keeps a run's result for the step under way, which shows it with its cut (tryApply), and
+// reports whether it did: a result for another cut is dropped, as the step's own run is coming. A run
+// that failed as a whole is the step's result with its error.
+func (s *Shell) holdReplayRun(val *studyRun, err error) bool {
+	rs := &s.replay
+	if !rs.on {
+		return false
+	}
+	if !rs.cutOK || rs.same || rs.readyOK {
+		// No step waits for it: one that was computed on another cut than the chart's shows nothing true.
+		if err == nil && val != nil && val.cut != nil {
+			if cur, has := s.chart.Replay(); !has || !sameCut(cur, *val.cut) {
+				s.studies.due = true
+				return true
+			}
+		}
+		return false
+	}
+	if err != nil {
+		rs.ready, rs.readyOK = s.failedStudies(err), true
+		return true
+	}
+	if val.cut == nil || rs.pending == nil || !sameCut(*val.cut, *rs.pending) {
+		return true
+	}
+	rs.ready, rs.readyOK = val.studies, true
+	return true
+}
+
+// replayDropsLive is whether the chart the shell works on replays, which takes no live bars (Review Focus 3):
+// what its feed brought is dropped, and the chart is loaded again when the replay ends.
+func (s *Shell) replayDropsLive() bool {
+	rs := &s.replay
+	if !rs.on {
+		return false
+	}
+	l := &s.live
+	l.mu.Lock()
+	if len(l.queue) > 0 {
+		rs.stale = true
+	}
+	l.queue = nil
+	l.mu.Unlock()
+	if _, ok := l.reloads.Take(); ok {
+		rs.stale = true
+	}
+	return true
+}
+
+// replayClock is the moment the bottom bar's clock shows while the active chart replays: the session's (P).
+func (s *Shell) replayClock() (time.Time, bool) {
+	if !s.cur().replay.on {
+		return time.Time{}, false
+	}
+	t := time.Unix(s.rp.sess.At, 0)
+	if s.shown.UTC {
+		t = t.UTC()
+	}
+	return t, true
+}

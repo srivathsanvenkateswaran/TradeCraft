@@ -474,6 +474,7 @@ func (s *Shell) sync() {
 		s.within(sl, func() { s.syncSlot(views[i]) })
 	}
 	s.queue.release(s)
+	s.syncReplay()
 }
 
 // syncSlot shows v on the chart the shell works on.

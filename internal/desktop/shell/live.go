@@ -135,6 +135,9 @@ func (s *Shell) stopFeed() {
 // asks for a frame only when something waits for a time: bars held for a type that is rebuilt from all
 // raw bars, or bars found missing while a reload can't start yet.
 func (s *Shell) applyLive(gtx layout.Context) {
+	if s.replayDropsLive() {
+		return
+	}
 	l := &s.live
 	var updates []live.Update
 	if r, ok := l.reloads.Take(); ok {

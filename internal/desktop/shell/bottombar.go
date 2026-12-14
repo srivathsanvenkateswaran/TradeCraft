@@ -338,6 +338,9 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 
 	// The clock, at the right.
 	live, now := s.isLive(), s.zoneNow()
+	if at, ok := s.replayClock(); ok {
+		live, now = false, at
+	}
 	_, offset := now.Zone()
 	if key := (clockKey{now.Unix(), offset, live}); key != b.shown || b.text == "" {
 		b.shown, b.text = key, clockText(now, live)

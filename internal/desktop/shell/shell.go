@@ -169,6 +169,7 @@ type Shell struct {
 	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
 	chartSettings chartSettingsDialog
 	goTo          goToDialog      // goto.go
+	rp            layoutReplay    // bar replay (replay.go)
 	gridMenu      gridMenu        // the Layout setup button and menu (layoutmenu.go)
 	grid          gridView        // the open layout as of the last sync (grid.go)
 	desk          desktopSettings // desktopsettings.go
@@ -229,6 +230,7 @@ func New(cfg Config) *Shell {
 	s.initGoTo()
 	s.initDesktopSettings()
 	s.initLayoutMenu()
+	s.initReplay()
 	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()
@@ -246,6 +248,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
 	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
 	s.regions = regionsOf(gtx, size, side, rail)
+	s.placeReplayBar(gtx)
 	if s.dirty.Load() {
 		s.sync()
 	}
@@ -274,6 +277,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.chart.Loading = s.loading
 		s.showSyncIcon()
 	})
+	s.replayFrame(gtx)
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
@@ -408,6 +412,7 @@ func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
+		s.closeReplay()
 		for _, sl := range s.slots {
 			s.closeSlot(sl)
 		}
