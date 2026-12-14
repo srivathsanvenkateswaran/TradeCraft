@@ -587,6 +587,7 @@ func (s *Shell) replayFrame(gtx layout.Context) {
 		case s.replaying(sl):
 			s.enterReplay()
 			s.takeReplayPages()
+			s.guardCut() // before the chart is laid out: nothing after the moment shows, also for a frame
 		case s.replay.on:
 			s.leaveReplay()
 		}
@@ -671,6 +672,46 @@ func (s *Shell) replayRetry(gtx layout.Context) {
 	}
 }
 
+// guardCut gives the chart the shell works on, which replays, a safe cut at once when the one it shows may hold
+// bars after the session's moment: when it has no cut, when its bars changed under the cut (an interval changed,
+// a load, a window or a chart added to the grid), or when the cut was made for a later moment (a new start before
+// it). The safe cut is the whole bars that have ended by the moment, none while they all end later (a window on
+// its way), and the studies wait for values computed on it. Only a step forward keeps the cut it shows until its
+// own cut and studies are there (tryApply).
+func (s *Shell) guardCut() {
+	rs := &s.replay
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 {
+		return
+	}
+	bound := s.rp.sess.At
+	if _, has := s.chart.Replay(); has && rs.shownFor == d && rs.shownAt <= bound {
+		return
+	}
+	r := chart.Replay{End: d.Bars[0].Time - 1}
+	if k, ok := replay.CutIndex(d.Bars, d.Tf, bound); ok {
+		r.End = d.Bars[k].Time
+	}
+	s.chart.SetReplay(&r)
+	rs.shownFor, rs.shownAt = d, bound
+	s.studiesPendingNow()
+}
+
+// studiesPendingNow has the studies of the chart the shell works on wait for values computed on the bars it
+// shows now: they draw nothing meanwhile.
+func (s *Shell) studiesPendingNow() {
+	if st := s.chart.Studies(); len(st) > 0 {
+		pending := slices.Clone(st)
+		for i := range pending {
+			pending[i].Pending = true
+		}
+		s.chart.SetStudies(pending)
+	}
+	if s.needsRun() {
+		s.studies.due = true
+	}
+}
+
 // stepTo starts a step to the moment at: each chart that replays is cut there, and the step shows once every
 // cut has its page and its studies (tryApply), which may be in this frame.
 func (s *Shell) stepTo(at int64) {
@@ -678,6 +719,7 @@ func (s *Shell) stepTo(at int64) {
 	rp.stepping, rp.stepAt, rp.waiting = true, at, false
 	s.forEachSlot(func(sl *slot) {
 		if s.replaying(sl) {
+			s.guardCut()
 			rs := &s.replay
 			rs.at, rs.cutOK, rs.readyOK, rs.ready, rs.pending = at, false, false, nil, nil
 			s.prepareCut()
@@ -827,6 +869,7 @@ func afterTime(bars []series.Candle, t int64) int {
 // ended by then, or the bar forming then built from the update interval's bars. A cut that needs a page asks
 // for it and waits.
 func (s *Shell) prepareCut() {
+	s.guardCut()
 	rs := &s.replay
 	at := rs.at
 	if s.loads.Pending() != "" || s.queue.waits(s.slot) {
@@ -932,9 +975,10 @@ func (s *Shell) tryApply() {
 				}
 				s.chart.SetStudies(rs.ready)
 			case s.needsRun():
-				s.studies.due = true // a hidden chart: computed when it shows again
+				s.studiesPendingNow() // a hidden chart: computed when it shows again
 			}
 		}
+		rs.shownFor, rs.shownAt = s.chart.Data(), rs.at
 		rs.symbol = s.shown.Symbol
 		rs.cutOK, rs.readyOK, rs.ready, rs.pending, rs.same = false, false, nil, nil, false
 	})
@@ -1003,9 +1047,14 @@ func (s *Shell) holdReplayRun(val *studyRun, err error) bool {
 	if !rs.on {
 		return false
 	}
+	if err == nil && (val == nil || val.cut == nil) {
+		// Computed on all the bars, before the chart replayed: it would show values after the cut.
+		s.studies.due = true
+		return true
+	}
 	if !rs.cutOK || rs.same || rs.readyOK {
 		// No step waits for it: one that was computed on another cut than the chart's shows nothing true.
-		if err == nil && val != nil && val.cut != nil {
+		if err == nil {
 			if cur, has := s.chart.Replay(); !has || !sameCut(cur, *val.cut) {
 				s.studies.due = true
 				return true

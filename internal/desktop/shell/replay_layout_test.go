@@ -196,9 +196,9 @@ func TestAChartAddedToTheGridDuringReplayIsCut(t *testing.T) {
 	}
 }
 
-// A new start while a replay is on keeps the chart cut until the new cut shows with its studies: no bar after
-// the old cut shows meanwhile.
-func TestANewStartKeepsTheCutMeanwhile(t *testing.T) {
+// A new start before the moment shown cuts the chart there at once, with its studies waiting for values computed
+// on that cut: no bar or value after the new start shows meanwhile.
+func TestAnEarlierStartCutsAtOnce(t *testing.T) {
 	gate := make(chan struct{})
 	var held atomic.Bool
 	ts := replayShell(t, withEMA, func(f *fakeData) {
@@ -217,11 +217,9 @@ func TestANewStartKeepsTheCutMeanwhile(t *testing.T) {
 	ts.startAt(0, 300)
 	waitReplay(t, ts)
 	held.Store(true)
-	ts.startAt(0, 200)
-	for range 3 {
-		ts.w.Frame()
-	}
-	if end, ok := ts.cutOf(0); !ok || end != openBars[300].Time {
+	at := ts.startAt(0, 200)
+	ts.watchHeld(t, 0, at, 5)
+	if end, ok := ts.cutOf(0); !ok || end != openBars[200].Time {
 		t.Errorf("while the new start's studies run the chart is cut at %d %v", end, ok)
 	}
 	held.Store(false)

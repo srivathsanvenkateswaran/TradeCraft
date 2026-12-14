@@ -229,6 +229,9 @@ func (s *Shell) addNewer(p olderPage) {
 	nd.Bars = bars
 	s.chart.ReplaceSeries(&nd)
 	rs.data = &nd
+	if rs.shownFor == d {
+		rs.shownFor = &nd // the same cut over the same bars, with newer ones after it
+	}
 }
 
 // addLower joins a page of the update interval's bars.

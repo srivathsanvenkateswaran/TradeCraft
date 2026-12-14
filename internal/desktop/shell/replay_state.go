@@ -12,6 +12,10 @@ type replayState struct {
 	on     bool
 	data   *chart.Data
 	symbol string // the symbol it replays: another one ends the replay
+	// shownFor is the data the cut the chart shows was made for, and shownAt the moment it was made at: a
+	// chart with other data, or a cut for a later moment than the session's, gets a safe one at once (guardCut).
+	shownFor *chart.Data
+	shownAt  int64
 	// window is whether the chart's bars are a window of older bars that the replay asked for, not its
 	// load's; loaded is the load's bars, which newer pages join once they reach them. to is the end the last
 	// page was asked before: every bar that opened before it is there. joined is whether nothing newer is to
