@@ -69,6 +69,8 @@ type book struct {
 	asked layoutNameKind
 	// open is the shell's layout as of the last sync, which the header draws from.
 	open layouts.Open
+	// told is the page's address as Config.OnAddress was last told it, or as the page was opened at.
+	told string
 	// leave is what the question's answer does to the layout left, in the update that leaves it: Save or
 	// Don't save (beforeLeaving). nil for nothing.
 	leave  func(st *state.State, now time.Time)

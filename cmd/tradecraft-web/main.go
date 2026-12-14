@@ -64,7 +64,7 @@ func run() {
 	if m != nil {
 		show = nil // the title is for the result
 	}
-	sh, st := open(client, goos, query, show, w.Invalidate)
+	sh, st := open(client, goos, pagePath(js.Global()), query, show, w.Invalidate)
 	// Gio sets the title when its window opens: it is to set the one there is.
 	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
 	started := sync.OnceFunc(keepHistory(js.Global()))
@@ -150,10 +150,10 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 }
 
 // open asks the server for the state, which it waits for, and makes the shell on it. goos is the
-// visitor's system, query what the page's address asks for, onTitle what is told the page's title, and wake
+// visitor's system, path and query the page's address, onTitle what is told the page's title, and wake
 // the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
 // chart, and says so, and the store saves nothing.
-func open(client *webclient.Client, goos, query string, onTitle func(title string), wake func()) (*shell.Shell, *remote.Store) {
+func open(client *webclient.Client, goos, path, query string, onTitle func(title string), wake func()) (*shell.Shell, *remote.Store) {
 	// The shell is made after the store, and a save can't fail before there is a shell to change the
 	// state. A message that came early all the same is kept for it.
 	var sh *shell.Shell
@@ -177,7 +177,8 @@ func open(client *webclient.Client, goos, query string, onTitle func(title strin
 	if benchMode(query) != "" {
 		cfg.Prefs = nil // a page that measures has the defaults and its own chart, and keeps nothing
 	} else {
-		cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
+		cfg.Initial.Layout, cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(path, query)
+		cfg.OnAddress = func(path string) { showAddress(js.Global(), path) }
 	}
 	sh = shell.New(cfg)
 	if err := st.LoadErr(); err != nil {

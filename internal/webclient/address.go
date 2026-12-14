@@ -17,7 +17,11 @@ const maxAddress = 200
 // the question mark. Of a name that is there twice the last one counts, as on tradingview.com and in the
 // server's API. A value that nobody could have typed, with a control character or longer than maxAddress, is
 // no value.
-func ParseAddress(query string) (symbol, interval string) {
+//
+// path is the address's path. A layout's page is /app/chart/<id>/ (the slash at the end may be left out), and
+// layout is its id: 1 to 32 letters and digits, and "" for any other path (decision 24).
+func ParseAddress(path, query string) (layout, symbol, interval string) {
+	layout = LayoutOfPath(path)
 	q, _ := url.ParseQuery(strings.TrimPrefix(query, "?")) // with an error, what could be read
 	last := func(name string) string {
 		vs := q[name]
@@ -30,5 +34,35 @@ func ParseAddress(query string) (symbol, interval string) {
 		}
 		return v
 	}
-	return last("symbol"), last("interval")
+	return layout, last("symbol"), last("interval")
+}
+
+// chartPrefix is where a layout's page is: TradingView's /chart/<id>/ under /app.
+const chartPrefix = "/app/chart/"
+
+// LayoutOfPath is the layout id of a path /app/chart/<id>/ or /app/chart/<id>, "" for any other: one whose id
+// isn't 1 to 32 letters and digits.
+func LayoutOfPath(path string) string {
+	id, ok := strings.CutPrefix(path, chartPrefix)
+	if !ok {
+		return ""
+	}
+	id = strings.TrimSuffix(id, "/")
+	if id == "" || len(id) > 32 {
+		return ""
+	}
+	for _, r := range id {
+		if !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9') {
+			return ""
+		}
+	}
+	return id
+}
+
+// LayoutPath is the address of layout id's page, and "/app/" for none.
+func LayoutPath(id string) string {
+	if id == "" {
+		return "/app/"
+	}
+	return chartPrefix + id + "/"
 }

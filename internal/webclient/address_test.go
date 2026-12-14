@@ -23,8 +23,34 @@ func TestParseAddress(t *testing.T) {
 		{"?interval=1h&symbol=" + strings.Repeat("A", maxAddress), strings.Repeat("A", maxAddress), "1h"},
 		{"?interval=1h&symbol=" + strings.Repeat("A", maxAddress+1), "", "1h"},
 	} {
-		if s, i := ParseAddress(c.query); s != c.symbol || i != c.interval {
+		if l, s, i := ParseAddress("/app", c.query); l != "" || s != c.symbol || i != c.interval {
 			t.Errorf("%q: %q %q", c.query, s, i)
 		}
+	}
+}
+
+func TestParseAddressReadsTheLayout(t *testing.T) {
+	for _, c := range []struct{ path, query, layout, symbol string }{
+		{"/app/chart/AbCd1234/", "", "AbCd1234", ""},
+		{"/app/chart/AbCd1234", "?symbol=X", "AbCd1234", "X"},
+		{"/app/", "?symbol=X", "", "X"},
+		{"/app", "", "", ""},
+		{"/app/chart/", "", "", ""},
+	} {
+		if l, s, _ := ParseAddress(c.path, c.query); l != c.layout || s != c.symbol {
+			t.Errorf("%s%s: %q %q", c.path, c.query, l, s)
+		}
+	}
+}
+
+func TestAnOddLayoutIdIsNone(t *testing.T) {
+	for _, path := range []string{"/app/chart/a-b/", "/app/chart/../x/", "/app/chart/" + strings.Repeat("a", 33) + "/",
+		"/app/chart/a b/", "/app/chart/ab/cd/", "/app/chart/é/", "/app/x/AbCd/", "/app/chart//"} {
+		if l, _, _ := ParseAddress(path, ""); l != "" {
+			t.Errorf("%s: %q", path, l)
+		}
+	}
+	if l, _, _ := ParseAddress("/app/chart/"+strings.Repeat("a", 32)+"/", ""); l != strings.Repeat("a", 32) {
+		t.Errorf("32 letters are %q", l)
 	}
 }

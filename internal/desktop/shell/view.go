@@ -484,6 +484,7 @@ func (s *Shell) sync() {
 		s.book.open = layouts.OpenOf(st, s.layoutID)
 	})
 	s.leaveLayout()
+	s.tellAddress()
 	oldTheme, first := s.slots[0].shown.Theme, !s.synced
 	s.grid = g
 	s.setSlots(g)

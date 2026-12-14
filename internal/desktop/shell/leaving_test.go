@@ -8,7 +8,6 @@ import (
 // unsavedTwo is twoLayouts with autosave off.
 var unsavedTwo = `{"settings":{"autosave":false},` + twoLayouts[1:]
 
-
 // answer clicks the question's button called label.
 func (ts *testShell) answer(t *testing.T, label string) {
 	t.Helper()

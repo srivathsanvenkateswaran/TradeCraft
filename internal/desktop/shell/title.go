@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
 )
 
@@ -18,6 +19,53 @@ import (
 // titleEvery is how often the title changes with the price, at most. On tradingview.com it did every 0.4
 // to 2 s.
 const titleEvery = time.Second
+
+// openInitialLayout binds the shell to the layout that Config.Initial names, and opens it, in one update of
+// layoutId: the page at /app/chart/<id>/. One the state doesn't have leaves the shell on the open layout, whose
+// address the page is then told, with a toast once the first load has ended.
+func (s *Shell) openInitialLayout() {
+	id := s.cfg.Initial.Layout
+	s.book.told = layoutPath(id)
+	if id == "" {
+		return
+	}
+	var has, open bool
+	s.cfg.State.View(func(st *state.State) {
+		_, has = st.Layouts.Get(id)
+		o, _ := st.OpenLayoutID()
+		open = o == id
+	})
+	if !has {
+		s.badLayout = "The layout in the page's address isn't here, so the one opened last is shown."
+		return
+	}
+	s.layoutID = id
+	if open {
+		return
+	}
+	now := s.cfg.Now()
+	s.cfg.State.Update(Origin, func(st *state.State) { layouts.SetOpen(st, id, now) })
+}
+
+// layoutPath is the page's address for layout id: /app/chart/<id>/, TradingView's /chart/<id>/ under /app
+// (decision 24), and /app/ for none.
+func layoutPath(id string) string {
+	if id == "" {
+		return "/app/"
+	}
+	return "/app/chart/" + id + "/"
+}
+
+// tellAddress tells Config.OnAddress the address of the layout the shell shows, when it isn't the one told
+// last or the one the page was opened at.
+func (s *Shell) tellAddress() {
+	path := layoutPath(s.layoutID)
+	if s.cfg.OnAddress == nil || path == s.book.told {
+		return
+	}
+	s.book.told = path
+	s.cfg.OnAddress(path)
+}
 
 // openInitial puts what Config.Initial asks for in the state, before the first load, so that only that chart
 // is loaded. A symbol is taken as one typed in symbol search is. What the state has already isn't written,
@@ -71,6 +119,9 @@ type toldTitle struct {
 	// prices have, as of the last frame.
 	fed      float64
 	decimals int
+	// name is the layout's name, which goes where tradingview.com's title has it, and toldName the one in the
+	// title told last.
+	name, toldName string
 }
 
 // tellTitle tells OnTitle the title of the chart on screen when it isn't what it was told last. A title in
@@ -114,6 +165,7 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.fed, t.decimals = fed, decimals
+	t.name = titleName(s.book.open)
 	return t.tell(s.cfg.OnTitle, now, s.shown.Symbol, last, before)
 }
 
@@ -136,7 +188,7 @@ func (s *Shell) tellHidden(symbol string, last float64) {
 
 // tell is tellTitle with what the chart has. The caller holds mu.
 func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, last, before float64) (due time.Time) {
-	if symbol == t.symbol {
+	if symbol == t.symbol && t.name == t.toldName {
 		if sameNumber(last, t.last) && sameNumber(before, t.before) {
 			return time.Time{}
 		}
@@ -144,9 +196,9 @@ func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, la
 			return next
 		}
 	}
-	title := titleOf(symbol, t.decimals, last, before)
+	title := titleNamed(symbol, t.decimals, last, before, t.name)
 	same := title == t.title
-	t.symbol, t.last, t.before, t.title = symbol, last, before, title
+	t.symbol, t.last, t.before, t.title, t.toldName = symbol, last, before, title, t.name
 	if same {
 		return time.Time{}
 	}
@@ -160,6 +212,22 @@ func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, la
 // no arrow. last is the last price, which is written with that many decimals, as the chart's axis writes it, and
 // before the one the change counts from, each NaN for none: without a price the title is the symbol alone.
 func titleOf(symbol string, decimals int, last, before float64) string {
+	return titleNamed(symbol, decimals, last, before, appName)
+}
+
+// appName is what the title has where tradingview.com's has the layout's name, for an Unnamed layout.
+const appName = "TradeCraft"
+
+// titleName is the name in the title of a page that shows layout o: its own, or appName for an Unnamed one.
+func titleName(o layouts.Open) string {
+	if o.Named {
+		return o.Name
+	}
+	return appName
+}
+
+// titleNamed is titleOf with name, the layout's, in the place of TradeCraft's.
+func titleNamed(symbol string, decimals int, last, before float64, name string) string {
 	title := ticker(symbol)
 	if math.IsNaN(last) {
 		return title
@@ -176,7 +244,7 @@ func titleOf(symbol string, decimals int, last, before float64) string {
 			title += " " + number
 		}
 	}
-	return title + " TradeCraft"
+	return title + " " + name
 }
 
 // titlePrice is what the title's price and change are made of. It is for one symbol, from when the chart has bars
