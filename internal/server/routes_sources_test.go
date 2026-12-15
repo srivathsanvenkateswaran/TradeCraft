@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -49,6 +51,24 @@ func sourcesServer(t *testing.T, fn upstream) *Server {
 		s.oauth.close()
 	})
 	return s
+}
+
+// lockedBuffer is a log that can be read while a goroutine still writes it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func fine(*http.Request) (int, string) { return 200, `{"c":1}` }
@@ -253,13 +273,14 @@ func TestSecContactIsHostOnly(t *testing.T) {
 
 // No route repeats a key: not the sources', not health, not the state, not an error, not the files.
 func TestNoKeyInAnyAnswer(t *testing.T) {
-	code := 200
+	var code atomic.Int32 // read by a catalogue's fetch too, which goes on after its request
+	code.Store(200)
 	s := sourcesServer(t, func(r *http.Request) (int, string) {
 		// A provider that repeats what it was sent.
 		b, _ := json.Marshal(r.Header)
-		return code, `{"error":"` + madeUp + `","url":"` + r.URL.String() + `","h":` + string(b) + `}`
+		return int(code.Load()), `{"error":"` + madeUp + `","url":"` + r.URL.String() + `","h":` + string(b) + `}`
 	})
-	var logged bytes.Buffer
+	var logged lockedBuffer
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
 	var said strings.Builder
@@ -270,7 +291,8 @@ func TestNoKeyInAnyAnswer(t *testing.T) {
 			said.WriteString(k + ": " + strings.Join(v, ",") + "\n")
 		}
 	}
-	for _, code = range []int{200, 401, 403, 429, 500} {
+	for _, c := range []int32{200, 401, 403, 429, 500} {
+		code.Store(c)
 		providers.SetLimiter(providers.NewLimiter(nil)) // with room for the whole round
 		for _, r := range NewSources(s.sources.keys).Rows() {
 			fields := map[string]string{}
@@ -324,7 +346,7 @@ func TestTheServerImportsFeedsOnce(t *testing.T) {
 	store.DataDir = t.TempDir()
 	defer func() { store.DataDir = old }()
 	os.WriteFile(filepath.Join(store.DataDir, "feeds.json"), []byte(`{"oanda":{"token":"`+madeUp+`","account":"live"}}`), 0o644)
-	var logged bytes.Buffer
+	var logged lockedBuffer
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
 	s := reopen(t, OpenKeys())
