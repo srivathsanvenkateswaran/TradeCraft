@@ -1,8 +1,11 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,10 +77,14 @@ type source struct {
 	mu    sync.Mutex
 	bars  map[string][]series.Candle
 	asked atomic.Int64
+	fail  atomic.Bool // the source answers nothing
 }
 
 func (s *source) candles(_ context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	s.asked.Add(1)
+	if s.fail.Load() {
+		return series.Chart{}, errors.New("the source is down")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b := s.bars[symbol]
@@ -367,5 +374,46 @@ func TestThePaperEventCarriesTheExecution(t *testing.T) {
 	ex := r.executions()
 	if len(ex) != 1 || ex[0].Symbol != "X" || ex[0].Qty != 3 || ex[0].CID != "k" {
 		t.Errorf("announced %+v", ex)
+	}
+}
+
+func TestMissedBarsAreTriedAgainWhenTheSourceFailed(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	if _, err := r.e.Place(paper.Order{Symbol: "X", Side: paper.Sell, Type: paper.Limit, Price: ptr(110), Qty: 1}); err != nil {
+		t.Fatal(err)
+	}
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
+	r.feed.send("X", hub.Update{Gap: true})
+	r.src.fail.Store(true)
+	r.now.Store((t0 + 300) * 1000)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+240, 100)}})
+	if n := len(r.executions()); n != 0 {
+		t.Fatalf("filled without the missed bars: %v", r.executions())
+	}
+	// The source comes back: the bars of the gap are asked for again, and the one that reached 111 fills.
+	r.src.fail.Store(false)
+	r.src.set("X", flat(t0, 100), bar(t0+60, 100, 111, 100, 100), flat(t0+120, 100), flat(t0+180, 100), flat(t0+240, 100))
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+240, 100)}})
+	if x := r.executions(); len(x) != 1 || !x[0].AfterGap || x[0].Price != 110 {
+		t.Errorf("after the source came back: %+v", x)
+	}
+}
+
+func TestARestartPastADaySaysSo(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	r.e.Place(paper.Order{Symbol: "X", Side: paper.Sell, Type: paper.Limit, Price: ptr(110), Qty: 1})
+	r.e.Stop()
+	r.st.Close()
+	r.now.Store((t0 + 3*86400) * 1000)
+	r.open(t)
+	r.src.set("X", flat(t0+3*86400, 100))
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+3*86400, 100)}})
+	if !bytes.Contains(buf.Bytes(), []byte("weren't checked")) {
+		t.Errorf("the log says nothing of the bars it skipped: %q", buf.String())
 	}
 }

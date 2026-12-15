@@ -181,21 +181,26 @@ func (e *Engine) resync(made func(*sub)) {
 	}
 }
 
-// bars asks for symbol's 1m bars that opened at or after since (Unix ms), the newest last.
-func (e *Engine) bars(symbol string, since int64) []series.Candle {
+// bars asks for symbol's 1m bars that opened at or after since (Unix ms), the newest last. An error is a
+// source that didn't answer: the bars are asked for again with the next update.
+func (e *Engine) bars(symbol string, since int64) ([]series.Candle, error) {
 	if e.opts.Candles == nil {
-		return nil
+		return nil, nil
 	}
 	n := int((e.now().UnixMilli()-since)/60000) + 2
+	if n > maxMissed {
+		log.Printf("paper trading didn't see %s for longer than a day, since %s: its orders were checked on the last day's bars only, and the bars before %s weren't checked",
+			symbol, time.UnixMilli(since).UTC().Format(time.RFC3339), e.now().Add(-maxMissed*time.Minute).UTC().Format(time.RFC3339))
+	}
 	n = min(max(n, 2), maxMissed)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	c, err := e.opts.Candles(providers.WithPriority(ctx, providers.PriorityLive), symbol, TF, n)
 	if err != nil {
-		log.Printf("paper trading couldn't load the bars of %s it missed: %v", symbol, err)
-		return nil
+		log.Printf("paper trading couldn't load the bars of %s it missed, and asks again with the next price: %v", symbol, err)
+		return nil, err
 	}
-	return slices.DeleteFunc(slices.Clone(c.Candles), func(b series.Candle) bool { return b.Time*1000 < since })
+	return slices.DeleteFunc(slices.Clone(c.Candles), func(b series.Candle) bool { return b.Time*1000 < since }), nil
 }
 
 // with is bars with now in its place: the newer of the two for the same time, or added at the end.
@@ -235,8 +240,9 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	}
 	e.mu.Unlock()
 	var loaded []series.Candle
+	var failed error
 	if since >= 0 {
-		loaded = e.bars(symbol, since)
+		loaded, failed = e.bars(symbol, since)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -244,6 +250,11 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		return
 	}
 	now := u.Bars[len(u.Bars)-1]
+	if failed != nil {
+		// Nothing fills until the bars missed are had: the next update asks for them again.
+		s.gapNext = s.gapNext || u.Gap
+		return
+	}
 	at := e.now().UnixMilli()
 	work := e.acct.Clone()
 	var ex []paper.Execution
