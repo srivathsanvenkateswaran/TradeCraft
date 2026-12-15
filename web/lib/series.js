@@ -66,14 +66,17 @@ export function resample(bars, tf) {
 
 // How many seconds past the end of its interval a bar that resample makes of bars, of the interval base, may have
 // prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half past, so the 4h
-// bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. A bar that doesn't open on a whole
-// minute is a source's newest one, at the time of its last trade, and isn't asked. base is an interval or seconds.
+// bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. The newest bar isn't asked when none before
+// it opens as far into base: a source may stamp it at its last trade, 15:42. base is an interval or seconds.
 export function lateness(bars, base, tf) {
   const sec = typeof base === "number" ? base : parseTf(base).seconds;
   if (sec >= 86400 || sec >= parseTf(tf).seconds) return 0;
   let late = 0;
-  for (const b of bars) {
-    if (b.time % 60) continue;
+  const last = bars.at(-1);
+  const odd =
+    bars.length > 1 &&
+    !bars.some((b) => b !== last && b.time % sec === last.time % sec);
+  for (const b of odd ? bars.slice(0, -1) : bars) {
     // The last moment of the bar is in the next bucket when the bar goes past the end of its own.
     const next = bucketStart(b.time + sec - 1, tf);
     if (next > bucketStart(b.time, tf)) late = Math.max(late, b.time + sec - next);
