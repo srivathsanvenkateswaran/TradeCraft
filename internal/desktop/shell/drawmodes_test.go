@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"gioui.org/io/pointer"
 	"image"
 	"slices"
 	"strings"
@@ -724,5 +725,26 @@ func TestTheSwitchInTheCursorsFlyout(t *testing.T) {
 	ts.Close()
 	if b, _ := prefs.saved(); !strings.Contains(string(b), `"holdTip":false`) {
 		t.Errorf("the preferences are %s", b)
+	}
+}
+
+// A shell told it is about to close draws a frame that shows the normal pointer over the chart where the Dot
+// hid it: a window that goes with the pointer hidden may leave it so.
+func TestTheClosingFrameShowsTheNormalPointer(t *testing.T) {
+	ts := barShell(t, nil)
+	ts.pickRow(t, "cursor", "Dot")
+	ts.w.Move(500, 400)
+	ts.w.Frame()
+	ts.w.Frame()
+	if c := ts.w.Cursor(); c != pointer.CursorNone {
+		t.Fatalf("with the Dot over the chart the pointer is %v, want none", c)
+	}
+	if !ts.PrepareClose() {
+		t.Fatal("PrepareClose says nothing is hidden")
+	}
+	ts.w.Frame()
+	ts.w.Frame()
+	if c := ts.w.Cursor(); c != pointer.CursorDefault {
+		t.Errorf("after the closing frame the pointer is %v, want the normal one", c)
 	}
 }

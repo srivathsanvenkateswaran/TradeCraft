@@ -47,7 +47,7 @@ func init() {
 		ts.w.Frame()
 	}}
 	goldenPoses["layouts-save-dialog"] = goldenScene{pose: func(t *testing.T, ts *testShell, _ float32) {
-		press(t, ts.w, "Save")
+		press(t, ts.w, "Unnamed")
 		ts.w.Frame()
 		ts.w.Type("Weekly")
 		ts.w.Frame()

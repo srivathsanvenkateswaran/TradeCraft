@@ -215,7 +215,7 @@ BINANCE:BTCUSDT 1D from the network: the app itself on a temp `-home` with `-por
 | Panning candles, 1,280 bars in view, no indicators | build p99 1.5 ms, frame p99 8 ms, 59 fps or more, peak 250 MB | build 0.98 ms, frame 5.30 ms, 60.0 fps, peak 209 MB |
 | Panning candles, 1,280 bars in view, EMA 21, an RSI pane and a MACD pane | build p99 3.0 ms, frame p99 8 ms, peak 250 MB | build 1.71 ms, frame 7.26 ms, 60.0 fps, peak 243 MB |
 | Panning fully zoomed out, no indicators | peak 300 MB | 211 MB (build 1.07 ms, frame 5.89 ms, 60.0 fps) |
-| Idle for 10 s on BINANCE:BTCUSDT 1D, live, no indicators, the side panel closed: frames, CPU, footprint at 20 s and 29 s | none, recorded | 15 frames, 154.60 ms, 188 MB and 188 MB |
+| Idle for 10 s on BINANCE:BTCUSDT 1D, live, no indicators, the side panel closed: frames, CPU, footprint at 20 s and 29 s | none, recorded | 15 frames, 154.60 ms, 188 MB and 188 MB; needs measuring again, as the tabs now ask for their prices from the desktop app, once every 5 s, and an idle window with steady prices draws no frame for them |
 | 1a's bare window, the same | none, recorded | 10 frames, 92.23 ms, 150 MB and 150 MB |
 
 The fixture's last bar has closed, so its idle run has the bottom bar's clock at most, one frame a minute. On
