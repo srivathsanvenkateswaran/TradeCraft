@@ -732,7 +732,7 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			// neither of the two. What in the server's layout is from one of them or from what they were
 			// edits of becomes the page's layout again, which the user hasn't changed since and which is
 			// the newer one; what was changed elsewhere after both stays (state.MergeLayoutsUnder).
-			bases := made0(s.doubtFrom[id.name])
+			bases := emptyForNull(s.doubtFrom[id.name])
 			delete(s.doubt, id)
 			s.sent.layouts[id.name] = theirs
 			if list, ok := state.MergeLayoutsUnder(bases, mine, theirs); ok && len(bases) > 0 && !bytes.Equal(list, mine) {
@@ -760,7 +760,7 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			switch {
 			case has && have:
 				s.sent.layouts[id.name] = theirs
-				bases = made0(bases)
+				bases = emptyForNull(bases)
 				if list, ok := state.MergeLayouts(bases, mine, theirs); ok && !bytes.Equal(list, mine) {
 					some[id.name] = list
 					merged = true
@@ -915,8 +915,8 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 		}
 	}
 	if kept {
-		// But for the layout that has the page's charts and for which one is open, which the server has as
-		// it sent them.
+		// But for the layout that got the page's edit and the id of the open one: the server has those as
+		// it sent them, and the page's are still to send.
 		for _, id := range taken {
 			if v, ok := got.of(id)[id.name]; ok && (id.layout || id.name == "layoutId") {
 				s.sent.of(id)[id.name] = v
@@ -938,9 +938,9 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 	}
 }
 
-// made0 is the copies that a layout is an edit of, with an empty layout for null: a layout that the page
+// emptyForNull is the copies that a layout is an edit of, with an empty layout for null: a layout that the page
 // made is an edit of nothing, and all it has goes over one that the server has under the same id.
-func made0(bases []json.RawMessage) []json.RawMessage {
+func emptyForNull(bases []json.RawMessage) []json.RawMessage {
 	out := slices.Clone(bases)
 	for i, b := range out {
 		if isNull(b) {
@@ -978,7 +978,7 @@ func (s *Store) keepCharts(sent, now map[string]json.RawMessage) bool {
 	}
 	edit := map[string]json.RawMessage{}
 	for _, k := range []string{"layout", "active"} {
-		if v, ok := now[k]; ok && !bytes.Equal(v, sent[k]) {
+		if v, ok := now[k]; ok && !bytes.Equal(v, charts[k]) {
 			edit[k] = v
 		}
 	}

@@ -250,3 +250,69 @@ func TestALayoutWithoutABaseReplacesTheStoredOne(t *testing.T) {
 	}
 	isJSON(t, "the layouts", st.Get("layouts"), `{"A":{"name":"x"}}`)
 }
+
+// What a sender puts under "settingsChanged" and "panesChanged" turns what the server had into what the
+// sender has, when the server applies it.
+func TestDiffsAreWhatChangeAppliesBack(t *testing.T) {
+	const was = `{"theme":"dark","bars":500,"look":{"grid":"both"}}`
+	const now = `{"theme":"light","look":{"grid":"both"},"utc":true}`
+	d := DiffMembers(json.RawMessage(was), json.RawMessage(now))
+	isJSON(t, "the changed settings", d, `{"theme":"light","utc":true,"bars":null}`)
+	isJSON(t, "the settings", changeMembers(json.RawMessage(was), d), now)
+	if DiffMembers(json.RawMessage(now), json.RawMessage(now)) != nil || DiffMembers(json.RawMessage(was), json.RawMessage(`7`)) != nil {
+		t.Error("a difference where there is none")
+	}
+	const panes = `[{"symbol":"A","tf":"1h","drawings":[{"id":"d"}]},{"symbol":"B"},{"symbol":"C"}]`
+	const edited = `[{"symbol":"A","tf":"4h","drawings":[{"id":"d"}]},{"symbol":"B","log":true}]`
+	p := DiffPanes(json.RawMessage(panes), json.RawMessage(edited))
+	isJSON(t, "the changed charts", p, `{"0":{"tf":"4h"},"1":{"log":true}}`)
+	// The third chart, which the sender no longer shows, stays.
+	isJSON(t, "the charts", changePanes(json.RawMessage(panes), p), `[{"symbol":"A","tf":"4h","drawings":[{"id":"d"}]},{"symbol":"B","log":true},{"symbol":"C"}]`)
+	if DiffPanes(json.RawMessage(panes), json.RawMessage(panes)) != nil || DiffPanes(nil, json.RawMessage(`{}`)) != nil {
+		t.Error("a difference where there is none")
+	}
+	isJSON(t, "new charts", DiffPanes(nil, json.RawMessage(`[{"symbol":"A"}]`)), `{"0":{"symbol":"A"}}`)
+}
+
+func TestMadeFrom(t *testing.T) {
+	parse := func(text string) *State {
+		s, err := Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	was := parse(`{"layout":"2v","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1}`)
+	made := `{"layout":"2h","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1,"updated":7,"opened":7}`
+	// The only layout is the one, whatever was done to it since.
+	if id, ok := MadeFrom(parse(`{"layouts":{"X":{"layout":"s","panes":[{"symbol":"edited"}]}}}`), was); !ok || id != "X" {
+		t.Errorf("of one layout: %q, %v", id, ok)
+	}
+	// Of several, the one with those charts in its working copy.
+	two := parse(`{"layoutId":"new","layouts":{"new":{"layout":"s","panes":[{"symbol":"P1"}]},"old":` + made + `}}`)
+	if id, ok := MadeFrom(two, was); !ok || id != "old" {
+		t.Errorf("of two layouts: %q, %v", id, ok)
+	}
+	drafted := parse(`{"layouts":{"a":{"name":"saved","draft":` + made + `},"b":{"name":"other"}}}`)
+	if id, ok := MadeFrom(drafted, was); !ok || id != "a" {
+		t.Errorf("of a draft: %q, %v", id, ok)
+	}
+	// None like them, no charts to look for, or no layouts.
+	for _, s := range []*State{parse(`{"layouts":{"a":{"name":"x"},"b":{"name":"y"}}}`), parse(`{"layout":"1"}`)} {
+		if id, ok := MadeFrom(s, was); ok {
+			t.Errorf("%s has the layout %q", compactOf(t, s), id)
+		}
+	}
+	if id, ok := MadeFrom(two, parse(`{"watchlists":{}}`)); ok {
+		t.Errorf("a state without charts was made into %q", id)
+	}
+}
+
+func compactOf(t *testing.T, s *State) string {
+	t.Helper()
+	b, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
