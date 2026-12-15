@@ -98,7 +98,8 @@ func procEnv(extra ...string) []string {
 		}
 		env = append(env, kv)
 	}
-	return append(append(env, "QT_OFFLINE=1"), extra...)
+	// Never this machine's own credential store: these are real binaries, which would use it.
+	return append(append(env, "QT_OFFLINE=1", "TC_KEY_STORE=file"), extra...)
 }
 
 // runCLI runs tradecraft-cli in dir and returns stdout, stderr and the exit code.

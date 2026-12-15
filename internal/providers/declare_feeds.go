@@ -8,7 +8,7 @@ import (
 	"tradecraft/internal/series"
 )
 
-// The providers that take your own key (feeds.go, data/feeds.json): Alpaca, Massive (once Polygon) and
+// The first providers that took your own key (feeds.go): Alpaca, Massive (once Polygon) and
 // OANDA. Each key only ever travels in its provider's own headers.
 
 func init() {
@@ -18,7 +18,7 @@ func init() {
 		fields: []KeyField{
 			{Name: "keyId", Label: "API key ID"},
 			{Name: "secretKey", Label: "Secret key", Secret: true},
-			{Name: "feed", Label: "Feed (iex, or sip on a paid plan)"},
+			{Name: "feed", Label: "Feed (sip is Alpaca's paid plan)", Options: []string{"iex", "sip"}},
 		},
 		keySet: func() bool { return feedConfig().alpaca != nil },
 		plan: func() Plan {
@@ -44,7 +44,7 @@ func init() {
 		declare: massiveDeclare,
 		fields: []KeyField{
 			{Name: "apiKey", Label: "API key", Secret: true},
-			{Name: "plan", Label: "Plan"},
+			{Name: "plan", Label: "Plan (stocks-basic is the free one)", Options: []string{"", "stocks-basic", "stocks-starter", "stocks-developer", "stocks-advanced"}},
 		},
 		keySet: func() bool { return feedConfig().polygon != nil },
 		plan: func() Plan {
@@ -61,7 +61,7 @@ func init() {
 		declare: oandaDeclare,
 		fields: []KeyField{
 			{Name: "token", Label: "Personal access token", Secret: true},
-			{Name: "account", Label: "Account (practice or live)"},
+			{Name: "account", Label: "Account (practice is a free demo account)", Options: []string{"practice", "live"}},
 		},
 		keySet: func() bool { return feedConfig().oanda != nil },
 		probe:  func(ctx context.Context) error { return probeFeed(ctx, "OANDA (your key)") },
@@ -87,8 +87,8 @@ func alpacaDeclare(p Plan) Declaration {
 }
 
 // massiveDeclare is Massive on plan. On its free plan ("stocks-basic": end of day, 5 calls a minute) it only
-// fills the store in the background, as the data design asks. A key from data/feeds.json without a plan,
-// from before plans were asked, keeps serving charts as it did, futures included.
+// fills the store in the background, as the data design asks. A key without a plan, from before
+// plans were asked, keeps serving charts as it did, futures included.
 func massiveDeclare(p Plan) Declaration {
 	d := Declaration{
 		Name:   "Massive",

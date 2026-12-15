@@ -357,6 +357,17 @@ func (c *Cache) Forget(key string) {
 	c.mu.Unlock()
 }
 
+// ForgetPrefix drops every settled entry whose key starts with prefix.
+func (c *Cache) ForgetPrefix(prefix string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.items {
+		if !e.pending && strings.HasPrefix(k, prefix) {
+			delete(c.items, k)
+		}
+	}
+}
+
 // Keys is every key the cache holds now, redacted as they are kept.
 func (c *Cache) Keys() []string {
 	c.mu.Lock()

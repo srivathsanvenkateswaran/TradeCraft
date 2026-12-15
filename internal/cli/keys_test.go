@@ -1,0 +1,203 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"tradecraft/internal/httpx"
+	"tradecraft/internal/instance"
+	"tradecraft/internal/keys"
+	"tradecraft/internal/providers"
+)
+
+// madeUp is 40 characters that look like a key and are none.
+const madeUp = "Kq71nBvXz03PtRwY5mLs82HdGcJ94fEaTuQ6oWiN"
+
+// answers has every request of a test answered by fn instead of the network.
+type answers func(r *http.Request) (int, string)
+
+func (fn answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	code, body := fn(r)
+	return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+func answer(t *testing.T, fn answers) {
+	t.Helper()
+	old := httpx.Client.Transport
+	httpx.Client.Transport = fn
+	t.Cleanup(func() { httpx.Client.Transport = old; providers.SetKeys(nil) })
+}
+
+// runKeys is `tradecraft keys <argv>` on dir, with stdin given as a pipe gives it.
+func runKeysAt(dir, stdin string, argv ...string) (string, string, int) {
+	var out, errOut bytes.Buffer
+	code := KeysMain(Paths{DataDir: dir}, argv, strings.NewReader(stdin), &out, &errOut)
+	return out.String(), errOut.String(), code
+}
+
+func works(*http.Request) (int, string) { return 200, `{}` }
+
+func TestKeysSetReadsStdin(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	out, errOut, code := runKeysAt(dir, madeUp+"\npractice\n", "set", "oanda")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if strings.Contains(out+errOut, madeUp) {
+		t.Errorf("the key is printed:\n%s%s", out, errOut)
+	}
+	if !strings.Contains(out, "works") {
+		t.Errorf("it doesn't say that the key works:\n%s", out)
+	}
+	k, err := keys.Open(keys.Options{DataDir: dir, ID: instance.DirID(dir), Env: func(string) string { return "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := k.Get("oanda", "token"); v != madeUp {
+		t.Errorf("stored %q", v)
+	}
+	if v, _, _ := k.Get("oanda", "account"); v != "practice" {
+		t.Errorf("the account is %q", v)
+	}
+}
+
+// A key on the command line would be in the shell's history and every process list.
+func TestKeysNeverFromAnArgument(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	for _, argv := range [][]string{{"set", "oanda", madeUp}, {"set", "oanda", "--token", madeUp}, {"set", "oanda", "--token=" + madeUp},
+		{"set", "oanda", "-" + madeUp}, {"set", madeUp}, {madeUp}} {
+		out, errOut, code := runKeysAt(dir, "", argv...)
+		if code == 0 {
+			t.Errorf("%d arguments were taken", len(argv))
+		}
+		if strings.Contains(out+errOut, madeUp) {
+			t.Errorf("the error repeats the key: %s", errOut)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, keys.File)); err == nil {
+		t.Error("something was stored")
+	}
+	// The same through tradecraft-cli.
+	for _, argv := range [][]string{{"keys", "set", "oanda", "-" + madeUp}, {"keys", "set", "oanda", madeUp}} {
+		if out, errOut, code := run(t, "", argv...); code != 2 || strings.Contains(out+errOut, madeUp) {
+			t.Errorf("exit %d: %s%s", code, out, errOut)
+		}
+	}
+}
+
+func TestKeysSetWithoutAKey(t *testing.T) {
+	answer(t, works)
+	if _, errOut, code := runKeysAt(t.TempDir(), "\n", "set", "oanda"); code == 0 || !strings.Contains(errOut, "Personal access token") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	if _, errOut, code := runKeysAt(t.TempDir(), "", "set", "nosuch"); code == 0 || !strings.Contains(errOut, "oanda") {
+		t.Errorf("an unknown provider: exit %d: %s", code, errOut)
+	}
+}
+
+func TestKeysListIsMasked(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	runKeysAt(dir, madeUp+"\n", "set", "oanda")
+	for _, argv := range [][]string{{"list"}, {"list", "--json"}, {}} {
+		out, errOut, code := runKeysAt(dir, "", argv...)
+		if code != 0 {
+			t.Fatalf("%v: exit %d: %s", argv, code, errOut)
+		}
+		if strings.Contains(out, madeUp) || !strings.Contains(out, "Kq••••••••oWiN") {
+			t.Errorf("%v:\n%s", argv, out)
+		}
+		if !strings.Contains(out, "file") {
+			t.Errorf("%v doesn't say where keys are kept:\n%s", argv, out)
+		}
+	}
+}
+
+func TestKeysRemoveForgets(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	runKeysAt(dir, madeUp+"\n", "set", "oanda")
+	var forgot []string
+	var had bool
+	defer providers.OnForget(func(p string) error {
+		forgot = append(forgot, p)
+		_, _, had = providers.KeyValue("oanda", "token") // the key goes after its data
+		return nil
+	})()
+	if _, errOut, code := runKeysAt(dir, "", "remove", "oanda"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !slices.Equal(forgot, []string{"oanda"}) || !had {
+		t.Errorf("forgot %v, the key there meanwhile: %v", forgot, had)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); strings.Contains(string(b), madeUp) {
+		t.Errorf("%s still has it", keys.File)
+	}
+	if _, errOut, code := runKeysAt(dir, "", "remove", "oanda"); code == 0 || !strings.Contains(errOut, "no key") {
+		t.Errorf("a second remove: exit %d: %s", code, errOut)
+	}
+}
+
+func TestKeysTestRunsTheProbe(t *testing.T) {
+	asked := 0
+	answer(t, func(r *http.Request) (int, string) {
+		asked++
+		return 401, `{"errorMessage":"` + madeUp + ` is wrong"}`
+	})
+	dir := t.TempDir()
+	// The key is kept, and what is wrong with it is said.
+	out, errOut, code := runKeysAt(dir, madeUp+"\n", "set", "oanda")
+	if code != 1 || asked != 1 || !strings.Contains(out+errOut, "refused") {
+		t.Errorf("set: exit %d, asked %d:\n%s%s", code, asked, out, errOut)
+	}
+	out, errOut, code = runKeysAt(dir, "", "test", "oanda")
+	if code != 1 || asked != 2 || !strings.Contains(out+errOut, "refused") || strings.Contains(out+errOut, madeUp) {
+		t.Errorf("test: exit %d, asked %d:\n%s%s", code, asked, out, errOut)
+	}
+}
+
+// A key that a variable sets can't be replaced here: the variable would go on winning.
+func TestKeysSetUnderAVariable(t *testing.T) {
+	answer(t, works)
+	t.Setenv("TC_KEY_OANDA_TOKEN", madeUp)
+	defer func(old func(string) string) { keysEnv = old }(keysEnv)
+	keysEnv = os.Getenv
+	dir := t.TempDir()
+	_, errOut, code := runKeysAt(dir, "another\n", "set", "oanda")
+	if code == 0 || !strings.Contains(errOut, "TC_KEY_OANDA_TOKEN") || strings.Contains(errOut, madeUp) {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+	out, _, _ := runKeysAt(dir, "", "list")
+	if !strings.Contains(out, "env") || strings.Contains(out, madeUp) {
+		t.Errorf("list:\n%s", out)
+	}
+}
+
+// The headless commands ask with the keys the app has.
+func TestHeadlessCommandsUseTheKeys(t *testing.T) {
+	dir := t.TempDir()
+	k, _ := keys.Open(keys.Options{DataDir: dir, ID: instance.DirID(dir)})
+	if err := k.Set("oanda", map[string]string{"token": madeUp}); err != nil {
+		t.Fatal(err)
+	}
+	defer providers.SetKeys(nil)
+	l := NewLocal(Paths{DataDir: dir}, "test")
+	raw, err := l.Health(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h struct{ Feeds []string }
+	json.Unmarshal(raw, &h)
+	if !slices.Equal(h.Feeds, []string{"oanda"}) || strings.Contains(string(raw), madeUp) {
+		t.Errorf("health: %s", raw)
+	}
+}

@@ -79,6 +79,9 @@ type Terms struct {
 type KeyField struct {
 	Name, Label string
 	Secret      bool
+	// Options are a setting's values ("iex", "sip"), the first the one it has when it isn't set. A field with
+	// options is no part of the key: it may be left out, and is shown as it is. Every other one is masked.
+	Options []string
 }
 
 // Plan is the user's plan with a provider, as its key's settings say: "feed": "sip", "plan": "stocks-basic".
@@ -128,6 +131,14 @@ type source struct {
 	// bars are the provider's links in a chart's chain for one request, none when it doesn't serve the
 	// symbol (chain.go).
 	bars func(a barsAsk) []link
+	// login is the daily login a key needs besides its fields; nil for none.
+	login *dailyLogin
+}
+
+// dailyLogin is a login that a provider asks for every day.
+type dailyLogin struct {
+	expires func() time.Time // when the last one ends, zero when there was none
+	ask     string           // what to do once it has
 }
 
 func (s *source) ID() string                 { return s.id }

@@ -25,6 +25,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -50,6 +51,8 @@ type Config struct {
 	// ShowCode tells the owner of a new pairing code, which a browser on another machine types to be
 	// let in. nil logs it.
 	ShowCode func(code string, until time.Time)
+	// Keys is the process's key store; nil makes New open the data folder's.
+	Keys *keys.Keys
 }
 
 // Server holds the routes and shared state.
@@ -69,6 +72,8 @@ type Server struct {
 	pairing *Pairing // the browsers on other machines that may use the server
 
 	usage *providers.Usage // data/usage.json, the sources' daily and monthly counts; nil when unreadable
+
+	sources *Sources // the keys and the providers that take them (sources.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
@@ -101,6 +106,7 @@ func New(cfg Config) *Server {
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 	}
+	s.openKeys() // before the areas: the alert checker they start asks the sources
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {

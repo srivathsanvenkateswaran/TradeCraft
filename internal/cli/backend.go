@@ -197,6 +197,7 @@ type Local struct {
 	setupOnce sync.Once
 	limiter   *providers.Limiter // this process's, shared by every command (local.go)
 	usage     *providers.Usage   // data/usage.json, read-only; nil without a data folder
+	sources   *server.Sources    // the keys of the data folder (keys.go)
 	custom    *customjs.Folder
 	alertMu   sync.Mutex // one change of data/alerts.json at a time in this process
 }
@@ -218,6 +219,7 @@ func (l *Local) setup() {
 			providers.FixtureDir = filepath.Join(l.Paths.Root, "quant-terminal", "test", "fixtures")
 		}
 		l.custom = loadCustom(l.Paths.CustomDir())
+		l.openKeys()
 		l.setupLimiter()
 	})
 }
