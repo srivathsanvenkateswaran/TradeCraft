@@ -122,20 +122,27 @@ func (a *Account) OnPrice(symbol string, px float64, at int64, f series.Freshnes
 // bar that opens through an order fills it at the open; otherwise at the order's price. The fills have the
 // bar's time.
 func (a *Account) OnBar(symbol string, b series.Candle, f series.Freshness) []Execution {
-	return a.bar(symbol, b, b.Time*1000, f, false)
+	return a.bar(symbol, b, 0, b.Time*1000, f, false)
 }
 
 // OnBars is OnBar on each of bars in turn. afterGap marks the fills as made on bars that came after the
 // stream had been down or the app stopped.
 func (a *Account) OnBars(symbol string, bars []series.Candle, f series.Freshness, afterGap bool) []Execution {
 	var out []Execution
-	for _, b := range bars {
-		out = append(out, a.bar(symbol, b, b.Time*1000, f, afterGap)...)
+	for i, b := range bars {
+		end := int64(math.MaxInt64 / 1000) // the last bar's close is the price now, after any order
+		if i+1 < len(bars) {
+			end = bars[i+1].Time
+		}
+		out = append(out, a.bar(symbol, b, end, b.Time*1000, f, afterGap)...)
 	}
 	return out
 }
 
-func (a *Account) bar(sym string, b series.Candle, at int64, f series.Freshness, gap bool) []Execution {
+// bar fills along b's path the orders placed before it opened. end is when it closed (Unix seconds; 0 when
+// that isn't known): an order placed while it was forming acts on its close, which came after the order, as
+// TradingView fills on the prices after an order; the path before the order is unknown, so it isn't used.
+func (a *Account) bar(sym string, b series.Candle, end, at int64, f series.Freshness, gap bool) []Execution {
 	// An order placed after the bar opened wasn't there for its path.
 	only := func(o *Order) bool { return o.Placed <= b.Time*1000 }
 	out := a.move(sym, b.Open, b.Open, atStart, at, f, gap, only)
@@ -148,6 +155,10 @@ func (a *Account) bar(sym string, b series.Candle, at int64, f series.Freshness,
 		out = append(out, a.move(sym, cur, p, atLimit, at, f, gap, only)...)
 		cur = p
 	}
+	if end > 0 {
+		inside := func(o *Order) bool { return o.Placed > b.Time*1000 && o.Placed < end*1000 }
+		out = append(out, a.move(sym, b.Close, b.Close, atStart, at, f, gap, inside)...)
+	}
 	return out
 }
 
@@ -157,7 +168,7 @@ func (a *Account) bar(sym string, b series.Candle, at int64, f series.Freshness,
 // the time of the fills, in Unix ms.
 func (a *Account) OnForming(symbol string, prev, now series.Candle, at int64, f series.Freshness) []Execution {
 	if prev.Time != now.Time || prev == (series.Candle{}) {
-		return a.bar(symbol, now, at, f, false)
+		return a.bar(symbol, now, math.MaxInt64/1000, at, f, false) // its close is the price now
 	}
 	var path []float64
 	hi, lo := now.High > prev.High, now.Low < prev.Low
@@ -284,11 +295,15 @@ func (a *Account) followed() map[string]bool {
 }
 
 // limited refuses an order past MaxWorkingOrders or MaxSymbols.
-func (a *Account) limited(o *Order) error {
-	if f := a.followed(); !f[o.Symbol] && len(f) >= MaxSymbols {
-		return fmt.Errorf("%w: the account follows %d symbols, the most it can", ErrRejected, MaxSymbols)
+func (a *Account) limited(o *Order, children int) error {
+	if err := a.CanFollow(o.Symbol); err != nil {
+		return err
 	}
-	if o.Type == Market {
+	add := children // a market order's brackets are working orders too
+	if o.Type != Market {
+		add++
+	}
+	if add == 0 {
 		return nil
 	}
 	n := 0
@@ -297,7 +312,7 @@ func (a *Account) limited(o *Order) error {
 			n++
 		}
 	}
-	if n >= MaxWorkingOrders {
+	if n+add > MaxWorkingOrders {
 		return fmt.Errorf("%w: the account has %d working orders, the most it can", ErrRejected, MaxWorkingOrders)
 	}
 	return nil
@@ -326,7 +341,7 @@ func (a *Account) Place(o Order, last float64, at int64, f series.Freshness) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := a.limited(&o); err != nil {
+	if err := a.limited(&o, len(children)); err != nil {
 		return nil, err
 	}
 	if !o.IsBracket {

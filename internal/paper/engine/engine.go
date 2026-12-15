@@ -55,6 +55,14 @@ const Origin = "paper"
 // after it are the ones the engine didn't see.
 const checkedKey = "checkedTo"
 
+// giveUp is how long the bars missed are asked for before the engine goes on from the live bars without them,
+// and retryFirst and retryMost how long it waits between two of those requests, doubling.
+const (
+	giveUp     = 5 * time.Minute
+	retryFirst = 30 * time.Second
+	retryMost  = 2 * time.Minute
+)
+
 // maxMissed is how many 1m bars are asked for after a gap or a stop, at most: a day.
 const maxMissed = 1440
 
@@ -69,6 +77,7 @@ type Engine struct {
 	subs      map[string]*sub
 	listeners []func(paper.Execution)
 	stopped   bool
+	seen      bool // an update came since the account was last written
 }
 
 // sub is one symbol's subscription.
@@ -79,6 +88,9 @@ type sub struct {
 	fresh   series.Freshness // how current that is
 	missed  int64            // at start: the time (Unix ms) since which the bars weren't seen; 0 after
 	gapNext bool             // an update without bars said Gap: the next one with bars is one
+	failing int64            // when the bars missed first couldn't be had (Unix ms); 0 when they could
+	tries   int              // how often they were asked for in vain since then
+	retryAt int64            // when they are asked for again (Unix ms)
 }
 
 // New is the engine of the app: st's account, on h, asking providers.LoadCandles for prices it lacks.
@@ -238,10 +250,12 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	case (u.Gap || s.gapNext) && s.last.Time != 0:
 		since = s.last.Time * 1000
 	}
+	nowMs := e.now().UnixMilli()
+	wait := since >= 0 && nowMs < s.retryAt // the source failed a moment ago: it isn't asked with every update
 	e.mu.Unlock()
 	var loaded []series.Candle
 	var failed error
-	if since >= 0 {
+	if since >= 0 && !wait {
 		loaded, failed = e.bars(symbol, since)
 	}
 	e.mu.Lock()
@@ -250,11 +264,25 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		return
 	}
 	now := u.Bars[len(u.Bars)-1]
-	if failed != nil {
-		// Nothing fills until the bars missed are had: the next update asks for them again.
-		s.gapNext = s.gapNext || u.Gap
-		return
+	if failed != nil || wait {
+		if failed != nil {
+			if s.failing == 0 {
+				s.failing = nowMs
+			}
+			s.retryAt = nowMs + min(retryFirst<<s.tries, retryMost).Milliseconds()
+			s.tries++
+		}
+		if nowMs-s.failing < giveUp.Milliseconds() {
+			// Nothing fills until the bars missed are had, which are asked for again later. Meanwhile a
+			// market order takes the stream's price.
+			s.gapNext = s.gapNext || u.Gap
+			s.price, s.fresh = now.Close, u.Fresh
+			return
+		}
+		log.Printf("paper trading goes on with %s's live prices without the bars it missed: the source didn't give them for %v", symbol, giveUp)
+		s.missed, s.gapNext, u.Gap = 0, false, false
 	}
+	s.failing, s.tries, s.retryAt = 0, 0, 0
 	at := e.now().UnixMilli()
 	work := e.acct.Clone()
 	var ex []paper.Execution
@@ -300,6 +328,7 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		s.last = now
 	}
 	s.price, s.fresh = now.Close, u.Fresh
+	e.seen = true
 	if len(ex) > 0 {
 		e.announce(ex)
 		e.resync(nil)
@@ -316,7 +345,11 @@ func (e *Engine) write(work *paper.Account) error {
 	if err != nil {
 		return err
 	}
-	return e.st.Patch(Origin, map[string]json.RawMessage{"paper": b})
+	if err := e.st.Patch(Origin, map[string]json.RawMessage{"paper": b}); err != nil {
+		return err
+	}
+	e.seen = false
+	return nil
 }
 
 func (e *Engine) announce(ex []paper.Execution) {
@@ -384,6 +417,12 @@ func (e *Engine) change(fn func(a *paper.Account, at int64) ([]paper.Execution, 
 
 // Place places an order: a market order at the last price, the others to wait for theirs.
 func (e *Engine) Place(o paper.Order) (paper.Account, error) {
+	e.mu.Lock()
+	full := e.acct.CanFollow(o.Symbol)
+	e.mu.Unlock()
+	if full != nil {
+		return e.Account(), full // refused before a source is asked for its price
+	}
 	px, f, err := e.last(o.Symbol)
 	if err != nil && o.Type == paper.Market {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
@@ -444,6 +483,12 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.stopped = true
+	if e.seen && e.bad == nil {
+		// The bars up to now were seen: the next start checks those after them, not those since the last fill.
+		if work := e.acct.Clone(); e.write(work) == nil {
+			e.acct = work
+		}
+	}
 	for sym, s := range e.subs {
 		s.cancel()
 		delete(e.subs, sym)

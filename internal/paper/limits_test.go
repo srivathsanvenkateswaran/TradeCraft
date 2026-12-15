@@ -83,3 +83,52 @@ func TestACIDOutlivesTheHistory(t *testing.T) {
 		t.Error("the client ids aren't kept in the account's JSON")
 	}
 }
+
+// An order counts toward the cap with its brackets, a market order's too.
+func TestBracketsCountTowardTheCap(t *testing.T) {
+	a := Fresh(0)
+	for i := range 400 {
+		if _, err := a.Place(Order{Symbol: "X", Side: Buy, Type: Market, Qty: 0.001, Bracket: Bracket{StopLoss: pf(50), TakeProfit: pf(150)}}, 100, int64(i+1), none); err != nil {
+			break
+		}
+	}
+	if n := len(a.Orders); n > MaxWorkingOrders {
+		t.Errorf("%d working orders after market orders with brackets", n)
+	}
+	b := Fresh(1e9)
+	for i := range MaxWorkingOrders - 1 {
+		b.Place(Order{Symbol: "X", Side: Buy, Type: Limit, Price: pf(1), Qty: 1}, 100, int64(i+1), none)
+	}
+	b.Place(Order{Symbol: "X", Side: Buy, Type: Limit, Price: pf(90), Qty: 1, Bracket: Bracket{StopLoss: pf(50), TakeProfit: pf(150)}}, 100, 1e6, none)
+	if n := len(b.Orders); n > MaxWorkingOrders {
+		t.Errorf("a bracketed limit took the account to %d working orders", n)
+	}
+}
+
+// After a gap, an order placed inside a missed bar acts on that bar's close, which came after it, and not on
+// its path.
+func TestAnOrderPlacedInsideAMissedBarActsOnItsClose(t *testing.T) {
+	a := Fresh(0)
+	a.Place(Order{Symbol: "X", Side: Buy, Type: Limit, Price: pf(95), Qty: 1}, 100, 60_000+20_000, none) // placed 20 s into the 60 bar
+	ex := a.OnBars("X", []series.Candle{
+		{Time: 60, Open: 100, High: 100, Low: 90, Close: 94},
+		{Time: 120, Open: 96, High: 97, Low: 96, Close: 96},
+	}, none, true)
+	if len(ex) != 1 || ex[0].Price != 94 {
+		t.Errorf("fills %+v: want one at the bar's close, 94", ex)
+	}
+}
+
+// A followed-symbol cap that the next order would pass is refused before anything is asked of a source.
+func TestCanFollow(t *testing.T) {
+	a := Fresh(1e12)
+	for i := range MaxSymbols {
+		a.Place(Order{Symbol: fmt.Sprint("S", i), Side: Buy, Type: Limit, Price: pf(1), Qty: 1}, 100, int64(i+1), none)
+	}
+	if err := a.CanFollow("NEW"); !errors.Is(err, ErrRejected) {
+		t.Errorf("a new symbol: %v", err)
+	}
+	if err := a.CanFollow("S3"); err != nil {
+		t.Errorf("a symbol it follows: %v", err)
+	}
+}

@@ -391,8 +391,10 @@ func TestMissedBarsAreTriedAgainWhenTheSourceFailed(t *testing.T) {
 	if n := len(r.executions()); n != 0 {
 		t.Fatalf("filled without the missed bars: %v", r.executions())
 	}
-	// The source comes back: the bars of the gap are asked for again, and the one that reached 111 fills.
+	// The source comes back: the bars of the gap are asked for again when the wait after the failure is over,
+	// and the one that reached 111 fills.
 	r.src.fail.Store(false)
+	r.now.Store((t0 + 300 + 31) * 1000)
 	r.src.set("X", flat(t0, 100), bar(t0+60, 100, 111, 100, 100), flat(t0+120, 100), flat(t0+180, 100), flat(t0+240, 100))
 	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+240, 100)}})
 	if x := r.executions(); len(x) != 1 || !x[0].AfterGap || x[0].Price != 110 {
@@ -415,5 +417,77 @@ func TestARestartPastADaySaysSo(t *testing.T) {
 	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+3*86400, 100)}})
 	if !bytes.Contains(buf.Bytes(), []byte("weren't checked")) {
 		t.Errorf("the log says nothing of the bars it skipped: %q", buf.String())
+	}
+}
+
+// A source that stays down after a gap: market orders use the stream's price, and after five minutes fills go
+// on from the live bars. The source isn't asked with every update meanwhile.
+func TestASourceDownForGoodDoesntStallFills(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(95), Qty: 1})
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
+	r.feed.send("X", hub.Update{Gap: true})
+	r.src.fail.Store(true)
+	asked := r.src.asked.Load()
+	r.now.Store((t0 + 60) * 1000)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+60, 101)}})
+	if a, err := r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Market, Qty: 1}); err != nil || len(a.History) != 1 || a.History[0].Price != 101 {
+		t.Errorf("a market order while the bars are missing: %v", err)
+	}
+	for i := int64(2); i <= 7; i++ {
+		for k := int64(0); k < 6; k++ {
+			r.now.Store((t0+60*i)*1000 + k*10_000)
+			r.feed.send("X", hub.Update{Bars: []series.Candle{bar(t0+60*i, 100, 100, 90, 92)}})
+		}
+	}
+	if n := len(r.executions()); n < 2 {
+		t.Errorf("price 90 for minutes on the live stream, the limit at 95 never filled: %d fills", n)
+	}
+	if n := r.src.asked.Load() - asked; n > 10 {
+		t.Errorf("the failing source was asked %d times in 7 minutes", n)
+	}
+}
+
+// A symbol past the cap is refused before its price is asked for.
+func TestASymbolPastTheCapAsksNothing(t *testing.T) {
+	r := newRig(t)
+	for i := range paper.MaxSymbols {
+		s := "S" + string(rune('A'+i/26)) + string(rune('A'+i%26))
+		r.src.set(s, flat(t0, 100))
+		if _, err := r.e.Place(paper.Order{Symbol: s, Side: paper.Buy, Type: paper.Limit, Price: ptr(1), Qty: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := r.src.asked.Load()
+	if _, err := r.e.Place(paper.Order{Symbol: "NEW", Side: paper.Buy, Type: paper.Market, Qty: 1}); !errors.Is(err, paper.ErrRejected) {
+		t.Errorf("a new symbol past the cap: %v", err)
+	}
+	if n := r.src.asked.Load() - asked; n != 0 {
+		t.Errorf("the source was asked %d times for a refused order", n)
+	}
+}
+
+// The restart log counts from the last bar the engine saw, not from the account's last write.
+func TestARestartLogCountsFromTheLastBarSeen(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	r.e.Place(paper.Order{Symbol: "X", Side: paper.Sell, Type: paper.Limit, Price: ptr(110), Qty: 1})
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
+	// Two days on the stream with nothing to fill, then a stop and a restart an hour later.
+	last := t0 + 2*86400
+	r.now.Store(last * 1000)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(last, 100)}})
+	r.e.Stop()
+	r.st.Close()
+	r.now.Store((last + 3600) * 1000)
+	r.open(t)
+	r.src.set("X", flat(last+3600, 100))
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(last+3600, 100)}})
+	if bytes.Contains(buf.Bytes(), []byte("weren't checked")) {
+		t.Errorf("an hour's stop logged as more than a day: %q", buf.String())
 	}
 }
