@@ -72,6 +72,8 @@ func (s *Shell) writePanes(targets []int, put func(i int, p *state.Pane)) {
 // to every pane with the active pane's sync tag, if it has one. One update. A pane whose compare list has
 // sym loses it there. Choosing the symbol on screen again is a retry, as ever.
 func (s *Shell) syncSymbol(sym string) {
+	s.rp.symbolWrite = true // the update ends a replay of the chart whose symbol changes (replayInUpdate)
+	defer func() { s.rp.symbolWrite = false }()
 	same := sym == s.shown.Symbol
 	s.syncPanes(s.grid.Sync.Symbol, func(p *state.Pane) { putSymbol(p, sym) })
 	if same {
@@ -91,6 +93,8 @@ func (s *Shell) setSymbolEverywhere(sym string) {
 		return
 	}
 	same := sym == s.shown.Symbol
+	s.rp.symbolWrite = true
+	defer func() { s.rp.symbolWrite = false }()
 	s.writePanes(targets, func(_ int, p *state.Pane) { putSymbol(p, sym) })
 	if same {
 		s.retry()

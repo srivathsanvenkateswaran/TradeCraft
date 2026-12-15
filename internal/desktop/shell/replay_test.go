@@ -664,3 +664,34 @@ func TestTheUpdateIntervalMenu(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// Opening a layout of other symbols with its own replay during a replay writes the old layout's replay there
+// and resumes the new one's: the new layout's symbols are no symbol change of a chart that replays.
+func TestOpeningAnotherLayoutResumesItsOwnReplay(t *testing.T) {
+	bAt := openBars[200].Time + 3600
+	js := `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"layoutId":"A","layouts":{` +
+		`"A":{"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0},` +
+		`"B":{"layout":"s","panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}],"active":0,"replay":{"at":` + itoa(bAt) + `,"mode":"one","chart":0,"playing":false}}}}`
+	ts := replayShell(t, js, nil)
+	aAt := ts.startAt(0, 300)
+	waitReplay(t, ts)
+	ts.openLayout("B")
+	ts.w.Frame()
+	waitForAll(t, ts)
+	waitReplay(t, ts)
+	var a, b *state.ReplayState
+	ts.store.View(func(st *state.State) { a = layouts.OpenOf(st, "A").Replay; b = layouts.OpenOf(st, "B").Replay })
+	if a == nil || int64(*a.At) != aAt {
+		t.Errorf("A's replay %+v, want at %d", a, aAt)
+	}
+	if b == nil || int64(*b.At) != bAt {
+		got := int64(-1)
+		if b != nil {
+			got = int64(*b.At)
+		}
+		t.Errorf("B's own replay was overwritten: at %d, want %d (A's is %d)", got, bAt, aAt)
+	}
+	if !ts.rp.has || ts.rp.sess.At != bAt {
+		t.Errorf("B's replay isn't resumed: has %v at %d", ts.rp.has, ts.rp.sess.At)
+	}
+}

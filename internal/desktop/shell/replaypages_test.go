@@ -434,3 +434,24 @@ func (ts *testShell) sawToast(text string) bool {
 	}
 	return false
 }
+
+// A new start, a resume and the end of replay mode forget that a failing source was told: the next failure
+// says so again.
+func TestANewReplayTellsAFailureAgain(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.rp.failSaid = true
+	ts.startAt(0, 300)
+	if ts.rp.failSaid {
+		t.Error("a new start kept the failure told")
+	}
+	ts.rp.failSaid = true
+	ts.stopReplay()
+	if ts.rp.failSaid {
+		t.Error("the end of replay mode kept the failure told")
+	}
+	ts.rp.failSaid = true
+	ts.startReplay() // resumes the replay the exit kept
+	if !ts.rp.has || ts.rp.failSaid {
+		t.Errorf("the resume kept the failure told (resumed %v)", ts.rp.has)
+	}
+}

@@ -45,9 +45,10 @@ type layoutReplay struct {
 	failSaid   bool
 	failToasts int
 	// ended is a replay that the window's own update ended and wrote (replayInUpdate): the sync after it ends
-	// it without writing again.
-	ended bool
-	sess  replay.Session
+	// it without writing again. symbolWrite is whether the update under way is a symbol change of the
+	// window's own, the only one that does so.
+	ended, symbolWrite bool
+	sess               replay.Session
 	// stepping is whether a step to stepAt is under way: its cuts wait for their pages and studies. start is
 	// whether that step is the session's first.
 	stepping bool
@@ -201,7 +202,7 @@ func (s *Shell) replayFrom(at int64, chartIdx int) {
 		rp.sess.Speed, rp.sess.Step = s.replaySpeed(), ""
 	}
 	rp.sess.At, rp.sess.Playing, rp.sess.Chart = at, false, min(max(chartIdx, 0), len(s.slots)-1)
-	rp.waiting = false
+	rp.waiting, rp.failSaid = false, false
 	s.keyFiltersChanged()
 	s.forEachSlot(func(sl *slot) {
 		switch {
@@ -222,7 +223,7 @@ func (s *Shell) replayFrom(at int64, chartIdx int) {
 func (s *Shell) resumeReplay(r *state.ReplayState) {
 	rp := &s.rp
 	s.endPicking()
-	rp.has, rp.on, rp.waiting = true, true, false
+	rp.has, rp.on, rp.waiting, rp.failSaid = true, true, false, false
 	rp.sess = replay.Session{Speed: s.replaySpeed(), All: rp.syncAll}
 	if r.At != nil {
 		rp.sess.At = int64(*r.At)
@@ -327,7 +328,7 @@ func (s *Shell) stopReplay() {
 func (s *Shell) endReplay() {
 	rp := &s.rp
 	s.endPicking()
-	rp.on, rp.has, rp.stepping, rp.waiting, rp.forward = false, false, false, false, false
+	rp.on, rp.has, rp.stepping, rp.waiting, rp.forward, rp.failSaid = false, false, false, false, false, false
 	rp.sess.Playing = false
 	s.closeReplayMenus()
 	s.keyFiltersChanged()
@@ -567,7 +568,8 @@ func (s *Shell) syncReplay() {
 	}
 }
 
-// replayInUpdate ends the replay in the window's own update that changes the symbol of a chart that replays,
+// replayInUpdate ends the replay in the window's own update that changes the symbol of a chart that replays
+// (syncSymbol and setSymbolEverywhere, never an update that binds the shell to another layout),
 // writing it paused into that update as the toolbar's exit would (P until measurements [A]): one update for
 // the symbol and the replay. The sync after it ends replay mode without writing again.
 func (s *Shell) replayInUpdate(st *state.State) {
