@@ -287,6 +287,9 @@ func (s *Store) PatchBy(by Sender, patch map[string]json.RawMessage) error {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
+	if err := checkPatch(patch); err != nil {
+		return err
+	}
 	if err := s.patch(by, patch); err != nil {
 		return err
 	}
@@ -337,11 +340,27 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 		// all. The file has it by now: the state in memory, which doesn't, goes over it.
 		return s.unwrite(ErrDrawingsChanged)
 	}
-	if s.changes != changes {
-		// An Update changed something during the write. The patch is for the state as it is now: its
-		// drawings and layouts are merged into the ones there are, and the mirror is of the layouts now.
-		// The file follows when that Update's timer ends.
-		if values, written, err = resolve(s.parts, by, patch); err != nil {
+	// An Update may have changed something during the write. When that is one of the keys the patch was
+	// made from, the patch is for the state as it is now: its drawings and layouts are merged into the ones
+	// there are, and the mirror is of the layouts now. The file follows when that Update's timer ends.
+	//
+	// Merging a large layout takes long, and every frame of the desktop app waits for mu. So the patch is
+	// made again without it, from the parts as they are, and taken when they are still those. An app that
+	// changes them every time gets a few rounds; after that the patch is made with mu held, which no Update
+	// can come between.
+	from := parts
+	for round := 1; !sameInputs(from, s.parts, patch); round++ {
+		from = s.parts
+		if round > patchRounds {
+			if values, written, err = resolve(from, by, patch); err != nil {
+				return s.unwrite(err)
+			}
+			break
+		}
+		s.mu.Unlock()
+		values, written, err = resolve(from, by, patch)
+		s.mu.Lock()
+		if err != nil {
 			return s.unwrite(err) // the sender's layout is gone since
 		}
 	}
@@ -353,6 +372,35 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 	s.saved = changes
 	s.changed(origin, old)
 	return nil
+}
+
+// patchRounds is how often a patch is made again without the store's lock when the keys it was made from
+// changed meanwhile.
+const patchRounds = 3
+
+// sameInputs reports whether a patch made from the parts a is the one that would be made from the parts b:
+// they have the same text for every key that resolve reads, the patch's own and the ones the mirror is made
+// from.
+func sameInputs(a, b map[string]json.RawMessage, patch map[string]json.RawMessage) bool {
+	same := func(k string) bool {
+		x, okX := a[k]
+		y, okY := b[k]
+		return okX == okY && bytes.Equal(x, y)
+	}
+	for k := range patch {
+		switch k {
+		case keySettingsChanged:
+			k = "settings"
+		case keyPanesChanged:
+			k = "panes"
+		case keyLayoutsFrom:
+			k = "layouts"
+		}
+		if !same(k) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(mirrorInputs, func(k string) bool { return !same(k) })
 }
 
 // unwrite writes the state in memory over a refused patch that the file has, and returns why it was
@@ -502,6 +550,16 @@ func resolve(parts map[string]json.RawMessage, by Sender, patch map[string]json.
 		if len(browser) > 0 && (layout == "" || !has) {
 			return nil, nil, ErrStaleLayout
 		}
+		if changed, ok := patch[keyPanesChanged]; ok {
+			l, _ := st.Layouts.Get(layout)
+			count := len(l.Working().Panes)
+			if list, ok := elements(patch["panes"]); ok {
+				count = max(count, len(list))
+			}
+			if stalePanes(count, changed) {
+				return nil, nil, ErrStaleLayout
+			}
+		}
 		if layout != "" && has {
 			// Its two sync switches are its layout's: the ones it changed, or of whole settings the ones
 			// that differ from the layout's.
@@ -528,6 +586,9 @@ func resolve(parts map[string]json.RawMessage, by Sender, patch map[string]json.
 		if changed, ok := patch[keyPanesChanged]; ok {
 			if !whole {
 				panes = parts["panes"]
+			}
+			if list, _ := elements(panes); stalePanes(len(list), changed) {
+				return nil, nil, ErrStaleLayout
 			}
 			if now := changePanes(panes, changed); now != nil {
 				p["panes"] = now

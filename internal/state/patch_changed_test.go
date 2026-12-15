@@ -89,13 +89,10 @@ func TestChangedPanesCountByIndexAndField(t *testing.T) {
 	// On a state without layouts the charts are the top-level ones.
 	mustPatch(t, st, `{"panesChanged":{"1":{"symbol":"Z"},"0":{"tf":"4h","log":null}}}`)
 	is(t, st, dir, `{"layout":"2v","panes":[{"symbol":"X","tf":"4h","newer":1},{"symbol":"Z","drawings":[{"id":"d"}]}],"active":0}`)
-	// A chart after the last one is added, with the fields that aren't null. One further on isn't: the
-	// list would get a chart that nobody made.
-	mustPatch(t, st, `{"panesChanged":{"2":{"symbol":"N","tf":"1D","log":null},"5":{"symbol":"far"}}}`)
-	is(t, st, dir, `{"layout":"2v","panes":[{"symbol":"X","tf":"4h","newer":1},{"symbol":"Z","drawings":[{"id":"d"}]},{"symbol":"N","tf":"1D"}],"active":0}`)
-	// What isn't a chart's index or its fields changes nothing.
-	mustPatch(t, st, `{"panesChanged":{"x":{"symbol":"no"},"-1":{"symbol":"no"},"01":{"symbol":"no"},"0":7}}`)
-	mustPatch(t, st, `{"panesChanged":[{"symbol":"no"}]}`)
+	// A chart after the last one is added, with the fields that aren't null. What isn't a chart's index or
+	// its fields, and a chart further on, is refused: see TestAPatchWithAWrongShapeIsRefused and
+	// TestChangedFieldsOfAChartThatIsntThere.
+	mustPatch(t, st, `{"panesChanged":{"2":{"symbol":"N","tf":"1D","log":null}}}`)
 	is(t, st, dir, `{"layout":"2v","panes":[{"symbol":"X","tf":"4h","newer":1},{"symbol":"Z","drawings":[{"id":"d"}]},{"symbol":"N","tf":"1D"}],"active":0}`)
 	// A state without charts gets its first.
 	dir = t.TempDir()
@@ -243,11 +240,8 @@ func TestALayoutWithoutABaseReplacesTheStoredOne(t *testing.T) {
 	st, _ := layoutsStore(t)
 	mustPatch(t, st, `{"layouts":{"A":{"name":"whole"},"B":null}}`)
 	isJSON(t, "the layouts", st.Get("layouts"), `{"A":{"name":"whole"}}`)
-	var p patch
-	json.Unmarshal([]byte(`{"layouts":{"A":{"name":"x"}},"layoutsFrom":7}`), &p)
-	if err := st.Patch("http", p); err != nil {
-		t.Fatal(err)
-	}
+	// Copies of another layout say nothing about this one.
+	mustPatch(t, st, `{"layouts":{"A":{"name":"x"}},"layoutsFrom":{"B":[{"name":"b"}]}}`)
 	isJSON(t, "the layouts", st.Get("layouts"), `{"A":{"name":"x"}}`)
 }
 

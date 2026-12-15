@@ -49,7 +49,7 @@ func TestAnOldBrowserTabKeepsWhatItNeverEdits(t *testing.T) {
 		s.Layouts.Set("A", a)
 	})
 	// The tab's copy: the settings and the chart from before all that, with the tab's two edits.
-	patch(t, srv, `{"settings":{"theme":"light","syncCrosshair":true,"syncSymbol":false},"panes":[{"symbol":"SAVED","tf":"4h","compare":["ETH"]}]}`, "X-TradeCraft-Layout", "A")
+	patch(t, srv, `{"settings":{"theme":"light","syncCrosshair":true,"syncSymbol":false},"panes":[{"symbol":"SAVED","tf":"4h","compare":["ETH"]}]}`, "X-TradeCraft-Layout", "A", "Origin", srv.URL)
 	isJSON(t, "the settings", st.Get("settings"), `{"theme":"light","syncCrosshair":true,"syncSymbol":false,"autosave":false,"drawingsSync":"layout"}`)
 	// Autosave is still off: the saved copy is as it was, and the draft has the tab's chart with what the
 	// tab never edits.
@@ -65,7 +65,7 @@ func TestAnOldBrowserTabKeepsWhatItNeverEdits(t *testing.T) {
 func TestAnOldBrowserTabOnAStateWithoutLayouts(t *testing.T) {
 	srv, st := newTestServer(t)
 	patch(t, srv, `{"settings":{"theme":"dark","autosave":false},"panes":[{"symbol":"X","tf":"1h","drawings":[{"id":"own1"}],"syncGroup":"g1"},{"symbol":"Y"}]}`, "x-tc-client", "page1")
-	patch(t, srv, `{"settings":{"theme":"light"},"panes":[{"symbol":"X","tf":"4h"},{"symbol":"Y","drawings":[]},{"symbol":"NEW"}]}`)
+	patch(t, srv, `{"settings":{"theme":"light"},"panes":[{"symbol":"X","tf":"4h"},{"symbol":"Y","drawings":[]},{"symbol":"NEW"}]}`, "Origin", srv.URL)
 	isJSON(t, "the settings", st.Get("settings"), `{"theme":"light","autosave":false}`)
 	isJSON(t, "the charts", st.Get("panes"), `[{"symbol":"X","tf":"4h","drawings":[{"id":"own1"}],"syncGroup":"g1"},{"symbol":"Y"},{"symbol":"NEW"}]`)
 }
@@ -85,6 +85,41 @@ func TestTheBrowsersChangedFieldsOverHTTP(t *testing.T) {
 	st.Update("desktop", func(s *state.State) { s.Layouts, s.LayoutID = nil, nil })
 	var refusal struct{ StaleLayout bool }
 	if b := ask(t, srv, "PATCH", "/api/state", `{"panesChanged":{"0":{"tf":"1D"}}}`, 409, "X-TradeCraft-Layout", "A"); json.Unmarshal(b, &refusal) != nil || !refusal.StaleLayout {
+		t.Errorf("the refusal is %s", b)
+	}
+}
+
+// A script is no tab with an old copy: it sends no Origin, as a browser does with every PATCH, and what it
+// sets whole is what it means, also autosave and a chart's own drawings.
+func TestAScriptsWholeSettingsAreItsEdit(t *testing.T) {
+	srv, st := newTestServer(t)
+	patch(t, srv, `{"settings":{"theme":"dark","autosave":false,"drawingsSync":"layout"},"panes":[{"symbol":"X","drawings":[{"id":"own1"}],"syncGroup":"g1"}]}`, "x-tc-client", "page1")
+	patch(t, srv, `{"settings":{"theme":"dark","autosave":true},"panes":[{"symbol":"X","drawings":[]}]}`)
+	isJSON(t, "the settings", st.Get("settings"), `{"theme":"dark","autosave":true}`)
+	isJSON(t, "the charts", st.Get("panes"), `[{"symbol":"X","drawings":[]}]`)
+}
+
+// A patch that can't be read is a bad request, and changes nothing.
+func TestAPatchWithAWrongShapeIs400(t *testing.T) {
+	srv, st := newTestServer(t)
+	patch(t, srv, `{"layoutId":"A","layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"X","drawings":[{"id":"own1"}]}]}}}`, "x-tc-client", "page1")
+	before := st.Raw()
+	for _, body := range []string{
+		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":{"A":{"name":"a"}}}`,
+		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":null}`,
+		`{"layouts":{"A":7},"layoutsFrom":{"A":[{"name":"a"}]}}`,
+		`{"settingsChanged":[1],"watchlists":{"w":["x"]}}`,
+		`{"panesChanged":{"0":null}}`,
+	} {
+		var answer struct{ Error string }
+		if b := ask(t, srv, "PATCH", "/api/state", body, 400, "x-tc-client", "page1"); json.Unmarshal(b, &answer) != nil || answer.Error == "" {
+			t.Errorf("%s: the answer is %s", body, b)
+		}
+	}
+	isJSON(t, "the state", st.Raw(), string(before))
+	// A chart that the layout doesn't have: the sender's charts are old, and it is told to load them again.
+	var refusal struct{ StaleLayout bool }
+	if b := ask(t, srv, "PATCH", "/api/state", `{"panesChanged":{"1":{"tf":"1D"}}}`, 409, "X-TradeCraft-Layout", "A"); json.Unmarshal(b, &refusal) != nil || !refusal.StaleLayout {
 		t.Errorf("the refusal is %s", b)
 	}
 }

@@ -41,9 +41,14 @@ import (
 //
 // Today's browser version sends the first two, and so never takes back what the desktop app put into the
 // settings or a chart since its tab was loaded. A tab from before them still sends "settings" and "panes"
-// whole and without x-tc-client. From such a sender the stored autosave and drawingsSync stay, and each
-// chart's drawings, heights, compareOpts and syncGroup: that browser never edits them, so what it sends for
-// them is only as old as its tab.
+// whole. It is known by what a browser sends and the page at /app doesn't: an Origin header and no
+// x-tc-client. From such a sender the stored autosave and drawingsSync stay, and each chart's drawings,
+// heights, compareOpts and syncGroup: that browser never edits them, so what it sends for them is only as
+// old as its tab. A script sends no Origin, and what it sets whole is what it means.
+//
+// A patch whose "settingsChanged", "panesChanged" or "layoutsFrom" isn't what that key holds is refused
+// with 400, and one whose "panesChanged" names a chart that isn't there with the 409 of a stale layout.
+// Neither changes anything.
 //
 // Every change, whoever made it, is a "state" event on /api/events: { origin, keys }, with
 // ids: { layouts: [...] } when layouts changed. A refused patch changes nothing and is none.
@@ -70,14 +75,18 @@ func init() {
 				return nil, s.stateErr
 			}
 			var patch map[string]json.RawMessage
-			if err := ReadBody(r, 20e6, &patch); err != nil {
+			if err := ReadBody(r, state.MaxPatchBytes, &patch); err != nil {
 				return nil, err
 			}
 			// A sender that gives its id is a page that follows the state's events and has what others
-			// changed. One that doesn't, today's browser version, read the state when its tab was loaded.
+			// changed. A browser that doesn't, today's version of the page at /, read the state when its tab
+			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.
 			by := state.Sender{Origin: originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
-				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client"))}
+				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client")) && r.Header.Get("Origin") != ""}
 			err := s.state.PatchBy(by, patch)
+			if errors.Is(err, state.ErrBadPatch) {
+				return nil, Errorf(http.StatusBadRequest, "%v", err)
+			}
 			if errors.Is(err, state.ErrDrawingsChanged) {
 				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
 			}

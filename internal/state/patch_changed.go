@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 )
@@ -31,6 +32,10 @@ const (
 	keyPanesChanged    = "panesChanged"
 	keyLayoutsFrom     = "layoutsFrom"
 )
+
+// ErrBadPatch is in PatchBy's error for a patch whose "settingsChanged", "panesChanged" or "layoutsFrom"
+// isn't what that key holds. Nothing of the patch is applied.
+var ErrBadPatch = errors.New("the patch can't be read")
 
 // The members of "settings" and the fields of a chart that today's browser version keeps without reading
 // them, and that the desktop app and the page at /app write. A browser tab that was loaded before
@@ -122,9 +127,10 @@ func joinList(list []json.RawMessage) json.RawMessage {
 }
 
 // changePanes is the charts stored with the fields that changed has by index: see keyPanesChanged. It is
-// stored itself when nothing changes. An index that is none, a chart that isn't an object and a chart beyond
-// the one after the last change nothing: charts are never moved, and none is made of a few fields of one
-// that the list doesn't have.
+// stored itself when nothing changes. An index that is none, a chart that isn't an object, a chart beyond
+// the one after the last and a new chart without a symbol change nothing: charts are never moved, and none
+// is made of a few fields of one that the list doesn't have. The store refuses a patch with such a chart
+// before it gets here (stalePanes).
 func changePanes(stored, changed json.RawMessage) json.RawMessage {
 	cs, ok := members(changed)
 	if !ok {
@@ -148,7 +154,7 @@ func changePanes(stored, changed json.RawMessage) json.RawMessage {
 			continue
 		}
 		if c.i == len(list) {
-			if pane := changeMembers(nil, c.fields); pane != nil {
+			if pane := changeMembers(nil, c.fields); pane != nil && !stalePanes(len(list), joinKeys([]string{strconv.Itoa(c.i)}, map[string]json.RawMessage{strconv.Itoa(c.i): c.fields})) {
 				list = append(list, pane)
 				n++
 			}
@@ -210,17 +216,20 @@ func keepPaneFields(sent, stored json.RawMessage) json.RawMessage {
 
 // withBases is the layouts of a patch, sent, with each one that comes with the copies it is an edit of
 // (from, keyLayoutsFrom) merged into the stored layout of its id: what the sender did to the layout since
-// those copies is put over the stored one, field by field (MergeLayouts). So an edit of one field takes back nothing that another writer did to the layout since the sender
-// last heard of it, however long ago that is. A sender has more than one copy after a PATCH that got no
-// answer: the layout is then an edit of the one before that PATCH or of the one it sent, and with both, what
-// the sender took back since is taken back whichever the server has.
+// those copies is put over the stored one, field by field (MergeLayouts). So an edit of one field takes back
+// nothing that another writer did to the layout since the sender last heard of it, however long ago that
+// is. A sender has more than one copy after a PATCH that got no answer: the layout is then an edit of the
+// one before that PATCH or of the one it sent, and with both, what the sender took back since is taken back
+// whichever the server has. The layout and its copies come without most of what they have in common
+// (PackLayout).
 //
 // A layout that the state no longer has was deleted here, and stays deleted: its edit is dropped. null
 // among the copies says that the sender made the layout and the state may never have had it; then it is
 // made. A layout without copies replaces the stored one as before, which a page from before this sends.
 //
-// No revision is asked for, as the drawings have one (PatchIf): the merge is made here, under the store's
-// lock, against the layout as it is at that moment, so nothing can come between a read and the write.
+// No revision is asked for, as the drawings have one (PatchIf): the merge is made against the layouts as
+// the store has them when it takes the patch, and is made again when they changed meanwhile (Store.patch),
+// so nothing can come between a read and the write.
 func withBases(stored, sent, from json.RawMessage) json.RawMessage {
 	keys, vals, ok := objectOf(sent)
 	_, bases, known := objectOf(from)
@@ -246,9 +255,15 @@ func withBases(stored, sent, from json.RawMessage) json.RawMessage {
 		}
 		// A layout that its sender made is an edit of nothing: what it has goes over the stored one, which
 		// someone else made under the same id, or which is the sender's own from a PATCH that it thinks failed.
+		// And the drawings that a copy has as runs of the layout's own are put back (PackLayout).
+		layout := readNode(mine)
 		for i, b := range list {
 			if string(b) == "null" {
 				list[i] = json.RawMessage("{}")
+			} else if c := readNode(b); c.object() && layout.object() {
+				if whole, err := unpackCopy(c, layout); err == nil { // an error is checkPatch's to refuse
+					list[i] = whole
+				}
 			}
 		}
 		if m, ok := MergeLayouts(list, mine, cur); ok {
