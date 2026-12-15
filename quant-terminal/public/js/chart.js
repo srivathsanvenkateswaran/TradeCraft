@@ -677,7 +677,7 @@ export class ChartPane {
         };
         const s = out.kind === "histogram"
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
-          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
+          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dash ? { lineStyle: LW.LineStyle[out.dash === "dotted" ? "Dotted" : "Dashed"] } : {}), ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
         const vals = res[out.key];
         s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n));
         list.push(s);

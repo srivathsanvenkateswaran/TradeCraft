@@ -52,6 +52,7 @@ type Output struct {
 	Kind      string `json:"kind,omitempty"` // line or histogram
 	Color     string `json:"color,omitempty"`
 	LineWidth int    `json:"lineWidth,omitempty"`
+	Dash      string `json:"dash,omitempty"` // dashed or dotted; "" is solid
 	Dots      bool   `json:"dots,omitempty"` // drawn as dots (Parabolic SAR)
 }
 

@@ -231,77 +231,126 @@ func vstopOf(bars []series.Candle, length int, factor float64) (up, down []float
 	return up, down
 }
 
-// zigzagOf follows the current leg's extreme and calls it a pivot once price has reversed `deviation`
-// percent from it, provided the extreme is at least `depth` bars after the previous pivot. A move through
-// the previous pivot's price before that happens means the pivot was not the end of its swing, so it
-// moves to the new extreme. The line runs straight between pivots and the unconfirmed last leg ends at
-// its latest extreme.
-func zigzagOf(bars []series.Candle, deviation float64, depth float64) []float64 {
+// zigzagOf draws straight legs between pivots, as TradingView's help page describes it. A bar is a pivot high
+// when its high is over those of the legs bars before it and not under those of the legs bars after it, legs being
+// half of depth and at least 2; a pivot low is the mirror of it. The first point is the first pivot. After it an
+// opposite pivot adds a point when it is deviation percent away from the last one, a pivot of the same kind moves
+// the last point when it goes further, and any other is passed over.
+//
+// With project, projected is the leg from the last point to a pivot the bars after it haven't confirmed yet.
+// Before that the last point goes when the price went beyond it without turning deviation percent first (within
+// one bar nobody knows which came first, and the point goes).
+func zigzagOf(bars []series.Candle, deviation, depth float64, project bool) (value, projected []float64) {
 	n := len(bars)
-	out := nans(n)
-	dev := deviation / 100
-	type pivot struct {
+	value, projected = nans(n), nans(n)
+	if h := math.Floor(depth / 2); h >= float64(n) {
+		return value, projected
+	}
+	legs := 2
+	if h := math.Floor(depth / 2); h > 2 {
+		legs = int(h)
+	}
+	type point struct {
 		i     int
 		price float64
+		dir   float64 // 1 a high, -1 a low
 	}
-	var piv []pivot // confirmed pivots, alternating high and low
-	dir, ext, hiI, loI := 0, 0, 0, 0
-	for i := 1; i < n; i++ {
-		b := bars[i]
-		if dir == 0 {
-			if b.High > bars[hiI].High {
-				hiI = i
-			}
-			if b.Low < bars[loI].Low {
-				loI = i
-			}
-			if i > hiI && b.Low <= bars[hiI].High*(1-dev) {
-				piv = append(piv, pivot{hiI, bars[hiI].High})
-				dir, ext = -1, i
-			} else if i > loI && b.High >= bars[loI].Low*(1+dev) {
-				piv = append(piv, pivot{loI, bars[loI].Low})
-				dir, ext = 1, i
-			}
-			continue
-		}
-		last := piv[len(piv)-1]
-		if dir == 1 {
-			if b.High > bars[ext].High {
-				ext = i
-			} else if b.Low <= bars[ext].High*(1-dev) && float64(ext-last.i) >= depth {
-				piv = append(piv, pivot{ext, bars[ext].High})
-				dir, ext = -1, i
-			} else if b.Low < last.price {
-				piv[len(piv)-1] = pivot{i, b.Low}
-				ext = i
-			}
-		} else if b.Low < bars[ext].Low {
-			ext = i
-		} else if b.High >= bars[ext].Low*(1+dev) && float64(ext-last.i) >= depth {
-			piv = append(piv, pivot{ext, bars[ext].Low})
-			dir, ext = 1, i
-		} else if b.High > last.price {
-			piv[len(piv)-1] = pivot{i, b.High}
-			ext = i
-		}
+	// side is bar i's high, or its low with the sign turned, so that further out is always more.
+	highs, lows := make([]float64, n), make([]float64, n)
+	for i := range bars {
+		highs[i], lows[i] = bars[i].High, -bars[i].Low
 	}
-	if dir != 0 && ext > piv[len(piv)-1].i {
-		price := bars[ext].Low
-		if dir == 1 {
-			price = bars[ext].High
+	sides := func(dir float64) []float64 {
+		if dir > 0 {
+			return highs
 		}
-		piv = append(piv, pivot{ext, price})
+		return lows
 	}
-	for k, a := range piv {
-		out[a.i] = a.price
-		if k+1 < len(piv) {
-			b := piv[k+1]
-			for i := a.i + 1; i < b.i; i++ {
-				out[i] = a.price + ((b.price-a.price)*float64(i-a.i))/float64(b.i-a.i)
+	side := func(i int, dir float64) float64 { return sides(dir)[i] }
+	// pivot is whether bar c is a pivot, as far as the bars there are say.
+	pivot := func(c int, dir float64) bool {
+		if c < legs {
+			return false
+		}
+		s := sides(dir)
+		x := s[c]
+		for _, v := range s[c-legs : c] {
+			if !(v < x) {
+				return false
 			}
 		}
+		for _, v := range s[c+1 : min(c+1+legs, n)] {
+			if !(v <= x) {
+				return false
+			}
+		}
+		return true
 	}
-	return out
+	// turned is whether v (a side) is an opposite point deviation percent away from p.
+	turned := func(p point, v float64) bool {
+		price := float64(-p.dir * v)
+		return p.dir*(price-p.price) < 0 && 100*math.Abs(price-p.price)/math.Abs(p.price) >= deviation
+	}
+	var points []point
+	for c := legs; c+legs < n; c++ {
+		for _, dir := range []float64{1, -1} {
+			if !pivot(c, dir) {
+				continue
+			}
+			p := point{c, float64(dir * side(c, dir)), dir}
+			if len(points) == 0 {
+				points = append(points, p)
+				continue
+			}
+			last := &points[len(points)-1]
+			if last.dir == dir {
+				if dir*(p.price-last.price) > 0 {
+					*last = p
+				}
+			} else if turned(*last, side(c, dir)) {
+				points = append(points, p)
+			}
+		}
+	}
+	draw := func(out []float64, a, b point) {
+		for i := a.i; i < b.i; i++ {
+			out[i] = a.price + ((b.price-a.price)*float64(i-a.i))/float64(b.i-a.i)
+		}
+		out[b.i] = b.price
+	}
+	var next *point
+	if project && len(points) > 0 {
+		last := points[len(points)-1]
+		for i := last.i + 1; i < n; i++ {
+			if side(i, last.dir) > last.dir*last.price {
+				points = points[:len(points)-1]
+				break
+			}
+			if turned(last, side(i, -last.dir)) {
+				break
+			}
+		}
+	}
+	if project && len(points) > 0 {
+		last := points[len(points)-1]
+		best := math.Inf(-1)
+		for c := last.i + 1; c < n; c++ {
+			if x := side(c, -last.dir); x > best && turned(last, x) && pivot(c, -last.dir) {
+				best, next = x, &point{c, float64(-last.dir * x), -last.dir}
+			}
+		}
+	}
+	for k, p := range points {
+		if k > 0 {
+			draw(value, points[k-1], p)
+		} else {
+			value[p.i] = p.price
+		}
+	}
+	if next != nil {
+		draw(projected, points[len(points)-1], *next)
+	}
+	return value, projected
 }
 
 // pivotsOf is Pivot Points Standard: each period's levels come from the period before it.

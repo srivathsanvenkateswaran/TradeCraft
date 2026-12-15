@@ -2208,11 +2208,30 @@ export const INDICATORS = [
     group: "Trend",
     overlay: true,
     inputs: [
-      { key: "deviation", label: "Deviation (%)", type: "float", default: 5 },
-      { key: "depth", label: "Depth", type: "int", default: 10 },
+      {
+        key: "deviation",
+        label: "Price deviation for reversals (%)",
+        type: "float",
+        default: 5,
+      },
+      { key: "depth", label: "Pivot legs", type: "int", default: 10 },
+      {
+        key: "project",
+        label: "Calculate projected pivots",
+        type: "select",
+        options: ["On", "Off"],
+        default: "On",
+      },
     ],
-    outputs: [line("value", "Zig Zag", "#2962ff", { lineWidth: 2 })],
-    calc: (bars, p) => ({ value: zigzagOf(bars, p.deviation, p.depth) }),
+    outputs: [
+      line("value", "Zig Zag", "#2962ff", { lineWidth: 2 }),
+      line("projected", "Projected", "#2962ff", {
+        lineWidth: 2,
+        dash: "dashed",
+      }),
+    ],
+    calc: (bars, p) =>
+      zigzagOf(bars, p.deviation, p.depth, p.project !== "Off"),
   },
   {
     id: "volume",
@@ -2764,69 +2783,84 @@ function vstopOf(bars, length, factor) {
   return { up, down };
 }
 
-// Zig Zag: follow the current leg's extreme and call it a pivot once price has reversed `deviation` percent from it,
-// provided the extreme is at least `depth` bars after the previous pivot. A move through the previous pivot's
-// price before that happens means the pivot was not the end of its swing, so it moves to the new extreme.
-// The line runs straight between pivots and the unconfirmed last leg ends at its latest extreme.
-function zigzagOf(bars, deviation, depth) {
+// Zig Zag: straight legs between pivots, as TradingView's help page describes it. A bar is a pivot high when its
+// high is over those of the `legs` bars before it and not under those of the `legs` bars after it, legs being half
+// of `depth` and at least 2; a pivot low is the mirror of it. The first point is the first pivot. After it an
+// opposite pivot adds a point when it is `deviation` percent away from the last one, a pivot of the same kind moves
+// the last point when it goes further, and any other is passed over.
+// With `project`, projected is the leg from the last point to a pivot the bars after it haven't confirmed yet.
+// Before that the last point goes when the price went beyond it without turning `deviation` percent first (within
+// one bar nobody knows which came first, and the point goes).
+function zigzagOf(bars, deviation, depth, project) {
   const n = bars.length,
-    out = new Array(n).fill(N),
-    dev = deviation / 100,
-    piv = []; // confirmed pivots { i, price }, alternating high and low
-  let dir = 0, // 0 no leg yet, 1 rising (tracking the high), -1 falling (tracking the low)
-    ext = 0, // bar of the current leg's extreme
-    hiI = 0,
-    loI = 0; // running high and low while no leg has been confirmed
-  for (let i = 1; i < n; i++) {
-    const b = bars[i];
-    if (dir === 0) {
-      if (b.high > bars[hiI].high) hiI = i;
-      if (b.low < bars[loI].low) loI = i;
-      if (i > hiI && b.low <= bars[hiI].high * (1 - dev)) {
-        piv.push({ i: hiI, price: bars[hiI].high });
-        dir = -1;
-        ext = i;
-      } else if (i > loI && b.high >= bars[loI].low * (1 + dev)) {
-        piv.push({ i: loI, price: bars[loI].low });
-        dir = 1;
-        ext = i;
-      }
-      continue;
+    value = new Array(n).fill(N),
+    projected = new Array(n).fill(N),
+    half = Math.floor(depth / 2),
+    legs = half > 2 ? half : 2;
+  if (half >= n) return { value, projected };
+  // Bar i's high, or its low with the sign turned, so that further out is always more. dir: 1 a high, -1 a low.
+  const side = (i, dir) => (dir > 0 ? bars[i].high : -bars[i].low);
+  // Whether bar c is a pivot, as far as the bars there are say.
+  const pivot = (c, dir) => {
+    if (c < legs) return false;
+    const x = side(c, dir);
+    for (let j = 1; j <= legs; j++) if (!(side(c - j, dir) < x)) return false;
+    for (let j = 1; j <= legs && c + j < n; j++)
+      if (!(side(c + j, dir) <= x)) return false;
+    return true;
+  };
+  // Whether v (a side) is an opposite point `deviation` percent away from p.
+  const turned = (p, v) => {
+    const price = -p.dir * v;
+    return (
+      p.dir * (price - p.price) < 0 &&
+      (100 * Math.abs(price - p.price)) / Math.abs(p.price) >= deviation
+    );
+  };
+  const points = [];
+  for (let c = legs; c + legs < n; c++)
+    for (const dir of [1, -1]) {
+      if (!pivot(c, dir)) continue;
+      const p = { i: c, price: dir * side(c, dir), dir },
+        last = points[points.length - 1];
+      if (!last) points.push(p);
+      else if (last.dir === dir) {
+        if (dir * (p.price - last.price) > 0) points[points.length - 1] = p;
+      } else if (turned(last, side(c, dir))) points.push(p);
     }
-    const last = piv[piv.length - 1];
-    if (dir === 1) {
-      if (b.high > bars[ext].high) ext = i;
-      else if (b.low <= bars[ext].high * (1 - dev) && ext - last.i >= depth) {
-        piv.push({ i: ext, price: bars[ext].high });
-        dir = -1;
-        ext = i;
-      } else if (b.low < last.price) {
-        piv[piv.length - 1] = { i, price: b.low };
-        ext = i;
+  const draw = (out, a, b) => {
+    for (let i = a.i; i < b.i; i++)
+      out[i] = a.price + ((b.price - a.price) * (i - a.i)) / (b.i - a.i);
+    out[b.i] = b.price;
+  };
+  let next = null;
+  if (project && points.length) {
+    const last = points[points.length - 1];
+    for (let i = last.i + 1; i < n; i++) {
+      if (side(i, last.dir) > last.dir * last.price) {
+        points.pop();
+        break;
       }
-    } else if (b.low < bars[ext].low) ext = i;
-    else if (b.high >= bars[ext].low * (1 + dev) && ext - last.i >= depth) {
-      piv.push({ i: ext, price: bars[ext].low });
-      dir = 1;
-      ext = i;
-    } else if (b.high > last.price) {
-      piv[piv.length - 1] = { i, price: b.high };
-      ext = i;
+      if (turned(last, side(i, -last.dir))) break;
     }
   }
-  if (dir !== 0 && ext > piv[piv.length - 1].i)
-    piv.push({
-      i: ext,
-      price: dir === 1 ? bars[ext].high : bars[ext].low,
-    });
-  piv.forEach((a, k) => {
-    out[a.i] = a.price;
-    const b = piv[k + 1];
-    if (b)
-      for (let i = a.i + 1; i < b.i; i++)
-        out[i] = a.price + ((b.price - a.price) * (i - a.i)) / (b.i - a.i);
+  if (project && points.length) {
+    const last = points[points.length - 1];
+    let best = -Infinity;
+    for (let c = last.i + 1; c < n; c++) {
+      const x = side(c, -last.dir);
+      if (x > best && turned(last, x) && pivot(c, -last.dir)) {
+        best = x;
+        next = { i: c, price: -last.dir * x, dir: -last.dir };
+      }
+    }
+  }
+  points.forEach((p, k) => {
+    if (k) draw(value, points[k - 1], p);
+    else value[p.i] = p.price;
   });
-  return out;
+  if (next) draw(projected, points[points.length - 1], next);
+  return { value, projected };
 }
 
 function pivotsOf(bars, period) {

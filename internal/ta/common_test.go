@@ -45,6 +45,9 @@ func col(bars []series.Candle, f func(series.Candle) float64) []float64 {
 // near is the JS tests' near(a, b, tol): |a - b| <= tol * max(1, |b|).
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol*math.Max(1, math.Abs(b)) }
 
+// same is near for series with holes: nothing is the same as nothing.
+func same(a, b, tol float64) bool { return math.IsNaN(a) && math.IsNaN(b) || near(a, b, tol) }
+
 func ok(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func mustCompute(t testing.TB, id string, bars []series.Candle, params map[string]any) *Result {

@@ -1121,10 +1121,17 @@ func builtins() []Def {
 		},
 		{
 			ID: "zigzag", Name: "Zig Zag", Group: "Trend", Overlay: true,
-			Inputs:  []Input{floatIn("deviation", "Deviation (%)", 5), intIn("depth", "Depth", 10)},
-			Outputs: []Output{lineW("value", "Zig Zag", "#2962ff", 2)},
+			Inputs: []Input{
+				floatIn("deviation", "Price deviation for reversals (%)", 5), intIn("depth", "Pivot legs", 10),
+				selIn("project", "Calculate projected pivots", []string{"On", "Off"}, "On"),
+			},
+			Outputs: []Output{
+				lineW("value", "Zig Zag", "#2962ff", 2),
+				{Key: "projected", Label: "Projected", Kind: "line", Color: "#2962ff", LineWidth: 2, Dash: "dashed"},
+			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				return value(zigzagOf(bars, p.Float("deviation"), p.Float("depth")))
+				v, next := zigzagOf(bars, p.Float("deviation"), p.Float("depth"), p.String("project") != "Off")
+				return NewResult().Set("value", v).Set("projected", next), nil
 			},
 		},
 		{

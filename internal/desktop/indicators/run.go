@@ -342,12 +342,14 @@ func lines(d ta.Def, sp Spec, res *ta.Result, n int) ([]Line, int) {
 		if width == 0 {
 			width = 1
 		}
-		dash := ""
+		dash := o.Dash
 		if st := sp.Styles[o.Key]; st != (LineStyle{}) {
 			if st.Width > 0 {
 				width = st.Width
 			}
-			if st.Dash != "solid" {
+			if st.Dash == "solid" {
+				dash = ""
+			} else if st.Dash != "" {
 				dash = st.Dash
 			}
 		}

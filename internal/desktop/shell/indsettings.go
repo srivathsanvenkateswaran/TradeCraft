@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -361,7 +362,7 @@ func newSettingsOutput(o ta.Output, saved string, style indicators.LineStyle) *s
 	if style.Width > 0 {
 		r.width = style.Width
 	}
-	r.dash = slices.Index(dashNames[:], style.Dash)
+	r.dash = slices.Index(dashNames[:], cmp.Or(style.Dash, o.Dash))
 	r.dash = max(r.dash, 0)
 	if c, ok := cssColor(saved); ok {
 		r.color, r.saved = c, saved
