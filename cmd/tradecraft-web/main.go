@@ -52,7 +52,7 @@ func main() {
 func run() {
 	id := clientID()
 	present := webclient.NewPresence(nil, nil)
-	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now}
+	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now, ClientID: id}
 	w := new(app.Window)
 	nav := js.Global().Get("navigator")
 	goos := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent")))
@@ -76,6 +76,8 @@ func run() {
 	watchLeaving(st)
 	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
 	events{
+		client:     id,
+		live:       client,
 		origin:     "http:" + id,
 		state:      st.RemoteChange,
 		indicators: sh.IndicatorsChanged,

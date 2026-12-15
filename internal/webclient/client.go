@@ -32,7 +32,7 @@ type Fetcher interface {
 }
 
 // Client is the shell's Data in a page, and the remote.Transport of the page's state. Its fields aren't
-// changed once it is used, and its methods may be called from any goroutine.
+// changed once it is used, and its methods may be called from any goroutine. It isn't copied once used.
 type Client struct {
 	Fetch Fetcher
 	Dial  func(ctx context.Context, url string) (live.Conn, error) // the browser's WebSocket; nil: polling only
@@ -43,6 +43,12 @@ type Client struct {
 	// looks the same, so the page gives a Now that leaves out the time it was hidden.
 	After func(d time.Duration) <-chan time.Time
 	Now   func() time.Time
+
+	// ClientID is the id of the page's event stream, /api/events?client=<id>, on which the hub's live
+	// prices arrive (live.go). "": the page has no such stream, and every chart keeps itself up to date.
+	ClientID string
+
+	live pageLive
 }
 
 // get asks for path with the query q and decodes the answer into out.

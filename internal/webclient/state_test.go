@@ -233,10 +233,9 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 		var mu sync.Mutex
 		for _, id := range []string{"x", "y"} {
 			g := &gate{Fetcher: c.Fetch, open: make(chan struct{}), came: make(chan string, 8)}
-			own := *c
-			own.Fetch = g
+			own := &Client{Fetch: g}
 			gates[id] = g
-			pages[id] = remote.Open(ctx, remote.Options{Transport: &own, After: never, OnError: func(err error) {
+			pages[id] = remote.Open(ctx, remote.Options{Transport: own, After: never, OnError: func(err error) {
 				mu.Lock()
 				said = append(said, err.Error())
 				mu.Unlock()

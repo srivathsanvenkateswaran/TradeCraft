@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"regexp"
 	"strings"
@@ -255,6 +256,47 @@ func fakeEventSource(t *testing.T) (sources func() js.Value) {
 	`).Invoke()
 	made := js.Global().Get("EventSource").Get("made")
 	return func() js.Value { return made }
+}
+
+// sinkOf records what the stream tells the page's client of the live prices.
+type sinkOf chan string
+
+func (s sinkOf) LiveOpened()        { s <- "live opened" }
+func (s sinkOf) LiveClosed()        { s <- "live closed" }
+func (s sinkOf) LiveEvent(d []byte) { s <- "live " + string(d) }
+
+// The stream is opened with the page's id, and the client of the live prices hears of its opening, its
+// events and its breaking in the order they came.
+func TestTheEventStreamCarriesLivePrices(t *testing.T) {
+	sources := fakeEventSource(t)
+	got := make(sinkOf, 300)
+	events{client: "abcd1234", live: got, origin: "http:abcd1234", opened: func() {}}.listen()
+	src := sources().Index(0)
+	if u := src.Get("url").String(); u != "/api/events?client=abcd1234" {
+		t.Fatalf("the stream was opened at %s", u)
+	}
+	fire := func(name, data string) { src.Get("listeners").Get(name).Invoke(map[string]any{"data": data}) }
+	want := []string{"live opened"}
+	fire("open", "")
+	for i := range 200 {
+		d := fmt.Sprintf(`{"n":%d}`, i)
+		fire("live", d)
+		want = append(want, "live "+d)
+	}
+	src.Set("readyState", 0)
+	fire("error", "")
+	fire("open", "")
+	want = append(want, "live closed", "live opened")
+	for i, w := range want {
+		select {
+		case g := <-got:
+			if g != w {
+				t.Fatalf("event %d was %q, want %q", i, g, w)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %q", w)
+		}
+	}
 }
 
 func TestTheEventStream(t *testing.T) {
