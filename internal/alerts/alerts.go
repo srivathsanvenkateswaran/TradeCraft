@@ -621,8 +621,10 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 	if err := validate(merged); err != nil {
 		return nil, err
 	}
-	if o, ok := backtest.Prop(patch, "lastBars").(*backtest.Object); ok && len(o.Keys()) > 0 {
-		return nil, bad("lastBars is written by the server: an edit can only empty it")
+	if v := backtest.Prop(patch, "lastBars"); !backtest.IsNullish(v) {
+		if o, ok := v.(*backtest.Object); !ok || len(o.Keys()) > 0 {
+			return nil, bad("lastBars is written by the server: an edit can only empty it")
+		}
 	}
 	onOff := onOff(patch)
 	if err := tooLarge(merged); err != nil && !onOff && sizeOf(merged) > sizeOf(a) {

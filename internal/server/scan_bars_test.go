@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,10 +78,13 @@ func TestAScanLoadsWhatItsIndicatorsNeed(t *testing.T) {
 
 // A scan's bars wait behind a chart on screen, live polls, the watchlist and the alerts.
 func TestAScanAsksAtTheScreenersPriority(t *testing.T) {
+	var mu sync.Mutex // a scan loads its symbols at once
 	var got []providers.Priority
 	old := scanCandles
 	t.Cleanup(func() { scanCandles = old })
 	scanCandles = func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		got = append(got, providers.PriorityOf(ctx))
 		return series.Chart{Candles: hourly(500, time.Date(2026, 8, 20, 17, 0, 0, 0, time.UTC))}, nil
 	}

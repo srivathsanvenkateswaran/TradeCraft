@@ -238,13 +238,18 @@ func TestLastBarsAreTheServers(t *testing.T) {
 	if _, err := m.Update("a", obj(t, `{"message":"long list"}`)); err != nil {
 		t.Errorf("an edit of an alert with a long lastBars: %.80v", err)
 	}
+	big := strings.Repeat("x", 100_000)
 	for _, by := range []alerts.Sender{alerts.Host, alerts.Paired} {
-		if _, err := m.UpdateAs("a", obj(t, `{"lastBars":{"X":1}}`), by); err == nil {
-			t.Errorf("%v set lastBars", by)
+		for _, v := range []string{`{"X":1}`, `"` + big + `"`, `["` + big + `"]`, `1e300`, `true`} {
+			if _, err := m.UpdateAs("a", obj(t, `{"lastBars":`+v+`}`), by); err == nil {
+				t.Errorf("%v set lastBars to %.20s", by, v)
+			}
 		}
 	}
-	if _, err := m.Update("a", obj(t, `{"lastBars":{}}`)); err != nil {
-		t.Errorf("emptying lastBars: %v", err)
+	for _, v := range []string{`{}`, `null`} {
+		if _, err := m.Update("a", obj(t, `{"lastBars":`+v+`}`)); err != nil {
+			t.Errorf("lastBars %s: %v", v, err)
+		}
 	}
 }
 

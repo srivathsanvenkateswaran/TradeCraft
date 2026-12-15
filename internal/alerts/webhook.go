@@ -142,6 +142,9 @@ func domainOf(hook string) string {
 		return "an address that can't be read"
 	}
 	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		return u.Scheme + "://[" + host + "]" // an IPv6 address
+	}
 	if net.ParseIP(host) == nil {
 		if labels := strings.Split(strings.TrimSuffix(host, "."), "."); len(labels) > 2 {
 			host = strings.Join(labels[len(labels)-2:], ".")
