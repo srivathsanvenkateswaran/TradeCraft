@@ -48,7 +48,12 @@ test("the browser saves the indicators and the volume setting back unchanged", (
   // init: the settings with the browser's defaults under what the state has; collectPanes: the panes' cfg.
   state.settings = { theme: "dark", volume: true, bars: 3000, utc: false, ...state.settings };
   state.panes = state.panes.map((p) => paneOf(p).cfg);
+  // The indicators and the volume setting are as the file has them, so neither is sent: only the defaults
+  // that the settings didn't have.
   const { patch } = changedKeys(sent, state);
-  assert.deepEqual(patch.panes[0].indicators, file.state.panes[0].indicators);
-  assert.equal(patch.settings.volume, false);
+  assert.deepEqual(state.panes[0].indicators, file.state.panes[0].indicators);
+  assert.equal(patch.panesChanged?.[0]?.indicators, undefined);
+  assert.equal(state.settings.volume, false);
+  assert.equal(Object.hasOwn(patch.settingsChanged, "volume"), false);
+  assert.equal(Object.hasOwn(patch, "panes") || Object.hasOwn(patch, "settings"), false);
 });
