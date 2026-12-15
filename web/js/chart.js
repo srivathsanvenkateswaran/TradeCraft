@@ -13,7 +13,7 @@ import {
 } from "../lib/series.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, withRR, keptByRemoveAll, draggable, draggedHandle, draggedBody } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
-import { chartLook, legendVolume } from "../lib/look.js";
+import { chartLook, legendVolume, outputColour } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
 
@@ -772,13 +772,13 @@ export class ChartPane {
             .map((o) => {
               const v = res[o.key]?.[i];
               return Number.isFinite(v)
-                ? `<span style="color:${ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
+                ? `<span style="color:${esc(outputColour(ind, o))}">${fmtPrice(v)}</span>`
                 : "";
             })
             .join(" ");
       const short =
         /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
-      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
+      html += `<div class="row ind" data-uid="${esc(ind.uid)}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
     }
     for (const note of this.notes || [])
       html += `<div class="row note">${esc(note)}</div>`;

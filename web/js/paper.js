@@ -19,3 +19,13 @@ export function syncBrackets(acct, sym) {
     if (total > held) for (const o of group) o.qty *= held / total;
   }
 }
+
+const SIDES = ["buy", "sell"], TYPES = ["limit", "stop"];
+
+// knownOrders takes out of acct the working orders that no page places: one with another side or type, which
+// would otherwise fill as a stop to sell. It returns acct.
+export function knownOrders(acct) {
+  const known = (o) => SIDES.includes(o?.side) && TYPES.includes(o.type);
+  if (!acct.orders.every(known)) acct.orders = acct.orders.filter(known);
+  return acct;
+}

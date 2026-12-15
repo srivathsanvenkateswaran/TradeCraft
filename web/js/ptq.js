@@ -97,7 +97,7 @@ function resultHtml(r) {
   const [cls, label] = VERDICT[v?.verdict] || ["", "No verdict"];
   const m = r.metrics || {};
   const metric = (k, val) =>
-    `<div class="stat"><div class="k">${k}</div><div class="v">${val ?? "—"}</div></div>`;
+    `<div class="stat"><div class="k">${k}</div><div class="v">${esc(val ?? "—")}</div></div>`;
   const pct = (x) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${x}%`);
   let html = "";
   if (r.provenance !== "real-engine")
@@ -177,7 +177,7 @@ export async function renderPtqTab(el, app, tried = false) {
             ]
               .map(
                 ([k, v]) =>
-                  `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`,
+                  `<div class="stat"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`,
               )
               .join(
                 "",
