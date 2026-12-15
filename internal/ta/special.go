@@ -309,8 +309,10 @@ func pivotsOf(bars []series.Candle, period string) *Result {
 	per := period
 	if per == "auto" {
 		step := int64(86400)
-		if len(bars) > 1 {
-			step = bars[1].Time - bars[0].Time
+		for k := 1; k < len(bars); k++ { // the shortest gap, and not one over a night or a weekend
+			if d := bars[k].Time - bars[k-1].Time; d > 0 && (k == 1 || d < step) {
+				step = d
+			}
 		}
 		switch {
 		case step <= 900:
