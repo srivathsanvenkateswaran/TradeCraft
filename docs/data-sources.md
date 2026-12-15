@@ -151,7 +151,7 @@ the chains: a link whose source is kept reads it first, and its source is asked 
 | Binance | `binance`, or `binance-us` for what Binance.US answered | 1s, 1m, 1h, 1D, and longer ones built from them (Binance's own 3m to 12h, 3D, 1W and 1M stay its own) | The newest bars before an end: older ones there unless the last page came short, which is where the symbol begins |
 | Binance futures | `binance-futures` | as Binance, from 1m | as Binance |
 | Bybit | `bybit` | 1m, 1h, 1D | as Binance |
-| Coinbase | `coinbase` | 1m, 1h, 1D | Its windows hold all bars there are in them; it never says where a symbol begins |
+| Coinbase | `coinbase` | 1m, 1h, 1D | Its windows hold all bars there are in them, from the first it sent on; it never says where a symbol begins |
 | OANDA | `oanda` | 1m, 1h, 1D | The newest `count` before `to`; candles without `mid` stay unknown; fewer than `count` is the first bar, unless it is at OANDA's 2005 |
 | Yahoo | `yahoo` | 1D only | `range=` has older days than it sent; a window has all its days. Rows without an open, close, high or low stay unknown. It begins at `firstTradeDate` |
 | Binance Vision | `binance-vision` | 1m, 1h, 1D | Whole months that are over |
@@ -163,9 +163,10 @@ Angel One aren't kept yet.
 
 A chart from the store is the series its source would have sent: the store's bars cut to as many as the
 source asks for (Binance's limit and one bar, OANDA's 5,000, Coinbase's windows until it has enough,
-Yahoo's 20 years or its window) and built to the chart's interval by the same `finishTf`. A newest bar
-that differs from the kept one by more than half a percent (a split) deletes the symbol's bars at that
-source and asks for the chart again. `TestTheStoreChangesNoChart` loads 13 symbols on 30 intervals with the
+Yahoo's 20 years or its window) and built to the chart's interval by the same `finishTf`. The newest bars
+are asked from five kept bars back; one of those that differs from the kept one by more than half a
+percent (a split, also one applied a day late) deletes the symbol's bars at that source and asks for the
+chart again. `TestTheStoreChangesNoChart` loads 23 symbols on 45 intervals, stand-ins, a resting Yahoo and a switch between Binance's hosts among them, with the
 store and without, first and second loads and pages before a time, and compares them.
 
 The fill (`barstore.Filler`) asks Tiingo and Massive, at backfill priority, for the holes in the last 30

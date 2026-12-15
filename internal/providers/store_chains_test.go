@@ -180,20 +180,35 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 		tfs     []string
 		limit   int
 		storeAs string // a source the store should have bars of afterwards
+		// market, when set, is the fake market for the case: a source down, resting or switching hosts.
+		market func(h func(*http.Request) (*http.Response, error)) func(*http.Request) (*http.Response, error)
+		noSave bool // the second load needn't ask for less (a stand-in's, a switch between hosts)
 	}{
-		{nil, "BINANCE:BTCUSDT", []string{"1h", "2h", "1D", "3D", "4h"}, 1500, "binance"},
-		{nil, "BINANCE:YOUNGUSDT", []string{"1h", "1D"}, 1000, "binance"},
-		{nil, "BINANCE:BTCUSDT.P", []string{"1h", "1D"}, 1500, "binance-futures"},
-		{nil, "BYBIT:BTCUSDT.P", []string{"1h", "1D"}, 1500, "bybit"},
-		{nil, "BYBIT:YOUNGUSDT.P", []string{"1h"}, 1000, "bybit"},
-		{nil, "COINBASE:BTC-USD", []string{"1h", "2h", "1D"}, 1000, "coinbase"},
-		{nil, "COINBASE:YOUNG-USD", []string{"1h"}, 1000, "coinbase"},
-		{[]string{"oanda"}, "OANDA:EUR_USD", []string{"1h", "1D", "2h"}, 1500, "oanda"},
-		{[]string{"oanda"}, "FX:GBPUSD", []string{"1D"}, 1000, "oanda"},
-		{nil, "FX:EURUSD", []string{"1D", "1h"}, 1000, "yahoo"},
-		{nil, "US:AAPL", []string{"1D", "2D", "1W"}, 1500, "yahoo"},
-		{nil, "YAHOO:^GSPC", []string{"1D"}, 3000, "yahoo"},
-		{nil, "YAHOO:YOUNG", []string{"1D"}, 1500, "yahoo"},
+		{nil, "BINANCE:BTCUSDT", []string{"1h", "2h", "1D", "3D", "4h"}, 1500, "binance", nil, false},
+		{nil, "BINANCE:YOUNGUSDT", []string{"1h", "1D"}, 1000, "binance", nil, false},
+		{nil, "BINANCE:BTCUSDT.P", []string{"1h", "1D"}, 1500, "binance-futures", nil, false},
+		{nil, "BYBIT:BTCUSDT.P", []string{"1h", "1D"}, 1500, "bybit", nil, false},
+		{nil, "BYBIT:YOUNGUSDT.P", []string{"1h"}, 1000, "bybit", nil, false},
+		{nil, "COINBASE:BTC-USD", []string{"1h", "2h", "1D"}, 1000, "coinbase", nil, false},
+		{nil, "COINBASE:YOUNG-USD", []string{"1h"}, 1000, "coinbase", nil, false},
+		{[]string{"oanda"}, "OANDA:EUR_USD", []string{"1h", "1D", "2h"}, 1500, "oanda", nil, false},
+		{[]string{"oanda"}, "FX:GBPUSD", []string{"1D"}, 1000, "oanda", nil, false},
+		{nil, "FX:EURUSD", []string{"1D", "1h"}, 1000, "yahoo", nil, false},
+		{nil, "US:AAPL", []string{"1D", "2D", "1W"}, 1500, "yahoo", nil, false},
+		{nil, "YAHOO:^GSPC", []string{"1D"}, 3000, "yahoo", nil, false},
+		{nil, "YAHOO:YOUNG", []string{"1D"}, 1500, "yahoo", nil, false},
+		// Within the minute and the second.
+		{nil, "BINANCE:ETHUSDT", []string{"1m", "1s", "5m"}, 1500, "binance", nil, false},
+		{nil, "COINBASE:ETH-USD", []string{"1m"}, 1000, "coinbase", nil, false},
+		{nil, "BYBIT:ETHUSDT.P", []string{"1m"}, 1000, "bybit", nil, false},
+		// Stand-ins: Coinbase's BTC-USD while Binance is down, Yahoo's gold and CME futures.
+		{nil, "BINANCE:BTCUSD", []string{"1h", "1D"}, 1000, "coinbase BTC-USD", binanceDown, true},
+		{nil, "FX:XAUUSD", []string{"1D", "1h"}, 1000, "", nil, true},
+		{nil, "CME:NQ1!", []string{"1D"}, 1000, "yahoo NQ=F", nil, false},
+		{nil, "NSE:RELIANCE", []string{"1D"}, 1000, "yahoo RELIANCE.NS", nil, false},
+		// Binance.US answers, then binance.com; Yahoo rests and the next source serves.
+		{nil, "BINANCE:SOLUSDT", []string{"1h"}, 1000, "", hostSwitch(), true},
+		{nil, "US:MSFT", []string{"1D"}, 1000, "", yahooResting, true},
 	}
 	var total [2]int // the second loads' requests, with the store and without
 	defer func() { t.Logf("second loads: %d bars sent with the store, %d without", total[0], total[1]) }()
@@ -205,7 +220,11 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 		}
 		for _, tf := range c.tfs {
 			resetState()
-			setHandler(market)
+			if c.market != nil {
+				setHandler(c.market(market))
+			} else {
+				setHandler(market)
+			}
 			s, err := Resolve(t.Context(), c.symbol)
 			if err != nil {
 				t.Fatal(err)
@@ -245,7 +264,10 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 			// never says where a symbol begins.
 			kept := !slices.Contains([]string{"4h", "1W"}, tf) && !(c.symbol == "FX:EURUSD" && tf == "1h") &&
 				!(strings.HasPrefix(c.symbol, "BINANCE:") && slices.Contains([]string{"2h", "3D"}, tf)) && c.symbol != "COINBASE:YOUNG-USD"
-			if kept && asked >= without || !kept && asked != without {
+			kept = kept && !c.noSave && !strings.HasSuffix(tf, "5m") && !(strings.HasPrefix(c.symbol, "FX:XAU") && tf == "1h")
+			if c.noSave {
+				// nothing to say of the requests
+			} else if kept && asked >= without || !kept && asked != without {
 				t.Errorf("%s: the second load had %d bars sent, without the store %d", name, asked, without)
 			}
 			total[0], total[1] = total[0]+asked, total[1]+without
@@ -257,7 +279,10 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 			same("a page that ends in the store", (now-int64(c.limit*3+200)*step)/step*step, 500)
 			same("the load again", 0, c.limit)
 		}
-		if f := stored(t, st, dailyKey(c.storeAs, c.symbol, c.tfs[0])); len(f.Bars) == 0 && c.storeAs != "" {
+		if c.storeAs == "" {
+			continue
+		}
+		if f := stored(t, st, dailyKey(c.storeAs, c.symbol, c.tfs[0])); len(f.Bars) == 0 {
 			t.Errorf("%s: nothing stored under %s", c.symbol, c.storeAs)
 		}
 	}
@@ -265,6 +290,9 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 
 // dailyKey is the store's 1D key of a symbol at source, as its links ask for it (store_chains_test's symbols).
 func dailyKey(source, symbol, interval string) barstore.Key {
+	if src, sym, ok := strings.Cut(source, " "); ok {
+		return barstore.Key{Source: src, Symbol: sym, Interval: interval}
+	}
 	_, t, _ := strings.Cut(symbol, ":")
 	switch source {
 	case "binance-futures", "bybit":
@@ -279,4 +307,41 @@ func dailyKey(source, symbol, interval string) barstore.Key {
 		}
 	}
 	return barstore.Key{Source: source, Symbol: t, Interval: interval}
+}
+
+// binanceDown is a market where none of Binance's hosts answers.
+func binanceDown(h func(*http.Request) (*http.Response, error)) func(*http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		if strings.HasPrefix(r.URL.Host, "binance-") {
+			return status(r, 500, "{}"), nil
+		}
+		return h(r)
+	}
+}
+
+// hostSwitch is a market where only Binance.US answers Binance's first few requests, and binance.com after.
+func hostSwitch() func(h func(*http.Request) (*http.Response, error)) func(*http.Request) (*http.Response, error) {
+	var n atomic.Int32
+	return func(h func(*http.Request) (*http.Response, error)) func(*http.Request) (*http.Response, error) {
+		return func(r *http.Request) (*http.Response, error) {
+			if !strings.HasPrefix(r.URL.Host, "binance-") {
+				return h(r)
+			}
+			us := r.URL.Host == "binance-c.test"
+			if early := n.Add(1) <= 12; early != us {
+				return status(r, 451, "{}"), nil
+			}
+			return h(r)
+		}
+	}
+}
+
+// yahooResting is a market where Yahoo answers 429, so it rests and the next source serves.
+func yahooResting(h func(*http.Request) (*http.Response, error)) func(*http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		if strings.HasPrefix(r.URL.Path, "/v8/finance/chart/") {
+			return status(r, 429, "{}"), nil
+		}
+		return h(r)
+	}
 }
