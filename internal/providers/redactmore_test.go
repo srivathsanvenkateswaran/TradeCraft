@@ -28,17 +28,37 @@ func TestRedactTheOtherSpellings(t *testing.T) {
 	if r := Redact("https://x.example/a?next=https%3A%2F%2Fy.example%2Fb%3Fapi_key%3D" + secret + "%26c%3D1"); !strings.HasSuffix(r, "%26c%3D1") {
 		t.Errorf("the parameter after the key went too: %s", r)
 	}
-	// A key= that is a symbol, as some sites name their ticker parameter, stays: cache keys that differ only
-	// by it stay apart.
-	for _, u := range []string{"https://x.example/quote?key=AAPL", "https://x.example/quote?key=BTCUSDT&tf=1D"} {
-		if r := Redact(u); r != u {
-			t.Errorf("Redact(%s) = %s", u, r)
+}
+
+// A plain parameter's value ends at a plain separator only: an encoded & inside it, or a % that starts no
+// escape, is part of the key. Only a parameter of an encoded URL ends at an encoded &. A key= is redacted
+// whatever its value looks like.
+func TestRedactTakesTheWholeValue(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"https://x/a?token=t%26SECRETTAIL&k=1", "https://x/a?token=REDACTED&k=1"},
+		{"https://x/a?password=p%26SECRETTAIL", "https://x/a?password=REDACTED"},
+		{"https://x/a?apikey=ab%zzSECRETTAIL", "https://x/a?apikey=REDACTED"},
+		{"https://x/a?key=ABC%26SECRETTAIL", "https://x/a?key=REDACTED"},
+		{"https://x/a?key=DEMO12345678", "https://x/a?key=REDACTED"},
+		{"https://x/a?key=AAPL&tf=1D", "https://x/a?key=REDACTED&tf=1D"},
+		{"https://x/a?u=https%3A%2F%2Fy%3Ftoken%3Dab%zzSECRETTAIL%26c%3D1&d=2", "https://x/a?u=https%3A%2F%2Fy%3Ftoken%3DREDACTED%26c%3D1&d=2"},
+		{"https://x/a?u=%3Fa%3D1%26token%3Dab%2BSECRETTAIL%26c%3D1", "https://x/a?u=%3Fa%3D1%26token%3DREDACTED%26c%3D1"},
+	} {
+		if r := Redact(c.in); r != c.want {
+			t.Errorf("Redact(%s) = %s, want %s", c.in, r, c.want)
 		}
 	}
-	if r := Redact("https://x.example/a?key=aB3dE5fG7hJ9kL1m"); strings.Contains(r, "aB3dE5fG7hJ9kL1m") {
-		t.Errorf("a real key= went through: %s", r)
+	// The same with a provider whose own secret field is named key.
+	Register(limitedKey{limited{id: "keyed"}})
+	defer unregister("keyed")
+	if r := Redact("https://x/a?key=DEMO1234"); r != "https://x/a?key=REDACTED" {
+		t.Errorf("with a secret field named key: %s", r)
 	}
 }
+
+type limitedKey struct{ limited }
+
+func (limitedKey) Fields() []KeyField { return []KeyField{{Name: "key", Secret: true}} }
 
 // A quote's error is redacted as the chart's are: a URL that doesn't parse comes back from httpx in full.
 func TestAQuotesErrorIsRedacted(t *testing.T) {
