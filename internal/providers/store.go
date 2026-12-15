@@ -129,6 +129,8 @@ type keeper struct {
 	visionQueue   []visionJob
 	visionSeen    map[visionJob]bool // asked once in this process, whatever came of it
 	visionRunning bool
+	visionStop    context.Context // done once the store is taken away: Vision's downloads end
+	stopVision    context.CancelFunc
 }
 
 // keepJob is one answer to keep, and the begin it says, if any.
@@ -155,6 +157,7 @@ func setStore(s *barstore.Store, held bool) {
 	if s != nil {
 		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}}
 		k.idle = sync.NewCond(&k.mu)
+		k.visionStop, k.stopVision = context.WithCancel(context.Background())
 		// A removed key's bars go with it. The CLI removes a key under the folder's lock; without it, the
 		// key is the app's to remove, and so are its bars.
 		k.unhook = OnForget(func(source string) error {
@@ -165,6 +168,7 @@ func setStore(s *barstore.Store, held bool) {
 		})
 	}
 	if old := storeNow.Swap(k); old != nil {
+		old.stopVision() // what is queued for Vision is dropped, and a download under way ends
 		old.wait()
 		if old.unhook != nil {
 			old.unhook()
@@ -180,6 +184,13 @@ func keyChangedStore(id string) {
 			log.Printf("couldn't clear where %s's bars begin: %v", id, err)
 		}
 	}
+	if fn := fillKeys.Load(); fn != nil {
+		(*fn)(id)
+	}
+}
+
+// keyArrivedStore starts the fill again for a key that the keychain gave only after the start.
+func keyArrivedStore(id string) {
 	if fn := fillKeys.Load(); fn != nil {
 		(*fn)(id)
 	}
@@ -478,7 +489,11 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 	}
 	storeDebug("%s %s %s: %d bars from the store, the newest %d asked of the source", k.Source, k.Symbol, k.Interval, len(old), n)
 	for _, x := range answers {
-		if x.source != "" && x.source != src || x.broken {
+		from := x.source
+		if from == "" {
+			from = r.l.store.source
+		}
+		if from != src || x.broken {
 			// Another exchange answered than the one that was read (Binance.US): what it sent is kept, and the
 			// chart is its own answer alone.
 			r.keepAll(answers)
@@ -726,7 +741,8 @@ var visionPause = time.Second
 func (k *keeper) visionRun() {
 	for {
 		k.mu.Lock()
-		if len(k.visionQueue) == 0 {
+		if len(k.visionQueue) == 0 || k.visionStop.Err() != nil {
+			k.visionQueue = nil
 			k.visionRunning = false
 			k.idle.Broadcast()
 			k.mu.Unlock()
@@ -735,12 +751,15 @@ func (k *keeper) visionRun() {
 		j := k.visionQueue[0]
 		k.visionQueue = k.visionQueue[1:]
 		k.mu.Unlock()
-		ctx := WithPriority(context.Background(), PriorityBackfill)
+		ctx := WithPriority(k.visionStop, PriorityBackfill)
 		get := func(ctx context.Context, u string) ([]byte, error) { return httpx.Get(ctx, u, nil) }
 		if err := barstore.Vision(ctx, k.s, get, j.symbol, j.interval, j.month); err != nil && !quiet(err) {
 			storeDebug("Binance Vision's %s %s of %s: %v", j.symbol, j.interval, j.month.Format("2006-01"), err)
 		}
-		time.Sleep(visionPause)
+		select {
+		case <-k.visionStop.Done():
+		case <-time.After(visionPause):
+		}
 	}
 }
 

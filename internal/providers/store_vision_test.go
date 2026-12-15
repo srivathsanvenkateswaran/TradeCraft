@@ -90,3 +90,32 @@ func slicesHas(urls []string, part string) bool {
 	}
 	return false
 }
+
+// Taking the store away (the server's Stop) doesn't wait for the months queued for Vision.
+func TestStopDoesNotWaitForVision(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	withStore(t, nil)
+	born := int64(1546300800)
+	vf := visionFiles(t, born, binanceKlines(born, hour))
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "data.binance.vision" {
+			select { // a slow download
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return vf(r)
+	})
+	s := sym("BINANCE", "XUSDT")
+	end := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
+	for i := range 4 {
+		chartOf(t, s, "1h", 1000, end-int64(i)*1000*hour*3/2)
+	}
+	start := time.Now()
+	SetStore(nil)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("taking the store away waited %v for Vision's queue", d)
+	}
+}

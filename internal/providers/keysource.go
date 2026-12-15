@@ -107,6 +107,7 @@ func KeyChanged(id string) {
 // for it stays.
 func KeyArrived(id string) {
 	keyIsNew(id)
+	keyArrivedStore(id)
 	if c := catalogues[id]; c != nil {
 		c.keyArrived()
 	}

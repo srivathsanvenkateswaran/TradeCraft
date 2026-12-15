@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"tradecraft/internal/barstore"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 	"tradecraft/internal/store"
@@ -92,7 +94,7 @@ func TestTheNextStartForgetsWhatAKeyLeft(t *testing.T) {
 	_, bars := barsServer(t)
 	keepSome(t, bars, "tiingo") // as if the removal on Windows had left them, and tiingo has no key
 	keepSome(t, bars, "yahoo")
-	forgetUnkeyed(bars)
+	forgetUnkeyed(bars, nil)
 	if bars.Has("tiingo") || !bars.Has("yahoo") {
 		t.Fatalf("tiingo's bars kept %v, yahoo's %v", bars.Has("tiingo"), bars.Has("yahoo"))
 	}
@@ -129,5 +131,64 @@ func TestAChartIsWantedForTheFill(t *testing.T) {
 	defer w.mu.Unlock()
 	if !slices.Equal(w.list, []string{"AAPL chart"}) {
 		t.Fatalf("wanted %v", w.list)
+	}
+}
+
+// slowKeychain is a credential store that may take two seconds to answer, as a locked keychain or one asking
+// the user to allow a new build does.
+type slowKeychain struct {
+	mu   sync.Mutex
+	m    map[string]string
+	hang atomic.Bool
+}
+
+func (k *slowKeychain) Get(service, user string) (string, error) {
+	if k.hang.Load() {
+		time.Sleep(2 * time.Second)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v, ok := k.m[service+"/"+user]
+	if !ok {
+		return "", errors.New("not found")
+	}
+	return v, nil
+}
+
+func (k *slowKeychain) Set(service, user, value string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.m[service+"/"+user] = value
+	return nil
+}
+
+func (k *slowKeychain) Delete(service, user string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.m, service+"/"+user)
+	return nil
+}
+
+// A start whose keychain answers late keeps the bars of a key that is still set.
+func TestASlowKeychainAtStartKeepsTheBars(t *testing.T) {
+	kc := &slowKeychain{m: map[string]string{}}
+	defer keys.StoreInTests(kc, 200*time.Millisecond)()
+	_, bars := barsServer(t)
+	k1, err := keys.Open(keys.Options{DataDir: store.DataDir, ID: "slow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k1.Set("tiingo", map[string]string{"token": madeUp}); err != nil {
+		t.Fatal(err)
+	}
+	k1.Close()
+	keepSome(t, bars, "tiingo")
+	kc.hang.Store(true)
+	k2, _ := keys.Open(keys.Options{DataDir: store.DataDir, ID: "slow"})
+	defer k2.Close()
+	providers.SetKeys(k2)
+	forgetUnkeyed(bars, k2)
+	if !bars.Has("tiingo") {
+		t.Fatal("the bars of a key that is still set were deleted at start")
 	}
 }

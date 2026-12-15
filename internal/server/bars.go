@@ -5,11 +5,13 @@ package server
 import (
 	"log"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"tradecraft/internal/barstore"
 	"tradecraft/internal/instance"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/store"
 )
@@ -50,7 +52,7 @@ func (s *Server) startBars() {
 	s.refill()
 	providers.OnFillKeyChanged(func() { go s.refill() })
 	s.bars.done.Go(func() {
-		forgetUnkeyed(b)
+		forgetUnkeyed(b, s.cfg.Keys)
 		for {
 			if err := b.Evict(); err != nil {
 				log.Printf("the bar store couldn't keep to its size: %v", err)
@@ -127,9 +129,20 @@ func (s *Server) stopBars() {
 
 // forgetUnkeyed deletes what the store has of sources that take a key and have none: a removal that couldn't
 // delete everything, as Windows refuses to delete a file another process reads, is finished at the next start.
-func forgetUnkeyed(b *barstore.Store) {
+//
+// A key that k still records is kept, whatever the keychain says: at a start it may answer late, which reads
+// as no key. A key that was removed is no longer recorded.
+func forgetUnkeyed(b *barstore.Store, k *keys.Keys) {
+	var recorded []string
+	if k != nil {
+		recorded = k.Providers()
+	}
 	for _, p := range providers.All() {
-		if p.Fields() == nil || providers.KeyStateOf(p).State != providers.StateNotSet || !b.Has(p.ID()) {
+		id := p.ID()
+		if slices.Contains(recorded, id) || id == "massive" && slices.Contains(recorded, "polygon") {
+			continue
+		}
+		if p.Fields() == nil || providers.KeyStateOf(p).State != providers.StateNotSet || !b.Has(id) {
 			continue
 		}
 		if err := b.Forget(p.ID()); err != nil {

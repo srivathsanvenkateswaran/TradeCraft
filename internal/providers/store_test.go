@@ -403,3 +403,66 @@ func TestStoredDailyIsOneSourcesBars(t *testing.T) {
 		t.Fatalf("wanted %v", w.list)
 	}
 }
+
+// klinesPriced is binanceKlines with every price close, which says which exchange answered.
+func klinesPriced(born, step int64, close string) func(r *http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		n, _ := strconv.Atoi(q.Get("limit"))
+		endMs := time.Now().UnixMilli()
+		if e := q.Get("endTime"); e != "" {
+			endMs, _ = strconv.ParseInt(e, 10, 64)
+		}
+		last := floorDiv(endMs/1000, step) * step
+		rows := [][]any{}
+		for at := max(born, last-int64(n-1)*step); at <= last; at += step {
+			rows = append(rows, []any{at * 1000, close, close, close, close, "10"})
+		}
+		return jsonResp(r, 200, rows), nil
+	}
+}
+
+// Binance.US answered and its bars were kept; then it fails once and binance.com answers the newest bars.
+// The chart is binance.com's alone, never the two exchanges' bars together.
+func TestBinanceUSThenGlobalIsNotMixed(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 3000*hour) / hour * hour
+	us, global := klinesPriced(born, hour, "100.2"), klinesPriced(born, hour, "100")
+	var globalUp atomic.Bool
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "binance-c.test" {
+			if globalUp.Load() {
+				return status(r, 500, "{}"), nil
+			}
+			return us(r)
+		}
+		if globalUp.Load() {
+			return global(r)
+		}
+		return status(r, 451, "{}"), nil
+	})
+	s := sym("BINANCE", "XUSDT")
+	chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	globalUp.Store(true)
+	got := chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	SetStore(nil)
+	want := chartOf(t, s, "1h", 500, 0)
+	SetStore(st)
+	sameBars(t, "Binance.US, then binance.com", got.Candles, want.Candles)
+}
+
+// A fill source's key that the keychain gave only after the start starts the fill again.
+func TestALateKeyStartsTheFill(t *testing.T) {
+	var n atomic.Int32
+	OnFillKeyChanged(func() { n.Add(1) })
+	defer OnFillKeyChanged(nil)
+	KeyArrived("tiingo")
+	KeyArrived("binance")
+	if n.Load() != 1 {
+		t.Fatalf("the fill started again %d times, want once", n.Load())
+	}
+}
