@@ -411,11 +411,14 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// keepOpenSettings closes the chart's and an indicator's settings as their Ok does. Both write what was
+// keepOpenSettings closes the chart's, an indicator's and a compare's settings as their Ok does. They write what was
 // changed only when they close, and the chart has been showing it: a window that goes keeps it, as
 // tradingview.com keeps a change from when it is made.
 func (s *Shell) keepOpenSettings() {
 	s.closeSettings(true)
+	if s.cmpSettings.open {
+		s.closeCompareSettings(true)
+	}
 	s.chartSettings.dialog.Close(&s.host)
 }
 
