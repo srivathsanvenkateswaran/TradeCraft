@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,8 @@ import (
 // reset a daily or monthly quota (Tiingo's, FMP's, CoinGecko's). Days and months are UTC. Keys the file has
 // that this version doesn't know are kept.
 type Usage struct {
+	writing sync.Mutex // one write of the file at a time, and Close after the last; taken before mu
+
 	mu   sync.Mutex
 	path string // "" keeps the counts in memory only
 	// readOnly: Add doesn't write the file by itself; whoever holds the data folder's lock calls Flush (the
@@ -158,6 +161,15 @@ func (u *Usage) Add(source string, n int) error { return u.addAt(source, n, 0, t
 
 // addAt counts n requests and bytes received from source at now, and writes the file at most once a second.
 func (u *Usage) addAt(source string, n int, bytes int64, now time.Time) error {
+	if u.count(source, n, bytes, now) {
+		return u.Flush()
+	}
+	return nil
+}
+
+// count is addAt's counting, and reports whether the file is due: the caller that hears so writes it, and the
+// others go on.
+func (u *Usage) count(source string, n int, bytes int64, now time.Time) (due bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	r := u.row(source, now)
@@ -168,12 +180,13 @@ func (u *Usage) addAt(source string, n int, bytes int64, now time.Time) error {
 	u.dirty = true
 	if u.readOnly {
 		u.deltas = append(u.deltas, usageDelta{source, n, bytes, now})
-		return nil
+		return false
 	}
-	if u.path != "" && time.Since(u.flushed) >= time.Second {
-		return u.flushLocked()
+	if u.path == "" || u.closed || time.Since(u.flushed) < time.Second {
+		return false
 	}
-	return nil
+	u.flushed = time.Now()
+	return true
 }
 
 // setAtLeast raises source's count for the window of per to n, the provider's own count (a quota header).
@@ -222,11 +235,7 @@ func (u *Usage) counts(source string, window time.Duration, now time.Time) (requ
 }
 
 // Flush writes the counts if they changed since the last write.
-func (u *Usage) Flush() error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.flushLocked()
-}
+func (u *Usage) Flush() error { return u.flush(false) }
 
 // Unsaved reports whether there are counts Flush would write.
 func (u *Usage) Unsaved() bool {
@@ -235,17 +244,28 @@ func (u *Usage) Unsaved() bool {
 	return u.dirty && u.path != ""
 }
 
-// Close writes what is left.
-// After it, counts stay in memory: the process is about to free the data folder for the next one.
-func (u *Usage) Close() error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	err := u.flushLocked()
-	u.closed = true
-	return err
+// Close waits for a write that is under way and writes what is left. After it, counts stay in memory: the
+// process is about to free the data folder for the next one.
+func (u *Usage) Close() error { return u.flush(true) }
+
+// Sweep removes the temporary files of writes that a crash left unfinished. Only for the process that holds
+// the data folder's lock, before it counts: to any other they may be a write under way.
+func (u *Usage) Sweep() {
+	dir, prefix := filepath.Dir(u.path), filepath.Base(u.path)+".tmp-"
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), prefix) {
+			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+				log.Printf("couldn't remove %s, left by a write that didn't finish: %v", f.Name(), err)
+			}
+		}
+	}
 }
 
 var tempSeq atomic.Int64
+
+// syncFile puts a write on the disk; a test makes it slow.
+var syncFile = (*os.File).Sync
 
 // usageTemp is a name for one write of path's next version: this process's and this write's own, so that
 // two processes writing at once (the app and a CLI that took the lock after it) never share one.
@@ -253,14 +273,36 @@ func usageTemp(p string) string {
 	return fmt.Sprintf("%s.tmp-%d-%d", p, os.Getpid(), tempSeq.Add(1))
 }
 
-func (u *Usage) flushLocked() error {
-	if u.path == "" || !u.dirty || u.closed {
-		return nil
+// flush writes the counts if they changed, and with last is the last to. The disk is waited for without mu,
+// so requests go on counting; what they count is the next write's.
+func (u *Usage) flush(last bool) error {
+	u.writing.Lock()
+	defer u.writing.Unlock()
+	b, deltas, err := u.snapshot(last)
+	if b == nil || err != nil {
+		return err
 	}
+	if err = writeUsage(u.path, b); err != nil {
+		u.mu.Lock()
+		u.dirty, u.deltas = true, append(deltas, u.deltas...) // the next write's again
+		u.mu.Unlock()
+	}
+	return err
+}
+
+// snapshot is the file's next version, nil when there is nothing to write, and the read-only counts in it.
+func (u *Usage) snapshot(last bool) (b []byte, deltas []usageDelta, err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.path == "" || !u.dirty || u.closed {
+		u.closed = u.closed || last
+		return nil, nil, nil
+	}
+	u.closed = last
 	if u.readOnly {
-		deltas := u.deltas
+		deltas = u.deltas
 		if err := u.load(); err != nil {
-			return err
+			return nil, nil, err
 		}
 		for _, d := range deltas {
 			r := u.rows[d.source]
@@ -291,31 +333,34 @@ func (u *Usage) flushLocked() error {
 		doc[k] = v
 	}
 	doc["sources"] = u.rows
-	b, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
+	if b, err = json.MarshalIndent(doc, "", "  "); err != nil {
+		return nil, nil, err
 	}
+	u.dirty, u.flushed = false, time.Now()
+	return append(b, '\n'), deltas, nil
+}
+
+// writeUsage replaces the file at path with b.
+func writeUsage(path string, b []byte) error {
 	// The new version is on the disk before it takes the file's name, so a crash leaves the old one or the
 	// new one, never half of one.
-	tmp := usageTemp(u.path)
+	tmp := usageTemp(path)
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(b, '\n'))
+	_, err = f.Write(b)
 	if err == nil {
-		err = f.Sync()
+		err = syncFile(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, u.path)
+		err = os.Rename(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)
-		return err
 	}
-	u.dirty, u.flushed = false, time.Now()
-	return nil
+	return err
 }

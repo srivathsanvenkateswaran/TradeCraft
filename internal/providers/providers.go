@@ -92,8 +92,16 @@ type HealthEntry struct {
 	// Resting is when a source that is resting comes back, and RestingWhy why it rests (limit.go).
 	Resting    string `json:"resting,omitempty"`
 	RestingWhy string `json:"restingWhy,omitempty"`
-	// RestingHost is the one host that rests, when the source's other hosts still serve.
-	RestingHost string `json:"restingHost,omitempty"`
+	// RestingHosts are the hosts that rest one by one, while the source itself doesn't (Binance's); nil for
+	// none. A pointer, so that entries can be compared.
+	RestingHosts *[]RestingHost `json:"restingHosts,omitempty"`
+}
+
+// RestingHost is one host of a source that rests, until when and why.
+type RestingHost struct {
+	Host  string `json:"host"`
+	Until string `json:"until"`
+	Why   string `json:"why"`
 }
 
 var (
@@ -130,12 +138,19 @@ func Health() map[string]HealthEntry {
 	for _, r := range Resting() {
 		e, ok := out[r.Source]
 		if !ok {
-			e = HealthEntry{OK: false, At: isoNow()}
+			// Nothing it was asked for has failed, as far as anybody recorded. A host alone, or a source that is
+			// only part of another's link (Binance.US), isn't a source failing: the link's own entry says that.
+			p := lookup(r.Source)
+			e = HealthEntry{OK: r.Host != "" || p != nil && declared(p).Within != "", At: isoNow()}
 		}
-		if e.Resting != "" && e.RestingHost == "" {
-			continue // the whole source rests; a host's own rest says less
+		if r.Host != "" {
+			if e.RestingHosts == nil {
+				e.RestingHosts = new([]RestingHost)
+			}
+			*e.RestingHosts = append(*e.RestingHosts, RestingHost{r.Host, isoTime(r.Until), r.Why})
+		} else {
+			e.Resting, e.RestingWhy = isoTime(r.Until), r.Why
 		}
-		e.Resting, e.RestingWhy, e.RestingHost = isoTime(r.Until), r.Why, r.Host
 		out[r.Source] = e
 	}
 	return out

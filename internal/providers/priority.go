@@ -39,7 +39,10 @@ func PriorityOf(ctx context.Context) Priority {
 }
 
 // priorityBox is the priority of one shared fetch, raised by each caller that joins it.
-type priorityBox struct{ p atomic.Int32 }
+type priorityBox struct {
+	p       atomic.Int32
+	callers int // under boxMu
+}
 
 type boxKey struct{}
 
@@ -49,9 +52,9 @@ var (
 )
 
 // sharePriority is ctx for the fetch of key, which callers asking for key at the same time share through
-// the cache: the first caller's fetch carries a box with its priority, and each later caller raises the box
-// to its own when that is higher, so a chart joining a watchlist's fetch doesn't wait at the watchlist's
-// priority. release ends the first caller's box.
+// the cache: they share a box with the highest of their priorities, so a chart joining a watchlist's fetch
+// doesn't wait at the watchlist's priority. Each caller's ctx carries the box, as any of them may be the one
+// that reaches the cache first and fetches. release ends the caller's part; the box goes with the last one.
 func sharePriority(ctx context.Context, key string) (_ context.Context, release func()) {
 	p := PriorityOf(ctx)
 	boxMu.Lock()
@@ -61,6 +64,7 @@ func sharePriority(ctx context.Context, key string) (_ context.Context, release 
 		b.p.Store(int32(p))
 		boxes[key] = b
 	}
+	b.callers++
 	boxMu.Unlock()
 	if joined {
 		for {
@@ -73,11 +77,10 @@ func sharePriority(ctx context.Context, key string) (_ context.Context, release 
 				break
 			}
 		}
-		return ctx, func() {}
 	}
 	return context.WithValue(ctx, boxKey{}, b), func() {
 		boxMu.Lock()
-		if boxes[key] == b {
+		if b.callers--; b.callers == 0 {
 			delete(boxes, key)
 		}
 		boxMu.Unlock()

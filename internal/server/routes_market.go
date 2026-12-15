@@ -28,6 +28,7 @@ func init() {
 			log.Printf("couldn't read usage.json, so the sources' daily and monthly counts start from zero: %v", err)
 			providers.SetLimiter(providers.NewLimiter(nil))
 		} else {
+			u.Sweep()
 			s.usage = u
 			providers.SetLimiter(providers.NewLimiter(u))
 		}

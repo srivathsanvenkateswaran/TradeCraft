@@ -59,11 +59,13 @@ A source that asks to wait rests: a 429 with `Retry-After` for the time given, B
 provider's 401 or 429 a minute or its longer `Retry-After`. Binance rests by host: a refusal from api.binance.com
 rests that host, and its market-data mirror and Binance.US go on serving. A resting source isn't asked; the
 chain's next source serves, and `/api/health` lists the source under `providers` with `resting` (the time it
-comes back), `restingWhy` and, when one host rests alone, `restingHost`.
+comes back) and `restingWhy`, and Binance's resting hosts under `restingHosts`, each with its `host`, `until` and
+`why`.
 
 Daily and monthly counts are kept in `data/usage.json`, written at most once a second by the process that
 holds the data folder's lock and at its stop; a request that ends after the stop counts in memory only. Each
-write goes to a temporary file of its own, synced, then renamed over the old one. A budget (a limit marked `Budget`, none of today's sources has
+write goes to a temporary file of its own, synced, then renamed over the old one; the server removes those that
+a crash left behind when it starts. A budget (a limit marked `Budget`, none of today's sources has
 one) refuses a request over it with the time it counts again; a provider that reports its own count
 (`X-RateLimit-Limit` and `X-RateLimit-Remaining`) raises ours to it. A `usage.json` that can't be read is
 kept as `usage.json.bad-<time>` and counting starts again.
