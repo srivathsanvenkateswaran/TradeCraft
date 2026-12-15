@@ -67,8 +67,9 @@ if ($Zip) {
         & $Wix build (Join-Path $PSScriptRoot 'tradecraft.wxs') -arch $Arch -o $target -pdbtype none -intermediatefolder $work `
             -d "Version=$numeric" -d "BundleId=$BundleId" -d "Exe=$((Resolve-Path $Exe).Path)" -d "Root=$root" -d "Notices=$notices" | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'package.ps1: wix build failed' }
-        # Windows Installer's own checks. ICE61 warns that a same-version upgrade is allowed, which it is on purpose.
-        & $Wix msi validate $target -sice ICE61 -intermediatefolder $work | Out-Host
+        # Windows Installer's own checks. Two warn of what is meant here: ICE61 of an upgrade between equal
+        # versions, ICE91 of files that a per-machine install would not give to every user.
+        & $Wix msi validate $target -sice ICE61 -sice ICE91 -intermediatefolder $work | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'package.ps1: the MSI does not pass validation' }
     } finally { Remove-Item -Recurse -Force $work }
 }

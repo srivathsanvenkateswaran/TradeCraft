@@ -23,6 +23,8 @@ $ErrorActionPreference = 'Stop'
 foreach ($f in $Msi, $Msi2, $Older, $Release) {
     if (-not (Test-Path -PathType Leaf $f)) { throw "install-test.ps1: $f is not there" }
 }
+# msiexec takes a / inside a path for the start of a switch.
+$Msi, $Msi2, $Older, $Release = $Msi, $Msi2, $Older, $Release | ForEach-Object { (Resolve-Path $_).Path }
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'install-test.ps1: it installs and removes TradeCraft for this user, and runs on GitHub Actions only' }
 
 $folder = Join-Path $env:LOCALAPPDATA 'Programs\TradeCraft'
@@ -133,8 +135,12 @@ Write-Host '--- The package asks for no administrator'
 $installer = New-Object -ComObject WindowsInstaller.Installer
 foreach ($f in $Msi, $Msi2, $Release) {
     # Property 15 is the word count; its bit 8 says that no elevated privileges are needed.
-    Assert (($installer.SummaryInformation((Resolve-Path $f).Path, 0).Property(15) -band 8) -ne 0) "$(Split-Path -Leaf $f) is marked as needing no elevation"
+    Assert (($installer.SummaryInformation($f, 0).Property(15) -band 8) -ne 0) "$(Split-Path -Leaf $f) is marked as needing no elevation"
 }
+# The packages stay open until these objects are collected.
+$installer = $null
+[GC]::Collect()
+[GC]::WaitForPendingFinalizers()
 
 Write-Host '--- A first install, of the release candidate'
 Assert ((Invoke-Msi 'install-rc' "/i `"$Msi`" /qn") -eq 0) 'the install succeeds'
