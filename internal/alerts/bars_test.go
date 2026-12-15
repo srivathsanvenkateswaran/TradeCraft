@@ -308,3 +308,24 @@ func TestLateVolumeAndNaNsJoinOn(t *testing.T) {
 		}
 	}
 }
+
+// An alert goes by the bars that its own indicators need, and not by the most that another alert on its symbol
+// needs: On Balance Volume, which counts from the first bar, has the same value beside a weekly VWAP as alone.
+func TestAnAlertGoesByItsOwnBars(t *testing.T) {
+	src := &source{bars: walk(50000, 60, thursday)}
+	m := sourced(t, src)
+	add(t, m, `{"symbol":"BTCUSDT","tf":"1m","indicators":{"v":{"id":"vwap","params":{"anchor":"week"}}},"conditions":[{"left":"v","op":"<","right":0}]}`)
+	spec := `{"id":"obv"}`
+	inds := obj(t, `{"x":`+spec+`}`)
+	own := alerts.NeedsOf(inds, []any{obj(t, `{"left":"x","op":">","right":0}`)}, "BTCUSDT", "1m").Load(m.Now())
+	r, err := ta.Compute("obv", src.bars[len(src.bars)-own:], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := r.Get("value")
+	a := add(t, m, isValue("1m", spec, "value", line[len(line)-1], ""))
+	evaluate(t, m)
+	if len(firedFor(m, a)) != 1 {
+		t.Errorf("OBV beside a weekly VWAP isn't the one of its own %d bars (%q)", own, errorOn(m, a))
+	}
+}

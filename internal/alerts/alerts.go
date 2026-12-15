@@ -83,6 +83,7 @@ type Manager struct {
 
 	flightMu sync.Mutex
 	flight   *flight
+	edits    uint64           // with m.mu: how often an alert was added, edited or deleted, or all loaded
 	kept     map[string]*kept // by symbol and timeframe; only a check, one at a time, uses it
 
 	loopMu sync.Mutex
@@ -127,6 +128,7 @@ func (m *Manager) Load() {
 	a, l := readList("alerts"), readList("alert-log")
 	m.mu.Lock()
 	m.alerts, m.log = a, l
+	m.edits++
 	m.mu.Unlock()
 }
 
@@ -542,6 +544,7 @@ func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.alerts = append(m.alerts, a)
+	m.edits++
 	if err := m.save(); err != nil {
 		return nil, err
 	}
@@ -618,6 +621,7 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 		a.Set(k, backtest.Clone(backtest.Prop(patch, k)))
 	}
 	a.Set("id", id)
+	m.edits++
 	if by == Paired || was && onOff {
 		a.Set(pairedMark, true)
 	} else {
@@ -647,6 +651,7 @@ func (m *Manager) Remove(id string) error {
 		}
 	}
 	m.alerts = kept
+	m.edits++
 	return m.save()
 }
 
@@ -886,10 +891,24 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		if k == nil {
 			continue
 		}
+		// The conditions are worked out on copies, without m.mu, and again with it for an alert that was added,
+		// edited or deleted meanwhile.
+		m.mu.Lock()
+		edits, copies := m.edits, cloneList(g.alerts)
+		m.mu.Unlock()
+		now := m.now()
+		verdicts := make([]verdict, len(copies))
+		for i, a := range copies {
+			verdicts[i] = judge(a, k, g.needs[i].Of(k.id), now)
+		}
 		m.mu.Lock()
 		for i, a := range g.alerts {
 			checked[a] = true
-			if err := m.check(a, k, g.needs[i].Of(k.id), g.symbol); err != nil && failed[a] == "" {
+			v := verdicts[i]
+			if m.edits != edits { // fire lets go of m.mu while a webhook is sent
+				v = judge(a, k, g.needs[i].Of(k.id), now)
+			}
+			if err := m.settle(a, v, g.symbol); err != nil && failed[a] == "" {
 				failed[a] = err.Error()
 			}
 		}
@@ -941,55 +960,74 @@ func (m *Manager) bars(ctx context.Context, g *group) *kept {
 	return k
 }
 
-// check evaluates one alert on one symbol's bars. A condition whose indicators the bars give no value on its
-// bar is neither true nor false: with match "all" the alert doesn't fire, with "any" the others may fire it, and
-// the error says why. Call with m.mu held.
-func (m *Manager) check(a *backtest.Object, k *kept, needs Needs, symbol string) error {
-	bars := k.bars
+// verdict is what an alert's conditions say on the bar that its trigger goes by.
+type verdict struct {
+	bars  []series.Candle // the bars it went by
+	ok    bool
+	err   error // a condition that can't be built or tested
+	short error // why a condition's indicators have no value there
+}
+
+// judge works out a's conditions on the bars that its own indicators need of k's, at now. A condition whose
+// indicators the bars give no value on its bar is neither true nor false: with match "all" the alert doesn't
+// fire, with "any" the others may fire it, and short says why. It only reads a, so it runs on a copy without
+// m.mu: an indicator over many bars takes time, and the API waits while m.mu is held.
+func judge(a *backtest.Object, k *kept, needs Needs, now time.Time) (v verdict) {
+	bars, first := k.bars, k.first
+	if w := needs.Load(now); w < len(bars) {
+		bars, first = bars[len(bars)-w:], false // what this alert needs, not the most of its symbol's alerts
+	}
+	v.bars = bars
+	i := len(bars) - 1
+	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
+		i = len(bars) - 2
+	}
 	var inds any
-	if v := backtest.Prop(a, "indicators"); !backtest.IsNullish(v) {
-		inds = v
+	if x := backtest.Prop(a, "indicators"); !backtest.IsNullish(x) {
+		inds = x
 	}
 	build := backtest.ConditionFn(bars, inds, nil)
-	conds := ConditionsOf(a)
-	var tests []backtest.Test
-	for _, c := range conds {
-		t, err := build(c)
-		if err != nil {
-			return err
-		}
-		tests = append(tests, t)
-	}
 	anyMatch := backtest.Prop(a, "match") == "any"
 	tf := backtest.String(backtest.Prop(a, "tf"))
-	var short error
-	test := func(i int) (bool, error) {
-		some, all := false, true
-		for j, t := range tests {
-			if why := needs.Short(conds[j], bars, i, k.first, tf); why != "" {
-				if short == nil {
-					short = errors.New(why)
-				}
-				all = false
-				continue
-			}
-			ok, err := t(i)
-			if err != nil {
-				return false, err
-			}
-			some, all = some || ok, all && ok
+	some, all := false, true
+	for _, c := range ConditionsOf(a) {
+		t, err := build(c)
+		if err != nil {
+			v.err = err
+			return v
 		}
-		if anyMatch {
-			return some, nil
+		if why := needs.Short(c, bars, i, first, tf); why != "" {
+			if v.short == nil {
+				v.short = errors.New(why)
+			}
+			all = false
+			continue
 		}
-		return all, nil
+		ok, err := t(i)
+		if err != nil {
+			v.err = err
+			return v
+		}
+		some, all = some || ok, all && ok
 	}
-	fired, err := m.decide(a, bars, symbol, test)
-	if err == nil && fired != nil {
+	v.ok = all
+	if anyMatch {
+		v.ok = some
+	}
+	return v
+}
+
+// settle fires a if v holds and its trigger lets it, and returns what a's error is to say. Call with m.mu held.
+func (m *Manager) settle(a *backtest.Object, v verdict, symbol string) error {
+	if v.err != nil {
+		return v.err
+	}
+	fired, err := m.decide(a, v.bars, symbol, func(int) (bool, error) { return v.ok, nil })
+	if err == nil {
 		err = fired
 	}
 	if err == nil {
-		err = short
+		err = v.short
 	}
 	return err
 }
