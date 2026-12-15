@@ -449,7 +449,7 @@ type appliedPart struct {
 
 // swapByUID takes out of cur the entries of out and puts the entries of in at their places, each unless cur
 // has it already. An entry in both lists, one that the change left alone, and what is in neither, stays as it
-// is in cur.
+// is in cur: there, or gone where another window removed it.
 func swapByUID(cur, out, in []state.Indicator) ([]state.Indicator, bool) {
 	changed := false
 	kept := slices.DeleteFunc(cloneIndicators(cur), func(x state.Indicator) bool {
@@ -461,7 +461,8 @@ func swapByUID(cur, out, in []state.Indicator) ([]state.Indicator, bool) {
 		return false
 	})
 	for i, e := range in {
-		if slices.ContainsFunc(kept, func(x state.Indicator) bool { return sameIndicator(x, e) }) {
+		same := func(x state.Indicator) bool { return sameIndicator(x, e) }
+		if slices.ContainsFunc(kept, same) || slices.ContainsFunc(out, same) {
 			continue
 		}
 		kept = slices.Insert(kept, min(i, len(kept)), cloneIndicators([]state.Indicator{e})...)
