@@ -3369,6 +3369,7 @@ The card is 200.9 × 379 at 772.3, 40 (6 under the button's bottom, 2 under the 
 | The start line | the pane's full height, **2 px wide, #2962ff**, at the centre of the bar under the pointer, snapping to bars; its time label on the time axis, "Re: Fri 06 Nov '26", white on #2962ff |
 | Dimming | the bars right of the line at about **30 %** of their colour (volume #12534d → #081817); candles and volume alike; the last-price line and the "D" marker fade too |
 | Cursor | scissors, drawn on the canvas at the line; the legend reads the bar under the line |
+| Select bar while picking | pressed: #303030 fill, the text and icon unchanged (the dark theme; the light theme's isn't measured and has its usual open fill, P) |
 | Esc | ends the picking ("Select bar" loses its pressed look); the toolbar and the pressed Replay button stay; the toolbar's × ("Exit Bar Replay") or the Replay button closes it |
 | The toolbar | `[data-name=replay-bottom-toolbar]` 746 × 49 at 56, 700 (the chart pane's width), under the pane, over the bottom bar's range row; black, a 1 px #222222 line, an inner row of 48. Buttons all 38 high: "Select bar" 110.6 wide (a 28 icon, 14px text, 5 padding) with a 24 × 38 caret for the start menu (its fill when open #303030-like, radius 6); a separator 9 wide with a 1 × 22 #808080 line; Play; Forward; Replay speed ("1x"); Update interval (shows "D"); a separator; Jump to real-time chart; at the far right Exit Bar Replay (×). No step back. Disabled buttons before a start are dimmed. The controls are centred in the row with 50 px fades at both ends when they overflow |
 | Not opened | the start menu's rows, the speed and interval lists, the mode labels, the Select date dialog, the replay watermark, legend and clock in replay (they need a started session): (P) stays for those |
@@ -3404,6 +3405,11 @@ The window page `app/window/index.html` and the tab menu page; one tab. Replaces
 | Esc while picking, after Replay was pressed | the toolbar and the pressed button stay | as measured |
 | Tab menu, dark values | the strip's, + button's, caption buttons' and menu's fills and lines are the dark theme's only | the light theme wasn't measured |
 | The tab title's logo | no symbol logo | TradeCraft has no logo images |
+| The pointer while picking a replay start | the crosshair is hidden and a pair of scissors of our own is drawn at the line | the pointer can be hidden and drawn (Gio's CursorNone), and TradingView's cursor image isn't copied |
+| The replay's update interval | "Auto" where TradingView shows "D" | TradeCraft's Auto steps by the chart's interval, or the largest that divides all charts' |
+| Every tab's price | one request every 5 s for the distinct symbols of the tabs in visible windows; none while every window is hidden or minimised | TradingView Desktop's own refresh rate wasn't measured (P) |
+| A tab's price in a replay | the replay's last bar's close, with no change | the change would have to be read from the day before the cut, which a tab doesn't load |
+| Layouts dialog, the sort button's mark | an arrow with three lines, drawn here | no icon is copied |
 
 ## Not seen
 

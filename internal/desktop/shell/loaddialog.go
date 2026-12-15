@@ -3,12 +3,15 @@ package shell
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
@@ -250,7 +253,7 @@ func (s *Shell) layoutLoadDialog(gtx layout.Context) layout.Dimensions {
 	}
 	in := (sort - gtx.Dp(loadDeleteIcon)) / 2
 	ic := op.Offset(image.Pt(in, in)).Push(gtx.Ops)
-	icons.ArrowUp.Draw(gtx, loadDeleteIcon, s.th.Text)
+	sortIcon(gtx, loadDeleteIcon, s.th.Text)
 	ic.Pop()
 	d.sort.Layout(gtx, s.th, box.Size(), loadDeleteR)
 	t.Pop()
@@ -365,4 +368,18 @@ func (s *Shell) layoutLoadConfirm(gtx layout.Context) layout.Dimensions {
 		d.loadRows(s)
 	}
 	return layout.Dimensions{}
+}
+
+// sortIcon draws the sort button's mark in a box of size dp: an arrow up at the left and three lines, each
+// shorter than the one above, at the right.
+func sortIcon(gtx layout.Context, size int, col color.NRGBA) {
+	k := float32(gtx.Dp(unit.Dp(size))) / 18
+	p := func(x, y float32) f32.Point { return f32.Pt(x*k, y*k) }
+	w := unit.Dp(1.5)
+	stroke(gtx, col, w, p(5, 15), p(5, 3))
+	stroke(gtx, col, w, p(2, 6), p(5, 3), p(8, 6))
+	for i, x := range [...]float32{16, 14, 12} {
+		y := 5 + 4*float32(i)
+		stroke(gtx, col, w, p(10.5, y), p(x, y))
+	}
 }
