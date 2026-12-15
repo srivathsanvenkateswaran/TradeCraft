@@ -21,9 +21,9 @@ import (
 // Operations shared by the commands and the MCP tools. They sit on top of a Backend, so they work
 // the same headless and against a running app.
 
-// objJSON writes a JSON object with its keys in the order given, skipping nil values. A
+// ObjJSON writes a JSON object with its keys in the order given, skipping nil values. A
 // json.RawMessage value goes in as it is, so a strategy keeps its own key order.
-func objJSON(kv ...any) []byte {
+func ObjJSON(kv ...any) []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')
 	first := true
@@ -52,9 +52,9 @@ func objJSON(kv ...any) []byte {
 	return b.Bytes()
 }
 
-// normalizeStrategy accepts a strategy as the app writes it, a whole /api/backtest request (its
+// NormalizeStrategy accepts a strategy as the app writes it, a whole /api/backtest request (its
 // "strategy" is used), or either one encoded as a JSON string (agents sometimes send that).
-func normalizeStrategy(raw []byte) (json.RawMessage, error) {
+func NormalizeStrategy(raw []byte) (json.RawMessage, error) {
 	raw = bytes.TrimSpace(raw)
 	var s string
 	if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s) == nil {
@@ -90,8 +90,8 @@ type chart struct {
 	Notes    []string        `json:"notes"`
 }
 
-// loadCandles fetches bars and keeps the last limit (the API fetches at least 10).
-func loadCandles(ctx context.Context, b Backend, symbol, tf string, limit int) (*chart, error) {
+// LoadCandles fetches bars and keeps the last limit (the API fetches at least 10).
+func LoadCandles(ctx context.Context, b Backend, symbol, tf string, limit int) (*chart, error) {
 	if strings.TrimSpace(symbol) == "" {
 		return nil, errors.New("give a symbol, e.g. BTCUSDT, AAPL or BINANCE:ETHUSDT")
 	}
@@ -127,7 +127,7 @@ type Candles struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-func compactCandles(c *chart) Candles {
+func CompactCandles(c *chart) Candles {
 	out := Candles{Symbol: c.Symbol, Tf: c.Tf, Provider: c.Provider, Notes: c.Notes,
 		Columns: []string{"time", "open", "high", "low", "close", "volume"}, Rows: [][]any{}}
 	for _, k := range c.Candles {
@@ -230,10 +230,10 @@ func describe(v any) string {
 	return string(b)
 }
 
-// compute loads bars and runs indicator id on them in this process (there's no compute route in
+// Compute loads bars and runs indicator id on them in this process (there's no compute route in
 // the HTTP API). Custom indicators come from the checkout's custom/ folder; customDir is "" when
 // there is no checkout, and then custom: ids are refused.
-func compute(ctx context.Context, b Backend, paths Paths, id, symbol, tf string, params map[string]any, bars, last int) (*Computed, error) {
+func Compute(ctx context.Context, b Backend, paths Paths, id, symbol, tf string, params map[string]any, bars, last int) (*Computed, error) {
 	loadCustom(paths.CustomDir())
 	def, ok := ta.Get(id)
 	if !ok {
@@ -257,7 +257,7 @@ func compute(ctx context.Context, b Backend, paths Paths, id, symbol, tf string,
 	if last <= 0 {
 		last = 20
 	}
-	c, err := loadCandles(ctx, b, symbol, tf, bars)
+	c, err := LoadCandles(ctx, b, symbol, tf, bars)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +374,7 @@ func tfString(v any) string {
 	return fmt.Sprint(v)
 }
 
-func summarizeBacktest(raw json.RawMessage, maxTrades int) (*BacktestSummary, error) {
+func SummarizeBacktest(raw json.RawMessage, maxTrades int) (*BacktestSummary, error) {
 	var r backtestReply
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, err
@@ -399,9 +399,9 @@ func summarizeBacktest(raw json.RawMessage, maxTrades int) (*BacktestSummary, er
 	return s, nil
 }
 
-// screenerRows sorts, filters and trims screener rows. sortBy is any numeric column (changePct,
+// ScreenerRows sorts, filters and trims screener rows. sortBy is any numeric column (changePct,
 // volume, marketCap, price); query matches ticker, name or sector.
-func screenerRows(raw json.RawMessage, sortBy string, asc bool, query string, limit int) ([]map[string]any, int, error) {
+func ScreenerRows(raw json.RawMessage, sortBy string, asc bool, query string, limit int) ([]map[string]any, int, error) {
 	switch sortBy {
 	case "", "changePct", "volume", "price", "marketCap":
 	default:
@@ -458,6 +458,6 @@ func alertBody(symbol, watchlist, tf string, conds []map[string]any, match strin
 		}
 		return s
 	}
-	return objJSON("symbol", str(symbol), "watchlist", str(watchlist), "tf", str(tf), "conditions", conds,
+	return ObjJSON("symbol", str(symbol), "watchlist", str(watchlist), "tf", str(tf), "conditions", conds,
 		"match", str(match), "indicators", ind, "trigger", str(trigger), "message", str(message), "webhook", str(webhook))
 }

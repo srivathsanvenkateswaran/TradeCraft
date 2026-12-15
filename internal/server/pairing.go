@@ -487,11 +487,12 @@ func proxyHeader(name string) bool {
 	return proxyHeaders[name] || strings.HasPrefix(name, "X-Forwarded-")
 }
 
-// hostOnly refuses a request that doesn't come from the host. Custom indicators are code that the host's
-// own page imports and runs as the host, so a paired browser doesn't write them.
-func hostOnly(r *http.Request) error {
+// hostOnly refuses a request that doesn't come from the host, what being what it wanted to do. Custom
+// indicators are code that the host's own page imports and runs as the host, and keys would cross the network
+// as plain text, so a paired browser writes neither.
+func hostOnly(r *http.Request, what string) error {
 	if !fromHost(r) {
-		return Errorf(403, "Only the computer TradeCraft runs on can change custom indicators")
+		return Errorf(403, "Only the computer TradeCraft runs on can %s", what)
 	}
 	return nil
 }

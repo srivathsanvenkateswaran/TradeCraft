@@ -17,6 +17,9 @@ func (p *SharedPrefs) View(fn func(*Prefs)) { p.k.view(fn) }
 // Change calls fn, which reports whether it changed the preferences. A change is saved after a pause.
 func (p *SharedPrefs) Change(fn func(*Prefs) bool) { p.k.change(fn) }
 
+// Save saves what changed now. What can't be saved is tried again after the next change.
+func (p *SharedPrefs) Save() error { return p.k.flush(false) }
+
 // Close saves what changed and stops later changes.
 func (p *SharedPrefs) Close() { p.k.close() }
 

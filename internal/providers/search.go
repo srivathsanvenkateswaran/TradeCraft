@@ -173,7 +173,7 @@ func Search(ctx context.Context, q string) []SearchResult {
 	}
 	if !httpx.Offline {
 		// The lookups of the catalogue's chain, asked at once, their answers kept in the chain's order.
-		chain := ChainFor(USStock, Catalogue, true)
+		chain := append(ChainFor(USStock, Catalogue, true), ChainFor(Economic, Catalogue, true)...)
 		found := make([][]SearchResult, len(chain))
 		var wg sync.WaitGroup
 		for i, p := range chain {
@@ -184,6 +184,10 @@ func Search(ctx context.Context, q string) []SearchResult {
 		wg.Wait()
 		for _, f := range found {
 			results = append(results, f...)
+		}
+		// Then what the providers of the user's keys list.
+		for _, c := range Catalogues() {
+			results = append(results, c.search(ctx, query)...)
 		}
 	}
 	seen := map[string]bool{}
@@ -201,6 +205,7 @@ func Search(ctx context.Context, q string) []SearchResult {
 var lookups = map[string]func(ctx context.Context, q string) []SearchResult{
 	"nasdaq": nasdaqLookup,
 	"yahoo":  yahooLookup,
+	"fred":   fredLookup,
 }
 
 func nasdaqLookup(ctx context.Context, q string) []SearchResult {

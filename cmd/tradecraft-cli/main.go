@@ -13,6 +13,7 @@ import (
 	"os"
 
 	"tradecraft/internal/cli"
+	_ "tradecraft/internal/cli/mcpserver" // the mcp command
 )
 
 func main() {

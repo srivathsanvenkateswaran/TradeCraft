@@ -1,4 +1,6 @@
-package cli
+// Package mcpserver is tradecraft-cli's mcp command: the CLI's operations as tools for AI agents, over stdio. It is
+// apart from package cli so that a program which takes only a command of that package doesn't link the MCP SDK.
+package mcpserver
 
 import (
 	"context"
@@ -15,13 +17,15 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"tradecraft/internal/cli"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/version"
 )
 
-// The MCP server: the CLI's operations as tools for AI agents, over stdio. Every tool reads,
-// except alerts_add and alerts_remove. Nothing places orders, arms strategies or touches the PTQ
+// Every tool reads, except alerts_add and alerts_remove. Nothing places orders, arms strategies or touches the PTQ
 // connector.
+
+func init() { cli.ServeMCP = ServeMCP }
 
 const mcpInstructions = `TradeCraft is a local trading terminal. These tools read market data (crypto, US stocks and ETFs, forex, futures, Deriv synthetics, the user's CSV imports), run TradeCraft's indicators, backtest rule-based strategies with quant checks, scan and screen markets, and read news, company financials and calendars. They are for research: nothing here places orders or trades. The only tools that change anything are alerts_add and alerts_remove.
 
@@ -327,7 +331,7 @@ type alertRemoveIn struct {
 
 // NewMCPServer builds the MCP server over a backend. customDir is the custom indicator folder
 // compute_indicator loads.
-func NewMCPServer(b Backend, paths Paths) *mcp.Server {
+func NewMCPServer(b cli.Backend, paths cli.Paths) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "tradecraft", Title: "TradeCraft", Version: version.Short()},
 		&mcp.ServerOptions{Instructions: mcpInstructions})
 
@@ -366,11 +370,11 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 	addTool(s, &mcp.Tool{Name: "get_candles", Annotations: readOnly,
 		Description: "OHLCV bars for a symbol, oldest first, as columns [time, open, high, low, close, volume] and one row per bar, plus the source (provider) and notes such as delays. 100 bars by default and at most 1000: a larger limit returns the last 1000 with truncated true. For longer history use compute_indicator or backtest, which load bars themselves."},
 		func(ctx context.Context, in candlesIn) (any, error) {
-			c, err := loadCandles(ctx, b, in.Symbol, in.Tf, clamp(in.Limit, 100, 1, maxBars))
+			c, err := cli.LoadCandles(ctx, b, in.Symbol, in.Tf, clamp(in.Limit, 100, 1, maxBars))
 			if err != nil {
 				return nil, err
 			}
-			out := compactCandles(c)
+			out := cli.CompactCandles(c)
 			out.Truncated = in.Limit > maxBars
 			return out, nil
 		})
@@ -382,7 +386,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if err != nil {
 				return nil, err
 			}
-			list, err := filterIndicators(raw, in.Query)
+			list, err := cli.FilterIndicators(raw, in.Query)
 			if err != nil {
 				return nil, err
 			}
@@ -395,14 +399,14 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 	addTool(s, &mcp.Tool{Name: "compute_indicator", Annotations: readOnly,
 		Description: "Run an indicator on a symbol and return its last values: columns [time, close, <outputs>...] with one row per bar, the inputs used, and any markers (signals, patterns) in those rows. null means no value yet (warm-up)."},
 		func(ctx context.Context, in computeIn) (any, error) {
-			return compute(ctx, b, paths, in.Indicator, in.Symbol, in.Tf, in.Params,
+			return cli.Compute(ctx, b, paths, in.Indicator, in.Symbol, in.Tf, in.Params,
 				clamp(in.Bars, 500, 10, 5000), clamp(in.Last, 30, 1, 500))
 		})
 
 	addRawTool[backtestSchema](s, &mcp.Tool{Name: "backtest", Annotations: readOnly,
 		Description: "Backtest a rule-based strategy on a symbol's past bars and return the stats (net profit %, buy-and-hold %, max drawdown %, trades, win rate, profit factor, Sharpe, Sortino...), the most recent trades (20 by default, at most 200; totalTrades and truncated say when there were more) and, with quantChecks, the robustness gates. Research only: it places no orders.\n\n" + strategyFormat},
 		rawTool{schema: func(s *jsonschema.Schema) {
-			// A strategy may come as a JSON string; normalizeStrategy reads both.
+			// A strategy may come as a JSON string; cli.NormalizeStrategy reads both.
 			st := s.Properties["strategy"]
 			st.Type, st.Types = "", []string{"object", "string"}
 		}},
@@ -414,7 +418,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if strings.TrimSpace(in.Symbol) == "" {
 				return nil, errors.New("symbol is required")
 			}
-			strategy, err := normalizeStrategy(in.Strategy)
+			strategy, err := cli.NormalizeStrategy(in.Strategy)
 			if err != nil {
 				return nil, err
 			}
@@ -422,7 +426,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if tf == "" {
 				tf = "1D"
 			}
-			body := objJSON("symbol", in.Symbol, "tf", tf, "limit", clamp(in.Limit, 1500, 10, 50000),
+			body := cli.ObjJSON("symbol", in.Symbol, "tf", tf, "limit", clamp(in.Limit, 1500, 10, 50000),
 				"strategy", strategy, "quantChecks", in.QuantChecks)
 			res, err := b.Backtest(ctx, body)
 			if err != nil {
@@ -432,7 +436,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if in.MaxTrades != nil {
 				n = max(0, min(*in.MaxTrades, maxTrades))
 			}
-			return summarizeBacktest(res, n)
+			return cli.SummarizeBacktest(res, n)
 		})
 
 	addRawTool[scanSchema](s, &mcp.Tool{Name: "scan", Annotations: readOnly,
@@ -459,7 +463,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if tf == "" {
 				tf = "1D"
 			}
-			body := objJSON("symbols", syms, "tf", tf, "indicators", in.Indicators, "rules", in.Rules)
+			body := cli.ObjJSON("symbols", syms, "tf", tf, "indicators", in.Indicators, "rules", in.Rules)
 			res, err := b.Scan(ctx, body)
 			if err != nil || !in.OnlyPassing {
 				return res, err
@@ -489,7 +493,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if err != nil {
 				return nil, err
 			}
-			rows, total, err := screenerRows(raw, in.SortBy, in.Ascending, in.Query, clamp(in.Limit, 30, 1, maxRows))
+			rows, total, err := cli.ScreenerRows(raw, in.SortBy, in.Ascending, in.Query, clamp(in.Limit, 30, 1, maxRows))
 			if err != nil {
 				return nil, err
 			}
@@ -529,7 +533,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 	addTool(s, &mcp.Tool{Name: "calendar", Annotations: readOnly,
 		Description: "This week's economic calendar (title, country, date, impact, forecast, previous), or US earnings or dividends for the next trading days. 100 rows by default, at most 200; total and truncated say when there were more."},
 		func(ctx context.Context, in calendarIn) (any, error) {
-			rows, err := calendarRows(ctx, b, in.Kind, clamp(in.Days, 5, 1, 10), in.Impact)
+			rows, err := cli.CalendarRows(ctx, b, in.Kind, clamp(in.Days, 5, 1, 10), in.Impact)
 			if err != nil {
 				return nil, err
 			}
@@ -593,11 +597,11 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			},
 		},
 		func(ctx context.Context, raw json.RawMessage) (any, error) {
-			res, where, err := addAlert(ctx, b, raw)
+			res, where, err := cli.AddAlert(ctx, b, raw)
 			if err != nil {
 				return nil, err
 			}
-			if note := where.note("Added"); note != "" {
+			if note := where.Note("Added"); note != "" {
 				return map[string]any{"alert": res, "note": note}, nil
 			}
 			return res, nil
@@ -607,12 +611,12 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Delete one alert by id (alerts_list shows the ids)."},
 		func(ctx context.Context, in alertRemoveIn) (any, error) {
-			_, where, err := removeAlert(ctx, b, in.ID)
+			_, where, err := cli.RemoveAlert(ctx, b, in.ID)
 			if err != nil {
 				return nil, err
 			}
 			out := map[string]any{"ok": true, "removed": in.ID}
-			if note := where.note("Removed"); note != "" {
+			if note := where.Note("Removed"); note != "" {
 				out["note"] = note
 			}
 			return out, nil
@@ -622,7 +626,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 }
 
 // ServeMCP runs the MCP server on in and out (stdin and stdout) until the client disconnects.
-func ServeMCP(ctx context.Context, b Backend, paths Paths, in io.Reader, out io.Writer) error {
+func ServeMCP(ctx context.Context, b cli.Backend, paths cli.Paths, in io.Reader, out io.Writer) error {
 	rc, ok := in.(io.ReadCloser)
 	if !ok {
 		rc = io.NopCloser(in)

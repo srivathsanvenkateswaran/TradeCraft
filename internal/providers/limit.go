@@ -43,9 +43,17 @@ type bucket struct {
 
 func (b *bucket) refill(now time.Time) {
 	if el := now.Sub(b.at); el > 0 {
-		b.tokens = math.Min(float64(b.lim.N), b.tokens+float64(b.lim.N)*el.Seconds()/b.lim.Per.Seconds())
+		b.tokens = math.Min(b.lim.room(), b.tokens+float64(b.lim.N)*el.Seconds()/b.lim.Per.Seconds())
 	}
 	b.at = now
+}
+
+// room is how many tokens l's bucket holds.
+func (l Limit) room() float64 {
+	if l.Burst > 0 {
+		return float64(l.Burst)
+	}
+	return float64(l.N)
 }
 
 // until is how long until the bucket holds w tokens.
@@ -108,21 +116,29 @@ func newLimiter(u *Usage, c clock) *Limiter {
 // Usage is the counts the limiter keeps.
 func (l *Limiter) Usage() *Usage { return l.usage }
 
-// state is source's state, made from its declaration on first use and again when the declared limits
-// change (a new plan); nil for a source nobody declared (caller holds mu).
-func (l *Limiter) state(source string, now time.Time) *sourceState {
+// refresh reads source's declaration, at most once a second (a key's plan is in the key store): its state is made
+// from it on first use and again when the declared limits change (a new plan). The caller doesn't hold mu, since the
+// key store may keep it waiting.
+func (l *Limiter) refresh(source string) {
 	p := lookup(source)
 	if p == nil {
-		return nil
+		return
 	}
+	l.mu.Lock()
+	now := l.clock.Now()
 	st := l.sources[source]
-	if st != nil && now.Sub(st.checked) < time.Second && !now.Before(st.checked) {
-		return st // the declaration is read again at most once a second (a key's plan reads data/feeds.json)
+	known := st != nil && now.Sub(st.checked) < time.Second && !now.Before(st.checked)
+	l.mu.Unlock()
+	if known {
+		return
 	}
 	d := declared(p)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st = l.sources[source]
 	if st != nil && slices.Equal(st.limits, d.Limits) {
 		st.checked = now
-		return st
+		return
 	}
 	next := &sourceState{id: source, name: d.Name, byHost: d.RestByHost, checked: now, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
 	for _, lim := range d.Limits {
@@ -132,7 +148,7 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 		if lim.Budget {
 			next.budgets = append(next.budgets, lim)
 		} else {
-			next.buckets = append(next.buckets, &bucket{lim: lim, tokens: float64(lim.N), at: now})
+			next.buckets = append(next.buckets, &bucket{lim: lim, tokens: lim.room(), at: now})
 		}
 	}
 	if st != nil {
@@ -140,7 +156,23 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 		st.wake()
 	}
 	l.sources[source] = next
-	return next
+}
+
+// recheck has the next request read source's declaration again.
+func (l *Limiter) recheck(source string) {
+	l.mu.Lock()
+	if st := l.sources[source]; st != nil {
+		st.checked = time.Time{}
+	}
+	l.mu.Unlock()
+}
+
+// state is source's state as refresh left it, nil for a source nobody declared (caller holds mu).
+func (l *Limiter) state(source string) *sourceState {
+	if lookup(source) == nil {
+		return nil
+	}
+	return l.sources[source]
 }
 
 // Wait blocks until a request of weight to source may go, or ctx ends. A source that is resting, or whose
@@ -158,14 +190,16 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		return restError(source, host, r)
 	}
 	p := PriorityOf(ctx)
+	l.refresh(source)
 	l.mu.Lock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		l.mu.Unlock()
 		return nil
 	}
-	if err := l.overBudget(st, p, now); err != nil {
+	symbol := symbolOf(ctx)
+	if err := l.overBudget(st, p, symbol, now); err != nil {
 		l.mu.Unlock()
 		return err
 	}
@@ -176,7 +210,7 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 	st.wake() // a new first waiter sets its own timer
 	for {
 		now = l.clock.Now()
-		st = l.state(source, now)
+		st = l.sources[source]
 		// A chart that joined this request's shared fetch raises its priority (priorityBox).
 		if np := PriorityOf(ctx); np < w.p {
 			w.p, p = np, np
@@ -191,16 +225,19 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 			}
 			for _, b := range st.buckets {
 				b.refill(now)
-				d = max(d, b.until(math.Min(float64(weight), float64(b.lim.N))+reserve))
+				d = max(d, b.until(math.Min(float64(weight)+reserve, b.lim.room())))
 			}
 			if d == 0 {
 				for _, b := range st.buckets {
-					b.tokens -= math.Min(float64(weight), float64(b.lim.N))
+					b.tokens -= math.Min(float64(weight), b.lim.room())
 				}
 				st.remove(w)
 				u := l.usage
 				l.mu.Unlock()
 				u.addAt(source, 1, 0, now)
+				if symbol != "" {
+					u.addSymbol(source, symbol, now)
+				}
 				return nil
 			}
 			if p == PriorityBackfill {
@@ -225,6 +262,7 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		case <-timer:
 		case <-kick:
 		}
+		l.refresh(source)
 		l.mu.Lock()
 	}
 }
@@ -247,8 +285,14 @@ func (l *Limiter) wakeAll() {
 
 // overBudget is the error for a request st's daily or monthly budget has no room for; backfill stops at 90%
 // of a budget, leaving the rest for charts (caller holds mu).
-func (l *Limiter) overBudget(st *sourceState, p Priority, now time.Time) error {
+func (l *Limiter) overBudget(st *sourceState, p Priority, symbol string, now time.Time) error {
 	for _, b := range st.budgets {
+		if b.Symbols {
+			if symbol != "" && l.usage.symbols(st.id, symbol, now) >= b.N {
+				return budgetError(st.name, b, now)
+			}
+			continue
+		}
 		n, bytes := l.usage.counts(st.id, b.Per, now)
 		used, room := n+1, int64(b.N)
 		if b.Bytes {
@@ -277,6 +321,9 @@ func budgetError(name string, b Limit, now time.Time) error {
 	if b.Bytes {
 		what = "bytes"
 	}
+	if b.Symbols {
+		what = "symbols"
+	}
 	return httpx.Upstream(429, "%s's %s %s %s are used up; it counts again from %s", name, thousands(b.N), what, per,
 		next.Format("15:04 UTC on 2 January"))
 }
@@ -290,15 +337,28 @@ func thousands(n int) string {
 	return s
 }
 
+type symbolKey struct{}
+
+// withSymbol is ctx for a request about symbol, which a limit in distinct symbols counts.
+func withSymbol(ctx context.Context, symbol string) context.Context {
+	return context.WithValue(ctx, symbolKey{}, symbol)
+}
+
+func symbolOf(ctx context.Context) string {
+	s, _ := ctx.Value(symbolKey{}).(string)
+	return s
+}
+
 // Observe reads what a source's answer says of its limits: Retry-After on a 429, Binance's 418 (a ban, two
 // minutes when it doesn't say), Binance's used weight, and a provider's own count of a quota.
 func (l *Limiter) Observe(source string, h http.Header, status int) { l.observe(source, "", h, status) }
 
 // observe is Observe for an answer from host: a source that rests by host rests that host only.
 func (l *Limiter) observe(source, host string, h http.Header, status int) {
+	l.refresh(source)
 	l.mu.Lock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		l.mu.Unlock()
 		return
@@ -323,7 +383,7 @@ func (l *Limiter) observe(source, host string, h http.Header, status int) {
 	l.mu.Unlock()
 	if e1 == nil && e2 == nil && limit >= left {
 		for _, b := range budgets {
-			if !b.Bytes {
+			if !b.Bytes && !b.Symbols {
 				l.usage.setAtLeast(source, b.Per, int64(limit-left), now)
 			}
 		}
@@ -377,10 +437,11 @@ func (l *Limiter) Rest(source string, until time.Time, why string) {
 
 // available is the fewest tokens any of source's buckets holds now.
 func (l *Limiter) available(source string) float64 {
+	l.refresh(source)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		return math.Inf(1)
 	}
@@ -440,7 +501,7 @@ func sourceFor(ctx context.Context, host string) string {
 	if m == nil {
 		built := map[string]string{}
 		for _, p := range All() {
-			for _, h := range declared(p).Hosts {
+			for _, h := range p.Declare(nil).Hosts {
 				built[h] = p.ID()
 			}
 		}
@@ -552,7 +613,7 @@ func restOf(source, host string) (rest, bool) {
 func restError(source, host string, r rest) error {
 	name := source
 	if p := lookup(source); p != nil {
-		name = declared(p).Name
+		name = p.Declare(nil).Name
 	}
 	if host != "" {
 		name += " (" + host + ")"
