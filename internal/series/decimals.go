@@ -80,9 +80,10 @@ func MarketDecimals(symbol string, price float64) (n int, ok bool) {
 		return n, true
 	}
 	ticker, yahoo := strings.CutPrefix(symbol, "YAHOO:")
-	nse := yahoo && strings.HasSuffix(ticker, ".NS")
+	// One share has two names, NSE:TCS and YAHOO:TCS.NS. The NSE's indices have no rule, under either.
+	nse := yahoo && strings.HasSuffix(ticker, ".NS") || strings.HasPrefix(symbol, "NSE:") && !strings.Contains(symbol, "NIFTY")
 	switch {
-	case yahoo && strings.HasSuffix(ticker, ".BO"): // Bombay, in steps of 0.05
+	case yahoo && strings.HasSuffix(ticker, ".BO"), strings.HasPrefix(symbol, "BSE:"): // Bombay, in steps of 0.05
 		return 2, true
 	case math.IsNaN(price) || math.IsInf(price, 0):
 		return 0, false
