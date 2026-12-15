@@ -83,6 +83,15 @@ type world struct {
 	// late: the state starts without layouts, with its charts in the top-level keys, and gets its first
 	// layouts from whoever edits one first.
 	late bool
+	// lists is for TestListsAndLookConverge, on top of fields: everyone gives the chart look, one member of
+	// the settings with many settings in it, a key of its own, adds symbols of its own to the watchlist Main
+	// and takes them out again, and keeps a list of its own (see listsStep). look, inMain, outOfMain and
+	// ownList have what each writer left there.
+	lists     bool
+	look      [3]string
+	inMain    [3][]string
+	outOfMain map[string]bool
+	ownList   [3][]string
 
 	mu         sync.Mutex
 	opening    bool // a page is loading: its GET is answered at once
@@ -272,12 +281,15 @@ func tallies(text []byte, keys []string) map[string]string {
 func newWorld(t *testing.T, seed uint64, mode string) *world {
 	dir := t.TempDir()
 	start := randomStart
-	if mode == "layouts" || mode == "fields" {
+	if mode == "layouts" || mode == "fields" || mode == "lists" {
 		// Every other seed with autosave off, so that the browser tab's charts go into a draft.
 		start = fmt.Sprintf(layoutsStart, []string{"", `,"autosave":false`}[seed%2])
 		if seed%3 == 0 {
 			start = fmt.Sprintf(lateStart, []string{"", `,"autosave":false`}[seed%2])
 		}
+	}
+	if mode == "lists" {
+		start = strings.Replace(start, `"shared":"a"`, `"shared":"a","watchlists":{"Main":["AAA","###SECTION","BBB"]}`, 1)
 	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(start), 0o644); err != nil {
 		t.Fatal(err)
@@ -288,7 +300,9 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	}
 	t.Cleanup(func() { store.Close() })
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
-	w.fields = mode == "fields"
+	w.lists = mode == "lists"
+	w.fields = mode == "fields" || w.lists
+	w.outOfMain = map[string]bool{}
 	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts" || w.fields, "LS"
 	w.ownField, w.drafted, w.unanswered, w.oldTab = map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	w.erasedOne, w.replaced = map[string]bool{}, map[string]bool{}
@@ -577,10 +591,12 @@ func (w *world) pageUpdate(i int, fn func(*state.State)) {
 			choose("l:"+id, "null")
 		}
 	}
-	for _, k := range append([]string{"layoutId", "settings"}, state.MirrorKeys()...) {
+	for _, k := range append([]string{"layoutId", "settings", "watchlists"}, state.MirrorKeys()...) {
 		now, ok := after.keys[k]
 		switch was := before.keys[k]; {
 		case !ok || bytes.Equal(now, was):
+		case k == "watchlists":
+			choose("k:"+k, string(now))
 		case k == "settings":
 			var had, has map[string]json.RawMessage
 			json.Unmarshal(was, &had)
@@ -1418,6 +1434,10 @@ func (w *world) pending() (patches []*flown, gets []*asked) {
 // step is one thing that happens.
 func (w *world) step() {
 	patches, gets := w.pending()
+	if w.lists && w.rng.IntN(4) == 0 {
+		w.listsStep(w.rng.IntN(3))
+		return
+	}
 	if w.fields && w.rng.IntN(5) == 0 {
 		w.fieldsStep(w.rng.IntN(3))
 		return
@@ -1667,6 +1687,9 @@ func (w *world) check() {
 		w.mirrorIsTheOpenLayouts()
 		w.drawnAreKept()
 	}
+	if w.lists {
+		w.listsAreKept()
+	}
 	if w.fields {
 		w.fieldsAreKept()
 	}
@@ -1858,9 +1881,161 @@ func TestChartFieldsConverge(t *testing.T) {
 	// And seeds that failed while this was written: 12 and 2607 with two PATCHes of one settings member
 	// taken in the other order, the second with another setting changed before the page had asked; 560
 	// and 613 with a drawing that the server took in the later of two PATCHes and that was erased elsewhere.
-	seeds = append(seeds, 560, 613, 2607)
+	seeds = append(seeds, 560, 613, 2607, 51236, 60257)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "fields")
+	}
+}
+
+// TestListsAndLookConverge is TestChartFieldsConverge with edits of what several writers share inside one
+// key: the chart look, which is one member of the settings, and the watchlists (listsStep). In the end
+// every writer's own key of the look is as that writer left it, the shared list has every symbol that
+// someone added and didn't take out again, and none that was taken out (listsAreKept).
+func TestListsAndLookConverge(t *testing.T) {
+	var seeds []uint64
+	for seed := uint64(1); seed <= 40; seed++ {
+		seeds = append(seeds, seed)
+	}
+	for _, seed := range seedsOr(t, seeds) {
+		runWith(t, seed, "lists")
+	}
+}
+
+// listsStep is one of the edits of TestListsAndLookConverge by an actor.
+func (w *world) listsStep(actor int) {
+	who, name := []string{"p0", "p1", "D"}[actor], []string{"0", "1", "D"}[actor]
+	w.edits++
+	value := fmt.Sprintf("%s-%d", who, w.edits)
+	var fn func(*state.State)
+	var what string
+	lists := func(st *state.State) *state.Ordered[[]string] {
+		out := state.NewOrdered[[]string]()
+		if st.Watchlists != nil {
+			for _, k := range st.Watchlists.Keys() {
+				l, _ := st.Watchlists.Get(k)
+				out.Set(k, slices.Clone(l))
+			}
+		}
+		return out
+	}
+	switch kind := w.rng.IntN(5); {
+	case kind == 0:
+		gone := w.rng.IntN(4) == 0
+		what = fmt.Sprintf("sets its key of the look to %s", value)
+		if w.look[actor] = `"` + value + `"`; gone {
+			what, w.look[actor] = "removes its key of the look", "null"
+		}
+		fn = func(st *state.State) {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			look := state.Look{}
+			if st.Settings.Look != nil {
+				look = *st.Settings.Look
+			}
+			look.Extra = maps.Clone(look.Extra)
+			if look.Extra == nil {
+				look.Extra = map[string]json.RawMessage{}
+			}
+			if gone {
+				delete(look.Extra, "k"+name)
+			} else {
+				look.Extra["k"+name] = json.RawMessage(`"` + value + `"`)
+			}
+			st.Settings.Look = &look
+		}
+	case kind < 3:
+		sym := strings.ToUpper(value)
+		what = fmt.Sprintf("adds %s to Main", sym)
+		first := w.rng.IntN(3) == 0
+		w.inMain[actor] = append(w.inMain[actor], sym)
+		fn = func(st *state.State) {
+			all := lists(st)
+			l, _ := all.Get("Main")
+			if first {
+				l = append([]string{sym}, l...)
+			} else {
+				l = append(l, sym)
+			}
+			all.Set("Main", l)
+			st.Watchlists = all
+		}
+	case kind == 3 && len(w.inMain[actor]) > 0:
+		i := w.rng.IntN(len(w.inMain[actor]))
+		sym := w.inMain[actor][i]
+		w.inMain[actor] = slices.Delete(slices.Clone(w.inMain[actor]), i, i+1)
+		w.outOfMain[sym] = true
+		what = fmt.Sprintf("takes %s out of Main", sym)
+		fn = func(st *state.State) {
+			all := lists(st)
+			l, _ := all.Get("Main")
+			all.Set("Main", slices.DeleteFunc(l, func(s string) bool { return s == sym }))
+			st.Watchlists = all
+		}
+	default:
+		sym := strings.ToUpper(value)
+		what = fmt.Sprintf("adds %s to its own list", sym)
+		w.ownList[actor] = append(w.ownList[actor], sym)
+		fn = func(st *state.State) {
+			all := lists(st)
+			l, _ := all.Get("W" + name)
+			all.Set("W"+name, append(l, sym))
+			st.Watchlists = all
+		}
+	}
+	if actor == 2 {
+		w.note("the desktop app %s", what)
+		w.store.Update("desktop", fn)
+		return
+	}
+	w.note("page %d %s", actor, what)
+	w.pageUpdate(actor, fn)
+}
+
+// listsAreKept is the end of a run of TestListsAndLookConverge.
+func (w *world) listsAreKept() {
+	st, err := state.Parse(w.store.Raw())
+	if err != nil {
+		w.fail("the server's state can't be read: %v", err)
+	}
+	var main []string
+	if st.Watchlists != nil {
+		main, _ = st.Watchlists.Get("Main")
+	}
+	for _, sym := range []string{"AAA", "###SECTION", "BBB"} {
+		if !slices.Contains(main, sym) {
+			w.fail("Main lost %s, which nobody took out: %v", sym, main)
+		}
+	}
+	for sym := range w.outOfMain {
+		if slices.Contains(main, sym) {
+			w.fail("Main has %s again, which was taken out: %v", sym, main)
+		}
+	}
+	for actor, name := range []string{"0", "1", "D"} {
+		want := w.look[actor]
+		if want == "" {
+			want = "null"
+		}
+		got := "null"
+		if st.Settings != nil && st.Settings.Look != nil && st.Settings.Look.Extra["k"+name] != nil {
+			got = string(st.Settings.Look.Extra["k"+name])
+		}
+		if got != want {
+			w.fail("the look's key of %s alone is %s on the server, and it was left as %s", name, got, want)
+		}
+		for _, sym := range w.inMain[actor] {
+			if !slices.Contains(main, sym) {
+				w.fail("Main lost %s, which %s added and nobody took out: %v", sym, name, main)
+			}
+		}
+		var own []string
+		if st.Watchlists != nil {
+			own, _ = st.Watchlists.Get("W" + name)
+		}
+		if !slices.Equal(own, w.ownList[actor]) {
+			w.fail("the list of %s alone is %v on the server, and it was left as %v", name, own, w.ownList[actor])
+		}
 	}
 }
 
