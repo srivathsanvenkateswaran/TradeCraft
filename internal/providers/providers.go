@@ -89,6 +89,19 @@ type HealthEntry struct {
 	OK    bool   `json:"ok"`
 	At    string `json:"at"`
 	Error string `json:"error,omitempty"`
+	// Resting is when a source that is resting comes back, and RestingWhy why it rests (limit.go).
+	Resting    string `json:"resting,omitempty"`
+	RestingWhy string `json:"restingWhy,omitempty"`
+	// RestingHosts are the hosts that rest one by one, while the source itself doesn't (Binance's); nil for
+	// none. A pointer, so that entries can be compared.
+	RestingHosts *[]RestingHost `json:"restingHosts,omitempty"`
+}
+
+// RestingHost is one host of a source that rests, until when and why.
+type RestingHost struct {
+	Host  string `json:"host"`
+	Until string `json:"until"`
+	Why   string `json:"why"`
 }
 
 var (
@@ -106,7 +119,7 @@ func mark(name string, ok bool, err error) {
 	}
 	e := HealthEntry{OK: ok, At: isoNow()}
 	if err != nil {
-		e.Error = jsSlice(err.Error(), 200)
+		e.Error = jsSlice(RedactText(err.Error()), 200)
 	}
 	healthMu.Lock()
 	health[name] = e
@@ -120,6 +133,25 @@ func Health() map[string]HealthEntry {
 	out := make(map[string]HealthEntry, len(health))
 	for k, v := range health {
 		out[k] = v
+	}
+	// A resting source says until when, whether or not it was asked since.
+	for _, r := range Resting() {
+		e, ok := out[r.Source]
+		if !ok {
+			// Nothing it was asked for has failed, as far as anybody recorded. A host alone, or a source that is
+			// only part of another's link (Binance.US), isn't a source failing: the link's own entry says that.
+			p := lookup(r.Source)
+			e = HealthEntry{OK: r.Host != "" || p != nil && declared(p).Within != "", At: isoNow()}
+		}
+		if r.Host != "" {
+			if e.RestingHosts == nil {
+				e.RestingHosts = new([]RestingHost)
+			}
+			*e.RestingHosts = append(*e.RestingHosts, RestingHost{r.Host, isoTime(r.Until), r.Why})
+		} else {
+			e.Resting, e.RestingWhy = isoTime(r.Until), r.Why
+		}
+		out[r.Source] = e
 	}
 	return out
 }

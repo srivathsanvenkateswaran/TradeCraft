@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,8 +32,9 @@ jobs:
       - run: go vet ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go test -race ./internal/desktop/live/...
-      # The shell's loads, quotes and source checks answer on their own goroutines and wake the window.
-      - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
+      # The shell's loads, quotes and source checks answer on their own goroutines and wake the window. Its tests
+      # take about 8 minutes under -race, and go test stops a package at 10 unless told otherwise.
+      - run: go test -race -timeout 20m ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/... ./internal/desktop/layouts ./internal/desktop/replay)
@@ -52,7 +53,7 @@ jobs:
         ./build/webbench/... ./internal/store/... ./internal/ta/... ./internal/customjs/... ./internal/providers/...
         ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
         ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
-        ./internal/version/... ./build/notices/... ./internal/notices/...
+        ./internal/version/... ./build/notices/... ./internal/notices/... ./build/release/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,8 +71,13 @@ jobs:
       # the releases link, which the notices tests then read without the network.
       - name: Check the third-party notices
         run: go run ./build/notices -check
-      - run: go vet $PACKAGES
-      - run: go test $PACKAGES
+      # PACKAGES is a list of patterns, so it is split on purpose.
+      - run: |
+          # shellcheck disable=SC2086
+          go vet $PACKAGES
+      - run: |
+          # shellcheck disable=SC2086
+          go test $PACKAGES
       # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
       # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
       # internal/server sends changes to every open page.
@@ -210,3 +216,23 @@ jobs:
         with:
           name: goldens
           path: internal/desktop/*/testdata/golden
+
+  # The workflows and the release's scripts. actionlint also runs shellcheck over every run: block.
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint 1.7.12, checked against the release's published SHA-256
+        env:
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+      - run: '"$RUNNER_TEMP/actionlint" -color'
+      - name: shellcheck the release's scripts
+        run: find build/release -name '*.sh' -print0 | xargs -0 shellcheck

@@ -1,7 +1,74 @@
 # Data sources
 
-Where TradeCraft's bars come from is in `internal/providers` (its package comment lists the chains, `loadCandles` builds them) and the README's
-data sources section. This file keeps what was checked against the sources themselves.
+Where TradeCraft's bars come from is in `internal/providers` (its package comment lists the chains, the
+registry below builds them) and the README's data sources section. This file keeps what was checked against
+the sources themselves.
+
+## The registry
+
+Every source is a declared provider (`providers.Register`, one `declare_<source>.go` file per source or
+group). A declaration names what the source serves (an asset class and a kind of data: bars, quotes, the
+screener, the catalogue, the calendar, news), how current its answers are, its limits, its terms, whether it
+may serve a chart on screen (`Interactive`) and its rank. `providers.ChainFor` is the providers serving a class
+and kind, keyless ones and those whose key is set, in rank order; a capability can carry its own rank, and a
+bars capability can be for intraday or daily timeframes only (Nasdaq's daily bars go before Yahoo's, its
+intraday bars after). A chart's chain is that list, each provider adding its links for the symbol: Binance
+has none for a Coinbase symbol, Coinbase a stand-in BTC-USD for Binance's BTCUSDT. The quotes' batch calls,
+the screeners and symbol search ask their chains the same way. `TestChainsAreTodays` pins every chain to the
+order the hand-written one had.
+
+| Provider | Serves | Freshness | Limit kept (published) |
+|---|---|---|---|
+| Binance | crypto bars, quotes, screener; PAXG for gold, from api.binance.com, then its market-data mirror | live | 5,000 request weight a minute (6,000), shared by the two hosts |
+| Binance.US | the last host the Binance link asks; a separate exchange, so no chain of its own | live | 1,200 request weight a minute, its own |
+| Binance futures | perpetual bars | live | 2,000 weight a minute (2,400) |
+| Bybit | perpetual bars; a stand-in for Binance's | live | 500 per 5 s (600) |
+| BloFin | perpetual bars | live | 10 a second (not checked) |
+| Coinbase | crypto bars; stand-in -USD pairs, PAXG-USD | live | 8 a second (10, bursts to 15) |
+| Kraken | crypto bars, the screener when Binance is blocked; stand-in USD pairs and forex | live | 10 per 10 s (no public number) |
+| Yahoo | US, Indian and world stocks, indices, forex, metals (gold futures stand in), CME futures | unknown delay until stage 4's measurements; CME futures delayed 10 minutes | 120 a minute (undocumented); a 429 rests it 10 minutes, or longer when its `Retry-After` says so |
+| Nasdaq | US bars, batch quotes, screener, lookup | unknown delay until measured | 120 a minute (undocumented) |
+| Deriv | synthetic indices and Deriv's markets | live | not limited yet: it dials its own socket, which the limiter doesn't see; the 5 a second declared is for when the hub holds the socket |
+| Alpaca (key) | US bars | live from IEX only (volume undercounted), live on `"feed": "sip"` | 180 a minute (200) |
+| Massive (key) | US bars; CME futures on a futures plan | end of day on `"plan": "stocks-basic"`, where it fills the background only; unknown on a key without a plan, which charts use as before | 5 a minute on the free plan |
+| OANDA (key) | forex, metals, your account's instruments | OANDA's own prices, not exchange data | 90 a second (100); the stream's 2 new connections a second come with the stream |
+| CoinGecko, Forex Factory, the news feeds | coin details, the economic calendar, headlines | minutes | 10 a minute; 2 per 5 minutes; the news feeds' 30 a minute isn't kept yet, as `internal/marketinfo` fetches them outside `httpx.Do` |
+| CSV imports | your files | none said | not limited: read from disk |
+
+Every chart carries a `freshness` beside `provider` and `notes`: its kind (`live`, `live-partial`, `delayed`
+with `delayMin`, `eod`, `indicative`, `not-exchange`, `unknown-delay`, `stand-in`), the venue, the provider's
+name, our reason and the provider whose key would make it better (`fix`). A stand-in says which instrument
+serves (`"Coinbase's BTC-USD stands in for BTCUSDT"`); a spread takes the worse of its two sides. A chart
+without one (an imported file, the offline fixture) has no `freshness` field, so an older page reads the same
+body as before.
+
+## Limits, priorities and rests
+
+Every request `httpx.Do` sends to a declared host, and every request to a key provider, waits on that
+provider's token buckets (`providers.Limiter`), one per limit in the table above. Deriv's socket, the news
+feeds and CSV files aren't limited (see the table). When a source is short, requests go in this order: a
+chart on screen, the desktop app's live polls, watchlist quotes, the alert checker, the screener and
+heatmap, then backfill, which never waits: it is turned away (`ErrBusy`) rather than take a source's last
+request or the last tenth of a daily or monthly budget. A request the cache shares between callers (a
+watchlist's quote and a chart asking for the same bars) waits at the most urgent of their priorities. The
+page in the browser polls through `/api/candles`, which counts as a chart. Binance's buckets count request
+weight (futures klines by the bars asked), corrected from its `X-MBX-USED-WEIGHT-1M` header.
+
+A source that asks to wait rests: a 429 with `Retry-After` for the time given, Binance's 418 for its
+`Retry-After` (two minutes when it doesn't say), Yahoo's 429 ten minutes or its longer `Retry-After`, a key
+provider's 401 or 429 a minute or its longer `Retry-After`. Binance rests by host: a refusal from api.binance.com
+rests that host, and its market-data mirror and Binance.US go on serving. A resting source isn't asked; the
+chain's next source serves, and `/api/health` lists the source under `providers` with `resting` (the time it
+comes back) and `restingWhy`, and Binance's resting hosts under `restingHosts`, each with its `host`, `until` and
+`why`.
+
+Daily and monthly counts are kept in `data/usage.json`, written at most once a second by the process that
+holds the data folder's lock and at its stop; a request that ends after the stop counts in memory only. Each
+write goes to a temporary file of its own, synced, then renamed over the old one; the server removes those that
+a crash left behind when it starts. A budget (a limit marked `Budget`, none of today's sources has
+one) refuses a request over it with the time it counts again; a provider that reports its own count
+(`X-RateLimit-Limit` and `X-RateLimit-Remaining`) raises ours to it. A `usage.json` that can't be read is
+kept as `usage.json.bad-<time>` and counting starts again.
 
 ## History before the loaded bars
 

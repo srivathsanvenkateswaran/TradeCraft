@@ -4,21 +4,27 @@
 
 **Goal:** `tradecraft-server` runs well as a self-hosted service. A server started with `-host-pairing` (the Docker image's default) prints a one-time **host code** at start; the browser that types it on `/pair` is paired as the host and may do what only the host may (keys, custom indicators, pairing others, stopping the server), so the host's own browser behind Docker's bridge network needs no address to be trusted. The release builds the image from its own Linux server archives and pushes it when a release is published; the server archives gain a systemd unit and a short README.
 
-**Architecture:** `internal/server`'s `Pairing` keeps a second code, the host code, beside the ordinary one: it is made at start when `Config.HostPairing` is on and on request from the host, lasts 15 minutes, pairs one browser, and marks that browser `Host: true` in `pairing.json`. `ServeHTTP` puts a "from the host" mark in the request's context for such a browser's requests, and `fromHost` reads the mark as well as the loopback rule, so `hostOnly`, `gate`, `/pair`, `/api/pairing*` and `/api/shutdown` need no change. No address, gateway or CIDR is ever trusted. `cmd/tradecraft` takes `-host-pairing` (`TC_HOST_PAIRING=1`) and reads `-host-name` from `TC_HOST_NAME` as well. The Dockerfile copies a prebuilt binary; there is no compiler in it.
+**Architecture:** `internal/server`'s `Pairing` keeps a second code, the host code, beside the ordinary one: it is made at start when `Config.HostPairing` is on and on request from the host, lasts 15 minutes, pairs one browser, and marks that browser `Host: true` in `pairing.json`. `ServeHTTP` puts a "from the host" mark in the request's context for such a browser's requests, before its `/pair` branch, which comes ahead of `gate`; `fromHost` reads the mark as well as the loopback rule, so `hostOnly`, `/pair`, `/api/pairing*` and `/api/shutdown` need no change. `gate` needs one: it returns early for the host, and a host browser's requests must still end when it is revoked (`pairedBrowser.gone`). No address, gateway or CIDR is ever trusted. `cmd/tradecraft` takes `-host-pairing` (`TC_HOST_PAIRING=1`) and reads `-host-name` from `TC_HOST_NAME` as well. The Dockerfile copies a prebuilt binary; there is no compiler in it.
 
 **Tech Stack:** Go 1.27.1, Docker Buildx, `gcr.io/distroless/static-debian12:nonroot` (pinned by digest), GitHub Actions' `ubuntu-24.04` runner with Docker Engine, Docker Desktop on the reference Mac for the hand check, `gh attestation`.
 
-**Spec:** data design ("A server on another machine": pairing, keys only from the host, host names; "Keys … Headless installs": `tradecraft keys`, `TC_KEY_*`); desktop design ("Desktop and headless binaries": `tradecraft-server` for servers, a Raspberry Pi or Docker); the README on `web/stage-1c` ("In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other"); the owner's ruling of 2026-12-09 (a one-time host pairing code; no address passes as the host); overview decisions 10 to 12.
+**Spec:** data design ("A server on another machine": pairing, keys only from the host, host names; "Keys … Headless installs": `tradecraft keys`, `TC_KEY_*`); desktop design ("Desktop and headless binaries": `tradecraft-server` for servers, a Raspberry Pi or Docker); the README ("Open it from another machine": "In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other"); the owner's ruling of 2026-12-09 (a one-time host pairing code; no address passes as the host); overview decisions 10 to 12.
+
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 1c is merged; stage 4's PR 2 and this stage's PR 4 to 7 aren't). What changed:
+>
+> - `/pair` is answered before `gate`, so the host mark is set ahead of both. `gate` lets the host through without watching for a revoked browser, so it needs a change the plan had ruled out; a test covers it.
+> - `/licenses` is answered without pairing, which needs nothing here.
+> - `hostOnly`'s message names custom indicators only until stage 4's PR 2 changes it. Branch conditions and the README's place are current.
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-3-docker`, cut from `main` once stage 1c (#19), stage 4's PR 2 (`tradecraft keys`, `data/secrets.json`, `TC_KEY_*`) and this stage's PR 7 have merged.
+- Branch `app/stage-5-3-docker`, cut from `main` once stage 4's PR 2 (`tradecraft keys`, `data/secrets.json`, `TC_KEY_*`) and this stage's PR 7 have merged.
 - **Nothing changes without the flag.** With `-host-pairing` off, every request is judged exactly as on `main`; the ordinary code never makes a host.
 - **No address passes as the host** except loopback, as today. The host code is the only other way, and only a browser that typed it holds a host cookie.
 - **The host code is shown only where the host's owner sees it:** the server's own terminal or log (`docker compose logs`), the host's `/pair` page, and `tradecraft-server pairing host-code` run on the host (inside the container: `docker exec`). It is never sent to a page that isn't already the host's.
-- Files this PR shares with stage 4 and stage 1c: `internal/server/server.go`, `internal/server/pairing.go`, `cmd/tradecraft/main.go`; each change here is a few lines at a named place, merged by the controller if another lands first.
+- Files this PR shares with stage 4: `internal/server/server.go`, `internal/server/pairing.go`, `cmd/tradecraft/main.go`; each change here is a few lines at a named place, merged by the controller if another lands first.
 
 ## Review Focus
 
@@ -34,7 +40,7 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/server/hostcode_test.go`
-- Modify: `internal/server/pairing.go` (the host code beside the code; `pairedBrowser.Host`; `try` accepts either; `fromHost` reads the context mark), `pairing_page.go` (the host's `/pair` page shows the host code when it is on; the browser list marks host browsers), `internal/server/server.go` (`Config.HostPairing`; `ServeHTTP` sets the mark for a host browser), `routesPairing` (`POST /api/pairing/host-code`, host only, makes a fresh host code), `cmd/tradecraft/main.go` (`-host-pairing`, `TC_HOST_PAIRING`, `TC_HOST_NAME`; the startup lines), `cmd/tradecraft/main_test.go`, the `pairing` command stage 4's PR 2 routes from `cmd/tradecraft` to `internal/cli` (`pairing host-code`), `docs/api.md`
+- Modify: `internal/server/pairing.go` (the host code beside the code; `pairedBrowser.Host`; `try` accepts either; `fromHost` reads the context mark), `pairing_page.go` (the host's `/pair` page shows the host code when it is on; the browser list marks host browsers), `internal/server/server.go` (`Config.HostPairing`; `ServeHTTP` sets the mark for a host browser, after `hostAllowed`), `routesPairing` (`POST /api/pairing/host-code`, host only, makes a fresh host code), `cmd/tradecraft/main.go` (`-host-pairing`, `TC_HOST_PAIRING`, `TC_HOST_NAME`; the startup lines), `cmd/tradecraft/main_test.go`, the `pairing` command stage 4's PR 2 routes from `cmd/tradecraft` to `internal/cli` (`pairing host-code`), `docs/api.md`
 
 **Interfaces:**
 - Produces:
@@ -55,7 +61,7 @@ The startup text, after `Data:`, when `-host-pairing` is on and no host browser 
          It pairs that browser as this computer's own: keys, indicators, pairing others.
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestNoHostCodeWithoutTheFlag`; `TestHostCodePairsAsTheHost` (a request from 172.17.0.1 with `Host: localhost:3777` types the host code: its cookie then passes `hostOnly`, `GET /api/pairing`, a key `PUT` of stage 4's `/api/sources`); `TestTheOrdinaryCodeIsNotTheHost`; `TestTheHostCodeIsOneTime`; `TestTheHostCodeExpires` (15 minutes); `TestNoAddressIsTheHost` (from 172.17.0.1, any CIDR, with `Host: localhost` and no cookie: the pairing page; there is no address flag); `TestWrongHostCodesCountWithTheOthers`; `TestRevokingAHostBrowserEndsItsRights`; `TestAHostBrowserSurvivesARestart`; `TestTheHostCodeIsPrintedWhenNeeded`; `TestAFreshHostCodeOnlyFromTheHost` (`POST /api/pairing/host-code` from a paired non-host browser: 403); `TestHostNameFromTheEnvironment` (`TC_HOST_NAME=pi.local`: a request with `Host: pi.local:3777` from another address gets the pairing page, not 403).
+- [ ] **Step 1: Write the failing tests:** `TestNoHostCodeWithoutTheFlag`; `TestHostCodePairsAsTheHost` (a request from 172.17.0.1 with `Host: localhost:3777` types the host code: its cookie then passes `hostOnly`, `GET /api/pairing`, a key `PUT` of stage 4's `/api/sources`); `TestTheOrdinaryCodeIsNotTheHost`; `TestTheHostCodeIsOneTime`; `TestTheHostCodeExpires` (15 minutes); `TestNoAddressIsTheHost` (from 172.17.0.1, any CIDR, with `Host: localhost` and no cookie: the pairing page; there is no address flag); `TestWrongHostCodesCountWithTheOthers`; `TestRevokingAHostBrowserEndsItsRights` (an open event stream of its ends too); `TestAHostBrowserSurvivesARestart`; `TestTheHostCodeIsPrintedWhenNeeded`; `TestAFreshHostCodeOnlyFromTheHost` (`POST /api/pairing/host-code` from a paired non-host browser: 403); `TestHostNameFromTheEnvironment` (`TC_HOST_NAME=pi.local`: a request with `Host: pi.local:3777` from another address gets the pairing page, not 403).
 - [ ] **Step 2: Run** `go test ./internal/server/ ./cmd/tradecraft/ -run 'HostCode|OrdinaryCode|NoAddressIsTheHost|WrongHostCodes|HostBrowser|FreshHostCode|HostNameFrom'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/server/... ./cmd/tradecraft/... ./internal/cli/...`. Expected: PASS.
@@ -112,5 +118,5 @@ Release jobs: `release.yml`'s `docker` job (needs `server`) builds the three pla
 
 ## Self-review notes
 
-- **Checked in the code:** `fromHost` (`pairing.go:466`) requires a loopback peer, a loopback name, HTTP/1.1+ and no proxy header, and `gate`, `hostOnly`, `servePair`, `/api/shutdown` and `routesPairing` all call it, so a context mark read by `fromHost` covers them; `try` pairs one browser per code and counts wrong codes per address and in all; `hostAllowed` (`server.go:338`) accepts loopback names, `HostNames` and the machine's own addresses, so in a container another machine's `Host` needs `-host-name`; `cmd/tradecraft` reads `HOST` and `PORT` through `envOr` and `envInt` and has no subcommand until stage 4's PR 2.
+- **Checked in the code:** `fromHost` (`pairing.go:466`) requires a loopback peer, a loopback name, HTTP/1.1+ and no proxy header, and `gate`, `hostOnly`, `servePair`, `/api/shutdown` and `routesPairing` all call it, so a context mark read by `fromHost` covers them, but for revoking (`gate`); `try` pairs one browser per code and counts wrong codes per address and in all; `hostAllowed` (`server.go`) accepts loopback names, `HostNames` and the machine's own addresses, so in a container another machine's `Host` needs `-host-name`; `cmd/tradecraft` reads `HOST` and `PORT` through `envOr` and `envInt` and has no subcommand until stage 4's PR 2.
 - The first version of this plan trusted the bridge gateway's address (`TC_HOST_PEER=gateway`). The review showed that on Docker Desktop other containers, and other machines when the port is published on every interface, also arrive from the gateway, and the owner ruled address trust out for the host code.

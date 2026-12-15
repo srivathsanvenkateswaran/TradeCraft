@@ -538,6 +538,8 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 }
 
 func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error) {
+	// Behind a chart on screen, live polls and the watchlist when a source is short.
+	ctx = providers.WithPriority(ctx, providers.PriorityAlerts)
 	if m.Candles != nil {
 		return m.Candles(ctx, symbol, tf, limit)
 	}
