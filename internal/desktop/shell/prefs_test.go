@@ -246,7 +246,9 @@ func TestPrefsThatCouldntBeReadAreNotSaved(t *testing.T) {
 	prefs := &badPrefs{memPrefs: memPrefs{b: []byte(`{"sideW":400}`)}, loadErr: errors.New("input/output error")}
 	k := openPrefs(prefs)
 	k.change(func(p *Prefs) bool { p.SideW = 300; return true })
-	k.flush(false)
+	if k.flush(false) == nil {
+		t.Error("a flush says that it saved")
+	}
 	k.close()
 	if b, saves := prefs.saved(); saves != 0 || len(prefs.kept) != 0 {
 		t.Errorf("%d saves left %s, kept %q", saves, b, prefs.kept)

@@ -400,7 +400,8 @@ func writeObject(known []member, extra map[string]json.RawMessage) ([]byte, erro
 // prefsKeeper holds the preferences and saves them prefsDelay after the last change, on a goroutine, and
 // at close.
 type prefsKeeper struct {
-	store PrefsStore // nil keeps nothing
+	store   PrefsStore // nil keeps nothing
+	loadErr error      // why Load failed: nothing is saved then
 
 	saving sync.Mutex // held while the store saves, taken before mu
 
@@ -422,7 +423,7 @@ func openPrefs(store PrefsStore) *prefsKeeper {
 	}
 	b, err := store.Load()
 	if err != nil {
-		k.store = nil
+		k.store, k.loadErr = nil, err
 		logf("shell: the preferences can't be read. They start empty, and no change of them is saved: %v", err)
 		return k
 	}
@@ -471,7 +472,7 @@ func (k *prefsKeeper) flush(closing bool) error {
 	k.mu.Lock()
 	if !k.dirty || k.store == nil || k.closed && !closing {
 		k.mu.Unlock()
-		return nil
+		return k.loadErr
 	}
 	b, err := json.Marshal(k.prefs)
 	bad := k.bad
