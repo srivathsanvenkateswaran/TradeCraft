@@ -243,3 +243,40 @@ func TestRemovingAnIndicatorRemovesItsPaneDrawingsInEveryScope(t *testing.T) {
 		}
 	}
 }
+
+// A drawing moved out of the global list into a layout that another window has just deleted stays where it was:
+// nothing is written, the window says so and there is nothing to undo.
+func TestMovingADrawingIntoADeletedLayoutKeepsIt(t *testing.T) {
+	for name, to := range map[string]drawScope{"in layout": scopeLayout, "off": scopeChart} {
+		t.Run(name, func(t *testing.T) {
+			ts, _ := bookShell(t, threeScopes)
+			ts.store.Update("other", func(st *state.State) { st.Layouts.Delete("A") })
+			before := string(ts.store.Raw())
+			ts.setDrawingScope(ts.cur(), "g1", to)
+			if after := string(ts.store.Raw()); after != before {
+				t.Errorf("the state was\n%s\nand is\n%s", before, after)
+			}
+			if n := ts.undos.Len(); n != 0 {
+				t.Errorf("%d undo entries for a move that wasn't made", n)
+			}
+			ts.w.Frame()
+			if !ts.saw("deleted in another window") {
+				t.Error("no message says the change wasn't saved")
+			}
+			if got := ts.shownIDs(0); !slices.Equal(got, []string{"g1"}) {
+				t.Errorf("the layout opened instead shows %v", got)
+			}
+		})
+	}
+}
+
+// The same when the layout was the last one, and the state has none left.
+func TestMovingADrawingWithNoLayoutLeftKeepsIt(t *testing.T) {
+	ts, _ := bookShell(t, threeScopes)
+	ts.store.Update("other", func(st *state.State) { st.Layouts, st.LayoutID = nil, nil })
+	before := string(ts.store.Raw())
+	ts.setDrawingScope(ts.cur(), "g1", scopeLayout)
+	if after := string(ts.store.Raw()); after != before {
+		t.Errorf("the state was\n%s\nand is\n%s", before, after)
+	}
+}

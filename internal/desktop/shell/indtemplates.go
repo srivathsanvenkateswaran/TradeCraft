@@ -473,7 +473,7 @@ func swapByUID(cur, out, in []state.Indicator) ([]state.Indicator, bool) {
 // layoutGone is whether the shell's layout was deleted elsewhere. It says so, as an edit that is dropped does,
 // and the caller then changes nothing and pushes no undo entry.
 func (s *Shell) layoutGone(st *state.State) bool {
-	if s.layoutID == "" || !st.HasLayouts() {
+	if s.layoutID == "" {
 		return false
 	}
 	if _, ok := st.Layouts.Get(s.layoutID); ok {

@@ -149,7 +149,9 @@ func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), st
 		if !changed {
 			return
 		}
-		s.writeDrawings(st, p, sym, list, nil)
+		if !s.writeDrawings(st, p, sym, list, nil) {
+			entries, all = nil, nil // nothing was changed, so there is nothing to undo
+		}
 	})
 	for _, e := range entries {
 		s.pushUndo(e)

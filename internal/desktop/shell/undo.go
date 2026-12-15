@@ -64,7 +64,9 @@ func (s *Shell) paneDrawingsGone(st *state.State, uids []string, sym string) (ow
 		if len(cs) == 0 {
 			continue
 		}
-		s.writeDrawings(st, p, k, kept, nil)
+		if !s.writeDrawings(st, p, k, kept, nil) {
+			continue
+		}
 		for id, sc := range scopesOf(cs, was, nil) {
 			if scopes == nil {
 				scopes = map[string]drawScope{}
@@ -421,7 +423,9 @@ func (s *Shell) tryDrawings(st *state.State, p int, sym string, cs []drawings.Ch
 	if n == 0 {
 		return 0, b
 	}
-	s.writeDrawings(st, p, sym, out, returning)
+	if !s.writeDrawings(st, p, sym, out, returning) {
+		return 0, b
+	}
 	return n, b
 }
 
