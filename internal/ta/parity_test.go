@@ -61,6 +61,8 @@ func TestParityWithJS(t *testing.T) {
 		Set    string         `json:"set"`
 		Params map[string]any `json:"params"`
 		Step   int64          `json:"step,omitempty"`
+		Symbol string         `json:"-"`
+		Days   []TradeDay     `json:"days,omitempty"` // what the server sends the page with the bars
 	}
 	var cases []tcase
 	builtinDefs := All()[:builtinCount]
@@ -102,6 +104,34 @@ func TestParityWithJS(t *testing.T) {
 		for _, s := range []string{"h1", "w1", "renko"} {
 			for _, step := range []int64{0, 60, 900, 3600, 86400, 604800} {
 				cases = append(cases, tcase{ID: id, Set: s, Params: map[string]any{}, Step: step})
+			}
+		}
+	}
+
+	// Those that begin anew with a trading day, on each exchange's bars and on Renko bars made from them.
+	perDay := []tcase{}
+	for _, id := range []string{"vwap", "twap", "pivots", "pdhl"} {
+		d, _ := Get(id)
+		for _, in := range d.Inputs {
+			if in.Type == "select" && in.Key != "type" {
+				for _, o := range in.Options {
+					perDay = append(perDay, tcase{ID: id, Params: map[string]any{in.Key: o}})
+				}
+			}
+		}
+	}
+	for _, m := range markets {
+		for _, tf := range []string{"1m", "15m", "1h", "4h", "1D"} {
+			step := series.MustParseTf(tf).Seconds
+			bars := m.bars(t, tf)
+			renko, _ := series.Renko(bars, 0)
+			for set, bars := range map[string][]series.Candle{m.symbol + tf: bars, m.symbol + tf + "renko": renko, m.symbol + tf + "part": bars[len(bars)/7:]} {
+				sets[set] = bars
+				for _, c := range perDay {
+					c.Set, c.Symbol, c.Step = set, m.symbol, step
+					c.Days = TradeDays(bars, On{Symbol: m.symbol, Tf: tf})
+					cases = append(cases, c)
+				}
 			}
 		}
 	}
@@ -152,7 +182,7 @@ func TestParityWithJS(t *testing.T) {
 	for k, c := range cases {
 		want := js.Results[k]
 		name := fmt.Sprintf("%s/%s%v", c.ID, c.Set, c.Params)
-		got, err := ComputeStep(c.ID, sets[c.Set], c.Params, c.Step)
+		got, err := ComputeOn(c.ID, sets[c.Set], c.Params, On{Symbol: c.Symbol, Step: c.Step})
 		if msg, threw := want["error"]; threw {
 			if err == nil {
 				t.Errorf("%s: JS throws %q, Go doesn't", name, msg)

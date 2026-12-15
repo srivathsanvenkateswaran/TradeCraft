@@ -17,8 +17,8 @@ import (
 // Custom JavaScript indicators are computed behind it (by internal/customjs, in the server), never here.
 type Lib interface {
 	Get(id string) (ta.Def, bool)
-	// Compute is on bars of the interval tf.
-	Compute(id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error)
+	// Compute is on bars of the symbol and the interval on says.
+	Compute(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error)
 }
 
 // Registry is internal/ta's own: every built-in indicator, and what was registered since.
@@ -28,8 +28,8 @@ type Registry struct{}
 func (Registry) Get(id string) (ta.Def, bool) { return ta.Get(id) }
 
 // Compute is ta.ComputeOn.
-func (Registry) Compute(id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
-	return ta.ComputeOn(id, bars, params, tf)
+func (Registry) Compute(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
+	return ta.ComputeOn(id, bars, params, on)
 }
 
 // Line is one output of an indicator, ready to draw.
@@ -75,8 +75,10 @@ type Result struct {
 // runs again when the bars have come.
 type MTF func(tf string) (bars []series.Candle, err error, ready bool)
 
-// Times is what MapToChart has to know of bars beside them.
+// Times is what the calculations and MapToChart have to know of bars beside them.
 type Times struct {
+	// Symbol is whose bars they are. Its exchange's trading days are the days of VWAP, pivots and the rest.
+	Symbol string
 	// AsOf is the moment, in Unix seconds, MTF's bars of tf are from: the last one of them has closed only when
 	// it ended by then. It is asked before the bars are. nil is now.
 	AsOf func(tf string) int64
@@ -289,11 +291,11 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, wh
 		if onParent {
 			params = withSource(params, "close")
 		}
-		res, err := call(lib, sp.ID, hb, params, sp.TF)
+		res, err := call(lib, sp.ID, hb, params, ta.On{Symbol: when.Symbol, Tf: sp.TF})
 		if err != nil {
 			return OnChart{}, false, err
 		}
-		higher, shown := Bars{List: hb, Tf: sp.TF}, Bars{List: bars, Tf: chartTf, Late: when.ChartLate}
+		higher, shown := Bars{List: hb, Tf: sp.TF, Symbol: when.Symbol}, Bars{List: bars, Tf: chartTf, Late: when.ChartLate, Symbol: when.Symbol}
 		if when.Late != nil {
 			higher.Late = when.Late(sp.TF)
 		}
@@ -317,10 +319,10 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, wh
 			b.Open, b.High, b.Low, b.Close = v, v, v, v
 			synth[i] = b
 		}
-		res, err := call(lib, sp.ID, synth, withSource(sp.Params, "close"), chartTf)
+		res, err := call(lib, sp.ID, synth, withSource(sp.Params, "close"), ta.On{Symbol: when.Symbol, Tf: chartTf})
 		return same(res), false, err
 	}
-	res, err := call(lib, sp.ID, bars, sp.Params, chartTf)
+	res, err := call(lib, sp.ID, bars, sp.Params, ta.On{Symbol: when.Symbol, Tf: chartTf})
 	return same(res), false, err
 }
 
@@ -328,13 +330,13 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, wh
 func same(res *ta.Result) OnChart { return OnChart{Shown: res, Known: res} }
 
 // call is lib.Compute with a panic turned into an error, as chart.js's try/catch around the calc.
-func call(lib Lib, id string, bars []series.Candle, params map[string]any, tf string) (res *ta.Result, err error) {
+func call(lib Lib, id string, bars []series.Candle, params map[string]any, on ta.On) (res *ta.Result, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			res, err = nil, fmt.Errorf("%v", p)
 		}
 	}()
-	res, err = lib.Compute(id, bars, params, tf)
+	res, err = lib.Compute(id, bars, params, on)
 	if err == nil && res == nil {
 		res = ta.NewResult()
 	}

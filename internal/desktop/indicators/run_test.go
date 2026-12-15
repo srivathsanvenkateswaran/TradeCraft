@@ -128,7 +128,7 @@ func (f *fakeLib) Get(id string) (ta.Def, bool) {
 	return d, ok
 }
 
-func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any, _ string) (*ta.Result, error) {
+func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any, _ ta.On) (*ta.Result, error) {
 	f.asked = append(f.asked, "compute "+id)
 	return f.calc[id](bars, params)
 }

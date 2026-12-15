@@ -36,6 +36,17 @@ const (
 	// mtfMaxAge is how old another timeframe's bars may be while live bars come before they are fetched
 	// again, as in the browser.
 	mtfMaxAge = 60 * time.Second
+	// mtfSettle is how long after a session's close its daily bar is taken for settled (closeDue).
+	mtfSettle = 60 * time.Second
+	// closeAgain is how long after that the bar is asked for once more: a source that was later than it says, or
+	// corrected its last price, had an earlier one at the first time, and nothing else asks before the next session.
+	closeAgain = 30 * time.Minute
+	// mtfMaxWait is the longest wait before a source that fails is asked again (mtfBarsOf.wait).
+	mtfMaxWait = 15 * time.Minute
+	// unknownDelay is how late a source that doesn't say how late its prices are is taken to be at a close: the most
+	// Yahoo names for an exchange here, for London, Tokyo and Sydney
+	// (https://help.yahoo.com/kb/finance-for-web/sln2310.html).
+	unknownDelay = 20 * time.Minute
 	// defsRetryMost is the longest wait before the list of indicators is asked for again after it couldn't
 	// be read.
 	defsRetryMost = time.Minute
@@ -159,8 +170,11 @@ type mtfBarsOf struct {
 	bars    []series.Candle
 	late    int64 // series.Chart.Late of bars
 	err     error
+	fails   int // how many loads have failed since the last that didn't
 	at      time.Time
-	asked   time.Time // when the load that brought bars started
+	asked   time.Time     // when the load that brought bars started
+	closes  int64         // when the session of the newest of bars closes, 0 when that isn't known (indicators.LastEnd)
+	delay   time.Duration // how late bars' prices are (closeDelay): they are from this long before asked
 	loading bool
 	cancel  context.CancelFunc
 }
@@ -227,8 +241,9 @@ func (s *Shell) onLiveBars() {
 	st.mtfMu.Lock()
 	defer st.mtfMu.Unlock()
 	for k, e := range st.mtf {
-		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > mtfMaxAge {
-			s.loadMTF(st, k, e)
+		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > e.wait() {
+			// Bars there are stay if this fails: an error in their place would stop closeDue asking at the close.
+			s.loadMTF(st, k, e, e.bars != nil)
 		}
 	}
 }
@@ -326,6 +341,7 @@ func (s *Shell) startRun() {
 			tf = d.Tf
 		}
 	}
+	when.Symbol = symbol
 	typ, gen := s.chart.Type(), s.chart.Generation()
 	st.runSpecs, st.runTf = specs, tf
 	data := s.cfg.Data
@@ -365,8 +381,8 @@ func (l *dataLib) Get(id string) (ta.Def, bool) {
 	return d, ok
 }
 
-func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
-	return l.data.Compute(l.ctx, id, bars, params, tf)
+func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
+	return l.data.Compute(l.ctx, id, bars, params, on)
 }
 
 // indicatorDefs is the list of indicators by id, asked of Data when the shell has none or was told that
@@ -542,7 +558,7 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 		if e == nil {
 			e = &mtfBarsOf{}
 			st.mtf[k] = e
-			s.loadMTF(st, k, e)
+			s.loadMTF(st, k, e, false)
 		}
 		if e.at.IsZero() {
 			return nil, nil, false
@@ -551,14 +567,85 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 	}
 }
 
-// mtfAsOf is when the bars mtfFor has were asked for, which tells whether the newest of them had closed.
+// wait is how long after the last load the next may start: mtfMaxAge, and twice as long after each failure in a row
+// but the first, up to mtfMaxWait.
+func (e *mtfBarsOf) wait() time.Duration {
+	w := mtfMaxAge
+	for k := 1; k < e.fails && w < mtfMaxWait; k++ {
+		w *= 2
+	}
+	return min(w, mtfMaxWait)
+}
+
+// closeDelay is how far behind the market the daily and longer bars of a source may be: a bar asked for at the close
+// of a session whose prices are ten minutes old isn't whole. Shorter bars are asked at the chart's own pace.
+func closeDelay(tf string, f series.Freshness) time.Duration {
+	if series.IsIntraday(tf) {
+		return 0
+	}
+	switch f.Kind {
+	case series.Delayed:
+		return time.Duration(f.DelayMin) * time.Minute
+	case series.UnknownDelay:
+		return unknownDelay
+	}
+	return 0
+}
+
+// closeDue loads the daily and longer bars of e's symbol again once the session of the newest has closed, so that
+// its value reaches the chart: no live bar comes after a close to do it (onLiveBars). It does so once more closeAgain
+// later. It returns the time to look again, zero for none. The caller holds mtfMu.
+func (s *Shell) closeDue(st *studies, k mtfKey, e *mtfBarsOf, now time.Time) time.Time {
+	if e.loading || e.at.IsZero() || k.symbol != st.mtfSymbol {
+		return time.Time{}
+	}
+	if e.closes == 0 {
+		return time.Time{}
+	}
+	due := time.Unix(e.closes, 0).Add(mtfSettle + e.delay)
+	if !e.asked.Before(due) {
+		if due = due.Add(closeAgain); !e.asked.Before(due) {
+			return time.Time{}
+		}
+	}
+	if again := e.at.Add(e.wait()); e.fails > 0 && again.After(due) {
+		due = again
+	}
+	if now.Before(due) {
+		return due
+	}
+	s.loadMTF(st, k, e, true)
+	return time.Time{}
+}
+
+// watchCloses does closeDue for every interval the chart's indicators are on, and asks for a frame at the next one.
+// A replay goes by its own moment.
+func (s *Shell) watchCloses(gtx layout.Context) {
+	if s.replay.on {
+		return
+	}
+	st, now := &s.studies, s.cfg.Now()
+	st.mtfMu.Lock()
+	defer st.mtfMu.Unlock()
+	var next time.Time
+	for k, e := range st.mtf {
+		if at := s.closeDue(st, k, e, now); !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	if !next.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(next.Sub(now))})
+	}
+}
+
+// mtfAsOf is the moment the bars mtfFor has are from, which tells whether the newest of them had closed.
 func (s *Shell) mtfAsOf(symbol string) func(tf string) int64 {
 	st := &s.studies
 	return func(tf string) int64 {
 		st.mtfMu.Lock()
 		defer st.mtfMu.Unlock()
 		if e := st.mtf[mtfKey{symbol, tf}]; e != nil && !e.at.IsZero() {
-			return e.asked.Unix()
+			return e.asked.Add(-e.delay).Unix()
 		}
 		return 0
 	}
@@ -577,9 +664,10 @@ func (s *Shell) mtfLate(symbol string) func(tf string) int64 {
 	}
 }
 
-// loadMTF loads e's bars of st, a chart's studies, on a goroutine. What e had stays until they come. The caller
+// loadMTF loads e's bars of st, a chart's studies, on a goroutine. What e had stays until they come, and with
+// quiet also when they don't. The caller
 // holds mtfMu. It may run on a run's goroutine, so it reads nothing of the slot the shell works on.
-func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf) {
+func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf, quiet bool) {
 	data, now := s.cfg.Data, s.cfg.Now
 	ctx, cancel := context.WithTimeout(st.ctx, loadTimeout)
 	e.loading, e.cancel = true, cancel
@@ -593,9 +681,18 @@ func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf) {
 		}
 		st.mtfMu.Lock()
 		current := st.mtf[k] == e
-		if current {
-			e.late = ch.Late
+		if current && err != nil {
+			e.fails++
+		} else if current {
+			e.fails = 0
+		}
+		if current && err != nil && quiet {
+			// The bars there are stay, with the values they gave: closeDue asks again.
+			e.at, e.loading = now(), false
+		} else if current {
+			e.late, e.delay = ch.Late, closeDelay(k.tf, ch.Freshness)
 			e.bars, e.err, e.at, e.asked, e.loading = bars, err, now(), asked, false
+			e.closes, _ = indicators.LastEnd(indicators.Bars{List: bars, Tf: k.tf, Symbol: k.symbol})
 		}
 		st.mtfMu.Unlock()
 		if current && st.ctx.Err() == nil {

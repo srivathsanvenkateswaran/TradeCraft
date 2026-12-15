@@ -104,3 +104,52 @@ func (s *spec) dayOf(date time.Time) (Day, bool) {
 	noon := time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, s.loc)
 	return Day{Date: date.Format(time.DateOnly), Start: start, End: end, Open: open, Close: close, Known: s.known(noon)}, true
 }
+
+// ClockDate is the date t has on the clock of a stock exchange, whether or not the market is open then. It is for a
+// bar that came at a time when the tables say nothing trades, such as a session on a Saturday that they don't have. It
+// is "" for an exchange without hours, and for one whose days begin the evening before: it has no such sessions, and a
+// bar from after the week's close belongs to the last trade date (DayAt).
+func (e Exchange) ClockDate(t time.Time) string {
+	if e.s == nil || e.s.anchor > 0 {
+		return ""
+	}
+	return t.In(e.s.loc).Format(time.DateOnly)
+}
+
+// LastClose is when the last price of the regular session is made in the calendar dates from `from` up to, not
+// including, `to`, both UTC midnights as daily bars carry them: a daily bar of those dates has all its prices then.
+// Where a closing auction follows continuous trading, that is the auction's price, a few minutes after Day.Close
+// (spec.final).
+//
+// ok is false unless every date from that session to the end is Known, so that an early close nobody told us of
+// can't make it a guess. It is also false for crypto, whose days end at midnight anyway, and for an exchange whose
+// days begin the evening before: its sources cut daily bars at other hours (Yahoo's forex day is London's, OANDA's
+// is asked for at UTC midnight), so such a bar may have prices from after the close.
+func (e Exchange) LastClose(from, to time.Time) (at time.Time, ok bool) {
+	s := e.s
+	if s == nil || s.always || s.anchor > 0 {
+		return time.Time{}, false
+	}
+	from, to = from.UTC(), to.UTC()
+	for d := to.AddDate(0, 0, -1); !d.Before(from); d = d.AddDate(0, 0, -1) {
+		date := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, s.loc)
+		if !s.known(date) {
+			return time.Time{}, false
+		}
+		if day, ok := s.dayOf(date); ok {
+			return day.Close.Add(s.finalAfter(day.Date)), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// finalAfter is how long after the close of date the exchange makes its final price.
+func (s *spec) finalAfter(date string) time.Duration {
+	after := 0
+	for _, f := range s.final {
+		if date >= f.from {
+			after = f.minutes
+		}
+	}
+	return time.Duration(after) * time.Minute
+}

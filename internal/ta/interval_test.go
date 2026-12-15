@@ -233,8 +233,8 @@ func TestTheIntervalOfBarsASecondApart(t *testing.T) {
 	defer Unregister("custom:step")
 	told = nil // the check's own run
 	Compute("custom:step", bars, nil)
-	ComputeOn("custom:step", bars, nil, "4h")
-	ComputeOn("custom:step", bars, nil, "nonsense")
+	ComputeOn("custom:step", bars, nil, On{Tf: "4h"})
+	ComputeOn("custom:step", bars, nil, On{Tf: "nonsense"})
 	if fmt.Sprint(told) != "[0 14400 0]" {
 		t.Errorf("told %v", told)
 	}
