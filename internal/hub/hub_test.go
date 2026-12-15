@@ -720,3 +720,68 @@ func TestASubscribersPriorityCanChange(t *testing.T) {
 		sub.SetPriority(providers.PriorityWatchlist) // of one that has ended: nothing
 	})
 }
+
+// Again has a subscriber get the last bars once more, as one that has just joined does. It has missed
+// nothing: when the request fails every time, no Gap is said, where Resync's subscriber is told one.
+func TestAgainAsksWithoutAGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, c := hubtest.NewBinance(), &failing{}
+		h := New(Options{Dial: dialOf(f), Candles: c.load})
+		defer shut(t, h)
+		g, sub := listenTo(h, btc("1m"))
+		time.Sleep(time.Second)
+		n := len(g.all())
+		sub.Again()
+		time.Sleep(time.Second)
+		if us := g.all()[n:]; len(us) != 1 || !us[0].Poll || us[0].Gap || len(us[0].Bars) != 2 {
+			t.Fatalf("Again brought %+v, want the last bars as a poll without Gap", us)
+		}
+		c.mu.Lock()
+		c.fail, c.calls = 100, 0
+		c.mu.Unlock()
+		n = len(g.all())
+		sub.Again()
+		time.Sleep(time.Minute)
+		if us := g.all()[n:]; len(us) != 0 {
+			t.Errorf("Again whose requests failed brought %+v, want nothing", us)
+		}
+		sub.Resync()
+		time.Sleep(time.Minute)
+		if us := g.all()[n:]; len(us) != 1 || !us[0].Gap || len(us[0].Bars) != 0 {
+			t.Errorf("Resync whose requests failed brought %+v, want Gap without bars", us)
+		}
+		sub.Cancel()
+		sub.Again()
+	})
+}
+
+// A polled symbol's subscriber that asks Again gets the next poll's bars whatever the last one handed it.
+func TestAgainOnAPolledSymbol(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := hubtest.NewCandles()
+		c.Set("US:AAPL", hubtest.Bar(0, 1))
+		h := New(Options{Candles: c.Load})
+		defer shut(t, h)
+		g, sub := listenTo(h, Sub{Symbol: "US:AAPL", TF: "1D", Provider: "Yahoo"})
+		time.Sleep(45 * time.Second)
+		polls := func() (n int) {
+			for _, u := range g.all() {
+				if u.Poll {
+					n++
+					if u.Gap {
+						t.Errorf("%+v says Gap", u)
+					}
+				}
+			}
+			return
+		}
+		if n := polls(); n != 1 {
+			t.Fatalf("%d polls of bars that didn't change", n)
+		}
+		sub.Again()
+		time.Sleep(15 * time.Second)
+		if n := polls(); n != 2 {
+			t.Errorf("%d polls after Again, want the same bars once more", n)
+		}
+	})
+}

@@ -194,6 +194,44 @@ func TestASubscribeForAStreamThatEndedStoresNothing(t *testing.T) {
 	if n := s.live.count(); n != 0 {
 		t.Errorf("%d subscriptions were stored for a stream that isn't the id's any more", n)
 	}
+	// Nor does a late request for the old stream end what the new one has subscribed.
+	s.live.set(s, "p1", s.events.current("p1"), want)
+	s.live.set(s, "p1", gen, map[hub.Sub]liveWant{})
+	if n, st := s.live.count(), s.Hub().Stats(); n != 1 || st.Subscribers != 1 {
+		t.Errorf("a request for the ended stream left %d of the new stream's subscriptions, and the hub %d subscribers", n, st.Subscribers)
+	}
+}
+
+// A chart that joins a stream has missed nothing: the last bars are asked for again without Gap, so that
+// a request that fails doesn't have every chart on the stream loaded again, which would be the next join.
+func TestAJoinSaysNoGap(t *testing.T) {
+	s, _, c := hubServer(t)
+	c.Set("BINANCE:AUSDT", hubtest.Bar(0, 1))
+	h := host
+	w, _, _ := h.stream(t, s, "p1")
+	post := func(join int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"client":"p1","subs":[{"symbol":"BINANCE:AUSDT","provider":"Binance","tf":"1m","join":%d}]}`, join)
+		if got := h.do(s, "POST", "/api/live/subscribe", body, "x-qt", "1", "Content-Type", "application/json"); got.Code != 200 {
+			t.Fatalf("%d %s", got.Code, got.Body)
+		}
+	}
+	count := func(what string) int {
+		n := 0
+		for _, e := range w.got() {
+			if strings.HasPrefix(e, "live") && strings.Contains(e, what) {
+				n++
+			}
+		}
+		return n
+	}
+	post(1)
+	waitFor(t, "the first bars", func() bool { return count(`"poll":true`) == 1 })
+	post(2)
+	waitFor(t, "the bars for the chart that joined", func() bool { return count(`"poll":true`) == 2 })
+	if n := count(`"gap":true`); n != 0 {
+		t.Errorf("%d events say gap for a join", n)
+	}
 }
 
 // What waits of a live stream for a page that reads slowly goes when the page unsubscribes: it would

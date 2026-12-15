@@ -293,6 +293,9 @@ func (l *pageLive) post(c *Client) {
 			l.mu.Lock()
 			l.open, l.dirty, l.posting = false, true, false
 			l.mu.Unlock()
+			// The page may never hear that its stream broke (a proxy that holds it open): the 15 s count
+			// from here as well.
+			l.waitDown(c)
 			return
 		case errors.As(err, &refused) && refused.status >= 400 && refused.status < 500:
 			// A server that has no hub (an older one behind the same address) or refuses the set: asking

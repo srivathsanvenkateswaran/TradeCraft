@@ -684,3 +684,20 @@ func TestATakenOverStreamReturnsToTheHub(t *testing.T) {
 		t.Errorf("the subscriptions are %v", got)
 	}
 }
+
+// The server answers 409: it doesn't know the page's stream, and the page hasn't heard that it broke (a
+// proxy may hold it open). The 15 s count from that answer too, and the page then feeds its charts itself.
+func TestA409StartsTheWaitForTheStream(t *testing.T) {
+	srv := newLiveServer()
+	srv.status = 409
+	d := &pageDial{}
+	w := &waits{}
+	c := &Client{Fetch: srv, ClientID: "page1", Dial: d.dial, After: w.After}
+	c.LiveOpened()
+	var a taken
+	f := c.Live("BINANCE:BTCUSDT", "Binance", "1h", a.out)
+	defer f.Stop()
+	srv.last(t)
+	w.fire(t, liveDown)
+	waitUntil(t, "the page's own socket", func() bool { return len(d.dialled()) == 1 })
+}

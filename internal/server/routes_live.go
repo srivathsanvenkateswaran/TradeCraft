@@ -141,6 +141,11 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub]liveWant) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// First whether the request is for the stream the id has now: a late one for a stream that ended must
+	// not end what the next stream has subscribed.
+	if s.events.current(client) != gen {
+		return
+	}
 	c := l.clients[client]
 	if c != nil && c.gen != gen {
 		// Of a stream that has ended, whose end hasn't been told yet.
@@ -149,9 +154,6 @@ func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub
 		}
 		delete(l.clients, client)
 		c = nil
-	}
-	if s.events.current(client) != gen {
-		return
 	}
 	if c == nil {
 		c = &liveClient{gen: gen, subs: map[hub.Sub]*liveHeld{}}
@@ -170,7 +172,7 @@ func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub
 				have.SetPriority(w.prio)
 			}
 			if have.join != w.join {
-				have.Resync()
+				have.Again() // a chart that joins has missed nothing: no Gap
 			}
 			have.liveWant = w
 			continue

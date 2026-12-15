@@ -283,6 +283,27 @@ func (s *Subscription) Resync() {
 	h.repairLocked(e)
 }
 
+// Again has the subscriber get the last bars again, as one that has just joined does: it missed nothing, so
+// no Gap is said, also when they don't come. A page asks it for a second chart of its own on a stream.
+func (s *Subscription) Again() {
+	sub := s.s
+	e := sub.e
+	if e == nil {
+		return
+	}
+	h := sub.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e.dead || !slices.Contains(e.subs, sub) {
+		return
+	}
+	sub.lastPoll = nil // a polled symbol: the next poll's bars, whatever the last one handed it
+	if e.state == live.Streaming && sub.repair == repairNone {
+		sub.repair = repairWanted
+	}
+	h.repairLocked(e)
+}
+
 // behindLocked marks a subscriber that missed updates: its next one says Gap, and brings the last bars (a
 // stream's repair, or the next poll, which it gets whatever the last one handed it).
 func (h *Hub) behindLocked(sub *subscriber) {
