@@ -136,3 +136,43 @@ func TestImportsAreTheirOwners(t *testing.T) {
 		t.Errorf("%q is left", left)
 	}
 }
+
+// The cache holds no more room than it counts: not for a long timeframe of a long file, nor for a file with
+// many empty lines.
+func TestTheCacheCountsWhatItHolds(t *testing.T) {
+	ownFolder(t)
+	if _, err := ImportBars("long", minuteCSV(5000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CSVCandles("LONG", "1D", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportBars("sparse", minuteCSV(10)+strings.Repeat("\n", 100_000)); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		for name, c := range parsed {
+			if have, want := cap(c.Bars.Bars), len(c.Bars.Bars); have > want+want/8+1 {
+				t.Errorf("%s: room for %d bars, and it has %d", name, have, want)
+			}
+			for tf, b := range c.byTf {
+				if cap(b.bars) != len(b.bars) {
+					t.Errorf("%s at %v: room for %d bars, and it has %d", name, tf, cap(b.bars), len(b.bars))
+				}
+			}
+		}
+	}
+	check()
+	mu.Lock()
+	clear(parsed) // and the same read from the files
+	mu.Unlock()
+	for _, name := range []string{"LONG", "SPARSE"} {
+		if _, err := CSVCandles(name, "1D", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+}

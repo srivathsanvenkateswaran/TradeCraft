@@ -131,6 +131,9 @@ var (
 
 // remember keeps a parsed file. The caller holds mu.
 func remember(name string, st os.FileInfo, p *Bars) *cached {
+	if n := len(p.Bars); cap(p.Bars) > n+n/8 { // a file with many lines that aren't bars
+		p.Bars = series.Exact(p.Bars)
+	}
 	c := &cached{mtime: st.ModTime(), size: st.Size(), Bars: p, byTf: map[series.TF]*built{}}
 	parsed[name] = c
 	lists[name] = listed{c.mtime, c.size, summary(name, p)}
@@ -173,8 +176,9 @@ func trim(c *cached, b *built) {
 	}
 }
 
-func (c *cached) cost() int { return entryCost + len(c.Bars.Bars) }
-func (b *built) cost() int  { return entryCost + len(b.bars) }
+// A cost is the room that is held, also where no bar is.
+func (c *cached) cost() int { return entryCost + cap(c.Bars.Bars) }
+func (b *built) cost() int  { return entryCost + cap(b.bars) }
 
 func notFound(name string) error {
 	return bad(404, "There's no imported file called %s. Import it from the strategy tester's \"Your own data\" row.", name)
@@ -217,7 +221,7 @@ func estimateLines(f *os.File, size int64) int {
 		return 0
 	}
 	lines := int64(bytes.Count(buf[:n], []byte{'\n'})) + 1
-	return int(lines*size/int64(n)*11/10) + 1
+	return int(min(lines*size/int64(n)*11/10, size/minLine)) + 1
 }
 
 // ImportBars checks CSV text is a bar file, then saves it as data/imports/<NAME>.csv.
@@ -404,7 +408,7 @@ func csvChart(name, tf string) ([]series.Candle, series.Chart, error) {
 	}
 	b := p.byTf[want]
 	if b == nil {
-		b = &built{bars: series.Resample(p.Bars.Bars, want)}
+		b = &built{bars: series.Exact(series.Resample(p.Bars.Bars, want))}
 		p.byTf[want] = b
 	}
 	trim(p, b)
