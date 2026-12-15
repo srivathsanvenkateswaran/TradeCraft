@@ -479,7 +479,7 @@ func TestMetricSeriesStepsAtReportDates(t *testing.T) {
 		{Time: day("2024-02-02"), Value: 119575e6, Label: "Q1 FY2024"},
 		{Time: day("2024-05-03"), Value: 90753e6, Label: "Q2 FY2024"},
 		{Time: day("2024-08-02"), Value: 85777e6, Label: "Q3 FY2024"},
-		{Time: day("2024-11-01"), Value: (391035 - 119575 - 90753 - 85777) * 1e6, Label: "Q4 FY2024"}, // the year less its first three quarters
+		{Time: day("2024-11-01"), Value: (391035 - 119575 - 90753 - 85777) * 1e6, Label: "Q4 FY2024", Derived: true}, // the year less its first three quarters
 		{Time: day("2025-01-31"), Value: 124300e6, Label: "Q1 FY2025"},
 		{Time: day("2025-05-02"), Value: 95359e6, Label: "Q2 FY2025"},
 		{Time: day("2025-08-01"), Value: 94036e6, Label: "Q3 FY2025"},

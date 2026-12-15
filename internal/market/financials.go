@@ -17,6 +17,8 @@ type MetricPoint struct {
 	Time  int64   `json:"time"`
 	Value float64 `json:"value"`
 	Label string  `json:"label,omitempty"`
+	// Derived is a figure worked out, not filed: a fourth quarter that is its year less three quarters.
+	Derived bool `json:"derived,omitempty"`
 }
 
 // MetricSeries is a metric's values over time for a period ("FQ", "FY", "TTM"), the oldest first. It steps at

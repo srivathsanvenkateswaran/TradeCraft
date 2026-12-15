@@ -14,6 +14,7 @@ package marketinfo
 import (
 	"cmp"
 	"context"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,6 +56,8 @@ type secPoint struct {
 	Time       int64  // the first filing's date, UTC seconds
 	Value      float64
 	Label      string
+	First      float64 // the figure as first filed
+	Derived    bool    // a fourth quarter worked out from its year and three quarters
 }
 
 // secCompany is a company's figures by metric id and period ("FQ", "FY"), the oldest first.
@@ -110,7 +113,7 @@ func (l *Local) MetricSeries(ctx context.Context, symbol, metric, period string)
 		pts = trailing(pts, def.instant)
 	}
 	for _, p := range pts {
-		out.Points = append(out.Points, market.MetricPoint{Time: p.Time, Value: p.Value, Label: p.Label})
+		out.Points = append(out.Points, market.MetricPoint{Time: p.Time, Value: p.Value, Label: p.Label, Derived: p.Derived})
 	}
 	return out, nil
 }
@@ -162,7 +165,8 @@ func days(start, end string) int {
 	return int(b.Sub(a).Hours()/24) + 1
 }
 
-func isQuarter(n int) bool { return n >= 80 && n <= 100 }
+// A quarter is 80 to 120 days: a 16-week first quarter (Kroger's 16, 12, 12, 12) is one, a half year isn't.
+func isQuarter(n int) bool { return n >= 80 && n <= 120 }
 func isYear(n int) bool    { return n >= 350 && n <= 380 }
 
 func unixDay(s string) int64 {
@@ -170,19 +174,40 @@ func unixDay(s string) int64 {
 	return t.Unix()
 }
 
-// secSeries is a line's quarters and years: each period's latest figure at its first filing's date, under its
-// first filing's fiscal label.
+// nextDay is the day after d (YYYY-MM-DD).
+func nextDay(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return d
+	}
+	return t.AddDate(0, 0, 1).Format("2006-01-02")
+}
+
+// secSeries is a line's quarters and years: each period's latest figure, at the date of its own report (the
+// filing whose latest period it is), under that report's fiscal label. A period whose own report isn't there
+// (the year before a company's first 10-K) is labelled by counting back from the report that has it.
 func secSeries(facts []providers.Fact, instant bool) (fq, fy []secPoint) {
-	type seen struct{ latest, first providers.Fact }
+	// The period each filing reports on: the latest end among its figures of this line.
+	ownEnd := map[string]string{}
+	for _, f := range facts {
+		if f.Accn != "" && f.End > ownEnd[f.Accn] {
+			ownEnd[f.Accn] = f.End
+		}
+	}
+	own := func(f providers.Fact) bool { return f.Accn == "" || ownEnd[f.Accn] == f.End }
+	type seen struct {
+		latest, first, report providers.Fact
+		hasReport             bool
+	}
 	byPeriod := map[[2]string]*seen{}
 	var order [][2]string
 	for _, f := range facts {
 		k := [2]string{f.Start, f.End}
 		s, ok := byPeriod[k]
 		if !ok {
-			byPeriod[k] = &seen{f, f}
+			s = &seen{latest: f, first: f}
+			byPeriod[k] = s
 			order = append(order, k)
-			continue
 		}
 		if f.Filed > s.latest.Filed {
 			s.latest = f
@@ -190,28 +215,40 @@ func secSeries(facts []providers.Fact, instant bool) (fq, fy []secPoint) {
 		if f.Filed < s.first.Filed {
 			s.first = f
 		}
+		if own(f) && (!s.hasReport || f.Filed < s.report.Filed) {
+			s.report, s.hasReport = f, true
+		}
 	}
 	for _, k := range order {
 		s := byPeriod[k]
-		p := secPoint{Start: k[0], End: k[1], Time: unixDay(s.first.Filed), Value: s.latest.Value}
-		fiscal := "FY" + strconv.Itoa(s.first.FY)
-		quarter := s.first.FP
+		r := s.report
+		fiscal, quarter := r.FY, r.FP
+		if !s.hasReport {
+			// Count back from the filing that has it as a comparative to the period's own year.
+			r = s.first
+			back := int(math.Round(float64(unixDay(ownEnd[r.Accn])-unixDay(k[1])) / (365.25 * 86400)))
+			fiscal, quarter = r.FY-back, ""
+		}
 		if quarter == "FY" {
 			quarter = "Q4"
 		}
+		p := secPoint{Start: k[0], End: k[1], Time: unixDay(r.Filed), Value: s.latest.Value, First: r.Value}
+		label := "FY" + strconv.Itoa(fiscal)
 		switch n := days(k[0], k[1]); {
 		case instant && k[0] == "":
-			if s.first.FP == "FY" {
-				p.Label = fiscal
+			if r.FP == "FY" || !s.hasReport {
+				p.Label = label
 				fy = append(fy, p)
 			}
-			p.Label = quarter + " " + fiscal
-			fq = append(fq, p)
+			if quarter != "" {
+				p.Label = quarter + " " + label
+				fq = append(fq, p)
+			}
 		case isYear(n):
-			p.Label = fiscal
+			p.Label = label
 			fy = append(fy, p)
-		case isQuarter(n):
-			p.Label = quarter + " " + fiscal
+		case isQuarter(n) && quarter != "":
+			p.Label = quarter + " " + label
 			fq = append(fq, p)
 		}
 	}
@@ -226,8 +263,10 @@ func secSeries(facts []providers.Fact, instant bool) (fq, fy []secPoint) {
 	return fq, fy
 }
 
-// fourthQuarters adds to quarters each year's fourth that wasn't filed on its own: the year less the three
-// quarters inside it, at the year's date.
+// fourthQuarters adds to quarters each year's fourth that wasn't filed on its own: the year as first reported
+// less the three quarters inside it as first reported, so that a year recast later (a business sold) isn't
+// set against quarters that weren't. It runs from the day after the third ends, at the year's date, and is
+// marked as worked out: for EPS, whose shares change through the year, it is near the reported figure, not it.
 func fourthQuarters(quarters, years []secPoint) []secPoint {
 	for _, y := range years {
 		if slices.ContainsFunc(quarters, func(q secPoint) bool { return q.End == y.End }) {
@@ -242,10 +281,11 @@ func fourthQuarters(quarters, years []secPoint) []secPoint {
 		if len(in) != 3 {
 			continue
 		}
-		q4 := secPoint{Start: in[2].End, End: y.End, Time: y.Time, Value: y.Value, Label: "Q4 " + y.Label}
+		q4 := secPoint{Start: nextDay(in[2].End), End: y.End, Time: y.Time, Value: y.First, First: y.First, Label: "Q4 " + y.Label, Derived: true}
 		for _, q := range in {
-			q4.Value -= q.Value
+			q4.Value -= q.First
 		}
+		q4.First = q4.Value
 		quarters = append(quarters, q4)
 	}
 	slices.SortFunc(quarters, func(a, b secPoint) int { return strings.Compare(a.End, b.End) })
@@ -268,6 +308,7 @@ func trailing(quarters []secPoint, instant bool) []secPoint {
 		p.Value = 0
 		for _, q := range four {
 			p.Value += q.Value
+			p.Derived = p.Derived || q.Derived
 		}
 		out = append(out, p)
 	}
