@@ -227,6 +227,9 @@ func (l *Local) Mode() string { return "headless" }
 
 func reply(v any, err error) (json.RawMessage, error) {
 	if err != nil {
+		if msg := providers.RedactText(err.Error()); msg != err.Error() {
+			return nil, &redactedError{msg, err}
+		}
 		return nil, err
 	}
 	return jsonx.Marshal(v)

@@ -95,7 +95,7 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 		var q Quote
 		chart, err := GetCandles(ctx, r.ID, "1D", 3)
 		if err != nil {
-			q.Error = err.Error()
+			q = quoteError(err)
 		} else if len(chart.Candles) == 0 {
 			q.Error = "Cannot read properties of undefined (reading 'close')"
 		} else {
@@ -179,6 +179,9 @@ func nasdaqQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote) 
 		}
 	}
 }
+
+// quoteError is the quote for a symbol whose chart failed, its reason redacted as a chart's is.
+func quoteError(err error) Quote { return Quote{Error: RedactText(err.Error())} }
 
 func symID(s *Symbol) string {
 	if s == nil {

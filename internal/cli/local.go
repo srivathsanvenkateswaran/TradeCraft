@@ -16,6 +16,16 @@ import (
 // the counts stay in this process's memory for its next write; the next command goes to the app, as
 // running.go decides.
 
+// redactedError is an error whose text had a key in a URL (providers.RedactText), shown without it; errors.Is
+// and errors.As still find what it wraps.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
 // setupLimiter opens usage.json read-only and makes this process's limiter the one requests wait on
 // (called from setup).
 func (l *Local) setupLimiter() {
