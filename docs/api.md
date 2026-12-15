@@ -167,7 +167,7 @@ A `PATCH` with `layout`, `panes` or `active` and without `layouts` is what today
 
 Three top-level keys hold templates, each entry with a `name` and the keys a program doesn't know kept as they are: `indicatorTemplates`, by id, `{ name, indicators, symbol?, tf? }` with `indicators` as a pane has them (an entry's `uid` is only the name the sources between the entries use; applying one gives each a new uid) and `symbol` and `tf` present only when the template remembers them; `drawingTemplates`, by drawing tool type, each a list of `{ id, name, color?, style? }` that is applied and deleted by its `id`; and `chartTemplates`, by id, `{ name, look }`. The app reads the three and keeps what it doesn't understand.
 
-A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`.
+A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`. With a `tf` of its own it may have `tfWait`: `false` shows the timeframe's bars before they close; without it they are waited for.
 
 `GET /api/events` says when something changed:
 
