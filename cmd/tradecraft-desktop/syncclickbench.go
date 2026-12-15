@@ -17,17 +17,18 @@ var syncClickFor = 10 * time.Second
 // others move, are timed as the pan benchmark times frames, for syncClickFor. Then it prints BENCH lines and
 // the window ends.
 type syncClickBench struct {
-	wake     func() // the window's Invalidate
-	started  bool
-	start    time.Time
-	n        int // frames since the start
-	clicks   int
-	builds0  []int
-	build    []time.Duration
-	frame    []time.Duration
-	moves    []time.Duration // the frames in which the other charts moved, with their submission
-	perClick float64         // the other charts' body builds per chart and click, once done
-	done     bool
+	wake      func() // the window's Invalidate
+	hoverOnly bool   // -sync-hover: the pointer moves between the two places, and nothing clicks
+	started   bool
+	start     time.Time
+	n         int // frames since the start
+	clicks    int
+	builds0   []int
+	build     []time.Duration
+	frame     []time.Duration
+	moves     []time.Duration // the frames in which the other charts moved, with their submission
+	perClick  float64         // the other charts' body builds per chart and click, once done
+	done      bool
 }
 
 // beforeFrame clicks in every other frame once the measurement has started.
@@ -36,7 +37,11 @@ func (b *syncClickBench) beforeFrame(s *shell.Shell) {
 		return
 	}
 	_, charts := s.ChartsShown()
-	s.ClickForTime(charts-1, []float32{0.2, 0.45}[b.clicks%2])
+	if x := []float32{0.2, 0.45}[b.clicks%2]; b.hoverOnly {
+		s.HoverAt(charts-1, x)
+	} else {
+		s.ClickForTime(charts-1, x)
+	}
 	b.clicks++
 }
 

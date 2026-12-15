@@ -89,7 +89,27 @@ func TestShellSyncClickFlag(t *testing.T) {
 		t.Fatal("the measurement didn't end")
 	}
 
-	for _, args := range []string{"-fixture x -sync-click", "-shell -fixture x -sync-click", "-shell -fixture x -grid 4 -sync-click -bench 5s",
+	// -sync-hover is the same run with the pointer alone: it moves the crosshair between the two places, the
+	// synced crosshair follows on the others, and no chart builds its body.
+	oh := mustParse(t, "-shell", "-fixture", fixtureFile, "-grid", "16c4", "-sync-click", "-sync-hover")
+	mh, wh := openTestMeasured(t, oh)
+	sh := mh.syncClick
+	if sh == nil || !sh.hoverOnly {
+		t.Fatal("-sync-hover isn't set")
+	}
+	for range 450 {
+		sh.beforeFrame(mh.shell)
+		wh.Frame()
+		if sh.frameDone(mh.shell, time.Millisecond, 2*time.Millisecond) && sh.done {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !sh.done || sh.clicks < 4 || sh.perClick != 0 {
+		t.Errorf("hover only: done %v, %d moves, %.2f body builds per chart and move", sh.done, sh.clicks, sh.perClick)
+	}
+
+	for _, args := range []string{"-fixture x -sync-click", "-shell -fixture x -sync-click", "-shell -fixture x -grid 4 -sync-hover", "-shell -fixture x -grid 4 -sync-click -bench 5s",
 		"-shell -fixture x -grid 4 -sync-click -idle 10s", "-shell -fixture x -grid 4 -sync-click -replay 10"} {
 		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
 			t.Errorf("%s was taken", args)

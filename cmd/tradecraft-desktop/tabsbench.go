@@ -8,8 +8,8 @@ import (
 )
 
 // tabsHold is how long the window with -tabs stays open once it is back on the first tab: perf.sh reads its
-// footprint 20 s and 29 s after that.
-const tabsHold = 30 * time.Second
+// footprint 20 s and 29 s after that, with time to spare under load.
+const tabsHold = 40 * time.Second
 
 // tabLayoutID is the id of the layout of the measured window's tab i, from 0 (-tabs).
 func tabLayoutID(i int) string { return "t" + strconv.Itoa(i+1) }

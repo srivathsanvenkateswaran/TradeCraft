@@ -153,7 +153,7 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 		m.replay = &replayBench{speed: o.replay}
 	}
 	if o.syncClick {
-		m.syncClick = &syncClickBench{wake: wake}
+		m.syncClick = &syncClickBench{wake: wake, hoverOnly: o.syncHover}
 	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), b, 0o644); err != nil {
 		os.RemoveAll(dir)

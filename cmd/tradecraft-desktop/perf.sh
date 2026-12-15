@@ -35,7 +35,8 @@
 # of the fixture: idle (footprint at 20 s and 29 s, CPU and frames over 10 s), and panning the active one
 # with 1,280 bars on screen while the other 15 stay still; and with time sync on (-sync-click), a click on
 # the last chart in every other frame for 10 s, each moving the other 15 to its moment, the charts on the
-# same stretch of time. The shell's TestGridOpBuildBudget times the pointer over one chart (docs/desktop-perf.md,
+# same stretch of time; and the same with the pointer moving between the two places and no click
+# (-sync-hover), where only the synced crosshair changes. The shell's TestGridOpBuildBudget times the pointer over one chart (docs/desktop-perf.md,
 # "Stage 3: many charts").
 #
 # With tabs it measures the window with tabs of 4 charts each (-tabs), each on its own 3,000 bars of the
@@ -330,7 +331,7 @@ shell_sync_click() {
 }
 
 # shell_tabs measures the footprint of the window with -tabs $2, 20 s and 29 s after it has shown every tab and
-# gone back to the first: the run's name, then the number of tabs. The app ends by itself 30 s after that.
+# gone back to the first: the run's name, then the number of tabs. The app ends by itself 40 s after that.
 shell_tabs() {
 	name=$1 count=$2
 	start -shell -fixture "$fixture" -tabs "$count"
@@ -365,6 +366,7 @@ if [ "$section" = grid ]; then
 	shell_idle 'Shell, 16 charts of 3,000 bars, idle' -shell -fixture "$fixture" -grid 16c4
 	shell_pan 'Shell, 16 charts, panning one with 1,280 bars' -grid 16c4 -bench-bars 1280
 	shell_sync_click 'Shell, 16 charts, time sync, a click in every other frame' -grid 16c4
+	shell_sync_click 'Shell, 16 charts, the pointer moving over one, no click' -grid 16c4 -sync-hover
 	exit 0
 fi
 if [ "$section" = tabs ]; then

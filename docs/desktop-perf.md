@@ -548,7 +548,7 @@ average of 5 to 11** from other agents' builds and tests:
 | `TestTimeSyncClickOpBuildBudget`, 200 clicks, op build only | 1.00 body builds per chart and click | 1.10, 1.54 ms (the moving frames) | - | 12 ms (CI 24) |
 | `perf.sh grid`, 16 charts, a click in every other frame | 293, 1.00 body builds per chart and click | -, 4.23 ms | -, **24.58 ms** | frame p99 12 ms (P) |
 | The same, run alone | 301 | 2.38, 3.55 ms | 14.40, **18.13 ms**; the moving frames 15.17, 18.36 ms | |
-| The same with the pointer only, no click (a trial build) | 0 body builds | 1.65, 2.69 ms | 12.57, **17.66 ms** | the pointer over one of 16: frame p99 8 ms |
+| The same with the pointer only, no click (`-sync-hover`; measured with a trial build of it before the flag was added) | 0 body builds | 1.65, 2.69 ms | 12.57, **17.66 ms** | the pointer over one of 16: frame p99 8 ms |
 
 The click's own work fits: each other chart builds its body once, and the layout takes under 4 ms. The frame
 doesn't, and not because of the click: the same run with the pointer moving over the chart and no click, so that
@@ -579,9 +579,12 @@ Measured on 2026-12-16 at 00:29 IST at commit d68dac86, **at a load average of 9
 | Shell, one tab of 4 charts | 110 at 20 s, 110 at 29 s |
 | Shell, 5 tabs of 4 charts, the first shown | 112 at 20 s, 119 at 29 s |
 
-Four hidden tabs add 2 to 9 MB, at most about 2 MB each, against the bound of 40 MB a tab (P). The measured shell's
+Four hidden tabs added 2 MB at 20 s and 9 MB at 29 s, so about 2.25 MB each by the second sample, and the
+footprint was still rising between the two: the run says a hidden tab costs a few MB, not exactly how many, against
+the bound of 40 MB a tab (P). The hold after the tabs are shown is 40 s now, and a longer run would show where it
+settles. The measured shell's
 charts are slices of one array of the fixture's bars, which the shell copies only when it changes them, so a hidden tab
 here doesn't pay for its own bars; a tab on the network would, about 0.6 MB for 12,000 bars, and is still far within
 the bound.
 
-The earlier note, from before `-tabs`: The overview's bound is at most 40 MB over the window without it for an inactive tab with 4 charts (P). On 2026-12-15, when the tabs were built, the reference Mac's display was asleep and Gio can't open a window then, so the run is still to do: on a temp `-home` with `-port 0`, one window with a tab of 4 charts, read its footprint once it has loaded; add 4 more tabs of 4 charts each, show each once so that it loads, go back to the first, and read the footprint again after 20 s. A quarter of the difference is one inactive tab. What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). A hidden tab keeps its bars, so its charts cost what the table above gives a chart of 3,000 bars: about 133 MB for 16, some 8 MB each.
+What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). The estimate written before `-tabs` existed, some 8 MB a hidden tab from the footprint of 16 charts, is replaced by the run above.

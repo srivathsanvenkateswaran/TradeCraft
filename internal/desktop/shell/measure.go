@@ -19,12 +19,20 @@ func (s *Shell) ChartsShown() (shown, charts int) {
 // the other charts to the clicked moment (syncTime), as a click of the mouse there would. It does nothing for a
 // chart the grid doesn't have.
 func (s *Shell) ClickForTime(i int, x float32) {
+	if s.HoverAt(i, x) {
+		s.slots[i].clicked = true
+	}
+}
+
+// HoverAt puts the pointer over chart i at x, a part of its width, half way down: its crosshair is there, and
+// the synced crosshair on the others (-sync-hover). It reports whether the grid has chart i.
+func (s *Shell) HoverAt(i int, x float32) bool {
 	if i < 0 || i >= len(s.slots) {
-		return
+		return false
 	}
 	sl := s.slots[i]
 	sl.chart.SetHover(f32.Pt(x*float32(sl.rect.Dx()), float32(sl.rect.Dy())/2))
-	sl.clicked = true
+	return true
 }
 
 // BodyBuilds is how many times each chart of the grid, in grid order, has built its body: what -sync-click
