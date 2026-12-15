@@ -17,13 +17,26 @@ rel="$FAKE_DIR/releases"
 touch "$rel"
 case "$1 $2" in
 "api repos/o/r/releases?per_page=100")
-  jq -Rn '[inputs|split("|")|{id:(.[0]|tonumber),tag_name:.[1],draft:(.[2]=="true")}]' "$rel" ;;
+  if [ -f "$FAKE_DIR/created" ] && [ -n "${FAKE_LIST_FAIL_AFTER_CREATE:-}" ]; then echo "HTTP 500" >&2; exit 1; fi
+  hide=0
+  if [ -f "$FAKE_DIR/hide" ]; then hide=$(cat "$FAKE_DIR/hide"); fi
+  src=$rel
+  if [ "$hide" -gt 0 ]; then echo $((hide - 1)) >"$FAKE_DIR/hide"; grep -v '^100|' "$rel" >"$rel.shown" || true; src=$rel.shown; fi
+  jq -Rn '[inputs|split("|")|{id:(.[0]|tonumber),tag_name:.[1],draft:(.[2]=="true"),author:{login:(.[4] // "github-actions[bot]")}}]' "$src" ;;
 "api -X")
   id=${4##*/}
+  if [ -n "${FAKE_DELETE_FAIL:-}" ]; then echo "HTTP 502" >&2; exit 1; fi
+  if [ -n "${FAKE_DELETE_FAIL_TIMES:-}" ]; then
+    n=0
+    if [ -f "$FAKE_DIR/delfail" ]; then n=$(cat "$FAKE_DIR/delfail"); fi
+    if [ "$n" -lt "$FAKE_DELETE_FAIL_TIMES" ]; then echo $((n + 1)) >"$FAKE_DIR/delfail"; echo "HTTP 502" >&2; exit 1; fi
+  fi
   grep -v "^$id|" "$rel" >"$rel.new" || true
   mv "$rel.new" "$rel" ;;
 "api repos/o/r/git/ref/tags/"*)
-  echo "{\"object\":{\"type\":\"${FAKE_REF_TYPE:-commit}\",\"sha\":\"${FAKE_REF_SHA}\"}}" ;;
+  sha=${FAKE_REF_SHA}
+  if [ -f "$FAKE_DIR/ref_sha" ]; then sha=$(cat "$FAKE_DIR/ref_sha"); fi
+  echo "{\"object\":{\"type\":\"${FAKE_REF_TYPE:-commit}\",\"sha\":\"$sha\"}}" ;;
 "api repos/o/r/git/tags/"*)
   echo "{\"object\":{\"type\":\"commit\",\"sha\":\"${FAKE_TAG_TARGET}\"}}" ;;
 "api repos/o/r/releases/"*)
@@ -41,6 +54,10 @@ case "$1 $2" in
   if [ -n "${FAKE_DROP_LAST:-}" ]; then keep=$((keep - 1)); fi
   list=$(IFS=,; echo "${files[*]:0:$keep}")
   echo "100|$tag|true|$list" >>"$rel"
+  touch "$FAKE_DIR/created"
+  if [ -n "${FAKE_HIDE:-}" ]; then echo "$FAKE_HIDE" >"$FAKE_DIR/hide"; fi
+  if [ -n "${FAKE_PERSON_DRAFT:-}" ]; then echo "200|$tag|true||alice" >>"$rel"; fi
+  if [ -n "${FAKE_MOVE_ON_CREATE:-}" ]; then echo "$FAKE_MOVE_ON_CREATE" >"$FAKE_DIR/ref_sha"; fi
   if [ -n "${FAKE_FAIL_AT:-}" ]; then echo "HTTP 502" >&2; exit 1; fi
   echo "https://github.com/o/r/releases/tag/$tag" ;;
 *) echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
@@ -76,7 +93,7 @@ func newDraftRun(t *testing.T) *draftRun {
 	return &draftRun{dir: dir, out: out, env: []string{
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FAKE_DIR=" + dir, "GH_REPO=o/r", "TAG=v0.1.0", "COMMIT=" + commit, "VERSION=0.1.0",
-		"PRERELEASE=false", "OUT=" + out, "FAKE_REF_SHA=" + commit,
+		"PRERELEASE=false", "OUT=" + out, "RETRY_SLEEP=0", "RETRIES=3", "FAKE_REF_SHA=" + commit,
 	}}
 }
 
@@ -200,5 +217,78 @@ func TestDraftNeedsItsInputs(t *testing.T) {
 	}
 	if d.read("calls") != "" {
 		t.Errorf("gh was called:\n%s", d.read("calls"))
+	}
+}
+
+// Cleanup that can't see or can't delete must say so, not claim the draft is gone.
+func TestCleanupWithAFailingListingDoesNotClaimTheDraftIsGone(t *testing.T) {
+	d := newDraftRun(t)
+	out, err := d.run(t, "FAKE_FAIL_AT=9", "FAKE_LIST_FAIL_AFTER_CREATE=1")
+	if err == nil {
+		t.Fatalf("passes:\n%s", out)
+	}
+	if !strings.Contains(out, "Could not confirm that the draft for v0.1.0 is gone; delete it on the releases page before rerunning") ||
+		strings.Contains(out, "No draft of this run is left") || strings.Contains(out, "was deleted") {
+		t.Errorf("output:\n%s", out)
+	}
+	if !strings.Contains(d.read("releases"), "100|v0.1.0") {
+		t.Error("the fake lost the draft; the test shows nothing")
+	}
+}
+
+func TestAFailedDeleteIsTriedAgainAndThenReported(t *testing.T) {
+	d := newDraftRun(t)
+	out, err := d.run(t, "FAKE_FAIL_AT=9", "FAKE_DELETE_FAIL=1")
+	if err == nil || !strings.Contains(out, "Could not confirm that the draft for v0.1.0 is gone") || strings.Contains(out, "No draft of this run is left") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if n := strings.Count(d.read("calls"), "api -X DELETE repos/o/r/releases/100"); n != 3 {
+		t.Errorf("%d delete tries, want 3", n)
+	}
+	d = newDraftRun(t)
+	out, err = d.run(t, "FAKE_FAIL_AT=9", "FAKE_DELETE_FAIL_TIMES=2")
+	if err == nil || !strings.Contains(out, "No draft of this run is left") || d.read("releases") != "" {
+		t.Errorf("a delete that works on the third try: %v\n%s\n%q", err, out, d.read("releases"))
+	}
+}
+
+func TestADraftThatShowsLateIsWaitedFor(t *testing.T) {
+	d := newDraftRun(t)
+	if out, err := d.run(t, "FAKE_HIDE=2"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	d = newDraftRun(t)
+	out, err := d.run(t, "FAKE_HIDE=9")
+	if err == nil || !strings.Contains(out, "unchecked") || !strings.Contains(out, "releases page") {
+		t.Errorf("a draft that never shows: %v\n%s", err, out)
+	}
+}
+
+func TestAPersonsOwnDraftForTheTagIsLeftAlone(t *testing.T) {
+	d := newDraftRun(t)
+	if out, err := d.run(t, "FAKE_FAIL_AT=9", "FAKE_PERSON_DRAFT=1"); err == nil {
+		t.Fatalf("passes:\n%s", out)
+	}
+	if got := d.read("releases"); got != "200|v0.1.0|true||alice\n" {
+		t.Errorf("releases left: %q", got)
+	}
+	if strings.Contains(d.read("calls"), "DELETE repos/o/r/releases/200") {
+		t.Error("the person's draft was deleted")
+	}
+	// On success the person's draft doesn't count as a second draft of this run.
+	d = newDraftRun(t)
+	if out, err := d.run(t, "FAKE_PERSON_DRAFT=1"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestATagMovedDuringTheCreateDiscardsTheDraft(t *testing.T) {
+	d := newDraftRun(t)
+	out, err := d.run(t, "FAKE_MOVE_ON_CREATE="+strings.Repeat("b", 40))
+	if err == nil || !strings.Contains(out, "after the create") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if got := d.read("releases"); got != "" {
+		t.Errorf("the draft of a moved tag stays: %q", got)
 	}
 }
