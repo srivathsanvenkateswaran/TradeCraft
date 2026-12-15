@@ -66,7 +66,12 @@ type Limit struct {
 	PerKey bool // counted per key, not per IP
 	Weight bool // Binance: counted in request weight
 	Budget bool // kept across restarts in usage.json (a day's or a month's)
-	Bytes  bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
+	// Symbols: N counts the distinct symbols asked for in the month (Tiingo's 500), as withSymbol names them.
+	Symbols bool
+	// Burst is the most requests at once, N when zero. A source that rejects whatever is over its published
+	// number in any window has N and Burst add up to it: the bucket lets a burst through and N more after it.
+	Burst int
+	Bytes bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
 }
 
 // Terms are what the provider's terms ask of the app.
@@ -79,6 +84,9 @@ type Terms struct {
 type KeyField struct {
 	Name, Label string
 	Secret      bool
+	// Options are a setting's values ("iex", "sip"), the first the one it has when it isn't set. A field with
+	// options is no part of the key: it may be left out, and is shown as it is. Every other one is masked.
+	Options []string
 }
 
 // Plan is the user's plan with a provider, as its key's settings say: "feed": "sip", "plan": "stocks-basic".
@@ -128,6 +136,15 @@ type source struct {
 	// bars are the provider's links in a chart's chain for one request, none when it doesn't serve the
 	// symbol (chain.go).
 	bars func(a barsAsk) []link
+	// login is the daily login a key needs besides its fields; nil for none.
+	login *dailyLogin
+}
+
+// dailyLogin is a login that a provider asks for every day (logins.go).
+type dailyLogin struct {
+	DailyLogin
+	expires func() time.Time // when the last one ends, zero when there was none
+	ask     string           // what to do once it has
 }
 
 func (s *source) ID() string                 { return s.id }

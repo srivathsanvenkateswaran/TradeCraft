@@ -16,6 +16,7 @@ import (
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -60,12 +61,17 @@ func (ts *testShell) clockText(t *testing.T) string {
 	return ""
 }
 
-// stateUTC is the state's settings.utc: "true", "false" or "" when it isn't there.
+// stateUTC is the zone the state has for the first chart: its own look's utc over settings.utc (H4), "true",
+// "false" or "" when neither is there.
 func (ts *testShell) stateUTC() string {
 	v := ""
+	name := map[bool]string{true: "true", false: "false"}
 	ts.store.View(func(st *state.State) {
 		if st.Settings != nil && st.Settings.UTC != nil {
-			v = map[bool]string{true: "true", false: "false"}[*st.Settings.UTC]
+			v = name[*st.Settings.UTC]
+		}
+		if ps := layouts.OpenOf(st, "").Panes; len(ps) > 0 && ps[0].Look != nil && ps[0].Look.UTC != nil {
+			v = name[*ps[0].Look.UTC]
 		}
 	})
 	return v

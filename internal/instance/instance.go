@@ -44,7 +44,8 @@ func (i Info) PageURL() string {
 // Path is the running-app file in dataDir.
 func Path(dataDir string) string { return filepath.Join(dataDir, File) }
 
-// Write records info in dataDir, through a temp file.
+// Write records info in dataDir, through a temp file. The record is its owner's only: tradecraft keys sends keys to
+// the address in it.
 func Write(dataDir string, info Info) error {
 	b, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
@@ -52,12 +53,16 @@ func Write(dataDir string, info Info) error {
 	}
 	file := Path(dataDir)
 	tmp := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	os.Remove(tmp) // a crash may have left one, with its own mode
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		os.Remove(tmp)
-		return os.WriteFile(file, b, 0o644)
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			return err
+		}
+		return os.Chmod(file, 0o600)
 	}
 	return nil
 }

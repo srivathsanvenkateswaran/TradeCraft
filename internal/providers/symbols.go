@@ -175,7 +175,7 @@ func Resolve(ctx context.Context, raw string) (Symbol, error) {
 	} else if i := strings.Index(check, ":^"); i >= 0 {
 		check = check[:i+1] + "A" + check[i+2:]
 	}
-	if indianRe.MatchString(input) {
+	if indianRe.MatchString(input) || strings.HasPrefix(input, "NSE:") || strings.HasPrefix(input, "BSE:") {
 		check = strings.ReplaceAll(check, "&", "A")
 	}
 	if !validRe.MatchString(check) {

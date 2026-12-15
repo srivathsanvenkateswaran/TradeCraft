@@ -26,6 +26,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -54,6 +55,9 @@ type Config struct {
 	// ShowCode tells the owner of a new pairing code, which a browser on another machine types to be
 	// let in. nil logs it.
 	ShowCode func(code string, until time.Time)
+	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
+	// it. nil leaves the environment's keys, and the server writes none.
+	Keys *keys.Keys
 }
 
 // Server holds the routes and shared state.
@@ -71,6 +75,9 @@ type Server struct {
 	healthExtras []func(map[string]any)
 
 	pairing *Pairing // the browsers on other machines that may use the server
+
+	sources *Sources      // the keys and the providers that take them (sources.go)
+	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
@@ -116,6 +123,7 @@ func New(cfg Config) *Server {
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 	}
+	s.useKeys() // before the areas: the alert checker they start asks the sources
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -165,10 +173,15 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
+	s.oauth.stop()
 	hs.Shutdown(ctx)
 	select {
 	case <-checker:
 	case <-ctx.Done():
+	}
+	if s.cfg.Keys != nil {
+		s.cfg.Keys.Close()
+		providers.SetRefCache("", false)
 	}
 	if s.cfg.Usage != nil {
 		if err := s.cfg.Usage.Close(); err != nil {

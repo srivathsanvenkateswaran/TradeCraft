@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Empty on purpose. An entitlement is added only for a refusal that the hardened runtime was seen to
+     make of a notarised build, with the refusal quoted in the commit that adds it. -->
+<dict/>
+</plist>

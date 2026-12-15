@@ -86,13 +86,15 @@ func classOf(s Symbol) AssetClass {
 		return Crypto
 	case s.Exchange == "DERIV":
 		return Synthetic
+	case s.Exchange == "FRED":
+		return Economic
 	case s.Exchange == "FX" || s.Exchange == "OANDA":
 		return Forex
 	case s.Exchange == "CME" && isFutureTicker(t):
 		return CMEFutures
 	case s.Exchange == "US":
 		return USStock
-	case s.Exchange == "YAHOO" && indianRe.MatchString(t):
+	case isIndia(s):
 		return INStock
 	}
 	return Global
@@ -136,5 +138,9 @@ func linkFreshness(l link, s Symbol, class AssetClass, tf string) series.Freshne
 		return series.Freshness{Kind: series.StandIn, Source: declared(p).Name,
 			Reason: declared(p).Name + "'s " + l.instrument + " stands in for " + s.Ticker}
 	}
-	return freshnessOf(p, class, Bars, tf)
+	f := freshnessOf(p, class, Bars, tf)
+	if class == INStock && l.source == "yahoo" {
+		f.Fix = "upstox"
+	}
+	return f
 }

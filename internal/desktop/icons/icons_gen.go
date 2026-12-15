@@ -138,6 +138,17 @@ var (
 		11, 14.5,
 		18, 14.5,
 	}}
+	Edit = &Icon{box: 24, stroke: 1.6, verbs: "MLLCLCLZML", coords: []float32{
+		5, 19,
+		6, 15,
+		15.5, 5.5,
+		16.0833, 4.9283, 17.0167, 4.9283, 17.6, 5.5,
+		18.5, 6.4,
+		19.0717, 6.9833, 19.0717, 7.9167, 18.5, 8.5,
+		9, 18,
+		14, 7,
+		17, 10,
+	}}
 	Eraser = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLML", coords: []float32{
 		6.5, 17.5,
 		15.5, 8.5,
@@ -2309,6 +2320,7 @@ var all = []struct {
 	{"CursorDot", CursorDot},
 	{"CursorHline", CursorHline},
 	{"CursorVline", CursorVline},
+	{"Edit", Edit},
 	{"Eraser", Eraser},
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},

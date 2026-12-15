@@ -35,6 +35,9 @@ type undoEntry struct {
 	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
 	// takes again, in the update of the drawings.
 	Indicators *removedIndicators
+	// Applied is an indicator template's or the layout rows' replacement of a chart's indicators (PR 9), which
+	// undo puts back as it was and redo does again.
+	Applied []appliedPart
 	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
 	// that went (paneDrawingsGone).
 	Others map[string][]drawings.Change
@@ -381,23 +384,14 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 				done++
 			}
 		}
+		for i := range e.Applied {
+			n, b := s.applyPart(st, &e.Applied[i], back)
+			done, stopped = done+n, stopped+b
+		}
 		p := sl.shown.Pane
 		apply := func(sym string, cs []drawings.Change) {
-			list, scopes, _ := s.readDrawings(st, p, sym)
-			// A drawing that comes back goes into the list it was taken from.
-			returning := map[string]drawScope{}
-			for id, sc := range e.Scopes {
-				if _, there := scopes[id]; !there {
-					returning[id] = sc
-				}
-			}
-			out, n, b := drawings.Try(list, cs, back)
-			stopped += b
-			if n == 0 {
-				return
-			}
-			done += n
-			s.writeDrawings(st, p, sym, out, returning)
+			n, b := s.tryDrawings(st, p, sym, cs, e.Scopes, back)
+			done, stopped = done+n, stopped+b
 		}
 		if e.Moved != nil && s.applyMove(st, p, e.Symbol, e.Moved, back) {
 			done++
@@ -410,6 +404,70 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 		}
 	})
 	return done > 0, stopped > 0
+}
+
+// tryDrawings applies the changes cs of sym's drawings, on chart pane p, back or forth, inside the update st:
+// the drawings that come back go into the list they were taken from. It returns how many changes applied and
+// how many another window's later change stopped.
+func (s *Shell) tryDrawings(st *state.State, p int, sym string, cs []drawings.Change, kept map[string]drawScope, back bool) (done, stopped int) {
+	list, scopes, _ := s.readDrawings(st, p, sym)
+	returning := map[string]drawScope{}
+	for id, sc := range kept {
+		if _, there := scopes[id]; !there {
+			returning[id] = sc
+		}
+	}
+	out, n, b := drawings.Try(list, cs, back)
+	if n == 0 {
+		return 0, b
+	}
+	s.writeDrawings(st, p, sym, out, returning)
+	return n, b
+}
+
+// applyPart takes back or does again what an apply did to one chart, inside the update st: its indicators by
+// uid, so that one added or changed since stays, and its drawings. A chart
+// that is gone has its part skipped.
+func (s *Shell) applyPart(st *state.State, part *appliedPart, back bool) (done, stopped int) {
+	sl := s.slotByID(part.Slot)
+	if sl == nil {
+		return 0, 0
+	}
+	s.within(sl, func() {
+		p := s.shown.Pane
+		pane := paneIn(st, s.layoutID, p)
+		if pane == nil {
+			return
+		}
+		out, in := part.After, part.Before
+		if !back {
+			out, in = part.Before, part.After
+		}
+		// What the change put in is kept as it is now, so that redo brings back a later change to it.
+		for i := range out {
+			if j := slices.IndexFunc(pane.Indicators, func(x state.Indicator) bool { return sameIndicator(x, out[i]) }); j >= 0 {
+				out[i] = cloneIndicators(pane.Indicators[j : j+1])[0]
+			}
+		}
+		list, changed := swapByUID(pane.Indicators, out, in)
+		if changed {
+			if back && part.BeforeNil && len(list) == 0 {
+				list = nil
+			}
+			s.editPane(st, p, func(pn *state.Pane) { pn.Indicators = list })
+			done++
+		}
+		n, b := 0, 0
+		if len(part.Changes) > 0 {
+			n, b = s.tryDrawings(st, p, part.Symbol, part.Changes, part.Scopes, back)
+			done, stopped = done+n, stopped+b
+		}
+		for sym, cs := range part.Others {
+			n, b = s.tryDrawings(st, p, sym, cs, part.Scopes, back)
+			done, stopped = done+n, stopped+b
+		}
+	})
+	return done, stopped
 }
 
 // undoKeys is the shortcuts of Undo and Redo on the system goos, from bindings: ⌘Z and ⌘Y on a Mac, as

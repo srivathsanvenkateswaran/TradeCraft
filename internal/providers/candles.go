@@ -338,7 +338,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	notes := []string{}
 	m, isMetal := metals[t]
 	if s.Exchange == "OANDA" && !hasOanda() {
-		return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
+		return series.Chart{}, badInput("OANDA symbols need your own OANDA token: `tradecraft keys set oanda` adds one. See the README's own data feed section.")
+	}
+	if s.Exchange == "FRED" && !hasKey("fred")() {
+		return series.Chart{}, badInput("FRED's series need a free FRED key: `tradecraft keys set fred` adds one.")
 	}
 	// The chain is the class's providers in rank order (ChainFor), each adding its links for the symbol.
 	class := classOf(s)
@@ -409,7 +412,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		notes = append(notes, strings.Join(busy, " and ")+" isn't answering right now, so this chart uses "+res.provider+".")
 	}
 	if res.provider == "Yahoo (delayed)" {
-		notes = append(notes, "Delayed about 10 minutes, because CME charges for live futures data. Your own Polygon futures key in data/feeds.json makes it live.")
+		notes = append(notes, "Delayed about 10 minutes, because CME charges for live futures data. Your own Polygon (Massive) futures key makes it live: `tradecraft keys set massive` adds one.")
 	}
 	if s.Exchange == "CME" && strings.HasPrefix(res.provider, "Polygon ") {
 		notes = append(notes, "Front contract "+res.provider[8:]+" from your Polygon key, not joined to older contracts. Whether it's live depends on your Polygon futures plan.")
@@ -428,6 +431,13 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
+	}
+	if class == INStock && res.served.source == "yahoo" {
+		for _, p := range loginProviders() {
+			if st := KeyStateOf(p); st.State == StateExpired {
+				notes = append(notes, st.Message+". Until then this chart uses Yahoo.")
+			}
+		}
 	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit

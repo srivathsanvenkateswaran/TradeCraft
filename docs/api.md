@@ -85,6 +85,28 @@ These answer requests from this computer only (`403` otherwise). `tradecraft-cli
 
 `/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers.
 
+## Data keys
+
+Your own keys for the sources that take one (README, "Your own data feed"). No answer has a key in it: a field comes back as `masked`, the first two and last four characters, or eight dots for one under 12 characters.
+
+| Request | Does |
+|---|---|
+| `GET /api/sources` | `{ backend, host, rows }`. `backend` is where keys are kept: `keychain`, `credential-manager`, `secret-service` or `file`. `host` is whether the caller may enter keys. Each row is `{ id, name, group, adds, signUp, fields, state, message, until, usage, perKey, personalOnly, attribution, login }` |
+| `PUT /api/sources/<id>` | Body `{ "fields": { "key": "..." } }`. Stores the fields given, tries the key with one request and returns the row. A key the source refuses is stored too, and its row says `refused`. `409` when an environment variable sets the field |
+| `POST /api/sources/<id>/test` | Tries the stored key again and returns the row. From a paired browser a key that was refused, rests, worked within the last ten minutes or was tried within the last 30 seconds isn't asked again: the row has the last answer |
+| `DELETE /api/sources/<id>` | Deletes the data the key fetched, then the key, and returns the row |
+| `POST /api/sources/<id>/login` | A daily login. Upstox: `{}` returns `{ url, listening }`, the page to log in on (it has your app's API key, which Upstox takes there) and whether TradeCraft waits for the browser on `127.0.0.1:3790`, for ten minutes; `{ "paste": "..." }` takes the address the browser was sent to instead. Angel One: `{ "totp": "123456" }`. Both end with `{ row }` |
+| `PUT /api/sources/sec/contact` | Body `{ "contact": "..." }`: what the SEC is told of who asks. An empty one stops asking the SEC |
+
+- `fields`: `[{ name, label, secret, options, masked, from, env }]`. `from` is `env`, `store` (the credential store), `file` (`secrets.json`) or `feeds.json`, left out when the field isn't set; `env` is the variable that sets it. A field with `options` is a setting, shown as it is.
+- `state`: `works`, `not-set`, `not-tested` (stored, and the source hasn't answered since TradeCraft started; `message` says why when it couldn't be asked), `refused`, `expired` (the daily login is over or missing) or `resting` (until `until`).
+- `usage`: `{ today, month, limits: [{ n, per, what }] }`, `n` is the source's own number for `per` seconds, and `what` is one of `requests`, `bytes` and `symbols`.
+- `login`: `{ kind, redirect, expires }`, `kind` being `browser` or `code`.
+
+`PUT`, `DELETE` and `login` answer `403` to everything but the computer TradeCraft runs on, paired browsers included, because the key would cross the network as plain text. The event stream has a `sources` event when a login finished in the browser.
+
+`/api/health` has `keyStore: { backend, error }`, with `error` when the store couldn't be read.
+
 ## Alerts and webhooks
 
 Alerts run inside the app every 15 seconds, as long as it's running.
@@ -181,6 +203,12 @@ So don't write the mirror keys yourself. To change a chart, send its layout unde
 The first `PATCH` with `layouts` to a state that has none turns the top-level charts into the mirror. Those charts aren't lost: the server makes a layout of them, without a name and under a new id, and sets `layoutId` to it, so the mirror goes on showing them. To say yourself which layout is open, send `layoutId` with the id of one of your layouts in the same `PATCH`; the server then adds no layout, and the charts are whatever you put in yours. Either way, when the state had charts, the state from before is kept beside the file as `state.json.bad-<time>`, the last one that a version from before layouts reads as it was left.
 
 A `PATCH` with `layout`, `panes`, `panesChanged` or `active` and without `layouts` is what today's browser version sends: it knows no layouts and saves the charts it shows, as `panesChanged` since it sends only what changed. It names the layout it loaded in the header `X-TradeCraft-Layout` (the id of the layout whose mirror it read, escaped as in a URL), and the server puts those charts into that layout's working copy, also when another layout has been opened since: `layout` translated back to TradingView's id, `panesChanged` into the charts at those indexes or `panes` over the layout's first panes (those beyond the ones sent stay), `active`, and the two sync switches of `settingsChanged` or `settings` as that layout's `sync`. Without the header, or when the state no longer has that layout, such a `PATCH` is answered with 409 and `{ "error": "...", "staleLayout": true }`, and changes nothing, none of its other keys either: nobody can say whose charts they are. The page at `/` then stops sending its charts, goes on saving its watchlists, settings and drawings, and asks for a reload. A state without `layouts` takes these keys as it always did when the request has no such header. With the header it is refused in the same way: the client loaded a layout, the last layout has been deleted since, and the charts that stayed in the top-level keys aren't that client's.
+
+### Templates and a chart's own look
+
+Three top-level keys hold templates, each entry with a `name` and the keys a program doesn't know kept as they are: `indicatorTemplates`, by id, `{ name, indicators, symbol?, tf? }` with `indicators` as a pane has them (an entry's `uid` is only the name the sources between the entries use; applying one gives each a new uid) and `symbol` and `tf` present only when the template remembers them; `drawingTemplates`, by drawing tool type, each a list of `{ id, name, color?, style? }` that is applied and deleted by its `id`; and `chartTemplates`, by id, `{ name, look }`. The app reads the three and keeps what it doesn't understand.
+
+A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`.
 
 `GET /api/events` says when something changed:
 

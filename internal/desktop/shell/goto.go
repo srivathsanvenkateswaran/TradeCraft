@@ -368,7 +368,7 @@ func (s *Shell) showGoToTab() {
 // after today; and a range that doesn't end before it starts.
 func (s *Shell) goToReady() bool {
 	g, today := &s.goTo, s.today()
-	if d := s.chart.Data(); s.loads.Pending() == "" && (d == nil || len(d.Bars) == 0 || s.loadErr != nil) {
+	if d := s.chart.Data(); !s.loadComing() && (d == nil || len(d.Bars) == 0 || s.loadErr != nil) {
 		return false
 	}
 	if g.tabs.Selected == goToRange {
@@ -543,7 +543,7 @@ func (s *Shell) goToGo() {
 // source may have older ones, those are loaded first: as many as reach back to it on this interval,
 // series.MaxBars at most. While the chart is loading, it waits for that load's bars.
 func (s *Shell) goToTime(w goToWait) {
-	if s.loads.Pending() != "" {
+	if s.loadComing() {
 		w.on, w.key, w.bars = true, s.asked, s.askedBars
 		s.goTo.wait = w
 		return
