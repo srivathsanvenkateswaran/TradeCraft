@@ -12,11 +12,13 @@ A release is a git tag. Pushing `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candida
 | `page` | `go generate ./internal/webapp`: builds the web page once and uploads `internal/webapp/dist` | `contents: read` |
 | `server` | For five platforms (not the Mac's, which `macos` builds), with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, checks with `go version -m` that both binaries say `vcs.modified=false` and the built commit, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
 | `macos` | On a macOS runner: builds the desktop app for arm64 and x86_64 (cgo, `-mmacosx-version-min=13.0`, `-X gioui.org/app.ID=<bundle id>`) and the server and the command line for both, checks every binary's build stamp, joins the app's slices with `lipo` into `TradeCraft.app` (`build/release/macos/bundle.sh`), makes `tradecraft-<version>-macos-universal.dmg` (`dmg.sh`), packs the four Mac zips, and runs `verify.sh` on the app and the image. Signs and notarises when the Apple secrets are set (see "Signing on a Mac"). Uploads `assets-macos`. On a tag it runs in the `release` environment | `contents: read` |
+| `windows` | On a Windows runner, once each for x64 and arm64, with no cgo: writes the exe's icon, version resource and manifest (`go tool go-winres make`, from `cmd/tradecraft-desktop/winres`), builds `tradecraft.exe`, checks its stamp and its resources, and packs the portable zip and the per-user MSI (`build/release/windows/package.ps1`). Also builds three MSIs for the install tests, in an artifact of their own that never reaches a release. Calls `sign.ps1` before and after the packing (see "Signing on Windows") | `contents: read` |
+| `msi-test` | Runs `build/release/windows/install-test.ps1` on an x64 and on an arm64 Windows runner (see "The MSI") | `contents: read` |
 | `collect` | Writes `build-info.json` and `SHA256SUMS.txt` and runs `build/release check`, which wants exactly the expected files. Uploads the folder as `release` | `contents: read` |
 | `attest` | Tags only. `actions/attest-build-provenance` on every file | `contents: read`, `id-token: write`, `attestations: write` |
 | `draft` | Tags only. Checks the files again against the expected list, then runs `build/release/draft.sh` (see "If the draft job fails"). Adds `--prerelease` for a `-rc.N` tag | `contents: write` |
 
-`attest` needs `collect` and `draft` needs `attest`, and `collect` needs every build job (`macos` included), so a failed build means no release at all, not a partial one. Every file name, and the list a release must hold, comes from `build/release` (`go run ./build/release expected -version 0.1.0`), which also reads each name the way the ArtCraft launcher does. A change to the list is a change to `Expected` in `build/release/assets.go` and its test. The icons the packages use are drawn from the logo by `go run ./build/icons` into `build/release/icons`; a test fails when the committed files are not what it makes.
+`attest` needs `collect` and `draft` needs `attest`, and `collect` needs every build job (`macos` and `windows` included) and `msi-test`, so a failed build means no release at all, not a partial one. Every file name, and the list a release must hold, comes from `build/release` (`go run ./build/release expected -version 0.1.0`), which also reads each name the way the ArtCraft launcher does. A change to the list is a change to `Expected` in `build/release/assets.go` and its test. The icons the packages use are drawn from the logo by `go run ./build/icons` into `build/release/icons`; a test fails when the committed files are not what it makes.
 
 Each archive holds one folder, named like the archive, with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. `build-info.json` records the version, the commit, the Go version, the SHA-256 of the page (`dist/build.json`'s, which every server serves at `/app/build.json`) and the signing state.
 
@@ -62,7 +64,7 @@ The owner publishes the draft with the Publish release button. An agent that pus
 
 ## The `release` environment
 
-The jobs that read signing secrets (stage 5's macOS job now, and the Windows job later) run in the repository's `release` environment. It is set up by the owner under Settings, Environments:
+The jobs that read signing secrets (the `macos` job now, and the `windows` job once a signing service is chosen) run in the repository's `release` environment. It is set up by the owner under Settings, Environments:
 
 - the owner as the required reviewer, and "Prevent self-review" off, since agents push tags under the owner's account;
 - a deployment rule that admits only tags matching `v*`;
@@ -87,6 +89,22 @@ The scripts run only on a GitHub Actions runner (they refuse without `GITHUB_ACT
 `build/release/macos/entitlements.plist` is empty. Add an entitlement only when a notarised build is seen to be refused something, and quote the refusal in the commit.
 
 Until the owner has an Apple Developer account the ad-hoc path is the one that runs. To check a dry run's image by hand, download the `assets-macos` artifact and run `build/release/macos/verify.sh <the run's version> <TradeCraft.app> <the .dmg>` from the repository's root; the script mounts the image read-only in a scratch folder and unmounts it before it ends. The `.app` is not in the artifact, so copy it out of a mounted image first, or build it as below. To build the app on your own Mac: `go generate ./internal/webapp`, build the two slices as `release.yml` does into `bin/arm64/tradecraft` and `bin/x86_64/tradecraft`, then `BUNDLE_ID=io.github.srivathsanvenkateswaran.tradecraft MIN_MACOS=13.0 build/release/macos/bundle.sh <version> bin/arm64/tradecraft bin/x86_64/tradecraft <scratch folder>` and `dmg.sh`. Do not run `sign.sh` or `notarize.sh` there.
+
+## The MSI
+
+`build/release/windows/tradecraft.wxs` is built with WiX 5.0.2, which `get-wix.ps1` downloads and checks against a SHA-256. WiX 5 is the last version without the maintenance fee of WiX 6 and later; its licence is the MS-RL. No WiX extension is used, so nothing of WiX is inside the MSI. `go-winres` (0BSD) is a `tool` line in `go.mod`; it writes the exe's resources and isn't linked into anything.
+
+- **The `UpgradeCode` never changes**, and neither do the components' GUIDs. Windows Installer knows TradeCraft by them.
+- **The version is `x.y.z`.** Windows Installer has no place for `-rc.1`, so a candidate and its final release are the same version to it, and the MSI allows an upgrade between them.
+- **A running TradeCraft is closed by Windows Installer's Restart Manager**, which sends the app's windows the messages of a session's end. `internal/desktop/quit` answers them: the app stops as for a quit but asks nothing, and Windows gets its answer once the state is saved, or after 4.5 seconds. A logout and a shutdown take the same way.
+
+`install-test.ps1` installs a candidate, installs the final release over it with `/qn`, refuses an older version, upgrades once more with `/passive` (as the ArtCraft launcher does) and uninstalls. TradeCraft runs during both upgrades and the uninstall, with two windows and an unsaved layout, and has to stop by itself with the draft kept. Then the release's own MSI is installed and removed. The script refuses to run outside GitHub Actions, since it installs into the profile of whoever runs it. Its logs are the `msi-logs-*` artifacts.
+
+## Signing on Windows
+
+The repository variable `WINDOWS_SIGNING` names the backend, and `build-info.json` records it. Only `none`, the default, is written: it signs nothing. Any other value makes `sign.ps1` fail, so a release can't claim a signature it doesn't have. The `windows` job therefore reads no secret and names no environment.
+
+Once the owner has chosen a service, its backend goes into `sign.ps1` and ends with `signtool verify /pa /v`. The `windows` job then names the `release` environment on a tag, as `macos` does, and `TestWorkflowWindowsJobs` and the macOS job's secrets test change with it.
 
 ## If the draft job fails
 
