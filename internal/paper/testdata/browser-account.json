@@ -1,0 +1,21 @@
+{
+  "initial": 100000,
+  "cash": 98493.75,
+  "feePct": 0.05,
+  "chartNote": "a field of a later version",
+  "positions": {
+    "BINANCE:BTCUSDT": { "qty": 0.0125, "avg": 96000 },
+    "US:AAPL": { "qty": -4, "avg": 230.5, "opened": 1733700000000 }
+  },
+  "orders": [
+    { "id": "o1733701000000", "symbol": "US:MSFT", "side": "buy", "type": "limit", "price": 410, "qty": 2.4390243902439024 },
+    { "id": "o1733702000000s", "symbol": "BINANCE:BTCUSDT", "side": "sell", "type": "stop", "price": 91200, "qty": 0.0125, "oco": "oco1733702000000", "bracket": true, "parent": null, "note": "stop loss" },
+    { "id": "o1733702000000t", "symbol": "BINANCE:BTCUSDT", "side": "sell", "type": "limit", "price": 105600, "qty": 0.0125, "oco": "oco1733702000000", "bracket": true, "parent": null, "note": "take profit" },
+    { "id": "o1733703000000", "symbol": "US:AAPL", "side": "buy", "type": "stop", "price": 240, "qty": 4 },
+    { "id": "o1733704000000", "symbol": "US:NVDA", "side": "buy", "type": "trailing", "price": 120, "qty": 1, "trail": 2.5 }
+  ],
+  "history": [
+    { "time": 1733702000000, "symbol": "BINANCE:BTCUSDT", "side": "buy", "qty": 0.0125, "price": 96000, "fee": 0.6, "realized": -0.6, "note": "" },
+    { "time": 1733700000000, "symbol": "US:AAPL", "side": "sell", "qty": 4, "price": 230.5, "fee": 0.461, "realized": -0.461, "note": "limit order" }
+  ]
+}

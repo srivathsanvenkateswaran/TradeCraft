@@ -1,0 +1,395 @@
+package paper
+
+import (
+	"fmt"
+	"math"
+	"slices"
+
+	"tradecraft/internal/series"
+)
+
+// known is whether this model fills o. An order of another side or type is from a later version, or not
+// from a page at all: it stays in the account, and is never filled (today's knownOrders).
+func known(o *Order) bool {
+	return o.odd == nil && (o.Side == Buy || o.Side == Sell) && (o.Type == Limit || o.Type == Stop || o.Type == StopLimit)
+}
+
+// working is whether an order with this id is in the account.
+func (a *Account) working(id string) bool {
+	return slices.ContainsFunc(a.Orders, func(o Order) bool { return o.odd == nil && o.ID == id })
+}
+
+// active is whether o may fill now: a bracket order waits for its parent to fill, as on TradingView.
+func (a *Account) active(o *Order) bool {
+	return known(o) && !(o.Parent != "" && a.working(o.Parent))
+}
+
+// level is the price at which o acts: a limit's or a stop's price, a stop limit's stop.
+func level(o *Order) (float64, bool) {
+	p := o.Price
+	if o.Type == StopLimit {
+		p = o.StopPrice
+	}
+	if p == nil || math.IsNaN(*p) {
+		return 0, false
+	}
+	return *p, true
+}
+
+// fillMode is the price a limit fills at when the price is already through it where a move begins.
+type fillMode int
+
+const (
+	atLimit fillMode = iota // at its own price: a live price that reached it, as today's browser fills
+	atStart                 // at that price, the better one: a bar that opens through it, or an order placed through it
+)
+
+// trigger says whether o acts on the move from cur to to, how far along it (0 where it begins), and at what
+// price it fills there.
+func trigger(o *Order, cur, to float64, mode fillMode) (dist, px float64, ok bool) {
+	l, ok := level(o)
+	if !ok {
+		return 0, 0, false
+	}
+	// A buy limit and a sell stop act on a price at or under theirs; a sell limit and a buy stop on one at
+	// or over it. A stop limit's stop acts as a stop does.
+	down := (o.Type == Limit) == (o.Side == Buy)
+	start := cur
+	if o.Type == Limit && mode == atLimit {
+		start = l
+	}
+	switch {
+	case down && cur <= l, !down && cur >= l:
+		return 0, start, true
+	case down && to <= l:
+		return cur - l, l, true
+	case !down && to >= l:
+		return l - cur, l, true
+	}
+	return 0, 0, false
+}
+
+// move fills what the price meets as it goes from from to to on symbol, in the order it meets them. only,
+// when not nil, picks the orders that may act.
+func (a *Account) move(sym string, from, to float64, mode fillMode, at int64, f series.Freshness, gap bool, only func(*Order) bool) []Execution {
+	var out []Execution
+	cur := from
+	for {
+		best, bestDist, bestPx := -1, 0.0, 0.0
+		for i := range a.Orders {
+			o := &a.Orders[i]
+			if o.Symbol != sym || !a.active(o) || only != nil && !only(o) {
+				continue
+			}
+			if d, px, ok := trigger(o, cur, to, mode); ok && (best < 0 || d < bestDist) {
+				best, bestDist, bestPx = i, d, px
+			}
+		}
+		if best < 0 {
+			return out
+		}
+		o := a.Orders[best]
+		if bestDist > 0 {
+			cur, _ = level(&o) // the price is there now
+		}
+		if o.Type == StopLimit { // its stop is reached: it is a limit order from now on
+			a.Orders[best].Type, a.Orders[best].StopPrice = Limit, nil
+			continue
+		}
+		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool {
+			return x.odd == nil && (x.ID == o.ID || o.OCO != "" && x.OCO == o.OCO && known(&x))
+		})
+		note := o.Note
+		if note == "" {
+			note = string(o.Type) + " order"
+		}
+		out = append(out, a.fill(sym, o.Side, o.Qty, bestPx, note, o.CID, at, f, gap))
+	}
+}
+
+// OnPrice fills what px triggers for symbol, in the order a price path meets them, and returns the fills. A
+// limit fills at its own price and a stop at px, as today's browser fills them. at is the time, in Unix ms.
+func (a *Account) OnPrice(symbol string, px float64, at int64, f series.Freshness) []Execution {
+	return a.move(symbol, px, px, atLimit, at, f, false, nil)
+}
+
+// OnBar is OnPrice along a bar's path: its open, the extreme nearer the open, the farther one, its close. A
+// bar that opens through an order fills it at the open; otherwise at the order's price. The fills have the
+// bar's time.
+func (a *Account) OnBar(symbol string, b series.Candle, f series.Freshness) []Execution {
+	return a.bar(symbol, b, b.Time*1000, f, false)
+}
+
+// OnBars is OnBar on each of bars in turn. afterGap marks the fills as made on bars that came after the
+// stream had been down or the app stopped.
+func (a *Account) OnBars(symbol string, bars []series.Candle, f series.Freshness, afterGap bool) []Execution {
+	var out []Execution
+	for _, b := range bars {
+		out = append(out, a.bar(symbol, b, b.Time*1000, f, afterGap)...)
+	}
+	return out
+}
+
+func (a *Account) bar(sym string, b series.Candle, at int64, f series.Freshness, gap bool) []Execution {
+	out := a.move(sym, b.Open, b.Open, atStart, at, f, gap, nil)
+	path := []float64{b.High, b.Low, b.Close}
+	if math.Abs(b.High-b.Open) > math.Abs(b.Open-b.Low) {
+		path = []float64{b.Low, b.High, b.Close}
+	}
+	cur := b.Open
+	for _, p := range path {
+		out = append(out, a.move(sym, cur, p, atLimit, at, f, gap, nil)...)
+		cur = p
+	}
+	return out
+}
+
+// OnForming fills from the change in the forming bar since prev: a new high above prev.High or a new low
+// below prev.Low is a price the market reached, so a wick between two updates fills a limit or a stop at its
+// price; then the close, as OnPrice. A now that is another bar than prev is its whole path (OnBar). at is
+// the time of the fills, in Unix ms.
+func (a *Account) OnForming(symbol string, prev, now series.Candle, at int64, f series.Freshness) []Execution {
+	if prev.Time != now.Time || prev == (series.Candle{}) {
+		return a.bar(symbol, now, at, f, false)
+	}
+	var path []float64
+	hi, lo := now.High > prev.High, now.Low < prev.Low
+	switch {
+	case hi && lo && math.Abs(now.High-prev.Close) <= math.Abs(prev.Close-now.Low):
+		path = []float64{now.High, now.Low}
+	case hi && lo:
+		path = []float64{now.Low, now.High}
+	case hi:
+		path = []float64{now.High}
+	case lo:
+		path = []float64{now.Low}
+	}
+	path = append(path, now.Close)
+	var out []Execution
+	cur := prev.Close
+	for _, p := range path {
+		out = append(out, a.move(symbol, cur, p, atLimit, at, f, false, nil)...)
+		cur = p
+	}
+	return out
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+func positive(p *float64) bool { return p != nil && *p > 0 && !math.IsInf(*p, 0) }
+
+// check refuses an order that can't be placed as it is. A stop's trigger sent as stopPrice is moved to price,
+// where today's browser keeps it.
+func check(o *Order) error {
+	if o.Type == Stop && o.Price == nil && o.StopPrice != nil {
+		o.Price, o.StopPrice = o.StopPrice, nil
+	}
+	switch {
+	case o.Symbol == "":
+		return invalid("an order needs a symbol")
+	case o.Side != Buy && o.Side != Sell:
+		return invalid("side must be buy or sell, not %q", o.Side)
+	case !(o.Qty > 0) || math.IsInf(o.Qty, 0):
+		return invalid("the quantity must be more than 0")
+	}
+	switch o.Type {
+	case Market:
+	case Limit, Stop:
+		if !positive(o.Price) {
+			return invalid("a %s order needs a price above 0", o.Type)
+		}
+	case StopLimit:
+		if !positive(o.Price) || !positive(o.StopPrice) {
+			return invalid("a stop limit order needs a stop price and a limit price above 0")
+		}
+	default:
+		return invalid("unknown order type %q: use market, limit, stop or stopLimit", o.Type)
+	}
+	return nil
+}
+
+// buyingPower is what the account can put into new exposure at 1:1: its equity at the positions' average
+// prices less what they hold, short and long alike. That is the cash for an account that is long or flat,
+// and the cash less twice the shorts' value for one that is short. Working orders reserve nothing, and
+// orders that only reduce a position are never refused (P until TM2).
+func (a *Account) buyingPower() float64 {
+	bp := a.Cash
+	for _, p := range a.Positions {
+		bp += p.Qty*p.Avg - math.Abs(p.Qty*p.Avg)
+	}
+	return bp
+}
+
+// opening is how much of an order on side of qty opens or adds to the symbol's position.
+func (a *Account) opening(sym string, side Side, qty float64) float64 {
+	pos := a.Positions[sym].Qty
+	if pos == 0 || (pos > 0) == (side == Buy) {
+		return qty
+	}
+	return math.Max(0, qty-math.Abs(pos))
+}
+
+func (a *Account) newID(at int64) string {
+	base := fmt.Sprintf("o%d", at)
+	id := base
+	for n := 2; a.working(id) || a.working(id+"s") || a.working(id+"t"); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
+}
+
+// hasCID is whether an order or a fill of the account came from a Place with this client id.
+func (a *Account) hasCID(cid string) bool {
+	return slices.ContainsFunc(a.Orders, func(o Order) bool { return o.CID == cid }) ||
+		slices.ContainsFunc(a.History, func(e Execution) bool { return e.CID == cid })
+}
+
+// Place places o, with the brackets it asks for, at time at (Unix ms) while the symbol's last price is
+// last, and returns what filled at once. A market order fills at last; a limit or stop order that last is
+// already through fills at last, as TradingView fills a marketable order. A Place whose CID the account has
+// seen, in a working order or in the history, changes nothing and returns nothing: it is a retry of that
+// one. An order past the buying power is ErrRejected, and one that can't be placed as it is ErrInvalid.
+func (a *Account) Place(o Order, last float64, at int64, f series.Freshness) ([]Execution, error) {
+	if o.CID != "" && a.hasCID(o.CID) {
+		return nil, nil
+	}
+	o = o.clone()
+	if err := check(&o); err != nil {
+		return nil, err
+	}
+	entry := last
+	if o.Type != Market {
+		entry = *o.Price
+	} else if !(last > 0) {
+		return nil, invalid("there is no price for %s to fill a market order at", o.Symbol)
+	}
+	children, err := bracketsOf(o, entry)
+	if err != nil {
+		return nil, err
+	}
+	if !o.IsBracket {
+		q := a.opening(o.Symbol, o.Side, o.Qty)
+		if cost, bp := q*entry+a.fee(q, entry), a.buyingPower(); q > 0 && cost > bp+1e-9 {
+			return nil, fmt.Errorf("%w: it needs %.2f and the account's buying power is %.2f", ErrRejected, cost, bp)
+		}
+	}
+	if o.ID == "" || a.working(o.ID) {
+		o.ID = a.newID(at)
+	}
+	if o.Placed == 0 {
+		o.Placed = at
+	}
+	o.Bracket = Bracket{}
+	for i := range children {
+		children[i].ID, children[i].Placed = o.ID+children[i].ID, at
+		if len(children) == 2 {
+			children[i].OCO = "oco" + o.ID
+		}
+	}
+	if o.Type == Market {
+		ex := []Execution{a.fill(o.Symbol, o.Side, o.Qty, last, o.Note, o.CID, at, f, false)}
+		if len(children) > 0 {
+			a.Orders = append(a.Orders, children...)
+			a.SyncBrackets(o.Symbol)
+		}
+		return ex, nil
+	}
+	for i := range children {
+		children[i].Parent = o.ID
+	}
+	a.Orders = append(a.Orders, o)
+	a.Orders = append(a.Orders, children...)
+	if !(last > 0) {
+		return nil, nil
+	}
+	id := o.ID
+	return a.move(o.Symbol, last, last, atStart, at, f, false, func(x *Order) bool { return x.ID == id || x.Parent == id }), nil
+}
+
+// Modify changes the price, stop price, quantity and note of a working order to those o has (a field o
+// leaves empty stays). A new quantity of an entry is its brackets' too.
+func (a *Account) Modify(id string, o Order) error {
+	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id && known(&x) })
+	if i < 0 {
+		return invalid("there is no working order %q", id)
+	}
+	m := a.Orders[i].clone()
+	if o.Price != nil {
+		m.Price = clonePtr(o.Price)
+	}
+	if o.StopPrice != nil {
+		if m.Type == Stop {
+			m.Price = clonePtr(o.StopPrice)
+		} else {
+			m.StopPrice = clonePtr(o.StopPrice)
+		}
+	}
+	if o.Qty != 0 {
+		m.Qty = o.Qty
+	}
+	if o.Note != "" {
+		m.Note = o.Note
+	}
+	if err := check(&m); err != nil {
+		return err
+	}
+	if m.Qty != a.Orders[i].Qty {
+		for j := range a.Orders {
+			if a.Orders[j].IsBracket && a.Orders[j].Parent == id {
+				a.Orders[j].Qty = m.Qty
+			}
+		}
+	}
+	a.Orders[i] = m
+	return nil
+}
+
+// Cancel removes a working order and the brackets that wait for it.
+func (a *Account) Cancel(id string) error {
+	if !a.working(id) {
+		return invalid("there is no working order %q", id)
+	}
+	a.Orders = slices.DeleteFunc(a.Orders, func(o Order) bool { return o.odd == nil && (o.ID == id || o.Parent == id) })
+	return nil
+}
+
+// ClosePosition closes qty of symbol's position (all of it for 0 or more than there is) at last, as a market
+// order. Its stop loss and take profit shrink to what is left or go; other working orders stay, as on
+// TradingView.
+func (a *Account) ClosePosition(symbol string, qty, last float64, at int64, f series.Freshness) ([]Execution, error) {
+	pos, ok := a.Positions[symbol]
+	if !ok || pos.Qty == 0 {
+		return nil, invalid("there is no position in %s", symbol)
+	}
+	if !(last > 0) {
+		return nil, invalid("there is no price for %s to close at", symbol)
+	}
+	q := math.Abs(pos.Qty)
+	if qty > 0 && qty < q {
+		q = qty
+	}
+	side := Buy
+	if pos.Qty > 0 {
+		side = Sell
+	}
+	return []Execution{a.fill(symbol, side, q, last, "closed", "", at, f, false)}, nil
+}
+
+// Reverse turns symbol's position the other way at last, as one market order of twice its size. Its stop
+// loss and take profit go.
+func (a *Account) Reverse(symbol string, last float64, at int64, f series.Freshness) ([]Execution, error) {
+	pos, ok := a.Positions[symbol]
+	if !ok || pos.Qty == 0 {
+		return nil, invalid("there is no position in %s", symbol)
+	}
+	if !(last > 0) {
+		return nil, invalid("there is no price for %s to reverse at", symbol)
+	}
+	side := Buy
+	if pos.Qty > 0 {
+		side = Sell
+	}
+	return []Execution{a.fill(symbol, side, 2*math.Abs(pos.Qty), last, "reversed", "", at, f, false)}, nil
+}

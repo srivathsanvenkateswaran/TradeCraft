@@ -15,7 +15,7 @@ layouts=./internal/desktop/layouts
 page="$shell ./internal/webclient ./internal/state/remote $layouts" # split at the spaces where it is used
 web=./cmd/tradecraft-web
 
-allowed='^tradecraft/internal/(series|sessions|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators|layouts|replay))$'
+allowed='^tradecraft/internal/(paper|series|sessions|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators|layouts|replay))$'
 
 bad=""
 report() { # report heading lines: keeps the lines, if there are any, under the heading
