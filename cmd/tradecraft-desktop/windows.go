@@ -33,8 +33,9 @@ import (
 //
 // A window's goroutine calls only its own tabs' shells, and draws its strip, its tab menu and its question with
 // a theme and a text shaper of its own (deskWindow.theme): a shell takes its own along to another window. After
-// anything that can move or close the shown tab, the shell is taken again (deskWindow.shell). What crosses windows (a tab moved to another
-// window, a menu command, a quit) is posted to the window it concerns, which runs it at its next event.
+// anything that can move or close the shown tab, the shell is taken again (deskWindow.shell). What crosses
+// windows (a tab moved to another window, a menu command, a quit) is posted to the window it concerns, which
+// runs it at its next event.
 // desktop.mu guards the list of windows and each window's list of tabs for those who read them from
 // another goroutine; only a window's own goroutine changes its list.
 
@@ -372,8 +373,8 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 	return sh
 }
 
-// showThemeIn shows the theme that the tabs show in sh, which ShowTheme knows by now: the system's appearance,
-// which the windows follow. ShowTheme may be at work on another goroutine, so the theme is read again after it
+// showThemeIn gives sh, a shell that was just made and is in its tab, the theme that ShowTheme told the others:
+// the system's appearance, which the windows follow. ShowTheme may be at work on another goroutine, so the theme is read again after it
 // was shown, until it is still the same: the last one that sh is told is the newest.
 func (d *desktop) showThemeIn(sh *shell.Shell) {
 	for {

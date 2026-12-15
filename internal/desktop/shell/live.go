@@ -51,7 +51,7 @@ type liveChart struct {
 	// Like queue, it keeps one socket update per bar time (addUpdate).
 	missing []live.Update
 	// during is what the chart has shown since the reload under way was asked for: its answer may be from
-	// before them, so they are applied again over it (applyReload). It is kept as missing is, and empty
+	// before them, so they are applied again over it (applyLive). It is kept as missing is, and empty
 	// while no reload is under way.
 	during   []live.Update
 	reloads  loader.Loader[*loaded]

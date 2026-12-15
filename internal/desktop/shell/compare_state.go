@@ -162,8 +162,8 @@ func (s *Shell) startCompareLoad(it *cmpItem) {
 
 // refreshCompare loads a compare that has bars again, which its tab shown again or bars found missing ask for.
 // The bars, the feed and the compare's state stay as they are until the new bars come; a refresh that fails, or
-// brings no bars, is logged and changes nothing: the line stays, and a gap tries
-// again after reloadEvery, or the next show does.
+// brings no bars, is logged and changes nothing: the line stays, and a gap tries again after reloadEvery, or the
+// next show does.
 func (s *Shell) refreshCompare(it *cmpItem) {
 	it.refreshing = true
 	s.queueCompareLoad(it)
@@ -305,7 +305,8 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		}
 		if r.Err != nil && refresh {
 			logf("compare %s on %s wasn't loaded again: %v", it.sym, it.key.tf, r.Err)
-			it.during = nil                         // they are on the bars that stay
+			// What came during it is on the bars that stay.
+			it.during = nil
 			if it.feed == nil && len(it.bars) > 0 { // a hidden tab stopped it, and the refresh was to start it again
 				s.startCompareFeed(it)
 			}
