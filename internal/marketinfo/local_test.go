@@ -574,8 +574,7 @@ func TestDividendsForAdjustment(t *testing.T) {
 }
 
 // A panel's requests wait behind the charts on screen: at the screener's priority unless the caller says
-// otherwise, and the chart's events at the alerts'. A caller that goes away doesn't fail the answer another
-// caller shares.
+// otherwise, and the chart's events at the alerts'.
 func TestPanelsWaitBehindCharts(t *testing.T) {
 	check := func(name string, net *fakeNet, want providers.Priority) {
 		t.Helper()
@@ -599,11 +598,19 @@ func TestPanelsWaitBehindCharts(t *testing.T) {
 	l.Events(context.Background(), "US:AAPL", 0, 2e9, []market.EventKind{market.SplitEvent, market.HeadlineEvent})
 	check("events", net, providers.PriorityAlerts)
 
+	// A caller already gone asks nothing more (refcache_internal_test.go has a fetch shared with one).
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	p, err := l.News(ctx, market.NewsQuery{Symbol: "US:AAPL"})
-	if err != nil || len(p.Items) != 1 {
-		t.Errorf("a caller that went away: %+v, %v", p, err)
+	net.mu.Lock()
+	before := len(net.asked)
+	net.mu.Unlock()
+	l.News(ctx, market.NewsQuery{Symbol: "US:AAPL"})
+	l.Details(ctx, "US:AAPL")
+	net.mu.Lock()
+	after := len(net.asked)
+	net.mu.Unlock()
+	if after != before {
+		t.Errorf("a caller that went away asked %d more", after-before)
 	}
 }
 

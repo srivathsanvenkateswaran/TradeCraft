@@ -146,7 +146,7 @@ func weeks(from, to time.Time) (time.Time, time.Time) {
 func economic(ctx context.Context, from, to time.Time) market.CalendarPage {
 	ff := ask(ctx, chainOf(providers.Economic, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"forexfactory": func(ctx context.Context) ([]market.CalendarRow, error) {
-			return refCached("forexfactory", "week", calendarAge, func() ([]market.CalendarRow, error) {
+			return refCached(ctx, "forexfactory", "week", calendarAge, func(ctx context.Context) ([]market.CalendarRow, error) {
 				events, err := providers.ForexFactoryWeek(ctx)
 				if err != nil {
 					return nil, err
@@ -162,7 +162,7 @@ func economic(ctx context.Context, from, to time.Time) market.CalendarPage {
 	fred := ask(ctx, chainOf(providers.Economic, providers.Calendar, true), map[string]func(context.Context) ([]providers.ReleaseDate, error){
 		"fred": func(ctx context.Context) ([]providers.ReleaseDate, error) {
 			wf, wt := weeks(from, to)
-			dates, err := refCached("fred", "releases:"+wf.Format("2006-01-02")+":"+wt.Format("2006-01-02"), calendarAge, func() ([]providers.ReleaseDate, error) {
+			dates, err := refCached(ctx, "fred", "releases:"+wf.Format("2006-01-02")+":"+wt.Format("2006-01-02"), calendarAge, func(ctx context.Context) ([]providers.ReleaseDate, error) {
 				return providers.FREDReleaseDates(ctx, wf, wt.AddDate(0, 0, -1))
 			})
 			if err != nil {
@@ -178,7 +178,7 @@ func economic(ctx context.Context, from, to time.Time) market.CalendarPage {
 					continue
 				}
 				wg.Go(func() {
-					if v, err := providers.FREDActual(ctx, r.Series, r.Date); err == nil {
+					if v, err := providers.FREDActual(shared(ctx), r.Series, r.Date); err == nil {
 						r.Actual = v
 					}
 				})
@@ -332,13 +332,13 @@ func earnings(ctx context.Context, from, to time.Time) market.CalendarPage {
 	span := wf.Format("2006-01-02") + ":" + wt.Format("2006-01-02")
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"finnhub": func(ctx context.Context) ([]market.CalendarRow, error) {
-			return refCached("finnhub", "earnings:"+span, calendarAge, func() ([]market.CalendarRow, error) {
+			return refCached(ctx, "finnhub", "earnings:"+span, calendarAge, func(ctx context.Context) ([]market.CalendarRow, error) {
 				return allDay(providers.FinnhubEarnings(ctx, wf, lastDay(wt)))
 			})
 		},
 		"nasdaq": func(ctx context.Context) ([]market.CalendarRow, error) {
 			return everyDay(weekdaysBetween(from, to), func(date string) ([]market.CalendarRow, error) {
-				es, err := earningsOn(ctx, date)
+				es, err := earningsOn(shared(ctx), date)
 				if err != nil {
 					return nil, err
 				}
@@ -379,7 +379,7 @@ func dividends(ctx context.Context, from, to time.Time) market.CalendarPage {
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"nasdaq": func(ctx context.Context) ([]market.CalendarRow, error) {
 			return everyDay(weekdaysBetween(from, to), func(date string) ([]market.CalendarRow, error) {
-				ds, err := dividendsOn(ctx, date)
+				ds, err := dividendsOn(shared(ctx), date)
 				if err != nil {
 					return nil, err
 				}
@@ -411,7 +411,7 @@ func ipos(ctx context.Context, from, to time.Time) market.CalendarPage {
 	span := wf.Format("2006-01-02") + ":" + wt.Format("2006-01-02")
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"finnhub": func(ctx context.Context) ([]market.CalendarRow, error) {
-			return refCached("finnhub", "ipo:"+span, calendarAge, func() ([]market.CalendarRow, error) {
+			return refCached(ctx, "finnhub", "ipo:"+span, calendarAge, func(ctx context.Context) ([]market.CalendarRow, error) {
 				return allDay(providers.FinnhubIPOs(ctx, wf, lastDay(wt)))
 			})
 		},

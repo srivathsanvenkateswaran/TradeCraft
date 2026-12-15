@@ -53,11 +53,15 @@ func (l *Local) Heatmap(ctx context.Context, q market.HeatmapQuery) (market.Heat
 	return l.Heatmaps(ctx, q)
 }
 
-// panel is ctx for a panel's requests: behind the charts on screen, at p unless the caller set a priority, and
-// not cancelled with the caller, so that another caller sharing the same fetch isn't failed by it.
+// panel is ctx for a panel's requests: behind the charts on screen, at p unless the caller set a priority. It
+// ends with the caller, so that one gone asks nothing more; a fetch other callers share is detached where it is
+// shared (refCached, shared).
 func panel(ctx context.Context, p providers.Priority) context.Context {
-	return providers.OrPriority(context.WithoutCancel(ctx), p)
+	return providers.OrPriority(ctx, p)
 }
+
+// shared is ctx for a call into a cache other callers share: not cancelled with this caller.
+func shared(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
 
 func (l *Local) now() time.Time {
 	if l.Now == nil {
@@ -93,6 +97,10 @@ func ask[T any](ctx context.Context, chain []string, tries map[string]func(ctx c
 		fn := tries[id]
 		if fn == nil {
 			continue
+		}
+		if err := ctx.Err(); err != nil { // the caller is gone: nothing more is asked for it
+			out.failed = append(out.failed, err.Error())
+			return out
 		}
 		if r, ok := providers.RestOf(id); ok {
 			out.rests = append(out.rests, r)

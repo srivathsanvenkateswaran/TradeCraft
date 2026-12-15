@@ -5,6 +5,7 @@ package marketinfo
 // restart doesn't ask again. Removing a provider's key deletes what it fetched (providers.Forget).
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,8 +60,15 @@ func panelDir(provider string) string {
 	return filepath.Join(dir, "panels", provider)
 }
 
-// refCached is fn's answer for key from provider, kept ttl in memory and on disk. An error isn't kept.
-func refCached[T any](provider, key string, ttl time.Duration, fn func() (T, error)) (T, error) {
+// refCached is fn's answer for key from provider, kept ttl in memory and on disk. An error isn't kept. Callers
+// asking at once share one fetch, which runs on a ctx that isn't cancelled with the caller that began it; a
+// caller already gone starts none.
+func refCached[T any](ctx context.Context, provider, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+	fetchCtx := context.WithoutCancel(ctx)
 	return cached(provider+":panel:"+key, ttl, func() (T, error) {
 		var file string
 		if dir := panelDir(provider); dir != "" {
@@ -76,7 +84,7 @@ func refCached[T any](provider, key string, ttl time.Duration, fn func() (T, err
 			}
 		}
 		gen := generation(provider)
-		v, err := fn()
+		v, err := fn(fetchCtx)
 		if _, writable := providers.RefCache(); err == nil && file != "" && writable {
 			if b, err := json.Marshal(v); err == nil {
 				// Under the lock that Forget's count takes, so that a removal can't come between the check and the write.

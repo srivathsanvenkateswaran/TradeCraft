@@ -127,7 +127,7 @@ func (l *Local) MetricSeries(ctx context.Context, symbol, metric, period string)
 func askSEC(ctx context.Context, ticker string) served[secCompany] {
 	return ask(ctx, chainOf(providers.USStock, providers.Fundamentals, true), map[string]func(context.Context) (secCompany, error){
 		"sec": func(ctx context.Context) (secCompany, error) {
-			return refCached("sec", "figures:"+ticker, fundamentalsAge, func() (secCompany, error) {
+			return refCached(ctx, "sec", "figures:"+ticker, fundamentalsAge, func(ctx context.Context) (secCompany, error) {
 				facts, err := providers.SECFacts(ctx, ticker)
 				if err != nil {
 					return secCompany{}, err
@@ -404,12 +404,12 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 			return secStatements(c.value, period), nil
 		},
 		"finnhub": func(ctx context.Context) ([]market.Statement, error) {
-			return refCached("finnhub", "reported:"+t+":"+freq, fundamentalsAge, func() ([]market.Statement, error) {
+			return refCached(ctx, "finnhub", "reported:"+t+":"+freq, fundamentalsAge, func(ctx context.Context) ([]market.Statement, error) {
 				return providers.FinnhubReported(ctx, t, freq)
 			})
 		},
 		"fmp": func(ctx context.Context) ([]market.Statement, error) {
-			return providers.FMPStatements(ctx, t, fmpPeriod)
+			return providers.FMPStatements(shared(ctx), t, fmpPeriod)
 		},
 		"nasdaq": func(ctx context.Context) ([]market.Statement, error) {
 			f, err := GetFinancials(ctx, sym.ID, nasdaqFreq)

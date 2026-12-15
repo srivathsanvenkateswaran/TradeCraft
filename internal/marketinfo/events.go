@@ -39,14 +39,14 @@ func (l *Local) Dividends(ctx context.Context, symbol string) ([]market.ChartEve
 	t := sym.Ticker
 	got := ask(ctx, chainOf(class, providers.Actions, false), map[string]func(context.Context) ([]market.ChartEvent, error){
 		"yahoo": func(ctx context.Context) ([]market.ChartEvent, error) {
-			divs, splits, err := providers.YahooActions(ctx, providers.YahooName(sym))
+			divs, splits, err := providers.YahooActions(shared(ctx), providers.YahooName(sym))
 			return actions(divs, splits), err
 		},
 		"nasdaq": func(ctx context.Context) ([]market.ChartEvent, error) {
-			return refCached("nasdaq", "dividends:"+t, fundamentalsAge, func() ([]market.ChartEvent, error) { return nasdaqDividendHistory(ctx, t) })
+			return refCached(ctx, "nasdaq", "dividends:"+t, fundamentalsAge, func(ctx context.Context) ([]market.ChartEvent, error) { return nasdaqDividendHistory(ctx, t) })
 		},
 		"tiingo": func(ctx context.Context) ([]market.ChartEvent, error) {
-			return refCached("tiingo", "actions:"+t, fundamentalsAge, func() ([]market.ChartEvent, error) {
+			return refCached(ctx, "tiingo", "actions:"+t, fundamentalsAge, func(ctx context.Context) ([]market.ChartEvent, error) {
 				divs, splits, err := providers.TiingoActions(ctx, t, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
 				return actions(divs, splits), err
 			})
@@ -203,7 +203,7 @@ func earningsEvents(ctx context.Context, sym providers.Symbol, from, to time.Tim
 			// Whole months, so that a chart scrolled a little asks nothing new.
 			mf := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
 			mt := time.Date(to.Year(), to.Month()+1, 1, 0, 0, 0, 0, time.UTC)
-			rows, err := refCached("finnhub", "earnings:"+mf.Format("2006-01")+":"+mt.Format("2006-01"), calendarAge, func() ([]market.CalendarRow, error) {
+			rows, err := refCached(ctx, "finnhub", "earnings:"+mf.Format("2006-01")+":"+mt.Format("2006-01"), calendarAge, func(ctx context.Context) ([]market.CalendarRow, error) {
 				return providers.FinnhubEarnings(ctx, mf, lastDay(mt))
 			})
 			var out []market.ChartEvent
@@ -219,7 +219,7 @@ func earningsEvents(ctx context.Context, sym providers.Symbol, from, to time.Tim
 			return out, err
 		},
 		"nasdaq": func(ctx context.Context) ([]market.ChartEvent, error) {
-			return refCached("nasdaq", "surprise:"+t, calendarAge, func() ([]market.ChartEvent, error) {
+			return refCached(ctx, "nasdaq", "surprise:"+t, calendarAge, func(ctx context.Context) ([]market.ChartEvent, error) {
 				var j struct {
 					Data struct {
 						EarningsSurpriseTable struct {

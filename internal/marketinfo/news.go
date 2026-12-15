@@ -365,15 +365,15 @@ func symbolNews(ctx context.Context, sym providers.Symbol, class providers.Asset
 	case class == providers.USStock:
 		return newsPage(class, ask(ctx, chainOf(class, providers.News, true), map[string]func(context.Context) ([]market.NewsItem, error){
 			"finnhub": func(ctx context.Context) ([]market.NewsItem, error) {
-				return refCached("finnhub", "news:"+t, newsAge, func() ([]market.NewsItem, error) {
+				return refCached(ctx, "finnhub", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
 					return providers.FinnhubNews(ctx, t, now.AddDate(0, 0, -14), now)
 				})
 			},
 			"alpaca": func(ctx context.Context) ([]market.NewsItem, error) {
-				return refCached("alpaca", "news:"+t, newsAge, func() ([]market.NewsItem, error) { return providers.AlpacaNews(ctx, t, 50) })
+				return refCached(ctx, "alpaca", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) { return providers.AlpacaNews(ctx, t, 50) })
 			},
 			"nasdaq": func(ctx context.Context) ([]market.NewsItem, error) {
-				return refCached("nasdaq", "news:"+t, newsAge, func() ([]market.NewsItem, error) {
+				return refCached(ctx, "nasdaq", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
 					items, err := usNews(ctx, t)
 					return fromFeed(items), err
 				})
@@ -395,7 +395,7 @@ func symbolNews(ctx context.Context, sym providers.Symbol, class providers.Asset
 func categoryNews(ctx context.Context, category string) market.NewsPage {
 	switch category {
 	case "crypto":
-		return market.NewsPage{Items: fromFeed(cryptoNews(ctx)), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
+		return market.NewsPage{Items: fromFeed(cryptoNews(shared(ctx))), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
 	case "", "general", "merger":
 		return marketNews(ctx, providers.CMEFutures, cmpOr(category, "general"))
 	case "forex":
@@ -408,7 +408,7 @@ func categoryNews(ctx context.Context, category string) market.NewsPage {
 func marketNews(ctx context.Context, class providers.AssetClass, category string) market.NewsPage {
 	return newsPage(class, ask(ctx, chainOf(class, providers.News, true), map[string]func(context.Context) ([]market.NewsItem, error){
 		"finnhub": func(ctx context.Context) ([]market.NewsItem, error) {
-			return refCached("finnhub", "market-news:"+category, newsAge, func() ([]market.NewsItem, error) {
+			return refCached(ctx, "finnhub", "market-news:"+category, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
 				return providers.FinnhubMarketNews(ctx, category)
 			})
 		},

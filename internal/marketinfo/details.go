@@ -23,6 +23,9 @@ import (
 // Details is symbol's name, listing, price, status and key stats.
 func (l *Local) Details(ctx context.Context, symbol string) (market.Details, error) {
 	ctx = panel(ctx, providers.PriorityScreener)
+	if err := ctx.Err(); err != nil { // the chart chain below is shared, and doesn't end with this caller
+		return market.Details{}, err
+	}
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return market.Details{}, err
@@ -149,7 +152,7 @@ func stockDetails(ctx context.Context, sym providers.Symbol, d *market.Details) 
 	t := sym.Ticker
 	got := ask(ctx, chainOf(providers.USStock, providers.Fundamentals, true), map[string]func(context.Context) (profile, error){
 		"finnhub": func(ctx context.Context) (profile, error) {
-			return refCached("finnhub", "profile:"+t, fundamentalsAge, func() (profile, error) {
+			return refCached(ctx, "finnhub", "profile:"+t, fundamentalsAge, func(ctx context.Context) (profile, error) {
 				p, err := providers.FinnhubProfile(ctx, t)
 				if err != nil {
 					return profile{}, err
@@ -162,7 +165,7 @@ func stockDetails(ctx context.Context, sym providers.Symbol, d *market.Details) 
 			})
 		},
 		"nasdaq": func(ctx context.Context) (profile, error) {
-			return refCached("nasdaq", "profile:"+t, fundamentalsAge, func() (profile, error) { return nasdaqProfile(ctx, t) })
+			return refCached(ctx, "nasdaq", "profile:"+t, fundamentalsAge, func(ctx context.Context) (profile, error) { return nasdaqProfile(ctx, t) })
 		},
 	}, func(p profile) bool { return p.Name == "" && len(p.Stats) == 0 })
 	p := got.value
@@ -307,7 +310,7 @@ func coinDetails(ctx context.Context, sym providers.Symbol, d *market.Details) {
 	coin := CoinOf(strings.TrimSuffix(sym.Ticker, ".P"))
 	got := ask(ctx, chainOf(providers.Crypto, providers.Fundamentals, true), map[string]func(context.Context) (coinRow, error){
 		"coingecko": func(ctx context.Context) (coinRow, error) {
-			return refCached("coingecko", "coin:"+coin, 10*time.Minute, func() (coinRow, error) {
+			return refCached(ctx, "coingecko", "coin:"+coin, 10*time.Minute, func(ctx context.Context) (coinRow, error) {
 				var rows []coinRow
 				err := providers.CoinGecko(ctx, CoinGeckoAPI+"/api/v3/coins/markets?vs_currency=usd&symbols="+encodeURIComponent(strings.ToLower(coin)), &rows)
 				if err != nil {
