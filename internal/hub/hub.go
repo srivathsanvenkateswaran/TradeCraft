@@ -29,6 +29,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -75,7 +76,7 @@ type Options struct {
 	// streamed, and what would be is polled.
 	Dial func(ctx context.Context, url string, h http.Header) (Conn, error)
 	// Candles asks for the last bars, for a poll and for the repair after a stream opened. The hub puts the
-	// priority of the subscribers it asks for on ctx (providers.WithPriority).
+	// priority of the subscribers it asks for on ctx (providers.WithPriority). nil: every request fails.
 	Candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
 	Now     func() time.Time // time.Now when nil; a jump of it says the machine slept
 }
@@ -153,6 +154,11 @@ const (
 
 // New makes a hub. Nothing runs until the first Subscribe.
 func New(o Options) *Hub {
+	if o.Candles == nil {
+		o.Candles = func(context.Context, string, string, int) (series.Chart, error) {
+			return series.Chart{}, errors.New("the hub was given no source of bars")
+		}
+	}
 	h := &Hub{opts: o, entries: map[Sub]*entry{}, pollers: map[pollKey]*poller{}, pools: map[string]*binancePool{}}
 	h.ctx, h.stop = context.WithCancel(context.Background())
 	h.tasks.idle = make(chan struct{})

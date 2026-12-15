@@ -54,6 +54,7 @@ jobs:
         ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
         ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
         ./internal/version/... ./build/notices/... ./internal/notices/... ./internal/keys/... ./build/release/...
+        ./internal/hub/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,8 +81,9 @@ jobs:
           go test $PACKAGES
       # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
       # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
-      # internal/server sends changes to every open page.
-      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/...
+      # internal/server sends changes to every open page. internal/hub holds the live streams for all of them:
+      # its connections, pollers and each subscriber's queue are goroutines.
+      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/... ./internal/hub/...
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
