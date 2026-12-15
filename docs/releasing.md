@@ -10,12 +10,13 @@ A release is a git tag. Pushing `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candida
 |---|---|---|
 | `version` | Refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N`, and a tag whose commit is not main's head or one of its ancestors. Works out the version (the tag without its `v`; `0.0.0-pr.<run number>` outside a tag), the commit and whether this is a pre-release | `contents: read` |
 | `page` | `go generate ./internal/webapp`: builds the web page once and uploads `internal/webapp/dist` | `contents: read` |
-| `server` | For seven platforms, with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, checks with `go version -m` that both binaries say `vcs.modified=false` and the built commit, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
+| `server` | For five platforms (not the Mac's, which `macos` builds), with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, checks with `go version -m` that both binaries say `vcs.modified=false` and the built commit, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
+| `macos` | On a macOS runner: builds the desktop app for arm64 and x86_64 (cgo, `-mmacosx-version-min=13.0`, `-X gioui.org/app.ID=<bundle id>`) and the server and the command line for both, checks every binary's build stamp, joins the app's slices with `lipo` into `TradeCraft.app` (`build/release/macos/bundle.sh`), makes `tradecraft-<version>-macos-universal.dmg` (`dmg.sh`), packs the four Mac zips, and runs `verify.sh` on the app and the image. Signs and notarises when the Apple secrets are set (see "Signing on a Mac"). Uploads `assets-macos`. On a tag it runs in the `release` environment | `contents: read` |
 | `collect` | Writes `build-info.json` and `SHA256SUMS.txt` and runs `build/release check`, which wants exactly the expected files. Uploads the folder as `release` | `contents: read` |
 | `attest` | Tags only. `actions/attest-build-provenance` on every file | `contents: read`, `id-token: write`, `attestations: write` |
 | `draft` | Tags only. Checks the files again against the expected list, then runs `build/release/draft.sh` (see "If the draft job fails"). Adds `--prerelease` for a `-rc.N` tag | `contents: write` |
 
-`attest` needs `collect` and `draft` needs `attest`, and `collect` needs every build job, so a failed build means no release at all, not a partial one. Every file name, and the list a release must hold, comes from `build/release` (`go run ./build/release expected -version 0.1.0`), which also reads each name the way the ArtCraft launcher does. A change to the list is a change to `Expected` in `build/release/assets.go` and its test.
+`attest` needs `collect` and `draft` needs `attest`, and `collect` needs every build job (`macos` included), so a failed build means no release at all, not a partial one. Every file name, and the list a release must hold, comes from `build/release` (`go run ./build/release expected -version 0.1.0`), which also reads each name the way the ArtCraft launcher does. A change to the list is a change to `Expected` in `build/release/assets.go` and its test. The icons the packages use are drawn from the logo by `go run ./build/icons` into `build/release/icons`; a test fails when the committed files are not what it makes.
 
 Each archive holds one folder, named like the archive, with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. `build-info.json` records the version, the commit, the Go version, the SHA-256 of the page (`dist/build.json`'s, which every server serves at `/app/build.json`) and the signing state.
 
@@ -23,7 +24,7 @@ Each archive holds one folder, named like the archive, with the program, `LICENS
 
 ## A dry run
 
-A pull request that changes the release's files (the two workflows, `build/release`, the server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; every artifact (`page`, `assets-*`, `docker-bin-*`, `release`) stays 14 days.
+A pull request that changes the release's files (the two workflows, `build/release`, `build/icons`, the desktop, server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; every artifact (`page`, `assets-*`, `docker-bin-*`, `release`) stays 14 days.
 
 To look at one, download the `release` artifact of the run into a scratch folder, and from the repository's root:
 
@@ -61,15 +62,31 @@ The owner publishes the draft with the Publish release button. An agent that pus
 
 ## The `release` environment
 
-The jobs that read signing secrets (stage 5's macOS and Windows pull requests) run in the repository's `release` environment. It is set up by the owner under Settings, Environments:
+The jobs that read signing secrets (stage 5's macOS job now, and the Windows job later) run in the repository's `release` environment. It is set up by the owner under Settings, Environments:
 
 - the owner as the required reviewer, and "Prevent self-review" off, since agents push tags under the owner's account;
 - a deployment rule that admits only tags matching `v*`;
 - the secrets, which only that environment holds. The names the later pull requests read: `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, and a Windows signing service's secrets once one is chosen.
 
-Beside it, a tag ruleset on `v*` that restricts creating, **updating and deleting** tags to the owner and admins (the owner bypassing, so that `--cleanup-tag` still works). The `version` job's check that the commit is on main catches an accident, not a person who means it, because a tag runs the workflow file of its own commit; and `draft.sh` notices a tag that moved during a run, but only the ruleset stops it being moved later. Also, and, for the image, the `tradecraft-server` package made public after its first push. The jobs in this pull request name no environment, because a workflow that names one that doesn't exist creates it with no protection. Approving a deployment to `release`, and publishing a release, are the owner's own clicks; no agent does either, although `gh` would let it.
+Beside it, a tag ruleset on `v*` that restricts creating, **updating and deleting** tags to the owner and admins (the owner bypassing, so that `--cleanup-tag` still works). The `version` job's check that the commit is on main catches an accident, not a person who means it, because a tag runs the workflow file of its own commit; and `draft.sh` notices a tag that moved during a run, but only the ruleset stops it being moved later. Also, and, for the image, the `tradecraft-server` package made public after its first push. Create the environment, with its reviewer and its tag rule, before the first tag: a workflow that names an environment that doesn't exist creates it with no protection, and the `macos` job names `release` on every tag. Approving a deployment to `release`, and publishing a release, are the owner's own clicks; no agent does either, although `gh` would let it.
 
 A build without the secrets still succeeds and says so in `build-info.json`.
+
+## Signing on a Mac
+
+The `macos` job reads six secrets from the `release` environment: `MACOS_CERTIFICATE_P12` (the Developer ID Application certificate and its key as a `.p12`, base64 encoded: `base64 -i cert.p12 | pbcopy`), `MACOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_P8` (the text of an App Store Connect API key's `.p8` file), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. `build/release/macos/secrets.sh` is told only whether each is set, and decides:
+
+| Secrets set | Result |
+|---|---|
+| All six | `sign.sh` makes a keychain of its own under `$RUNNER_TEMP`, signs the app (inner binary, then the bundle), the server and the command line with the hardened runtime and a timestamp; `notarize.sh` sends the app, then the disk image (signed with a timestamp only), then the four Mac zips, and staples the app and the image. `verify.sh --signed` checks the team, the runtime flag, Gatekeeper's "Notarized Developer ID" and both tickets. `build-info.json` says `"MacSigned": true` |
+| None | The app is signed ad hoc (`bundle.sh`), the Go linker's own ad-hoc signatures stay on the arm64 programs, no step that reads a secret runs, and `build-info.json` says `"MacSigned": false` |
+| Some | The job fails at once and names what is missing. A release that is neither signed nor plainly unsigned would hide a mistake |
+
+The scripts run only on a GitHub Actions runner (they refuse without `GITHUB_ACTIONS=true` and `RUNNER_TEMP`) and never on a person's Mac. The keychain is not added to any search list, the secrets are written to 0600 files in a 0700 folder, and an `always()` step deletes the keychain and the folder. A pull request's dry run names no environment (`environment:` is the empty string unless the run is for a tag), so it asks for no approval and sees none of the secrets; the tag run waits for the owner to approve `release` and shows "waiting for review" until then.
+
+`build/release/macos/entitlements.plist` is empty. Add an entitlement only when a notarised build is seen to be refused something, and quote the refusal in the commit.
+
+Until the owner has an Apple Developer account the ad-hoc path is the one that runs. To check a dry run's image by hand, download the `assets-macos` artifact and run `build/release/macos/verify.sh <the run's version> <TradeCraft.app> <the .dmg>` from the repository's root; the script mounts the image read-only in a scratch folder and unmounts it before it ends. The `.app` is not in the artifact, so copy it out of a mounted image first, or build it as below. To build the app on your own Mac: `go generate ./internal/webapp`, build the two slices as `release.yml` does into `bin/arm64/tradecraft` and `bin/x86_64/tradecraft`, then `BUNDLE_ID=io.github.srivathsanvenkateswaran.tradecraft MIN_MACOS=13.0 build/release/macos/bundle.sh <version> bin/arm64/tradecraft bin/x86_64/tradecraft <scratch folder>` and `dmg.sh`. Do not run `sign.sh` or `notarize.sh` there.
 
 ## If the draft job fails
 
