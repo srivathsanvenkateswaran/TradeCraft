@@ -65,7 +65,7 @@ type waiter struct {
 // sourceState is one source's buckets, budgets and queue.
 type sourceState struct {
 	id, name string
-	hosts    int       // how many hosts the source declares: with more than one, a refusal rests its host only
+	byHost   bool      // a refusal rests the host that answered, not the whole source (Declaration.RestByHost)
 	checked  time.Time // when the declaration was last read
 	limits   []Limit
 	buckets  []*bucket
@@ -124,7 +124,7 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 		st.checked = now
 		return st
 	}
-	next := &sourceState{id: source, name: d.Name, hosts: len(d.Hosts), checked: now, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
+	next := &sourceState{id: source, name: d.Name, byHost: d.RestByHost, checked: now, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
 	for _, lim := range d.Limits {
 		if lim.Per <= 0 || lim.N <= 0 {
 			continue
@@ -294,7 +294,7 @@ func thousands(n int) string {
 // minutes when it doesn't say), Binance's used weight, and a provider's own count of a quota.
 func (l *Limiter) Observe(source string, h http.Header, status int) { l.observe(source, "", h, status) }
 
-// observe is Observe for an answer from host: a source with more than one host rests that host only.
+// observe is Observe for an answer from host: a source that rests by host rests that host only.
 func (l *Limiter) observe(source, host string, h http.Header, status int) {
 	l.mu.Lock()
 	now := l.clock.Now()
@@ -304,7 +304,7 @@ func (l *Limiter) observe(source, host string, h http.Header, status int) {
 		return
 	}
 	name := st.name
-	if st.hosts < 2 {
+	if !st.byHost {
 		host = ""
 	}
 	if v := h.Get("X-Mbx-Used-Weight-1m"); v != "" {

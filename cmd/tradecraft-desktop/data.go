@@ -16,6 +16,8 @@ import (
 // live bars from Binance's sockets or by polling them.
 type providerData struct {
 	dial func(ctx context.Context, url string) (live.Conn, error) // live.Dial when nil; tests record the URL
+	// candles is what a live poll asks: providers.LoadCandles when nil; tests answer it.
+	candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
 }
 
 func (providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
@@ -68,7 +70,15 @@ func (p providerData) Live(symbol, provider, tf string, out func(live.Update)) s
 	if dial == nil {
 		dial = live.Dial
 	}
-	deps := live.Deps{Dial: dial, Candles: providers.LoadCandles, After: time.After}
+	load := p.candles
+	if load == nil {
+		load = providers.LoadCandles
+	}
+	// A poll waits behind a chart that is loading when its source is short (providers.PriorityLive).
+	poll := func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+		return load(providers.WithPriority(ctx, providers.PriorityLive), symbol, tf, limit)
+	}
+	deps := live.Deps{Dial: dial, Candles: poll, After: time.After}
 	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
 }
 

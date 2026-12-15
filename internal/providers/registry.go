@@ -101,6 +101,10 @@ type Declaration struct {
 	// Within names the provider whose link asks this one's hosts (Binance.US inside Binance's): it has its
 	// own limits but no place of its own in a chain.
 	Within string
+	// RestByHost: a refusal (Retry-After, a 418) rests the host that answered, and the provider's other
+	// hosts go on serving (Binance's main host and its market-data mirror). Otherwise the whole provider
+	// rests, as for Yahoo, whose limit is the address's.
+	RestByHost bool
 }
 
 // Provider is one data source.

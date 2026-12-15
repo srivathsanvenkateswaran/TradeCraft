@@ -30,6 +30,7 @@ func init() {
 				Interactive: true,
 				Rank:        10,
 				Hosts:       []string{"api.binance.com", "data-api.binance.vision"},
+				RestByHost:  true,
 			}
 		},
 		bars: binanceBars,
