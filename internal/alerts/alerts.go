@@ -721,6 +721,11 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 		return nil, err
 	}
 	was := backtest.Prop(a, pairedMark) == true // before the patch, which may have the key too
+	restarted := backtest.Prop(patch, "active") == true && !backtest.Truthy(backtest.Prop(a, "active"))
+	moves := false
+	for _, k := range []string{"tf", "symbol", "watchlist"} {
+		moves = moves || patch.Has(k) && !same(backtest.Prop(a, k), backtest.Prop(patch, k))
+	}
 	changed := false
 	for _, k := range patch.Keys() {
 		if k != "editedAt" && (!a.Has(k) || !same(backtest.Prop(a, k), backtest.Prop(patch, k))) {
@@ -729,6 +734,13 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 		a.Set(k, backtest.Clone(backtest.Prop(patch, k)))
 	}
 	a.Set("id", id)
+	if restarted || moves { // checked from now on, not on the bars while it was off or elsewhere
+		a.Delete("checkedTo")
+		a.Delete("checkedToBySymbol")
+	}
+	if moves {
+		a.Delete("lastBar")
+	}
 	if backtest.Prop(patch, "active") == true {
 		a.Delete("stopReason") // restarted: the next check stops it again if it is still past its expiry
 	}
@@ -1334,7 +1346,7 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 		if m.withinMinute(a) {
 			return nil, nil
 		}
-	} else if trigger != "once" && backtest.StrictEqual(backtest.Prop(a, "lastBar"), barTime) {
+	} else if last, ok := backtest.Prop(a, "lastBar").(float64); trigger != "once" && ok && barTime <= last { // a floor, as the stream's
 		return nil, nil
 	}
 	ok, err := test(i)

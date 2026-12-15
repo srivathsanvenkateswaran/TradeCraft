@@ -79,6 +79,7 @@ type stream struct {
 	key, symbol, tf string
 	mu              sync.Mutex                      // one check of the stream at a time; taken before m.mu
 	win             *window                         // with mu; nil until the first load answered
+	provider        string                          // with mu: the source the window was loaded from
 	companion       atomic.Bool                     // an alert of another symbol compares with this one
 	snap            atomic.Pointer[[]series.Candle] // a copy of the window for those alerts, after each update
 
@@ -208,6 +209,14 @@ func (m *Manager) moved() {
 		if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
 			list = backtest.String(w)
 			symbols = lists[list]
+			if by, ok := backtest.Prop(a, "checkedToBySymbol").(*backtest.Object); ok && m.state != nil { // a symbol out of the list is checked from when it comes back
+				for _, s := range by.Keys() {
+					if !slices.Contains(symbols, s) {
+						by.Delete(s)
+						m.dirtyLocked()
+					}
+				}
+			}
 		}
 		for _, symbol := range symbols {
 			if symbol == "" {
@@ -319,6 +328,7 @@ func (m *Manager) load(ctx context.Context, st *stream, want int) (provider stri
 		fresh = st.win.fresh
 	}
 	st.win = &window{k: kept{id: c.Symbol, bars: c.Candles, first: c.Reached, loaded: m.now()}, fresh: fresh}
+	st.provider = c.Provider
 	return c.Provider
 }
 
@@ -345,7 +355,8 @@ func (m *Manager) onUpdate(st *stream, u hub.Update) {
 		}
 		return
 	}
-	if st.win == nil {
+	foreign := u.Poll && u.Source != "" && u.Source != st.provider // another source's bars, maybe another instrument's: load the window again
+	if st.win == nil || foreign {
 		reload = true
 	} else if _, again := st.win.apply(u); again {
 		reload = true
@@ -356,7 +367,9 @@ func (m *Manager) onUpdate(st *stream, u hub.Update) {
 			return
 		}
 		u.Gap = false
-		st.win.apply(u)
+		if !foreign || u.Source == st.provider {
+			st.win.apply(u)
+		}
 	}
 	st.win.fresh = u.Fresh
 	st.win.k.trim(want)
