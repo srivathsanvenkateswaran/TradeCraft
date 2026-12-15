@@ -302,14 +302,21 @@ func mapLists(c, mine *node, f func(list, mine *node) json.RawMessage) json.RawM
 		}
 		if by := c.get("drawings"); by.object() {
 			theirs := mine.get("drawings")
-			out := by
+			// The object is written once, with all its lists: a copy may have thousands of symbols, and
+			// writing it again for each of them takes the square of that.
+			var vals []*node
 			for i, s := range by.keys {
 				if d := by.vals[i]; d.list() {
-					out = with(out, s, f(d, theirs.get(s)))
+					if text := f(d, theirs.get(s)); text != nil {
+						if vals == nil {
+							vals = slices.Clone(by.vals)
+						}
+						vals[i] = &node{kind: d.kind, raw: text}
+					}
 				}
 			}
-			if out != by {
-				c = with(c, "drawings", out.raw)
+			if vals != nil {
+				c = with(c, "drawings", writeNode(&node{kind: by.kind, keys: by.keys, vals: vals}))
 			}
 		}
 		return c

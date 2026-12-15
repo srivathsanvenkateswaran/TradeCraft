@@ -2,6 +2,8 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -106,4 +108,29 @@ func TestAPackedLayoutInAPatch(t *testing.T) {
 	rest := list[strings.Index(list, `,{"id":"d0000001"`)+1:]
 	mustPatch(t, st, `{"layouts":{"A":{"drawings":{"A1":[`+rest+`]}}},"layoutsFrom":{"A":[{"drawings":{"A1":[`+drawnList("d", 1)+`,{"same":[0,4]}]}}]}}`)
 	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"theirs","layout":"s","panes":[{"symbol":"A1"}],"active":0,"drawings":{"A1":[`+rest+`],"B1":[{"id":"b"},{"id":"b2"}]}}`)
+}
+
+// A copy can have a run under every one of thousands of symbols. Its "drawings" object was written again
+// for each of them, whole, so 16,000 symbols took seconds and gigabytes, inside the store's lock for
+// writing. It is written once.
+func TestACopyWithManySymbolsUnpacksInOnePass(t *testing.T) {
+	const symbols = 16000
+	var mine, theirs []string
+	for i := range symbols {
+		mine = append(mine, fmt.Sprintf(`"S%d":[{"id":"d"}]`, i))
+		theirs = append(theirs, fmt.Sprintf(`"S%d":[{"same":[0,1]}]`, i))
+	}
+	layout := readNode(json.RawMessage(`{"drawings":{` + strings.Join(mine, ",") + `}}`))
+	c := readNode(json.RawMessage(`{"drawings":{` + strings.Join(theirs, ",") + `}}`))
+	var a, z runtime.MemStats
+	runtime.ReadMemStats(&a)
+	whole, err := unpackCopy(c, layout)
+	runtime.ReadMemStats(&z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isJSON(t, "the copy", whole, string(layout.raw))
+	if mb := (z.TotalAlloc - a.TotalAlloc) >> 20; mb > 32 {
+		t.Errorf("unpacking a copy of %d KB with %d symbols allocated %d MB", len(c.raw)>>10, symbols, mb)
+	}
 }

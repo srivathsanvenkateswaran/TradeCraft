@@ -132,12 +132,15 @@ func (l *ledger) write(file string) {
 	if err == nil {
 		err = renameSoon(tmp, file)
 	}
-	if err == nil {
-		err = syncFolder(filepath.Dir(file))
-	}
 	if err != nil {
 		os.Remove(tmp)
 		log.Printf("couldn't write %s: %v. A page whose change got no answer may send it again after a restart", filepath.Base(file), err)
+		return
+	}
+	// The file is written. A folder that can't be synced leaves it so, and only a power cut could still
+	// take its new name back.
+	if err := syncFolder(filepath.Dir(file)); err != nil {
+		log.Printf("couldn't sync the folder of %s: %v. It is written, and a power cut right now could leave an older one", filepath.Base(file), err)
 	}
 }
 

@@ -1,8 +1,10 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -421,5 +423,26 @@ func TestTheTakenNumbersAreSynced(t *testing.T) {
 	})
 	if taken, err := numbered(t, st, "p", 2, `{"tally":"2"}`); err != nil || len(taken.Patches) != 2 {
 		t.Errorf("with a folder that can't be synced: %+v, %v", taken, err)
+	}
+	// Any other failure of the folder's sync is said as what it is: the file was written.
+	setVar(t, &syncFile, func(f *os.File) error {
+		if info, err := f.Stat(); err == nil && info.IsDir() {
+			return syscall.EIO
+		}
+		return f.Sync()
+	})
+	var said bytes.Buffer
+	log.SetOutput(&said)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	taken, err := numbered(t, st, "p", 3, `{"tally":"3"}`)
+	log.SetOutput(os.Stderr)
+	if err != nil || len(taken.Patches) != 3 {
+		t.Errorf("with a folder whose sync fails: %+v, %v", taken, err)
+	}
+	if got := said.String(); !strings.Contains(got, "couldn't sync the folder of "+TakenFile) || strings.Contains(got, "couldn't write") {
+		t.Errorf("the log says %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, TakenFile)); err != nil {
+		t.Errorf("the file with the numbers: %v", err)
 	}
 }
