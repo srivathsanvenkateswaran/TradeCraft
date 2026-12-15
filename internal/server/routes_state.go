@@ -98,7 +98,9 @@ func init() {
 			}
 			taken, err := s.state.PatchNumbered(by, patch)
 			if errors.Is(err, state.ErrLate) {
-				b, _ := json.Marshal(map[string]any{"error": err.Error(), "late": true})
+				// With what the server knows of the page's numbers: a page that is behind them goes on
+				// after the highest.
+				b, _ := json.Marshal(map[string]any{"error": err.Error(), "late": true, "taken": taken})
 				return Raw{Status: http.StatusConflict, Body: b}, nil
 			}
 			if errors.Is(err, state.ErrBadPatch) {

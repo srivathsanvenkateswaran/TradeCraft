@@ -437,8 +437,14 @@ func TestPatchesAreNumbered(t *testing.T) {
 	if got := string(srv.State().Get("layout")); got != `"8"` {
 		t.Errorf("the layout is %s", got)
 	}
-	if _, err := c.Patch(ctx, []byte(`{"layout":"late"}`), false, "", from+2); !errors.Is(err, remote.ErrLate) || errors.Is(err, remote.ErrRefused) {
+	taken, err = c.Patch(ctx, []byte(`{"layout":"late"}`), false, "", from+2)
+	if !errors.Is(err, remote.ErrLate) || errors.Is(err, remote.ErrRefused) {
 		t.Errorf("the late PATCH: %v", err)
+	}
+	// The refusal says what the server knows too, so that a page whose numbers are behind can go on
+	// after the highest.
+	if took, known := taken.Took(from + 2); taken.Top != from+3 || len(taken.Patches) != 2 || took || !known {
+		t.Errorf("with the refusal the server says %+v", taken)
 	}
 	taken, err = c.Patch(ctx, []byte(`{}`), false, "", from+4)
 	if err != nil || len(taken.Patches) != 2 || taken.Top != from+4 {

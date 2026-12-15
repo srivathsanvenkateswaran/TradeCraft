@@ -419,9 +419,13 @@ func TestPatchesWithNumbers(t *testing.T) {
 	var refused struct {
 		Error string
 		Late  bool
+		Taken json.RawMessage
 	}
 	if err := json.Unmarshal(got, &refused); err != nil || !refused.Late || refused.Error == "" {
 		t.Errorf("the late PATCH: %s", got)
+	}
+	if same, _ := state.SameJSON(refused.Taken, []byte(`{"from":1,"top":3,"patches":[{"n":1},{"n":3}],"unknown":[0,0]}`)); !same {
+		t.Errorf("the late PATCH's answer says of the numbers: %s", got)
 	}
 	got = ask(t, srv, "PATCH", "/api/state?n=4", `{}`, 200, page...)
 	if same, _ := state.SameJSON(got, []byte(`{"ok":true,"taken":{"from":1,"top":4,"patches":[{"n":1},{"n":3}],"unknown":[0,0]}}`)); !same {
