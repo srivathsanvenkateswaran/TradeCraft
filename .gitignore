@@ -19,3 +19,13 @@ quant-terminal/custom/signal-*.js
 /internal/webapp/dist/app.wasm.gz
 /internal/webapp/dist/wasm_exec.js
 /internal/webapp/dist/build.json
+
+# Programs built in place by go build in a command's folder (build with -o to somewhere else)
+/cmd/tradecraft/tradecraft
+/cmd/tradecraft/tradecraft.exe
+/cmd/tradecraft-cli/tradecraft-cli
+/cmd/tradecraft-cli/tradecraft-cli.exe
+/cmd/tradecraft-desktop/tradecraft-desktop
+/cmd/tradecraft-desktop/tradecraft-desktop.exe
+/cmd/tradecraft-web/tradecraft-web
+/cmd/tradecraft-web/tradecraft-web.exe

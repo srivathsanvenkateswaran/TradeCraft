@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
 )
 
@@ -178,7 +180,7 @@ func TestPickingLineFollowsThePointerByBars(t *testing.T) {
 	if !ok {
 		t.Fatal("no picking line")
 	}
-	lw := f.lineWidth()
+	lw := f.px(2) // 2 dp wide (35.4)
 	if want := f.px(f.view.X(float64(i))) - lw/2; x != want {
 		t.Errorf("the line is at %d, want bar %d's middle %d", x, i, want)
 	}
@@ -325,5 +327,86 @@ func TestALiveBarInReplayWaitsForTheEnd(t *testing.T) {
 	m.frame()
 	if n := len(c.disp.bars); n != 2001 {
 		t.Errorf("%d display bars after the replay, want 2001", n)
+	}
+}
+
+// While the charts pick a start, the crosshair is hidden: no dashes, no price label, no dot, and the pointer
+// is ours, scissors at the line (35.4). The time axis has the blue "Re: " label of the bar under the line.
+func TestPickingHidesTheCrosshair(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	m.hover(600, 300)
+	if len(c.batch.dash) == 0 {
+		t.Fatal("the test chart's crosshair has no dashes before the picking")
+	}
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(601, 300)
+	if len(c.batch.dash) != 0 {
+		t.Errorf("%d crosshair dashes while picking", len(c.batch.dash))
+	}
+	if got := c.modeCursor(true); got != pointer.CursorNone {
+		t.Errorf("the pointer is %v while picking, want none (the scissors are drawn)", got)
+	}
+	if c.pointerMode.drawn.Empty() {
+		t.Error("no scissors drawn at the pointer")
+	}
+	f := &c.last
+	want := "Re: " + scale.CrosshairTime(c.timeAt(f.cross), c.data.Time)
+	if got := c.batch.pickTag; got != want {
+		t.Errorf("the time label is %q, want %q", got, want)
+	}
+	// Off the plot there is neither.
+	m.hover(float32(f.plot.Max.X+20), 300)
+	if c.batch.pickTag != "" || !c.pointerMode.drawn.Empty() {
+		t.Errorf("label %q and scissors %v on the price axis", c.batch.pickTag, c.pointerMode.drawn)
+	}
+	// With the picking over, the crosshair is back.
+	c.PickBarWith(BarPick{})
+	m.hover(600, 300)
+	if len(c.batch.dash) == 0 || c.batch.pickTag != "" {
+		t.Error("the crosshair didn't come back")
+	}
+}
+
+// With a tool armed the pick still takes the click first: it picks, and puts no point.
+func TestThePickTakesTheClickBeforeAnArmedTool(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	c.ArmTool("trend")
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(600, 300)
+	m.click(600, 300)
+	if _, ok := c.PickedBar(); !ok {
+		t.Error("the click with a tool armed didn't pick")
+	}
+	if c.PickingBar() {
+		t.Error("still picking after the click")
+	}
+}
+
+// While picking the pointer is hidden whatever is armed, as the scissors are drawn in its place.
+func TestThePickDrawsScissorsWithAToolArmed(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	c.ArmTool("trend")
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(600, 300)
+	if c.pointerMode.drawn.Empty() {
+		t.Error("no scissors with a tool armed, while the pointer is hidden")
+	}
+}
+
+// The crosshair's "+" button isn't there while the charts pick, and a press where it was picks.
+func TestPickingHidesThePlusButton(t *testing.T) {
+	m := plusMouse(t)
+	c := m.c
+	m.hover(400, 300)
+	if !c.plus.on {
+		t.Fatal("the test chart has no plus button to start with")
+	}
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(401, 300)
+	if c.plus.on {
+		t.Errorf("the plus button is at %v while picking", c.plus.box)
 	}
 }

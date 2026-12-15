@@ -66,6 +66,9 @@ func (k Cursor) crosshairParts() (horizontal, vertical bool) {
 // modeCursor is the pointer's shape over a pane: a drawing's under the pointer and the crosshair while a tool
 // is armed, as drawCursor has them, and else the mode's.
 func (c *Chart) modeCursor(pricePane bool) pointer.Cursor {
+	if c.pick.line {
+		return pointer.CursorNone // the scissors are drawn instead (drawPointer)
+	}
 	in := &c.drawIn
 	if c.pointerMode.cursor == CursorEraser && in.tool == "" {
 		return pointer.CursorNone
@@ -86,7 +89,13 @@ func (c *Chart) modeCursor(pricePane bool) pointer.Cursor {
 // not over a drawing, where the drawing's pointer shows.
 func (c *Chart) drawPointer(gtx layout.Context, f *frame) {
 	c.pointerMode.drawn = image.Rectangle{}
-	if f.hover < 0 || !c.hovering || c.drawIn.tool != "" {
+	if f.hover < 0 || !c.hovering || c.drawIn.tool != "" && !c.pick.line {
+		return
+	}
+	if c.pick.line {
+		if c.inPlot(c.hover) {
+			c.pointerMode.drawn = drawScissors(gtx, f, c.hover, c.Theme.Text)
+		}
 		return
 	}
 	switch c.pointerMode.cursor {

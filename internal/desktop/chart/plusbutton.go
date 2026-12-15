@@ -46,7 +46,7 @@ func (c *Chart) placePlus(f *frame) {
 	p := &c.plus
 	p.on = false
 	horizontal, _ := c.pointerMode.cursor.crosshairParts()
-	if !c.PlusButton || !horizontal || f.hover < 0 || f.hoverPane != 0 || c.drawIn.tool != "" || c.drawIn.drag.on {
+	if !c.PlusButton || !horizontal || f.hover < 0 || f.hoverPane != 0 || c.drawIn.tool != "" || c.drawIn.drag.on || c.pick.line {
 		return
 	}
 	size := f.px(plusBox)
