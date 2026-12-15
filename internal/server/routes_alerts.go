@@ -36,7 +36,7 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				if err := checkWebhook(r, body); err != nil {
+				if err := checkWebhook(r, body, nil); err != nil {
 					return nil, err
 				}
 				return alertReply(r)(m.AddAs(body, sender(r)))
@@ -66,7 +66,13 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				if err := checkWebhook(r, body); err != nil {
+				var was *backtest.Object
+				for _, a := range m.List() {
+					if backtest.Prop(a, "id") == id {
+						was = a
+					}
+				}
+				if err := checkWebhook(r, body, was); err != nil {
 					return nil, err
 				}
 				return alertReply(r)(m.UpdateAs(id, body, sender(r)))
@@ -80,17 +86,22 @@ func init() {
 // secret. It isn't an address, so that nobody takes it for one.
 const webhookSet = "set on the host"
 
-// maskWebhook hides the address of a's webhook, if it has one.
+// maskWebhook hides the address of a's webhooks, the one today's browser version sets and notify's, if it has
+// them.
 func maskWebhook(a *backtest.Object) {
 	if backtest.Truthy(backtest.Prop(a, "webhook")) {
 		a.Set("webhook", webhookSet)
+	}
+	if n, ok := backtest.Prop(a, "notify").(*backtest.Object); ok && backtest.Truthy(backtest.Prop(n, "webhook")) {
+		n.Set("webhook", webhookSet)
 	}
 }
 
 // checkWebhook refuses a webhook in an alert that doesn't come from the host: it makes this computer send
 // requests. Everything else of an alert is a paired browser's to change, so what an editor sends for a
-// webhook that it left alone (nothing, or the mask) is taken out, and the alert keeps the one it has.
-func checkWebhook(r *http.Request, body *backtest.Object) error {
+// webhook that it left alone (nothing, or the mask) is taken out, and the alert keeps the one it has. was is
+// the alert an edit changes, nil for a new one: notify is sent whole, so its webhook is put back from was.
+func checkWebhook(r *http.Request, body, was *backtest.Object) error {
 	if fromHost(r) {
 		return nil
 	}
@@ -98,6 +109,17 @@ func checkWebhook(r *http.Request, body *backtest.Object) error {
 		return hostOnly(r, "set an alert's webhook")
 	}
 	body.Delete("webhook")
+	n, ok := backtest.Prop(body, "notify").(*backtest.Object)
+	if !ok {
+		return nil
+	}
+	if w := backtest.Prop(n, "webhook"); backtest.Truthy(w) && w != webhookSet {
+		return hostOnly(r, "set an alert's webhook")
+	}
+	n.Delete("webhook")
+	if old := backtest.Prop(backtest.Prop(was, "notify"), "webhook"); backtest.Truthy(old) {
+		n.Set("webhook", old)
+	}
 	return nil
 }
 

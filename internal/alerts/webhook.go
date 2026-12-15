@@ -161,6 +161,11 @@ func Send(client *http.Client, req *http.Request) (*http.Response, error) {
 	return c.Do(req)
 }
 
+// sendPlain posts text alone to a webhook, as plain text: TradingView's "Send plain text".
+func (m *Manager) sendPlain(parent context.Context, rawURL, text string) error {
+	return m.post(parent, rawURL, "text/plain; charset=utf-8", []byte(text))
+}
+
 // sendWebhook posts an alert to its webhook. The errors read like the Node app's fetch errors,
 // since they end up in the log ("failed: ...").
 func (m *Manager) sendWebhook(parent context.Context, rawURL, text string, payload *backtest.Object) error {
@@ -172,6 +177,11 @@ func (m *Manager) sendWebhook(parent context.Context, rawURL, text string, paylo
 	if err != nil {
 		return err
 	}
+	return m.post(parent, rawURL, "application/json", b)
+}
+
+// post sends b to a webhook. The errors read like the Node app's fetch errors.
+func (m *Manager) post(parent context.Context, rawURL, contentType string, b []byte) error {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -181,7 +191,7 @@ func (m *Manager) sendWebhook(parent context.Context, rawURL, text string, paylo
 	if err != nil {
 		return errors.New("Invalid URL")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	client := m.Client
 	if client == nil {
 		client = &http.Client{Transport: httpx.Client.Transport}

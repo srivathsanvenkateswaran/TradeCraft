@@ -128,7 +128,7 @@ func TestAlertRoutes(t *testing.T) {
 // POST /api/alerts/check stays public API (docs/api.md) now that alerts are checked as prices arrive.
 func TestTheCheckRouteStillWorks(t *testing.T) {
 	_, do := testServer(t)
-	if code, b := do("POST", "/api/alerts", `{"symbol":"BINANCE:BTCUSDT","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar"}`); code != 200 {
+	if code, b := do("POST", "/api/alerts", `{"symbol":"BINANCE:BTCUSDT","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar"}`); code != 200 {
 		t.Fatalf("%d %s", code, b)
 	}
 	if code, b := do("POST", "/api/alerts/check", ""); code != 200 || string(b) != `{"ok":true}` {

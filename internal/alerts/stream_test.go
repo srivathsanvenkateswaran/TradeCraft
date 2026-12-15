@@ -202,7 +202,7 @@ func TestAnUpdateChecksOnlyItsSymbol(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 10))
 	m := streamed(t, f, src, clock(end+60))
 	for i := range 500 {
-		add(t, m, fmt.Sprintf(`{"symbol":"S%d","tf":"1h","left":"close","op":"crossesAbove","right":100,"trigger":"oncePerBar"}`, i))
+		add(t, m, fmt.Sprintf(`{"symbol":"S%d","tf":"1h","left":"open","op":"crossesAbove","right":100,"trigger":"oncePerBar"}`, i))
 	}
 	alerts.WaitOpen(m)
 	if n := len(f.live()); n != 500 {
@@ -218,7 +218,7 @@ func TestAnUpdateChecksOnlyItsSymbol(t *testing.T) {
 func TestPausingUnsubscribes(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 10))
 	m := streamed(t, f, src, clock(end+60))
-	a := add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":">","right":100,"trigger":"oncePerBar"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":">","right":100,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	if len(f.live()) != 1 {
 		t.Fatal("not subscribed")
@@ -287,7 +287,7 @@ func TestAWatchlistAlertSkipsSections(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	m.UseState(st)
 	saveLists(t, st, `{"L":["###TECH","A","###CRYPTO","B"]}`)
-	add(t, m, `{"watchlist":"L","tf":"1h","left":"close","op":">","right":1,"trigger":"oncePerBar"}`)
+	add(t, m, `{"watchlist":"L","tf":"1h","left":"open","op":">","right":1,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	if got := strings.Join(f.live(), ","); got != "A|1h,B|1h" {
 		t.Errorf("subscribed %s", got)
@@ -301,7 +301,7 @@ func TestAGapIsCheckedOnce(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 90))
 	now := clock(end + 60)
 	m := streamed(t, f, src, now)
-	a := add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":"crossesAbove","right":100,"trigger":"oncePerBar"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":"crossesAbove","right":100,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	// Five hours pass unseen; the price crossed in the second of them and stayed above.
 	later := append(hourly(400, end, 90), bar(end+hour, 95), bar(end+2*hour, 110), bar(end+3*hour, 111), bar(end+4*hour, 112), bar(end+5*hour, 113))
@@ -378,7 +378,7 @@ func TestACrashAfterAFireDoesntFireAgain(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":"crossesAbove","right":100,"trigger":"oncePerBar","webhook":"`+srv.URL+`"}`)
+	add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":"crossesAbove","right":100,"trigger":"oncePerBar","webhook":"`+srv.URL+`"}`)
 	alerts.WaitOpen(m)
 	up := hub.Update{Bars: []series.Candle{bar(end, 101)}}
 	f.send("X", "1h", up)
@@ -428,7 +428,7 @@ func TestShutdownMidFire(t *testing.T) {
 			close(release)
 		}
 	})
-	a := add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":"crossesAbove","right":100,"trigger":"oncePerBar","webhook":"`+srv.URL+`"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":"crossesAbove","right":100,"trigger":"oncePerBar","webhook":"`+srv.URL+`"}`)
 	alerts.WaitOpen(m)
 	done := make(chan struct{})
 	go func() {
@@ -472,7 +472,7 @@ func TestARestartChecksTheBarsMissedWhileDown(t *testing.T) {
 	minute := int64(60)
 	now := end + 3600
 	// Down for an hour: the alert was checked to an hour back; the price crossed 30 minutes back.
-	saved := fmt.Sprintf(`[{"id":"a1","symbol":"X","tf":"1m","left":"close","op":"crossesAbove","right":100,"conditions":null,"match":"all","indicators":{},"trigger":"oncePerBar","webhook":"","message":"","active":true,"createdAt":"2027-01-15T08:00:00.000Z","lastBar":null,"fired":0,"checkedTo":%d}]`, now-3600)
+	saved := fmt.Sprintf(`[{"id":"a1","symbol":"X","tf":"1m","left":"open","op":"crossesAbove","right":100,"conditions":null,"match":"all","indicators":{},"trigger":"oncePerBar","webhook":"","message":"","active":true,"createdAt":"2027-01-15T08:00:00.000Z","lastBar":null,"fired":0,"checkedTo":%d}]`, now-3600)
 	os.WriteFile(store.Path("alerts"), []byte(saved), 0o600)
 	c := make([]series.Candle, 400)
 	for i := range c {
@@ -498,7 +498,7 @@ func TestARestartChecksTheBarsMissedWhileDown(t *testing.T) {
 func TestUpdatesAskNothingUpstream(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 90))
 	m := streamed(t, f, src, clock(end+60))
-	add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":">","right":100,"trigger":"oncePerBar"}`)
+	add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":">","right":100,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	for i := range 100 {
 		f.send("X", "1h", hub.Update{Bars: []series.Candle{bar(end+int64(i/10)*hour, 90+float64(i%3))}})
@@ -511,7 +511,7 @@ func TestUpdatesAskNothingUpstream(t *testing.T) {
 func TestNothingIsWrittenWhenNothingChanged(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 90))
 	m := streamed(t, f, src, clock(end+60))
-	add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":">","right":100,"trigger":"oncePerBar"}`)
+	add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":">","right":100,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	alerts.Flush(m)
 	if err := os.Remove(store.Path("alerts")); err != nil {
@@ -535,7 +535,7 @@ func TestNothingIsWrittenWhenNothingChanged(t *testing.T) {
 func TestOncePerBarCloseWaitsForTheClose(t *testing.T) {
 	f, src := newFeed(), newBars(hourly(400, end, 90))
 	m := streamed(t, f, src, clock(end+60))
-	a := add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":">","right":100,"trigger":"oncePerBarClose"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":">","right":100,"trigger":"oncePerBarClose"}`)
 	alerts.WaitOpen(m)
 	f.send("X", "1h", hub.Update{Bars: []series.Candle{bar(end, 105)}})
 	if n := len(firedFor(m, a)); n != 0 {
@@ -560,7 +560,7 @@ func TestFiredEventsCarryFreshness(t *testing.T) {
 	m := streamed(t, f, src, clock(end+60))
 	var events []*backtest.Object
 	m.OnFire(func(e *backtest.Object) { events = append(events, e) })
-	add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":">","right":100,"trigger":"oncePerBar"}`)
+	add(t, m, `{"symbol":"X","tf":"1h","left":"open","op":">","right":100,"trigger":"oncePerBar"}`)
 	alerts.WaitOpen(m)
 	f.send("X", "1h", hub.Update{Bars: []series.Candle{bar(end, 101)}, Fresh: series.Freshness{Kind: series.Delayed, DelayMin: 15, Source: "Yahoo"}})
 	if len(events) != 1 {
@@ -586,7 +586,7 @@ func BenchmarkAnUpdateChecksOneSymbol(b *testing.B) {
 	m.UseFeed(f)
 	defer m.Stop()
 	for i := range 2000 {
-		in, _ := backtest.Decode([]byte(fmt.Sprintf(`{"symbol":"S%d","tf":"1h","left":"close","op":"crossesAbove","right":%d,"trigger":"oncePerBar"}`, i%500, 1000+i)))
+		in, _ := backtest.Decode([]byte(fmt.Sprintf(`{"symbol":"S%d","tf":"1h","left":"open","op":"crossesAbove","right":%d,"trigger":"oncePerBar"}`, i%500, 1000+i)))
 		if _, err := m.Add(in); err != nil {
 			b.Fatal(err)
 		}

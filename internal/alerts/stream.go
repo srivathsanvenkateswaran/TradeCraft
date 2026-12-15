@@ -41,6 +41,8 @@ func (m *Manager) UseFeed(f Feed) {
 	m.mu.Unlock()
 	m.watchState()
 	m.moved()
+	m.loops.Add(1)
+	go m.earningsLoop(ctx)
 }
 
 // streamState is what the checks as prices arrive keep in the Manager.
@@ -56,6 +58,7 @@ type streamState struct {
 	moveMu     sync.Mutex     // one moved at a time
 	opening    sync.WaitGroup // streams being loaded and subscribed
 	busy       sync.WaitGroup // checks under way; Add only with m.mu held and stopped false
+	loops      sync.WaitGroup // the earnings loop
 	judged     atomic.Int64   // how often an alert's conditions were worked out on a stream, for the tests
 	dirty      bool           // with m.mu: a check changed an alert that isn't written yet
 	flushAt    *time.Timer
@@ -74,8 +77,10 @@ type member struct {
 // stream is one symbol and interval that alerts check: its subscription and the window of its last bars.
 type stream struct {
 	key, symbol, tf string
-	mu              sync.Mutex // one check of the stream at a time; taken before m.mu
-	win             *window    // with mu; nil until the first load answered
+	mu              sync.Mutex                      // one check of the stream at a time; taken before m.mu
+	win             *window                         // with mu; nil until the first load answered
+	companion       atomic.Bool                     // an alert of another symbol compares with this one
+	snap            atomic.Pointer[[]series.Candle] // a copy of the window for those alerts, after each update
 
 	// With m.mu:
 	cancel func()
@@ -184,13 +189,19 @@ func (m *Manager) moved() {
 	}
 	index := map[string][]member{}
 	want := map[string]int{}
+	companions := map[string]bool{}
 	for _, a := range m.alerts {
-		if !backtest.Truthy(backtest.Prop(a, "active")) {
-			continue
+		if !backtest.Truthy(backtest.Prop(a, "active")) || isEarnings(a) {
+			continue // checkEarnings has an earnings alert, on the reports and not on bars
 		}
 		tf := backtest.String(backtest.Prop(a, "tf"))
 		if tf == "" {
 			continue
+		}
+		for _, sym := range compareSymbols(a) {
+			k := sym + "|" + tf
+			companions[k] = true
+			want[k] = max(want[k], MinBars)
 		}
 		list := ""
 		symbols := []string{backtest.String(backtest.Prop(a, "symbol"))}
@@ -213,7 +224,7 @@ func (m *Manager) moved() {
 	}
 	var gone []func()
 	for k, st := range m.streams {
-		if index[k] == nil {
+		if index[k] == nil && !companions[k] {
 			st.dead = true
 			delete(m.streams, k)
 			if st.cancel != nil {
@@ -222,11 +233,21 @@ func (m *Manager) moved() {
 		}
 	}
 	feed, ctx := m.feed, m.feedCtx
+	keys := make([]string, 0, len(index)+len(companions))
 	for k := range index {
+		keys = append(keys, k)
+	}
+	for k := range companions {
+		if index[k] == nil {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
 		st := m.streams[k]
 		if st == nil {
 			symbol, tf, _ := cutKey(k)
 			st = &stream{key: k, symbol: symbol, tf: tf, want: want[k]}
+			st.companion.Store(companions[k])
 			m.streams[k] = st
 			m.opening.Add(1)
 			go m.open(ctx, feed, st)
@@ -235,6 +256,7 @@ func (m *Manager) moved() {
 		if want[k] > st.want {
 			st.want, st.reload = want[k], true
 		}
+		st.companion.Store(companions[k])
 	}
 	m.index = index
 	m.mu.Unlock()
@@ -439,19 +461,46 @@ func (m *Manager) checkStream(st *stream) {
 	if w == nil || len(w.k.bars) < 2 {
 		return
 	}
+	if st.companion.Load() {
+		c := slices.Clone(w.k.bars)
+		st.snap.Store(&c)
+	}
+	now := m.now()
 	m.mu.Lock()
-	members, edits := m.index[st.key], m.edits
+	members, ctx := m.index[st.key], m.feedCtx
+	retired := false
+	for _, mb := range members {
+		if !stillOn(mb.a, mb.list, st) {
+			continue
+		}
+		if m.retireLocked(mb.a, now) {
+			retired = true
+		} else if mb.list == "" && m.followDrawingsLocked(mb.a) {
+			m.dirtyLocked()
+		}
+	}
+	if retired {
+		m.save()
+	}
+	edits := m.edits
 	copies := make([]*backtest.Object, len(members))
 	for i, mb := range members {
 		copies[i] = mb.a.Clone()
 	}
 	m.mu.Unlock()
-	now := m.now()
+	if retired {
+		go m.moved()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	e := m.checkEnv(ctx, st.symbol, st.tf, m.companionBars(st.tf))
 	picks := make([]pick, len(members))
 	for i, a := range copies {
 		m.judged.Add(1)
-		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now), members[i].list != "", st.symbol, now)
+		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now, e.env()), members[i].list != "", st.symbol, now)
 	}
+	e.offline = true
 	closed := float64(w.k.bars[len(w.k.bars)-2].Time)
 	m.mu.Lock()
 	released := false
@@ -462,7 +511,7 @@ func (m *Manager) checkStream(st *stream) {
 		}
 		p := picks[i]
 		if m.edits != edits { // an edit came in, or fire let go of m.mu while a webhook was sent
-			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now), mb.list != "", st.symbol, now)
+			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now)
 		}
 		changed := setCheckedTo(a, mb.list != "", st.symbol, closed)
 		var err error
@@ -599,6 +648,7 @@ func (m *Manager) stopFeed() {
 	}
 	m.busy.Wait()
 	m.opening.Wait()
+	m.loops.Wait()
 	m.mu.Lock()
 	if m.dirty {
 		m.save()
@@ -620,4 +670,57 @@ func (m *Manager) checkSymbol(symbol, tf string, bars []series.Candle, fresh ser
 	st.win = &window{k: kept{id: symbol, bars: slices.Clone(bars)}, fresh: fresh}
 	m.checkStream(st)
 	return nil
+}
+
+// companionBars gives the bars of a compare symbol on tf that its stream holds, nil when it holds none.
+func (m *Manager) companionBars(tf string) func(symbol string) []series.Candle {
+	return func(symbol string) []series.Candle {
+		m.mu.Lock()
+		st := m.streams[symbol+"|"+tf]
+		m.mu.Unlock()
+		if st == nil {
+			return nil
+		}
+		if p := st.snap.Load(); p != nil {
+			return *p
+		}
+		return nil
+	}
+}
+
+// compareSymbols is the symbols a's operands compare with.
+func compareSymbols(a *backtest.Object) []string {
+	var out []string
+	for _, c := range ConditionsOf(a) {
+		if backtest.IsNullish(c) {
+			continue
+		}
+		for _, side := range []string{"left", "right", "right2"} {
+			v := backtest.Prop(c, side)
+			if kind(v) == "compare" {
+				if s := backtest.String(backtest.Prop(v, "symbol")); !slices.Contains(out, s) {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// earningsEvery is how often the earnings alerts look for a report, when alerts are checked as prices arrive.
+const earningsEvery = 10 * time.Minute
+
+// earningsLoop checks the earnings alerts now and every earningsEvery, until ctx is done.
+func (m *Manager) earningsLoop(ctx context.Context) {
+	defer m.loops.Done()
+	t := time.NewTicker(earningsEvery)
+	defer t.Stop()
+	for {
+		m.checkEarnings(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

@@ -1,0 +1,13 @@
+[
+  {
+    "id": "e1",
+    "alertId": "a",
+    "symbol": "X",
+    "tf": "1D",
+    "text": "Alert: X 1D: close crosses above 1 (price 2.5)",
+    "price": 2.5,
+    "barTime": 1764460800,
+    "at": "2026-11-30T09:16:00.512Z",
+    "webhook": "failed: Webhook returned HTTP 404"
+  }
+]

@@ -106,7 +106,7 @@ func TestAlertsCanBeCreatedListedFiredAndDeleted(t *testing.T) {
 	b, _ := backtest.Marshal(fired[0])
 	var e map[string]any
 	json.Unmarshal(b, &e)
-	if e["text"] != "Alert: BINANCE:BTCUSDT 1D: close is above 1 (price 159)" || e["price"] != 159.0 || e["symbol"] != "BINANCE:BTCUSDT" || e["tf"] != "1D" {
+	if e["text"] != "Alert: BINANCE:BTCUSDT 1D: close Greater Than 1 (price 159)" || e["price"] != 159.0 || e["symbol"] != "BINANCE:BTCUSDT" || e["tf"] != "1D" {
 		t.Errorf("event %s", b)
 	}
 	var keys []string
@@ -137,7 +137,7 @@ func TestNewAlertShapeAndDefaults(t *testing.T) {
 	m.Now = func() time.Time { return now }
 	a := add(t, m, `{"symbol":"BTCUSDT","conditions":[{"left":"close","op":"<","right":5}]}`)
 	b, _ := backtest.Marshal(a)
-	want := `{"id":"` + id(a) + `","symbol":"BTCUSDT","tf":"1m","left":"close","op":"<","right":5,"conditions":[{"left":"close","op":"<","right":5}],"match":"all","indicators":{},"trigger":"once","webhook":"","message":"","active":true,"createdAt":"2026-12-06T10:00:00.123Z","lastBar":null,"fired":0}`
+	want := `{"id":"` + id(a) + `","symbol":"BTCUSDT","tf":"1m","left":"close","op":"<","right":5,"conditions":[{"left":"close","op":"<","right":5}],"match":"all","indicators":{},"trigger":"once","webhook":"","message":"","active":true,"createdAt":"2026-12-06T10:00:00.123Z","lastBar":null,"fired":0,"editedAt":"2026-12-06T10:00:00.123Z"}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}
@@ -153,7 +153,7 @@ func TestNewAlertShapeAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k := strings.Join(u.Keys(), ","); !strings.HasPrefix(k, "id,symbol,watchlist,tf,") || !strings.HasSuffix(k, ",fired,zz") {
+	if k := strings.Join(u.Keys(), ","); !strings.HasPrefix(k, "id,symbol,watchlist,tf,") || !strings.HasSuffix(k, ",fired,editedAt,zz") {
 		t.Errorf("keys after PATCH: %s", k)
 	}
 }
@@ -161,7 +161,7 @@ func TestNewAlertShapeAndDefaults(t *testing.T) {
 func TestBadAlertsAreRefusedUpFront(t *testing.T) {
 	m := setup(t)
 	for body, want := range map[string]string{
-		`{"symbol":"BTCUSDT","right":1,"op":"bogus"}`:                                           `Unknown operator "bogus". Use one of >, <, >=, <=, crossesAbove, crossesBelow, crosses`,
+		`{"symbol":"BTCUSDT","right":1,"op":"bogus"}`:                                           `Unknown operator "bogus". Use one of >, <, >=, <=, crossesAbove, crossesBelow, crosses, enteringChannel, exitingChannel, insideChannel, outsideChannel, movingUp, movingDown, movingUpPct, movingDownPct`,
 		`{"symbol":"BTCUSDT","right":1,"op":">","left":"nope"}`:                                 `Unknown operand "nope". Define it under indicators or use a price field or number.`,
 		`{"tf":"1D","left":"close","op":">","right":0}`:                                         "An alert needs a symbol or a watchlist",
 		`{"watchlist":5,"left":"close","op":">","right":0}`:                                     "watchlist must be the name of one of your watchlists",
@@ -299,19 +299,19 @@ func TestMultiConditionAndDrawnLineAlerts(t *testing.T) {
 	if len(fl) != 1 {
 		t.Fatal("a drawn line works as a condition")
 	}
-	if text, _ := fl[0].Get("text"); text != "Alert: BTCUSDT 1D: close is above your drawn line (price 159)" {
+	if text, _ := fl[0].Get("text"); text != "Alert: BTCUSDT 1D: close Greater Than your drawn line (price 159)" {
 		t.Errorf("text %q", text)
 	}
-	if text, _ := firedFor(m, anyA)[0].Get("text"); text != "Alert: BTCUSDT 1D: close is above 1 or close is below 1 (price 159)" {
+	if text, _ := firedFor(m, anyA)[0].Get("text"); text != "Alert: BTCUSDT 1D: close Greater Than 1 or close Less Than 1 (price 159)" {
 		t.Errorf("text %q", text)
 	}
 }
 
 func TestTriggers(t *testing.T) {
 	m := setup(t)
-	perBar := add(t, m, `{"symbol":"A","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar"}`)
-	onClose := add(t, m, `{"symbol":"B","tf":"1D","left":"close","op":">=","right":158,"trigger":"oncePerBarClose"}`)
-	notOnClose := add(t, m, `{"symbol":"C","tf":"1D","left":"close","op":">=","right":159,"trigger":"oncePerBarClose","message":"custom words"}`)
+	perBar := add(t, m, `{"symbol":"A","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar"}`)
+	onClose := add(t, m, `{"symbol":"B","tf":"1D","left":"open","op":">=","right":158,"trigger":"oncePerBarClose"}`)
+	notOnClose := add(t, m, `{"symbol":"C","tf":"1D","left":"open","op":">=","right":159,"trigger":"oncePerBarClose","message":"custom words"}`)
 	evaluate(t, m)
 	evaluate(t, m)
 	if n := len(firedFor(m, perBar)); n != 1 {
@@ -341,7 +341,7 @@ func TestTriggers(t *testing.T) {
 
 func TestDescribe(t *testing.T) {
 	a := obj(t, `{"symbol":"X","tf":"1h","left":"rsi","op":"crossesBelow","right":30}`)
-	if d := alerts.Describe(a, "X"); d != "X 1h: rsi crosses below 30" {
+	if d := alerts.Describe(a, "X"); d != "X 1h: rsi Crossing Down 30" {
 		t.Error(d)
 	}
 	w := obj(t, `{"watchlist":"Main","tf":"1h","message":"look","left":"close","op":">","right":1}`)
@@ -465,7 +465,7 @@ func TestWebhooks(t *testing.T) {
 	if v, _ := ev.Get("webhook"); v != "sent" {
 		t.Errorf("webhook %v", v)
 	}
-	if len(bodies) != 1 || !strings.HasPrefix(bodies[0], `application/json {"text":"Alert: X 1D: close is above 1 (price 159)","content":"Alert: X 1D: close is above 1 (price 159)","alert":{"id":"`) ||
+	if len(bodies) != 1 || !strings.HasPrefix(bodies[0], `application/json {"text":"Alert: X 1D: close Greater Than 1 (price 159)","content":"Alert: X 1D: close Greater Than 1 (price 159)","alert":{"id":"`) ||
 		!strings.Contains(bodies[0], `"active":false`) || !strings.Contains(bodies[0], `,"event":{"id":"`) || strings.Contains(bodies[0], `"webhook":"sent"`) {
 		t.Errorf("generic body: %v", bodies)
 	}

@@ -90,7 +90,21 @@ func TestWebhooksAreTheHosts(t *testing.T) {
 	if b.Webhook != "" {
 		t.Errorf("a new alert: %+v", b)
 	}
-	for _, id := range []string{a.ID, b.ID} {
+	// TradingView's notify.webhook is the host's too.
+	if w := tablet.do(s, "POST", "/api/alerts", `{"symbol":"Y","op":">","right":1,"notify":{"webhook":"http://127.0.0.1:1/"}}`, "x-qt", "1"); w.Code != 403 {
+		t.Errorf("a new alert with notify's webhook: %d %s", w.Code, w.Body)
+	}
+	if w := tablet.do(s, "PATCH", "/api/alerts/"+a.ID, `{"notify":{"webhook":"http://127.0.0.1:1/","sound":"bell"}}`, "x-qt", "1"); w.Code != 403 {
+		t.Errorf("notify's webhook in an edit: %d %s", w.Code, w.Body)
+	}
+	c := alert(host.do(s, "POST", "/api/alerts", `{"symbol":"Z","op":">","right":1,"notify":{"webhook":"`+hook+`","sound":"bell"}}`, "x-qt", "1"))
+	if w := tablet.do(s, "GET", "/api/alerts", ""); strings.Contains(w.Body.String(), "hooks.example") {
+		t.Errorf("notify's webhook on a paired browser: %s", w.Body)
+	}
+	if w := tablet.do(s, "PATCH", "/api/alerts/"+c.ID, `{"notify":{"webhook":"set on the host","sound":"chime"}}`, "x-qt", "1"); w.Code != 200 || strings.Count(saved(), hook) != 2 || !strings.Contains(saved(), `"chime"`) {
+		t.Errorf("an edit of notify that leaves its webhook: %d %s; saved %s", w.Code, w.Body, saved())
+	}
+	for _, id := range []string{a.ID, b.ID, c.ID} {
 		if w := tablet.do(s, "DELETE", "/api/alerts/"+id, "", "x-qt", "1"); w.Code != 200 {
 			t.Errorf("removing: %d %s", w.Code, w.Body)
 		}

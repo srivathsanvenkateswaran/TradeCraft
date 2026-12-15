@@ -134,7 +134,7 @@ func TestUnknownTriggers(t *testing.T) {
 			t.Errorf("%s: %v", trigger, err)
 		}
 	}
-	a := add(t, m, `{"symbol":"X","op":">","right":1,"trigger":"oncePerBar"}`)
+	a := add(t, m, `{"left":"open","symbol":"X","op":">","right":1,"trigger":"oncePerBar"}`)
 	if _, err := m.Update(id(a), obj(t, `{"trigger":"always"}`)); err == nil {
 		t.Error("an edit took an unknown trigger")
 	}
@@ -214,7 +214,7 @@ func TestAWebhookHasAPace(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/one"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/one"}`)
 	again := func(a *backtest.Object) string {
 		t.Helper()
 		if _, err := m.Update(id(a), obj(t, `{"lastBar":null,"active":true,"message":"m"}`)); err != nil {
