@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"strings"
 	"sync"
@@ -251,5 +252,71 @@ func TestTheTwoItemsBecomeOne(t *testing.T) {
 		}
 		soon(t, "one item", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.values) == 1 })
 		d.close()
+	}
+}
+
+// Ok in the dialog runs in a frame of the window. While the keychain is locked it says so in a moment, and what
+// the store does late is undone: the proxy of before keeps its password, and the next Ok works.
+func TestOkWithALockedStoreDoesntHoldTheWindow(t *testing.T) {
+	for name, b := range map[string]string{"another password": passing(proxyB, "pass-of-b"), "no password": proxyB, "no proxy": ""} {
+		t.Run(name, func(t *testing.T) {
+			s := moody(t, 0)
+			d := start(t, tempHome(t))
+			defer d.close()
+			if _, err := d.hooks().SetProxy(passing(proxyA, "pass-of-a")); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			before := maps.Clone(s.values)
+			s.mu.Unlock()
+			kept := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return maps.Equal(s.values, before) }
+			unlock := s.locked()
+			defer unlock()
+			began := time.Now()
+			_, err := d.hooks().SetProxy(b)
+			if took := time.Since(began); took > 5*time.Second {
+				t.Errorf("%q: Ok held the window for %v", b, took)
+			}
+			if err == nil || !strings.Contains(err.Error(), "press Ok again") || strings.Contains(err.Error(), "pass-of") {
+				t.Errorf("%q: Ok says %v", b, err)
+			}
+			if passInUse(t) != "pass-of-a" {
+				t.Errorf("%q: in use %q", b, passInUse(t))
+			}
+			unlock()
+			// The call that hung goes through, and then back.
+			soon(t, "the old password is back", func() bool { time.Sleep(50 * time.Millisecond); return kept() })
+			if _, err := d.hooks().SetProxy(b); err != nil {
+				t.Errorf("%q: Ok again: %v", b, err)
+			}
+			_, want, _ := splitProxy(b)
+			if u := inUse(t); b == "" && u != nil || b != "" && (u == nil || u.Host != "b.example:1080" || passInUse(t) != want) {
+				t.Errorf("%q: in use %v", b, u)
+			}
+			if kept() {
+				t.Errorf("%q: the old password is still stored", b)
+			}
+		})
+	}
+}
+
+// The keychain opens just as the start stops waiting for it.
+func TestAStoreThatOpensAsTheStartGivesUp(t *testing.T) {
+	s := moody(t, 20*time.Millisecond)
+	for i := range 60 {
+		home := tempHome(t)
+		k := openKeys(t, home)
+		if err := openProxy(home.DataDir, k, nil).store(proxyA, "pass-of-a"); err != nil {
+			t.Fatal(err)
+		}
+		writePrefs(t, home.DataDir, `{"desktop":{"proxy":"`+proxyA+`"}}`)
+		applyProxy("")
+		s.on(func(string, string) error {
+			time.Sleep(19*time.Millisecond + time.Duration(i)*50*time.Microsecond)
+			return nil
+		})
+		openProxy(home.DataDir, openKeys(t, home), nil).start()
+		soon(t, "the password is in use", func() bool { return passInUse(t) == "pass-of-a" })
+		s.on(nil)
 	}
 }

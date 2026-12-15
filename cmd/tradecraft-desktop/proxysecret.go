@@ -14,6 +14,7 @@ import (
 
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/keys"
+	"tradecraft/internal/server"
 )
 
 // The proxy's password is in the key store, beside the data keys: desktop.json has the proxy's URL without it.
@@ -88,45 +89,61 @@ func withPassword(keep, password string) string {
 	return u.String()
 }
 
+// dialogWait is how long Ok in the Proxy dialog waits for the store: it runs in a frame of the window. What moves in
+// the background waits for the user as long as the store does.
+const dialogWait = 2 * time.Second
+
 // store keeps password for the proxy at keep. The two items of before go once the one is there.
 func (p *desktopProxy) store(keep, password string) error {
+	return p.storeWith(p.keys.Set, keep, password)
+}
+
+func (p *desktopProxy) storeWith(set func(string, map[string]string) error, keep, password string) error {
 	b, err := json.Marshal(proxyLogin{For: proxyFor(keep), Password: password})
 	if err != nil {
 		return err
 	}
-	if err := p.keys.Set(proxyKey, map[string]string{proxyField: string(b)}); err != nil {
+	if err := set(proxyKey, map[string]string{proxyField: string(b)}); err != nil {
 		return err
 	}
-	if err := p.dropOld(); err != nil {
+	if err := set(proxyKey, oldItems); err != nil {
 		log.Printf("the proxy's password of before couldn't be removed: %v", err) // the new one is used
 	}
 	return nil
 }
 
-// dropOld removes the items "password" and "for", which an earlier build had in place of the one.
-func (p *desktopProxy) dropOld() error {
-	return p.keys.Set(proxyKey, map[string]string{"password": "", "for": ""})
+// oldItems takes the items "password" and "for" away, which an earlier build had in place of the one.
+var oldItems = map[string]string{"password": "", "for": ""}
+
+// stored is the password kept for the proxy at keep, "" for none. The error is why the store doesn't say.
+func (p *desktopProxy) stored(keep string) (password string, err error) {
+	// Twice, for a store that opens between the question and Err: its answer is there then.
+	for range 2 {
+		if password, err = p.read(keep); password != "" || err != nil {
+			break
+		}
+	}
+	return password, err
 }
 
-// stored is the password kept for the proxy at keep, "" for none. known is false when the store doesn't say.
-func (p *desktopProxy) stored(keep string) (password string, known bool) {
+func (p *desktopProxy) read(keep string) (password string, err error) {
 	if v, _, ok := p.keys.Get(proxyKey, proxyField); ok {
 		var l proxyLogin
 		if json.Unmarshal([]byte(v), &l) != nil || l.For == "" || l.For != proxyFor(keep) {
-			return "", true
+			return "", nil
 		}
-		return l.Password, true
+		return l.Password, nil
 	}
 	if whose, _, ok := p.keys.Get(proxyKey, "for"); ok {
 		if _, mine, _ := strings.Cut(proxyFor(keep), "://"); mine == "" || whose != mine {
-			return "", true
+			return "", nil
 		}
 		if v, _, ok := p.keys.Get(proxyKey, "password"); ok {
 			password, _ = url.PathUnescape(v)
-			return password, true
+			return password, nil
 		}
 	}
-	return "", p.keys.Err() == nil
+	return "", p.keys.Err()
 }
 
 // used is the password in use, when it is for the proxy at keep.
@@ -160,6 +177,12 @@ func (p *desktopProxy) saved(keep string) bool {
 	return password != ""
 }
 
+// locked is what the dialog says when the store doesn't answer: it may have asked the user to unlock it. What the
+// store does later is undone.
+func (p *desktopProxy) locked() error {
+	return fmt.Errorf("The proxy isn't changed yet, because %s may be locked. Unlock it, then press Ok again", server.BackendName(p.keys.Backend()))
+}
+
 // turn takes changing, for which a frame of the window waits: not long, since the one who has it may wait for the
 // user. It is false when it wasn't free.
 func (p *desktopProxy) turn() bool {
@@ -186,23 +209,31 @@ func (p *desktopProxy) set(raw string) (keep string, err error) {
 	keep, password, has := splitProxy(raw)
 	_, emptied := userOf(raw) // me:@host: the password is taken away
 	emptied = emptied && !has
-	kept, known := "", true
+	var kept string
+	known := true
 	if !has && !emptied && keep != "" {
-		kept, known = p.stored(keep)
+		var err error
+		kept, err = p.stored(keep)
 		used, same := p.used(keep)
 		if password = kept; used != "" {
 			password = used
 		}
-		known = known || !same // the store doesn't open: what it has is for this proxy as far as anybody knows
+		known = err == nil || !same // the store doesn't open: what it has is for this proxy as far as anybody knows
 	}
+	set := func(id string, fields map[string]string) error { return p.keys.SetWithin(id, fields, dialogWait) }
 	switch {
 	case password != "" && password != kept:
 		// Also the one in use that the store has refused so far: desktop.json is about to lose it.
-		if err := p.store(keep, password); err != nil {
+		if err := p.storeWith(set, keep, password); errors.Is(err, keys.ErrNoAnswer) {
+			return "", p.locked()
+		} else if err != nil {
 			return "", fmt.Errorf("The proxy isn't changed, because its password couldn't be kept: %w", err)
 		}
 	case password == "" && known:
-		if err := p.keys.Remove(proxyKey); err != nil {
+		// With Set and not Remove, which doesn't put back what the store takes out too late.
+		if err := set(proxyKey, map[string]string{proxyField: "", "password": "", "for": ""}); errors.Is(err, keys.ErrNoAnswer) {
+			return "", p.locked()
+		} else if err != nil {
 			if emptied {
 				return "", fmt.Errorf("The proxy isn't changed, because its password couldn't be removed: %w", err)
 			}
@@ -226,6 +257,15 @@ func userOf(raw string) (password string, given bool) {
 // read, or a proxy that isn't a usable URL (the file was edited by hand), which is left out. The caller holds the data
 // folder's lock, and nobody writes desktop.json yet.
 func (p *desktopProxy) start() (says string) {
+	// Before the store is asked, so that an answer that comes just as this stops waiting isn't lost: late waits its
+	// turn and then finds the proxy without its password.
+	p.changing.Lock()
+	defer p.changing.Unlock()
+	p.keys.OnLate(func(provider string) {
+		if provider == proxyKey {
+			p.late()
+		}
+	})
 	if b, err := (prefsFile{dir: p.dir}).Load(); err == nil && b != nil {
 		// A save that a crash cut off may have the password.
 		left, _ := filepath.Glob(filepath.Join(p.dir, prefsName+".tmp-*"))
@@ -234,24 +274,19 @@ func (p *desktopProxy) start() (says string) {
 		}
 	}
 	raw := savedDesktopPrefs(p.dir).Proxy
-	full, known := raw, true
+	full, unread := raw, error(nil)
 	if _, _, has := splitProxy(raw); !has && raw != "" {
 		var password string
-		password, known = p.stored(raw)
+		password, unread = p.stored(raw)
 		full = withPassword(raw, password)
 	}
 	if err := p.apply(full); err != nil {
 		log.Printf("the proxy %s in %s isn't used: %v", redactProxy(raw), prefsName, err)
 		p.apply("")
 		says = "The proxy in " + prefsName + " isn't used: " + err.Error()
-	} else if !known {
-		says = "The proxy's password can't be read: " + p.keys.Err().Error()
+	} else if unread != nil {
+		says = "The proxy's password can't be read: " + unread.Error()
 	}
-	p.keys.OnLate(func(provider string) {
-		if provider == proxyKey {
-			p.late()
-		}
-	})
 	return says
 }
 
@@ -314,10 +349,10 @@ func (p *desktopProxy) move() {
 			return
 		}
 		var err error
-		if password, known := p.stored(keep); password != "" {
+		if password, unread := p.stored(keep); password != "" {
 			err = p.store(keep, password)
-		} else if known {
-			err = p.dropOld()
+		} else if unread == nil {
+			err = p.keys.Set(proxyKey, oldItems)
 		}
 		if err != nil {
 			log.Printf("the proxy's password stays in two items of the store: %v", err)
