@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -321,4 +322,48 @@ func halveRows(t *testing.T, res *http.Response) io.ReadCloser {
 	}
 	b, _ := json.Marshal(rows)
 	return io.NopCloser(bytes.NewReader(b))
+}
+
+type wants struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (w *wants) Want(symbol, reason string) {
+	w.mu.Lock()
+	w.list = append(w.list, symbol+" "+reason)
+	w.mu.Unlock()
+}
+
+// The fill's sources serve US stocks: only those are wanted, by their ticker.
+func TestOnlyUSStocksAreWantedForTheFill(t *testing.T) {
+	resetState()
+	w := &wants{}
+	SetFiller(w)
+	defer SetFiller(nil)
+	for _, s := range []string{"US:AAPL", "BINANCE:BTCUSDT", "FX:EURUSD", "US:MSFT"} {
+		Want(t.Context(), s, "chart")
+	}
+	if want := []string{"AAPL chart", "MSFT chart"}; !slices.Equal(w.list, want) {
+		t.Fatalf("wanted %v, want %v", w.list, want)
+	}
+}
+
+// A key added or changed may reach further back: where its symbols begin is asked again.
+func TestAChangedKeyClearsItsBegins(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 300*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	chartOf(t, sym("BINANCE", "NEWUSDT"), "1h", 1000, 0)
+	FlushStore()
+	k := barstore.Key{Source: "binance", Symbol: "NEWUSDT", Interval: "1h"}
+	if _, ok := st.Begins(k); !ok {
+		t.Fatal("no begin was kept")
+	}
+	KeyChanged("binance")
+	if _, ok := st.Begins(k); ok {
+		t.Fatal("the begin stayed after the key changed")
+	}
 }

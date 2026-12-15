@@ -112,8 +112,9 @@ func (t *tap) take() []rawAnswer {
 // keeper keeps answers in the store after the chart has its bars: one at a time, in the order they came, on
 // a goroutine of its own. In the CLI they are held until KeepHeld.
 type keeper struct {
-	s    *barstore.Store
-	held bool
+	s      *barstore.Store
+	held   bool
+	unhook func() // takes out its Forget hook
 
 	mu      sync.Mutex
 	queue   []keepJob
@@ -146,10 +147,80 @@ func setStore(s *barstore.Store, held bool) {
 	if s != nil {
 		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}}
 		k.idle = sync.NewCond(&k.mu)
+		// A removed key's bars go with it. The CLI's are deleted by the app, or by its next start.
+		if !held {
+			k.unhook = OnForget(s.Forget)
+		}
 	}
 	if old := storeNow.Swap(k); old != nil {
 		old.wait()
+		if old.unhook != nil {
+			old.unhook()
+		}
 	}
+}
+
+// keyChangedStore forgets where the symbols of a source whose key or plan changed begin: the new one may
+// reach further back.
+func keyChangedStore(id string) {
+	if k := storeNow.Load(); k != nil && !k.held {
+		if err := k.s.ClearBegins(id); err != nil && !quiet(err) {
+			log.Printf("couldn't clear where %s's bars begin: %v", id, err)
+		}
+	}
+	if fn := fillKeys.Load(); fn != nil {
+		(*fn)(id)
+	}
+}
+
+var fillKeys atomic.Pointer[func(id string)]
+
+// OnFillKeyChanged has fn called when the key of one of the background fill's sources was set, changed or
+// removed, so that the fill asks the sources that have keys now; nil stops it.
+func OnFillKeyChanged(fn func()) {
+	if fn == nil {
+		fillKeys.Store(nil)
+		return
+	}
+	f := func(id string) {
+		if id == "tiingo" || id == "massive" || id == "polygon" {
+			fn()
+		}
+	}
+	fillKeys.Store(&f)
+}
+
+// ---------- the background fill ----------
+
+// Wanter is what fills the store in the background (barstore.Filler).
+type Wanter interface{ Want(symbol, reason string) }
+
+type wanterBox struct{ w Wanter }
+
+var fillNow atomic.Pointer[wanterBox]
+
+// SetFiller is what Want asks; nil for none.
+func SetFiller(w Wanter) {
+	if w == nil {
+		fillNow.Store(nil)
+		return
+	}
+	fillNow.Store(&wanterBox{w})
+}
+
+// Want asks the background fill for the daily history of rawSymbol, which the user wants for reason
+// ("chart", "watchlist", "screener" or "backtest"). The fill's sources, Tiingo and Massive, have US stocks
+// and ETFs only, so other symbols are no work for it. It doesn't wait.
+func Want(ctx context.Context, rawSymbol, reason string) {
+	b := fillNow.Load()
+	if b == nil {
+		return
+	}
+	s, err := Resolve(ctx, rawSymbol)
+	if err != nil || classOf(s) != USStock {
+		return
+	}
+	b.w.Want(s.Ticker, reason)
 }
 
 // storeOf is the store behind the chains, nil for none.

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"tradecraft/internal/alerts"
+	"tradecraft/internal/barstore"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
@@ -58,6 +59,9 @@ type Config struct {
 	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
 	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
+	// Bars is the bar store (OpenBars), for a process that holds the data folder's lock; Stop closes it. nil
+	// leaves the charts to ask their sources for all their bars.
+	Bars *barstore.Store
 }
 
 // Server holds the routes and shared state.
@@ -77,6 +81,7 @@ type Server struct {
 	pairing *Pairing // the browsers on other machines that may use the server
 
 	sources *Sources      // the keys and the providers that take them (sources.go)
+	bars    barsRun       // the bar store's work in the background (bars.go)
 	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
@@ -139,6 +144,7 @@ func New(cfg Config) *Server {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 	}
 	s.useKeys() // before the areas: the alert checker they start asks the sources
+	s.startBars()
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -194,6 +200,7 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	case <-checker:
 	case <-ctx.Done():
 	}
+	s.stopBars()
 	if s.cfg.Keys != nil {
 		s.cfg.Keys.Close()
 		providers.SetRefCache("", false)

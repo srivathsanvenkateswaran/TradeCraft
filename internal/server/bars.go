@@ -1,0 +1,139 @@
+package server
+
+// The bar store (internal/barstore) in the data folder, behind the charts' chains, and its background fill.
+
+import (
+	"log"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"tradecraft/internal/barstore"
+	"tradecraft/internal/instance"
+	"tradecraft/internal/providers"
+	"tradecraft/internal/store"
+)
+
+// OpenBars opens the bar store in store.DataDir's cache/bars for Config.Bars, nil when it can't be. It changes
+// the store only while w holds the folder's lock, which the caller has taken. Stop closes it.
+func OpenBars(w *instance.Writer) *barstore.Store {
+	if !w.Held() {
+		return nil
+	}
+	b, err := barstore.Open(filepath.Join(store.DataDir, "cache", "bars"), barstore.DefaultCap, w.Held)
+	if err != nil {
+		log.Printf("couldn't open the bar store, so charts ask their sources for all their bars: %v", err)
+		return nil
+	}
+	return b
+}
+
+// barsRun is the store's work in the background while the server runs.
+type barsRun struct {
+	mu     sync.Mutex
+	filler *barstore.Filler
+	stop   chan struct{}
+	done   sync.WaitGroup
+}
+
+// evictEvery is how often the store looks through its whole folder for the size cap and the months that are over.
+const evictEvery = 24 * time.Hour
+
+// startBars puts the store behind the chains and starts its fill and its daily look through the folder.
+func (s *Server) startBars() {
+	b := s.cfg.Bars
+	if b == nil {
+		return
+	}
+	providers.SetStore(b)
+	s.bars.stop = make(chan struct{})
+	s.refill()
+	providers.OnFillKeyChanged(func() { go s.refill() })
+	s.bars.done.Go(func() {
+		forgetUnkeyed(b)
+		for {
+			if err := b.Evict(); err != nil {
+				log.Printf("the bar store couldn't keep to its size: %v", err)
+			}
+			select {
+			case <-s.bars.stop:
+				return
+			case <-time.After(evictEvery):
+			}
+		}
+	})
+	s.OnHealth(func(h map[string]any) {
+		bars := map[string]any{"size": b.Size()}
+		s.bars.mu.Lock()
+		if f := s.bars.filler; f != nil {
+			bars["fill"] = f.Progress()
+		}
+		s.bars.mu.Unlock()
+		h["bars"] = bars
+	})
+}
+
+// refill starts the fill again with the sources whose keys are set now.
+func (s *Server) refill() {
+	s.bars.mu.Lock()
+	defer s.bars.mu.Unlock()
+	if s.bars.stop == nil {
+		return
+	}
+	select {
+	case <-s.bars.stop:
+		return // stopping
+	default:
+	}
+	if s.bars.filler != nil {
+		s.bars.filler.Stop()
+		s.bars.filler = nil
+	}
+	providers.SetFiller(nil)
+	if sources := providers.BackgroundSources(); len(sources) > 0 {
+		s.bars.filler = barstore.NewFiller(s.cfg.Bars, sources)
+		s.bars.filler.Start()
+		providers.SetFiller(s.bars.filler)
+	}
+}
+
+// stopBars ends the fill, keeps what is on its way and closes the store, while the folder is still locked.
+func (s *Server) stopBars() {
+	b := s.cfg.Bars
+	if b == nil || s.bars.stop == nil {
+		return
+	}
+	providers.OnFillKeyChanged(nil)
+	s.bars.mu.Lock()
+	select {
+	case <-s.bars.stop:
+		s.bars.mu.Unlock()
+		return
+	default:
+	}
+	close(s.bars.stop)
+	if s.bars.filler != nil {
+		s.bars.filler.Stop()
+		s.bars.filler = nil
+	}
+	s.bars.mu.Unlock()
+	providers.SetFiller(nil)
+	s.bars.done.Wait()
+	providers.SetStore(nil) // after the answers on their way are kept
+	if err := b.Close(); err != nil {
+		log.Printf("couldn't close the bar store: %v", err)
+	}
+}
+
+// forgetUnkeyed deletes what the store has of sources that take a key and have none: a removal that couldn't
+// delete everything, as Windows refuses to delete a file another process reads, is finished at the next start.
+func forgetUnkeyed(b *barstore.Store) {
+	for _, p := range providers.All() {
+		if p.Fields() == nil || providers.KeyStateOf(p).State != providers.StateNotSet || !b.Has(p.ID()) {
+			continue
+		}
+		if err := b.Forget(p.ID()); err != nil {
+			log.Printf("couldn't delete the bars %s fetched with the key that was removed: %v", providers.Declared(p).Name, err)
+		}
+	}
+}

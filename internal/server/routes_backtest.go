@@ -316,6 +316,7 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	providers.Want(ctx, chart.Symbol, "backtest")
 	candles := chart.Candles
 	if len(candles) < 2 {
 		return nil, Errorf(422, "Not enough bars to test on")

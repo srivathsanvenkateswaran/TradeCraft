@@ -97,6 +97,7 @@ func usable(p Provider) bool {
 // again, and no answer it gave is shown from memory.
 func KeyChanged(id string) {
 	keyIsNew(id)
+	keyChangedStore(id)
 	if c := catalogues[id]; c != nil {
 		c.keyChanged()
 	}

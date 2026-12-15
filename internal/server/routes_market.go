@@ -57,6 +57,7 @@ func init() {
 				return nil, Errorf(502, "%d bars had no price", len(ch.Candles)) // as the desktop's chart says
 			}
 			ch.Candles = sent
+			providers.Want(r.Context(), ch.Symbol, "chart") // its daily history, filled in the background
 			if lastQuery(r, "days") == "1" {
 				on := ta.On{Symbol: ch.Symbol, Tf: ch.Tf}
 				return datedChart{ch, ta.TradeDays(sent, on), ta.Closes(sent, on)}, nil

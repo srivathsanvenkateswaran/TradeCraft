@@ -1,0 +1,133 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"tradecraft/internal/alerts"
+	"tradecraft/internal/barstore"
+	"tradecraft/internal/httpx"
+	"tradecraft/internal/instance"
+	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
+	"tradecraft/internal/store"
+)
+
+// barsServer is sourcesServer with the bar store open in the data folder, which the test holds.
+func barsServer(t *testing.T) (*Server, *barstore.Store) {
+	t.Helper()
+	s := sourcesServer(t, fine)
+	w, err := instance.Acquire(store.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars := OpenBars(w)
+	if bars == nil {
+		t.Fatal("the bar store didn't open")
+	}
+	s2 := New(Config{Keys: s.cfg.Keys, Bars: bars, Host: "127.0.0.1", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}},
+		CustomDir: t.TempDir(), ShowCode: func(string, time.Time) {}})
+	alerts.Default().Stop()
+	t.Cleanup(func() {
+		s2.stopBars()
+		if s2.State() != nil {
+			s2.State().Close()
+		}
+		w.Release()
+	})
+	return s2, bars
+}
+
+// keepSome stores a few daily bars of AAPL under source.
+func keepSome(t *testing.T, bars *barstore.Store, source string) {
+	t.Helper()
+	k := barstore.Key{Source: source, Symbol: "AAPL", Interval: "1D"}
+	f, err := bars.Read(k, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cs []series.Candle
+	for d := int64(1700006400); d < 1700006400+30*86400; d += 86400 {
+		cs = append(cs, series.Candle{Time: d, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10})
+	}
+	if err := bars.Keep(k, barstore.Answer{Ticket: f.Ticket, From: cs[0].Time, To: cs[len(cs)-1].Time + 86400, Bars: cs, Newest: cs[len(cs)-1].Time + 86400}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemovingAKeyForgetsItsBars(t *testing.T) {
+	s, bars := barsServer(t)
+	if w := host.do(s, "PUT", "/api/sources/tiingo", `{"fields":{"token":"`+madeUp+`"}}`, "x-qt", "1"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	keepSome(t, bars, "tiingo")
+	keepSome(t, bars, "yahoo")
+	dir := filepath.Join(store.DataDir, "cache", "bars", "tiingo")
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	if w := host.do(s, "DELETE", "/api/sources/tiingo", "", "x-qt", "1"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%s is still there: %v", dir, err)
+	}
+	if _, err := os.Stat(filepath.Join(store.DataDir, "cache", "bars", "yahoo")); err != nil {
+		t.Fatalf("another source's bars went too: %v", err)
+	}
+}
+
+// Bars of a source whose key was removed while the store couldn't delete them go at the next start.
+func TestTheNextStartForgetsWhatAKeyLeft(t *testing.T) {
+	_, bars := barsServer(t)
+	keepSome(t, bars, "tiingo") // as if the removal on Windows had left them, and tiingo has no key
+	keepSome(t, bars, "yahoo")
+	forgetUnkeyed(bars)
+	if bars.Has("tiingo") || !bars.Has("yahoo") {
+		t.Fatalf("tiingo's bars kept %v, yahoo's %v", bars.Has("tiingo"), bars.Has("yahoo"))
+	}
+}
+
+type wantList struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (w *wantList) Want(symbol, reason string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.list = append(w.list, symbol+" "+reason)
+}
+
+// A chart's symbol is wanted by the background fill.
+func TestAChartIsWantedForTheFill(t *testing.T) {
+	s, _ := barsServer(t)
+	now := time.Now().Unix() / 86400 * 86400
+	httpx.Client.Transport = upstream(func(r *http.Request) (int, string) {
+		if !strings.HasPrefix(r.URL.Path, "/v8/finance/chart/") {
+			return 404, "{}"
+		}
+		return 200, fmt.Sprintf(`{"chart":{"result":[{"meta":{"gmtoffset":0},"timestamp":[%d,%d],"indicators":{"quote":[{"open":[1,1],"high":[2,2],"low":[0.5,0.5],"close":[1.5,1.5],"volume":[1,1]}]}}]}}`, now-86400, now)
+	})
+	w := &wantList{}
+	providers.SetFiller(w)
+	defer providers.SetFiller(nil)
+	if r := host.do(s, "GET", "/api/candles?symbol=US:AAPL&tf=1D", ""); r.Code != 200 {
+		t.Fatalf("%d %s", r.Code, r.Body)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !slices.Equal(w.list, []string{"AAPL chart"}) {
+		t.Fatalf("wanted %v", w.list)
+	}
+}

@@ -113,8 +113,13 @@ func run() error {
 	}
 	keyStore := server.OpenKeys()
 	defer keyStore.Close() // as for the counts
+	bars := server.OpenBars(writer)
+	if bars != nil {
+		defer bars.Close() // as for the counts
+	}
 	srv := server.New(server.Config{
 		Usage:     usage,
+		Bars:      bars,
 		Keys:      keyStore,
 		Host:      *host,
 		Web:       ui,
