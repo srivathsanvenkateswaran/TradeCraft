@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/httpx"
@@ -26,8 +27,8 @@ func WebhookBody(rawURL, text string, alert, event any) (*backtest.Object, error
 	host := strings.ToLower(u.Host)
 	switch {
 	case strings.Contains(host, "discord"):
-		return backtest.NewObject("content", text, "allowed_mentions", backtest.NewObject("parse", []any{})), nil
-	case strings.Contains(host, "slack.com"):
+		return backtest.NewObject("content", cut(text, maxDiscord), "allowed_mentions", backtest.NewObject("parse", []any{})), nil
+	case strings.Contains(host, "slack.com"), strings.Contains(host, "slack-gov.com"):
 		return backtest.NewObject("text", slackText.Replace(text)), nil
 	case strings.Contains(host, "telegram.org"):
 		return backtest.NewObject("text", text), nil
@@ -35,12 +36,37 @@ func WebhookBody(rawURL, text string, alert, event any) (*backtest.Object, error
 	return backtest.NewObject("text", text, "content", text, "alert", alert, "event", event), nil
 }
 
+// maxDiscord is how long a Discord message can be. Discord counts as JavaScript does, so a character outside the
+// Basic Multilingual Plane, as most emoji are, counts twice.
+const maxDiscord = 2000
+
+// cut is text in up to most UTF-16 code units, ending in "…" when it is shortened, cut where a character ends.
+func cut(text string, most int) string {
+	units := func(s string) (n int) {
+		for _, r := range s {
+			n += utf16.RuneLen(r)
+		}
+		return n
+	}
+	if units(text) <= most {
+		return text
+	}
+	n := 0
+	for i, r := range text {
+		if n += utf16.RuneLen(r); n > most-1 { // "…" takes one
+			return text[:i] + "…"
+		}
+	}
+	return text
+}
+
 // slackText escapes what Slack reads as markup.
 var slackText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// One address gets up to hookBurst messages at once, and after that one every hookEvery: whatever alerts
-// there are and however they are edited, the server there isn't flooded. The burst has room for an alert on
-// a long watchlist, whose symbols can all fire on one bar.
+// One address gets up to hookBurst messages at once, and after that one every hookEvery: whatever alerts there
+// are and however they are edited, the server there isn't flooded. The burst has room for an alert on a long
+// watchlist, whose symbols can all fire on one bar. The alerts that a paired browser made or edited last have a
+// pace of their own for each address, so that they can't hold back the owner's.
 const (
 	hookBurst = 150
 	hookEvery = 2 * time.Second
@@ -50,13 +76,13 @@ const (
 type pace struct {
 	left float64
 	at   time.Time // when left was right
-	said bool      // the alert log explained why messages are held back
+	said bool      // the logs explained why messages are held back
 }
 
-// hold takes one message to hook out of its pace and returns "", or returns what the alert log says of a
-// message that isn't sent. The explanation is there once, until the address has its whole burst again. Call
-// with m.mu held.
-func (m *Manager) hold(hook string) string {
+// hold takes one message to hook out of its pace, the paired browsers' one when paired, and returns "", or
+// returns what the alert log says of a message that isn't sent. The explanation is there once, until the
+// address has its whole burst again, and the server's log has it then too. Call with m.mu held.
+func (m *Manager) hold(hook string, paired bool) string {
 	now := m.now()
 	for k, p := range m.paces {
 		p.left += max(0, float64(now.Sub(p.at))/float64(hookEvery)) // the clock may have been set back
@@ -65,10 +91,14 @@ func (m *Manager) hold(hook string) string {
 			delete(m.paces, k)
 		}
 	}
-	p := m.paces[hook]
+	key, whose := "host "+hook, "alerts"
+	if paired {
+		key, whose = "paired "+hook, "alerts that a paired browser made or edited"
+	}
+	p := m.paces[key]
 	if p == nil {
 		p = &pace{left: hookBurst, at: now}
-		m.paces[hook] = p
+		m.paces[key] = p
 	}
 	if p.left >= 1 {
 		p.left--
@@ -78,6 +108,12 @@ func (m *Manager) hold(hook string) string {
 		return "held back"
 	}
 	p.said = true
+	// Without the path and the rest, which are often a secret.
+	where := "a webhook"
+	if u, err := url.Parse(hook); err == nil && u.Host != "" {
+		where = "a webhook on " + u.Scheme + "://" + u.Host
+	}
+	log.Printf("%s got %d messages from %s in a short time, so now it gets one every %v from them. The messages over that are held back and not sent; the alert log marks them", where, hookBurst, whose, hookEvery)
 	return fmt.Sprintf("held back: this webhook got %d messages in a short time, so now it gets one every %v. Alerts marked held back weren't sent", hookBurst, hookEvery)
 }
 

@@ -440,8 +440,46 @@ func orNullish(a, b any) any {
 	return a
 }
 
-// Add creates an alert from the request body (a JSON object) and saves it.
-func (m *Manager) Add(input any) (*backtest.Object, error) {
+// Sender is who makes or edits an alert.
+type Sender int
+
+const (
+	// Host is this computer: its pages, the command line and the desktop app.
+	Host Sender = iota
+	// Paired is a browser paired with this computer from another one.
+	Paired
+)
+
+// pairedMark is the key that marks an alert that a paired browser made or edited last. Its webhook messages have
+// a pace of their own (hold), so that they can't hold back the owner's. Only AddAs and UpdateAs set it or take
+// it off, whatever the body sent has.
+const pairedMark = "pairedEdit"
+
+// MaxSize is how large an alert can be as JSON when it is made or edited, in bytes. A generic webhook gets the
+// whole alert.
+const MaxSize = 64 << 10
+
+// tooLarge refuses a that is over MaxSize.
+func tooLarge(a *backtest.Object) error {
+	if n := sizeOf(a); n > MaxSize {
+		return bad("An alert can be up to %d KB, and this one is %d KB", MaxSize>>10, (n+1023)>>10)
+	}
+	return nil
+}
+
+func sizeOf(a *backtest.Object) int {
+	b, err := backtest.Marshal(a)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// Add creates an alert from the request body (a JSON object) and saves it, as the host.
+func (m *Manager) Add(input any) (*backtest.Object, error) { return m.AddAs(input, Host) }
+
+// AddAs creates an alert from the request body (a JSON object) that by sent, and saves it.
+func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 	in, ok := input.(*backtest.Object)
 	if !ok {
 		if mp, isMap := input.(map[string]any); isMap {
@@ -492,7 +530,13 @@ func (m *Manager) Add(input any) (*backtest.Object, error) {
 		"lastBar", nil,
 		"fired", 0.0,
 	)
+	if by == Paired {
+		a.Set(pairedMark, true)
+	}
 	if err := Validate(a); err != nil {
+		return nil, err
+	}
+	if err := tooLarge(a); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -504,8 +548,19 @@ func (m *Manager) Add(input any) (*backtest.Object, error) {
 	return a.Clone(), nil
 }
 
-// Update applies a patch to an alert (its id can't change) and saves it.
+// Update applies a patch to an alert (its id can't change) and saves it, as the host.
 func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, error) {
+	return m.UpdateAs(id, patch, Host)
+}
+
+// switching is the keys that the Stop and Restart buttons send.
+var switching = map[string]bool{"active": true, "lastBar": true, "lastBars": true}
+
+// UpdateAs applies a patch that by sent to an alert (its id can't change) and saves it. An alert larger than
+// MaxSize is refused when the patch makes it larger, unless it only switches it on or off, so that one saved
+// before there was a limit can be stopped and shortened. A paired browser's edit marks the alert, and one of the
+// host's takes the mark off, unless it only switches it on or off.
+func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backtest.Object, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var a *backtest.Object
@@ -532,10 +587,20 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 	if err := validate(merged); err != nil {
 		return nil, err
 	}
+	onOff := !slices.ContainsFunc(patch.Keys(), func(k string) bool { return !switching[k] })
+	if err := tooLarge(merged); err != nil && !onOff && sizeOf(merged) > sizeOf(a) {
+		return nil, err
+	}
+	was := backtest.Prop(a, pairedMark) == true // before the patch, which may have the key too
 	for _, k := range patch.Keys() {
 		a.Set(k, backtest.Clone(backtest.Prop(patch, k)))
 	}
 	a.Set("id", id)
+	if by == Paired || was && onOff {
+		a.Set(pairedMark, true)
+	} else {
+		a.Delete(pairedMark)
+	}
 	if err := m.save(); err != nil {
 		return nil, err
 	}
@@ -621,7 +686,7 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 	}
 	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
 		// nothing to send
-	} else if held := m.hold(backtest.String(hook)); held != "" {
+	} else if held := m.hold(backtest.String(hook), backtest.Prop(a, pairedMark) == true); held != "" {
 		event.Set("webhook", held)
 	} else {
 		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())
