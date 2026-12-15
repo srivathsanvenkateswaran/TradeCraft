@@ -264,3 +264,62 @@ func TestAJoinedComparePagesBack(t *testing.T) {
 		t.Errorf("after its older bars could be had the compare has %d bars, want the chart's 500", n)
 	}
 }
+
+// A chart whose last bar ended yesterday's session, after a night hidden or with Yahoo resting at the
+// open, gets today's first bars from Nasdaq: no bar is in both, and none was missed, so the history stays.
+// It goes when trading hours lie between the two, when the day isn't in the calendar's tables, and when
+// the price jumped overnight as a split does.
+func TestKeepOlderOverANight(t *testing.T) {
+	at := func(s string) int64 {
+		tm, err := time.Parse("2006-01-02 15:04", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tm.Unix()
+	}
+	// n bars of step seconds, the last of which starts at last, around price.
+	run := func(last string, step int64, n int, price float64) []series.Candle {
+		out := make([]series.Candle, n)
+		for i := range out {
+			p := price + float64(i%3)*0.1
+			out[i] = series.Candle{Time: at(last) - int64(n-1-i)*step, Open: p, High: p + 0.2, Low: p - 0.2, Close: p}
+		}
+		return out
+	}
+	// New York is five hours behind UTC in December: its session is 14:30 to 21:00 UTC. 14 and 15 December
+	// 2026 are a Monday and a Tuesday, the 11th a Friday.
+	for _, c := range []struct {
+		name   string
+		symbol string
+		step   int64
+		old    []series.Candle
+		got    []series.Candle
+		joined bool
+		why    bool
+	}{
+		{"the session's last 5m bar, then the next day's first", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), true, false},
+		{"hourly, half past at one source and on the hour at the other", "US:AAPL", 3600, run("2026-12-14 20:30", 3600, 7, 340), run("2026-12-15 14:00", 3600, 3, 342), true, false},
+		{"an answer that starts before the open", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 13:00", 300, 70, 342), true, false},
+		{"over a weekend", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-14 14:30", 300, 5, 342), true, false},
+		{"a chart that stopped two hours before the close", "US:AAPL", 300, run("2026-12-14 18:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, false},
+		{"an answer that starts an hour after the open", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 15:30", 300, 5, 342), false, false},
+		{"a whole day between", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, false},
+		{"a split overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 170), false, true},
+		{"a third more overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 450), false, true},
+		{"a fifth more overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 408), true, false},
+		{"an Indian stock", "NSE:RELIANCE", 300, run("2026-12-14 09:55", 300, 400, 340), run("2026-12-15 03:45", 300, 5, 342), false, false},
+		{"daily bars", "US:AAPL", 86400, run("2026-12-14 00:00", 86400, 40, 340), run("2026-12-15 00:00", 86400, 1, 342), false, false},
+		{"an interval that isn't known", "US:AAPL", 0, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, false},
+	} {
+		// The answer's bars run on from its first, which is where the name says it starts.
+		first := c.got[0].Time + (c.got[len(c.got)-1].Time - c.got[0].Time)
+		for i := range c.got {
+			c.got[i].Time = first + int64(i)*c.step
+		}
+		got, why := keepOlder(c.symbol, c.step, c.old, c.got)
+		joined := len(got) == len(c.old)+len(c.got)
+		if joined != c.joined || (why != "") != c.why || (!joined && len(got) != len(c.got)) {
+			t.Errorf("%s: %d bars of %d and %d, reason %q; want joined %v", c.name, len(got), len(c.old), len(c.got), why, c.joined)
+		}
+	}
+}

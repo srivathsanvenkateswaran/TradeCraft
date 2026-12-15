@@ -19,6 +19,7 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 )
 
 const (
@@ -457,6 +458,43 @@ func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }
 // minute; the smallest ordinary split, three for two, is a third.
 const sameWithin = 0.05
 
+// overnightWithin is how far a session's first bars may close from the close before it and still be joined
+// to it without a bar in both. A stock seldom opens a quarter away; the smallest ordinary split, three for
+// two, is a third down, and its reverse a half up.
+const overnightWithin = 0.25
+
+// nothingTraded reports whether the exchange's regular sessions have no time between end, where the chart's
+// last bar ends, and first, where the answer's first begins: the chart then missed no bar. It is false for
+// an exchange without hours and for days its tables don't cover.
+func nothingTraded(ex sessions.Exchange, end, first int64) bool {
+	if end >= first {
+		return true
+	}
+	from, to := time.Unix(end, 0), time.Unix(first, 0)
+	at := to
+	for range 10 {
+		d, ok := ex.DayAt(at)
+		if !ok || !d.Known {
+			return false
+		}
+		open, shut := d.Open, d.Close
+		if open.Before(from) {
+			open = from
+		}
+		if shut.After(to) {
+			shut = to
+		}
+		if open.Before(shut) {
+			return false
+		}
+		if !d.Open.After(from) {
+			return true
+		}
+		at = d.Start.Add(-time.Nanosecond)
+	}
+	return false
+}
+
 // keepOlder is got, a reload's answer, with the chart's bars from before its first in front, when got is a
 // shorter answer for the same US stock; otherwise got. Nasdaq, which answers while Yahoo rests, has
 // today's intraday bars only, and without this a chart of 1,500 bars became one of a few.
@@ -469,6 +507,11 @@ const sameWithin = 0.05
 // are compared. A split or adjusted prices on one side fail that, and the answer replaces the chart as
 // before; why then says so.
 //
+// When the chart's last bar is before the answer's first, the two are joined if the interval is an intraday
+// one, no regular session of the exchange has time between them (internal/sessions), and the answer's first
+// close is within overnightWithin of the chart's last: a chart that ended with yesterday's session keeps its
+// history under today's first bars.
+//
 // step is the interval in seconds, 0 when it isn't known. A bar of the chart's that starts before the
 // answer's first and reaches into it goes too, so that no time is covered by two bars. On an hourly chart
 // the bars before the seam then start at half past and those after it on the hour.
@@ -477,8 +520,19 @@ func keepOlder(symbol string, step int64, old, got []series.Candle) (bars []seri
 		return got, ""
 	}
 	first := got[0].Time
-	if old[0].Time >= first || old[len(old)-1].Time < first {
+	if old[0].Time >= first {
 		return got, ""
+	}
+	if last := old[len(old)-1]; last.Time < first {
+		// No bar is in both. The answer may still be what comes next: today's first bars after a chart
+		// that ends with the session before.
+		if step <= 0 || step >= 86400 || !nothingTraded(sessions.For(symbol), last.Time+step, first) {
+			return got, ""
+		}
+		if d := math.Abs(got[0].Close/last.Close - 1); !(d <= overnightWithin) {
+			return got, fmt.Sprintf("the price is %.0f%% from the last session's close", d*100)
+		}
+		return slices.Concat(old, got), ""
 	}
 	k := sort.Search(len(old), func(i int) bool { return old[i].Time >= first })
 	apart := func(a, b float64) float64 { return math.Abs(a/b - 1) }
