@@ -104,3 +104,10 @@ type PrefsStore interface {
 	Load() ([]byte, error) // nil and no error when there is nothing yet
 	Save(b []byte) error
 }
+
+// badPrefsKeeper is a PrefsStore that can keep b, preferences that can't be read, as a copy beside its own. It is
+// called before the first Save over them; one that fails keeps that Save from happening. A store without it, as the
+// page's, has them written over.
+type badPrefsKeeper interface {
+	KeepBad(b []byte) error
+}

@@ -136,6 +136,7 @@ func (s *Shell) stopFeed() {
 	l.mu.Unlock()
 	l.held, l.missing, l.during, l.reloaded = time.Time{}, nil, nil, time.Time{}
 	l.reloads.Stop()
+	s.queue.dropReload(s.slot)
 }
 
 // applyLive gives the chart what its feed brought since the last frame, and a reload that ended. It
@@ -208,7 +209,9 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 	}
 	last := d.Bars[len(d.Bars)-1].Time
 	from := settledBefore(d.Bars, landed)
-	reloading := l.reloads.Busy()
+	// What comes while a reload waits its turn goes on its bars too: the source may answer from what it
+	// answered before that.
+	reloading := l.reloads.Busy() || s.queue.waitsReload(s.slot)
 	var bars []series.Candle
 	for _, u := range updates {
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
@@ -316,10 +319,13 @@ func (s *Shell) liveState(u live.Update) {
 
 // reload loads the chart on screen again, with the same symbol, timeframe and count, which is a range's
 // when a range tab asked for more bars than the settings have, unless one is under
-// way or one started less than reloadEvery ago: then it asks for the frame at which it may.
+// way or one started less than reloadEvery ago: then it asks for the frame at which it may. It waits its turn in the
+// window's queue, as a load does. What the feed brings from now on goes on the chart and, once the answer is
+// there, on its bars (during): the answer can be older, since the providers keep one for a few seconds and join
+// a request under way.
 func (s *Shell) reload(gtx layout.Context) {
 	l := &s.live
-	if l.reloads.Pending() != "" {
+	if l.reloads.Pending() != "" || s.queue.waitsReload(s.slot) {
 		return
 	}
 	if due := l.reloaded.Add(reloadEvery); !l.reloaded.IsZero() && gtx.Now.Before(due) {
@@ -330,9 +336,13 @@ func (s *Shell) reload(gtx layout.Context) {
 	l.mu.Lock()
 	l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
 	l.mu.Unlock()
+	q := &s.queue
 	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
-	l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-		return s.fetch(ctx, symbol, tf, bars, utc)
+	q.wantReload(s, s.slot, func() {
+		l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
+			defer q.doneReload()
+			return s.fetch(ctx, symbol, tf, bars, utc)
+		})
 	})
 }
 

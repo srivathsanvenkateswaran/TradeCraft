@@ -231,7 +231,16 @@ func TestATabOnItsWayIsNotLost(t *testing.T) {
 	second.gone = false
 	second.dead.Store(false)
 	first.dragOut(slices.Index(first.tabs, tab), image.Pt(1600-100+300, 100-80+10), 1)
+	// It still shows its layout, so that another tab that leaves the layout needs to ask nothing.
 	d.mu.Lock()
+	was := tab.layout
+	tab.layout = "only here"
+	d.mu.Unlock()
+	if !d.shownElsewhere(first.tabs[0], "only here") || d.shownElsewhere(tab, "only here") {
+		t.Error("the tab on its way doesn't count among those that show its layout")
+	}
+	d.mu.Lock()
+	tab.layout = was
 	shells := len(d.shellsLocked())
 	_, moving := d.moving[tab]
 	d.mu.Unlock()
@@ -594,5 +603,37 @@ func TestCloseAllCountsWhatGoesOutOfSight(t *testing.T) {
 	s.Frame()
 	if len(w1.tabs) != 2 || len(d.wins) != 1 || !w1.ask.dialog.IsOpen(&w1.host) {
 		t.Errorf("under the question the menu made %d tabs and %d windows", len(w1.tabs), len(d.wins))
+	}
+}
+
+// Two tabs show Beta, which has changes that aren't saved. One of them opens Alpha from Manage layouts: nothing is
+// asked and the draft stays, as the other tab still shows it.
+func TestLeavingALayoutThatAnotherTabShowsKeepsItsDraft(t *testing.T) {
+	d, _, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	w.duplicateTab(1)
+	s.Frame()
+	s.Frame()
+	click(t, s, "Manage layouts")
+	s.Frame()
+	click(t, s, "Alpha")
+	s.Frame()
+	s.Frame()
+	if _, asked := s.FindButton("Don't save"); asked {
+		click(t, s, "Don't save")
+		s.Frame()
+		s.Frame()
+		t.Error("the question was asked")
+	}
+	if l, _ := tabsOf(w); !slices.Contains(l, "B") || slices.Index(l, "A") == slices.Index(l, "B") {
+		t.Errorf("the tabs are %v", l)
+	}
+	if got := w.shown().sh.LayoutID(); got != "A" {
+		t.Errorf("the tab shows %q", got)
+	}
+	if sym, draft := layoutB(d); !draft || sym != "B:ONE" {
+		t.Errorf("Beta is saved with %s, its draft is there: %v", sym, draft)
 	}
 }
