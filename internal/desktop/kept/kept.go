@@ -8,6 +8,10 @@
 // (docs/desktop-perf.md, "Stage 3: many charts"). A path from here is recorded once, into an op list of its
 // own that is never reset, and drawn with the same coordinates and transform as before, so its pixels are the
 // same.
+//
+// Draw a kept path only at whole-pixel offsets. Gio bakes the fraction of an offset into a path's vertices but
+// leaves it out of the key it keeps them under, so a path drawn at two different fractions would be drawn the
+// second time with the vertices of the first.
 package kept
 
 import (
