@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -164,5 +165,35 @@ func TestImportOfNothingOrABrokenFile(t *testing.T) {
 	feeds(t, dir, `{"oanda":{"token":"made-up`)
 	if _, err := ImportFeeds(open(t, dir), dir); err == nil || strings.Contains(err.Error(), "made-up") || !exists(dir, "feeds.json") {
 		t.Errorf("a broken file: %v", err)
+	}
+}
+
+// The import may wait minutes for the user to unlock the store. A key that was changed in the file meanwhile is the
+// one that counts.
+func TestAFileChangedDuringTheImport(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakeOS{values: map[string]string{}}
+	old := system
+	system = f
+	defer func() { system = old }()
+	k, err := Open(Options{DataDir: dir, ID: "changed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feeds(t, dir, `{"oanda":{"token":"the-old-one","account":"live"}}`)
+	var once sync.Once
+	f.on(&f.set, func(string) error {
+		once.Do(func() {
+			feeds(t, dir, `{"oanda":{"token":"the-new-one","account":"live"},"massive":{"apiKey":"added"}}`)
+		})
+		return nil
+	})
+	moved, err := ImportFeeds(k, dir)
+	if err != nil || len(moved) != 2 {
+		t.Errorf("moved %v, %v", moved, err)
+	}
+	wantKeys(t, k, map[string]string{"oanda/token": "the-new-one", "oanda/account": "live", "massive/apiKey": "added"})
+	if exists(dir, "feeds.json") || !exists(dir, "feeds.json.imported") {
+		t.Error("the file wasn't renamed")
 	}
 }

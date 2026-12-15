@@ -338,11 +338,11 @@ func (k *Keys) fail(err error) {
 	}
 }
 
-// change runs fn, which changes the store, when its turn comes, and waits for both at most setWait. After that the
+// change runs fn, which changes the store, when its turn comes, and waits for both at most wait. After that the
 // answer is errSlow, and late is called once fn came back, in the same turn, with what it answered. When the wait
 // was over before the turn came, fn doesn't run and late gets errSlow. late's own answer, when it has one, runs
 // after the turn.
-func (k *Keys) change(fn func() error, late func(error) (after func())) error {
+func (k *Keys) change(fn func() error, late func(error) (after func()), wait time.Duration) error {
 	ch, gaveUp := make(chan error), make(chan struct{})
 	go func() {
 		k.turn <- struct{}{}
@@ -368,7 +368,7 @@ func (k *Keys) change(fn func() error, late func(error) (after func())) error {
 			after()
 		}
 	}()
-	t := time.NewTimer(setWait)
+	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
 	case err := <-ch:
@@ -386,17 +386,25 @@ func (k *Keys) change(fn func() error, late func(error) (after func())) error {
 // returns. When one can't be stored, the ones before it are put back as they were, and the error says why:
 // half of a new key pair would stop the old one. A store that answers after Set gave up has its change undone.
 func (k *Keys) Set(provider string, fields map[string]string) error {
-	_, err := k.set(provider, fields, nil)
+	_, err := k.set(provider, fields, nil, 0)
+	return err
+}
+
+// SetWithin is Set for a caller that can't wait for the user, such as a window's frame: it gives up after about
+// within, and the error is ErrNoAnswer then. What the store does later is undone, as for Set.
+func (k *Keys) SetWithin(provider string, fields map[string]string, within time.Duration) error {
+	_, err := k.set(provider, fields, nil, within)
 	return err
 }
 
 // SetNew is Set for a provider that has no key yet, and leaves one that has it alone: a key is there when all the
 // need fields are stored. Its other fields, settings like a feed, stay as they are when they are stored.
 func (k *Keys) SetNew(provider string, need []string, fields map[string]string) (stored bool, err error) {
-	return k.set(provider, fields, need)
+	return k.set(provider, fields, need, 0)
 }
 
-func (k *Keys) set(provider string, fields map[string]string, need []string) (bool, error) {
+// set is Set and its like. within is how long all of it may take, 0 for setWait at every call of the store.
+func (k *Keys) set(provider string, fields map[string]string, need []string, within time.Duration) (bool, error) {
 	if !nameRe.MatchString(provider) {
 		return false, errors.New("that isn't a provider's name")
 	}
@@ -413,7 +421,19 @@ func (k *Keys) set(provider string, fields map[string]string, need []string) (bo
 		}
 		clean[f] = v
 	}
-	k.writing.Lock()
+	left := func() time.Duration { return setWait }
+	if within > 0 {
+		end := time.Now().Add(within)
+		left = func() time.Duration { return max(time.Until(end), 0) }
+		for !k.writing.TryLock() { // another change may be waiting for the user
+			if left() == 0 {
+				return false, notStored(errSlow)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	} else {
+		k.writing.Lock()
+	}
 	defer k.writing.Unlock()
 	k.mu.Lock()
 	err := k.writable()
@@ -433,7 +453,7 @@ func (k *Keys) set(provider string, fields map[string]string, need []string) (bo
 		}
 	}
 	if useOS {
-		err := k.setOS(provider, clean, before)
+		err := k.setOS(provider, clean, before, left)
 		if !errors.Is(err, errNoStore) {
 			return err == nil, err
 		}
@@ -455,18 +475,19 @@ func (k *Keys) set(provider string, fields map[string]string, need []string) (bo
 // errNoStore is setOS's answer when the session turns out to have no credential store.
 var errNoStore = errors.New("no credential store")
 
-// setOS is Set in the credential store; before is what the file says now (caller holds writing).
-func (k *Keys) setOS(provider string, fields map[string]string, before *secrets) error {
+// setOS is Set in the credential store; before is what the file says now, and left how long the
+// next call is waited for (caller holds writing).
+func (k *Keys) setOS(provider string, fields map[string]string, before *secrets, left func() time.Duration) error {
 	old := map[string]string{} // the values of the fields the store had, to put back
 	for f := range fields {
 		if !slices.Contains(before.Store[provider], f) {
 			continue
 		}
-		v, err := k.osGet(item(provider, f), setWait, true)
+		v, err := k.osGet(item(provider, f), left(), true)
 		if err == nil {
 			old[f] = v
 		} else if !errors.Is(err, keyring.ErrNotFound) {
-			return fmt.Errorf("nothing was stored: %s", describe(err))
+			return notStored(err)
 		}
 	}
 	// The names first: an item that a crash leaves in the store is listed, so it can be removed. Until the
@@ -492,18 +513,18 @@ func (k *Keys) setOS(provider string, fields map[string]string, before *secrets)
 	var done []string
 	// undo puts the fields that were tried back, and is called in the store's turn. It tells which new items are
 	// still there.
-	undo := func() (left []string) {
+	undo := func() (stay []string) {
 		for _, f := range done {
 			it := item(provider, f)
 			if v, had := old[f]; had {
 				k.os.Set(k.service, it, v)
 			} else if fields[f] != "" {
 				if err := k.os.Delete(k.service, it); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-					left = append(left, f)
+					stay = append(stay, f)
 				}
 			}
 		}
-		return left
+		return stay
 	}
 	for _, f := range names {
 		it, v := item(provider, f), fields[f]
@@ -524,23 +545,23 @@ func (k *Keys) setOS(provider string, fields map[string]string, before *secrets)
 			}
 			return nil
 		}, func(error) func() {
-			left := undo()
-			return func() { k.settle(provider, try, left, done) }
-		})
+			stay := undo()
+			return func() { k.settle(provider, try, stay, done) }
+		}, left())
 		if err == nil {
 			continue
 		}
 		// What isn't known to be out of the store is listed as left there.
-		left := done
+		stay := done
 		if !errors.Is(err, errSlow) {
 			var still []string
-			if k.change(func() error { still = undo(); return nil }, func(error) func() { return nil }) == nil {
-				left = still
+			if k.change(func() error { still = undo(); return nil }, func(error) func() { return nil }, max(left(), time.Second)) == nil {
+				stay = still
 			}
 		}
 		k.mu.Lock()
 		doc := before.clone()
-		for _, f := range left {
+		for _, f := range stay {
 			if fields[f] != "" && !slices.Contains(before.Store[provider], f) {
 				doc.leave(provider, f)
 			}
@@ -553,7 +574,7 @@ func (k *Keys) setOS(provider string, fields map[string]string, before *secrets)
 		if noStore(err) && len(before.Store) == 0 && werr == nil {
 			return errNoStore
 		}
-		return fmt.Errorf("nothing was stored: %s", describe(err))
+		return notStored(err)
 	}
 	after := listed.clone()
 	for f, v := range fields {
@@ -673,7 +694,7 @@ func (k *Keys) Remove(provider string, declared ...string) error {
 			delete(k.cache, it)
 			k.mu.Unlock()
 			return func() { k.settleRemoved(provider, try, f) }
-		})
+		}, setWait)
 		if err != nil {
 			if noStore(err) && !slices.Contains(known, f) {
 				continue
@@ -790,6 +811,22 @@ func item(provider, field string) string { return provider + "/" + field }
 
 // errSlow is a call of the store that wasn't waited for any longer.
 var errSlow = errors.New("no answer")
+
+// ErrNoAnswer is what an error Is when the store didn't answer in time: it may be asking the user to unlock it.
+var ErrNoAnswer = errSlow
+
+// storeError is a failed change in our words, which tells ErrNoAnswer apart.
+type storeError struct {
+	text string
+	slow bool
+}
+
+func (e *storeError) Error() string        { return e.text }
+func (e *storeError) Is(target error) bool { return e.slow && target == ErrNoAnswer }
+
+func notStored(err error) error {
+	return &storeError{"nothing was stored: " + describe(err), errors.Is(err, errSlow)}
+}
 
 // storeName is the credential store in a sentence.
 func storeName() string {

@@ -1,12 +1,16 @@
 package keys
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // ImportFeeds copies the keys of data/feeds.json into k, once: Alpaca's keyId, secretKey and feed, Polygon's or
@@ -24,16 +28,53 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
 	if _, err := os.Stat(done); err == nil {
 		return nil, nil
 	}
-	b, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	was := map[string]map[string]string{} // what this run stored
+	for {
+		b, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return imported, nil
+		}
+		if err != nil {
+			return imported, fmt.Errorf("feeds.json can't be read: %s", fileWhy(err))
+		}
+		if err := k.importKeys(b, was); err != nil {
+			return slices.Sorted(maps.Keys(was)), err
+		}
+		imported = slices.Sorted(maps.Keys(was))
+		if again, err := k.retire(file, done, b); err != nil || !again {
+			return imported, err
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("feeds.json can't be read: %s", fileWhy(err))
+}
+
+// retire renames feeds.json, whose keys are stored. again is true when it isn't what was read any more: storing a key
+// may have waited minutes for the user, who may have edited the file meanwhile.
+func (k *Keys) retire(file, done string, read []byte) (again bool, err error) {
+	// Not once the process is about to free the folder: the import may have waited for the user until now.
+	k.saving.Lock()
+	defer k.saving.Unlock()
+	if k.closed {
+		return false, errClosed
 	}
+	if now, err := os.ReadFile(file); err != nil {
+		return false, fmt.Errorf("feeds.json can't be read: %s", fileWhy(err))
+	} else if !bytes.Equal(now, read) {
+		return true, nil
+	}
+	// It still has the keys: nobody else reads it.
+	closeFile(file)
+	if err := os.Rename(file, done); err != nil {
+		return false, fmt.Errorf("feeds.json couldn't be renamed: %s", writeWhy(err))
+	}
+	return false, nil
+}
+
+// importKeys stores the keys of b, a feeds.json, for the providers that have none, and notes in was what it stored. A
+// key that this run stored from the file as it was before is replaced, unless somebody set another one since.
+func (k *Keys) importKeys(b []byte, was map[string]map[string]string) error {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(b, &top) != nil {
-		return nil, errors.New("feeds.json isn't valid JSON, so its keys weren't moved")
+		return errors.New("feeds.json isn't valid JSON, so its keys weren't moved")
 	}
 	polygon := top["polygon"]
 	if s := string(polygon); s == "" || s == "null" || s == `""` || s == "false" || s == "0" {
@@ -65,24 +106,35 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
 		if !whole {
 			continue
 		}
-		stored, err := k.SetNew(p.id, p.need, fields)
+		stored, err := false, error(nil)
+		if had := was[p.id]; had == nil {
+			stored, err = k.SetNew(p.id, p.need, fields)
+		} else if !maps.Equal(had, fields) && k.hasStill(p.id, had) {
+			next := maps.Clone(fields)
+			for f := range had {
+				next[f] = fields[f] // a setting that the file no longer has goes
+			}
+			stored, err = true, k.Set(p.id, next)
+		}
 		if err != nil {
-			return imported, fmt.Errorf("the keys in feeds.json stay there: %w", err)
+			return fmt.Errorf("the keys in feeds.json stay there: %w", err)
 		}
 		if stored {
-			imported = append(imported, p.id)
+			was[p.id] = fields
 		}
 	}
-	// Not once the process is about to free the folder: the import may have waited for the user until now.
-	k.saving.Lock()
-	defer k.saving.Unlock()
-	if k.closed {
-		return imported, errClosed
+	return nil
+}
+
+// hasStill is whether provider's stored fields are the ones of had. They were just stored, so no store is asked.
+func (k *Keys) hasStill(provider string, had map[string]string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for f, v := range had {
+		v = strings.TrimSpace(v)
+		if k.doc.Keys[provider][f] != v && k.cache[item(provider, f)] != v {
+			return false
+		}
 	}
-	// It still has the keys: nobody else reads it.
-	closeFile(file)
-	if err := os.Rename(file, done); err != nil {
-		return imported, fmt.Errorf("feeds.json couldn't be renamed: %s", writeWhy(err))
-	}
-	return imported, nil
+	return true
 }

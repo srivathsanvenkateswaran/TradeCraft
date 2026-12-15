@@ -7,7 +7,6 @@ package providers
 // The limits are from forum posts, not from Angel One's documentation (the data design).
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,24 +85,28 @@ func angelHeaders() map[string]string {
 }
 
 // angelSays reads a refusal out of a 200: SmartAPI answers {"status": false, "errorcode": "AG8001"}. Asked too
-// often it says AB1021 in the same way, or answers a 403 with a sentence about the access rate.
+// often it says AB1021, in a 200 or a 403, or answers a 403 with a sentence about the rate.
 func angelSays(status int, body []byte) int {
-	if status == 403 && bytes.Contains(bytes.ToLower(body), []byte("access rate")) {
-		return 429
-	}
-	if status < 200 || status > 299 {
-		return 0
-	}
 	var j struct {
 		Status    *bool
 		ErrorCode string
 	}
-	if json.Unmarshal(body, &j) != nil || j.Status == nil || *j.Status {
+	isJSON := json.Unmarshal(body, &j) == nil
+	if isJSON && j.ErrorCode == "AB1021" {
+		return 429
+	}
+	if status == 403 {
+		text := strings.ToLower(string(body))
+		for _, often := range []string{"access rate", "rate limit", "too many requests"} {
+			if strings.Contains(text, often) {
+				return 429
+			}
+		}
+	}
+	if status < 200 || status > 299 || !isJSON || j.Status == nil || *j.Status {
 		return 0
 	}
 	switch {
-	case j.ErrorCode == "AB1021":
-		return 429
 	case strings.HasPrefix(j.ErrorCode, "AG8"), j.ErrorCode == "AB1010", j.ErrorCode == "AB8050": // the session's, and the API key's
 		return 401
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -384,5 +385,57 @@ func TestKeysLogin(t *testing.T) {
 	}
 	if _, errOut, code := runKeysAt(dir, "x\n", "login", "finnhub"); code == 0 || !strings.Contains(errOut, "no daily login") {
 		t.Errorf("finnhub: exit %d: %s", code, errOut)
+	}
+}
+
+// A record whose address isn't this machine's gets no key, whatever answers there.
+func TestARecordOfAnotherMachineGetsNoKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("0.0.0.0 doesn't reach this machine there")
+	}
+	answer(t, works)
+	dir := t.TempDir()
+	base, sent := squatter(t, dir)
+	lock, err := instance.TryAcquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if err := lock.Announce(instance.Info{URL: strings.Replace(base, "127.0.0.1", "0.0.0.0", 1), DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	for _, argv := range [][]string{{"set", "finnhub"}, {"login", "finnhub"}, {"remove", "finnhub"}} {
+		_, errOut, code := runKeysAt(dir, madeUp+"\n", argv...)
+		if code == 0 || !strings.Contains(errOut, "isn't on this machine") {
+			t.Errorf("%v: exit %d: %s", argv, code, errOut)
+		}
+	}
+	for _, m := range []string{"PUT ", "DELETE ", "POST ", madeUp} {
+		if strings.Contains(sent(), m) {
+			t.Errorf("it was asked: %s", sent())
+		}
+	}
+}
+
+// Without an app a changed key takes the list of the old one's account along, and so does remove.
+func TestKeysDropTheOldAccountsList(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "cache", "ref", "oanda.json")
+	list := func() {
+		os.MkdirAll(filepath.Dir(file), 0o755)
+		os.WriteFile(file, []byte(`{"at":"2026-12-15T00:00:00Z","list":[{"s":"OANDA:OLD","n":"Old","t":"cfd"}]}`), 0o644)
+	}
+	for _, argv := range [][]string{{"set", "oanda"}, {"remove", "oanda"}} {
+		list()
+		if _, errOut, code := runKeysAt(dir, madeUp+"\n", argv...); code != 0 {
+			t.Fatalf("%v: %s", argv, errOut)
+		}
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("%v left the list: %v", argv, err)
+		}
+	}
+	if _, writable := providers.RefCache(); writable {
+		t.Error("the command may still write the lists, without the lock")
 	}
 }

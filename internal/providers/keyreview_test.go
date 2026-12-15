@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -175,6 +177,9 @@ func TestAngelOnesRateLimitRestsIt(t *testing.T) {
 	}{
 		{403, "Access denied because of exceeding access rate"},
 		{200, `{"status":false,"message":"Too many requests","errorcode":"AB1021","data":null}`},
+		{403, `{"status":false,"message":"","errorcode":"AB1021","data":null}`},
+		{403, "403 Rate limit exceeded"},
+		{403, "Too Many Requests"},
 	} {
 		withAngel(t, angelKeys(true))
 		KeyChanged("angelone")
@@ -413,5 +418,35 @@ func TestCatalogueSearchNamesAndTypes(t *testing.T) {
 				t.Errorf("%s is a %s", sym, r.Type)
 			}
 		}
+	}
+}
+
+// The list on the disk is the old key's account's: the new key's own is fetched, though nothing had read it yet.
+func TestAChangedKeyDropsTheListOnTheDisk(t *testing.T) {
+	withUpstox(t, false)
+	SetKeys(testKeys{"oanda/token": madeUpKey})
+	serve(t, map[string]string{"/v3/accounts": "oanda/accounts.json", "/v3/accounts/101-001-0000001-001/instruments": "oanda/instruments.json"})
+	dir := t.TempDir()
+	SetRefCache(dir, true)
+	defer SetRefCache("", false)
+	c := catalogues["oanda"]
+	c.forgetMemory()
+	defer c.forgetMemory()
+	if err := writeCatalogue(filepath.Join(dir, "oanda.json"), catalogueFile{time.Now(), []Instrument{{Symbol: "OANDA:OLD"}}}); err != nil {
+		t.Fatal(err)
+	}
+	KeyChanged("oanda")
+	if in, err := c.find(context.Background(), "OANDA:OLD", chartWait); in != nil || err != nil {
+		t.Errorf("the old account's: %v, %v", in, err)
+	}
+	if in, _ := c.find(context.Background(), "OANDA:EUR_USD", chartWait); in == nil {
+		t.Error("the new account's list isn't there")
+	}
+	c.saving.Lock()
+	c.saving.Unlock()
+	// A key that only arrived late from the store is the same one: its list stays.
+	KeyArrived("oanda")
+	if _, err := os.Stat(filepath.Join(dir, "oanda.json")); err != nil {
+		t.Error(err)
 	}
 }

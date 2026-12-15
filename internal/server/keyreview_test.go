@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -148,5 +149,54 @@ func TestTheBrowserGetsNoKeys(t *testing.T) {
 	cmd := browser("http://127.0.0.1:1/")
 	if len(cmd.Environ()) < 2 || slices.ContainsFunc(cmd.Environ(), func(v string) bool { return strings.Contains(v, madeUp) }) {
 		t.Errorf("%d variables, the key among them", len(cmd.Environ()))
+	}
+}
+
+// A key that works is tried again for a paired browser every ten minutes at most: FMP allows 250 requests a day.
+func TestAWorkingKeyIsTriedRarelyForAPairedBrowser(t *testing.T) {
+	asked, code := 0, 200
+	s := sourcesServer(t, func(*http.Request) (int, string) { asked++; return code, "[]" })
+	host.do(s, "PUT", "/api/sources/fmp", `{"fields":{"apiKey":"`+madeUp+`"}}`, "x-qt", "1")
+	c := pairedLaptop(t, s)
+	after := func(d time.Duration) int {
+		s.sources.mu.Lock()
+		s.sources.tested["fmp"] = time.Now().Add(-d)
+		s.sources.mu.Unlock()
+		n := asked
+		c.do(s, "POST", "/api/sources/fmp/test", "", "x-qt", "1", "Origin", "http://pi.local:3777")
+		return asked - n
+	}
+	if n := after(time.Minute); n != 0 {
+		t.Errorf("%d requests a minute after it worked", n)
+	}
+	if n := after(11 * time.Minute); n != 1 {
+		t.Errorf("%d requests after eleven minutes", n)
+	}
+	// One that couldn't be tried is tried again sooner.
+	code = 500
+	host.do(s, "POST", "/api/sources/fmp/test", "", "x-qt", "1")
+	code = 200
+	if n := after(time.Minute); n != 1 {
+		t.Errorf("%d requests a minute after a failure", n)
+	}
+}
+
+// An import that stored the keys and couldn't finish doesn't say that the file was renamed.
+func TestAnUnfinishedImportDoesntSayItMoved(t *testing.T) {
+	old := store.DataDir
+	store.DataDir = t.TempDir()
+	defer func() { store.DataDir = old; providers.SetKeys(nil) }()
+	s := reopen(t)
+	k := OpenKeys()
+	defer k.Close()
+	feeds := filepath.Join(store.DataDir, "feeds.json")
+	// Alpaca's are stored, and OANDA's can't be.
+	os.WriteFile(feeds, []byte(`{"alpaca":{"keyId":"made-up-id","secretKey":"`+madeUp+`"},"oanda":{"token":"`+strings.Repeat("k", 3000)+`"}}`), 0o644)
+	var logged lockedBuffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	s.importFeeds(k, store.DataDir)
+	if !strings.Contains(logged.String(), "stay there") || strings.Contains(logged.String(), "feeds.json.imported") {
+		t.Errorf("logged %q", logged.String())
 	}
 }

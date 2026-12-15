@@ -313,20 +313,36 @@ func (c *InstrumentList) drop() {
 	c.retry = time.Time{}
 }
 
-// keyChanged has c fetched again when its list depends on the key: OANDA's is the account's.
+// keyChanged has c fetched again when its list depends on the key: OANDA's is the account's. The file goes, so that
+// the next process doesn't take the old account's for today's; the list in memory serves until the new one is there.
 func (c *InstrumentList) keyChanged() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.keyed {
-		c.drop()
-		c.old = true
+	c.keyArrived()
+	if !c.keyed {
+		return
 	}
+	c.mu.Lock()
+	c.drop()
+	c.old = true
+	c.mu.Unlock()
+	if err := c.removeFile(); err != nil {
+		log.Printf("couldn't delete %s's old list of symbols: %v", c.id, err)
+	}
+}
+
+// keyArrived has a fetch that failed, maybe for want of the key, tried again at once.
+func (c *InstrumentList) keyArrived() {
+	c.mu.Lock()
 	c.retry = time.Time{}
+	c.mu.Unlock()
 }
 
 // forget deletes the catalogue.
 func (c *InstrumentList) forget() error {
 	c.forgetMemory()
+	return c.removeFile()
+}
+
+func (c *InstrumentList) removeFile() error {
 	c.saving.Lock() // after a write under way
 	defer c.saving.Unlock()
 	if file, writable := c.file(); file != "" && writable {

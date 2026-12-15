@@ -114,7 +114,7 @@ func runKeys(e *env, a args) error {
 	default:
 		return usageError{"keys has list, set, remove, test and login"}
 	}
-	place, err := keysAt(e, sub == "set" || sub == "login")
+	place, err := keysAt(e, sub)
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func stateWords(r server.SourceRow) string {
 }
 
 func keysList(e *env) error {
-	place, err := keysAt(e, false)
+	place, err := keysAt(e, "list")
 	if err != nil {
 		return err
 	}
@@ -309,8 +309,10 @@ type keyPlace interface {
 	finish(id, kind, answer string) (server.SourceRow, error)
 }
 
-// keysAt is the place the command's keys are. secret is whether a key is about to be sent there.
-func keysAt(e *env, secret bool) (keyPlace, error) {
+// keysAt is the place the keys are for the command sub.
+func keysAt(e *env, sub string) (keyPlace, error) {
+	secret := sub == "set" || sub == "login" // a key, or what stands for one, goes there
+	changes := secret || sub == "remove" || sub == "rm"
 	switch b := e.b.(type) {
 	case *Remote:
 		if !secret {
@@ -336,12 +338,12 @@ func keysAt(e *env, secret bool) (keyPlace, error) {
 		if app == nil || portOfBase(app.Base) != portOfBase(b.Base) {
 			return nil, fmt.Errorf("%s isn't the TradeCraft that uses %s, so it gets no key. Run this without --connect, with QT_DATA_DIR set to that TradeCraft's data folder if it has another", b.Base, l.Paths.DataDir)
 		}
-		return keysFolder{e.ctx, l}, nil
+		return keysFolder{e.ctx, l, changes}, nil
 	case *Local:
 		if b.Paths.DataDir == "" {
 			return nil, b.Paths.errNoData()
 		}
-		return keysFolder{e.ctx, b}, nil
+		return keysFolder{e.ctx, b, changes}, nil
 	}
 	return nil, errors.New("keys works headless or with --connect")
 }
@@ -368,14 +370,17 @@ func (l *Local) keysHolder(ctx context.Context) (app *Remote, release func(), er
 // keysFolder is the keys of a data folder. Who has them is found out for each question: a key may take minutes to
 // type, and an app may start or stop meanwhile.
 type keysFolder struct {
-	ctx context.Context
-	l   *Local
+	ctx     context.Context
+	l       *Local
+	changes bool // the command changes a key, so an app is asked only at an address of this machine
 }
 
 // at runs fn where the keys are. write is whether it changes them, for which this process keeps the folder's lock.
 func (k keysFolder) at(write bool, fn func(p keyPlace) error) error {
 	app, release, err := k.l.keysHolder(k.ctx)
 	switch {
+	case app != nil && k.changes && !loopbackBase(app.Base):
+		return fmt.Errorf("the TradeCraft that uses %s says it is at %s, which isn't on this machine, so it gets no key and nothing was changed. Start it without -host, or with -host 0.0.0.0", k.l.Paths.DataDir, app.Base)
 	case app != nil:
 		return fn(keysRemote{k.ctx, app})
 	case err != nil:
@@ -390,6 +395,12 @@ func (k keysFolder) at(write bool, fn func(p keyPlace) error) error {
 		release()
 	}
 	k.l.setup() // opens the keys, which an app has open itself
+	if write {
+		// Under the lock, the list of the old key's account can go.
+		ref, _ := providers.RefCache()
+		providers.SetRefCache(ref, true)
+		defer providers.SetRefCache(ref, false)
+	}
 	err = fn(keysHere{k.ctx, k.l})
 	if write && k.l.usage != nil && k.l.usage.Unsaved() {
 		if err := k.l.usage.Flush(); err != nil {

@@ -96,6 +96,22 @@ func usable(p Provider) bool {
 // KeyChanged is called after a provider's key was set or removed: what rested because of the old key is asked
 // again, and no answer it gave is shown from memory.
 func KeyChanged(id string) {
+	keyIsNew(id)
+	if c := catalogues[id]; c != nil {
+		c.keyChanged()
+	}
+}
+
+// KeyArrived is KeyChanged for a key that is the same as before and could only now be read: what the provider listed
+// for it stays.
+func KeyArrived(id string) {
+	keyIsNew(id)
+	if c := catalogues[id]; c != nil {
+		c.keyArrived()
+	}
+}
+
+func keyIsNew(id string) {
 	keyOutcomeMu.Lock()
 	delete(keyOutcomes, id)
 	keyGens[id]++
@@ -106,9 +122,6 @@ func KeyChanged(id string) {
 	hostSources.Store(nil)
 	httpx.Shared.ForgetPrefix("candles:")
 	httpx.Shared.ForgetPrefix(id + ":")
-	if c := catalogues[id]; c != nil {
-		c.keyChanged()
-	}
 }
 
 // ---------- removing a key ----------

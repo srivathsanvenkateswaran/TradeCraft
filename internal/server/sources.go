@@ -31,8 +31,12 @@ type Sources struct {
 	tested map[string]time.Time // when each key was last tried
 }
 
-// testAgain is how old the last try of a key is before a browser on another machine can have it tried again.
-const testAgain = 30 * time.Second
+// How old the last try of a key is before a browser on another machine can have it tried again: one that works more
+// rarely, since a day of tests would use up FMP's 250 requests.
+const (
+	testAgain      = 30 * time.Second
+	testWorksAgain = 10 * time.Minute
+)
 
 // NewSources is the sources with the keys in k.
 func NewSources(k *keys.Keys) *Sources { return &Sources{keys: k, tested: map[string]time.Time{}} }
@@ -253,8 +257,12 @@ func (s *Sources) Test(ctx context.Context, id string, host bool) (SourceRow, er
 		return SourceRow{}, err
 	}
 	st := providers.KeyStateOf(p).State
+	gap := testAgain
+	if st == providers.StateWorks {
+		gap = testWorksAgain
+	}
 	s.mu.Lock()
-	again := host || st != providers.StateRefused && st != providers.StateResting && time.Since(s.tested[id]) >= testAgain
+	again := host || st != providers.StateRefused && st != providers.StateResting && time.Since(s.tested[id]) >= gap
 	if again {
 		s.tested[id] = time.Now()
 	}
@@ -327,9 +335,11 @@ func (s *Server) importFeeds(k *keys.Keys, dir string) {
 		log.Printf("%v", err)
 	}
 	if len(moved) > 0 {
+		s.events.Broadcast("sources", struct{}{})
+	}
+	if len(moved) > 0 && err == nil {
 		log.Printf("moved the keys in feeds.json (%s) into %s. The old file is feeds.json.imported: it still has them. An older TradeCraft needs it under its old name, so delete it when you won't go back to one",
 			strings.Join(moved, ", "), BackendName(k.Backend()))
-		s.events.Broadcast("sources", struct{}{})
 	}
 }
 
@@ -346,7 +356,7 @@ func (s *Server) useKeys() {
 	// The user unlocked the store after a request had stopped waiting for it: that provider's charts are asked anew.
 	k.OnLate(func(id string) {
 		if providers.Lookup(id) != nil {
-			providers.KeyChanged(id)
+			providers.KeyArrived(id)
 			s.events.Broadcast("sources", struct{}{})
 		}
 	})
