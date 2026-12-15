@@ -10,7 +10,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-parity-design.md` ("Stages", row 5: "Installers and the ArtCraft launcher request … Includes the web version in the server packages"; "How it is built": "Delivery: the page is built into the server program, compressed. The start scripts and the release workflow build it first"; anti-goals: nothing that looks licensed but isn't). `docs/superpowers/specs/2026-12-06-native-desktop-design.md` ("Packaging", all of it; "Data folder"; "Desktop and headless binaries"; "UI building blocks": notifications, the macOS menu's About; "Rendering and text": the OFL text in every package and in `NOTICE`; "Decisions to confirm" 1, 4, 5). `docs/superpowers/specs/2026-12-09-data-sources-design.md` ("Keys … where keys are stored": go-keyring "until binaries are signed (stage 5); then reconsider"; "Terms and attribution, in the app"; "A server on another machine": pairing; Risks and decision 15: the fixture). The ArtCraft launcher's rules as they stand on 2026-12-09 (see "The launcher's rules, checked"). Stage 1b's decisions 3 and 4 (the CLI's paths and the first-run import wait for stage 5), stage 3's PR 2 (launch at login: `SMAppService` once bundled), stage 4's decision 9 (Windows toasts and native macOS notifications wait for stage 5), stage 1c's W11 (the release workflow runs `go generate ./internal/webapp` first).
 
-Claims about code were checked against `main` at `ddcf4df` and `origin/web/stage-1c` at `84713eb`. Each task's first reading step checks them again against what has merged by then; stage 4 changes several of the files named here.
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3's PRs 1 to 8, 10 and 11, stage 1c and this stage's PRs 0 and 1 are in). What changed:
+>
+> - PR 0 and PR 1 are built. The order above "Files stage 5 shares" starts at PR 4, which waits for nothing.
+> - Stage 3's login package is `internal/desktop/autostart`, and its `ID` is already the bundle id of decision 14. Changing the id means changing it there too, and a LaunchAgent registered under the old one stays behind.
+> - Stage 3 put Launch at login and Proxy… in the main menu and not in a section of the Settings dialog. PR 2's rows follow them there.
+> - The desktop now has windows, each with tabs and a shell per tab (`cmd/tradecraft-desktop/windows.go`). What PR 2 adds once per app (the update check, native notifications, the first-run screen) belongs to `desktop`, not to a shell.
+>
+> **Ruled by the orchestrator, 2026-12-15:** the two-track limit is replaced by the owner's rule of 2026-12-15 ("Order"); PRs 4, 5, 6, 7 and 3 stay in order because of `release.yml`. The import is offered on the first run only (PR 2). Decision 5's switch is in the main menu.
+
+Claims about code were checked against `main` at `ddcf4df` and `origin/web/stage-1c` at `84713eb` on 2026-12-09, and again against `main` at `eb48466e` on 2026-12-15. Each task's first reading step checks them again against what has merged by then; stage 4 changes several of the files named here.
 
 ## In and out
 
@@ -50,7 +59,7 @@ Each is the plan's call, stated so that the owner can overrule it. "Cost" is wha
 2. **One universal macOS `.dmg`,** no per-architecture disk images. The launcher looks for `macos-universal` first on both Mac architectures, and a visitor's browser can't reliably tell Apple silicon from Intel, so one file serves both. The server and CLI zips are per architecture, since they are bare binaries. Cost: two more `.dmg` jobs.
 3. **Linux packages:** AppImage, `.deb`, `.rpm`, `.pkg.tar.zst` (nFPM makes the last three from one file) and the tarball, for x86_64 and aarch64. The launcher picks the distribution's own format, then the AppImage; inside its own Flatpak it unpacks the tarball. No `.flatpak` bundle or Snap: each needs its own build system and runtime, and the tarball covers the launcher's sandbox. Cost: a Flatpak manifest and a job.
 4. **Windows arm64 and Linux aarch64 ship from the first release** (the desktop design's decision 4 left this open). Windows arm64 is a cross-compile without cgo; Linux aarch64 uses the free `ubuntu-22.04-arm` runner. Cost: two matrix rows.
-5. **No self-replacing auto-update.** The desktop app checks GitHub's latest release at most once a day and shows "TradeCraft X.Y.Z is available" with a link to the landing page; Settings turns it off; the server never checks. Replacing a running signed app safely needs an update framework per OS (Sparkle, MSI repair, AppImageUpdate) and signing keys the project doesn't have; the launcher, package managers and the notice cover updates. TradingView Desktop updates itself; this is a stated difference. Cost: a per-OS updater.
+5. **No self-replacing auto-update.** The desktop app checks GitHub's latest release at most once a day and shows "TradeCraft X.Y.Z is available" with a link to the landing page; a "Check for updates" switch in the main menu, with the desktop's other settings, turns it off (ruled by the orchestrator, 2026-12-15); the server never checks. Replacing a running signed app safely needs an update framework per OS (Sparkle, MSI repair, AppImageUpdate) and signing keys the project doesn't have; the launcher, package managers and the notice cover updates. TradingView Desktop updates itself; this is a stated difference. Cost: a per-OS updater.
 6. **First version `v0.1.0`,** the number `server.Version` and `cli.Version` already carry. Release candidates are `v0.1.0-rc.N`, kept as draft pre-releases that the repository's members download with `gh`, and deleted once `v0.1.0` is out; nothing is public before the owner publishes `v0.1.0`. Cost: none.
 7. **Linux builds on Ubuntu 22.04** (glibc 2.35), so the binaries run on Debian 12, Ubuntu 22.04 and later, Fedora 36 and later. That rules out RHEL, Rocky and AlmaLinux 9 (glibc 2.34), Debian 11 and Ubuntu 20.04 (2.31) and older systems; the `.rpm` declares `glibc >= 2.35` so they are refused at install, and the README and page send them to `tradecraft-server` (static, no glibc) and the browser. Cost: none until 22.04 runners retire.
 8. **Installed copies keep their bar cache in the OS's cache folder** (`os.UserCacheDir()/TradeCraft`: `~/Library/Caches/TradeCraft`, `%LocalAppData%\TradeCraft`, `~/.cache/TradeCraft`), not in the data folder: the default cap is 2 GB, and `%AppData%` roams with Windows profiles while `~/Library/Caches` stays out of Time Machine. Checkouts, portable copies and `TRADECRAFT_ROOT` keep `data/cache`. Cost: one field in `paths.Home`.
@@ -123,6 +132,7 @@ Unchanged from the desktop design's rules (`internal/paths`), stated here becaus
 | Unsigned (macOS: ad-hoc) downloads until the owner provides signing | Owner's list, 1 and 2 |
 | The About dialog lists open-source licences and data notices | Licences and the data design's terms |
 | A server-only download and a Docker image | TradeCraft serves its web version itself (parity design) |
+| An earlier folder can be imported on the first run only, not into an app that has data | The state, the server and the lock are open on the folder while the app runs (ruled by the orchestrator, 2026-12-15) |
 
 ## Review Focus
 
@@ -136,14 +146,15 @@ The inputs and conditions the specs don't spell out that are most likely to bite
 
 ## What stage 5 needs from stages 1c to 4
 
+- **PRs 0 and 1 are merged** (#52 and #40), and so is stage 1c (#19). PR 4 needs nothing else and can start. The lines on PR 0 and PR 1 below are what they waited for.
 - **PR 0** waits for the open pull requests that carry golden images or measurements on the fixture: #19 (stage 1c), #20, #26, #29, #31, #33 (stage 2) and #28 (stage 3 PR 1 in the page). Later stage 2, 3 and 4 pull requests are cut after it and draw on the generated bars. From stage 2's code: stage 2's joined branch (`origin/app/stage-2-join`) holds 220 chart and 240 shell golden images (`internal/desktop/chart/testdata/golden`, `internal/desktop/shell/testdata/golden`); PR 0 redraws every one.
 - **PR 1** needs nothing unmerged and can start now.
 - **PRs 4, 5, 6 and 7** wait for stage 1c (#19): the release's `page` job and the server's `/app` need `internal/webapp`.
 - **PR 3** waits for #19 and stage 4's PR 2 (`tradecraft keys`, the `secrets.json` fallback, `TC_KEY_*`, the subcommand dispatch in `cmd/tradecraft`), and comes after PR 7 because it adds the Docker job to `release.yml`.
 - **PR 2** opens with the About dialog (R7), which waits for stage 4's PR 7 (the main menu and dialog registries) and PR 12 (FRED's notice).
-- **PR 2** as a whole waits for all of stage 4: native notifications replace stage 4's `internal/desktop/notify` backends (T29), the first-run import uses `gioui.org/x/explorer` (stage 4 PR 7) and `internal/keys` (stage 4 PR 2), the cache folder moves `internal/barstore`'s root (stage 4 PR 4), launch at login extends stage 3's PR 2.
-- **PR 8** needs PR 0 (screenshots on generated bars), PR 2, PR 3 (the self-hosting section) and PR 7 (the full asset list). It is tested against a recorded release; the deployed page shows the no-release variant until `v0.1.0` is published.
-- **PR 9** needs every other stage 5 pull request and stage 4 merged: the first release is the app with stage 4 in it.
+- **PR 2** as a whole waits for all of stage 4: native notifications replace stage 4's `internal/desktop/notify` backends (T29), the first-run import uses `gioui.org/x/explorer` (stage 4 PR 7) and `internal/keys` (stage 4 PR 2), the cache folder moves `internal/barstore`'s root (stage 4 PR 4), launch at login extends stage 3's PR 2 (`internal/desktop/autostart`).
+- **PR 8** needs PR 0 (merged; screenshots on generated bars), PR 2, PR 3 (the self-hosting section) and PR 7 (the full asset list). It is tested against a recorded release; the deployed page shows the no-release variant until `v0.1.0` is published.
+- **PR 9** needs every other stage 5 pull request and stage 4 merged: the first release is the app with stage 4 in it. Stage 3's PR 9 (templates) and PR 12 (the page and the checks) aren't merged yet either, and come before it.
 
 ## Pull requests
 
@@ -167,20 +178,18 @@ Each has its own branch, cut from `main` when what it needs has merged.
 ### Order, and what can run side by side
 
 ```
-now:                                   track A: PR 1
-after #19:                             track A: PR 4 ── PR 5 ── PR 6 ── PR 7
+merged:                                PR 0 (#52), PR 1 (#40)
+now:                                   track A: PR 4 ── PR 5 ── PR 6 ── PR 7
 after stage 4's PR 2 and PR 7:         track A: PR 3
-after #19, #20, #26, #29, #31, #33, #28: track B: PR 0
 after stage 4:                         track B: PR 2 ── PR 8 (needs PR 0, PR 3 and PR 7)
 after both tracks:                     PR 9
 ```
 
-- **The two-track limit counts both stages.** While stage 4 runs two tracks, stage 5 waits; with one stage 4 track running, one stage 5 track runs beside it.
+- **The owner's rule of 2026-12-15: as many tracks at once as quality allows, across all stages.** Stage 4's overview ("Order") says how the orchestrator applies it. PRs 4, 5, 6, 7 and 3 stay in this order because each edits `release.yml`. A file that the lines below name as shared with stage 4 means the second of the two waits. One is close: PR 4 and stage 4's PR 2 both add a package to the `core` job's list in `.github/workflows/desktop.yml`.
 - **Files stage 5 shares with stage 4 and stage 1c,** a few lines each at a named place, for the controller to merge when the second lands: `internal/server/server.go` (PR 1's version line, PR 3's `HostPairing` and context mark; stage 4's PRs 3 and 4 add start-up lines, stage 1c changes it too); `internal/server/pairing.go` (PR 3; stage 4's PR 12 adds pairing rows through routes); `cmd/tradecraft/main.go` (PR 1's `-version`, PR 3's flags; stage 4's PR 2 adds `keys`, stage 1c changes start-up); `internal/cli/commands.go` (PR 1's `version`; stage 4's PR 2 adds `keys`); the providers' `TradeCraft/<version>` User-Agent (PR 1's `version.UserAgent()`; stage 4's PR 1 declares the headers); `internal/desktop/shell/golden_test.go` and the golden images (PR 0; stage 2's later PRs and stage 3 and 4 add cases). PR 0 no longer touches `internal/providers`: the file names stay.
 - **Track A is one PR after another** because PRs 4 to 7 and then 3 each add jobs to `release.yml`. PR 0 is in track B because it waits for the open stage 1c, 2 and 3 pull requests, not for stage 5's.
 - **Files both tracks change,** a few lines each: `README.md`; `NOTICE` (PR 0's fixture sentence, PR 1's notices line); `.github/workflows/desktop.yml` (PR 0's fixture check in the macOS job, PR 1's notices check, PR 3's `docker` job, PR 4's `actionlint`).
 - **Comparing with TradingView** happens only in R7 (the About window, on TradingView Desktop through Computer Use). Nothing else in stage 5 has a TradingView counterpart.
-- **When quota is tight,** track B waits for track A; the order inside each track stays.
 
 ## File map
 
@@ -194,7 +203,7 @@ after both tracks:                     PR 9
 | `internal/desktop/shell/about.go` | The About dialog | 2 |
 | `internal/paths/paths.go`, `internal/cli/backend.go` | The cache folder; the CLI on `internal/paths` | 2 |
 | `internal/desktop/shell/firstrun.go`, `internal/importhome/` | The first-run import | 2 |
-| `internal/desktop/notify/native_darwin.m`, `native_windows.go`, `internal/desktop/login/smapp_darwin.m` | Native notifications, launch at login | 2 |
+| `internal/desktop/notify/native_darwin.m`, `native_windows.go`, `internal/desktop/autostart/smapp_darwin.m` | Native notifications, launch at login | 2 |
 | `internal/update/`, `internal/desktop/shell/updatenotice.go` | The update notice | 2 |
 | `internal/server/pairing.go`, `pairing_page.go`, `server.go`, `cmd/tradecraft/main.go` | The host pairing code, `TC_HOST_NAME` | 3 |
 | `build/release/docker/` (`Dockerfile`, `compose.yaml`, `compose.network.yaml`, `smoke.sh`), `build/release/server/` | Docker and the server archive's extras | 3 |
@@ -216,7 +225,7 @@ Defined in the task named; later tasks use them as written.
 - `notices` (R6): `Text() string`, `Modules() []Module`, `Module{Path, Version, License string}` (`License` an SPDX expression); route `GET /licenses` (R6).
 - `paths` (R9): `Home.CacheDir string`, filled by `Resolve` from `Home.Kind` (`Installed`: `Env.UserCacheDir()/TradeCraft`; else `DataDir/cache`), `Env.UserCacheDir func() (string, error)`.
 - `importhome` (R10): `Source(picked string) (string, error)`, `Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*keys.Keys, error)) (Report, error)`, `Report{From string; Files, Keys, KeysToEnter []string}`, `ErrNotTradeCraft`, `ErrHasState`.
-- `notify` (R11): `Desktop.Native() bool`; stage 3's login package keeps its names and gains the `SMAppService` path, `$APPIMAGE` and the translocation check.
+- `notify` (R11): `Desktop.Native() bool`; stage 3's `internal/desktop/autostart` keeps its names (`Enabled(exe)`, `Set(on, exe)`, `ID`) and gains the `SMAppService` path, `$APPIMAGE` and the translocation check.
 - `update` (R12): `Checker`, `New(Options) *Checker`, `Options{Repo, Current string; Client *http.Client; Every time.Duration; Now func() time.Time; State string}`, `Checker.Check(ctx) (Release, bool, error)`, `Release{Version, URL string}`.
 - `server` (R14): `Config.HostPairing bool`, `Pairing.HostCode() (string, time.Time)`, `Browser.Host bool`; `POST /api/pairing/host-code`; flags `-host-pairing` (`TC_HOST_PAIRING`), `-host-name` (now also `TC_HOST_NAME`).
 - `build/release` (R17): `Asset{App, Version, OS, Arch, Kind string}`, `(Asset).Name() string`, `ParseLikeLauncher(name, stem string) (Asset, bool)`, `WriteSums(dir string) error`, `BuildInfo{Version, Commit, Go, PageSHA256 string; MacSigned bool; WindowsSigning string}`.

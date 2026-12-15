@@ -10,6 +10,12 @@
 
 **Spec:** desktop design ("Rendering and text": the OFL text in every package and in `NOTICE`); data design (User-Agent `TradeCraft/<version>`); parity design (anti-goals: nothing that looks licensed but isn't); Apache-2.0 §4(d) (a NOTICE file of an Apache-licensed work travels with it); overview decision 17.
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e`. This pull request is merged (#40) and the plan below is its record. What the later plans need to know:
+>
+> - `internal/version` has the names planned here. A build from an edited checkout adds `+dirty` to its commit; a release build sets `Commit` with `-ldflags` and never shows it.
+> - `build/notices/overrides.txt` names a file and the hash of its text, not a module alone, and can add a file the walk misses (`<module> +<file>`). Any pull request that adds or updates a dependency runs `go run ./build/notices` and commits `internal/notices/THIRD_PARTY_NOTICES.txt`, since the `core` job checks it.
+> - `/licenses` is answered in `Server.ServeHTTP` before the pairing gate and after the host-name check.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
