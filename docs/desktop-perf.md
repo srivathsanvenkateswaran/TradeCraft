@@ -382,7 +382,18 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit a14e855c, wit
 | Shell, 16 charts replaying at 10x | 235 at 20 s, 235 at 29 s | 2247.24 ms of CPU, 152 frames |
 | Shell, 16 charts replaying at 10x, EMA 21 on each | 237 at 20 s, 238 at 29 s | 2711.98 ms of CPU, 163 frames |
 
-About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps. That run didn't time frames while playing, so until the timed run the 8 ms frame bound rests on `TestReplayOpBuildBudget`'s op build p99.
+About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps.
+
+The first timed run, on 2026-12-15 at commit c0e6af34 with the load average about 7, missed the bound:
+
+| Run | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 87 of 100 | 1.00 | 13.40 ms | 19.57 ms | 227 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 75 of 100 | 1.00 | 13.08 ms | 20.23 ms | 269 |
+
+Where a step's time goes, from a CPU profile of `TestReplayOpBuildBudget` (16 charts at 2×, every chart on its own window): the 16 charts' Layout is about half of it, their body builds and the axes; a quarter was the chart's time-axis work after the cut moved (`computeScales`, `axisTimes`), and most of that was clearing newly allocated memory: every step made each chart's display again in new arrays, filled the time axis' weights of all its 3,000 bars again and made the bars to come and their weights again in new arrays; an eighth was `SetReplay` itself; the legends' and price tags' text is most of the rest. Since then a step makes the display in the old one's arrays, a cut that moves on keeps the times and weights of the bars before it and fills only the new ones', and the bars to come grow the times' own array once instead of a new one each time. In-process, under the same load, a step's op build went from p50 2.5 to 2.9 ms and p99 3.0 to 5.7 ms (three runs) to p50 2.1 to 2.3 ms and p99 2.6 to 2.8 ms.
+
+That is far under the 13.4 ms the window measured. The window's run also timed the frames while the charts still waited for their windows of older bars, which load as the replay starts (87 steps shown of 100 says it waited), so `-replay` now starts timing at the first step after every chart has its bars and prints the time until then apart. Whether the rest of the gap is the window's own (its GPU submission is the 6 ms between build and frame p99) or the load the run had takes a run on the reference Mac with a low load.
 
 ## Generated fixture
 

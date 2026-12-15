@@ -44,8 +44,17 @@ func (c *Chart) SetReplay(r *Replay) {
 	c.dataVer++
 	c.marksChanged()
 	c.hold, c.drag = hold{}, axisDrag{}
-	c.disp = buildDisplay(c.disp.typ, c.rawBars(), c.data.Shift)
-	c.setWeights(0)
+	// A step of a replay mostly moves the cut on by a bar: the bars before the old cut are the same, in the
+	// same array, and so are their times and time-axis weights, which only the new bars need. The display is
+	// made again in the arrays of the old one, so that a step allocates nothing for it.
+	old, raw := c.disp, c.rawBars()
+	first := 0
+	if !old.typ.rebuilt() && len(old.bars) > 0 && len(raw) > 0 && &old.bars[0] == &raw[0] &&
+		len(old.times) > 0 && old.times[0] == raw[0].Time+c.data.Shift {
+		first = min(len(old.bars), len(raw))
+	}
+	c.disp = buildDisplayInto(old.typ, raw, c.data.Shift, &old)
+	c.setWeights(first)
 	c.view.N = len(c.disp.bars) // with the same RightOffset: the cut's bar where the last one was
 	if c.view.Width > 0 {
 		c.view.SetWidth(c.view.Width)

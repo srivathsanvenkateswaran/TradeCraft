@@ -3,6 +3,7 @@ package shell
 import (
 	"image"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,8 +35,14 @@ func replayingSixteen(t *testing.T) *testShell {
 	})
 	waitForAll(t, ts)
 	ts.rp.sess.All = true
+	var start []time.Duration // the frames that show the start, the windows of older bars among them
+	ts.frameTimes = &start
 	ts.replayFrom(replay.End(bars[len(bars)-20000].Time, fixture.Tf), 0)
 	waitReplay(t, ts)
+	ts.frameTimes = nil
+	if len(start) > 0 {
+		t.Logf("the start: %d frames, the longest %v", len(start), slices.Max(start))
+	}
 	for _, sl := range ts.slots {
 		if _, ok := sl.chart.Replay(); !ok {
 			t.Fatal("a chart doesn't replay")
@@ -67,6 +74,8 @@ func TestReplayOpBuildBudget(t *testing.T) {
 		builds[i] = sl.chart.BodyBuilds()
 	}
 	at := ts.rp.sess.At
+	var all []time.Duration // every frame's, as the measured window's -replay times them
+	ts.frameTimes = &all
 	for range steps {
 		was := ts.rp.sess.At
 		ts.w.Advance(100 * time.Millisecond)
@@ -88,8 +97,10 @@ func TestReplayOpBuildBudget(t *testing.T) {
 			t.Errorf("chart %d built its body %d times in %d steps", i, d, taken)
 		}
 	}
+	ts.frameTimes = nil
 	p99 := shellPercentile(times, 99)
-	t.Logf("%d steps of 16 charts: op build p99 %v, of at most %v", taken, p99, bound)
+	t.Logf("%d steps of 16 charts: a step's op build p50 %v, p99 %v, of at most %v; all %d frames p99 %v", taken,
+		shellPercentile(times, 50), p99, bound, len(all), shellPercentile(all, 99))
 	if p99 > bound {
 		t.Errorf("a step's frame takes %v at the 99th percentile, over %v", p99, bound)
 	}

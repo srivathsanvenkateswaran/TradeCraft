@@ -12,13 +12,14 @@ import (
 const replayFor = 10 * time.Second
 
 // replayBench is -replay's measurement of the measured shell (perf.sh replay): it plays the layout's replay at
-// its speed once the charts show, and from the first step that shows for replayFor it times each frame, as the
-// pan benchmark does, and counts the steps shown against those the speed asks for and the charts' body builds
+// its speed once the charts show, and from the first step that shows once every chart has its bars, for
+// replayFor, it times each frame, as the pan benchmark does, and counts the steps shown against those the speed asks for and the charts' body builds
 // per step. Then it prints BENCH lines and ends the window.
 type replayBench struct {
-	speed  float64
-	played bool
-	start  time.Time // the first step shown; zero before
+	speed    float64
+	played   bool
+	playedAt time.Time
+	start    time.Time // the first step shown; zero before
 	// What the shell had counted at the start.
 	steps0, builds0 int
 	build, frame    []time.Duration
@@ -32,7 +33,7 @@ func (b *replayBench) beforeFrame(s *shell.Shell) {
 		return
 	}
 	s.PlayReplay(b.speed)
-	b.played = true
+	b.played, b.playedAt = true, time.Now()
 }
 
 // frameDone takes a frame that took build to lay out and total with its submission, and reports whether the
@@ -42,10 +43,13 @@ func (b *replayBench) frameDone(s *shell.Shell, build, total time.Duration) bool
 		return false
 	}
 	now := time.Now()
-	steps, charts, builds := s.ReplayStats()
+	steps, charts, builds, ready := s.ReplayStats()
 	if b.start.IsZero() {
-		if steps > 0 {
+		// From the first step that shows once every chart has its window of older bars: the replay as it
+		// plays on, without the start's pages and loads, whose time is printed apart.
+		if steps > 0 && ready {
 			b.start, b.steps0, b.builds0, b.last = now, steps, builds, now
+			fmt.Printf("BENCH replay start %s\n", ms(now.Sub(b.playedAt)))
 		}
 		return false
 	}

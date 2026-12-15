@@ -341,6 +341,8 @@ type testShell struct {
 	seenQuotes unsafe.Pointer
 	// layoutTook is how long the shell's Layout took in the last frame (perf_test.go).
 	layoutTook time.Duration
+	// frameTimes, when not nil, gets layoutTook of every frame (replay_perf_test.go).
+	frameTimes *[]time.Duration
 }
 
 // chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.
@@ -423,6 +425,9 @@ func openShellOn(t *testing.T, store *state.Store, prefs *memPrefs, size image.P
 		start := time.Now()
 		ts.Layout(gtx)
 		ts.layoutTook = time.Since(start)
+		if ts.frameTimes != nil {
+			*ts.frameTimes = append(*ts.frameTimes, ts.layoutTook)
+		}
 	})
 	return ts
 }

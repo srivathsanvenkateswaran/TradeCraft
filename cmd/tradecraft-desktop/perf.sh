@@ -37,7 +37,7 @@
 # (docs/desktop-perf.md, "Stage 3: many charts").
 #
 # With replay it measures the app's whole window (-shell -grid 16c4 -replay 10) with 16 charts replaying together
-# from 20,000 bars back, each asking for its own window and pages: from the first step shown, for 10 s, each
+# from 20,000 bars back, each asking for its own window and pages: the time until every chart has its window, and from the first step shown after that, for 10 s, each
 # frame's build and its total with the submission, as the pan benchmark times them, the steps shown against
 # the 100 that 10 a second asks for, and the body builds per chart and step; without indicators and with an
 # EMA 21 on every chart (docs/desktop-perf.md, "Stage 3: bar replay").
@@ -278,6 +278,8 @@ shell_replay() {
 	finish
 	said '^BENCH replay' || die "the app ended before it measured the replay"
 	[ "$peak" -gt 0 ] || die "no footprint while it replayed"
+	number 'BENCH replay start @ms'
+	ready=$n
 	number 'BENCH replay .* steps=@ .*'
 	steps=$n
 	number 'BENCH replay .* expected=@ .*'
@@ -287,7 +289,7 @@ shell_replay() {
 	number 'BENCH build.* p99=@ms .*'
 	build=$n
 	number 'BENCH frame.* p99=@ms .*'
-	row "$name" "$steps of $expected" "$builds" "$build ms" "$n ms" "$peak"
+	row "$name" "$ready ms" "$steps of $expected" "$builds" "$build ms" "$n ms" "$peak"
 }
 
 # shell_idle measures a window idle: the run's name, then the flags.
@@ -307,8 +309,8 @@ if [ "$section" = grid ]; then
 	exit 0
 fi
 if [ "$section" = replay ]; then
-	row 'Run' 'Steps shown of expected' 'Body builds per chart and step' 'Build p99' 'Frame p99' 'Peak footprint, MB'
-	row --- ---: ---: ---: ---: ---:
+	row 'Run' 'Until every chart had its bars' 'Steps shown of expected' 'Body builds per chart and step' 'Build p99' 'Frame p99' 'Peak footprint, MB'
+	row --- ---: ---: ---: ---: ---: ---:
 	shell_replay 'Shell, 16 charts replaying at 10x' -grid 16c4 -replay 10
 	shell_replay 'Shell, 16 charts replaying at 10x, EMA 21 on each' -grid 16c4 -replay 10 -indicators ema:21
 	exit 0

@@ -615,17 +615,23 @@ func (s *Shell) closeReplay() {
 	}
 }
 
-// ReplayStats is how many steps of the replay have shown since the window opened, how many charts replay, and
-// how many times all the charts have built their bodies: what the measured shell's -replay counts. It is for
-// the goroutine that lays the shell out.
-func (s *Shell) ReplayStats() (steps, charts, bodyBuilds int) {
+// ReplayStats is how many steps of the replay have shown since the window opened, how many charts replay, how
+// many times all the charts have built their bodies, and whether every chart that replays has its bars and
+// no page on its way: what the measured shell's -replay counts. It is for the goroutine that lays the shell out.
+func (s *Shell) ReplayStats() (steps, charts, bodyBuilds int, ready bool) {
+	ready = s.rp.has
 	for _, sl := range s.slots {
 		bodyBuilds += sl.chart.BodyBuilds()
-		if s.replaying(sl) {
-			charts++
+		if !s.replaying(sl) {
+			continue
+		}
+		charts++
+		rs := &sl.replay
+		if d := sl.chart.Data(); d == nil || rs.shownFor != d || rs.waitLoad || rs.ask.kind != noPage || rs.lower.asked.kind != noPage {
+			ready = false
 		}
 	}
-	return s.rp.shown, charts, bodyBuilds
+	return s.rp.shown, charts, bodyBuilds, ready
 }
 
 // PlayReplay plays the open layout's replay at speed steps a second, as the toolbar's play does, without

@@ -32,8 +32,10 @@ func (c *Chart) axisTimes() []int64 {
 	if _, hi := c.view.Strict(); hi-(n-1) > len(c.future) || len(c.future) == 0 {
 		need := max(64, 2*(hi-(n-1)+int(math.Ceil(fullLabel/c.view.Spacing))))
 		c.future = scale.Future(c.future[:0], times, c.every(), need)
-		all := append(times, c.future...)
-		c.weights = append(c.weights[:n], make([]scale.Weight, len(c.future))...)
+		// The bars' times with those to come after them, in the times' own array, grown once for them.
+		c.disp.times = slices.Grow(c.disp.times, len(c.future))
+		all := append(c.disp.times, c.future...)
+		c.weights = resize(c.weights[:n], n+len(c.future))
 		scale.FillWeights(all, c.weights, n)
 		c.marks.SetPoints(c.weights, n)
 	}
