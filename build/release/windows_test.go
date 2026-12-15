@@ -124,6 +124,16 @@ func TestTheSameVersionUpgrades(t *testing.T) {
 	}
 }
 
+// A silent install must not restart the PC by itself, which is Windows Installer's default.
+func TestTheMSINeverRestartsThePC(t *testing.T) {
+	for _, p := range wxs(t).all("Property") {
+		if p.attr("Id") == "REBOOT" && p.attr("Value") == "ReallySuppress" {
+			return
+		}
+	}
+	t.Error("the MSI doesn't set REBOOT to ReallySuppress")
+}
+
 func TestTheShortcutCarriesTheAUMID(t *testing.T) {
 	p := wxs(t).all("ShortcutProperty")
 	if len(p) != 1 || p[0].attr("Key") != "System.AppUserModel.ID" || p[0].attr("Value") != "$(BundleId)" {

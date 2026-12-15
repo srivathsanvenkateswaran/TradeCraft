@@ -44,10 +44,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        n: [1, 2, 3, 4, 5, 6]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         exclude:
+          - { os: windows-11-arm, n: 4 }
           - { os: windows-11-arm, n: 5 }
           - { os: windows-11-arm, n: 6 }
+          - { os: windows-11-arm, n: 7 }
+          - { os: windows-11-arm, n: 8 }
+          - { os: windows-11-arm, n: 9 }
+          - { os: windows-11-arm, n: 10 }
+          - { os: windows-11-arm, n: 11 }
+          - { os: windows-11-arm, n: 12 }
+          - { os: windows-11-arm, n: 13 }
+          - { os: windows-11-arm, n: 14 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

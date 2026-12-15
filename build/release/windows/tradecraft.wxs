@@ -31,6 +31,10 @@
     <!-- The ArtCraft launcher finds the exe through the uninstall entry's InstallLocation. -->
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
 
+    <!-- Run silently, Windows Installer restarts the PC by itself when a file it replaces is in use, if only by
+         a virus scanner. With this it never does: it returns 3010, and the file is replaced at the next start. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="TradeCraft" />

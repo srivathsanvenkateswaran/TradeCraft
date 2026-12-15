@@ -230,8 +230,9 @@ try {
     $r.Install = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /l*v `"$log-install.log`"").ExitCode
     $exe = Join-Path $env:LOCALAPPDATA 'Programs\TradeCraft\tradecraft.exe'
     $r.Version = (& $exe -version | Out-String).Trim()
-    $r.Entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction Ignore |
-        Where-Object { $_.GetValue('DisplayName') -eq 'TradeCraft' }).Count
+    $r.Entries = @('HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft' |
+        ForEach-Object { Get-ChildItem "$_\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore } |
+        Where-Object { $_.GetValue('DisplayName') -eq 'TradeCraft' } | ForEach-Object { $_.Name })
     $r.Uninstall = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /l*v `"$log-uninstall.log`"").ExitCode
     $r.Left = Test-Path $exe
 } catch { $r.Error = "$_" }
@@ -256,7 +257,7 @@ if (Test-Path $result) {
     Assert ($r['Admin'] -eq $false) 'that user is no administrator'
     Assert ($r['Install'] -eq 0) 'the install succeeds'
     Assert ("$($r['Version'])".Contains($ReleaseVersion)) "the installed exe says it is $ReleaseVersion"
-    Assert ($r['Entry'] -eq 1) 'the uninstall entry is under HKCU'
+    Assert (@($r['Entries']).Count -eq 1) 'there is one uninstall entry'
     Assert ($r['Uninstall'] -eq 0 -and $r['Left'] -eq $false) 'the uninstall succeeds'
 }
 }
