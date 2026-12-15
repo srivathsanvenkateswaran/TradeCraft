@@ -57,7 +57,9 @@ func (f *follower) change(on, wait bool) {
 		stop := f.stop
 		f.stop = nil
 		f.mu.Unlock()
-		stop() // waits for a call that is under way, which doesn't take f.mu
+		// It waits for a call of the watch that is under way. That call takes showing and f.mu, neither of
+		// which is held here.
+		stop()
 		f.showing.Lock()
 		defer f.showing.Unlock()
 		f.mu.Lock()

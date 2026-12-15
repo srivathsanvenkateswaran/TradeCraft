@@ -374,8 +374,9 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 }
 
 // showThemeIn gives sh, a shell that was just made and is in its tab, the theme that ShowTheme told the others:
-// the system's appearance, which the windows follow. ShowTheme may be at work on another goroutine, so the theme is read again after it
-// was shown, until it is still the same: the last one that sh is told is the newest.
+// the system's appearance, which the windows follow. ShowTheme may be at work on another goroutine, so the
+// theme is read again after it was shown, until it is still the same: the last one that sh is told is the
+// newest.
 func (d *desktop) showThemeIn(sh *shell.Shell) {
 	for {
 		d.mu.Lock()
