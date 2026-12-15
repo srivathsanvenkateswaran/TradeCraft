@@ -113,7 +113,7 @@ func TestScanCommand(t *testing.T) {
 	if code != 0 {
 		t.Fatal(errOut)
 	}
-	var rows []scanRow
+	var rows []ScanRow
 	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 3 {
 		t.Fatalf("%v %s", err, out)
 	}

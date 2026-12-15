@@ -93,7 +93,7 @@ func procEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "QT_DATA_DIR", "QT_OFFLINE", "TRADECRAFT_URL", "TRADECRAFT_ROOT", "PORT", allowHooks:
+		case "QT_DATA_DIR", "QT_OFFLINE", "TRADECRAFT_URL", "TRADECRAFT_ROOT", "PORT", "TRADECRAFT_MCP_ALLOW_WEBHOOKS":
 			continue
 		}
 		env = append(env, kv)

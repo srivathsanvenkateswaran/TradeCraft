@@ -1,23 +1,76 @@
-package cli
+package mcpserver
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"tradecraft/internal/cli"
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/server"
+	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 	"tradecraft/web"
 )
 
+// Offline on the bundled fixtures, as package cli's tests.
+
+var repoRoot, testData string
+
+func TestMain(m *testing.M) {
+	httpx.Offline = true // read from QT_OFFLINE when the package loads, before TestMain runs
+	os.Setenv("QT_OFFLINE", "1")
+	os.Unsetenv("TRADECRAFT_URL")
+	os.Unsetenv("TRADECRAFT_ROOT")
+	wd, _ := os.Getwd()
+	repoRoot = filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+	dir, err := os.MkdirTemp("", "tradecraft-mcp-test")
+	if err != nil {
+		panic(err)
+	}
+	testData = dir
+	os.Setenv("QT_DATA_DIR", dir)
+	store.DataDir = dir
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func testPaths() cli.Paths { return cli.Paths{Root: repoRoot, DataDir: testData} }
+
+// testLocal finds no app: the user's own may listen on the ports it would ask.
+func testLocal() *cli.Local {
+	l := cli.NewLocal(testPaths(), version.Short())
+	l.FindApp = func(context.Context, string) string { return "" }
+	return l
+}
+
+func clearAlerts(t *testing.T) {
+	t.Helper()
+	os.Remove(filepath.Join(testData, "alerts.json"))
+	os.Remove(filepath.Join(testData, "alert-log.json"))
+}
+
+const emaCross = `{
+  "indicators": { "fast": { "id": "ema", "params": { "length": 9 } }, "slow": { "id": "ema", "params": { "length": 21 } } },
+  "entryLong": [{ "left": "fast", "op": "crossesAbove", "right": "slow" }],
+  "exitLong": [{ "left": "fast", "op": "crossesBelow", "right": "slow" }],
+  "stopLossPct": 5, "feePct": 0.1, "slippagePct": 0.05
+}`
+
 // connectMCP starts the MCP server on in-memory pipes and returns a connected client session
 // (the client's Connect runs initialize).
-func connectMCP(t *testing.T, b Backend) *mcp.ClientSession {
+func connectMCP(t *testing.T, b cli.Backend) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
@@ -117,7 +170,7 @@ func TestMCPInitializeAndListTools(t *testing.T) {
 func TestMCPMarketTools(t *testing.T) {
 	cs := connectMCP(t, testLocal())
 
-	var c Candles
+	var c cli.Candles
 	call(t, cs, "get_candles", map[string]any{"symbol": "btc", "limit": 5}, &c)
 	if c.Symbol != "BINANCE:BTCUSDT" || len(c.Rows) != 5 || len(c.Rows[0]) != 6 || c.Rows[4][0] != "2022-09-26" {
 		t.Fatalf("get_candles: %+v", c)
@@ -142,7 +195,7 @@ func TestMCPMarketTools(t *testing.T) {
 		t.Errorf("resolve_symbol: %+v", sym)
 	}
 
-	var inds []indicatorSummary
+	var inds []cli.IndicatorSummary
 	call(t, cs, "list_indicators", map[string]any{"query": "rsi"}, &inds)
 	if len(inds) == 0 || inds[0].ID != "rsi" {
 		t.Errorf("list_indicators: %+v", inds)
@@ -152,7 +205,7 @@ func TestMCPMarketTools(t *testing.T) {
 		t.Errorf("list_indicators lists %d, want at least the 89 built-ins", len(inds))
 	}
 
-	var comp Computed
+	var comp cli.Computed
 	call(t, cs, "compute_indicator", map[string]any{"indicator": "macd", "symbol": "btc", "params": map[string]any{"fast": 8}, "last": 4}, &comp)
 	if len(comp.Rows) != 4 || comp.Params["fast"] != 8.0 || strings.Join(comp.Columns, ",") != "time,close,hist,macd,signal" {
 		t.Errorf("compute_indicator: %+v", comp)
@@ -195,7 +248,7 @@ func TestMCPBacktestAndScan(t *testing.T) {
 	var strategy map[string]any
 	json.Unmarshal([]byte(emaCross), &strategy)
 
-	var bt BacktestSummary
+	var bt cli.BacktestSummary
 	call(t, cs, "backtest", map[string]any{"symbol": "btc", "strategy": strategy, "quantChecks": true, "maxTrades": 3}, &bt)
 	if bt.Symbol != "BINANCE:BTCUSDT" || bt.Bars != 1000 || len(bt.Trades) != 3 || bt.TotalTrades < 3 || len(bt.QuantChecks) == 0 {
 		t.Fatalf("backtest: %+v", bt)
@@ -222,7 +275,7 @@ func TestMCPBacktestAndScan(t *testing.T) {
 		t.Error("backtest without a symbol should be a tool error")
 	}
 
-	var rows []scanRow
+	var rows []cli.ScanRow
 	call(t, cs, "scan", map[string]any{
 		"symbols":    []string{"btc", "eth"},
 		"indicators": map[string]any{"rsi": map[string]any{"id": "rsi", "params": map[string]any{"length": 14}}},
@@ -299,18 +352,18 @@ func TestRemoteBackend(t *testing.T) {
 		srv.ServeHTTP(w, r)
 	}))
 	defer ts.Close()
-	b := NewRemote(ts.URL)
+	b := cli.NewRemote(ts.URL)
 	ctx := context.Background()
 
-	c, err := loadCandles(ctx, b, "btc", "1D", 3)
+	c, err := cli.LoadCandles(ctx, b, "btc", "1D", 3)
 	if err != nil || len(c.Candles) != 3 || c.Provider != "fixture" {
 		t.Fatalf("candles: %v %+v", err, c)
 	}
-	raw, err := b.Backtest(ctx, objJSON("symbol", "btc", "strategy", json.RawMessage(emaCross)))
+	raw, err := b.Backtest(ctx, cli.ObjJSON("symbol", "btc", "strategy", json.RawMessage(emaCross)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := summarizeBacktest(raw, 1); err != nil || s.Bars != 1000 {
+	if s, err := cli.SummarizeBacktest(raw, 1); err != nil || s.Bars != 1000 {
 		t.Fatalf("backtest: %v %+v", err, s)
 	}
 	if !sawWrite {
@@ -338,4 +391,186 @@ func TestRemoteBackend(t *testing.T) {
 	if len(list) != 0 {
 		t.Errorf("alerts after remove: %v", list)
 	}
+}
+
+// capBackend returns more rows and trades than the MCP tools pass on.
+type capBackend struct{ *cli.Local }
+
+func (capBackend) Screener(ctx context.Context, u string) (json.RawMessage, error) {
+	var rows []map[string]any
+	for i := range 300 {
+		rows = append(rows, map[string]any{"ticker": fmt.Sprint("T", i), "changePct": float64(i)})
+	}
+	return json.Marshal(rows)
+}
+
+func (capBackend) Calendar(ctx context.Context) (json.RawMessage, error) {
+	var rows []map[string]any
+	for i := range 300 {
+		rows = append(rows, map[string]any{"title": fmt.Sprint("E", i), "impact": "High"})
+	}
+	return json.Marshal(rows)
+}
+
+func (capBackend) Backtest(ctx context.Context, body []byte) (json.RawMessage, error) {
+	var trades []map[string]any
+	for i := range 300 {
+		trades = append(trades, map[string]any{"side": "long", "entryTime": 86400 * i, "exitTime": 86400*i + 1})
+	}
+	return json.Marshal(map[string]any{"symbol": "X", "tf": "1D", "bars": 1, "stats": map[string]any{}, "trades": trades})
+}
+
+func TestMCPOutputCaps(t *testing.T) {
+	cs := connectMCP(t, capBackend{testLocal()})
+	var sc struct {
+		Total     int   `json:"total"`
+		Truncated bool  `json:"truncated"`
+		Rows      []any `json:"rows"`
+	}
+	call(t, cs, "screener", map[string]any{"universe": "crypto", "limit": 1000}, &sc)
+	if len(sc.Rows) != 200 || sc.Total != 300 || !sc.Truncated {
+		t.Errorf("screener: %d rows of %d, truncated %v", len(sc.Rows), sc.Total, sc.Truncated)
+	}
+	sc.Truncated = false
+	call(t, cs, "calendar", map[string]any{"limit": 1000}, &sc)
+	if len(sc.Rows) != 200 || sc.Total != 300 || !sc.Truncated {
+		t.Errorf("calendar: %d rows of %d, truncated %v", len(sc.Rows), sc.Total, sc.Truncated)
+	}
+	var bt struct {
+		TotalTrades int   `json:"totalTrades"`
+		Truncated   bool  `json:"truncated"`
+		Trades      []any `json:"trades"`
+	}
+	call(t, cs, "backtest", map[string]any{"symbol": "x", "strategy": json.RawMessage(emaCross), "maxTrades": 500}, &bt)
+	if len(bt.Trades) != 200 || bt.TotalTrades != 300 || !bt.Truncated {
+		t.Errorf("backtest: %d trades of %d, truncated %v", len(bt.Trades), bt.TotalTrades, bt.Truncated)
+	}
+
+	cs = connectMCP(t, testLocal())
+	var c struct {
+		Truncated bool  `json:"truncated"`
+		Rows      []any `json:"rows"`
+	}
+	call(t, cs, "get_candles", map[string]any{"symbol": "btc", "limit": 5000}, &c)
+	if len(c.Rows) != 1000 || !c.Truncated {
+		t.Errorf("get_candles: %d rows, truncated %v", len(c.Rows), c.Truncated)
+	}
+}
+
+func TestMCPRawToolsCheckRequiredFields(t *testing.T) {
+	cs := connectMCP(t, testLocal())
+	ind := map[string]any{"rsi": map[string]any{"id": "rsi"}}
+	rule := map[string]any{"left": "close", "op": ">", "right": 1}
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"scan", map[string]any{"symbols": []string{"btc", "eth"}, "indicators": ind}, "rules"},
+		{"scan", map[string]any{"symbols": []string{"btc"}, "rules": []any{}}, "rules"},
+		{"scan", map[string]any{"symbols": []string{"btc"}, "rules": nil}, "rules"},
+		{"scan", map[string]any{"rules": []any{rule}}, "symbols"},
+		{"scan", map[string]any{"symbols": []string{"btc"}, "rules": []any{map[string]any{"left": "close", "op": ">"}}}, "right"},
+		{"backtest", map[string]any{"symbol": "btc"}, "strategy"},
+		{"backtest", map[string]any{"strategy": json.RawMessage(emaCross)}, "symbol"},
+		{"backtest", map[string]any{"symbol": "btc", "strategy": json.RawMessage(emaCross), "limit": "many"}, "limit"},
+		{"alerts_add", map[string]any{"symbol": "btc"}, "conditions"},
+		{"alerts_add", map[string]any{"symbol": "btc", "conditions": []any{rule, rule, rule, rule, rule, rule}}, "conditions"},
+	} {
+		text, isErr := callRaw(t, cs, c.tool, c.args)
+		if !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%s %v: error %v %s; want an error naming %s", c.tool, c.args, isErr, text, c.want)
+		}
+	}
+	// A strategy sent as a JSON string still works.
+	var bt map[string]any
+	call(t, cs, "backtest", map[string]any{"symbol": "btc", "strategy": emaCross}, &bt)
+}
+
+func TestMCPComputeChecksParams(t *testing.T) {
+	cs := connectMCP(t, testLocal())
+	for _, c := range []struct {
+		params map[string]any
+		want   string
+	}{
+		{map[string]any{"length": "abc"}, "must be a number"},
+		{map[string]any{"length": -5}, "at least 1"},
+		{map[string]any{"length": 2.5}, "whole number"},
+		{map[string]any{"source": "bogus"}, "must be one of"},
+		{map[string]any{"source": 3}, "must be one of"},
+		{map[string]any{"nope": 1}, `no input "nope"`},
+	} {
+		text, isErr := callRaw(t, cs, "compute_indicator", map[string]any{"indicator": "rsi", "symbol": "btc", "params": c.params, "last": 1})
+		if !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%v: %v %s; want %q", c.params, isErr, text, c.want)
+		}
+	}
+	var res struct {
+		Params map[string]any `json:"params"`
+	}
+	call(t, cs, "compute_indicator", map[string]any{"indicator": "rsi", "symbol": "btc", "params": map[string]any{"length": "21", "source": "hl2"}, "last": 1}, &res)
+	if res.Params["length"] != 21.0 || res.Params["source"] != "hl2" {
+		t.Errorf("numbers as text: %v", res.Params)
+	}
+}
+
+func TestMCPWebhooksNeedOptIn(t *testing.T) {
+	clearAlerts(t)
+	rule := []any{map[string]any{"left": "close", "op": ">", "right": 1}}
+	schemaHasWebhook := func(cs *mcp.ClientSession) bool {
+		res, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range res.Tools {
+			if tool.Name == "alerts_add" {
+				b, _ := json.Marshal(tool.InputSchema)
+				return strings.Contains(string(b), `"webhook"`)
+			}
+		}
+		t.Fatal("no alerts_add tool")
+		return false
+	}
+
+	t.Setenv(allowHooks, "")
+	cs := connectMCP(t, testLocal())
+	if schemaHasWebhook(cs) {
+		t.Error("alerts_add offers a webhook without the opt-in")
+	}
+	text, isErr := callRaw(t, cs, "alerts_add", map[string]any{"symbol": "btc", "conditions": rule, "webhook": "https://example.com/hook"})
+	if !isErr || !strings.Contains(text, allowHooks) {
+		t.Errorf("webhook without opt-in: %v %s", isErr, text)
+	}
+
+	t.Setenv(allowHooks, "1")
+	old := lookupIP
+	lookupIP = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		switch host {
+		case "hooks.example":
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		case "intranet.example":
+			return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}}, nil
+		}
+		return nil, fmt.Errorf("no such host")
+	}
+	defer func() { lookupIP = old }()
+	cs = connectMCP(t, testLocal())
+	if !schemaHasWebhook(cs) {
+		t.Error("the opt-in should offer webhook")
+	}
+	for _, bad := range []string{
+		"http://127.0.0.1:3777/api/shutdown", "http://localhost:3777/x", "http://[::1]/x", "http://10.0.0.5/x",
+		"http://192.168.1.1/x", "http://172.16.0.1/x", "http://169.254.169.254/latest", "http://0.0.0.0:3777/",
+		"http://100.64.0.1/", "https://intranet.example/hook", "ftp://example.com/x",
+	} {
+		if text, isErr := callRaw(t, cs, "alerts_add", map[string]any{"symbol": "btc", "conditions": rule, "webhook": bad}); !isErr {
+			t.Errorf("%s accepted: %s", bad, text)
+		}
+	}
+	for _, good := range []string{"https://hooks.example/abc", "https://93.184.216.34/hook"} {
+		if text, isErr := callRaw(t, cs, "alerts_add", map[string]any{"symbol": "btc", "conditions": rule, "webhook": good}); isErr {
+			t.Errorf("%s refused: %s", good, text)
+		}
+	}
+	clearAlerts(t)
 }
