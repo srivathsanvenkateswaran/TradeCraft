@@ -4,6 +4,7 @@
 //	tradecraft -open        start and open your browser
 //	PORT=4000 tradecraft    pick a port
 //	tradecraft -host 0.0.0.0     also answer other machines, once each browser is paired with a code
+//	tradecraft keys set finnhub  add a data key, typed without showing it (keys list, remove and test too)
 //	tradecraft -version          print the version (the release calls this binary tradecraft-server)
 package main
 
@@ -24,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"tradecraft/internal/cli"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
@@ -34,10 +36,23 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "keys" {
+		os.Exit(runKeys(os.Args[2:]))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// runKeys is `tradecraft keys …`: the user's data keys, on the data folder the server would use.
+func runKeys(argv []string) int {
+	home, err := paths.Resolve("", paths.OS())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return cli.KeysMain(cli.Paths{Root: home.Root, DataDir: home.DataDir}, argv, os.Stdin, os.Stdout, os.Stderr)
 }
 
 func run() error {
@@ -97,8 +112,11 @@ func run() error {
 	if usage != nil {
 		defer usage.Close() // srv.Stop does; this is for a start that fails, before the folder is freed
 	}
+	keyStore := server.OpenKeys()
+	defer keyStore.Close() // as for the counts
 	srv := server.New(server.Config{
 		Usage:     usage,
+		Keys:      keyStore,
 		Host:      *host,
 		Web:       ui,
 		App:       page,

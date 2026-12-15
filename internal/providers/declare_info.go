@@ -6,26 +6,11 @@ import (
 	"tradecraft/internal/series"
 )
 
-// The reference and news sources: CoinGecko without a key (internal/marketinfo's coin details), Forex
-// Factory's weekly calendar (screener.go) and the crypto news feeds (internal/marketinfo). None serves bars.
+// The keyless reference and news sources: Forex Factory's weekly calendar (screener.go) and the crypto news
+// feeds (internal/marketinfo). None serves bars.
 
 func init() {
 	minutes := series.Freshness{Kind: series.UnknownDelay, Reason: "updated every few minutes"}
-	Register(&source{
-		id: "coingecko",
-		declare: func(Plan) Declaration {
-			return Declaration{
-				Name:   "CoinGecko",
-				Serves: []Capability{{Class: Crypto, Kind: Fundamentals, Fresh: minutes}},
-				// (P): counted per IP, no published number without a key.
-				Limits:      []Limit{{Per: time.Minute, N: 10}},
-				Terms:       Terms{Attribution: "Data provided by CoinGecko"},
-				Interactive: true,
-				Rank:        50,
-				Hosts:       []string{"api.coingecko.com"},
-			}
-		},
-	})
 	Register(&source{
 		id: "forexfactory",
 		declare: func(Plan) Declaration {

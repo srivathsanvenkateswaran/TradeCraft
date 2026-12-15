@@ -64,7 +64,9 @@ func yahooBars(a barsAsk) []link {
 		// Yahoo's continuous series isn't TradingView's back-adjusted 1!, so it is a stand-in for history; its
 		// freshness is the futures' own (delayed), not a stand-in's.
 		return []link{{name: "Yahoo (delayed)", standIn: true, fn: ask(Futures[strings.TrimSuffix(t, "1!")].Yahoo, false)}}
-	case USStock, INStock, Global:
+	case INStock:
+		return []link{{name: "Yahoo", fn: ask(yahooIndia(a.s), false)}}
+	case USStock, Global:
 		return []link{{name: "Yahoo", fn: ask(t, false)}}
 	}
 	return nil

@@ -1,0 +1,2 @@
+[{"category":"company","datetime":1765700000,"headline":"A made-up headline","id":101,"image":"","related":"AAPL","source":"Example Wire","summary":"What it says.","url":"https://news.example/101"},
+ {"category":"company","datetime":1765600000,"headline":"An older one","id":100,"image":"","related":"AAPL,MSFT","source":"Example Wire","summary":"","url":"javascript:alert(1)"}]

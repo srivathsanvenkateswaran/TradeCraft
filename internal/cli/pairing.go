@@ -115,7 +115,7 @@ func revokePairing(e *env, id string) (int, error) {
 		if l.Paths.DataDir == "" {
 			return 0, l.Paths.errNoData()
 		}
-		app, unlock, err := l.alertWriter(e.ctx, "revoked no browser")
+		app, unlock, err := l.alertWriter(e.ctx, "no browser was unpaired")
 		if err != nil {
 			return 0, err
 		}

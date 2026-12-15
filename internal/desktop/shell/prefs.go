@@ -465,13 +465,13 @@ func (k *prefsKeeper) change(fn func(p *Prefs) bool) {
 // flush saves the preferences if they changed since the last save. A save that fails leaves them
 // changed, for the next flush. After close only close's own flush saves: a timer's that was waiting for
 // the lock does nothing.
-func (k *prefsKeeper) flush(closing bool) {
+func (k *prefsKeeper) flush(closing bool) error {
 	k.saving.Lock()
 	defer k.saving.Unlock()
 	k.mu.Lock()
 	if !k.dirty || k.store == nil || k.closed && !closing {
 		k.mu.Unlock()
-		return
+		return nil
 	}
 	b, err := json.Marshal(k.prefs)
 	bad := k.bad
@@ -491,6 +491,7 @@ func (k *prefsKeeper) flush(closing bool) {
 		k.mu.Unlock()
 		logf("shell: the preferences weren't saved: %v", err)
 	}
+	return err
 }
 
 // close saves what changed and stops later changes.

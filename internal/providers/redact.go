@@ -9,7 +9,7 @@ import (
 	"tradecraft/internal/httpx"
 )
 
-// Keys in URLs (the data design's rule): FRED and FMP take the key as a query parameter, so a URL is
+// Keys in URLs (the data design's rule): FRED takes the key as a query parameter, so a URL is
 // redacted before it reaches a log, an error, Health, a 502 text or a cache key. A key sent in a header is
 // left to the request; only text about the request is changed.
 

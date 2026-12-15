@@ -43,14 +43,14 @@ func (f *fakeDesktop) hooks() *DesktopHooks {
 			}
 			return f.setErr
 		},
-		SetProxy: func(raw string) error {
+		SetProxy: func(raw string) (string, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.proxyErr != nil && raw != "" {
-				return f.proxyErr
+				return "", f.proxyErr
 			}
 			f.proxies = append(f.proxies, raw)
-			return nil
+			return raw, nil
 		},
 	}
 }
@@ -331,5 +331,56 @@ func TestThePageShowsNone(t *testing.T) {
 	ts.w.Frame()
 	if savedTheme(ts) != "light" {
 		t.Errorf("settings.theme is %q", savedTheme(ts))
+	}
+}
+
+// The dialog opens with the proxy as it is saved, without its password, and says that one is kept. What Ok
+// saves is what the hook gives back, which has no password.
+func TestTheDialogShowsNoPassword(t *testing.T) {
+	f := &fakeDesktop{}
+	mem := &memPrefs{}
+	ts := desktopShell(t, "darwin", f, mem)
+	ts.cfg.Desktop.SetProxy = func(raw string) (string, error) {
+		f.proxies = append(f.proxies, raw)
+		return "socks5://me@host:1080", nil
+	}
+	ts.cfg.Desktop.ProxySaved = func(u string) bool { return u == "socks5://me@host:1080" }
+	press(t, ts.w, "Main menu")
+	press(t, ts.w, "Proxy…")
+	ts.w.Frame()
+	if ts.saw("password is saved") {
+		t.Error("a password is said to be saved before there is one")
+	}
+	ts.w.Type("socks5://me:secret@host:1080")
+	press(t, ts.w, "Ok")
+	ts.w.Frame()
+	if !slices.Equal(f.proxies, []string{"socks5://me:secret@host:1080"}) || ts.DesktopPrefs().Proxy != "socks5://me@host:1080" {
+		t.Fatalf("applied %v, saved %q", f.proxies, ts.DesktopPrefs().Proxy)
+	}
+	press(t, ts.w, "Main menu")
+	press(t, ts.w, "Proxy…")
+	ts.w.Frame()
+	if got := ts.desk.proxy.field.Text(); got != "socks5://me@host:1080" {
+		t.Errorf("the field opens with %q", got)
+	}
+	if !ts.saw("password is saved") || ts.saw("secret") {
+		t.Errorf("the dialog: %v", ts.w.Texts())
+	}
+	ts.Close()
+	if b, _ := mem.saved(); strings.Contains(string(b), "secret") {
+		t.Errorf("the preferences have the password: %s", b)
+	}
+}
+
+// Until the host has moved it, the preferences have the password. The dialog doesn't show it.
+func TestTheDialogHidesAPasswordThatIsntMoved(t *testing.T) {
+	ts := desktopShell(t, "darwin", &fakeDesktop{}, &memPrefs{})
+	ts.cfg.Desktop.ProxySaved = func(u string) bool { return u == "socks5://me@host:1080" }
+	ts.SetDesktopPrefs(func(p *DesktopPrefs) { p.Proxy = "socks5://me:secret@host:1080" })
+	press(t, ts.w, "Main menu")
+	press(t, ts.w, "Proxy…")
+	ts.w.Frame()
+	if got := ts.desk.proxy.field.Text(); got != "socks5://me@host:1080" || ts.saw("secret") || !ts.saw("password is saved") {
+		t.Errorf("the field has %q", got)
 	}
 }
