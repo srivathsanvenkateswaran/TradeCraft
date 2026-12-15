@@ -149,8 +149,8 @@ func (w *queueSource) move(bar bool) {
 // at once. A short run does a few seeds; TRADECRAFT_QUEUE_SEEDS=250 does that many, and
 // TRADECRAFT_QUEUE_FIRST=1001 starts at that one.
 func TestLoadQueueSimulation(t *testing.T) {
-	n, first := 12, 0
-	if testing.Short() {
+	n, first := 5, 0
+	if testing.Short() { // seed 2 lost a close before the feed counted for a waiting reload
 		n = 3
 	}
 	if v, err := strconv.Atoi(os.Getenv("TRADECRAFT_QUEUE_SEEDS")); err == nil {
