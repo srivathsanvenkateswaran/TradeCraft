@@ -11,6 +11,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -243,7 +244,7 @@ func (c *Chart) paintMark(gtx layout.Context, kind axisMarkKind, box image.Recta
 	if rr.Rect.Empty() {
 		paint.FillShape(gtx.Ops, col, clip.Rect(box).Op())
 	} else {
-		paint.FillShape(gtx.Ops, col, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, col, kept.RRect(rr))
 	}
 	if c.draw.recording {
 		c.draw.axisMarks = append(c.draw.axisMarks, axisMarkRec{kind, col, textCol, box, text})

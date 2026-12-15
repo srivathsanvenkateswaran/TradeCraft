@@ -16,6 +16,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 )
 
 // The navigation buttons at the foot of the chart (measurements 30.8, tradingview.com's controlBar): Zoom out,
@@ -212,7 +213,7 @@ func (c *Chart) navButtonAt(gtx layout.Context, f *frame, b navButton) {
 	if n.hot == b {
 		fill = th.NavButtonHover
 	}
-	paint.FillShape(ops, fill, clip.UniformRRect(r, n.radius).Op(ops))
+	paint.FillShape(ops, fill, kept.RRect(clip.UniformRRect(r, n.radius)))
 	at := op.Offset(r.Min.Add(image.Pt((r.Dx()-n.icon)/2, (r.Dy()-n.icon)/2))).Push(ops)
 	navIcons[b].Draw(gtx, unit.Dp(navIconSize), th.NavIcon)
 	at.Pop()

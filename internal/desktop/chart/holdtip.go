@@ -16,6 +16,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -146,7 +147,7 @@ func (c *Chart) drawHold(gtx layout.Context, f *frame) {
 	defer clip.Rect{Max: f.size}.Push(ops).Pop()
 	radius := f.px(holdRadius)
 	shadow(ops, f, h.box, radius, th.NavShadow, th.Bg)
-	paint.FillShape(ops, th.Tokens.FloatingBg, clip.UniformRRect(h.box, radius).Op(ops))
+	paint.FillShape(ops, th.Tokens.FloatingBg, kept.RRect(clip.UniformRRect(h.box, radius)))
 	name := th.Tokens.Text
 	if th.Tokens.Name == theme.Dark.Name {
 		name = theme.Hex("#dbdbdb") // 30.8
