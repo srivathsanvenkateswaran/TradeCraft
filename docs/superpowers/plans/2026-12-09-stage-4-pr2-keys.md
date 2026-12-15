@@ -125,7 +125,7 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error)
 
 **Interfaces:**
 - Consumes: `Register`, `source`, `Declaration`, the limiter (through `httpx.Before`, by `Declaration.Hosts`), `KeySource`, `version.UserAgent()` (`internal/version`; `httpx.Do` sends a browser's User-Agent unless the request's headers name another).
-- Produces: providers `finnhub`, `tiingo`, `coingecko` (the keyless CoinGecko that T1 registers in `declare_info.go` becomes this one's keyless plan, so its `keySet` stays nil and the key only changes the limits and the header). Functions PR 5 calls:
+- Produces: providers `finnhub`, `tiingo`, `coingecko` (the keyless CoinGecko that T1 registers in `declare_info.go` becomes this one's keyless plan, so its `keySet` is always true: `keyed` takes a source with `Fields` and no `keySet` for one whose key is missing; the key only changes the limits and the header). Functions PR 5 calls:
 
 ```go
 func finnhubQuote(ctx context.Context, ticker string) (Quote, error)
@@ -241,7 +241,9 @@ Added after the plan's review (2026-12-09): the data design's chains name both, 
 
 **Files:**
 - Create: `internal/providers/fmp.go`, `fmp_test.go`, `angelone.go`, `angelone_test.go`, `testdata/fmp/`, `testdata/angelone/`
-- Modify: nothing in `candles.go`: Angel One's `Rank` puts it between Upstox and Yahoo for `INStock`; `internal/providers/feeds.go` (`keyProviderRe`), `internal/server/routes_sources.go` (Angel One's `login` takes `{totp}`)
+- Modify: `internal/providers/feeds.go` (`keyProviderRe`), `internal/server/routes_sources.go` (Angel One's `login` takes `{totp}`)
+
+India's order (Upstox → Angel One → store → Yahoo) comes from Angel One's `Rank`, between Upstox's and Yahoo's in `INStock`.
 
 **Interfaces:**
 - Produces: providers `fmp` (field `apiKey`, in the URL, so every FMP URL passes `Redact`; 250 calls a day and 500 MB per 30 days as budgets; personal use only) and `angelone` (fields `apiKey`, `clientCode`, `pin`; the day's session from a login with the TOTP code the user types, which is never stored; limits from the data design, not confirmed: candles 3 a second, 180 a minute, 5,000 an hour; 3 socket connections).

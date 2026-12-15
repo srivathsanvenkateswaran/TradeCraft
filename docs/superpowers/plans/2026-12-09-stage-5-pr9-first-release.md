@@ -10,11 +10,17 @@
 
 **Spec:** parity design ("Stages", row 5: the ArtCraft launcher request); desktop design ("Packaging": community apps are added only after maintainer review and a launcher release; "Stages / 5": "then the request to the ArtCraft maintainers"); overview "Exit checks", decisions 6 and 21, owner's list 1 to 8.
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e`. What changed:
+>
+> - Stage 3's last two pull requests (9, templates, and 12, the page and the checks) aren't merged, and the first release needs them too.
+> - The README's "Limits" never listed installers. "The host peer" was the first version of PR 3 and is the host code now.
+> - The README calls the desktop app and `/app` "(preview)" in its headings. Whether `v0.1.0` still does is a line for the checklist.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-9-first-release`, cut from `main` once every other stage 5 pull request and stage 4 have merged.
+- Branch `app/stage-5-9-first-release`, cut from `main` once every other stage 5 pull request and stage 4 have merged, with stage 3's PRs 9 and 12.
 - **Candidates stay drafts.** `v0.1.0-rc.N` drafts are downloaded with `gh release download` by the repository's members and deleted after `v0.1.0` is out; nothing is published before the owner's click.
 - **The tag is made from `main`'s head** after this branch's checklist has merged, by the identity `git config user.email` returns, never set or overridden.
 - **Nothing about the owner** goes into the launcher request beyond what the repository already shows (its address and the byline the owner chooses).
@@ -31,7 +37,7 @@ The overview's apply. For this PR:
 **Files:**
 - Create: `docs/superpowers/checks/stage-5.md`
 
-- [ ] **Step 1: Write** the checklist from the overview's "Exit checks", one line per check with the system, the file, the steps and a box, split into what the agent checks on the reference Mac (the `.dmg` through Safari and Gatekeeper, the macOS server zip, Docker Desktop with `compose.yaml` and the host peer, the landing page built locally against the candidate) and what the owner checks (the MSI and portable zip on Windows 11, SmartScreen, a toast; the AppImage and `.deb` on a Linux desktop; an Intel Mac if at hand; a Raspberry Pi if at hand).
+- [ ] **Step 1: Write** the checklist from the overview's "Exit checks", one line per check with the system, the file, the steps and a box, split into what the agent checks on the reference Mac (the `.dmg` through Safari and Gatekeeper, the macOS server zip, Docker Desktop with `compose.yaml` and the host code, the landing page built locally against the candidate) and what the owner checks (the MSI and portable zip on Windows 11, SmartScreen, a toast; the AppImage and `.deb` on a Linux desktop; an Intel Mac if at hand; a Raspberry Pi if at hand).
 - [ ] **Step 2: Tag** `v0.1.0-rc.1` on `main` and push it. Expected: `release.yml` green, a draft pre-release with 29 assets, `SHA256SUMS.txt` and `build-info.json`.
 - [ ] **Step 3: Run** the agent's half of the checklist; ask the owner for theirs. Each failure is fixed in the file it belongs to, through a pull request, and a new candidate (`-rc.2`, …) is tagged; the checklist notes which candidate passed each line.
 - [ ] **Step 4: Commit** `git commit -m "Stage 5: the release checklist, with the candidate's results"` and merge the pull request when CI passes.
@@ -41,7 +47,7 @@ The overview's apply. For this PR:
 ### Task R34: `v0.1.0`
 
 **Files:**
-- Modify: `README.md` (the stage line: "Built so far" gains stage 5; "Limits" loses installers; the download section shows `v0.1.0`), `docs/superpowers/checks/stage-5.md` (the final's lines)
+- Modify: `README.md` (the stage line: "Built so far" gains stage 5; "Limits" has no line on installers today, and gains one for what the packages can't do yet; the download section shows `v0.1.0`), `docs/superpowers/checks/stage-5.md` (the final's lines)
 
 - [ ] **Step 1: Tag** `v0.1.0` on `main` and push it. Expected: a draft release, not a pre-release.
 - [ ] **Step 2: Check** the draft: `check` in the job, `gh release download` and `sha256sum -c SHA256SUMS.txt`, `gh attestation verify` on three assets, `build-info.json`'s signing as expected, the `.dmg` on the reference Mac and the MSI on the owner's PC once more.
