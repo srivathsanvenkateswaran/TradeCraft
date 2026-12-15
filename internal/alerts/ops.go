@@ -110,15 +110,34 @@ func operandFn(bars []series.Candle, get func(any) (func(int) float64, error), e
 			if e == nil || e.metric == nil {
 				return none, nil
 			}
-			points, err := e.metric(backtest.String(backtest.Prop(v, "financial")), backtest.String(backtest.Prop(v, "period")))
+			id, period := backtest.String(backtest.Prop(v, "financial")), backtest.String(backtest.Prop(v, "period"))
+			asked := id
+			if slices.Contains(derived, id) {
+				asked = epsMetric
+			}
+			points, err := e.metric(asked, period)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%s: %w", id, err)
 			}
 			times, values := make([]int64, len(points)), make([]float64, len(points))
 			for i, p := range points {
 				times[i], values[i] = p.Time, p.Value
 			}
 			s := stepped(bars, times, values)
+			switch id {
+			case "price_earnings":
+				for i, eps := range s {
+					if s[i] = math.NaN(); eps > 0 {
+						s[i] = bars[i].Close / eps
+					}
+				}
+			case "earnings_yield":
+				for i, eps := range s {
+					if s[i] = math.NaN(); bars[i].Close > 0 && !math.IsNaN(eps) {
+						s[i] = eps / bars[i].Close * 100
+					}
+				}
+			}
 			return func(i int) float64 { return s[i] }, nil
 		case "compare":
 			if e == nil || e.compare == nil {

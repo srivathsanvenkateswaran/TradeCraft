@@ -57,6 +57,15 @@ var valuationNames = map[string]string{
 	"buyback_yield": "Buyback yield %", "earnings_yield": "Earnings yield %",
 }
 
+// derived are the valuation figures worked out on each bar from the trailing earnings per share that the
+// market serves ("earnings_per_share_diluted", TradingView's id): P/E is the close over it, and the earnings
+// yield it over the close, in percent. No P/E is given where the earnings are 0 or less, as TradingView shows
+// none there.
+var derived = []string{"price_earnings", "earnings_yield"}
+
+// epsMetric is the market's id of the diluted earnings per share.
+const epsMetric = "earnings_per_share_diluted"
+
 // periods are the periods a financial operand can be for.
 var periods = []string{"FQ", "FY", "TTM"}
 

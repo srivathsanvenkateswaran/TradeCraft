@@ -19,14 +19,14 @@ import (
 
 func hubUpdate(b series.Candle) hub.Update { return hub.Update{Bars: []series.Candle{b}} }
 
-// market is a recorded source of company data.
-type market struct {
+// fakeMarket is a recorded source of company data.
+type fakeMarket struct {
 	listings map[string]alerts.Listing
 	metrics  map[string][]alerts.MetricPoint // by symbol|metric|period
 	earnings map[string][]alerts.Earnings
 }
 
-func (k *market) Listing(_ context.Context, symbol string) (alerts.Listing, error) {
+func (k *fakeMarket) Listing(_ context.Context, symbol string) (alerts.Listing, error) {
 	l, ok := k.listings[symbol]
 	if !ok {
 		return alerts.Listing{}, errors.New("not found")
@@ -34,7 +34,7 @@ func (k *market) Listing(_ context.Context, symbol string) (alerts.Listing, erro
 	return l, nil
 }
 
-func (k *market) MetricSeries(_ context.Context, symbol, metric, period string) ([]alerts.MetricPoint, error) {
+func (k *fakeMarket) MetricSeries(_ context.Context, symbol, metric, period string) ([]alerts.MetricPoint, error) {
 	p, ok := k.metrics[symbol+"|"+metric+"|"+period]
 	if !ok {
 		return nil, fmt.Errorf("%s has no %s", symbol, metric)
@@ -42,7 +42,7 @@ func (k *market) MetricSeries(_ context.Context, symbol, metric, period string) 
 	return p, nil
 }
 
-func (k *market) Earnings(_ context.Context, symbol string, from, to time.Time) ([]alerts.Earnings, error) {
+func (k *fakeMarket) Earnings(_ context.Context, symbol string, from, to time.Time) ([]alerts.Earnings, error) {
 	var out []alerts.Earnings
 	for _, e := range k.earnings[symbol] {
 		if !e.Time.Before(from) && !e.Time.After(to) {
@@ -52,8 +52,8 @@ func (k *market) Earnings(_ context.Context, symbol string, from, to time.Time) 
 	return out, nil
 }
 
-func newMarket() *market {
-	return &market{
+func newMarket() *fakeMarket {
+	return &fakeMarket{
 		listings: map[string]alerts.Listing{
 			"US:AAPL": {Exchange: "NASDAQ", Type: "stock"}, "US:KO": {Exchange: "NYSE", Type: "stock"},
 			"NSE:INFY": {Exchange: "NSE", Type: "stock"}, "BINANCE:BTCUSDT": {Exchange: "BINANCE", Type: "crypto"},
@@ -68,7 +68,8 @@ func TestAValuationMetricOperand(t *testing.T) {
 	m.UseMarket(k)
 	bars := daily(150, 151, 152, 153, 154, 155)
 	on(m, bars)
-	k.metrics["US:AAPL|price_earnings|TTM"] = []alerts.MetricPoint{{Time: bars[0].Time - 86400, Value: 18}, {Time: bars[2].Time, Value: 19}, {Time: bars[5].Time, Value: 22}}
+	// P/E is the close over the trailing EPS: 150/8 = 18.75 up to 154/8 = 19.25, then 155/7 = 22.1 at the report.
+	k.metrics["US:AAPL|earnings_per_share_diluted|TTM"] = []alerts.MetricPoint{{Time: bars[0].Time - 86400, Value: 8}, {Time: bars[5].Time, Value: 7}}
 	a := add(t, m, `{"symbol":"US:AAPL","tf":"1D","left":{"financial":"price_earnings","period":"TTM"},"op":"crossesAbove","right":20}`)
 	evaluate(t, m)
 	fired := firedFor(m, a)

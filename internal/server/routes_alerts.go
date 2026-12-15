@@ -16,6 +16,7 @@ func init() {
 		m := alerts.Default()
 		m.LoadIfMoved()
 		m.UseState(s.state)
+		m.UseMarket(alerts.FromMarket(s.Market())) // financial figures and earnings
 		m.OnFire(func(e *backtest.Object) { s.Events().Broadcast("alert", e) })
 		s.OnHealth(func(h map[string]any) { h["alerts"] = m.ActiveCount() })
 		m.UseHub(s.hub)
