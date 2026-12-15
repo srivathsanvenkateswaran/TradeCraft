@@ -25,6 +25,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
@@ -233,7 +234,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &ue) && ue.Status >= 400 && ue.Status < 600:
 		code = ue.Status
 	}
-	sendJSON(w, code, map[string]string{"error": err.Error()})
+	sendJSON(w, code, map[string]string{"error": providers.RedactText(err.Error())})
 }
 
 func sendJSON(w http.ResponseWriter, status int, v any) {

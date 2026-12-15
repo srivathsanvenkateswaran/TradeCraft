@@ -187,7 +187,7 @@ var (
 )
 
 func feedError(status int, msg string) error {
-	return &httpx.Error{Msg: msg, Status: status, Upstream: true}
+	return &httpx.Error{Msg: RedactText(msg), Status: status, Upstream: true}
 }
 
 // getFeed asks a key provider. Keys only ever travel in headers.

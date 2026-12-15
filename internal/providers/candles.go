@@ -84,7 +84,7 @@ func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 			errs = append(errs, l.name+": no data")
 			continue
 		}
-		errs = append(errs, l.name+": "+err.Error())
+		errs = append(errs, l.name+": "+RedactText(err.Error()))
 	}
 	if noHistory {
 		return chainResult{}, ErrNoHistory

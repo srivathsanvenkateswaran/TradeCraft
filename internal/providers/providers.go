@@ -106,7 +106,7 @@ func mark(name string, ok bool, err error) {
 	}
 	e := HealthEntry{OK: ok, At: isoNow()}
 	if err != nil {
-		e.Error = jsSlice(err.Error(), 200)
+		e.Error = jsSlice(RedactText(err.Error()), 200)
 	}
 	healthMu.Lock()
 	health[name] = e
