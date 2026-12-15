@@ -549,10 +549,9 @@ func TestColours(t *testing.T) {
 		t.Fatal("the colour button doesn't open the palette")
 	}
 	// The palette is right under its button, and the current colour, TradingView's blue, is ringed. A line's has
-	// its width and style under the colours (PR 9), 436 dp high, which a window of 800 has no room for under the
-	// button: it ends at the window's bottom instead.
+	// its width and style under the colours (PR 9) and no opacity, which its colour hasn't.
 	button, _ := ts.w.FindButton("Exponential Moving Average (EMA) colour")
-	if got := ts.settings.palette.Rect(); got.Min.X != button.Min.X || got.Min.Y > button.Max.Y || got.Max.Y > 800 || got.Dy() != 436 {
+	if got := ts.settings.palette.Rect(); got.Min != image.Pt(button.Min.X, button.Max.Y) || got.Dy() != 380 {
 		t.Errorf("the palette is at %v under a button at %v", got, button)
 	}
 	if ts.settings.palette.Value != theme.Hex("#2962ff") {

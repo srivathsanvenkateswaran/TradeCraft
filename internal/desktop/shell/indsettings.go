@@ -706,7 +706,7 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 			}
 			st.paletteFor, st.palette.Value = i, o.color
 			// A line has its width and style under the colours, as a drawing's does (stage 2's popup).
-			st.palette.Line = o.out.Kind != "histogram"
+			st.palette.Line, st.palette.NoOpacity = o.out.Kind != "histogram", true
 			st.palette.Width, st.palette.Dash = o.width, o.dash
 			st.palette.Open(&s.host, &o.button)
 		}
