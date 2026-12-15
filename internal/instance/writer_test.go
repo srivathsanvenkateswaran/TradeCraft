@@ -451,3 +451,19 @@ func TestHelperHold(t *testing.T) {
 	os.Stdout.WriteString("held\n")
 	os.Stdin.Read(make([]byte, 1)) // until killed, or until the test process is gone
 }
+
+// The bar store asks Held before each change, so that only the folder's writer changes it.
+func TestHeldIsUntilRelease(t *testing.T) {
+	w := acquire(t, t.TempDir())
+	if !w.Held() {
+		t.Fatal("a writer that wasn't released says it isn't held")
+	}
+	w.Release()
+	if w.Held() {
+		t.Fatal("a released writer says it is held")
+	}
+	var none *Writer
+	if none.Held() {
+		t.Fatal("no writer says it is held")
+	}
+}

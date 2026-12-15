@@ -57,15 +57,22 @@ func binanceBars(a barsAsk) []link {
 	t := a.s.Ticker
 	switch {
 	case a.class == Crypto && a.s.Exchange == "BINANCE":
-		return []link{{name: "Binance", fn: func() ([]series.Candle, error) {
+		return []link{{name: "Binance", store: binanceStore(t), fn: func() ([]series.Candle, error) {
 			return binanceCandles(a.ctx, t, a.tf, a.limit, false, a.end)
 		}}}
 	case a.class == Forex && a.s.Exchange == "FX":
 		if m, ok := metals[t]; ok && m.token != "" {
-			return []link{{name: "Binance", standIn: true, instrument: m.token + "USDT", fn: func() ([]series.Candle, error) {
+			return []link{{name: "Binance", standIn: true, instrument: m.token + "USDT", store: binanceStore(m.token + "USDT"), fn: func() ([]series.Candle, error) {
 				return binanceCandles(a.ctx, m.token+"USDT", a.tf, a.limit, false, a.end)
 			}}}
 		}
 	}
 	return nil
+}
+
+// binanceStore is how Binance's bars of a pair are kept: under binance, and under binance-us for those that
+// Binance.US answered.
+func binanceStore(pair string) *storeLink {
+	return &storeLink{source: "binance", pick: binanceStoreSource, also: []string{"binance-us"}, symbol: pair,
+		natives: binanceNative, want: wantPlus}
 }

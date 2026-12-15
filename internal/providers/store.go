@@ -1,0 +1,537 @@
+package providers
+
+// The bar store (internal/barstore) behind the chains. A link of a source whose bars are kept reads the
+// store first: when the store has the bars a chart needs up to its newest ones, the source is asked only for
+// those after the last stored bar, and a page before a time that the store has whole asks nothing. Whatever
+// the source answers is kept, closed bars only, under the source that sent it and the instrument it was
+// asked for. A chart is the same series that the source alone would have given: the store's bars are the
+// source's own, cut to as many as the source would have sent, and built to the chart's interval by
+// finishTf as the source does. Where the store can't say that, the source is asked as it was before.
+
+import (
+	"context"
+	"errors"
+	"log"
+	"math"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"tradecraft/internal/barstore"
+	"tradecraft/internal/series"
+)
+
+// storeLink is how a link's bars are kept.
+type storeLink struct {
+	// source is the store's source of the link's bars; pick, when set, names it before the source is asked
+	// (Binance's link, which Binance.US may answer).
+	source string
+	pick   func() string
+	// also are the other sources that may answer the link (binance-us), whose answer says so.
+	also []string
+	// symbol is the instrument as the source is asked for it.
+	symbol string
+	// natives are the source's own intervals in order: a chart's interval is built from the longest that
+	// divides it (series.NativeBase), and only 1s, 1m, 1h and 1D are kept.
+	natives []string
+	// want is how many bars of base the source asks for a chart of limit bars on tf.
+	want func(base, tf string, limit int) int
+	// since, when set, is the oldest time a chart without an end has from the source at now: Yahoo's range.
+	since func(base string, now time.Time) int64
+}
+
+// wantPlus is the want of a source that asks for limit bars of tf and one bar of tf more (Binance).
+func wantPlus(base, tf string, limit int) int {
+	r := ratioFor(tf, base)
+	return min(limit*r+r, series.MaxBars)
+}
+
+// keptIntervals are the intervals the store keeps.
+var keptIntervals = map[string]int64{"1s": 1, "1m": 60, "1h": 3600, "1D": 86400}
+
+// ---------- what a source answered ----------
+
+// rawAnswer is one answer of a source as it sent it: bars of the base interval, before finishTf builds
+// another interval and before a limit cuts them, and what the request was. See barstore.Answer.
+type rawAnswer struct {
+	source           string // the store's source when it isn't the link's: binance-us
+	base             string
+	from, to         int64
+	noStart, noEnd   bool
+	cutOld, cutNew   bool
+	bars             []series.Candle
+	noPrice          []int64
+	begins           int64 // when the symbol was first traded, as the source says it (see SetBegins)
+	hasBegin, broken bool  // broken: the answer can't be kept (pages from two exchanges)
+}
+
+type tapKey struct{}
+
+// tap is the answers that the sources of one request sent.
+type tap struct {
+	mu      sync.Mutex
+	answers []rawAnswer
+}
+
+// tapped is ctx with a tap that the sources' answers go to.
+func tapped(ctx context.Context) (context.Context, *tap) {
+	t := &tap{}
+	return context.WithValue(ctx, tapKey{}, t), t
+}
+
+// tapAnswer gives a source's answer to the store, when the request is one whose bars are kept.
+func tapAnswer(ctx context.Context, a rawAnswer) {
+	if t, ok := ctx.Value(tapKey{}).(*tap); ok {
+		t.mu.Lock()
+		t.answers = append(t.answers, a)
+		t.mu.Unlock()
+	}
+}
+
+func (t *tap) take() []rawAnswer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := t.answers
+	t.answers = nil
+	return out
+}
+
+// ---------- the store and what is kept ----------
+
+// keeper keeps answers in the store after the chart has its bars: one at a time, in the order they came, on
+// a goroutine of its own. In the CLI they are held until KeepHeld.
+type keeper struct {
+	s    *barstore.Store
+	held bool
+
+	mu      sync.Mutex
+	queue   []keepJob
+	running bool
+	idle    *sync.Cond
+	lastSec map[barstore.Key]time.Time // when 1s bars were last kept
+}
+
+// keepJob is one answer to keep, and the begin it says, if any.
+type keepJob struct {
+	k        barstore.Key
+	a        barstore.Answer
+	begins   int64
+	hasBegin bool
+}
+
+var storeNow atomic.Pointer[keeper]
+
+// SetStore puts s behind the charts' chains, or takes the store away with nil, after what was on its way to
+// the old one is kept. Answers are kept on a goroutine, after the chart has its bars. The caller holds the
+// data folder's lock while s is set: s refuses changes without it, and the answers are then lost.
+func SetStore(s *barstore.Store) { setStore(s, false) }
+
+// SetStoreHeld is SetStore for a process that holds the data folder's lock only for a moment (the CLI): its
+// answers are held in memory until KeepHeld, which it calls under the lock.
+func SetStoreHeld(s *barstore.Store) { setStore(s, true) }
+
+func setStore(s *barstore.Store, held bool) {
+	var k *keeper
+	if s != nil {
+		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}}
+		k.idle = sync.NewCond(&k.mu)
+	}
+	if old := storeNow.Swap(k); old != nil {
+		old.wait()
+	}
+}
+
+// storeOf is the store behind the chains, nil for none.
+func storeOf() *barstore.Store {
+	if k := storeNow.Load(); k != nil {
+		return k.s
+	}
+	return nil
+}
+
+// FlushStore waits until every answer on its way to the store is kept (not those that KeepHeld keeps).
+func FlushStore() {
+	if k := storeNow.Load(); k != nil {
+		k.wait()
+	}
+}
+
+// KeepHeld keeps the answers SetStoreHeld held, and is how many it kept. The caller holds the data folder's
+// lock. Without it they are dropped: nothing older than this process is lost, and the next command asks again.
+func KeepHeld() int {
+	k := storeNow.Load()
+	if k == nil || !k.held {
+		return 0
+	}
+	k.mu.Lock()
+	jobs := k.queue
+	k.queue = nil
+	k.mu.Unlock()
+	n := 0
+	for _, j := range jobs {
+		if k.do(j) {
+			n++
+		}
+	}
+	return n
+}
+
+func (k *keeper) wait() {
+	k.mu.Lock()
+	for k.running {
+		k.idle.Wait()
+	}
+	k.mu.Unlock()
+}
+
+// add queues jobs, after what is queued.
+func (k *keeper) add(jobs ...keepJob) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	now := time.Now()
+	for _, j := range jobs {
+		// An answer a second would wait for the disk each second: 1s bars are kept a minute apart, and those
+		// in between are asked again when they are wanted.
+		if j.k.Interval == "1s" {
+			if now.Sub(k.lastSec[j.k]) < time.Minute {
+				continue
+			}
+			k.lastSec[j.k] = now
+		}
+		k.queue = append(k.queue, j)
+	}
+	if k.held || k.running || len(k.queue) == 0 {
+		return
+	}
+	k.running = true
+	go k.run()
+}
+
+func (k *keeper) run() {
+	for {
+		k.mu.Lock()
+		if len(k.queue) == 0 {
+			k.running = false
+			k.idle.Broadcast()
+			k.mu.Unlock()
+			return
+		}
+		j := k.queue[0]
+		k.queue = k.queue[1:]
+		k.mu.Unlock()
+		k.do(j)
+	}
+}
+
+// do keeps one answer, and is whether it was kept. An answer of a source forgotten since, or one this
+// process may not write, is dropped without a word; anything else is logged, as the chart has its bars.
+func (k *keeper) do(j keepJob) bool {
+	err := k.s.Keep(j.k, j.a)
+	if err == nil && j.hasBegin {
+		if err := k.s.SetBegins(j.k, j.begins, j.a.Ticket); err != nil && !quiet(err) {
+			storeDebug("%s %s %s doesn't begin at %d: %v", j.k.Source, j.k.Symbol, j.k.Interval, j.begins, err)
+		}
+	}
+	if err != nil && !quiet(err) {
+		log.Printf("couldn't keep %s's %s bars of %s: %v", j.k.Source, j.k.Interval, j.k.Symbol, err)
+	}
+	return err == nil
+}
+
+func quiet(err error) bool {
+	return errors.Is(err, barstore.ErrForgotten) || errors.Is(err, barstore.ErrNotWriter)
+}
+
+// storeDebug logs what the store did for a chart when TRADECRAFT_DEBUG is set.
+func storeDebug(format string, a ...any) {
+	if os.Getenv("TRADECRAFT_DEBUG") != "" {
+		log.Printf("bar store: "+format, a...)
+	}
+}
+
+// ---------- a chain's link through the store ----------
+
+// throughStore is l, the i-th link that bars makes for a, reading the store first when its bars are kept.
+func throughStore(a barsAsk, l link, i int, bars func(a barsAsk) []link) link {
+	k := storeNow.Load()
+	if l.store == nil || k == nil {
+		return l
+	}
+	base := series.NativeBase(a.tf, l.store.natives)
+	if _, ok := keptIntervals[base]; !ok {
+		return l // 4h and weekly bars stay the source's own
+	}
+	r := &storeRead{k: k, a: a, l: l, i: i, bars: bars, base: base}
+	l.fn = r.fetch
+	return l
+}
+
+// storeRead is one chart's request through the store.
+type storeRead struct {
+	k    *keeper
+	a    barsAsk
+	l    link
+	i    int
+	bars func(a barsAsk) []link
+	base string
+
+	tickets map[string]barstore.Ticket // by source, from before the source was asked
+}
+
+func (r *storeRead) key(source string) barstore.Key {
+	return barstore.Key{Source: source, Symbol: r.l.store.symbol, Interval: r.base}
+}
+
+// sources is the link's sources, the one it reads first.
+func (r *storeRead) sources() []string {
+	sl := r.l.store
+	first := sl.source
+	if sl.pick != nil {
+		first = sl.pick()
+	}
+	out := []string{first}
+	for _, s := range append([]string{sl.source}, sl.also...) {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// takeTickets reads a ticket for each of the link's sources: the answer asked for after it is kept only if
+// none of them was forgotten meanwhile.
+func (r *storeRead) takeTickets() {
+	r.tickets = map[string]barstore.Ticket{}
+	for _, src := range r.sources() {
+		if f, err := r.k.s.Read(r.key(src), 0, 0); err == nil {
+			r.tickets[src] = f.Ticket
+		}
+	}
+}
+
+// ask asks the link's source for a, with the answers it sends noted, and is its bars and the answers.
+func (r *storeRead) ask(a barsAsk) ([]series.Candle, []rawAnswer, error) {
+	ctx, t := tapped(a.ctx)
+	a.ctx = ctx
+	links := r.bars(a)
+	if r.i >= len(links) || links[r.i].name != r.l.name || links[r.i].store == nil || links[r.i].store.symbol != r.l.store.symbol {
+		return nil, nil, errLinksChanged
+	}
+	bars, err := links[r.i].fn()
+	return bars, t.take(), err
+}
+
+// fetch is the link's bars, read from the store and asked of the source.
+func (r *storeRead) fetch() ([]series.Candle, error) {
+	sec := keptIntervals[r.base]
+	now := time.Now()
+	end := r.a.end
+	upTo := end
+	if end <= 0 {
+		upTo = now.Unix() + sec
+	}
+	src := r.sources()[0]
+	k := r.key(src)
+	r.takeTickets()
+	want := r.l.store.want(r.base, r.a.tf, r.a.limit)
+	old, tail, reached, ok := readBack(r.k.s, k, upTo, want)
+	if !ok {
+		storeDebug("%s %s %s: the store hasn't the bars before %d, so the source is asked for all", k.Source, k.Symbol, k.Interval, upTo)
+		return r.whole()
+	}
+	if len(old) < want && !reached && (tail >= upTo || len(old)+int((upTo-tail)/sec)+1 < want) {
+		return r.whole() // the store hasn't enough of the bars before the newest
+	}
+	if tail >= upTo { // all from the store
+		storeDebug("%s %s %s: %d bars from the store, none asked", k.Source, k.Symbol, k.Interval, len(old))
+		if reached && len(old) < want {
+			ranOut(r.a.ctx)
+		}
+		return finishFor(r.a.ctx, r.cut(old, end, now), r.base, r.a.tf, r.a.limit), nil
+	}
+	lastOld := tail
+	if len(old) > 0 {
+		lastOld = old[len(old)-1].Time
+	}
+	n := int((min(upTo, now.Unix()+1)-1-lastOld)/sec) + 1 // the last stored bar and those after it
+	if n >= want || len(old) == 0 {
+		return r.whole()
+	}
+	a := r.a
+	a.tf, a.limit = r.base, n
+	d, _ := r.a.ctx.Value(depthKey{}).(*depth)
+	newest, answers, err := r.ask(a)
+	if d != nil {
+		d.ranOut = false // a short newest page says nothing of the symbol's first bar
+	}
+	if err != nil {
+		return nil, err
+	}
+	storeDebug("%s %s %s: %d bars from the store, the newest %d asked of the source", k.Source, k.Symbol, k.Interval, len(old), n)
+	for _, x := range answers {
+		if x.source != "" && x.source != src || x.broken {
+			// Another exchange answered than the one that was read (Binance.US): what it sent is kept, and the
+			// chart is its own answer alone.
+			r.keepAll(answers)
+			return r.whole()
+		}
+	}
+	if len(newest) == 0 || newest[0].Time > lastOld {
+		r.keepAll(answers)
+		return r.whole() // the newest bars don't reach the stored ones
+	}
+	if changed(old, newest) {
+		// A split, or a source that corrected its past: what is stored of the symbol goes.
+		log.Printf("%s's %s bars of %s changed since they were kept, so they are fetched again", k.Source, k.Interval, k.Symbol)
+		if !r.k.held {
+			if err := r.k.s.ForgetSymbol(k.Source, k.Symbol); err != nil && !quiet(err) {
+				log.Printf("couldn't forget %s's bars of %s: %v", k.Source, k.Symbol, err)
+			}
+		}
+		r.takeTickets()
+		return r.whole()
+	}
+	r.keepAll(answers)
+	i, _ := slices.BinarySearchFunc(old, newest[0].Time, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+	merged := append(slices.Clip(old[:i]), newest...)
+	if len(merged) < want && !reached {
+		return r.whole()
+	}
+	merged = last(merged, want)
+	merged = r.cut(merged, end, now)
+	if reached && len(merged) < want {
+		ranOut(r.a.ctx)
+	}
+	return finishFor(r.a.ctx, merged, r.base, r.a.tf, r.a.limit), nil
+}
+
+// cut is bars without those the source's own answer at now wouldn't have.
+func (r *storeRead) cut(bars []series.Candle, end int64, now time.Time) []series.Candle {
+	if end > 0 {
+		bars = slices.DeleteFunc(slices.Clone(bars), func(c series.Candle) bool { return c.Time >= end })
+	}
+	if r.l.store.since != nil && end <= 0 {
+		from := r.l.store.since(r.base, now)
+		i, _ := slices.BinarySearchFunc(bars, from, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+		bars = bars[i:]
+	}
+	return bars
+}
+
+// whole asks the source for the chart as it did without the store, and keeps what it sent.
+func (r *storeRead) whole() ([]series.Candle, error) {
+	bars, answers, err := r.ask(r.a)
+	if err != nil && errors.Is(err, errLinksChanged) {
+		return r.l.fn()
+	}
+	r.keepAll(answers)
+	return bars, err
+}
+
+var errLinksChanged = errors.New("the source's links changed")
+
+// keepAll queues the source's answers for the store.
+func (r *storeRead) keepAll(answers []rawAnswer) {
+	var jobs []keepJob
+	for _, x := range answers {
+		if x.broken || x.base != r.base {
+			continue
+		}
+		src := x.source
+		if src == "" {
+			src = r.l.store.source
+		}
+		t, ok := r.tickets[src]
+		if !ok {
+			continue
+		}
+		jobs = append(jobs, keepJob{
+			k: r.key(src),
+			a: barstore.Answer{Ticket: t, From: x.from, To: x.to, NoStart: x.noStart, NoEnd: x.noEnd, Bars: x.bars,
+				CutOld: x.cutOld, CutNew: x.cutNew, NoPrice: x.noPrice,
+				Fresh: linkFreshness(r.l, r.a.s, r.a.class, r.a.tf)},
+			begins: x.begins, hasBegin: x.hasBegin,
+		})
+	}
+	r.k.add(jobs...)
+}
+
+// changed is whether a bar of newest that is stored too has other prices than the stored one: more than a
+// rounding apart.
+func changed(old, newest []series.Candle) bool {
+	for _, c := range newest {
+		i, ok := slices.BinarySearchFunc(old, c.Time, func(o series.Candle, t int64) int { return cmpInt(o.Time, t) })
+		if !ok {
+			continue
+		}
+		o := old[i]
+		for _, p := range [...][2]float64{{o.Open, c.Open}, {o.Close, c.Close}} {
+			if math.Abs(p[0]-p[1]) > 0.005*math.Max(math.Abs(p[0]), math.Abs(p[1])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func cmpInt(a, b int64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// readBack is the last want bars of k before upTo that the store has with nothing missing between them and
+// tail, the start of what it doesn't have before upTo (upTo when it has all). They are fewer than want when
+// the store doesn't have those before them, or when reached: the store knows them to be the symbol's first
+// bars. ok is false when nothing is stored near upTo.
+func readBack(s *barstore.Store, k barstore.Key, upTo int64, want int) (old []series.Candle, tail int64, reached, ok bool) {
+	sec := keptIntervals[k.Interval]
+	span := int64(want) * sec * 2
+	for range 12 {
+		from := upTo - span
+		if from < -4e9 {
+			from = -4e9
+		}
+		f, err := s.Read(k, from, upTo)
+		if err != nil {
+			return nil, 0, false, false
+		}
+		holes := f.Holes
+		tail = upTo
+		if n := len(holes); n > 0 && holes[n-1][1] >= upTo {
+			tail = holes[n-1][0]
+			holes = holes[:n-1]
+		}
+		if tail <= from {
+			return nil, 0, false, false // nothing is stored near upTo
+		}
+		start := from
+		if n := len(holes); n > 0 {
+			start = holes[n-1][1]
+		}
+		i, _ := slices.BinarySearchFunc(f.Bars, start, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+		j, _ := slices.BinarySearchFunc(f.Bars, tail, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+		bars := f.Bars[i:j]
+		if len(bars) >= want {
+			return bars[len(bars)-want:], tail, false, true
+		}
+		if len(holes) > 0 {
+			// A hole before them: they are enough when the newest bars make up the rest.
+			return bars, tail, false, true
+		}
+		if b, ok := s.Begins(k); ok && b >= from {
+			return bars, tail, true, true
+		}
+		if from == -4e9 {
+			return nil, 0, false, false
+		}
+		span *= 4
+	}
+	return nil, 0, false, false
+}

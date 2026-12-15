@@ -1,0 +1,325 @@
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tradecraft/internal/barstore"
+	"tradecraft/internal/series"
+)
+
+// The bar store behind the chains: a chart reads what was kept and asks its source for the rest, and shows
+// the bars it showed without the store.
+
+// withStore puts a store in a new folder behind the chains for the test, writable while writable says so.
+func withStore(t *testing.T, writable *atomic.Bool) *barstore.Store {
+	t.Helper()
+	if writable == nil {
+		writable = &atomic.Bool{}
+		writable.Store(true)
+	}
+	s, err := barstore.Open(t.TempDir(), barstore.DefaultCap, writable.Load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetStore(s)
+	t.Cleanup(func() {
+		SetStore(nil)
+		s.Close()
+	})
+	return s
+}
+
+// chartOf is loadCandles, failing the test on an error.
+func chartOf(t *testing.T, s Symbol, tf string, limit int, end int64) series.Chart {
+	t.Helper()
+	ch, err := loadCandles(context.Background(), s, tf, limit, end)
+	if err != nil {
+		t.Fatalf("%s %s: %v", s.ID, tf, err)
+	}
+	return ch
+}
+
+// stored is every bar the store has of k.
+func stored(t *testing.T, st *barstore.Store, k barstore.Key) barstore.Found {
+	t.Helper()
+	f, err := st.Read(k, -4e9, time.Now().Unix()+86400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func sameBars(t *testing.T, what string, got, want []series.Candle) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: %d bars, without the store %d", what, len(got), len(want))
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("%s: bar %d is %+v, without the store %+v", what, i, got[i], want[i])
+		}
+	}
+}
+
+func TestAStoredChartAsksOnlyForTheNewest(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 9000*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	s := sym("BINANCE", "XUSDT")
+	first := chartOf(t, s, "1h", 5000, 0)
+	FlushStore()
+	before := len(requestsTo("binance-a.test"))
+	if before < 6 {
+		t.Fatalf("the first load asked %d times", before)
+	}
+	resetCalls()
+	second := chartOf(t, s, "1h", 5000, 0)
+	asked := requestsTo("binance-a.test")
+	if len(asked) != 1 {
+		t.Fatalf("the second load asked %d times: %v", len(asked), asked)
+	}
+	if n, _ := strconv.Atoi(query(t, asked[0], "limit")); n > 3 {
+		t.Fatalf("the second load asked for %d bars: %s", n, asked[0])
+	}
+	sameBars(t, "the second load", second.Candles, first.Candles)
+	if f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}); len(f.Bars) < 5000 {
+		t.Fatalf("%d bars stored", len(f.Bars))
+	}
+	t.Logf("a load of 5,000 1h bars: %d requests the first time, %d the second", before, len(asked))
+}
+
+func TestTheFormingBarIsNotStored(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 500*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	ch := chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
+	FlushStore()
+	forming := ch.Candles[len(ch.Candles)-1].Time
+	f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"})
+	if n := len(f.Bars); n == 0 || f.Bars[n-1].Time >= forming {
+		t.Fatalf("the store's last bar is %+v, the forming one opened at %d", f.Bars[len(f.Bars)-1], forming)
+	}
+	if h := f.Holes[len(f.Holes)-1]; h[0] > forming {
+		t.Fatalf("the forming bar's time isn't a hole: %v", f.Holes)
+	}
+}
+
+func TestCandlesBeforeReadsTheStore(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	withStore(t, nil)
+	born := (time.Now().Unix() - 9000*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	s := sym("BINANCE", "XUSDT")
+	full := chartOf(t, s, "1h", 3000, 0)
+	FlushStore()
+	end := full.Candles[2000].Time
+	resetCalls()
+	page := chartOf(t, s, "1h", 500, end)
+	if asked := callList(); len(asked) != 0 {
+		t.Fatalf("a page of stored bars asked upstream %d times: %v", len(asked), asked[0].url)
+	}
+	SetStore(nil)
+	want := chartOf(t, s, "1h", 500, end)
+	sameBars(t, "a page before a time", page.Candles, want.Candles)
+	if page.Reached != want.Reached {
+		t.Fatalf("Reached %v, without the store %v", page.Reached, want.Reached)
+	}
+}
+
+func TestAStoredPageSaysWhenHistoryEnds(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 700*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	s := sym("BINANCE", "NEWUSDT")
+	if ch := chartOf(t, s, "1h", 1000, 0); !ch.Reached || ch.Candles[0].Time != born {
+		t.Fatalf("the first load: Reached %v, first bar %d, born %d", ch.Reached, ch.Candles[0].Time, born)
+	}
+	FlushStore()
+	for _, end := range []int64{born + 400*hour, born + 100*hour, born + 3*hour} {
+		resetCalls()
+		page := chartOf(t, s, "1h", 300, end)
+		if asked := callList(); len(asked) != 0 {
+			t.Fatalf("the page before %d asked upstream: %v", end, asked[0].url)
+		}
+		SetStore(nil)
+		want := chartOf(t, s, "1h", 300, end)
+		SetStore(st)
+		sameBars(t, "a page", page.Candles, want.Candles)
+		if page.Reached != want.Reached {
+			t.Fatalf("the page before %d: Reached %v, without the store %v", end, page.Reached, want.Reached)
+		}
+	}
+}
+
+func TestScrollingBackFillsAHole(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 20000*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	s := sym("BINANCE", "XUSDT")
+	chartOf(t, s, "1h", 1000, 0)
+	FlushStore()
+	end := (time.Now().Unix() - 5000*hour) / hour * hour
+	resetCalls()
+	first := chartOf(t, s, "1h", 1000, end)
+	if len(callList()) == 0 {
+		t.Fatal("a page before what is stored asked nothing")
+	}
+	FlushStore()
+	f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"})
+	if !slices.ContainsFunc(f.Bars, func(c series.Candle) bool { return c.Time == end-hour }) {
+		t.Fatal("the page's bars weren't kept")
+	}
+	resetCalls()
+	again := chartOf(t, s, "1h", 1000, end)
+	if asked := callList(); len(asked) != 0 {
+		t.Fatalf("the same page asked again: %v", asked[0].url)
+	}
+	sameBars(t, "the page again", again.Candles, first.Candles)
+}
+
+func TestBinanceUSIsStoredApart(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 500*hour) / hour * hour
+	kl := binanceKlines(born, hour)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "binance-c.test" { // the main host and the mirror are down; Binance.US answers
+			return status(r, 500, "{}"), nil
+		}
+		return kl(r)
+	})
+	chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
+	FlushStore()
+	if f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}); len(f.Bars) != 0 {
+		t.Fatalf("Binance.US's bars are stored as Binance's: %d", len(f.Bars))
+	}
+	if f := stored(t, st, barstore.Key{Source: "binance-us", Symbol: "XUSDT", Interval: "1h"}); len(f.Bars) == 0 {
+		t.Fatal("Binance.US's bars weren't stored under binance-us")
+	}
+}
+
+func TestAStandInIsStoredUnderItsOwnSource(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 500*day) / day * day
+	kl := binanceKlines(born, day)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Host, "binance") {
+			return kl(r)
+		}
+		return status(r, 500, "{}"), nil // Yahoo's gold isn't answering
+	})
+	ch := chartOf(t, sym("FX", "XAUUSD"), "1D", 300, 0)
+	if ch.Freshness.Kind != series.StandIn {
+		t.Fatalf("served by %s, %+v", ch.Provider, ch.Freshness)
+	}
+	FlushStore()
+	if f := stored(t, st, barstore.Key{Source: "binance", Symbol: "PAXGUSDT", Interval: "1D"}); len(f.Bars) == 0 {
+		t.Fatal("PAXG's bars weren't stored under binance and PAXGUSDT")
+	}
+	for _, k := range []barstore.Key{{Source: "binance", Symbol: "XAUUSD", Interval: "1D"}, {Source: "yahoo", Symbol: "XAUUSD", Interval: "1D"}} {
+		if f := stored(t, st, k); len(f.Bars) != 0 {
+			t.Fatalf("the stand-in's bars are stored under %+v", k)
+		}
+	}
+}
+
+func TestAnAnswerAfterARemovedKeyIsDropped(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 500*hour) / hour * hour
+	kl := binanceKlines(born, hour)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		// The source is forgotten while its answer is on its way.
+		if err := st.Forget("binance"); err != nil {
+			t.Error(err)
+		}
+		return kl(r)
+	})
+	chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
+	FlushStore()
+	if f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}); len(f.Bars) != 0 {
+		t.Fatalf("%d bars that were asked for before the source was forgotten were kept", len(f.Bars))
+	}
+}
+
+func TestOnlyTheLockHolderWrites(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	var writable atomic.Bool
+	st := withStore(t, &writable)
+	born := (time.Now().Unix() - 500*hour) / hour * hour
+	setHandler(binanceKlines(born, hour))
+	chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
+	FlushStore()
+	if f := stored(t, st, barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}); len(f.Bars) != 0 {
+		t.Fatalf("a process without the lock stored %d bars", len(f.Bars))
+	}
+}
+
+// A split changes the stored bars: they are forgotten, and the chart is the source's.
+func TestAChangedPastIsFetchedAgain(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 900*hour) / hour * hour
+	kl := binanceKlines(born, hour)
+	var halved atomic.Bool
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		res, err := kl(r)
+		if halved.Load() {
+			res.Body = halveRows(t, res)
+		}
+		return res, err
+	})
+	s := sym("BINANCE", "XUSDT")
+	chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	halved.Store(true)
+	got := chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	SetStore(nil)
+	want := chartOf(t, s, "1h", 500, 0)
+	SetStore(st)
+	sameBars(t, "after the change", got.Candles, want.Candles)
+}
+
+// halveRows is a Binance answer's body with every price halved, as after a split.
+func halveRows(t *testing.T, res *http.Response) io.ReadCloser {
+	t.Helper()
+	var rows [][]any
+	if err := json.NewDecoder(res.Body).Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		for i := 1; i <= 4; i++ {
+			v, _ := strconv.ParseFloat(r[i].(string), 64)
+			r[i] = strconv.FormatFloat(v/2, 'f', -1, 64)
+		}
+	}
+	b, _ := json.Marshal(rows)
+	return io.NopCloser(bytes.NewReader(b))
+}
+

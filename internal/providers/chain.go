@@ -119,9 +119,9 @@ func barsChain(a barsAsk) []link {
 		if !ok || s.bars == nil {
 			continue
 		}
-		for _, l := range s.bars(a) {
+		for i, l := range s.bars(a) {
 			l.source = p.ID()
-			chain = append(chain, l)
+			chain = append(chain, throughStore(a, l, i, s.bars))
 		}
 	}
 	return chain
