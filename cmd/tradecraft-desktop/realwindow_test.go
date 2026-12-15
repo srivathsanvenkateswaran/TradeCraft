@@ -42,7 +42,7 @@ func realDesk(t *testing.T, n int) *desktop {
 }
 
 // realDeskOn is realDesk on a state, each window's tab on layout.
-func realDeskOn(t *testing.T, n int, stateJSON, layout string) *desktop {
+func realDeskOn(t *testing.T, n int, stateJSON string, layouts ...string) *desktop {
 	t.Helper()
 	if !realWindows {
 		t.Skip("opens windows: set TRADECRAFT_WINDOW_TESTS=1 with the display awake")
@@ -51,7 +51,7 @@ func realDeskOn(t *testing.T, n int, stateJSON, layout string) *desktop {
 	var p shell.Prefs
 	for i := range n {
 		p.Windows = append(p.Windows, shell.WindowPrefs{
-			Frame: [4]int{80 + 60*i, 80 + 60*i, 700, 480}, Mode: modeWindowed, Tabs: []shell.TabPrefs{{Layout: layout}},
+			Frame: [4]int{80 + 60*i, 80 + 60*i, 700, 480}, Mode: modeWindowed, Tabs: []shell.TabPrefs{{Layout: layouts[i%len(layouts)]}},
 		})
 	}
 	b, _ := json.Marshal(p)
@@ -214,4 +214,36 @@ func TestRealQuitQuestionComesToTheFront(t *testing.T) {
 	d.askToQuit()
 	d.loops.Wait()
 	w.h.Close()
+}
+
+// The window that holds the quit's question doesn't close under it: asked to close (the red light), it stays
+// with the question, and the quit is still waiting for its answer.
+func TestRealQuitQuestionWindowStays(t *testing.T) {
+	d := realDeskOn(t, 2, draftLayouts, "A", "B") // the second window's layout has unsaved changes
+	ws := d.windows()
+	w1 := ws[0]
+	d.setFocus(w1)
+	d.quitByUser()
+	var open atomic.Bool
+	asked := func() bool {
+		w1.post(func() { open.Store(w1.quitQuestionOpen()) })
+		return open.Load()
+	}
+	waitFor(t, "the quit's question in the focused window", 10*time.Second, asked)
+	w1.h.Perform(system.ActionClose) // as the red light does: Gio sends its ClosingEvent
+	time.Sleep(700 * time.Millisecond)
+	open.Store(false)
+	w1.post(func() { open.Store(w1.quitQuestionOpen()) })
+	time.Sleep(200 * time.Millisecond)
+	if len(d.windows()) != 2 || !open.Load() || !d.quitAsking.Load() || d.quitting() {
+		t.Errorf("after the close: %d windows, question open %v, asking %v, quitting %v", len(d.windows()), open.Load(), d.quitAsking.Load(), d.quitting())
+	}
+	d.quitAsking.Store(false) // no quit is held in this test, so nothing is answered to AppKit
+	w1.post(func() { w1.endQuestion(closeCancelled) })
+	time.Sleep(200 * time.Millisecond)
+	d.askToQuit()
+	d.loops.Wait()
+	for _, w := range ws {
+		w.h.Close()
+	}
 }

@@ -61,9 +61,12 @@ func Place(r Rect, displays []Rect) (placed Rect, ok bool) {
 	if r.Empty() {
 		return r, false
 	}
-	strip := Rect{r.X, r.Y, r.W, visibleStripH}
+	// A frame's units: points on a Mac, pixels on Windows.
+	px := PxPerDp()
+	stripW, stripH := int(visibleStripW*px+0.5), int(visibleStripH*px+0.5)
+	strip := Rect{r.X, r.Y, r.W, stripH}
 	for _, d := range displays {
-		if w, h := overlap(strip, d); w >= min(visibleStripW, r.W) && h >= visibleStripH {
+		if w, h := overlap(strip, d); w >= min(stripW, r.W) && h >= stripH {
 			return r, true
 		}
 	}

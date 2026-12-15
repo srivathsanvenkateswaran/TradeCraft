@@ -456,6 +456,7 @@ func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		if s.link.leave != nil {
+			s.linkCrossGone()
 			s.link.leave()
 		}
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load

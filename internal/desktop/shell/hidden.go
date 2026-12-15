@@ -33,6 +33,7 @@ func (s *Shell) SetHidden(hidden bool) {
 		return
 	}
 	s.Blur()
+	s.linkCrossGone() // the crosshair this tab showed the others goes with it
 	s.forEachSlot(func(sl *slot) {
 		if s.live.feed != nil {
 			s.stopFeed()

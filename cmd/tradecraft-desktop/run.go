@@ -104,6 +104,9 @@ func runShell(o *options) error {
 		// last window asks for the quit itself, except on a Mac.
 		<-d.quitAsked
 		d.loops.Wait()
+		if d.panicked.Load() {
+			select {} // the window that panicked stops the app and ends the process with its panic
+		}
 		if err := d.close(); err != nil {
 			log.Fatal(err)
 		}
@@ -145,8 +148,14 @@ type desktop struct {
 	// be closed if the app quits meanwhile.
 	moving   map[*deskTab]struct{}
 	reopenMu sync.Mutex // one reopenWindow at a time
-	// quitAsking is whether a quit waits for the answer to its question (closequestion.go).
+	// quitAsking is whether a quit waits for the answer to its question (closequestion.go), and quitWin the
+	// window that asks, under mu.
 	quitAsking atomic.Bool
+	quitWin    *deskWindow
+	// order is the windows from the one that had the keyboard last to the one that had it longest ago: the
+	// nearest the desktop knows to which window is in front (under mu).
+	order    []*deskWindow
+	panicked atomic.Bool // a window's goroutine panicked: it stops the app
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
@@ -202,6 +211,7 @@ func (wakeWindow) Frame() (nativewin.Rect, bool) { return nativewin.Rect{}, fals
 func (wakeWindow) SetFrame(nativewin.Rect) bool  { return false }
 func (wakeWindow) SetTitle(string)               {}
 func (wakeWindow) Front()                        {}
+func (wakeWindow) Minimized() bool               { return false }
 func (wakeWindow) Close()                        {}
 
 // open starts the state, the server and the shell on a folder that writer holds. On an error the folder is
@@ -295,21 +305,40 @@ func (d *desktop) raiseOrOpen() bool {
 // closeOnPanic is deferred by the window's goroutine: a panic in a frame still stops the app in order, so
 // that the last changes are saved and the folder is free for the next launch. The panic goes on after that,
 // with its stack logged first, since the one it ends with is this function's.
-func (d *desktop) closeOnPanic() {
+//
+// The other windows may be in the middle of a frame, and closing their shells under them would be a second
+// fault. So the quit is asked first and their loops get panicWait to end, done being this loop's own end;
+// one that doesn't end in that time is closed under all the same.
+func (d *desktop) closeOnPanic(done func()) {
 	p := recover()
 	if p == nil {
 		return
 	}
 	log.Printf("panic: %v\n%s", p, debug.Stack())
+	d.panicked.Store(true)
+	done()
+	d.askToQuit()
+	ended := make(chan struct{})
+	go func() { d.loops.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(panicWait):
+		log.Printf("the other windows didn't stop within %v of the panic", panicWait)
+	}
 	d.close()
 	panic(p)
 }
+
+// panicWait is how long the other windows' loops get to end after a window's goroutine panicked.
+var panicWait = 2 * time.Second
 
 // askToQuit asks the window loop to end. It may be called on any goroutine and doesn't block. From here the
 // app has stopLimit to stop.
 func (d *desktop) askToQuit() {
 	d.startWatchdog()
+	d.mu.Lock() // with startLoop: no window's loop starts once the quit is asked
 	d.quit.Store(true)
+	d.mu.Unlock()
 	d.quitOnce.Do(func() { close(d.quitAsked) })
 	d.wake()
 }
@@ -388,11 +417,17 @@ func (d *desktop) startLoop(w *deskWindow) {
 	if !ok {
 		return
 	}
+	d.mu.Lock()
+	if d.quit.Load() {
+		d.mu.Unlock()
+		return // the quit waits for the loops there are: none is added to them
+	}
 	d.loops.Add(1)
+	d.mu.Unlock()
 	go func() {
 		done := sync.OnceFunc(d.loops.Done)
 		defer done()
-		defer d.closeOnPanic()
+		defer d.closeOnPanic(done)
 		if err := runWindow(g, w, d, done); err != nil {
 			log.Printf("a window closed with an error: %v", err)
 		}
@@ -420,20 +455,23 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop, done func()) error {
 		e := g.w.Event()
 		switch e := e.(type) {
 		case app.DestroyEvent:
+			g.destroyed.Store(true)
+			visible.Forget(view)
 			d.windowClosed(w)
 			return e.Err
 		case *app.ClosingEvent:
-			// The red light, the task bar's Close, Alt+F4: tabs with unsaved changes ask first.
-			if w.asksBeforeClosing() {
+			// The red light, the task bar's Close, Alt+F4.
+			if w.onClosing() {
 				e.Abort()
-				w.askCloseWindow()
 			}
 		case app.ViewEvent:
 			pinch.Watch(view, nil)
+			old := view
 			view = viewHandle(e)
 			w.view.Store(view)
 			if view == 0 {
-				g.clearView() // Gio has let the view go: nothing may use it from here on
+				visible.Forget(old) // a later window's view may get this one's address
+				g.clearView()       // Gio has let the view go: nothing may use it from here on
 			} else {
 				g.setView(e)
 				w.insets = nativewin.Install(e)
@@ -467,9 +505,11 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop, done func()) error {
 			for {
 				switch e := g.w.Event().(type) {
 				case app.DestroyEvent:
+					g.destroyed.Store(true)
 					return nil
 				case app.ViewEvent:
 					if viewHandle(e) == 0 {
+						visible.Forget(view)
 						g.clearView()
 					}
 				case app.FrameEvent:

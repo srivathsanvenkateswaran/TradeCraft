@@ -69,6 +69,8 @@ type windowHandle interface {
 	// Front brings the window in front of everything, out of the Dock or the task bar if it is there. It is
 	// for the window's goroutine.
 	Front()
+	// Minimized is whether the window is out of sight in the Dock or the task bar.
+	Minimized() bool
 	Close()
 }
 
@@ -106,8 +108,10 @@ type deskWindow struct {
 
 	frame  nativewin.Rect // as last read; with placed false only its size counts, in dp
 	placed bool
-	mode   string
-	extra  map[string]json.RawMessage
+	// minimized is whether the window was in the Dock or the task bar at its last event (under d.mu).
+	minimized bool
+	mode      string
+	extra     map[string]json.RawMessage
 
 	view    atomic.Uintptr              // the native view, for visible.Visible
 	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread
@@ -279,8 +283,16 @@ func (w *deskWindow) config(mode string, focused bool) {
 // noteFrame reads the window's frame, and remembers it when the window moved or was resized. A maximised
 // or full-screen window keeps the frame it had before, to go back to.
 func (w *deskWindow) noteFrame() {
+	mini := w.h.Minimized()
+	if mini != w.minimized {
+		w.d.mu.Lock()
+		w.minimized = mini
+		w.d.mu.Unlock()
+	}
 	r, ok := w.h.Frame()
-	if !ok || w.mode != modeWindowed || (w.placed && r == w.frame) {
+	// A minimised window has no frame to remember: on Windows it reads as its icon's, far off screen, while
+	// Gio still calls the window windowed.
+	if !ok || mini || w.mode != modeWindowed || (w.placed && r == w.frame) {
 		return
 	}
 	w.d.mu.Lock()
@@ -379,6 +391,7 @@ func (d *desktop) windows() []*deskWindow {
 func (d *desktop) setFocus(w *deskWindow) {
 	d.mu.Lock()
 	d.focus = w
+	d.order = append([]*deskWindow{w}, slices.DeleteFunc(d.order, func(x *deskWindow) bool { return x == w })...)
 	d.mu.Unlock()
 }
 
@@ -514,7 +527,7 @@ func (d *desktop) reopenWindow() {
 	}
 	saved := d.savedWindows()
 	if len(saved) == 0 {
-		d.newWindow(nil)
+		d.newWindowNow(nil)
 		return
 	}
 	d.mu.Lock()
@@ -601,7 +614,12 @@ func (d *desktop) windowClosed(w *deskWindow) {
 		return
 	}
 	w.gone = true
+	if w.quitQuestionOpen() {
+		// The window goes with the quit's question open: the system still waits for the answer, which is no.
+		w.endQuestion(closeCancelled)
+	}
 	d.mu.Lock()
+	d.order = slices.DeleteFunc(d.order, func(x *deskWindow) bool { return x == w })
 	d.wins = slices.DeleteFunc(d.wins, func(x *deskWindow) bool { return x == w })
 	left := len(d.wins)
 	tabs := slices.Clone(w.tabs)
@@ -647,8 +665,10 @@ type gioWindow struct {
 	opts   windowOpts
 	mu     sync.Mutex
 	view   app.ViewEvent
-	viewed bool   // it had a view once: the saved frame was set
-	title  string // the title it was last given, "" for the one it was made with
+	viewed bool // it had a view once: the saved frame was set
+	// destroyed is set by the window's loop at its DestroyEvent: nothing is asked of Gio's window after.
+	destroyed atomic.Bool
+	title     string // the title it was last given, "" for the one it was made with
 }
 
 func (gioMaker) New(o windowOpts) windowHandle {
@@ -674,7 +694,22 @@ func (g *gioWindow) Invalidate() { g.w.Invalidate() }
 // Perform asks Gio from another goroutine: Gio runs an action on the main thread and waits for it, and
 // outside a frame, view or stage event that may deadlock with the window's goroutine. On Wayland a raise
 // does nothing.
-func (g *gioWindow) Perform(a system.Action) { go g.w.Perform(a) }
+//
+// A window that was destroyed is asked nothing: Gio would keep the goroutine waiting for it for good.
+func (g *gioWindow) Perform(a system.Action) {
+	if g.destroyed.Load() {
+		return
+	}
+	go g.w.Perform(a)
+}
+
+// Minimized is whether the window is in the Dock or the task bar. It is for the window's goroutine.
+func (g *gioWindow) Minimized() bool {
+	g.mu.Lock()
+	v := g.view
+	g.mu.Unlock()
+	return v != nil && nativewin.Minimized(v)
+}
 
 func (g *gioWindow) Close() { g.Perform(system.ActionClose) }
 
@@ -689,7 +724,7 @@ func (g *gioWindow) SetTitle(title string) {
 	if v == nil {
 		return
 	}
-	if !nativewin.SetTitle(v, title) {
+	if !nativewin.SetTitle(v, title) && !g.destroyed.Load() {
 		go g.w.Option(app.Title(title))
 	}
 }

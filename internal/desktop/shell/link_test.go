@@ -343,3 +343,26 @@ func TestALinkedRangeBefore1970(t *testing.T) {
 		t.Errorf("the range is carried as %q", got)
 	}
 }
+
+// A tab that is hidden or closed while its crosshair shows in another takes it away there.
+func TestAHiddenOrClosedTabsCrosshairGoes(t *testing.T) {
+	for _, how := range []string{"hidden", "closed"} {
+		lt := newLinkedTabs(t, LinkPrefs{})
+		lt.a.movePointer(0, 0.5, 0.5)
+		lt.b.w.Frame()
+		lt.b.w.Frame()
+		if _, _, ok := lt.b.chart.SyncedCrosshair(); !ok {
+			t.Fatalf("%s: the other tab shows no crosshair to begin with", how)
+		}
+		if how == "hidden" {
+			lt.a.SetHidden(true)
+		} else {
+			lt.a.Close()
+		}
+		lt.b.w.Frame()
+		lt.b.w.Frame()
+		if _, _, ok := lt.b.chart.SyncedCrosshair(); ok {
+			t.Errorf("%s: the crosshair of a tab that is %s stays in the other", how, how)
+		}
+	}
+}

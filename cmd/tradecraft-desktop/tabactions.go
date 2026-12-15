@@ -312,7 +312,8 @@ func (d *desktop) optsBeside(from *deskWindow) windowOpts {
 		o.Frame.W, o.Frame.H = from.frame.W, from.frame.H
 	}
 	if from.placed {
-		o.Frame.X, o.Frame.Y, o.Placed = from.frame.X+nativewin.StripHeight, from.frame.Y+nativewin.StripHeight, true
+		step := d.units(nativewin.StripHeight)
+		o.Frame.X, o.Frame.Y, o.Placed = from.frame.X+step, from.frame.Y+step, true
 	}
 	return o
 }
@@ -351,7 +352,7 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 		return
 	}
 	// The tab's strip comes under the pointer.
-	frame := nativewin.Rect{X: sx - nativewin.LightsWidth - 60, Y: sy - nativewin.StripHeight/2, W: w.frame.W, H: w.frame.H}
+	frame := nativewin.Rect{X: sx - w.d.units(nativewin.LightsWidth+60), Y: sy - w.d.units(nativewin.StripHeight)/2, W: w.frame.W, H: w.frame.H}
 	if len(w.tabs) == 1 {
 		w.h.SetFrame(frame)
 		return
@@ -361,14 +362,43 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 	w.d.saveWindows()
 }
 
-// windowAtStrip is the window, other than not, whose tab strip has the screen point (x, y).
+// unit is how many of a frame's units a dp is: 1 on a Mac, whose frames are in points, and the system's
+// scale on Windows, whose frames are in pixels.
+func (d *desktop) unit() float32 {
+	if d.goos != "windows" {
+		return 1
+	}
+	return max(nativewin.PxPerDp(), 1)
+}
+
+// units is dp in a frame's units.
+func (d *desktop) units(dp int) int { return int(float32(dp)*d.unit() + 0.5) }
+
+// windowAtStrip is the window, other than not, whose tab strip the screen point (x, y) is on, as the user
+// sees it: a minimised window has no strip to drop on, and a window in front of the point hides what is
+// under it. Which window is in front is taken from the order they last had the keyboard in. A point on
+// another window's content, or on not, is on no strip.
 func (d *desktop) windowAtStrip(x, y int, not *deskWindow) *deskWindow {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, w := range d.wins {
-		if w != not && w.placed && x >= w.frame.X && x < w.frame.X+w.frame.W && y >= w.frame.Y && y < w.frame.Y+nativewin.StripHeight {
+	strip := d.units(nativewin.StripHeight)
+	front := slices.Clone(d.order)
+	for _, w := range d.wins { // the windows that never had the keyboard are behind the others
+		if !slices.Contains(front, w) {
+			front = append(front, w)
+		}
+	}
+	for _, w := range front {
+		if !w.placed || w.minimized || !slices.Contains(d.wins, w) {
+			continue
+		}
+		if x < w.frame.X || x >= w.frame.X+w.frame.W || y < w.frame.Y || y >= w.frame.Y+w.frame.H {
+			continue
+		}
+		if w != not && y < w.frame.Y+strip {
 			return w
 		}
+		return nil // the front-most window under the point, and the point isn't on its strip
 	}
 	return nil
 }
@@ -412,7 +442,9 @@ func (d *desktop) reopenTab() {
 	}
 	d.mu.Unlock()
 	if target == nil {
+		d.reopenMu.Lock()
 		d.addWindow(d.optsBeside(nil), []*deskTab{c.tab}, 0)
+		d.reopenMu.Unlock()
 		d.saveWindows()
 		return
 	}
@@ -422,6 +454,16 @@ func (d *desktop) reopenTab() {
 // newWindow opens a window with one new tab (⌘N), beside from. It is for from's goroutine; without windows
 // (a Mac whose last window was closed) any goroutine may call it with nil.
 func (d *desktop) newWindow(from *deskWindow) {
+	if from == nil {
+		// With no window open a reopen may be under way (the Dock, a second launch): one at a time.
+		d.reopenMu.Lock()
+		defer d.reopenMu.Unlock()
+	}
+	d.newWindowNow(from)
+}
+
+// newWindowNow is newWindow for a caller that holds reopenMu when from is nil.
+func (d *desktop) newWindowNow(from *deskWindow) {
 	if d.quitting() {
 		return
 	}

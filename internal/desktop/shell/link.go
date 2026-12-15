@@ -323,3 +323,13 @@ func (s *Shell) linkCrosshairs(src *slot, t int64, price float64) {
 	}
 	s.linkCrossSend(src, t, price)
 }
+
+// linkCrossGone tells the other tabs that this tab's crosshair is gone, when it had told them one: the tab
+// is hidden or closed, and no frame of it will say so.
+func (s *Shell) linkCrossGone() {
+	if s.cfg.Link == nil || !s.link.sent {
+		return
+	}
+	s.link.sent = false
+	s.cfg.Link.publish(linkEvent{Kind: linkCross, From: s})
+}

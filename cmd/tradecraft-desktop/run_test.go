@@ -387,7 +387,7 @@ func TestAPanicStopsTheAppFirst(t *testing.T) {
 	got := make(chan any, 1)
 	go func() {
 		defer func() { got <- recover() }()
-		defer d.closeOnPanic()
+		defer d.closeOnPanic(func() {})
 		panic("in a frame")
 	}()
 	if p := <-got; p != "in a frame" {

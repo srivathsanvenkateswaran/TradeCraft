@@ -130,6 +130,33 @@ static void tcDisplays(void) {
 // tcInstall and tcSetFrame are called on the window's goroutine while Gio keeps the view (until its next
 // ViewEvent). They take a strong reference there, which their block holds: by the time the main thread runs
 // the block, Gio may have let the view go.
+// tcObservers is the notification observers made for the window of a view, on the main thread only. With
+// make it is made when there is none.
+static NSMutableArray *tcObservers(uintptr_t viewRef, BOOL make) {
+	static NSMutableDictionary<NSNumber *, NSMutableArray *> *all;
+	if (all == nil) {
+		all = [NSMutableDictionary dictionary];
+	}
+	NSNumber *key = @(viewRef);
+	NSMutableArray *list = all[key];
+	if (list == nil && make) {
+		list = [NSMutableArray array];
+		all[key] = list;
+	} else if (list != nil && !make) {
+		[all removeObjectForKey:key];
+	}
+	return list;
+}
+
+// tcForget removes the observers of a view's window. The view itself isn't touched: Gio has let it go.
+static void tcForget(uintptr_t viewRef) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		for (id token in tcObservers(viewRef, NO)) {
+			[[NSNotificationCenter defaultCenter] removeObserver:token];
+		}
+	});
+}
+
 static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 	NSView *v = (__bridge NSView *)(void *)viewRef;
 	dispatch_async(dispatch_get_main_queue(), ^{
@@ -160,12 +187,13 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 				NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 				NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
 				NSWindowDidEnterFullScreenNotification, NSWindowDidEndLiveResizeNotification]) {
-			[nc addObserverForName:name object:w queue:nil usingBlock:^(NSNotification *n) {
+			id token = [nc addObserverForName:name object:w queue:nil usingBlock:^(NSNotification *n) {
 				NSWindow *s = weak;
 				if (s != nil) {
 					tcTell(viewRef, s, tcLights(s, lx, ly));
 				}
 			}];
+			[tcObservers(viewRef, YES) addObject:token];
 		}
 	});
 }
@@ -264,16 +292,22 @@ type winState struct {
 }
 
 var (
-	mu       sync.Mutex
-	windows  = map[uintptr]winState{}
+	mu      sync.Mutex
+	windows = map[uintptr]winState{}
+	// known is the views Install was called for and Forget wasn't since: what the main thread tells of
+	// another view, one that was forgotten meanwhile, is dropped.
+	known    = map[uintptr]bool{}
 	displays []Rect
 )
 
 //export tcFrameChanged
 func tcFrameChanged(view C.uintptr_t, x, y, w, h C.double, lights C.int, lx, ly C.double, mini C.int) {
 	mu.Lock()
+	defer mu.Unlock()
+	if !known[uintptr(view)] {
+		return
+	}
 	windows[uintptr(view)] = winState{frame: Rect{round(x), round(y), round(w), round(h)}, lights: int(lights), lightsX: float64(lx), lightsY: float64(ly), mini: mini != 0}
-	mu.Unlock()
 }
 
 //export tcDisplaysChanged
@@ -307,6 +341,9 @@ func Install(v app.ViewEvent) Insets {
 	if view == 0 {
 		return Insets{}
 	}
+	mu.Lock()
+	known[view] = true
+	mu.Unlock()
 	C.tcInstall(C.uintptr_t(view), LightsX, LightsY)
 	return Insets{Left: LightsWidth}
 }
@@ -342,9 +379,14 @@ func Displays() []Rect {
 
 // Forget drops what is kept of a window that has gone.
 func Forget(v app.ViewEvent) {
+	view := viewOf(v)
 	mu.Lock()
-	delete(windows, viewOf(v))
+	delete(windows, view)
+	delete(known, view)
 	mu.Unlock()
+	if view != 0 {
+		C.tcForget(C.uintptr_t(view)) // its window's observers go too
+	}
 }
 
 // lightsShown is how many traffic lights the window shows, as the main thread last told it.

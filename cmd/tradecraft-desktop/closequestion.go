@@ -89,31 +89,61 @@ func (d *desktop) unsavedAlone(t *deskTab) bool {
 	return true
 }
 
-// unsavedIn is how many of the tabs have unsaved changes: a window's, or with nil every window's. It reads
-// the state for each, so it is for a window's goroutine or the quit's.
+// unsavedIn is how many layouts with unsaved changes closing would put out of sight: with a window, those
+// its tabs show and no other window's tab does; with nil, those any tab shows. The tabs' layouts are read
+// under d.mu, and the state after.
 func (d *desktop) unsavedIn(w *deskWindow) int {
 	d.mu.Lock()
-	var ts []*deskTab
+	var mine []string
+	elsewhere := map[string]bool{}
 	for _, x := range d.wins {
-		if w == nil || x == w {
-			ts = append(ts, x.tabs...)
+		for _, t := range x.tabs {
+			if w == nil || x == w {
+				mine = append(mine, t.layout)
+			} else {
+				elsewhere[t.layout] = true
+			}
 		}
 	}
 	d.mu.Unlock()
 	seen := map[string]bool{}
 	n := 0
-	for _, t := range ts {
+	for _, id := range mine {
+		if seen[id] || elsewhere[id] {
+			continue
+		}
+		seen[id] = true
 		unsaved := false
 		d.state.View(func(st *state.State) {
-			o := layouts.OpenOf(st, t.layout)
+			o := layouts.OpenOf(st, id)
 			unsaved = o.Unsaved && !o.Autosave
 		})
-		if unsaved && !seen[t.layout] {
-			seen[t.layout] = true
+		if unsaved {
 			n++
 		}
 	}
 	return n
+}
+
+// quitQuestionOpen is whether the window has the quit's question open.
+func (w *deskWindow) quitQuestionOpen() bool {
+	q := &w.ask
+	return q.kind == closeApp && q.dialog.Body != nil && q.dialog.IsOpen(&w.host)
+}
+
+// onClosing is what the window does when it is asked to close (the red light, the task bar, Alt+F4), and
+// whether the close is refused. While it holds the quit's question it stays, in front: the system waits for
+// that answer. With tabs that have unsaved changes it asks first.
+func (w *deskWindow) onClosing() (abort bool) {
+	if w.quitQuestionOpen() {
+		w.h.Front()
+		return true
+	}
+	if w.asksBeforeClosing() {
+		w.askCloseWindow()
+		return true
+	}
+	return false
 }
 
 func (w *deskWindow) openQuestion(kind closeKind, title, text string, foot []*kit.Button, def *kit.Button) {
@@ -179,7 +209,7 @@ func (w *deskWindow) askQuit() {
 	// hidden, with the window minimised or on another Space, or from a logout. The system holds the quit
 	// until the question is answered, so the window comes in front, out of the Dock if it is there.
 	w.h.Front()
-	if q.kind == closeApp && q.dialog.Body != nil && q.dialog.IsOpen(&w.host) {
+	if w.quitQuestionOpen() {
 		return // asked already: a second Quit keeps the question, and the answer the system waits for
 	}
 	q.all.Label, q.all.Kind = "Quit anyway", kit.Plain
@@ -190,9 +220,23 @@ func (w *deskWindow) askQuit() {
 // window that has the keyboard asks first, and the quit is held until it is answered; else the app stops. It
 // runs on the main thread and doesn't block.
 //
+// There is one question however often the quit is asked: a second Quit brings the window that asks to the
+// front, also when another window has the keyboard by then.
+//
 // A window's loop that doesn't take the question within quitAskLimit (it hangs) doesn't hold the quit: the
 // app stops then, under the watchdog, as it would have without unsaved changes. Nothing is dropped by that.
 func (d *desktop) quitByUser() {
+	d.mu.Lock()
+	asking := d.quitWin
+	d.mu.Unlock()
+	if d.quitAsking.Load() && asking != nil {
+		asking.post(func() {
+			if asking.quitQuestionOpen() {
+				asking.h.Front()
+			}
+		})
+		return
+	}
 	w := d.focused()
 	if w == nil || d.quitting() {
 		d.askToQuit()
@@ -201,16 +245,25 @@ func (d *desktop) quitByUser() {
 	taken := make(chan struct{})
 	w.post(func() {
 		close(taken)
-		if d.quitAsking.Load() && w.ask.kind == closeApp && w.ask.dialog.Body != nil && w.ask.dialog.IsOpen(&w.host) {
-			w.h.Front() // a second Quit while the question is open: it stays, in front
-			return
-		}
-		if w.gone || d.unsavedIn(nil) == 0 {
+		switch {
+		case d.quitting():
+			// the quit went on without the question (quitAskLimit)
+		case w.gone:
+			// The window closed as the quit came. Another one asks, if there is one.
+			if next := d.focused(); next != nil && next != w {
+				d.quitByUser()
+			} else {
+				d.askToQuit()
+			}
+		case d.unsavedIn(nil) == 0:
 			d.askToQuit()
-			return
+		default:
+			d.mu.Lock()
+			d.quitWin = w
+			d.mu.Unlock()
+			d.quitAsking.Store(true)
+			w.askQuit()
 		}
-		d.quitAsking.Store(true)
-		w.askQuit()
 	})
 	limit := quitAskLimit
 	go func() {
@@ -239,6 +292,9 @@ func (w *deskWindow) endQuestion(a closeAnswer) {
 			quit.Cancel() // the system is waiting for the quit it was told would come later
 		}
 		w.d.quitAsking.Store(false)
+		w.d.mu.Lock()
+		w.d.quitWin = nil
+		w.d.mu.Unlock()
 	}
 	if a == closeCancelled {
 		q.answer, q.tab = closeUnanswered, nil

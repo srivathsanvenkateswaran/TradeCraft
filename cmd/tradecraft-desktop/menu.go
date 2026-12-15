@@ -30,23 +30,40 @@ func installMenu(d *desktop) {
 }
 
 func (d *desktop) menuDo(c macmenu.Command) {
+	// The tabs' commands wait while the window's question is open, as its keys do.
 	switch c {
 	case macmenu.NewTab:
 		if w := d.focused(); w != nil {
-			w.post(w.newTab)
+			w.post(func() {
+				if !w.host.Modal() {
+					w.newTab()
+				}
+			})
 		} else {
 			d.newWindow(nil) // a Mac without a window: a new tab needs one
 		}
 		return
 	case macmenu.NewWindow:
 		if w := d.focused(); w != nil {
-			w.post(func() { d.newWindow(w) })
+			w.post(func() {
+				if !w.host.Modal() {
+					d.newWindow(w)
+				}
+			})
 		} else {
 			d.newWindow(nil)
 		}
 		return
 	case macmenu.ReopenTab:
-		d.reopenTab()
+		if w := d.focused(); w != nil {
+			w.post(func() {
+				if !w.host.Modal() {
+					d.reopenTab()
+				}
+			})
+		} else {
+			d.reopenTab()
+		}
 		return
 	}
 	if sc, ok := menuCommands[c]; ok {

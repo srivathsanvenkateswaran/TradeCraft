@@ -12,6 +12,7 @@ import (
 
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/state"
 )
@@ -448,5 +449,150 @@ func TestTheQuitQuestionIsSeenAndBounded(t *testing.T) {
 	}
 	if !d2.quitting() {
 		t.Error("a window that never took the question held the quit")
+	}
+}
+
+// Alpha in the first window, Beta, with unsaved changes, in the second.
+const twoWinAthenB = `{"windows":[` +
+	`{"frame":[100,80,1000,700],"mode":"windowed","tabs":[{"layout":"A"}],"active":0},` +
+	`{"frame":[300,200,1000,700],"mode":"windowed","tabs":[{"layout":"B"}],"active":0}]}`
+
+// The quit's question isn't lost with its window. Asked to close while it holds the question, the window
+// stays, in front; and if it is destroyed all the same, the quit is answered with no. One question serves
+// every Quit, whichever window has the keyboard by then.
+func TestAQuitQuestionIsNotLostWithItsWindow(t *testing.T) {
+	d, m, _ := deskOn(t, draftLayouts, twoWinAthenB, offlineData{}, mainScreen)
+	d.goos = "darwin"
+	w1, w2 := d.wins[0], d.wins[1]
+	d.setFocus(w1)
+	s1, s2 := screenOf(t, w1), screenOf(t, w2)
+	s1.Frame()
+	s2.Frame()
+	d.quitByUser()
+	s1.Frame()
+	s1.Frame()
+	if !w1.quitQuestionOpen() {
+		t.Fatal("the focused window doesn't ask")
+	}
+	if !w1.onClosing() || w1.gone || !w1.quitQuestionOpen() {
+		t.Fatalf("the window closes under the quit's question (gone %v)", w1.gone)
+	}
+	// Another window gets the keyboard and Quit is chosen again: still one question, where it was.
+	d.setFocus(w2)
+	d.quitByUser()
+	s1.Frame()
+	s2.Frame()
+	s2.Frame()
+	fake := m.made()[0]
+	fake.mu.Lock()
+	fronted := fake.fronted
+	fake.mu.Unlock()
+	if w2.quitQuestionOpen() || !w1.quitQuestionOpen() || fronted < 3 {
+		t.Errorf("a second Quit: question in the second window %v, in the first %v, the first fronted %d times", w2.quitQuestionOpen(), w1.quitQuestionOpen(), fronted)
+	}
+	// The window is destroyed all the same: the quit is no longer waited for.
+	d.windowClosed(w1)
+	if d.quitAsking.Load() || d.quitting() {
+		t.Errorf("after the asking window went: asking %v, quitting %v", d.quitAsking.Load(), d.quitting())
+	}
+	d.mu.Lock()
+	held := d.quitWin
+	d.mu.Unlock()
+	if held != nil {
+		t.Error("the closed window is still the one that asks")
+	}
+}
+
+// A minimised window keeps the frame it had: on Windows its rectangle reads as its icon's, far off screen,
+// while Gio still calls it windowed.
+func TestAMinimisedWindowKeepsItsFrame(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.goos = "windows"
+	w, fake := d.wins[0], m.made()[0]
+	w.config(modeWindowed, false)
+	fake.mu.Lock()
+	fake.minimized, fake.frame, fake.hasFrame = true, nativewin.Rect{X: -32000, Y: -32000, W: 160, H: 28}, true
+	fake.mu.Unlock()
+	w.afterEvent()
+	if p := savedPrefs(t, d); p.Windows[0].Frame != [4]int{100, 80, 1000, 700} {
+		t.Fatalf("a minimised window was saved at %v", p.Windows[0].Frame)
+	}
+	// Back again and moved: remembered as before.
+	fake.mu.Lock()
+	fake.minimized, fake.frame = false, nativewin.Rect{X: 140, Y: 90, W: 900, H: 600}
+	fake.mu.Unlock()
+	w.afterEvent()
+	if p := savedPrefs(t, d); p.Windows[0].Frame != [4]int{140, 90, 900, 600} {
+		t.Errorf("after it came back the window is saved at %v", p.Windows[0].Frame)
+	}
+}
+
+// A tab is dropped on the strip the user sees: not on a minimised window's, and not on one that another
+// window covers at that point.
+func TestATabIsDroppedOnTheStripInFront(t *testing.T) {
+	d, m, screens, _ := twoDesk(t) // the first window at (100, 80), the second at (1600, 100), 1200 wide
+	first, second := d.wins[0], d.wins[1]
+	onSecond := image.Pt(1600-100+300, 100-80+10)
+	fake := m.made()[1]
+	fake.mu.Lock()
+	fake.minimized = true
+	fake.mu.Unlock()
+	second.afterEvent()
+	first.dragOut(1, onSecond, 1)
+	if len(d.wins) != 3 || len(second.tabs) != 1 {
+		t.Fatalf("a tab dropped on a minimised window's place: %d windows, %d tabs in it", len(d.wins), len(second.tabs))
+	}
+	fake.mu.Lock()
+	fake.minimized = false
+	fake.mu.Unlock()
+	second.afterEvent()
+	// The third window (the tab's own, just made) is moved over the second one's strip and has the keyboard.
+	third := d.wins[2]
+	m.made()[2].SetFrame(nativewin.Rect{X: 1500, Y: 50, W: 1000, H: 700})
+	third.afterEvent()
+	d.setFocus(third)
+	d.setFocus(first)
+	d.setFocus(third)
+	if got := d.windowAtStrip(1900, 110, first); got != nil {
+		t.Errorf("a point on the second window's strip under the third window is taken for a strip (the second's: %v)", got == second)
+	}
+	if got := d.windowAtStrip(2550, 110, first); got != second {
+		t.Error("a point on the second window's strip beside the third window isn't taken for it")
+	}
+	if got := d.windowAtStrip(1900, 60, first); got != third {
+		t.Error("a point on the front window's own strip isn't taken for it")
+	}
+	_ = screens
+}
+
+// A window's question counts only the layouts that go out of sight with it, and the tabs' menu commands wait
+// while a question is open.
+func TestCloseAllCountsWhatGoesOutOfSight(t *testing.T) {
+	bothOnB := `{"windows":[` +
+		`{"frame":[100,80,1000,700],"mode":"windowed","tabs":[{"layout":"A"},{"layout":"B"}],"active":1},` +
+		`{"frame":[300,200,1000,700],"mode":"windowed","tabs":[{"layout":"B"}],"active":0}]}`
+	d, _, _ := deskOn(t, draftLayouts, bothOnB, offlineData{}, mainScreen)
+	w1, w2 := d.wins[0], d.wins[1]
+	if d.unsavedIn(w1) != 0 || d.unsavedIn(w2) != 0 || d.unsavedIn(nil) != 1 {
+		t.Fatalf("unsaved: %d in the first window, %d in the second, %d in all; want 0, 0 and 1", d.unsavedIn(w1), d.unsavedIn(w2), d.unsavedIn(nil))
+	}
+	if w1.asksBeforeClosing() {
+		t.Error("a window asks about a layout that another window still shows")
+	}
+	d.windowClosed(w2)
+	if d.unsavedIn(w1) != 1 || !w1.asksBeforeClosing() {
+		t.Error("the last window that shows the layout closes without asking")
+	}
+	s := screenOf(t, w1)
+	s.Frame()
+	w1.requestClose()
+	s.Frame()
+	d.setFocus(w1)
+	d.menuDo(macmenu.NewTab)
+	d.menuDo(macmenu.NewWindow)
+	s.Frame()
+	s.Frame()
+	if len(w1.tabs) != 2 || len(d.wins) != 1 || !w1.ask.dialog.IsOpen(&w1.host) {
+		t.Errorf("under the question the menu made %d tabs and %d windows", len(w1.tabs), len(d.wins))
 	}
 }
