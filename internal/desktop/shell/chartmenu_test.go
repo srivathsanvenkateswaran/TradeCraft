@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
 )
 
@@ -227,4 +228,47 @@ func TestCopyPriceUsesThePagesOwnCopy(t *testing.T) {
 	if _, _, ok := ts.w.WriteClipboard(); ok {
 		t.Error("the window's clipboard was written too")
 	}
+}
+
+// In a replay the order rows of the right-click and + menus go by the last price the chart shows, not by one from
+// after the moment: with the replay's close at 100 and the last bar's at 900, 500 is above the price.
+func TestTheMenusGoByTheReplaysPrice(t *testing.T) {
+	bars := slices.Clone(openBars)
+	for i := range bars {
+		p := 100.0
+		if i > 400 {
+			p = 900
+		}
+		bars[i].Open, bars[i].High, bars[i].Low, bars[i].Close = p, p, p, p
+	}
+	ts := replayShell(t, oneHourly, func(f *fakeData) { f.tfBars["1h"] = bars })
+	order := func(open func(chart.DrawingEvent)) string {
+		open(chart.DrawingEvent{Label: "500", Price: 500})
+		defer ts.cmenu.menu.Close(&ts.host)
+		for _, l := range ts.chartMenuLabels() {
+			if strings.HasSuffix(l, " limit") {
+				return l
+			}
+		}
+		return ""
+	}
+	menus := map[string]func(chart.DrawingEvent){"right click": ts.openChartMenu, "+": ts.openPlusMenu}
+	check := func(when, want string) {
+		t.Helper()
+		for name, open := range menus {
+			if got := order(open); !strings.HasPrefix(got, want) {
+				t.Errorf("%s, the %s menu has %q, want a %s limit order", when, name, got, want)
+			}
+		}
+	}
+	check("live", "Buy")
+	ts.startAt(0, 300)
+	waitReplay(t, ts)
+	if _, ok := ts.cutOf(0); !ok {
+		t.Fatal("the chart doesn't replay")
+	}
+	check("in the replay", "Sell")
+	ts.stopReplay()
+	waitForAll(t, ts)
+	check("after it", "Buy")
 }
