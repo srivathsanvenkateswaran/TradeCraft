@@ -14,8 +14,8 @@ Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows
 |---|---|
 | `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
-| `SHA256SUMS.txt` | The SHA-256 of every file above |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
+| `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
 
 `<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The programs are not signed or notarised yet, so macOS and Windows warn before the first run.
 

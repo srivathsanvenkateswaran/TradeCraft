@@ -10,7 +10,8 @@
 # The archive is named by `go run ./build/release name` (a .tar.gz for Linux, a .zip for macOS and Windows)
 # and holds one folder named like the archive without its extension, with the executable, LICENSE-MIT,
 # LICENSE-APACHE, NOTICE and THIRD_PARTY_NOTICES.txt. Run it from the repository's root. The files get one
-# time (SOURCE_DATE_EPOCH, else the commit's) and one owner, so a second run gives the same bytes.
+# time (SOURCE_DATE_EPOCH, else the commit's, in UTC) and one owner, so a second run gives the same bytes.
+export TZ=UTC # touch -t reads the stamp as local time
 set -euo pipefail
 
 if [ "$#" -ne 6 ]; then

@@ -8,12 +8,12 @@ A release is a git tag. Pushing `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candida
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `version` | Refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N`. Works out the version (the tag without its `v`; `0.0.0-pr.<run number>` outside a tag), the commit and whether this is a pre-release | `contents: read` |
+| `version` | Refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N`, and a tag whose commit is not main's head or one of its ancestors. Works out the version (the tag without its `v`; `0.0.0-pr.<run number>` outside a tag), the commit and whether this is a pre-release | `contents: read` |
 | `page` | `go generate ./internal/webapp`: builds the web page once and uploads `internal/webapp/dist` | `contents: read` |
-| `server` | For seven platforms, with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
+| `server` | For seven platforms, with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, checks with `go version -m` that both binaries say `vcs.modified=false` and the built commit, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
 | `collect` | Writes `build-info.json` and `SHA256SUMS.txt` and runs `build/release check`, which wants exactly the expected files. Uploads the folder as `release` | `contents: read` |
 | `attest` | Tags only. `actions/attest-build-provenance` on every file | `contents: read`, `id-token: write`, `attestations: write` |
-| `draft` | Tags only. `gh release create --draft --verify-tag --generate-notes` with every file. Adds `--prerelease` for a `-rc.N` tag | `contents: write` |
+| `draft` | Tags only. Checks the files again against the expected list, then runs `build/release/draft.sh` (see "If the draft job fails"). Adds `--prerelease` for a `-rc.N` tag | `contents: write` |
 
 `attest` needs `collect` and `draft` needs `attest`, and `collect` needs every build job, so a failed build means no release at all, not a partial one. Every file name, and the list a release must hold, comes from `build/release` (`go run ./build/release expected -version 0.1.0`), which also reads each name the way the ArtCraft launcher does. A change to the list is a change to `Expected` in `build/release/assets.go` and its test.
 
@@ -23,15 +23,17 @@ Each archive holds one folder, named like the archive, with the program, `LICENS
 
 ## A dry run
 
-A pull request that changes the release's files (the two workflows, `build/release`, the server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; the files stay as workflow artifacts for 14 days.
+A pull request that changes the release's files (the two workflows, `build/release`, the server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; every artifact (`page`, `assets-*`, `docker-bin-*`, `release`) stays 14 days.
 
-To look at one, download the `release` artifact of the run and, in its folder:
+To look at one, download the `release` artifact of the run into a scratch folder, and from the repository's root:
 
 ```bash
-sha256sum -c SHA256SUMS.txt
-go run ./build/release check -version <the run's version> -families server,cli <folder>
-tar -xzf tradecraft-server-<version>-linux-x86_64.tar.gz   # or unzip the macOS archive
-./tradecraft-server-<version>-macos-arm64/tradecraft-server -version
+dl=/path/to/the/downloaded/release   # the folder with SHA256SUMS.txt in it
+(cd "$dl" && sha256sum -c SHA256SUMS.txt)   # on a Mac: shasum -a 256 -c
+go run ./build/release check -version <the run's version> -families server,cli "$dl"
+unzip -q "$dl"/tradecraft-server-<version>-macos-arm64.zip -d "$dl/x"   # a .tar.gz on Linux
+"$dl"/x/tradecraft-server-<version>-macos-arm64/tradecraft-server -version
+build/release/server/verify-stamp.sh <the run's commit> "$dl"/x/*/tradecraft-server
 ```
 
 The same build runs on a Mac with `go generate ./internal/webapp`, then `go build` with the flags in `release.yml`, `build/release/server/package.sh` and `build/release/server/smoke.sh`.
@@ -48,7 +50,7 @@ git push origin v0.1.0
 
 For a release candidate use `v0.1.0-rc.1`. A candidate becomes a draft pre-release that members of the repository download with `gh release download`; delete it once the final release is out.
 
-Then look over the draft on GitHub:
+Before tagging, check that the `desktop` workflow is green on the commit you tag: no tests run on a tag, and a release is built from whatever the tag names. Then look over the draft on GitHub:
 
 - the files are exactly the list (the `collect` job's `check` already said so), plus `SHA256SUMS.txt` and `build-info.json`;
 - `build-info.json` has the commit you tagged, and `MacSigned` and `WindowsSigning` say what the packages are;
@@ -65,9 +67,15 @@ The jobs that read signing secrets (stage 5's macOS and Windows pull requests) r
 - a deployment rule that admits only tags matching `v*`;
 - the secrets, which only that environment holds. The names the later pull requests read: `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, and a Windows signing service's secrets once one is chosen.
 
-Beside it, a tag ruleset so that only the owner and admins can create `v*` tags, and, for the image, the `tradecraft-server` package made public after its first push. The jobs in this pull request name no environment, because a workflow that names one that doesn't exist creates it with no protection. Approving a deployment to `release`, and publishing a release, are the owner's own clicks; no agent does either, although `gh` would let it.
+Beside it, a tag ruleset on `v*` that restricts creating, **updating and deleting** tags to the owner and admins (the owner bypassing, so that `--cleanup-tag` still works). The `version` job's check that the commit is on main catches an accident, not a person who means it, because a tag runs the workflow file of its own commit; and `draft.sh` notices a tag that moved during a run, but only the ruleset stops it being moved later. Also, and, for the image, the `tradecraft-server` package made public after its first push. The jobs in this pull request name no environment, because a workflow that names one that doesn't exist creates it with no protection. Approving a deployment to `release`, and publishing a release, are the owner's own clicks; no agent does either, although `gh` would let it.
 
 A build without the secrets still succeeds and says so in `build-info.json`.
+
+## If the draft job fails
+
+`gh release create --draft` neither refuses a tag that already has a release nor cleans up after a failed upload, so `build/release/draft.sh` does both, and the job never leaves a half-made draft of its own. It refuses when any release for the tag exists (a draft or a published one), refuses when the tag no longer names the commit that was built, and, when the create fails or the draft's files are not exactly the release's, deletes the one draft it made, by id. It never deletes a release that was there before.
+
+Before rerunning a failed `draft` job, open the releases page. If the job says a release already exists for the tag, that one is not this run's: decide whether it is a leftover (then delete it, by hand, in the GitHub page) or the release itself. If it says the tag moved, do not rerun: delete the tag and the run's draft, if any, and tag again. Otherwise "Re-run failed jobs" is safe.
 
 ## Withdrawing a bad release
 
