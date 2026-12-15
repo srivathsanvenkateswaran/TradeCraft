@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -159,6 +160,12 @@ type desktop struct {
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
+	// tabQuote is the tabs' prices by symbol, as the last quote request brought them (tabquotes.go); the map is
+	// never changed once it is stored. quotesStop ends the request loop, which quotesDone says has ended.
+	tabQuote   atomic.Pointer[map[string]shell.TabTitle]
+	quotePoke  chan struct{}
+	quotesStop context.CancelFunc
+	quotesDone chan struct{}
 
 	raise     raiser
 	quit      atomic.Bool
@@ -261,6 +268,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
+	d.startTabQuotes(tabQuoteEvery)
 	if badProxy != nil {
 		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
 	}
@@ -386,6 +394,7 @@ func (d *desktop) close() error {
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
 		d.follow.close() // before the shells: the watch's goroutine calls them
+		d.stopTabQuotes()
 		d.stopState()
 		d.mu.Lock()
 		shells := d.shellsLocked()

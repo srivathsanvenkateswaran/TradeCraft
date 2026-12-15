@@ -355,13 +355,14 @@ func TestATabsTitleHasTheSymbolThePriceAndTheName(t *testing.T) {
 	if got.Symbol != "ONE" || got.Name == "" || got.Price != "" || got.Title != "ONE / "+got.Name {
 		t.Fatalf("before a price the tab is %+v", got)
 	}
-	tab.quote.Store(&shell.TabTitle{Symbol: "ONE", Price: "24,538.20", Change: "1.06%", Dir: -1})
+	setQuotes := func(m map[string]shell.TabTitle) { d.tabQuote.Store(&m) }
+	setQuotes(map[string]shell.TabTitle{tab.symFull: {Symbol: "ONE", Price: "24,538.20", Change: "1.06%", Dir: -1}})
 	got = d.tabLook(tab)
 	if got.Price != "24,538.20" || got.Change != "1.06%" || got.Dir != -1 {
 		t.Errorf("with a quote the tab is %+v", got)
 	}
-	// A quote of another symbol, left from before the chart changed, isn't shown.
-	tab.quote.Store(&shell.TabTitle{Symbol: "OTHER", Price: "1", Change: "1%", Dir: 1})
+	// A quote of another symbol isn't shown.
+	setQuotes(map[string]shell.TabTitle{"OTHER": {Symbol: "OTHER", Price: "1", Change: "1%", Dir: 1}})
 	if got = d.tabLook(tab); got.Price != "" {
 		t.Errorf("another symbol's quote shows: %+v", got)
 	}

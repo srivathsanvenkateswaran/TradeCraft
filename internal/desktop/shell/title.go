@@ -134,7 +134,7 @@ type toldTitle struct {
 // bar with the same close: after a market's close a quote goes on, with a change that counts from that close,
 // and the close with that change would say that nothing has changed.
 func (s *Shell) tellTitle(now time.Time) (due time.Time) {
-	if s.cfg.OnTitle == nil && s.cfg.OnTab == nil {
+	if s.cfg.OnTitle == nil {
 		return time.Time{}
 	}
 	before, fed, decimals := math.NaN(), math.NaN(), 0
@@ -166,7 +166,7 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 	defer t.mu.Unlock()
 	t.fed, t.decimals = fed, decimals
 	t.name = titleName(s.book.open)
-	return t.tell(s.titleSink(), now, s.shown.Symbol, last, before)
+	return t.tell(s.cfg.OnTitle, now, s.shown.Symbol, last, before)
 }
 
 // tellHidden keeps the title current in a window that can't be seen, which draws no frames: last is the price
@@ -175,19 +175,19 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 // it again when nothing was traded since.
 // tradingview.com's title goes on in a hidden tab too.
 func (s *Shell) tellHidden(symbol string, last float64) {
-	if s.cfg.OnTitle == nil && s.cfg.OnTab == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
+	if s.cfg.OnTitle == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
 		return
 	}
 	t := &s.told
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.symbol == symbol && last != t.fed && t.tell(s.titleSink(), s.cfg.Now(), symbol, last, t.before).IsZero() {
+	if t.symbol == symbol && last != t.fed && t.tell(s.cfg.OnTitle, s.cfg.Now(), symbol, last, t.before).IsZero() {
 		t.fed = last
 	}
 }
 
 // tell is tellTitle with what the chart has. The caller holds mu.
-func (t *toldTitle) tell(on func(title string, p TabTitle), now time.Time, symbol string, last, before float64) (due time.Time) {
+func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, last, before float64) (due time.Time) {
 	if symbol == t.symbol && t.name == t.toldName {
 		if sameNumber(last, t.last) && sameNumber(before, t.before) {
 			return time.Time{}
@@ -203,47 +203,8 @@ func (t *toldTitle) tell(on func(title string, p TabTitle), now time.Time, symbo
 		return time.Time{}
 	}
 	t.at = now
-	on(title, tabTitleOf(symbol, t.decimals, last, before))
+	on(title)
 	return time.Time{}
-}
-
-// titleSink is what a changed title is told to: Config.OnTitle with the title, and Config.OnTab with its parts.
-func (s *Shell) titleSink() func(string, TabTitle) {
-	return func(title string, p TabTitle) {
-		if s.cfg.OnTitle != nil {
-			s.cfg.OnTitle(title)
-		}
-		if s.cfg.OnTab != nil {
-			s.cfg.OnTab(p)
-		}
-	}
-}
-
-// TabTitle is what a desktop tab shows of its chart besides the layout's name: the symbol, and, once there is
-// a price, the price, the change in percent and its direction (-1 down, 1 up, 0 none), each already written
-// as the title writes it. The price and the change are empty before there is one.
-type TabTitle struct {
-	Symbol, Price, Change string
-	Dir                   int
-}
-
-// tabTitleOf is titleNamed's parts: the same numbers, written the same way.
-func tabTitleOf(symbol string, decimals int, last, before float64) TabTitle {
-	p := TabTitle{Symbol: ticker(symbol)}
-	if math.IsNaN(last) {
-		return p
-	}
-	p.Price = signed(scale.Conv{Fixed: true, Decimals: decimals}.PriceLabel(last))
-	if pct := math.Round((last/before-1)*1e4) / 1e2; !math.IsNaN(pct) && !math.IsInf(pct, 0) {
-		p.Change = strconv.FormatFloat(math.Abs(pct), 'f', -1, 64) + "%"
-		switch {
-		case pct > 0:
-			p.Dir = 1
-		case pct < 0:
-			p.Dir = -1
-		}
-	}
-	return p
 }
 
 // titleOf is the title of a page that shows symbol: tradingview.com's, "BTCUSDT 47,447.47 ▲ +0.04%", with

@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"slices"
-	"strings"
 	"time"
 
 	"gioui.org/io/event"
@@ -39,23 +38,19 @@ const closedMost = 25
 
 // label is the tab's title and whether its layout has unsaved changes, read from the state when it changed.
 // The title is TradingView Desktop's (35.5): the active chart's symbol, then its price and change, then
-// "/ " and the layout's name. The symbol is the state's until the tab's shell has told its own, with the
-// price (OnTab), which stays and is replaced as the chart's symbol changes.
+// "/ " and the layout's name. The symbol is the state's; the price is the desktop's quote of it (tabquotes.go).
 func (d *desktop) label(t *deskTab) (string, bool) {
 	gen := d.stateGen.Load() + 1
 	if t.labelGen == gen && t.labelFor == t.layout {
 		return t.title, t.unsaved
 	}
+	was := t.symFull
 	d.state.View(func(st *state.State) {
 		o := layouts.OpenOf(st, t.layout)
 		t.name, t.unsaved = o.Name, o.Unsaved && !o.Autosave
-		t.sym = ""
-		if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
-			sym := *o.Panes[o.Active].Symbol
-			if i := strings.LastIndex(sym, ":"); i >= 0 {
-				sym = sym[i+1:]
-			}
-			t.sym = sym
+		t.sym, t.symFull = "", activeSymbol(o)
+		if t.symFull != "" {
+			t.sym = shell.TabSymbol(t.symFull)
 		}
 		t.title = t.name
 		if t.sym != "" {
@@ -63,16 +58,36 @@ func (d *desktop) label(t *deskTab) (string, bool) {
 		}
 	})
 	t.labelGen, t.labelFor = gen, t.layout
+	if t.symFull != was {
+		d.pokeQuotes() // the new symbol's price is asked for soon
+	}
 	return t.title, t.unsaved
 }
 
-// tabLook is a tab as the strip draws it: the title's parts, with the quote its shell told while it is of the
-// symbol the state has.
+// activeSymbol is the symbol of layout o's active chart, "" for none.
+func activeSymbol(o layouts.Open) string {
+	if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
+		return *o.Panes[o.Active].Symbol
+	}
+	return ""
+}
+
+// tabLook is a tab as the strip draws it: the title's parts, with the price the desktop's last quote request
+// brought for its symbol (tabquotes.go). In a replay the price is the close of the bar the replay is cut at
+// and there is no change, so that the tab shows nothing from after the replay's moment.
 func (d *desktop) tabLook(t *deskTab) tabs.Tab {
 	title, unsaved := d.label(t)
 	out := tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color), Symbol: t.sym, Name: t.name}
-	if q := t.quote.Load(); q != nil && q.Symbol == t.sym {
-		out.Price, out.Change, out.Dir = q.Price, q.Change, q.Dir
+	if t.sh != nil {
+		if price, ok := t.sh.TabReplayPrice(); ok {
+			out.Price = price
+			return out
+		}
+	}
+	if q := d.tabQuote.Load(); q != nil {
+		if p, ok := (*q)[t.symFull]; ok {
+			out.Price, out.Change, out.Dir = p.Price, p.Change, p.Dir
+		}
 	}
 	return out
 }

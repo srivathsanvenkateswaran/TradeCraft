@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"tradecraft/internal/desktop/chart/scale"
 
 	"gioui.org/io/key"
 
@@ -740,5 +741,33 @@ func TestOpeningAnotherLayoutResumesItsOwnReplay(t *testing.T) {
 	}
 	if !ts.rp.has || ts.rp.sess.At != bAt {
 		t.Errorf("B's replay isn't resumed: has %v at %d", ts.rp.has, ts.rp.sess.At)
+	}
+}
+
+// In a replay a tab shows the close of the bar the replay is cut at, never the live quote; out of replay it
+// has none to give (35.5).
+func TestTheTabsPriceInReplayIsTheCuts(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	if _, ok := ts.TabReplayPrice(); ok {
+		t.Fatal("a price before replay")
+	}
+	ts.startAt(0, 100)
+	ts.w.Frame()
+	d := ts.slots[0].chart.Data()
+	end, _ := ts.cutOf(0)
+	var want float64
+	for _, b := range d.Bars {
+		if b.Time <= end {
+			want = b.Close
+		}
+	}
+	got, ok := ts.TabReplayPrice()
+	if !ok || got != signed(scale.Conv{Fixed: true, Decimals: decimalsOf(want)}.PriceLabel(want)) {
+		t.Errorf("the tab's price in replay is %q (%v), want the cut's close %v", got, ok, want)
+	}
+	ts.stopReplay()
+	ts.w.Frame()
+	if _, ok := ts.TabReplayPrice(); ok {
+		t.Error("the price stays after replay")
 	}
 }
