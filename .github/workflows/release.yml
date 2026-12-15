@@ -519,6 +519,8 @@ jobs:
           name: msi-test-${{ matrix.arch }}
           path: testmsi
       - name: Install, upgrade and uninstall
+        # Less than the job's, so that the logs are uploaded also when something hangs.
+        timeout-minutes: 15
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}

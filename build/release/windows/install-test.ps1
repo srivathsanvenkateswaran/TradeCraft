@@ -20,6 +20,16 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# However the test ends, the TradeCraft it started doesn't outlive it: the job would wait for that process.
+$script:running = $null
+$script:failed = @()
+trap {
+    if ($script:running -and -not $script:running.HasExited) { $script:running.Kill() }
+    Write-Host "Stopped: $_"
+    if ($script:failed) { Write-Host "Failed before that: $($script:failed -join '; ')" }
+    break
+}
+
 foreach ($f in $Msi, $Msi2, $Older, $Release) {
     if (-not (Test-Path -PathType Leaf $f)) { throw "install-test.ps1: $f is not there" }
 }
@@ -47,7 +57,6 @@ public static int Visible(uint pid) {
 '@
 
 # A failed check is noted and the test goes on, so that one run shows everything; it fails at the end.
-$script:failed = @()
 function Assert([bool]$ok, [string]$what) {
     if ($ok) { Write-Host "ok: $what"; return }
     Write-Host "FAILED: $what"
@@ -61,8 +70,9 @@ function Invoke-Msi([string]$what, [string]$arguments) {
     $p = Start-Process msiexec.exe -PassThru -ArgumentList "$arguments /l*v `"$log`""
     $null = $p.Handle # else ExitCode is empty
     if (-not $p.WaitForExit(180000)) {
+        Get-Content -Tail 25 $log | Write-Host
         $p.Kill()
-        throw "FAILED: $what has not ended in three minutes; see $log"
+        throw "FAILED: $what has not ended in three minutes; the end of its log is above"
     }
     Write-Host "$what ended with $($p.ExitCode)"
     $p.ExitCode
@@ -118,11 +128,13 @@ function Start-App([string]$name) {
     $p = Start-Process $exe -PassThru -ArgumentList "-home `"$appHome`" -port 0" `
         -RedirectStandardError (Join-Path $Logs "app-$name.log") -RedirectStandardOutput (Join-Path $Logs "app-$name.out.log")
     $null = $p.Handle
+    $script:running = $p
     $deadline = (Get-Date).AddSeconds(60)
     while ([TradeCraft.Windows]::Visible($p.Id) -lt 2 -or -not (Test-Path (Join-Path $data 'tradecraft-app.json'))) {
         if ($p.HasExited -or (Get-Date) -gt $deadline) {
             Get-Content (Join-Path $Logs "app-$name.log") | Out-Host
-            throw "FAILED: TradeCraft does not show its two windows (has it exited: $($p.HasExited))"
+            Get-ChildItem $data | Format-Table Name, Length | Out-Host
+            throw "FAILED: TradeCraft shows $([TradeCraft.Windows]::Visible($p.Id)) windows, want two (has it exited: $($p.HasExited))"
         }
         Start-Sleep -Milliseconds 250
     }
