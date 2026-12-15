@@ -1,0 +1,106 @@
+package sessions
+
+import "time"
+
+// Day is one trade date of an exchange: the stretch of time whose bars belong to it, as an anchored indicator
+// such as VWAP starts over at its Start.
+type Day struct {
+	Date        string    // the trade date, "2026-12-15"
+	Start, End  time.Time // the whole day: from its first session's start to its last one's end
+	Open, Close time.Time // the regular session inside it (the same as Start and End where there is no extended one)
+	Known       bool      // whether the day is covered by the exchange's tables, as for Status
+}
+
+// DayAt is the trade date that t is in, or, when the market is shut at t, the last day that began. ok is false
+// for an exchange without hours.
+//
+// DayAt costs about a microsecond and is not kept: an anchored indicator such as VWAP asks once for each day
+// and reuses Start and End for the bars inside it, not once for every bar.
+//
+// A futures day (CME) and a forex day begin at 17:00 in the exchange's zone the evening before its date, so a
+// Sunday evening belongs to Monday; a holiday that halts trading and reopens in the evening starts the next
+// date with the reopening. Tokyo's two halves are one day. A US day starts with its pre-market session and
+// ends with its post-market one, and Open and Close are the regular session. Crypto's days are UTC's.
+func (e Exchange) DayAt(t time.Time) (Day, bool) {
+	s := e.s
+	if s == nil {
+		return Day{}, false
+	}
+	if s.always {
+		u := t.UTC()
+		start := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		end := start.AddDate(0, 0, 1)
+		return Day{Date: start.Format(time.DateOnly), Start: start, End: end, Open: start, Close: end, Known: true}, true
+	}
+	l := t.In(s.loc)
+	date := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, s.loc)
+	if s.anchor > 0 && l.Hour()*60+l.Minute() >= s.anchor {
+		date = date.AddDate(0, 0, 1)
+	}
+	for i := 0; i < 14; i++ {
+		if d, ok := s.dayOf(date); ok && !d.Start.After(t) {
+			return d, true
+		}
+		date = date.AddDate(0, 0, -1)
+	}
+	return Day{}, false
+}
+
+// dayOf is the trade date at local midnight date: its window is the 24 hours that end at the anchor of that date
+// (or the date itself, with no anchor), and its extent is that of the sessions in the window. ok is false when
+// the window holds none.
+func (s *spec) dayOf(date time.Time) (Day, bool) {
+	at := func(d time.Time, m int) time.Time {
+		return time.Date(d.Year(), d.Month(), d.Day(), m/60, m%60, 0, 0, s.loc)
+	}
+	var winStart, winEnd time.Time
+	days := []time.Time{date}
+	if s.anchor > 0 {
+		prev := date.AddDate(0, 0, -1)
+		days = []time.Time{prev, date}
+		winStart, winEnd = at(prev, s.anchor), at(date, s.anchor)
+	} else {
+		winStart, winEnd = at(date, 0), at(date, 24*60)
+	}
+	var start, end, open, close time.Time
+	for _, d := range days {
+		segs, _ := s.day(d, false)
+		for _, g := range segs {
+			if g.st.shut() {
+				continue
+			}
+			from, to := at(d, g.from), at(d, g.to)
+			if from.Before(winStart) {
+				from = winStart
+			}
+			if to.After(winEnd) {
+				to = winEnd
+			}
+			if !from.Before(to) {
+				continue
+			}
+			if start.IsZero() || from.Before(start) {
+				start = from
+			}
+			if end.IsZero() || to.After(end) {
+				end = to
+			}
+			if g.st == Open {
+				if open.IsZero() || from.Before(open) {
+					open = from
+				}
+				if close.IsZero() || to.After(close) {
+					close = to
+				}
+			}
+		}
+	}
+	if start.IsZero() {
+		return Day{}, false
+	}
+	if open.IsZero() {
+		open, close = start, end
+	}
+	noon := time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, s.loc)
+	return Day{Date: date.Format(time.DateOnly), Start: start, End: end, Open: open, Close: close, Known: s.known(noon)}, true
+}
