@@ -187,3 +187,33 @@ func TestAPageSubscribesAgainAfterItsStreamBroke(t *testing.T) {
 		t.Errorf("%d connections: the hub's was kept for the page that came back", n)
 	}
 }
+
+// A second chart on a stream the page has, through the real server: a bar closed between the chart's load
+// and its joining, and the next tick is the bar after it. The chart gets the last bars, with that close.
+func TestASecondChartOnThePagesStreamGetsTheLastBars(t *testing.T) {
+	srv, s, _, cands := hubServer(t)
+	cands.Set("BINANCE:BTCUSDT", hubtest.Bar(3600, 10))
+	c, _ := pageOn(t, srv, "page1")
+	var a, b taken
+	fa := c.Live("BINANCE:BTCUSDT", "Binance", "1h", a.out)
+	defer fa.Stop()
+	polls := func(k *taken) (n int, last live.Update) {
+		for _, u := range k.all() {
+			if u.Poll {
+				n, last = n+1, u
+			}
+		}
+		return
+	}
+	waitUntil(t, "the first chart's last bars", func() bool { n, _ := polls(&a); return n == 1 })
+	cands.Set("BINANCE:BTCUSDT", hubtest.Bar(3600, 4242), hubtest.Bar(7200, 11)) // the bar closed at 4242
+	fb := c.Live("BINANCE:BTCUSDT", "Binance", "1h", b.out)
+	defer fb.Stop()
+	waitUntil(t, "the second chart's last bars", func() bool { n, _ := polls(&b); return n == 1 })
+	if _, u := polls(&b); len(u.Bars) != 2 || u.Bars[0].Close != 4242 || u.State != live.Streaming {
+		t.Errorf("the second chart got %+v", u)
+	}
+	if st := s.Hub().Stats(); st.Subscribers != 1 || st.Streams != 1 {
+		t.Errorf("the hub counts %+v for two charts of one page", st)
+	}
+}
