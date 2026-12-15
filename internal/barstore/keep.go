@@ -39,8 +39,8 @@ type Answer struct {
 	// CutOld: there may be older bars in [From, To) than the source sent, because it sends the newest N, its
 	// pages weren't all asked for, or it has nothing from before some day. CutNew: there may be newer ones.
 	CutOld, CutNew bool
-	// NoPrice is the times of bars that the source sent without a price. They stay unknown: the price may
-	// come later.
+	// NoPrice is the times of bars that the source sent without a price. They stay unknown, as the price may
+	// come later, except where another bar follows sooner than bars of the interval do.
 	NoPrice []int64
 	Fresh   series.Freshness
 }
@@ -101,6 +101,10 @@ func (a Answer) pieces(p place, now int64) ([]piece, error) {
 		return nil, nil
 	}
 	bars = all.within(bars)
+	if n := len(bars); n > 0 { // nor does one come so soon after the last that is closed by the clock
+		t := bars[n-1].Time
+		all.to = max(all.to, min(t+p.apart, p.start(p.partOf(t)+1), a.To, a.Newest))
+	}
 	for _, c := range bars {
 		for _, v := range [...]float64{c.Open, c.High, c.Low, c.Close, c.Volume} {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -122,7 +126,11 @@ func (a Answer) pieces(p place, now int64) ([]piece, error) {
 	}
 	var out []piece
 	for _, s := range minus(all, join(unknown)) {
-		out = append(out, piece{s, s.within(bars)})
+		in := s.within(bars)
+		if len(in) == 0 && s.from > all.from && s.to-s.from <= p.sec-p.apart {
+			continue // what is left between two days without a price says nothing
+		}
+		out = append(out, piece{s, in})
 	}
 	return out, nil
 }

@@ -3,6 +3,8 @@ package barstore
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -80,6 +82,8 @@ func TestNothingIsKnownAheadOfTheClock(t *testing.T) {
 	if !slices.Equal(found.Bars, bars[:5]) || len(found.Holes) != 1 || found.Holes[0][0] > now {
 		t.Fatalf("%d bars, holes %v", len(found.Bars), found.Holes)
 	}
+	// Up to now when the last minute has just ended: there is nothing more to ask for.
+	check(t, s, btc, now-300, now, bars[:5])
 	far := append(walk(at("2026-12-01 00:00"), 10, 86400, 1), walk(at("2046-01-01 00:00"), 1, 60, 1)...)
 	if err := s.Keep(day, Answer{Ticket: ticket(s, day), From: far[0].Time, Bars: far, Newest: far[10].Time}); !errors.Is(err, ErrBadBar) {
 		t.Error("a bar of 2046 was taken", err)
@@ -148,6 +152,32 @@ func TestABeginAfterABarIsRefused(t *testing.T) {
 	begins(t, s, hour, jun+86400) // the empty day before it agrees with it
 	check(t, s, hour, jun-86400, jun+86400, nil)
 	check(t, s, hour, jun, jun+2*86400, nil, [2]int64{jun + 86400, jun + 2*86400})
+}
+
+// Should a begin after stored bars be in the folder all the same, it hides no hole.
+func TestAWrongBeginHidesNothing(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	from := at("2026-12-01 00:00")
+	a, b := walk(from, 2, 3600, 1), walk(from+36000, 2, 3600, 1)
+	put(t, s, hour, a)
+	put(t, s, hour, b)
+	p, _ := hour.place()
+	if err := s.setBegins(p, b[0].Time); err != nil {
+		t.Fatal(err)
+	}
+	check(t, s, hour, from, from+12*3600, slices.Concat(a, b), [2]int64{from + 7200, from + 36000})
+}
+
+// A bar that follows one without a price sooner than an interval is kept, as an exchange that opened late has
+// them. The time between isn't asked for again.
+func TestABarSoonAfterOneWithoutAPrice(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	from := at("2026-12-01 00:00")
+	bars := walk(from+5400, 3, 3600, 1)
+	if err := s.Keep(hour, Answer{Ticket: ticket(s, hour), From: from, To: from + 16200, Bars: bars, Newest: from + 16200, NoPrice: []int64{from + 3600}}); err != nil {
+		t.Fatal(err)
+	}
+	check(t, s, hour, from, from+16200, bars)
 }
 
 // A plan that reaches further back may have older bars.
@@ -571,6 +601,14 @@ func TestRandomAnswers(t *testing.T) {
 				fail(s.Evict())
 				for _, m := range ms {
 					fail(m.check(s, m.low(clock.Unix()), clock.Unix()/m.step*m.step, true))
+					// Under a begin a read doesn't tell what was evicted.
+					p, _ := m.k.place()
+					left, _ := s.load(p, math.MinInt64, math.MaxInt64, everything)
+					maps.DeleteFunc(m.known, func(t int64, _ *series.Candle) bool {
+						return !slices.ContainsFunc(left, func(d stored) bool {
+							return slices.ContainsFunc(d.spans, func(x span) bool { return x.from <= t && t < x.to })
+						})
+					})
 				}
 				s.cap = DefaultCap
 			case op < 17:
