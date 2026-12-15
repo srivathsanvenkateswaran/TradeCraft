@@ -8,16 +8,27 @@ There is also a desktop app (preview): the same data folder in a native window d
 
 ## Download
 
-Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". For now a release holds the server and the command line, which need no Go, no cgo and no installer; the desktop app's packages come in later pull requests.
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the Mac app (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The Windows and Linux packages of the desktop app come in later pull requests.
 
 | File | What it is |
 |---|---|
+| `tradecraft-<version>-macos-universal.dmg` | The desktop app for a Mac, Apple silicon and Intel in one file. [Install on a Mac](#install-on-a-mac) |
 | `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
 | `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
 
-`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The programs are not signed or notarised yet, so macOS and Windows warn before the first run.
+`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The Windows programs are not signed yet, so Windows warns before the first run. The Mac programs are signed as the app is: see below.
+
+### Install on a Mac
+
+The app needs macOS 13 or later. Open `tradecraft-<version>-macos-universal.dmg` and drag TradeCraft onto Applications. It is one file for Apple silicon and Intel Macs. `build-info.json` says how the release was signed: `"MacSigned": true` means a Developer ID signature, the hardened runtime and Apple's notarisation, and then it opens like any app, with only the "downloaded from the Internet" question. `"MacSigned": false`, which is every release until the owner has an Apple Developer account, means the app is signed ad hoc: the signature keeps it from being altered, but Apple has not looked at it, so macOS stops it the first time.
+
+What you see with an ad-hoc signed app downloaded in a browser: double-clicking it shows a notice that "TradeCraft" was not opened because Apple could not verify it is free of malware, with Done and Move to Bin. Choose Done, then open System Settings › Privacy & Security, scroll to Security, and click Open Anyway next to the line saying TradeCraft was blocked. macOS asks for your password or Touch ID and then for Open Anyway once more in a dialog; after that the app starts, and opens without a question every time. On macOS 13 and 14 the notice can instead say the developer cannot be verified, and Control-clicking the app and choosing Open offers the same Open button; macOS 15 and later removed that route. The wording differs a little between versions. From a terminal, `xattr -dr com.apple.quarantine /Applications/TradeCraft.app` does the same as Open Anyway. The wording here is macOS's own as documented; it has not yet been checked against a quarantined download of this app.
+
+The app keeps your data in `~/Library/Application Support/TradeCraft` and its bar cache in `~/Library/Caches/TradeCraft`. To remove it, switch Launch at login off first if you switched it on, then drag TradeCraft from Applications to the Bin. The data folder stays; its path is above, and deleting it is yours to do. The server and command-line archives hold bare programs, signed in the same way; from a terminal, `xattr -d com.apple.quarantine tradecraft-server` once, after unpacking, lets an ad-hoc signed one run.
+
+The build, for those who want to check it: [docs/releasing.md](docs/releasing.md) has the steps, and `build/release/macos/verify.sh` is the check the release workflow runs on the app and the image (both architectures run `-version`, the signature is whole, the notices are inside). The app's icon is drawn from TradeCraft's own logo by `go run ./build/icons`.
 
 ### Verify a download
 
