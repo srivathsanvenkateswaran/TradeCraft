@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/indicators"
 )
 
@@ -47,6 +48,12 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 				sr.Kind = chart.DotsSeries
 			default:
 				sr.Kind, sr.Breaks = chart.LineSeries, r.Breaks
+				switch l.Dash {
+				case "dashed":
+					sr.Dash = dash.Dashed(float64(l.Width))
+				case "dotted":
+					sr.Dash = dash.Dotted(float64(l.Width))
+				}
 			}
 			st.Series = append(st.Series, sr)
 		}

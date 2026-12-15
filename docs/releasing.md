@@ -33,7 +33,7 @@ To look at one, download the `release` artifact of the run into a scratch folder
 ```bash
 dl=/path/to/the/downloaded/release   # the folder with SHA256SUMS.txt in it
 (cd "$dl" && sha256sum -c SHA256SUMS.txt)   # on a Mac: shasum -a 256 -c
-go run ./build/release check -version <the run's version> -families server,cli "$dl"
+go run ./build/release check -version <the run's version> -families server,cli,macos "$dl"
 unzip -q "$dl"/tradecraft-server-<version>-macos-arm64.zip -d "$dl/x"   # a .tar.gz on Linux
 "$dl"/x/tradecraft-server-<version>-macos-arm64/tradecraft-server -version
 build/release/server/verify-stamp.sh <the run's commit> "$dl"/x/*/tradecraft-server
@@ -80,11 +80,13 @@ The `macos` job reads six secrets from the `release` environment: `MACOS_CERTIFI
 
 | Secrets set | Result |
 |---|---|
-| All six | `sign.sh` makes a keychain of its own under `$RUNNER_TEMP`, signs the app (inner binary, then the bundle), the server and the command line with the hardened runtime and a timestamp; `notarize.sh` sends the app, then the disk image (signed with a timestamp only), then the four Mac zips, and staples the app and the image. `verify.sh --signed` checks the team, the runtime flag, Gatekeeper's "Notarized Developer ID" and both tickets. `build-info.json` says `"MacSigned": true` |
+| All six | `sign.sh` makes a keychain of its own under `$RUNNER_TEMP`, signs the app (inner binary, then the bundle), the server and the command line with the hardened runtime and a timestamp; `notarize.sh` sends the app, then the disk image (signed with a timestamp only), then one zip of the four server and command-line programs (the release zips hold the same signed files), and staples the app and the image under a umask of 022 so that every account can read the ticket, trying again when a staple fails. The job's limit is 150 minutes: each of the three submissions may wait 30. `verify.sh --signed` checks the team, the runtime flag, Gatekeeper's "Notarized Developer ID", both tickets and the four programs' signatures. It also checks, signed or not, that every file in the app and the image's top folder is readable by all accounts. `build-info.json` says `"MacSigned": true` |
 | None | The app is signed ad hoc (`bundle.sh`), the Go linker's own ad-hoc signatures stay on the arm64 programs, no step that reads a secret runs, and `build-info.json` says `"MacSigned": false` |
 | Some | The job fails at once and names what is missing. A release that is neither signed nor plainly unsigned would hide a mistake |
 
-The scripts run only on a GitHub Actions runner (they refuse without `GITHUB_ACTIONS=true` and `RUNNER_TEMP`) and never on a person's Mac. The keychain is not added to any search list, the secrets are written to 0600 files in a 0700 folder, and an `always()` step deletes the keychain and the folder. A pull request's dry run names no environment (`environment:` is the empty string unless the run is for a tag), so it asks for no approval and sees none of the secrets; the tag run waits for the owner to approve `release` and shows "waiting for review" until then.
+The scripts run only on a GitHub Actions runner (they refuse without `GITHUB_ACTIONS=true` and `RUNNER_TEMP`) and never on a person's Mac. `codesign` finds an identity only in a keychain on the user's search list, so `sign.sh setup` puts the run's keychain first on that list, keeping the entries that were there, and `cleanup` puts the list back (also when setup failed halfway); the secrets are written to 0600 files in a 0700 folder, and an `always()` step deletes the keychain and the folder. Only a tag's release signs: `secrets.sh` is told whether the run is one and answers `signed=false` otherwise, whatever secrets exist. A pull request's dry run names no environment (`environment:` is the empty string unless the run is for a tag), so it asks for no approval and sees none of the secrets; the tag run waits for the owner to approve `release` and shows "waiting for review" until then.
+
+The app's `CFBundleVersion` and `CFBundleShortVersionString` are the version without its pre-release part (Apple wants integers there); the full version, `0.1.0-rc.1` for a candidate, is in the plist's `TradeCraftVersion` and in what `-version` prints. Nothing reads the plist for it: the launcher reads file names, and the app's version comes from its build stamp.
 
 `build/release/macos/entitlements.plist` is empty. Add an entitlement only when a notarised build is seen to be refused something, and quote the refusal in the commit.
 

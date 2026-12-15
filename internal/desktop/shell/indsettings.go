@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -146,6 +147,10 @@ type settingsOutput struct {
 	saved  string
 	picked bool
 	own    bool // the output's own colour was read and has no opacity
+	// width and dash are the line's width in dp and style (0 solid, 1 dashed, 2 dotted) as the form has them, and
+	// widthPicked and dashPicked whether the popup picked one since the dialog opened: Ok writes only those.
+	width, dash             int
+	widthPicked, dashPicked bool
 }
 
 // written is what Ok writes for the output's colour, and whether it writes one.
@@ -170,6 +175,8 @@ type settingsResult struct {
 	params map[string]any    // nil after "Reset settings"
 	colors map[string]string // nil after "Reset settings"
 	tf     string
+	// styles is the indicator's line styles with what the popup picked put over them, nil after "Reset settings".
+	styles *state.Ordered[state.LineStyle]
 	key    string // all of it as text, to compare two results
 }
 
@@ -245,7 +252,7 @@ func (s *Shell) openSettings(uid string) {
 	}
 	st.tf.Value = slices.Index(st.tfs, sp.TF)
 	for _, o := range def.Outputs {
-		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key]))
+		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key], sp.Styles[o.Key]))
 	}
 	st.openKey = st.result().key
 
@@ -349,8 +356,13 @@ func builtOn(x indicators.Spec, uid string, all []indicators.Spec) bool {
 
 // newSettingsOutput is the row of output o, with the colour the state has for it or the one the chart
 // draws it in without one (outputDefault).
-func newSettingsOutput(o ta.Output, saved string) *settingsOutput {
-	r := &settingsOutput{out: o, color: outputDefault(o)}
+func newSettingsOutput(o ta.Output, saved string, style indicators.LineStyle) *settingsOutput {
+	r := &settingsOutput{out: o, color: outputDefault(o), width: max(o.LineWidth, 1)}
+	if style.Width > 0 {
+		r.width = style.Width
+	}
+	r.dash = slices.Index(dashNames[:], style.Dash)
+	r.dash = max(r.dash, 0)
 	if c, ok := cssColor(saved); ok {
 		r.color, r.saved = c, saved
 	} else {
@@ -495,10 +507,56 @@ func (st *indSettings) result() settingsResult {
 			r.tf = st.tfs[st.tf.Value]
 		}
 	}
+	if !st.reset {
+		r.styles = st.stylesResult()
+	}
 	p, _ := json.Marshal(r.params)
 	c, _ := json.Marshal(r.colors)
-	r.key = string(p) + "\n" + string(c) + "\n" + r.tf
+	r.key = string(p) + "\n" + string(c) + "\n" + r.tf + "\n" + stylesKey(r.styles)
 	return r
+}
+
+// stylesResult is the line styles the indicator has with the widths and styles the popup picked put over them:
+// an output that picked none keeps its entry as it is, with the keys the build doesn't know.
+func (st *indSettings) stylesResult() *state.Ordered[state.LineStyle] {
+	out := state.CloneIndicators([]state.Indicator{st.orig})[0].Styles
+	for _, o := range st.outputs {
+		if !o.widthPicked && !o.dashPicked {
+			continue
+		}
+		if out == nil {
+			out = state.NewOrdered[state.LineStyle]()
+		}
+		ls, _ := out.Get(o.out.Key)
+		if o.widthPicked {
+			w := o.width
+			ls.Width = &w
+		}
+		if o.dashPicked {
+			d := dashNames[o.dash]
+			ls.Dash = &d
+		}
+		out.Set(o.out.Key, ls)
+	}
+	return out
+}
+
+// stylesKey is styles as text, for comparing two results.
+func stylesKey(styles *state.Ordered[state.LineStyle]) string {
+	var b strings.Builder
+	for _, k := range styles.Keys() {
+		ls, _ := styles.Get(k)
+		fmt.Fprintf(&b, "%s:", k)
+		if ls.Width != nil {
+			fmt.Fprintf(&b, "%d", *ls.Width)
+		}
+		b.WriteString("/")
+		if ls.Dash != nil {
+			b.WriteString(*ls.Dash)
+		}
+		b.WriteString(";")
+	}
+	return b.String()
 }
 
 // resetForm puts every field back to the indicator's own, as TradingView's "Reset settings".
@@ -511,7 +569,7 @@ func (s *Shell) resetForm() {
 		st.inputs[i] = s.newSettingsInput(in, none, all, lib)
 	}
 	for i, o := range st.def.Outputs {
-		st.outputs[i] = newSettingsOutput(o, "")
+		st.outputs[i] = newSettingsOutput(o, "", indicators.LineStyle{})
 	}
 	st.tf.Value = 0
 	st.palette.Close(&s.host)
@@ -532,6 +590,7 @@ func (s *Shell) preview() {
 	want := cloneIndicators([]state.Indicator{st.orig})[0]
 	if r := st.result(); r.key != st.openKey {
 		want.Params, want.Colors, want.TF = settingsJSON(r)
+		want.Styles = state.CloneIndicators([]state.Indicator{{Styles: r.styles}})[0].Styles
 	}
 	if h := s.shown.Indicators[i].Hidden; h != nil {
 		hidden := *h
@@ -580,7 +639,7 @@ func (s *Shell) settingsClosed() {
 			st.reset = false
 		}
 		if r := st.result(); r.key != st.openKey {
-			s.setIndicator(st.uid, r.params, r.colors, r.tf)
+			s.setIndicatorStyled(st.uid, r.params, r.colors, r.tf, r.styles, stylesKey(r.styles) != stylesKey(st.orig.Styles))
 			return
 		}
 	}
@@ -646,6 +705,9 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 				continue
 			}
 			st.paletteFor, st.palette.Value = i, o.color
+			// A line has its width and style under the colours, as a drawing's does (stage 2's popup).
+			st.palette.Line, st.palette.NoOpacity = o.out.Kind != "histogram" && !o.out.Dots, true
+			st.palette.Width, st.palette.Dash = o.width, o.dash
 			st.palette.Open(&s.host, &o.button)
 		}
 	}
@@ -657,6 +719,26 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 		if st.paletteFor >= 0 && st.paletteFor < len(st.outputs) {
 			o := st.outputs[st.paletteFor]
 			o.color, o.picked, changed = c, true, true
+		}
+	}
+	for {
+		w, ok := st.palette.WidthPicked(gtx)
+		if !ok {
+			break
+		}
+		if st.paletteFor >= 0 && st.paletteFor < len(st.outputs) {
+			o := st.outputs[st.paletteFor]
+			o.width, o.widthPicked, changed = w, true, true
+		}
+	}
+	for {
+		d, ok := st.palette.DashPicked(gtx)
+		if !ok {
+			break
+		}
+		if st.paletteFor >= 0 && st.paletteFor < len(st.outputs) && d >= 0 && d < len(dashNames) {
+			o := st.outputs[st.paletteFor]
+			o.dash, o.dashPicked, changed = d, true, true
 		}
 	}
 	if changed {
@@ -805,10 +887,10 @@ func (s *Shell) layoutStyle(gtx layout.Context) int {
 		o.button.Label = o.out.Label + " colour"
 		o.button.Open = st.paletteFor == i && st.palette.IsOpen(&s.host)
 		s.settingsRow(gtx, y, o.out.Label, x, 0, func(gtx layout.Context) layout.Dimensions {
-			if o.out.Kind == "histogram" {
+			if o.out.Kind == "histogram" || o.out.Dots {
 				return kit.Swatch(gtx, th, &o.button, o.color)
 			}
-			return kit.SwatchLine(gtx, th, &o.button, o.color, unit.Dp(max(o.out.LineWidth, 1)))
+			return kit.SwatchStyled(gtx, th, &o.button, o.color, unit.Dp(o.width), o.dash)
 		})
 		y += row
 	}

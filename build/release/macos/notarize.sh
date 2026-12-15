@@ -4,7 +4,8 @@
 #   APPLE_API_KEY_P8=<the key's text> APPLE_API_KEY_ID=<id> APPLE_API_ISSUER_ID=<uuid> notarize.sh <file>
 #
 # <file> is a .app (zipped with ditto first, then stapled), a .dmg (stapled) or a .zip of bare binaries,
-# which cannot be stapled: Gatekeeper checks those online. When the service says anything but Accepted,
+# which cannot be stapled: Gatekeeper checks those online. Send all the bare programs in one zip: each
+# submission can wait up to 30 minutes. When the service says anything but Accepted,
 # the service's log is printed and the script fails. Like sign.sh, it runs only on a GitHub Actions runner,
 # keeps the key in a 0600 file under $RUNNER_TEMP/tradecraft-sign (which `sign.sh cleanup` deletes), and
 # prints no secret.
@@ -56,6 +57,17 @@ if [ "$status" != Accepted ]; then
   exit 1
 fi
 echo "Notarised $(basename "$file"): $id"
-if [ "$staple" = true ]; then xcrun stapler staple "$file"; fi
+if [ "$staple" = true ]; then
+  # The ticket is written with the mode of the process, so stapling runs under the usual 022: under this
+  # script's 077 the app would carry a ticket that other accounts on a Mac can't read. A staple can fail
+  # when the ticket is not yet published, so it is tried again after a pause.
+  stapled=false
+  for attempt in 1 2 3 4; do
+    if (umask 022; xcrun stapler staple "$file"); then stapled=true; break; fi
+    echo "notarize.sh: stapling $file failed (try $attempt of 4)" >&2
+    [ "$attempt" -lt 4 ] && sleep "${STAPLE_RETRY_DELAY:-20}"
+  done
+  if [ "$stapled" != true ]; then echo "notarize.sh: $file could not be stapled" >&2; exit 1; fi
+fi
 rm -f "$result" "$key"
 if [ "$upload" != "$file" ]; then rm -f "$upload"; fi

@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 
+	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
 )
 
@@ -29,6 +30,9 @@ type Series struct {
 	Label string
 	Color color.NRGBA
 	Width float32 // of a line, in dp; 1 when 0
+	// Dash is the pattern of a LineSeries' dashes in dp, as dash.Dashed(Width) and dash.Dotted(Width) have it;
+	// none for a solid line.
+	Dash dash.Pattern
 	// Values has one value per display bar (see DisplayBars), NaN where there is none. Values after the
 	// last bar's are drawn where bars would be after it, up to the plot's right edge. With fewer values
 	// than bars the bars at the end have none, as after a live bar that the study hasn't been computed

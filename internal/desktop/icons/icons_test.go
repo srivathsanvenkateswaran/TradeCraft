@@ -91,6 +91,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"ReplayRealtime": ReplayRealtime, "ReplayStart": ReplayStart,
 		// The header's Compare button (Task L30).
 		"Compare": Compare,
+		// The rename button of a template's row in the Indicators chevron's menu (Task L33).
+		"Edit": Edit,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic
