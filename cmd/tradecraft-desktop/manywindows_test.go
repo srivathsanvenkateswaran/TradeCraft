@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"image"
 	"reflect"
 	"strings"
 	"sync"
@@ -265,6 +266,27 @@ func (m hookMaker) New(o windowOpts) windowHandle {
 	return m.windowMaker.New(o)
 }
 
+// hookHandle calls fn the first time the window is asked for a frame.
+type hookHandle struct {
+	windowHandle
+	called *atomic.Bool
+	fn     func()
+}
+
+func (h hookHandle) Invalidate() {
+	if !h.called.Swap(true) {
+		h.fn()
+	}
+	h.windowHandle.Invalidate()
+}
+
+// onTheWay is the tabs that d has on their way to another window.
+func onTheWay(d *desktop) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.moving)
+}
+
 // A tick or a load of the shown tab asks for frames on another goroutine while the tab's new window is made,
 // which takes a while.
 func TestATabWakesWhileItsNewWindowIsMade(t *testing.T) {
@@ -287,5 +309,67 @@ func TestATabWakesWhileItsNewWindowIsMade(t *testing.T) {
 	}
 	if len(d.wins) != 3 || d.wins[2].shown().sh != sh {
 		t.Error("the tab wasn't detached")
+	}
+}
+
+// The system's appearance changes while a tab is between two windows: the tab gets the new theme too, and so
+// does the one that stays.
+func TestATabOnItsWayGetsTheTheme(t *testing.T) {
+	for _, way := range []string{"detach", "drag out", "drop"} {
+		t.Run(way, func(t *testing.T) {
+			d, _, screens, _ := twoDesk(t)
+			w, other := d.wins[0], d.wins[1]
+			moved := w.shown().sh
+			change := func() { d.ShowTheme("light") }
+			switch way {
+			case "detach":
+				d.maker = hookMaker{d.maker, change}
+				w.detachTab(w.active)
+				other = d.wins[2]
+			case "drag out":
+				d.maker = hookMaker{d.maker, change}
+				w.dragOut(w.active, image.Pt(500, 300), 1)
+				other = d.wins[2]
+			case "drop":
+				// The window is asked for a frame with the tab taken out, before the tab is sent on.
+				w.h = hookHandle{w.h, new(atomic.Bool), change}
+				w.dragOut(w.active, image.Pt(1600-100+300, 100-80+10), 1)
+				screens[1].Frame()
+			}
+			if other.shown().sh != moved {
+				t.Fatal("the tab didn't move")
+			}
+			for _, x := range []*deskWindow{w, other} {
+				s := screenOf(t, x)
+				s.Frame()
+				s.Frame()
+				if x.shown().sh.Dark() {
+					t.Errorf("the tab on %s has the theme from before", x.shown().layout)
+				}
+			}
+			if n := onTheWay(d); n != 0 {
+				t.Errorf("%d tabs are still on their way", n)
+			}
+		})
+	}
+}
+
+// A closed tab isn't on its way anywhere, and neither is one whose new window closes at once, as one does that
+// fails to open.
+func TestAClosedTabIsNotOnItsWay(t *testing.T) {
+	d, _, _, _ := twoDesk(t)
+	w := d.wins[0]
+	w.closeTabNow(w.active)
+	if n := onTheWay(d); n != 0 {
+		t.Errorf("%d tabs are on their way after one was closed", n)
+	}
+
+	d, _, _, _ = twoDesk(t)
+	w = d.wins[0]
+	tab := w.shown()
+	w.detachTab(w.active)
+	d.windowClosed(d.wins[2])
+	if n := onTheWay(d); n != 0 || tab.sh != nil {
+		t.Errorf("%d tabs are on their way after the new window closed, its shell closed: %v", n, tab.sh == nil)
 	}
 }
