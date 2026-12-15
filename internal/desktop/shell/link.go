@@ -48,7 +48,7 @@ type linkCrosshair struct {
 // linkEvent is one thing a tab did that others follow.
 type linkEvent struct {
 	Kind     linkKind
-	From     *Shell
+	From     *Shell // the sender, for publish alone: what the link and the other shells keep has none
 	Color    string // the sender's tag; "" for the crosshair across windows, which every shown tab takes
 	Symbol   string
 	Interval string
@@ -92,6 +92,7 @@ func (l *Link) publish(e linkEvent) {
 			l.last[e.Color] = &[linkKinds]*linkEvent{}
 		}
 		kept := e
+		kept.From = nil // the link would keep the shell, with all its bars, after its tab has closed
 		l.last[e.Color][e.Kind] = &kept
 	}
 	to := make([]*Shell, 0, len(l.subs))
@@ -101,6 +102,7 @@ func (l *Link) publish(e linkEvent) {
 		}
 	}
 	l.mu.Unlock()
+	e.From = nil // as above: a hidden tab keeps the event until it is shown
 	for _, s := range to {
 		s.linkArrived(e)
 	}
