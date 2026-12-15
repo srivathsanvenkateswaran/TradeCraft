@@ -8,11 +8,14 @@ There is also a desktop app (preview): the same data folder in a native window d
 
 ## Download
 
-Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the Mac app (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The Windows and Linux packages of the desktop app come in later pull requests.
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the desktop app for a Mac and for Linux (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The desktop app's Windows packages come in a later pull request.
 
 | File | What it is |
 |---|---|
 | `tradecraft-<version>-macos-universal.dmg` | The desktop app for a Mac, Apple silicon and Intel in one file. [Install on a Mac](#install-on-a-mac) |
+| `tradecraft-<version>-linux-x86_64.deb`, `.rpm`, `.pkg.tar.zst` | The desktop app as a package for Debian and Ubuntu, for Fedora and openSUSE, and for Arch. `aarch64` for an Arm machine. [Install on Linux](#install-on-linux) |
+| `tradecraft-<version>-linux-x86_64.AppImage` | The desktop app in one file for any other Linux |
+| `tradecraft-<version>-linux-x86_64.tar.gz` | The desktop app's files as `bin/` and `share/`, for the ArtCraft launcher or to unpack by hand |
 | `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
@@ -29,6 +32,24 @@ What you see with an ad-hoc signed app downloaded in a browser: double-clicking 
 The app keeps your data in `~/Library/Application Support/TradeCraft`. To remove it, switch Launch at login off first if you switched it on, then drag TradeCraft from Applications to the Bin. The data folder stays; its path is above, and deleting it is yours to do. The server and command-line archives hold bare programs; when the release is not signed, from a terminal `xattr -d com.apple.quarantine tradecraft-server` once after unpacking, on a download whose checksum you have verified, lets one run.
 
 The build, for those who want to check it: [docs/releasing.md](docs/releasing.md) has the steps, and `build/release/macos/verify.sh` is the check the release workflow runs on the app and the image (both architectures run `-version`, the signature is whole, the notices are inside). The app's icon is drawn from TradeCraft's own logo by `go run ./build/icons`.
+
+### Install on Linux
+
+The desktop app is built on Ubuntu 22.04 and needs glibc 2.35 or later: Debian 12, Ubuntu 22.04, Fedora 36 and later work. RHEL, Rocky Linux and AlmaLinux 9 (glibc 2.34), Debian 11 and Ubuntu 20.04 (2.31) and older systems don't; there, run `tradecraft-server` from the `linux-x86_64` or `linux-aarch64` server archive, which has no glibc dependency, and use TradeCraft in the browser. The server archive is also the one for a machine without a desktop. Take the `x86_64` files for an Intel or AMD processor and the `aarch64` ones for an Arm one (`uname -m` says which).
+
+| System | File | Install | Remove |
+|---|---|---|---|
+| Debian, Ubuntu and their derivatives | `.deb` | `sudo apt install ./tradecraft-<version>-linux-x86_64.deb` | `sudo apt remove tradecraft` |
+| Fedora, openSUSE | `.rpm` | `sudo dnf install ./tradecraft-<version>-linux-x86_64.rpm` (openSUSE: `sudo zypper install ./…rpm`) | `sudo dnf remove tradecraft` |
+| Arch and its derivatives | `.pkg.tar.zst` | `sudo pacman -U ./tradecraft-<version>-linux-x86_64.pkg.tar.zst` | `sudo pacman -R tradecraft` |
+| Any other | `.AppImage` | `chmod +x tradecraft-<version>-linux-x86_64.AppImage`, then run it (or in GNOME's Files: Properties, "Allow executing file as program") | delete the file |
+| By hand, or the launcher | `.tar.gz` | `mkdir -p ~/.local/opt/tradecraft && tar -xzf tradecraft-<version>-linux-x86_64.tar.gz -C ~/.local/opt/tradecraft`, then run `bin/tradecraft` there | delete the folder |
+
+The three packages put TradeCraft in the app menu with its icon and install the libraries it needs; installing a newer package over an older one upgrades it. They also recommend the Vulkan loader and the desktop portal, which the app uses when they are there (the portal tells it whether the system is set to dark or light). The `.rpm` declares `glibc >= 2.35`, so an older system refuses it at install.
+
+The AppImage and the tarball carry only TradeCraft: the libraries come from the system, as every desktop has them. They are EGL and GLES (`libEGL.so.1`, `libGLESv2.so.2`; Debian's `libegl1` and `libgles2`) with a Mesa or vendor driver, Wayland (`libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1`), X11 (`libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxfixes3`), and `libxkbcommon0` and `libxkbcommon-x11-0`. The AppImage needs FUSE 3 to run as it is, which Ubuntu 24.04 and other current systems have; `libfuse2` is not needed. Where there is no FUSE, as in a container, `./tradecraft-<version>-linux-x86_64.AppImage --appimage-extract-and-run` unpacks it into a temporary folder and runs it from there.
+
+Your data is in `~/.config/TradeCraft` (`$XDG_CONFIG_HOME/TradeCraft` when that is set). Upgrading and removing never touch it; deleting it is yours to do. Switch Launch at login off before you remove TradeCraft if you switched it on. The packages are not signed; [Verify a download](#verify-a-download) shows how to check that a file is the one GitHub built.
 
 ### Verify a download
 
