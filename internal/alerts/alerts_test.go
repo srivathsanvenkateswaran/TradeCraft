@@ -482,12 +482,12 @@ func TestWebhooks(t *testing.T) {
 		t.Errorf("webhook %v", v)
 	}
 	for url, want := range map[string]string{
-		"https://discord.com/api/webhooks/1/x":   `{"content":"hi"}`,
-		"https://hooks.slack.com/services/T/B/x": `{"text":"hi"}`,
-		"https://api.telegram.org/bot1/send":     `{"text":"hi"}`,
-		"https://example.com/x":                  `{"text":"hi","content":"hi","alert":{"a":1},"event":{"e":2}}`,
+		"https://discord.com/api/webhooks/1/x":   `{"content":"<b> & @here","allowed_mentions":{"parse":[]}}`,
+		"https://hooks.slack.com/services/T/B/x": `{"text":"&lt;b&gt; &amp; @here"}`,
+		"https://api.telegram.org/bot1/send":     `{"text":"<b> & @here"}`,
+		"https://example.com/x":                  `{"text":"<b> & @here","content":"<b> & @here","alert":{"a":1},"event":{"e":2}}`,
 	} {
-		body, err := alerts.WebhookBody(url, "hi", obj(t, `{"a":1}`), obj(t, `{"e":2}`))
+		body, err := alerts.WebhookBody(url, "<b> & @here", obj(t, `{"a":1}`), obj(t, `{"e":2}`))
 		if err != nil {
 			t.Fatal(err)
 		}

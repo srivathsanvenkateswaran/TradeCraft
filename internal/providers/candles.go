@@ -337,7 +337,11 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 		})
 	}
 	return cached(key, ttlFor(tf), func() (series.Chart, error) {
-		return loadCandles(ctx, s, tf, limit, end)
+		ch, err := loadCandles(ctx, s, tf, limit, end)
+		if ch.Candles != nil {
+			ch.Candles = series.Exact(ch.Candles) // often the last few of many
+		}
+		return ch, err
 	})
 }
 
