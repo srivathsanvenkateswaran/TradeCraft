@@ -366,7 +366,12 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 		if st, _ := p.state("c@kline_1m"); st != live.Streaming || len(c.Sent()) != before && len(c.Sent()) != before+2 {
 			t.Errorf("dropped and asked for again at once: %v after %d messages, states %v", st, len(c.Sent())-before, again.states())
 		}
-		// A stream asked for and dropped before its SUBSCRIBE went out costs no message.
+		// A stream asked for and dropped before its SUBSCRIBE went out costs no message. A message has just
+		// gone out for another stream, so the connection's next waits sendEvery, and the clock stands until
+		// the stream is dropped: without that the connection's goroutine could send the SUBSCRIBE first, and
+		// an UNSUBSCRIBE after it.
+		_, cancelE := listen(p, "e@kline_1m")
+		synctest.Wait()
 		before = len(c.Sent())
 		_, cancelD := listen(p, "d@kline_1m")
 		cancelD()
@@ -374,6 +379,7 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 		if n := len(c.Sent()); n != before {
 			t.Errorf("%d messages for a stream that was dropped at once", n-before)
 		}
+		cancelE()
 		cancelC()
 		time.Sleep(idleFor - time.Millisecond)
 		synctest.Wait()
