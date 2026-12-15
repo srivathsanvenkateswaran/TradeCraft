@@ -732,16 +732,16 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 	return f.err
 }
 
-// candles loads the newest limit bars, and says whether the source has none before them.
-func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
+// candles loads the newest limit bars of symbol, with its id as the source has it and whether the source has
+// none before them.
+func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	// Behind a chart on screen, live polls and the watchlist when a source is short.
 	ctx = providers.WithPriority(ctx, providers.PriorityAlerts)
 	if m.Candles != nil {
 		c, err := m.Candles(ctx, symbol, tf, limit)
-		return c, false, err
+		return series.Chart{Symbol: symbol, Candles: c}, err
 	}
-	c, err := providers.GetCandles(ctx, symbol, tf, limit)
-	return c.Candles, c.Reached, err
+	return providers.GetCandles(ctx, symbol, tf, limit)
 }
 
 // UseState says which state has the watchlists. Without one, or with nil, an alert on a watchlist checks
@@ -782,6 +782,7 @@ type group struct {
 func (g *group) settled(k *kept) bool {
 	i := len(k.bars) - 1
 	for _, n := range g.needs {
+		n = n.Of(k.id)
 		if !n.settled(k.bars, i, k.first) || !n.settled(k.bars, i-1, k.first) {
 			return false
 		}
@@ -866,7 +867,7 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		m.mu.Lock()
 		for i, a := range g.alerts {
 			checked[a] = true
-			if err := m.check(a, k, g.needs[i], g.symbol); err != nil && failed[a] == "" {
+			if err := m.check(a, k, g.needs[i].Of(k.id), g.symbol); err != nil && failed[a] == "" {
 				failed[a] = err.Error()
 			}
 		}
@@ -892,11 +893,11 @@ func (m *Manager) bars(ctx context.Context, g *group) *kept {
 	now := m.now()
 	if g.poll {
 		k = m.kept[g.key]
-		newer, _, err := m.candles(ctx, g.symbol, g.tf, g.ask)
+		newer, err := m.candles(ctx, g.symbol, g.tf, g.ask)
 		if err != nil {
 			return nil // the next check tries again, and the bars stay
 		}
-		if k.join(newer) {
+		if k.join(newer.Candles) {
 			k.asked = now
 		} else {
 			k = nil
@@ -906,12 +907,12 @@ func (m *Manager) bars(ctx context.Context, g *group) *kept {
 		k = nil
 	}
 	if k == nil {
-		bars, first, err := m.candles(ctx, g.symbol, g.tf, g.want)
-		if err != nil || len(bars) < 3 {
+		c, err := m.candles(ctx, g.symbol, g.tf, g.want)
+		if err != nil || len(c.Candles) < 3 {
 			delete(m.kept, g.key)
 			return nil
 		}
-		k = &kept{bars: bars, first: first, short: !first && len(bars) < g.want, loaded: now, asked: now}
+		k = &kept{id: c.Symbol, bars: c.Candles, first: c.Reached, short: !c.Reached && len(c.Candles) < g.want, loaded: now, asked: now}
 	}
 	k.trim(g.want)
 	m.kept[g.key] = k

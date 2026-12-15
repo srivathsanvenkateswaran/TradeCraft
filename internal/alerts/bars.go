@@ -17,15 +17,16 @@ const MinBars = 400
 
 // Needs is what the indicators of an alert's conditions, or a scan's rules, need of one symbol's bars.
 type Needs struct {
-	step int64
-	by   map[string]ta.Need // by the indicator's name in indicators
+	step   int64
+	symbol string             // whose bars, for where their periods begin
+	by     map[string]ta.Need // by the indicator's name in indicators
 }
 
 // NeedsOf is what the indicators that rules use need of symbol's bars of timeframe tf. An indicator that isn't
 // known needs nothing: checking the rule says what is wrong with it.
 func NeedsOf(indicators any, rules []any, symbol, tf string) Needs {
 	t, _ := series.ParseTf(tf)
-	n := Needs{step: t.Seconds, by: map[string]ta.Need{}}
+	n := Needs{step: t.Seconds, symbol: symbol, by: map[string]ta.Need{}}
 	if !backtest.IsObject(indicators) {
 		return n
 	}
@@ -40,7 +41,6 @@ func NeedsOf(indicators any, rules []any, symbol, tf string) Needs {
 			}
 			params, _ := backtest.Plain(backtest.Prop(spec, "params")).(map[string]any)
 			if need, ok := ta.NeedOf(backtest.String(backtest.Prop(spec, "id")), params, n.step); ok {
-				need.Symbol = symbol
 				n.by[key] = need
 			}
 		}
@@ -66,6 +66,15 @@ func usedBy(rule any) []string {
 	return out
 }
 
+// Of is n for the bars of symbol as their source names it ("BINANCE:BTCUSDT" for "BTCUSDT"), "" for the one
+// that n was made for.
+func (n Needs) Of(symbol string) Needs {
+	if symbol != "" {
+		n.symbol = symbol
+	}
+	return n
+}
+
 // Load is how many of the newest bars to ask for at now: at least MinBars, and what every indicator needs.
 func (n Needs) Load(now time.Time) int {
 	most := MinBars
@@ -79,6 +88,7 @@ func (n Needs) Load(now time.Time) int {
 // first says that the source has no bars before them.
 func (n Needs) settled(bars []series.Candle, i int, first bool) bool {
 	for _, need := range n.by {
+		need.Symbol = n.symbol
 		if !need.Covers(bars, i, first) || !first && i+1 < need.Warm {
 			return false
 		}
@@ -98,6 +108,7 @@ func (n Needs) Short(rule any, bars []series.Candle, i int, first bool, tf strin
 		if !ok {
 			continue
 		}
+		need.Symbol = n.symbol
 		for _, k := range at {
 			if !need.Covers(bars, k, first) || !first && k+1 < need.Least {
 				return fmt.Sprintf("Too few bars for %s: the source gives %d bars of %s, and they don't reach back as far as its value needs", need.Name, len(bars), tf)
@@ -110,6 +121,7 @@ func (n Needs) Short(rule any, bars []series.Candle, i int, first bool, tf strin
 // kept is a symbol and timeframe's bars, kept from one check to the next so that a check asks only for the
 // newest.
 type kept struct {
+	id     string // the symbol as the source names it
 	bars   []series.Candle
 	first  bool      // the source has no bars before bars[0]
 	short  bool      // the last full load got fewer bars than it asked for, and the source didn't say why

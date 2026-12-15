@@ -235,7 +235,7 @@ func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules [
 	if err != nil {
 		return false, nil, 0, err
 	}
-	candles := chart.Candles
+	candles, needs := chart.Candles, needs.Of(chart.Symbol)
 	build := backtest.ConditionFn(candles, indicators, nil)
 	i := len(candles) - 1
 	passes := make([]bool, len(rules))
