@@ -114,3 +114,19 @@ stops at 2005.
 These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
 one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
 loads out of the cache. Keeping them on disk is the data design's bar store, later.
+
+## Holidays: how to update them each year
+
+`internal/sessions` holds each exchange's hours and holidays as data in code (`holidays.go`). Nothing is
+fetched at run time. Each table sits beside a comment with the address it was read from and the day it was read.
+
+Once a year, when an exchange publishes the next year's list (NYSE and NSE in the autumn and in December, the
+London Stock Exchange and Xetra a year or more ahead), a maintainer opens the address in the comment, adds
+the dates to the exchange's `lines(...)` block (weekdays only: a holiday on a Saturday or Sunday is left out),
+adds half days and special sessions to `special`, adds the year to `Calendar.Years` only when the whole year is
+there, and changes `Read` to the day of the reading. A table is never filled in from memory or from a
+broker's page: a year it doesn't cover is answered as an ordinary week, and `Exchange.Known` is false for it.
+
+Not covered yet: BSE, CME and Tokyo have hours and no holiday list (their own pages could not be read);
+London has 2027 only and Xetra 2027 only (their pages list the future only); NSE has no 2027 list (not
+published on 2026-12-15). `TestTablesReachNextYear` logs a reminder when a table ends this year; it never fails.
