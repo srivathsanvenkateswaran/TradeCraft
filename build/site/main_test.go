@@ -375,9 +375,16 @@ func TestNoTradingViewBranding(t *testing.T) {
 	}
 	listed := manifest(t)
 	files := built(t)
+	// Of MANIFEST's pictures the site has the ones its page names: the .jpg copies that only the launcher
+	// request uses stay in the repository.
 	want := []string{"index.html", "style.css", "pick.js", "favicon.svg", ".nojekyll"}
 	for img := range listed {
-		want = append(want, "img/"+img)
+		if strings.Contains(string(files["index.html"]), "img/"+img) {
+			want = append(want, "img/"+img)
+		}
+	}
+	if len(want) != 5+5 {
+		t.Errorf("the page names %d of MANIFEST's pictures, want the four it shows and the one a link's preview shows", len(want)-5)
 	}
 	for path, raw := range files {
 		if !slices.Contains(want, path) {
@@ -665,6 +672,107 @@ func TestAPictureThatLoadsLateHasItsSizeAndBackdrop(t *testing.T) {
 		}
 		if n := len(img.FindAllString(page, -1)); first != 1 || late != 2 || n != 3 {
 			t.Errorf("%s: %d pictures, %d at once and %d late in their frames; want 3, 1 and 2", name, n, first, late)
+		}
+	}
+}
+
+// What the page says is in the download is in the desktop window today. The README's Limits list what the
+// window lacks next to the browser version it serves: alerts, the strategy tester, the screener, the heatmap
+// and paper trading. Those cards say where they are, each in one line of the class "where", which is the
+// line to take out when the window gets the feature. The title and the headline promise none of them.
+func TestTheCopyClaimsWhatTheDownloadDoes(t *testing.T) {
+	later := regexp.MustCompile(`(?i)alerts?|paper trad|strategy tester|screener|heatmap`)
+	card := regexp.MustCompile(`(?s)<li>(.*?)</li>`)
+	for name, page := range pages(t) {
+		for _, head := range []string{"title", "h1"} {
+			m := regexp.MustCompile(`(?s)<` + head + `>(.*?)</` + head + `>`).FindStringSubmatch(page)
+			if m == nil || later.MatchString(m[1]) {
+				t.Errorf("%s: the <%s> is %q, which promises what the desktop window hasn't got", name, head, m)
+			}
+		}
+		for _, meta := range regexp.MustCompile(`<meta (?:name|property)="(?:description|og:description|og:title)" content="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+			if later.MatchString(meta[1]) {
+				t.Errorf("%s: a description says %q", name, meta[1])
+			}
+		}
+		var told int
+		for _, c := range card.FindAllStringSubmatch(section(t, page, "features"), -1) {
+			where := regexp.MustCompile(`(?s)<p class="where">(.*?)</p>`).FindStringSubmatch(c[1])
+			if !later.MatchString(text(c[1])) {
+				if where != nil {
+					t.Errorf("%s: a card of what the window has says %q", name, text(where[1]))
+				}
+				continue
+			}
+			told++
+			if where == nil || !strings.Contains(where[1], "browser version") || !strings.Contains(where[1], "http://localhost:3777") ||
+				!strings.Contains(where[1], "desktop window") {
+				t.Errorf("%s: the card %q doesn't say where it is today", name, text(c[1]))
+			}
+		}
+		if told != 3 {
+			t.Errorf("%s: %d cards say where their feature is, want 3", name, told)
+		}
+		data := text(section(t, page, "data"))
+		for _, gone := range []string{"names its source", "says when its prices are delayed", "says how fresh"} {
+			if strings.Contains(data, gone) {
+				t.Errorf("%s: the page says a chart %q, and no chart shows that yet", name, gone)
+			}
+		}
+		if !strings.Contains(data, "The README lists which source is delayed by how much.") || !strings.Contains(data, "from one exchange") {
+			t.Errorf("%s: the data section doesn't send the reader to the README's list, or calls one exchange's prices the market's", name)
+		}
+	}
+}
+
+// The sentence for a system without a desktop package names the server only when the release has a server
+// archive for that system.
+func TestTheServerIsOfferedOnlyWhereItExists(t *testing.T) {
+	r := load(t, macRelease, unsigned)
+	r.Assets = slices.DeleteFunc(r.Assets, func(a SiteAsset) bool { return a.App == "tradecraft-server" && a.OS == "windows" })
+	page := render(t, r, Extras{})
+	sentence := func(os string) string {
+		m := regexp.MustCompile(`(?s)data-missing="` + os + `"[^>]*>(.*?)</div>`).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("no sentence for %s", os)
+		}
+		return text(m[1])
+	}
+	if got := sentence("windows"); strings.Contains(got, "server") || !strings.Contains(got, "no desktop app for Windows") {
+		t.Errorf("without a Windows server archive, Windows visitors read %q", got)
+	}
+	if got := sentence("linux"); !strings.Contains(got, "runs TradeCraft in your browser on Linux") {
+		t.Errorf("with a Linux server archive, Linux visitors read %q", got)
+	}
+}
+
+// At the widths of a tablet and a desktop the table of downloads fits its box, so the Size column is in
+// view: only the file names keep to one line, and the long descriptions wrap. On a phone each file is a
+// block whose name wraps.
+func TestTheTableFitsItsBox(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(siteDir, "style.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(raw)
+	if regexp.MustCompile(`(?s)\ntd,\s*thead th\s*\{[^}]*white-space:\s*nowrap`).MatchString(css) {
+		t.Error("every cell is kept on one line, so the table is wider than its box")
+	}
+	phone := css[strings.Index(css, "@media (max-width: 600px)"):]
+	for _, want := range []string{"tbody tr:not(.group)", "overflow-wrap: anywhere"} {
+		if !strings.Contains(phone, want) {
+			t.Errorf("the phone's rules lack %q", want)
+		}
+	}
+	// The longest description is the one that made the table too wide.
+	page := render(t, load(t, fullRelease, unsigned), Extras{})
+	for _, row := range regexp.MustCompile(`(?s)<tr><td>.*?</tr>`).FindAllString(table(t, page), -1) {
+		cells := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`).FindAllStringSubmatch(row, -1)
+		if len(cells) != 4 {
+			t.Fatalf("a row has %d cells", len(cells))
+		}
+		if n := len(text(cells[2][1])); n > 60 {
+			t.Errorf("a file's kind is %d characters: %q", n, text(cells[2][1]))
 		}
 	}
 }

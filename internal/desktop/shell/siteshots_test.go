@@ -56,7 +56,7 @@ type siteShot struct {
 const shotScale = 2
 
 var siteShots = []siteShot{
-	{"app-dark", "one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, the watchlist open; dark",
+	{"app-dark", "one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark",
 		image.Pt(1440, 900), theme.Dark, false},
 	{"app-light", "the same in the light theme", image.Pt(1440, 900), theme.Light, false},
 	{"layout-dark", "four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark", image.Pt(1440, 900), theme.Dark, true},
@@ -66,6 +66,25 @@ var siteShots = []siteShot{
 
 // shotPane is the chart of the single-chart pictures: an EMA 21 and an RSI beside the volume.
 const shotPane = `{"symbol":"DEMO","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}`
+
+// shotList is the watchlist of every picture: the chart's symbol and five more that are as made up. Their
+// prices come from series generated like the fixture's, each from its own seed and first price.
+var shotList = []string{"DEMO", "DEMO2", "DEMO3", "DEMO4", "DEMO5", "DEMO6"}
+
+// shotQuotes is the watchlist's prices: DEMO's from the chart's bars, the others' from a day of generated
+// hourly bars each.
+func shotQuotes(bars []series.Candle) map[string]Quote {
+	end, before := bars[len(bars)-1], bars[len(bars)-25]
+	quotes := map[string]Quote{"DEMO": {Price: end.Close, ChangePct: (end.Close/before.Close - 1) * 100}}
+	for i, first := range []float64{412.6, 1.0842, 68.35, 5210, 23.9} {
+		p := fixture.Hourly
+		p.Seed2, p.Count, p.Price, p.Gaps = uint64(100+i), 48, first, 0
+		day := fixture.Synth(p)
+		last := day[len(day)-1].Close
+		quotes[shotList[i+1]] = Quote{Price: last, ChangePct: (last/day[len(day)-25].Close - 1) * 100}
+	}
+	return quotes
+}
 
 // shotGrid is the four charts of the layout's picture: one symbol on four intervals, in four chart types.
 const shotGrid = `{"symbol":"DEMO","tf":"1h"},{"symbol":"DEMO","tf":"2h","type":"heikin"},{"symbol":"DEMO","tf":"4h","type":"area"},{"symbol":"DEMO","tf":"1D","type":"hollow"}`
@@ -103,8 +122,8 @@ func openShot(t *testing.T, shot siteShot) *testShell {
 	if shot.grid {
 		panes, layout = shotGrid, `,"layout":"4"`
 	}
-	js := fmt.Sprintf(`{"panes":[%s]%s,"settings":{"theme":%q,"utc":true},"watchlists":{"Main":["DEMO"]},"activeWatchlist":"Main"}`,
-		panes, layout, shot.tokens.Name)
+	js := fmt.Sprintf(`{"panes":[%s]%s,"settings":{"theme":%q,"utc":true},"watchlists":{"Main":["%s"]},"activeWatchlist":"Main"}`,
+		panes, layout, shot.tokens.Name, strings.Join(shotList, `","`))
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).UTC()
 	ts := openTestShellWith(t, js, &memPrefs{}, shot.size.Mul(shotScale), shotScale, func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider
@@ -118,8 +137,7 @@ func openShot(t *testing.T, shot siteShot) *testShell {
 	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
-	end, before := bars[len(bars)-1], bars[len(bars)-25]
-	ts.setQuotes(map[string]Quote{"DEMO": {Price: end.Close, ChangePct: (end.Close/before.Close - 1) * 100}})
+	ts.setQuotes(shotQuotes(bars))
 	if shot.grid {
 		waitForAll(t, ts)
 	} else {
@@ -312,6 +330,15 @@ func TestNoProviderNameInTheShots(t *testing.T) {
 		}
 		if !said {
 			t.Errorf("%s doesn't say DEMO anywhere", shot.name)
+		}
+		// The watchlist isn't left with one row and an empty panel under it.
+		for _, sym := range shotList {
+			if !slices.Contains(texts, sym) {
+				t.Errorf("%s's watchlist has no %s", shot.name, sym)
+			}
+		}
+		if len(shotList) < 6 {
+			t.Errorf("the watchlist has %d symbols", len(shotList))
 		}
 	}
 }

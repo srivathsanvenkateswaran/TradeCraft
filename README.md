@@ -646,9 +646,9 @@ go run ./build/site -release release.json -info build-info.json -out _site
 python3 -m http.server -d _site 8000           # then open http://localhost:8000
 ```
 
-The page shows only what the release holds. A system whose desktop package isn't among the release's files gets no button and no rows, and a draft or a pre-release is refused. The notes on opening an unsigned app follow the release's `build-info.json`. The Docker and systemd steps appear once `build/release/docker/compose.yaml` and `build/release/server/tradecraft-server.service` are in the repository.
+The page says only what the download does today: alerts, the strategy tester, the screener, the heatmap and paper trading are marked as being in the browser version the app serves, until the desktop window has them. It shows only what the release holds. A system whose desktop package isn't among the release's files gets no button and no rows, and a draft or a pre-release is refused. The notes on opening an unsigned app follow the release's `build-info.json`. The Docker and systemd steps appear once `build/release/docker/compose.yaml` and `build/release/server/tradecraft-server.service` are in the repository.
 
-The pictures in `site/img` are the app's own window on the generated bars, as the symbol `DEMO`, and `site/img/MANIFEST` lists each with its SHA-256 and the system it was drawn on. One command draws them again:
+The pictures in `site/img` are the app's own window on the generated bars, as the symbol `DEMO`, and `site/img/MANIFEST` lists each with its SHA-256 and the system it was drawn on. The deployed site holds the pictures the page names; the other `.jpg` copies are for the launcher request and stay in the repository. One command draws them again:
 
 ```bash
 build/golden/run.sh -shots site/img          # in the golden image (Docker), as a release's pictures are

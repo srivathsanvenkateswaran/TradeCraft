@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -194,8 +195,12 @@ type Choice struct {
 	Others   []Link
 }
 
-// Missing is the sentence for the visitors of a system the release has no desktop package for.
-type Missing struct{ OS, System string }
+// Missing is the sentence for the visitors of a system the release has no desktop package for. It sends
+// them to the server when the release has one for their system.
+type Missing struct {
+	OS, System string
+	Server     bool // the release has a server archive for the system
+}
 
 // Row is a file in the table of all downloads, and Group a system's or a program's rows.
 type Row struct {
@@ -321,7 +326,7 @@ func (r *Release) groups() []Group {
 			row.What = "The SHA-256 of every other file"
 			checks.Rows = append(checks.Rows, row)
 		case a.Name == "build-info.json":
-			row.What = "The version, the commit and how the packages are signed"
+			row.What = "What was built, and how it is signed"
 			checks.Rows = append(checks.Rows, row)
 		case systems[a.OS] == "" || !known:
 			other.Rows = append(other.Rows, row)
@@ -372,7 +377,8 @@ func view(r *Release, x Extras) View {
 		if offered {
 			have = append(have, systems[os])
 		} else {
-			v.Missing = append(v.Missing, Missing{OS: os, System: systems[os]})
+			server := slices.ContainsFunc(r.Assets, func(a SiteAsset) bool { return a.App == "tradecraft-server" && a.OS == os })
+			v.Missing = append(v.Missing, Missing{OS: os, System: systems[os], Server: server})
 		}
 	}
 	v.Systems = list(have)
@@ -403,19 +409,20 @@ func Render(w io.Writer, tmpl string, r *Release, x Extras) error {
 	return t.Execute(w, view(r, x))
 }
 
-// static is the files that go beside the page as they are. The pictures are those of img/MANIFEST.
+// static is the files that go beside the page as they are.
 var static = []string{"style.css", "pick.js", "favicon.svg"}
 
-// Build writes the whole site into out: the page, the files beside it, and the pictures MANIFEST lists.
+// Build writes the whole site into out: the page, the files beside it, and those of the pictures MANIFEST
+// lists that the page names. The others, the .jpg copies for the launcher request, stay in the repository.
 func Build(site, out string, r *Release, x Extras) error {
 	if err := os.MkdirAll(filepath.Join(out, "img"), 0o755); err != nil {
 		return err
 	}
-	page, err := os.Create(filepath.Join(out, "index.html"))
-	if err != nil {
+	var page bytes.Buffer
+	if err := Render(&page, filepath.Join(site, "index.html.tmpl"), r, x); err != nil {
 		return err
 	}
-	if err := errors.Join(Render(page, filepath.Join(site, "index.html.tmpl"), r, x), page.Close()); err != nil {
+	if err := os.WriteFile(filepath.Join(out, "index.html"), page.Bytes(), 0o644); err != nil {
 		return err
 	}
 	files := append([]string(nil), static...)
@@ -428,7 +435,9 @@ func Build(site, out string, r *Release, x Extras) error {
 			if !nameRule.MatchString(f[1]) {
 				return fmt.Errorf("MANIFEST lists %q, which isn't a file's name", f[1])
 			}
-			files = append(files, "img/"+f[1])
+			if bytes.Contains(page.Bytes(), []byte("img/"+f[1])) {
+				files = append(files, "img/"+f[1])
+			}
 		}
 	}
 	for _, f := range files {
