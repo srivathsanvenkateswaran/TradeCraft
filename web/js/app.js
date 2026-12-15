@@ -11,7 +11,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver } from "./persist.js";
 import { GRIDS, chartCount, gridFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
@@ -245,11 +245,7 @@ class App {
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
-      const base = cfgs[i] || {
-        ...structuredClone(cfgs[0] || {}),
-        tf: tfs[i % tfs.length],
-        indicators: [],
-      };
+      const base = cfgs[i] || paneLike(cfgs[0], tfs[i % tfs.length]);
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
       pane.load();

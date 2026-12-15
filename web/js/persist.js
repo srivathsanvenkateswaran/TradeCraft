@@ -2,6 +2,15 @@
 // and the drawings are merged symbol by symbol. A tab sends only what changed in it, so it doesn't
 // overwrite what another tab or the desktop app changed. No DOM here, so that node can test it.
 //
+// Two keys don't go whole. The desktop app and the page at /app keep in `settings` and in every chart of
+// `panes` what this page holds without reading it: autosave, the mode of new drawings, a chart's own
+// drawings, its pane heights, its compare options. This page doesn't take in what others change, so its
+// copy of both is as old as its tab, and sending either whole would take all of that back for one changed
+// field. So it sends the members of `settings` that its user changed, as `settingsChanged`, and by a
+// chart's index the fields that changed in it, as `panesChanged`, with null for one that is gone. The
+// server puts them into what it has (internal/state, keySettingsChanged). A server from before those keys
+// would store them as keys it doesn't know, so the page asks first (checkServer, stateChanges).
+//
 // The desktop app and the page at /app keep their charts in named layouts, `layouts` by id, and the
 // `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
 // when the page loaded (`layoutId`). This page keeps `layouts` as it found them and sends its charts as
@@ -53,10 +62,33 @@ export function layoutHeaders(state) {
   return id !== "" ? { "X-TradeCraft-Layout": encodeURIComponent(id) } : {};
 }
 
-/** What the state holds now, as JSON text by key, and by symbol for the drawings. */
+/**
+ * What the state holds now, as JSON text: by key, by symbol for the drawings, by member for the settings,
+ * and for each chart by field. `settings` is null for settings that are no object and `panes` for panes
+ * that are no list: those are among the keys, and go whole.
+ */
 export function snapshot(state) {
-  const { drawings, ...rest } = state;
-  return { keys: texts(rest), drawings: texts(drawings) };
+  const { drawings, settings, panes, ...rest } = state;
+  const out = { keys: texts(rest), drawings: texts(drawings), settings: null, panes: null };
+  if (isObject(settings)) out.settings = texts(settings);
+  else Object.assign(out.keys, texts({ settings }));
+  if (Array.isArray(panes)) out.panes = panes.map((p) => (isObject(p) ? texts(p) : {}));
+  else Object.assign(out.keys, texts({ panes }));
+  return out;
+}
+
+// What a chart of this page never edits: the desktop app's and the /app page's.
+const NOT_THIS_PAGES = ["drawings", "heights", "compareOpts", "syncGroup"];
+
+/**
+ * The chart that a larger grid starts a new cell with: the first chart's, with another interval and no
+ * indicators, as ever, and without what this page doesn't edit. A copy of the first chart's own drawings
+ * or pane heights would be sent as this chart's.
+ */
+export function paneLike(cfg, tf) {
+  const pane = structuredClone(cfg || {});
+  for (const k of NOT_THIS_PAGES) delete pane[k];
+  return { ...pane, tf, indicators: [] };
 }
 
 // The top-level keys that hold the charts: the server's copy of one layout, once it has layouts.
@@ -71,12 +103,27 @@ function changes(sent, now, obj) {
   return Object.keys(out).length ? out : null;
 }
 
-/** patch is the request's body, or null when state is as it was in the snapshot `sent`. next is state's snapshot. */
+/**
+ * patch is the request's body, or null when state is as it was in the snapshot `sent`. next is state's
+ * snapshot, with the charts that state no longer has as they were sent: a smaller grid shows fewer charts,
+ * the server keeps the others, and one that comes back is compared with what the server has of it.
+ */
 export function changedKeys(sent, state) {
   const next = snapshot(state);
   const keys = changes(sent.keys, next.keys, state);
   const drawings = changes(sent.drawings, next.drawings, state.drawings);
-  return { patch: keys || drawings ? { ...keys, ...(drawings && { drawings }) } : null, next };
+  const settingsChanged = next.settings && changes(sent.settings || {}, next.settings, state.settings);
+  let panesChanged = null;
+  if (next.panes) {
+    const was = sent.panes || [];
+    next.panes.forEach((now, i) => {
+      const fields = changes(was[i] || {}, now, state.panes[i]);
+      if (fields) (panesChanged ||= {})[i] = fields;
+    });
+    next.panes = [...next.panes, ...was.slice(next.panes.length)];
+  }
+  const patch = { ...keys, ...(settingsChanged && { settingsChanged }), ...(panesChanged && { panesChanged }), ...(drawings && { drawings }) };
+  return { patch: Object.keys(patch).length ? patch : null, next };
 }
 
 /**
@@ -95,20 +142,27 @@ export function drawingsToSave(items) {
 
 // A PATCH that failed may have reached the server all the same, so nobody knows what it has for these
 // keys. An empty text equals no value's JSON: they are sent again, whatever they are by then.
-function forget(sent, { drawings, ...keys }) {
+function forget(sent, { drawings, settingsChanged, panesChanged, ...keys }) {
   const blank = (obj) => Object.fromEntries(Object.keys(obj || {}).map((k) => [k, ""]));
-  return { keys: { ...sent.keys, ...blank(keys) }, drawings: { ...sent.drawings, ...blank(drawings) } };
+  const panes = sent.panes && [...sent.panes];
+  for (const [i, fields] of Object.entries(panesChanged || {})) panes[i] = { ...panes[i], ...blank(fields) };
+  return {
+    keys: { ...sent.keys, ...blank(keys) },
+    drawings: { ...sent.drawings, ...blank(drawings) },
+    settings: sent.settings && { ...sent.settings, ...blank(settingsChanged) },
+    panes,
+  };
 }
 
 /**
  * Throws when this page's changes can't go to the server that answered /api/health. It may have been
  * started again since the page was loaded, with another data folder, whose lists aren't this tab's, or as
- * an earlier version, which doesn't merge drawings by symbol or takes a list of drawings whatever it was
- * made from. dataDirId is the one from when the page was
+ * an earlier version, which doesn't merge drawings by symbol, takes a list of drawings whatever it was
+ * made from, or doesn't know settingsChanged and panesChanged. dataDirId is the one from when the page was
  * loaded.
  */
 export function checkServer(health, dataDirId) {
-  if (!health?.drawingsBySymbol || !health.drawingsRev || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
+  if (!health?.drawingsBySymbol || !health.drawingsRev || !health.stateChanges || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
   if (health.dataDirId !== dataDirId) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
 }
 
@@ -245,7 +299,7 @@ export class Saver {
   changes() {
     const { patch, next } = changedKeys(this.sent, this.state);
     if (!patch || !this.stale) return { patch, next };
-    for (const k of CHART_KEYS) delete patch[k];
+    for (const k of [...CHART_KEYS, "panesChanged"]) delete patch[k];
     return { patch: Object.keys(patch).length ? patch : null, next };
   }
 
@@ -290,7 +344,7 @@ export class Saver {
   // be lost.
   async sendLeaving(patch, next) {
     const { drawings, ...rest } = patch;
-    this.sent = { keys: next.keys, drawings: this.sent.drawings };
+    this.sent = { ...next, drawings: this.sent.drawings };
     this.dirty = true;
     if (!Object.keys(rest).length) return;
     try {
@@ -336,7 +390,7 @@ export class Saver {
     const { drawings: patchDrawings, ...rest } = patch;
     // The drawings count as sent when the server has taken them (adopt). Until then they differ
     // from `sent`, and a failed save sends them again.
-    this.sent = { keys: next.keys, drawings: this.sent.drawings };
+    this.sent = { ...next, drawings: this.sent.drawings };
     if (Object.keys(rest).length) {
       try {
         await this.onePatch(rest);
