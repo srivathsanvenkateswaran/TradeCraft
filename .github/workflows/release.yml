@@ -493,13 +493,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Installs, upgrades (with the app running and unsaved changes in it) and uninstalls each MSI on its own
-  # architecture.
+  # Installs, upgrades and uninstalls each MSI on its own architecture, with TradeCraft closed. A release needs
+  # this job; msi-open-test below has TradeCraft open and holds nothing up.
   msi-test:
     name: msi-test ${{ matrix.arch }}
     needs: [version, windows]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -520,7 +520,7 @@ jobs:
           path: testmsi
       - name: Install, upgrade and uninstall
         # Less than the job's, so that the logs are uploaded also when something hangs.
-        timeout-minutes: 15
+        timeout-minutes: 9
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -537,6 +537,82 @@ jobs:
           name: msi-logs-${{ matrix.arch }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 14
+
+  # The same with TradeCraft open, two windows and unsaved changes in it: it has to close by itself and keep
+  # them. No job needs this one and its failure doesn't fail the run, because it can kill GitHub's runner. The
+  # runner has a monitor, provjobd.exe, that now and then reads a started program for a second or two. The
+  # Restart Manager closes every program that uses the files an MSI replaces, so an msiexec in that moment most
+  # likely closes the monitor too, and the job hangs with no log. Run 49559320732 has provjobd.exe in the
+  # Restart Manager's own list in 19 of 22 jobs, and in run 49554602804 4 of 8 runners died. The test waits
+  # for 20 seconds without such a reader first, which makes it rare and can't rule it out.
+  msi-open-test:
+    name: msi-open-test ${{ matrix.arch }}
+    needs: [version, windows]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-windows-${{ matrix.arch }}
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-test-${{ matrix.arch }}
+          path: testmsi
+      - name: Upgrade and uninstall with TradeCraft open
+        # Less than the job's, so that the logs are uploaded also when something hangs.
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+        run: |
+          $a = "windows-$env:ARCH.msi"
+          build/release/windows/install-test.ps1 -Msi "testmsi/tradecraft-0.1.0-rc.1-$a" -Msi2 "testmsi/tradecraft-0.1.0-$a" `
+            -Older "testmsi/tradecraft-0.0.9-$a" -Release "out/tradecraft-$env:VERSION-$a" -ReleaseVersion $env:VERSION `
+            -BundleId $env:BUNDLE_ID -Logs "$env:RUNNER_TEMP/msi-logs" -AppOpen -Result "$env:RUNNER_TEMP/msi-open/$env:ARCH.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-open-result-${{ matrix.arch }}
+          path: ${{ runner.temp }}/msi-open
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-open-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 14
+
+  # Tells a check of the installer that failed (this job fails) from a runner that died (it passes and says so).
+  msi-open-result:
+    needs: [windows, msi-open-test]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: msi-open-result-*
+          merge-multiple: true
+          path: results
+      - name: Say how the tests ended
+        run: build/release/windows/open-result.sh results x64 arm64
 
   # Every build job is in needs, so that a failed one means no release at all.
   collect:

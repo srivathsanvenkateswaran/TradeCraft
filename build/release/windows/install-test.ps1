@@ -1,12 +1,15 @@
 <#
-Installs, upgrades and uninstalls the MSI on a Windows runner, with TradeCraft running and without:
+Installs, upgrades and uninstalls the MSI on a Windows runner:
 
     install-test.ps1 -Msi <0.1.0-rc.1> -Msi2 <0.1.0> -Older <0.0.9> -Release <msi> -ReleaseVersion <v> `
-        -BundleId <id> -Logs <folder>
+        -BundleId <id> -Logs <folder> [-AppOpen] [-Result <file>]
 
 -Msi and -Msi2 are two builds of one commit whose versions are the same to Windows Installer, -Older is an
-MSI with a lower one, and -Release is the file that goes into the release. It installs into the profile of
-the user who runs it, so it runs on GitHub's runners only.
+MSI with a lower one, and -Release is the file that goes into the release. Without -AppOpen, TradeCraft is
+closed throughout. With it, only the two upgrades and the uninstall of a TradeCraft that is open are tested.
+<Result> says how it ended: passed, failed and why, or unfinished.
+
+It installs into the profile of the user who runs it, so it runs on GitHub's runners only.
 #>
 param(
     [Parameter(Mandatory)][string]$Msi,
@@ -15,7 +18,9 @@ param(
     [Parameter(Mandatory)][string]$Release,
     [Parameter(Mandatory)][string]$ReleaseVersion,
     [Parameter(Mandatory)][string]$BundleId,
-    [Parameter(Mandatory)][string]$Logs
+    [Parameter(Mandatory)][string]$Logs,
+    [switch]$AppOpen,
+    [string]$Result
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -24,6 +29,7 @@ $ErrorActionPreference = 'Stop'
 $script:running = $null
 $script:failed = @()
 trap {
+    if ($Result) { Set-Content -Path $Result -Value "failed: $((@($script:failed) + "$_") -join '; ')" }
     if ($script:running -and -not $script:running.HasExited) { $script:running.Kill() }
     Write-Host "Stopped: $_"
     if ($script:failed) { Write-Host "Failed before that: $($script:failed -join '; ')" }
@@ -43,6 +49,10 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'TradeCraft.lnk
 $dataFolder = Join-Path $env:APPDATA 'TradeCraft\data'
 $marker = Join-Path $dataFolder 'marker.txt'
 New-Item -ItemType Directory -Force $Logs | Out-Null
+if ($Result) {
+    New-Item -ItemType Directory -Force (Split-Path $Result) | Out-Null
+    Set-Content -Path $Result -Value 'unfinished'
+}
 
 Add-Type -Namespace TradeCraft -Name Windows -MemberDefinition @'
 public delegate bool Each(System.IntPtr hwnd, System.IntPtr param);
@@ -210,44 +220,6 @@ function Assert-Stopped($app) {
     Assert (@($prefs.windows).Count -eq 2) 'both windows come back at the next launch'
 }
 
-Write-Host '--- The package asks for no administrator'
-$installer = New-Object -ComObject WindowsInstaller.Installer
-foreach ($f in $Msi, $Msi2, $Release) {
-    # Property 15 is the word count; its bit 8 says that no elevated privileges are needed.
-    Assert (($installer.SummaryInformation($f, 0).Property(15) -band 8) -ne 0) "$(Split-Path -Leaf $f) is marked as needing no elevation"
-}
-# The packages stay open until these objects are collected.
-$installer = $null
-[GC]::Collect()
-[GC]::WaitForPendingFinalizers()
-
-Write-Host '--- A first install, of the release candidate'
-Assert ((Invoke-Msi 'install-rc' "/i `"$Msi`" /qn") -eq 0) 'the install succeeds'
-Assert-Installed '0.1.0-rc.1'
-New-Item -ItemType Directory -Force $dataFolder | Out-Null
-[IO.File]::WriteAllText($marker, 'keep me')
-
-Write-Host '--- The final release over the candidate, silently, while TradeCraft runs'
-$app = Start-App 'upgrade-silent'
-# 3010 would mean that files in use are replaced at the next restart.
-Assert ((Invoke-Msi 'upgrade-silent' "/i `"$Msi2`" /qn /norestart") -eq 0) 'the upgrade succeeds and asks for no restart'
-Assert-Stopped $app
-Assert-Installed '0.1.0'
-
-Write-Host '--- An older version is refused'
-Assert ((Invoke-Msi 'downgrade' "/i `"$Older`" /qn") -eq 1603) 'an older MSI is refused'
-Assert-Installed '0.1.0'
-
-Write-Host '--- An upgrade with /passive, as the ArtCraft launcher runs it, while TradeCraft runs'
-$app = Start-App 'upgrade-passive'
-Assert ((Invoke-Msi 'upgrade-passive' "/i `"$Msi`" /passive /norestart") -eq 0) 'the upgrade succeeds and asks for no restart'
-Assert-Stopped $app
-Assert-Installed '0.1.0-rc.1'
-
-Write-Host '--- An uninstall while TradeCraft runs'
-$app = Start-App 'uninstall'
-Assert ((Invoke-Msi 'uninstall' "/x `"$Msi`" /qn /norestart") -eq 0) 'the uninstall succeeds and asks for no restart'
-Assert-Stopped $app
 function Assert-Gone {
     Assert (-not (Test-Path $folder)) 'the program folder is gone'
     Assert (-not (Test-Path $shortcut)) 'the shortcut is gone'
@@ -255,13 +227,6 @@ function Assert-Gone {
     Assert (-not (Test-Path 'HKCU:\Software\TradeCraft')) 'the registry key is gone'
     Assert ((Test-Path $marker) -and (Get-Content -Raw $marker) -eq 'keep me') 'the data folder is as it was'
 }
-Assert-Gone
-
-Write-Host "--- The release's own MSI, $ReleaseVersion"
-Assert ((Invoke-Msi 'install-release' "/i `"$Release`" /qn") -eq 0) 'the install succeeds'
-Assert-Installed $ReleaseVersion
-Assert ((Invoke-Msi 'uninstall-release' "/x `"$Release`" /qn") -eq 0) 'the uninstall succeeds'
-Assert-Gone
 
 # The runner's own user is an administrator. This is the same MSI for one who isn't. Windows Server's default
 # policy (DisableMsi) lets only administrators install an unmanaged MSI, so this runs on Windows 10 and 11.
@@ -300,11 +265,11 @@ $p = Start-Process (Get-Process -Id $PID).Path -PassThru -LoadUserProfile -UseNe
 $null = $p.Handle
 if (-not $p.WaitForExit(240000)) { $p.Kill() }
 Copy-Item (Join-Path $shared '*.log') $Logs -ErrorAction Ignore
-$result = Join-Path $shared 'result.json'
-Assert (Test-Path $result) 'the standard user ran the installer'
-if (Test-Path $result) {
-    Get-Content -Raw $result | Write-Host
-    $r = Get-Content -Raw $result | ConvertFrom-Json -AsHashtable
+$said = Join-Path $shared 'result.json'
+Assert (Test-Path $said) 'the standard user ran the installer'
+if (Test-Path $said) {
+    Get-Content -Raw $said | Write-Host
+    $r = Get-Content -Raw $said | ConvertFrom-Json -AsHashtable
     Assert ($r['Admin'] -eq $false) 'that user is no administrator'
     Assert ($r['Install'] -eq 0) 'the install succeeds'
     Assert ("$($r['Version'])".Contains($ReleaseVersion)) "the installed exe says it is $ReleaseVersion"
@@ -312,10 +277,74 @@ if (Test-Path $result) {
     Assert ($r['Uninstall'] -eq 0 -and $r['Left'] -eq $false) 'the uninstall succeeds'
 }
 }
-Write-Host '--- A user without administrator rights'
-$os = Get-CimInstance Win32_OperatingSystem
-if ($os.ProductType -eq 1) { Test-StandardUser }
-else { Write-Host "skipped: $($os.Caption) lets only administrators install an MSI" }
+function Test-AppClosed {
+    Write-Host '--- The package asks for no administrator'
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    foreach ($f in $Msi, $Msi2, $Release) {
+        # Property 15 is the word count; its bit 8 says that no elevated privileges are needed.
+        Assert (($installer.SummaryInformation($f, 0).Property(15) -band 8) -ne 0) "$(Split-Path -Leaf $f) is marked as needing no elevation"
+    }
+    # The packages stay open until these objects are collected.
+    $installer = $null
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
 
-if ($script:failed) { throw "FAILED: $($script:failed.Count) checks: $($script:failed -join '; ')" }
+    Write-Host '--- A first install, of the release candidate'
+    Assert ((Invoke-Msi 'install-rc' "/i `"$Msi`" /qn") -eq 0) 'the install succeeds'
+    Assert-Installed '0.1.0-rc.1'
+
+    Write-Host '--- The final release over the candidate, with /passive, as the ArtCraft launcher runs it'
+    Assert ((Invoke-Msi 'upgrade' "/i `"$Msi2`" /passive /norestart") -eq 0) 'the upgrade succeeds and asks for no restart'
+    Assert-Installed '0.1.0'
+
+    Write-Host '--- An older version is refused'
+    Assert ((Invoke-Msi 'downgrade' "/i `"$Older`" /qn") -eq 1603) 'an older MSI is refused'
+    Assert-Installed '0.1.0'
+
+    Write-Host '--- An uninstall'
+    Assert ((Invoke-Msi 'uninstall' "/x `"$Msi2`" /qn /norestart") -eq 0) 'the uninstall succeeds and asks for no restart'
+    Assert-Gone
+
+    Write-Host "--- The release's own MSI, $ReleaseVersion"
+    Assert ((Invoke-Msi 'install-release' "/i `"$Release`" /qn") -eq 0) 'the install succeeds'
+    Assert-Installed $ReleaseVersion
+    Assert ((Invoke-Msi 'uninstall-release' "/x `"$Release`" /qn") -eq 0) 'the uninstall succeeds'
+    Assert-Gone
+
+    Write-Host '--- A user without administrator rights'
+    $os = Get-CimInstance Win32_OperatingSystem
+    if ($os.ProductType -eq 1) { Test-StandardUser }
+    else { Write-Host "skipped: $($os.Caption) lets only administrators install an MSI" }
+}
+
+function Test-AppOpen {
+    Write-Host '--- A first install, of the release candidate'
+    Assert ((Invoke-Msi 'install-rc' "/i `"$Msi`" /qn") -eq 0) 'the install succeeds'
+
+    Write-Host '--- The final release over the candidate, silently, while TradeCraft runs'
+    $app = Start-App 'upgrade-silent'
+    # 3010 would mean that files in use are replaced at the next restart.
+    Assert ((Invoke-Msi 'upgrade-silent' "/i `"$Msi2`" /qn /norestart") -eq 0) 'the upgrade succeeds and asks for no restart'
+    Assert-Stopped $app
+    Assert-Installed '0.1.0'
+
+    Write-Host '--- An upgrade with /passive, as the ArtCraft launcher runs it, while TradeCraft runs'
+    $app = Start-App 'upgrade-passive'
+    Assert ((Invoke-Msi 'upgrade-passive' "/i `"$Msi`" /passive /norestart") -eq 0) 'the upgrade succeeds and asks for no restart'
+    Assert-Stopped $app
+    Assert-Installed '0.1.0-rc.1'
+
+    Write-Host '--- An uninstall while TradeCraft runs'
+    $app = Start-App 'uninstall'
+    Assert ((Invoke-Msi 'uninstall' "/x `"$Msi`" /qn /norestart") -eq 0) 'the uninstall succeeds and asks for no restart'
+    Assert-Stopped $app
+    Assert-Gone
+}
+
+New-Item -ItemType Directory -Force $dataFolder | Out-Null
+[IO.File]::WriteAllText($marker, 'keep me')
+if ($AppOpen) { Test-AppOpen } else { Test-AppClosed }
+
+if ($script:failed) { throw "$($script:failed.Count) checks failed" }
+if ($Result) { Set-Content -Path $Result -Value 'passed' }
 Write-Host 'The install tests passed.'

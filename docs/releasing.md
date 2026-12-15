@@ -13,7 +13,8 @@ A release is a git tag. Pushing `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candida
 | `server` | For five platforms (not the Mac's, which `macos` builds), with no cgo: downloads the page, builds `tradecraft-server` and `tradecraft-cli` with `-trimpath -buildvcs=true` and the version and commit in `-ldflags`, checks with `go version -m` that both binaries say `vcs.modified=false` and the built commit, and packs each into an archive. On `linux-x86_64` it also starts the server and checks `-version`, `/app/build.json` and `/` | `contents: read` |
 | `macos` | On a macOS runner: builds the desktop app for arm64 and x86_64 (cgo, `-mmacosx-version-min=13.0`, `-X gioui.org/app.ID=<bundle id>`) and the server and the command line for both, checks every binary's build stamp, joins the app's slices with `lipo` into `TradeCraft.app` (`build/release/macos/bundle.sh`), makes `tradecraft-<version>-macos-universal.dmg` (`dmg.sh`), packs the four Mac zips, and runs `verify.sh` on the app and the image. Signs and notarises when the Apple secrets are set (see "Signing on a Mac"). Uploads `assets-macos`. On a tag it runs in the `release` environment | `contents: read` |
 | `windows` | On a Windows runner, once each for x64 and arm64, with no cgo: writes the exe's icon, version resource and manifest (`go tool go-winres make`, from `cmd/tradecraft-desktop/winres`), builds `tradecraft.exe`, checks its stamp and its resources, and packs the portable zip and the per-user MSI (`build/release/windows/package.ps1`). Also builds three MSIs for the install tests, in an artifact of their own that never reaches a release. Calls `sign.ps1` before and after the packing (see "Signing on Windows") | `contents: read` |
-| `msi-test` | Runs `build/release/windows/install-test.ps1` on an x64 and on an arm64 Windows runner (see "The MSI") | `contents: read` |
+| `msi-test` | Runs `build/release/windows/install-test.ps1` on an x64 and on an arm64 Windows runner, with TradeCraft closed (see "The MSI") | `contents: read` |
+| `msi-open-test`, `msi-open-result` | The upgrades and the uninstall with TradeCraft open, and a summary that tells a failed check from a runner that died. Nothing needs them, and they can't fail the run (see "The MSI") | `contents: read` |
 | `collect` | Writes `build-info.json` and `SHA256SUMS.txt` and runs `build/release check`, which wants exactly the expected files. Uploads the folder as `release` | `contents: read` |
 | `attest` | Tags only. `actions/attest-build-provenance` on every file | `contents: read`, `id-token: write`, `attestations: write` |
 | `draft` | Tags only. Checks the files again against the expected list, then runs `build/release/draft.sh` (see "If the draft job fails"). Adds `--prerelease` for a `-rc.N` tag | `contents: write` |
@@ -33,7 +34,7 @@ To look at one, download the `release` artifact of the run into a scratch folder
 ```bash
 dl=/path/to/the/downloaded/release   # the folder with SHA256SUMS.txt in it
 (cd "$dl" && sha256sum -c SHA256SUMS.txt)   # on a Mac: shasum -a 256 -c
-go run ./build/release check -version <the run's version> -families server,cli,macos "$dl"
+go run ./build/release check -version <the run's version> -families server,cli,macos,windows "$dl"
 unzip -q "$dl"/tradecraft-server-<version>-macos-arm64.zip -d "$dl/x"   # a .tar.gz on Linux
 "$dl"/x/tradecraft-server-<version>-macos-arm64/tradecraft-server -version
 build/release/server/verify-stamp.sh <the run's commit> "$dl"/x/*/tradecraft-server
@@ -58,7 +59,15 @@ Before tagging, check that the `desktop` workflow is green on the commit you tag
 - the files are exactly the list (the `collect` job's `check` already said so), plus `SHA256SUMS.txt` and `build-info.json`;
 - `build-info.json` has the commit you tagged, and `MacSigned` and `WindowsSigning` say what the packages are;
 - the install checks in `docs/superpowers/checks/stage-5.md` (added by stage 5's last pull request) pass on a Mac, a Windows PC and a Linux machine;
+- the MSI with TradeCraft open, by hand on a Windows 11 PC (below);
 - `gh attestation verify <file> --repo srivathsanvenkateswaran/TradeCraft` accepts a file.
+
+**The MSI with TradeCraft open, by hand.** The runners test this too, but that job can die for a reason of GitHub's own and then proves nothing. On a Windows 11 PC with an older MSI of TradeCraft installed:
+
+1. Open TradeCraft with two windows, and change a layout in one of them without saving it (autosave off).
+2. Open the newer `.msi` over it. TradeCraft closes without asking about the layout.
+3. Start TradeCraft. Both windows come back, the layout's unsaved changes are there, and it is the new version.
+4. With it open, uninstall it under Settings › Apps › Installed apps. It closes without asking, and its Start menu entry and `%LocalAppData%\Programs\TradeCraft` are gone. `%AppData%\TradeCraft` is still there.
 
 The owner publishes the draft with the Publish release button. An agent that pushed the tag stops at "draft ready" and says so.
 
@@ -102,9 +111,14 @@ Until the owner has an Apple Developer account the ad-hoc path is the one that r
 - **The MSI never restarts the PC.** It sets `REBOOT=ReallySuppress`, so a silent install that finds a file in use doesn't end in a restart.
 - **The uninstall entry is under `HKLM`**, though the files and the shortcut are the user's own. Windows Installer puts it there for an administrator and for a standard user alike.
 
-`install-test.ps1` installs a candidate, installs the final release over it with `/qn`, refuses an older version, upgrades once more with `/passive` (as the ArtCraft launcher does) and uninstalls. TradeCraft runs during both upgrades and the uninstall, with two windows and an unsaved layout, and has to stop by itself with the draft kept. Then the release's own MSI is installed and removed, on the arm64 runner also by a standard user. The x64 runner is a Windows Server, whose default policy lets only administrators install an MSI, so that part is skipped there. The script refuses to run outside GitHub Actions, since it installs into the profile of whoever runs it. Its logs are the `msi-logs-*` artifacts.
+`install-test.ps1` runs twice, in jobs of their own. It refuses to run outside GitHub Actions, since it installs into the profile of whoever runs it.
 
-Before each `msiexec` the test waits until nothing but TradeCraft has used the installed files for 20 seconds. GitHub's runner has a monitor, `provjobd.exe`, that now and then reads a started program for a second or two. The Restart Manager closes every program that uses the files, the monitor included, and the job then hangs until its time limit with no log. A `msi-test` job that ends that way has most likely met this.
+- **`msi-test`, with TradeCraft closed**, which a release needs: installs a candidate, upgrades to the final release with `/passive` (as the ArtCraft launcher does), refuses an older version and uninstalls, and looks at the version, the shortcut, the uninstall entry and the data folder on the way. Then it installs and removes the release's own MSI, on the arm64 runner also as a standard user. The x64 runner is a Windows Server, whose default policy lets only administrators install an MSI, so that part is skipped there.
+- **`msi-open-test`, with TradeCraft open** (`-AppOpen`), which nothing waits for: an upgrade with `/qn`, one with `/passive` and an uninstall, each with two windows and an unsaved layout open. TradeCraft has to stop by itself with the draft kept.
+
+The second one is apart because it can kill GitHub's runner. The runner has a monitor, `provjobd.exe`, that now and then reads a started program for a second or two. The Restart Manager closes every program that uses the files, most likely the monitor too, and the job then hangs until its time limit with no log. Before each `msiexec` both tests wait until nothing but TradeCraft has used the installed files for 20 seconds, which makes this rare and can't rule it out. The summary of `msi-open-result` says which it was: that job fails for a failed check of the installer, and passes with "no result" for a dead runner. A run from `workflow_dispatch` has both tests too.
+
+The logs are the `msi-logs-*` and `msi-open-logs-*` artifacts. The messages of a session's end have a test of their own in the `desktop` workflow.
 
 ## Signing on Windows
 

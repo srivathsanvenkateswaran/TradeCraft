@@ -423,7 +423,7 @@ func TestWorkflowKeepsTheSecretsInTheMacOSJob(t *testing.T) {
 	if !strings.Contains(mac, "sign.sh cleanup") || !strings.Contains(mac, "if: always()") {
 		t.Error("the job does not remove the keychain and secret files in an always() step")
 	}
-	for _, other := range []string{"version", "page", "server", "windows", "msi-test", "collect", "attest", "draft"} {
+	for _, other := range []string{"version", "page", "server", "windows", "msi-test", "msi-open-test", "msi-open-result", "collect", "attest", "draft"} {
 		if strings.Contains(body[other], "environment:") {
 			t.Errorf("job %s names an environment", other)
 		}
@@ -451,8 +451,8 @@ func TestWorkflowBundleIDIsTheLoginItemsID(t *testing.T) {
 		t.Fatal("autostart.go has no ID")
 	}
 	ids := regexp.MustCompile(`BUNDLE_ID: (\S+)`).FindAllStringSubmatch(string(wf), -1)
-	if len(ids) != 3 { // macos, windows and msi-test
-		t.Errorf("the workflow sets BUNDLE_ID %d times, want 3", len(ids))
+	if len(ids) != 4 { // macos, windows, msi-test and msi-open-test
+		t.Errorf("the workflow sets BUNDLE_ID %d times, want 4", len(ids))
 	}
 	for _, m := range ids {
 		if m[1] != string(id[1]) {
@@ -472,7 +472,7 @@ func TestStaplingRunsUnderTheUsualUmaskAndIsTriedAgain(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(m.dir, "staple-umask"))
 	masks := strings.Fields(string(b))
 	if len(masks) != 3 {
-		t.Fatalf("stapler ran %d times, want 3", len(masks))
+		t.Fatalf("stapler ran %d times, want 4", len(masks))
 	}
 	for _, mk := range masks {
 		if strings.TrimLeft(mk, "0") != "22" {

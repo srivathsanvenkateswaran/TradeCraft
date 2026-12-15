@@ -249,8 +249,39 @@ func TestTheInstallTestRunsOnActionsOnlyAndWantsItsFiles(t *testing.T) {
 		t.Errorf("a missing MSI: %v\n%s", err, out)
 	}
 	os.WriteFile(msi, []byte("x"), 0o644)
-	if out, err := pwsh(t, []string{"GITHUB_ACTIONS="}, "install-test.ps1", args...); err == nil || !strings.Contains(out, "GitHub Actions only") {
+	result := filepath.Join(t.TempDir(), "x64.txt")
+	if out, err := pwsh(t, []string{"GITHUB_ACTIONS="}, "install-test.ps1", append(args, "-AppOpen", "-Result", result)...); err == nil || !strings.Contains(out, "GitHub Actions only") {
 		t.Errorf("outside Actions: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(result); !strings.HasPrefix(string(got), "failed: ") {
+		t.Errorf("the result of a test that stopped is %q", got)
+	}
+}
+
+// A failed check of the installer fails the job; a runner that died and sent nothing doesn't, and both say so.
+func TestOpenResultTellsAFailedCheckFromADeadRunner(t *testing.T) {
+	for _, c := range []struct {
+		x64, want string
+		fails     bool
+	}{
+		{"passed\r\n", "- x64: passed", false},
+		{"failed: the uninstall entry is gone; 1 checks failed\r\n", "the installer's checks failed", true},
+		{"unfinished\r\n", "cut off before its end", false},
+		{"", "- x64: no result. The runner died", false},
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "arm64.txt"), []byte("passed\n"), 0o644)
+		if c.x64 != "" {
+			os.WriteFile(filepath.Join(dir, "x64.txt"), []byte(c.x64), 0o644)
+		}
+		summary := filepath.Join(dir, "summary")
+		cmd := exec.Command("bash", filepath.Join("windows", "open-result.sh"), dir, "x64", "arm64")
+		cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY="+summary)
+		out, err := cmd.CombinedOutput()
+		said, _ := os.ReadFile(summary)
+		if (err != nil) != c.fails || !strings.Contains(string(said), c.want) || !strings.Contains(string(said), "- arm64: passed") {
+			t.Errorf("%q: %v\n%s%s", c.x64, err, out, said)
+		}
 	}
 }
 
@@ -292,6 +323,18 @@ func TestWorkflowWindowsJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	wf := string(raw)
+	// msi-open-test can kill GitHub's runner, so nothing waits for it and its failure doesn't count.
+	for _, job := range []string{"msi-open-test", "msi-open-result"} {
+		_, body, ok := strings.Cut(wf, "\n  "+job+":\n")
+		if !ok || !strings.Contains(body[:strings.Index(body, "steps:")], "    continue-on-error: true\n") {
+			t.Errorf("job %s is missing or can fail the run", job)
+		}
+		for _, needs := range regexp.MustCompile(`(?m)^    needs: \[(.*)\]$`).FindAllStringSubmatch(wf, -1) {
+			if slices.Contains(strings.Split(needs[1], ", "), job) && needs[1] != "windows, msi-open-test" {
+				t.Errorf("a job needs %s: [%s]", job, needs[1])
+			}
+		}
+	}
 	for _, job := range []string{"windows", "msi-test"} {
 		_, body, ok := strings.Cut(wf, "\n  "+job+":\n")
 		if !ok {
