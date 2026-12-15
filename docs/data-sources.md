@@ -213,17 +213,19 @@ quarters, and a fourth quarter that isn't filed on its own is the year as first 
 quarters as first reported (so a year recast later isn't set against quarters that weren't), marked `derived`.
 
 FRED's actual figure fills a Forex Factory row only where it is the same figure: the unemployment rate,
-weekly claims and GDP growth. It counts only when its vintage starts on the release day: before FRED has the
-day's release, that day's vintage is the previous one, whose newest figure is last month's. A figure is kept a
+weekly claims and GDP growth. It counts only when the release day is one of the series' vintage dates
+(`/fred/series/vintagedates`): before FRED has the day's release, that day's vintage is the previous one, whose
+newest figure is last month's, and the observation can't say so, as FRED clips its `realtime_start` to the
+window asked. A figure is kept a
 day, a day without one yet five minutes. CPI, PPI, retail sales, industrial production and PCE are an index or a level on
 FRED, not the change Forex Factory's rows have, so their rows keep no actual.
 
 Not confirmed: whether Alpaca's free plan has its news endpoint (`/v1beta1/news`). Its documentation doesn't
 say, and no key was tried; a refusal passes to Nasdaq's headlines. The technical rating follows TradingView's
-help ("Technical Ratings", read 2026-12-16) for the 15 averages and filters, Ichimoku's rule among them, and nine
+help ("Technical Ratings", read 2026-12-16) for the 15 averages and filters, Ichimoku's rule among them on the spans worked out from today's bars, and nine
 of its eleven oscillators: Stochastic RSI and Bull Bear Power need a trend the help doesn't define, and the
 rating's column says they are left out. On Alpaca's free IEX feed the screener takes only the price of a trade
-of today from its snapshots; the volume and the previous close stay Nasdaq's.
+of today from its snapshots, and only in the regular session; the volume and the previous close stay Nasdaq's.
 
 The panels' requests wait behind the charts on screen: at the screener's priority unless the caller set one,
 the chart's events and dividends at the alerts'. A screen has at most three custom conditions, each with
