@@ -1,6 +1,7 @@
 package tabs
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"slices"
@@ -269,5 +270,53 @@ func TestTheWindowsButtons(t *testing.T) {
 	}
 	if s := newStrip(t, 1280, 1, macInsets, "One"); !s.strip.CaptionRect(0).Empty() {
 		t.Error("a Mac's strip has window buttons")
+	}
+}
+
+// A tab with a quote is the symbol, the direction's arrow, the price, the change and "/ Name" (35.5).
+func TestATabWithAQuoteShowsItsParts(t *testing.T) {
+	s := newStrip(t, 1280, 1, macInsets, "x", "Beta")
+	s.tabs[0] = Tab{Title: "NIFTY / Unnamed", Symbol: "NIFTY", Price: "24,538.20", Change: "1.06%", Dir: -1, Name: "Unnamed"}
+	s.w.Frame()
+	want := []string{"NIFTY", "▼", "24,538.20", "1.06%", "/ Unnamed"}
+	if got := textsIn(s, s.strip.TabRect(0)); !slices.Equal(got, want) {
+		t.Errorf("the tab reads %q, want %q", got, want)
+	}
+	// Before a price there is only the symbol and the name.
+	s.tabs[0] = Tab{Title: "NIFTY / Unnamed", Symbol: "NIFTY", Name: "Unnamed"}
+	s.w.Frame()
+	if got := textsIn(s, s.strip.TabRect(0)); !slices.Equal(got, []string{"NIFTY", "/ Unnamed"}) {
+		t.Errorf("without a quote the tab reads %q", got)
+	}
+}
+
+// The nine tags' colours are those of TradingView Desktop's tab menu, left to right (35.5).
+func TestTheTagColours(t *testing.T) {
+	want := []string{"#f23645", "#4caf50", "#3179f5", "#fdd835", "#fb8c00", "#00bcd4", "#9c27b0", "#ff80ab", "#651fff"}
+	if len(Tags) != len(want) {
+		t.Fatalf("%d tags", len(Tags))
+	}
+	for i, tag := range Tags {
+		if got := fmt.Sprintf("#%02x%02x%02x", tag.Color.R, tag.Color.G, tag.Color.B); got != want[i] {
+			t.Errorf("%s is %s, want %s", tag.Name, got, want[i])
+		}
+	}
+}
+
+// A part of a title that has no room for a letter and its "…" is left out, not drawn as a dot or two (35.5).
+func TestNoClippedEllipsisInATitle(t *testing.T) {
+	for width := 300; width <= 900; width += 7 {
+		s := newStrip(t, width, 1, macInsets, "")
+		s.tabs = []Tab{
+			{Title: "SPX / Day", Symbol: "SPX", Price: "5,890.10", Change: "0.04%", Dir: 1, Name: "Day"},
+			{Title: "AAPL / Swing", Symbol: "AAPL", Price: "189.30", Change: "1.12%", Dir: -1, Name: "Swing"},
+			{Title: "NVDA / Scalp", Symbol: "NVDA", Price: "131.20", Change: "0.80%", Dir: 1, Name: "Scalp", Unsaved: true},
+		}
+		s.w.Frame()
+		for _, tx := range s.w.Texts() {
+			if n := len([]rune(tx.Text)); n >= 4 && tx.Bounds.Dx() > 0 && tx.Bounds.Dx() < 14 {
+				t.Errorf("width %d: %q is drawn %d px wide", width, tx.Text, tx.Bounds.Dx())
+			}
+		}
 	}
 }

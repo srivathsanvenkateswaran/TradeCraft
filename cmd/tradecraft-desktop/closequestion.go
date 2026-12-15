@@ -77,16 +77,26 @@ func (d *desktop) unsavedAlone(t *deskTab) bool {
 	if _, unsaved := d.label(t); !unsaved {
 		return false
 	}
+	return !d.shownElsewhere(t, t.layout)
+}
+
+// shownElsewhere is whether a tab of the app other than t shows layout id, also one on its way to another window.
+func (d *desktop) shownElsewhere(t *deskTab, id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, w := range d.wins {
 		for _, o := range w.tabs {
-			if o != t && o.layout == t.layout {
-				return false
+			if o != t && o.layout == id {
+				return true
 			}
 		}
 	}
-	return true
+	for o := range d.moving {
+		if o != t && o.layout == id {
+			return true
+		}
+	}
+	return false
 }
 
 // unsavedIn is how many layouts with unsaved changes closing would put out of sight: with a window, those

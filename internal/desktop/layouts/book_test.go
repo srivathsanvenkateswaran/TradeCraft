@@ -73,9 +73,9 @@ func TestDeleteOpensTheMostRecentOther(t *testing.T) {
 	if *st.LayoutID != "A" || st.Layouts.Len() != 1 {
 		t.Errorf("after deleting B, layoutId is %q", *st.LayoutID)
 	}
-	// The last one leaves the state without layouts, with its charts.
+	// The last one leaves an Unnamed one with its charts.
 	Delete(st, "A", at)
-	if st.HasLayouts() || st.LayoutID != nil || len(st.Panes) != 1 {
+	if o := OpenOf(st, ""); st.Layouts.Len() != 1 || o.ID == "A" || o.Named || len(o.Panes) != 1 {
 		t.Errorf("after deleting the last one the state is %s", text(t, st))
 	}
 }
@@ -126,5 +126,28 @@ func TestValidID(t *testing.T) {
 	}
 	if id := NewID(nil); !ValidID(id) {
 		t.Errorf("NewID's %q isn't valid", id)
+	}
+}
+
+// Deleting the last layout leaves an Unnamed one with everything its charts had, what they had no top-level key
+// for too: drawings, splits and the interval's sync.
+func TestDeletingTheLastLayoutKeepsItsCharts(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		st := parse(t, `{"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"2h","panes":[{"symbol":"A1","drawings":[{"id":"c1"}]},{"symbol":"A2"}],"active":1,`+
+			`"sync":{"interval":true},"splits":[0.3],"drawings":{"A1":[{"id":"l1"}]},"updated":1,"opened":1}}}`)
+		if draft {
+			st.Settings = &state.Settings{Autosave: ptr(false)}
+			Edit(st, "A", at, func(l *state.Layout) { l.Splits = []float64{0.4} })
+		}
+		want, _ := WorkingCopy(st, "A")
+		Delete(st, "A", at)
+		if st.LayoutID == nil || *st.LayoutID == "A" || st.Layouts.Len() != 1 {
+			t.Fatalf("the state is %s", text(t, st))
+		}
+		o := OpenOf(st, "")
+		got, _ := WorkingCopy(st, o.ID)
+		if o.Named || o.Unsaved || !state.SameLayout(got, want) {
+			t.Errorf("draft %v: the layout left is %s", draft, text(t, st))
+		}
 	}
 }

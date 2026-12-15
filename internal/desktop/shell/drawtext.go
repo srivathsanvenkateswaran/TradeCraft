@@ -220,11 +220,63 @@ func (s *Shell) textSelected(id string) {
 // the text is written to the box's own symbol without that, and the state's change is synced in the next
 // frame.
 func (s *Shell) endTextForView() {
-	sym := s.text.sym
-	s.endTextBox(true, func(steps ...step) {
-		s.editStepsOn(sym, func(fn func(st *state.State)) { s.cfg.State.Update(Origin, fn) }, steps...)
-	})
+	s.keepOpenText()
 	s.dropLeftText()
+}
+
+// keepOpenText ends the box with its text kept and without a sync: for endTextForView, and for a shell that closes
+// or whose tab is hidden, which lays out no frame that would end it (layoutTextBox).
+func (s *Shell) keepOpenText() {
+	s.within(s.cur(), func() { // the box is on the active chart
+		sym := s.text.sym
+		s.endTextBox(true, func(steps ...step) {
+			s.editStepsOn(sym, func(fn func(st *state.State)) { s.cfg.State.Update(Origin, fn) }, steps...)
+		})
+	})
+}
+
+// textLeaving ends the box with its text kept in the layout the shell is leaving, inside the update st that opens,
+// creates or copies into another, before the shell is bound to that one.
+func (s *Shell) textLeaving(st *state.State) {
+	s.within(s.cur(), func() {
+		sym := s.text.sym
+		s.endTextBox(true, func(steps ...step) {
+			s.editStepsOn(sym, func(fn func(st *state.State)) { fn(st) }, steps...)
+		})
+		s.dropLeftText()
+	})
+}
+
+// textLeft ends a box that is still open after the shell left its layout, which another window deleted: the shell is
+// bound to the one opened instead by now. The text of a global drawing is written as ever. One of the layout's
+// or of the chart's own went with them, so its text is dropped, and a toast says so if any was typed. It runs in a
+// sync (leaveLayout), as endTextForView does.
+func (s *Shell) textLeft() {
+	b := &s.text
+	global := false
+	if b.open {
+		s.cfg.State.View(func(st *state.State) {
+			if b.pending {
+				global = scopeOfSetting(st) == scopeGlobal
+				return
+			}
+			list, _ := st.Drawings.Get(b.sym)
+			global = indexOf(list, b.id) >= 0
+		})
+		if !global && b.field.Text() != b.was {
+			s.Toast(droppedEdit, kit.Failure, 0)
+		}
+	}
+	if global {
+		s.keepOpenText()
+	}
+	s.within(s.cur(), func() {
+		if b.open {
+			s.endTextBox(false, nil)
+			s.deselect(b.id)
+		}
+		s.dropLeftText()
+	})
 }
 
 // layoutTextBox lays the box out over the chart, where the chart last drew the drawing's text, and ends it

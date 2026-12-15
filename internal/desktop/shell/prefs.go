@@ -400,29 +400,39 @@ func writeObject(known []member, extra map[string]json.RawMessage) ([]byte, erro
 // prefsKeeper holds the preferences and saves them prefsDelay after the last change, on a goroutine, and
 // at close.
 type prefsKeeper struct {
-	store PrefsStore // nil keeps nothing
+	store   PrefsStore // nil keeps nothing
+	loadErr error      // why Load failed: nothing is saved then
+	badErr  error      // why what Load brought couldn't be parsed: the preferences started empty
 
 	saving sync.Mutex // held while the store saves, taken before mu
 
 	mu     sync.Mutex
+	bad    []byte // what Load brought and couldn't be parsed, until a copy of it is kept (flush)
 	prefs  Prefs
 	dirty  bool
 	timer  *time.Timer
 	closed bool
 }
 
-// openPrefs reads the preferences. What can't be read is logged and counts as nothing.
+// openPrefs reads the preferences. What can't be read is logged and counts as nothing. Text that doesn't parse is
+// kept as a copy before the first save over it. After a Load that failed nothing is saved, as what is there isn't
+// known: the changes last as long as the app runs.
 func openPrefs(store PrefsStore) *prefsKeeper {
 	k := &prefsKeeper{store: store}
 	if store == nil {
 		return k
 	}
 	b, err := store.Load()
-	if err == nil && b != nil {
+	if err != nil {
+		k.store, k.loadErr = nil, err
+		logf("shell: the preferences can't be read. They start empty, and no change of them is saved: %v", err)
+		return k
+	}
+	if b != nil {
 		err = json.Unmarshal(b, &k.prefs)
 	}
 	if err != nil {
-		k.prefs = Prefs{}
+		k.prefs, k.bad, k.badErr = Prefs{}, b, err
 		logf("shell: the preferences can't be read and start empty: %v", err)
 	}
 	return k
@@ -463,17 +473,23 @@ func (k *prefsKeeper) flush(closing bool) error {
 	k.mu.Lock()
 	if !k.dirty || k.store == nil || k.closed && !closing {
 		k.mu.Unlock()
-		return nil
+		return k.loadErr
 	}
 	b, err := json.Marshal(k.prefs)
-	k.dirty = false
+	bad := k.bad
+	k.dirty, k.bad = false, nil
 	k.mu.Unlock()
+	if keeper, ok := k.store.(badPrefsKeeper); ok && err == nil && len(bad) > 0 {
+		if err = keeper.KeepBad(bad); err == nil {
+			bad = nil
+		}
+	}
 	if err == nil {
 		err = k.store.Save(b)
 	}
 	if err != nil {
 		k.mu.Lock()
-		k.dirty = true
+		k.dirty, k.bad = true, bad
 		k.mu.Unlock()
 		logf("shell: the preferences weren't saved: %v", err)
 	}

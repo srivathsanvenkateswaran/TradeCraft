@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"slices"
 	"strings"
 	"testing"
 
@@ -409,5 +410,52 @@ func TestUndoBesideDrawingsWithoutAnId(t *testing.T) {
 	want := "[" + trendJSON("A", 440, 104, 480, 116) + "," + trendJSON("B", 430, 118, 470, 103) + "," + rect + "]"
 	if same, _ := state.SameJSON([]byte(ts.savedJSON("BINANCE:BTCUSDT")), []byte(want)); !same {
 		t.Errorf("after ⌘Z the list is %s, want %s", ts.savedJSON("BINANCE:BTCUSDT"), want)
+	}
+}
+
+// Undo of a change to a chart's own drawing, whose chart has gone from the grid, puts it on no other chart: the
+// step is dropped, as a step of the view is, and the one before it is taken back.
+func TestUndoPutsAGoneChartsOwnDrawingOnNoOther(t *testing.T) {
+	own := strings.Replace(threeScopes, `{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],`,
+		`{"symbol":"BINANCE:BTCUSDT","tf":"1h","drawings":[{"id":"c2","type":"hline","symbol":"BINANCE:BTCUSDT","points":[{"time":1,"price":4}]}]}],`, 1)
+	for name, change := range map[string]func(*testShell){
+		"removed": func(ts *testShell) { ts.removeDrawing("c2") },
+		"moved":   func(ts *testShell) { ts.setDrawingScope(ts.slots[1], "c2", scopeLayout) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, _ := bookShell(t, own)
+			ts.drawOn(t, 0, "n1") // global
+			ts.within(ts.slots[1], func() { change(ts) })
+			ts.setGrid("s")
+			ts.w.Frame()
+			before := ts.shownIDs(0)
+			if len(ts.slots) != 1 || !slices.Contains(before, "n1") {
+				t.Fatalf("%d charts, the first shows %v", len(ts.slots), before)
+			}
+			ts.undoKey()
+			if sc, ok := ts.scopeOfIn(0, "c2"); ok && sc == scopeChart {
+				t.Errorf("the first chart has the other's own drawing: %v", ts.shownIDs(0))
+			}
+			if slices.Contains(ts.shownIDs(0), "n1") {
+				t.Errorf("the step before wasn't taken back: the chart shows %v", ts.shownIDs(0))
+			}
+		})
+	}
+}
+
+// Of a step that changed a gone chart's own drawing and a global one, the global one comes back.
+func TestUndoOfAMixedStepOfAGoneChart(t *testing.T) {
+	ts, _ := bookShell(t, strings.Replace(threeScopes, `"drawings":[{"id":"c1"`, `"drawings":[{"id":"c0"`, 1))
+	ts.within(ts.slots[0], func() {
+		ts.editDrawings("remove drawings", func([]state.Drawing) []state.Drawing { return nil })
+	})
+	e, ok := ts.undos.CanUndo()
+	if !ok || len(e.Changes) != 3 {
+		t.Fatalf("the step has %d changes", len(e.Changes))
+	}
+	ts.slots[0].id = 1 << 40 // the chart it was made on is another now
+	ts.undoKey()
+	if got := ts.shownIDs(0); !slices.Equal(got, []string{"l1", "g1"}) {
+		t.Errorf("the chart shows %v", got)
 	}
 }

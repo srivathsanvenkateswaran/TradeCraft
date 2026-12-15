@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
 )
 
@@ -518,4 +519,26 @@ func (ts *testShell) setActive(t *testing.T, i int) {
 	t.Helper()
 	ts.activate(ts.slots[i])
 	ts.w.Frame()
+}
+
+// Undo of Add this indicator to the entire layout takes away what it added and brings back nothing that another
+// window removed meanwhile; redo doesn't either.
+func TestUndoOfAddToLayoutLeavesARemovedIndicatorOut(t *testing.T) {
+	ts := gridShell(t, addedToLayout)
+	ts.addIndicatorToLayout("e1")
+	id := ts.openID()
+	ts.store.Update("other", func(st *state.State) {
+		layouts.Edit(st, id, testStart, func(l *state.Layout) {
+			l.Panes[1].Indicators = slices.DeleteFunc(l.Panes[1].Indicators, func(in state.Indicator) bool { return str0(in.UID) == "o1" })
+		})
+	})
+	ts.w.Frame()
+	ts.undoKey()
+	if got := idsOf(ts.panes()[1].Indicators); len(got) != 0 {
+		t.Errorf("after ⌘Z chart 1 has %v", got)
+	}
+	ts.redoKey()
+	if got := idsOf(ts.panes()[1].Indicators); !slices.Equal(got, []string{"ema"}) {
+		t.Errorf("after ⌘Y chart 1 has %v", got)
+	}
 }

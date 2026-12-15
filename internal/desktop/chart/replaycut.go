@@ -2,11 +2,16 @@ package chart
 
 import (
 	"cmp"
+	"image"
 	"image/color"
 	"slices"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
 )
 
@@ -130,12 +135,15 @@ func (c *Chart) PickBarWith(p BarPick) {
 	c.pick = barPick{on: p.On, line: p.On && p.Line, dim: p.On && p.Line && p.DimRight}
 }
 
-// The picking line's look, (P) until measurements [A]: a 1 dp line of TradingView's blue from the top of the
-// price pane to the bottom of the last pane, and what is right of it under the background at 70%, which
-// leaves the bars at 30%.
+// The picking line's look (measurements 35.4): a 2 dp line of TradingView's blue from the top of the price
+// pane to the bottom of the last pane, and what is right of it under the background at 70%, which leaves the
+// bars at about 30%.
 var pickLineColor = color.NRGBA{R: 0x29, G: 0x62, B: 0xff, A: 0xff}
 
 const pickDimAlpha = 179 // 70% of 255
+
+// pickLineDp is the line's width in dp.
+const pickLineDp = 2
 
 // drawPickLine draws the picking line at the bar under the pointer, and dims what is right of it. It is
 // overlay only: the body stays as it was recorded.
@@ -145,7 +153,7 @@ func (c *Chart) drawPickLine(gtx layout.Context, f *frame) {
 	if !c.pick.line || f.hover < 0 || !c.hovering || !c.inPlot(c.hover) {
 		return
 	}
-	lw := f.lineWidth()
+	lw := max(f.lineWidth(), f.px(pickLineDp))
 	i := min(f.cross, f.last)
 	x := f.px(f.view.X(float64(i))) - lw/2
 	b.pickLine = append(b.pickLine, rect{x, 0, x + lw, f.bottom()})
@@ -164,4 +172,50 @@ func (c *Chart) drawPickLine(gtx layout.Context, f *frame) {
 		c.fillRects(gtx.Ops, b.pickDim, bg)
 	}
 	c.fillRects(gtx.Ops, b.pickLine, pickLineColor)
+}
+
+// pickTimeTag is the label the picking line has on the time axis, "Re: " and the bar's time as the crosshair
+// has it, white on the line's blue (35.4).
+func (c *Chart) pickTimeTag(gtx layout.Context, f *frame) {
+	i := min(f.cross, f.last)
+	s := "Re: " + scale.CrosshairTime(c.timeAt(i), c.data.Time)
+	c.batch.pickTag = s
+	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
+	x1, box := f.timeTagBox(f.view.X(float64(i)), float64(scale.Round(w)))
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, pickLineColor, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
+	c.axisText(gtx, s, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, c.Theme.SmallWeight, f.px(x1+timePadX), f.bottom()+scale.Round(base))
+}
+
+// The scissors that are the pointer while the charts pick, drawn as strokes in dp around the line: the pivot
+// is the pointer, two blades go up from it and two rings hang under it.
+const (
+	scissorsBlade = 11.0
+	scissorsSpan  = 4.5 // how far apart the blades' tips are, either side
+	scissorsRingY = 8.0
+	scissorsRingX = 4.0
+	scissorsRingR = 3.2
+	scissorsWidth = 1.5
+)
+
+// drawScissors draws the scissors with the pivot at p.
+func drawScissors(gtx layout.Context, f *frame, p f32.Point, col color.NRGBA) image.Rectangle {
+	k := float32(f.ratio)
+	at := func(x, y float32) f32.Point { return f32.Pt(p.X+x*k, p.Y+y*k) }
+	var path clip.Path
+	path.Begin(gtx.Ops)
+	// The blades cross at the pivot and end in the rings.
+	path.MoveTo(at(-scissorsRingX, scissorsRingY-scissorsRingR))
+	path.LineTo(at(scissorsSpan, -scissorsBlade))
+	path.MoveTo(at(scissorsRingX, scissorsRingY-scissorsRingR))
+	path.LineTo(at(-scissorsSpan, -scissorsBlade))
+	for _, x := range [...]float32{-scissorsRingX, scissorsRingX} {
+		circle(&path, at(x, scissorsRingY), scissorsRingR*k)
+	}
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: scissorsWidth * k}.Op())
+	return image.Rectangle{
+		Min: at(-scissorsRingX-scissorsRingR-1, -scissorsBlade-1).Round(),
+		Max: at(scissorsRingX+scissorsRingR+1, scissorsRingY+scissorsRingR+1).Round(),
+	}
 }
