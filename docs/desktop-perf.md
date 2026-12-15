@@ -406,6 +406,15 @@ The frame bound holds: frame p99 5.96 and 6.45 ms, of at most 8 ms. The build is
 
 The steps shown say the replay played slow: about 8.6 and 7.5 steps a second at 10. Each step was asked for a step's time after the one before had shown, so the frame that shows a step, and the run of the studies an EMA makes it wait for, were added to every step's time. The next step is now due a step's time after the one before was due, on the speed's clock, whenever that one shows; a step that waits for its studies delays only itself, and one more than a step late starts the clock again from now rather than catching up in a burst. `TestPlayingKeepsTheSpeed` plays 10 s at 10 with an EMA, each step shown a frame of 10 ms after it was asked for: 90 steps showed before, about 100 since. The measured run of that waits for the reference Mac.
 
+Measured again on 2026-12-15 on an Apple M4 with macOS 26.6.2, at commit ca7ca44d, after playing was put on the speed's clock, with the load average at 2.1 and `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Until every chart had its bars | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 148.85 ms | 101 of 100 | 1.00 | 2.40 ms | 5.76 ms | 172 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 133.52 ms | 100 of 100 | 1.00 | 2.26 ms | 6.32 ms | 207 |
+
+Both runs keep the speed and stay within the 8 ms frame bound, with one body build per chart and step.
+
 ## Generated fixture
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the
