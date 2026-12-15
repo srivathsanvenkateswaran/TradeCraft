@@ -93,7 +93,7 @@ class App {
     this.panels = initPanels(this);
     if (loadError) this.toast(`Couldn't load your charts, lists and drawings: ${loadError.message}. Reload the page to try again. Changes in this tab aren't saved.`, "err", 60000);
     else {
-      this.startSaving(dataDirId);
+      this.startSaving(dataDirId, !Array.isArray(state.panes) || !state.panes.length);
       // The server checks an alert on a watchlist with the lists it has saved, so it needs the default one.
       if (!state.watchlists) this.saver.unsaved("watchlists", "activeWatchlist");
     }
@@ -105,7 +105,7 @@ class App {
 
   // ---------- persistence ----------
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
-  startSaving(dataDirId) {
+  startSaving(dataDirId, ownCharts = false) {
     // Before the list of charts becomes the shown ones: the file may have more, beyond the grid.
     const loaded = snapshot(this.state);
     this.collectPanes();
@@ -116,6 +116,7 @@ class App {
     this.saver = new Saver({
       state: this.state,
       loaded,
+      ownCharts, // the default chart of a state without charts
       ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.

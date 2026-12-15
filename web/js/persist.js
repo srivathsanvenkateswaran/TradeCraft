@@ -12,6 +12,11 @@
 // (internal/state, keySettingsChanged). A server from before those keys would store them as keys it
 // doesn't know, so the page asks first (checkServer, stateChanges).
 //
+// A member of `settings` that is an object, the chart look or the CSV options, holds several settings, and
+// goes key by key as `settingsKeysChanged`. The watchlists and the flags go list by list as `listsChanged`,
+// each list as the server had it and as it is now, so that a symbol added elsewhere stays (listChanges). A
+// server from before those keys doesn't have `patchNumbers` in its health.
+//
 // The desktop app and the page at /app keep their charts in named layouts, `layouts` by id, and the
 // `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
 // when the page loaded (`layoutId`). This page keeps `layouts` as it found them and sends its charts as
@@ -113,6 +118,49 @@ function paneChanges(sent, now, pane) {
   return out && Object.keys(out).length ? out : null;
 }
 
+// The top-level keys that hold lists of symbols by name.
+const LIST_KEYS = ["watchlists", "watchlistFlags"];
+const isList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string") && new Set(v).size === v.length;
+const isLists = (v) => isObject(v) && Object.values(v).every(isList);
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+// A list as the server may have it after PATCHes of it that got no answer: `tried` has the list from
+// before them and each one's own. What all of them have the server has, unless someone else took it out;
+// what only some have and the page no longer has must go; what the page has and not all of them have is
+// sent as added, which does nothing when it is there.
+function doubted(tried, now) {
+  const any = [...new Set(tried.flat())];
+  return any.filter((x) => tried.every((l) => l.includes(x)) || !now.includes(x));
+}
+
+/**
+ * What `listsChanged` has for one of LIST_KEYS: by name `{from, to}` for a list that differs from the one
+ * that was sent, `{to}` for a new one and null for one that is gone. undefined when nothing differs, and
+ * false when the lists, sent or now, aren't lists of different texts by name: the key goes whole then.
+ * `doubt` has by name the lists of PATCHes that got no answer (see forget).
+ */
+function listChanges(sentText, now, doubt = {}) {
+  const sent = sentText === undefined ? {} : parsed(sentText);
+  if (!isLists(sent) || !isLists(now)) return false;
+  const out = {};
+  for (const [name, to] of Object.entries(now)) {
+    const tried = doubt[name];
+    if (tried?.length) {
+      const from = doubted(tried, to);
+      if (!same(from, to)) out[name] = { from, to };
+    } else if (!Object.hasOwn(sent, name) || tried) out[name] = { to };
+    else if (!same(sent[name], to)) out[name] = { from: sent[name], to };
+  }
+  for (const name of [...Object.keys(sent), ...Object.keys(doubt)]) if (!Object.hasOwn(now, name)) out[name] = null;
+  return Object.keys(out).length ? out : undefined;
+}
+
 /**
  * patch is the request's body, or null when state is as it was in the snapshot `sent`. next is state's
  * snapshot, with the charts that state no longer has as they were sent: a smaller grid shows fewer charts,
@@ -120,9 +168,27 @@ function paneChanges(sent, now, pane) {
  */
 export function changedKeys(sent, state) {
   const next = snapshot(state);
-  const keys = changes(sent.keys, next.keys, state);
+  let keys = changes(sent.keys, next.keys, state);
+  let listsChanged = null;
+  for (const k of LIST_KEYS) {
+    if (!keys?.[k] && !sent.doubt?.[k]) continue;
+    const lists = listChanges(sent.keys[k], state[k], sent.doubt?.[k]);
+    if (lists === false) continue;
+    if (keys) delete keys[k];
+    if (lists) (listsChanged ||= {})[k] = lists;
+  }
+  if (keys && !Object.keys(keys).length) keys = null;
   const drawings = changes(sent.drawings, next.drawings, state.drawings);
-  const settingsChanged = next.settings && changes(sent.settings || {}, next.settings, state.settings);
+  let settingsChanged = next.settings && changes(sent.settings || {}, next.settings, state.settings);
+  let settingsKeysChanged = null;
+  for (const k of Object.keys(settingsChanged || {})) {
+    const was = Object.hasOwn(sent.settings || {}, k) ? parsed(sent.settings[k]) : {};
+    if (!isObject(state.settings[k]) || !isObject(was)) continue;
+    const fields = changes(texts(was), texts(state.settings[k]), state.settings[k]);
+    if (fields) (settingsKeysChanged ||= {})[k] = fields;
+    delete settingsChanged[k];
+  }
+  if (settingsChanged && !Object.keys(settingsChanged).length) settingsChanged = null;
   let panesChanged = null;
   if (next.panes) {
     const was = sent.panes || [];
@@ -132,7 +198,14 @@ export function changedKeys(sent, state) {
     });
     next.panes = [...next.panes, ...was.slice(next.panes.length)];
   }
-  const patch = { ...keys, ...(settingsChanged && { settingsChanged }), ...(panesChanged && { panesChanged }), ...(drawings && { drawings }) };
+  const patch = {
+    ...keys,
+    ...(listsChanged && { listsChanged }),
+    ...(settingsChanged && { settingsChanged }),
+    ...(settingsKeysChanged && { settingsKeysChanged }),
+    ...(panesChanged && { panesChanged }),
+    ...(drawings && { drawings }),
+  };
   return { patch: Object.keys(patch).length ? patch : null, next };
 }
 
@@ -150,17 +223,34 @@ export function drawingsToSave(items) {
   });
 }
 
+// A value that no setting has: a key of an object in the settings whose PATCH got no answer.
+const UNSENT = "\u0000unsent";
+
 // A PATCH that failed may have reached the server all the same, so nobody knows what it has for these
-// keys. An empty text equals no value's JSON: they are sent again, whatever they are by then.
-function forget(sent, { drawings, settingsChanged, panesChanged, ...keys }) {
+// keys. An empty text equals no value's JSON: they are sent again, whatever they are by then. So are the
+// keys of an object in the settings. Of a list the PATCH's own "from" and "to" are kept, and the next
+// PATCH is made from both (doubted). A list that the PATCH deleted is deleted again; made again by then,
+// it goes as a new one, and merges with the old one if the server still had that.
+function forget(sent, { drawings, settingsChanged, settingsKeysChanged, panesChanged, listsChanged, ...keys }) {
   const blank = (obj) => Object.fromEntries(Object.keys(obj || {}).map((k) => [k, ""]));
   const panes = sent.panes && [...sent.panes];
   for (const [i, fields] of Object.entries(panesChanged || {})) panes[i] = { ...panes[i], ...blank(fields) };
+  const settings = sent.settings && { ...sent.settings, ...blank(settingsChanged) };
+  for (const [k, fields] of Object.entries(settingsKeysChanged || {})) {
+    const unsent = Object.fromEntries(Object.keys(fields).map((key) => [key, UNSENT]));
+    settings[k] = JSON.stringify({ ...parsed(settings[k]), ...unsent });
+  }
+  const doubt = { ...sent.doubt };
+  for (const [k, lists] of Object.entries(listsChanged || {})) {
+    doubt[k] = { ...doubt[k] };
+    for (const [name, c] of Object.entries(lists)) doubt[k][name] = c ? [c.from || [], c.to] : [];
+  }
   return {
     keys: { ...sent.keys, ...blank(keys) },
     drawings: { ...sent.drawings, ...blank(drawings) },
-    settings: sent.settings && { ...sent.settings, ...blank(settingsChanged) },
+    settings,
     panes,
+    doubt,
   };
 }
 
@@ -168,11 +258,11 @@ function forget(sent, { drawings, settingsChanged, panesChanged, ...keys }) {
  * Throws when this page's changes can't go to the server that answered /api/health. It may have been
  * started again since the page was loaded, with another data folder, whose lists aren't this tab's, or as
  * an earlier version, which doesn't merge drawings by symbol, takes a list of drawings whatever it was
- * made from, or doesn't know settingsChanged and panesChanged. dataDirId is the one from when the page was
- * loaded.
+ * made from, or doesn't know settingsChanged and panesChanged, or settingsKeysChanged and listsChanged
+ * (patchNumbers, which came with them). dataDirId is the one from when the page was loaded.
  */
 export function checkServer(health, dataDirId) {
-  if (!health?.drawingsBySymbol || !health.drawingsRev || !health.stateChanges || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
+  if (!health?.drawingsBySymbol || !health.drawingsRev || !health.stateChanges || !health.patchNumbers || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
   if (health.dataDirId !== dataDirId) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
 }
 
@@ -206,13 +296,19 @@ const KEEPALIVE_BYTES = 60000;
  *                           `panes` down to the charts it shows. The charts beyond those are still
  *                           the server's, and one that a larger grid puts in such a place is
  *                           compared with what the server has there
+ *   ownCharts               the server had no charts, and `panes` are ones that the page made itself.
+ *                           They aren't the server's: the first edit of a chart sends all of it, where
+ *                           a few fields of a chart that the server doesn't have would be refused
  */
 export class Saver {
-  constructor({ state, ready, patch, onError, fetchDrawings = null, onDrawings = null, loaded = null, delay = 400, retry = 5000, maxRetry = 60000 }) {
+  constructor({ state, ready, patch, onError, fetchDrawings = null, onDrawings = null, loaded = null, ownCharts = false, delay = 400, retry = 5000, maxRetry = 60000 }) {
     Object.assign(this, { state, ready, patch, onError, fetchDrawings, onDrawings, delay, retry, maxRetry });
     this.wait = retry; // before the next try, if one fails
     this.sent = snapshot(state); // what the server has once the PATCHes under way are done
     if (this.sent.panes && loaded?.panes) this.sent.panes.push(...loaded.panes.slice(this.sent.panes.length));
+    // The page's own charts, as long as nobody has edited them: they are sent with the first edit.
+    this.own = ownCharts && this.sent.panes ? JSON.stringify(state.panes) : null;
+    if (this.own !== null) this.sent.panes = [];
     // Per symbol, the list the server had at this page's last save of it, or at load. The page shows
     // all of it (see adopt), so what is missing from the page's list was deleted here.
     this.drawingsBaseline = structuredClone(state?.drawings || {});
@@ -310,11 +406,16 @@ export class Saver {
     return !drawingsWaiting && !this.failing && !this.underway.others;
   }
 
-  // changedKeys since the last PATCH, without the charts once the server has refused them (see `stale`).
+  // changedKeys since the last PATCH, without the charts once the server has refused them (see `stale`), and
+  // without the page's own default charts until one of them is edited (see `own`).
   changes() {
     const { patch, next } = changedKeys(this.sent, this.state);
-    if (!patch || !this.stale) return { patch, next };
-    for (const k of [...CHART_KEYS, "panesChanged"]) delete patch[k];
+    if (!patch) return { patch, next };
+    if (this.own !== null && JSON.stringify(this.state.panes) === this.own) {
+      delete patch.panesChanged;
+      next.panes = [];
+    } else this.own = null;
+    if (this.stale) for (const k of [...CHART_KEYS, "panesChanged"]) delete patch[k];
     return { patch: Object.keys(patch).length ? patch : null, next };
   }
 

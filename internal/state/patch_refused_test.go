@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -215,6 +216,44 @@ func TestAPatchAndAnUpdateOfOneLayoutAtATime(t *testing.T) {
 					t.Fatalf("round %d: %s is lost: %s", round, id, got)
 				}
 			}
+		}
+	}
+}
+
+// Today's browser shows a default chart of its own when the server has none, and sends it whole with its
+// first edit (web/test/persist.test.mjs has the body). The store takes that from an empty state, from one
+// with watchlists only and into a layout without charts. The few fields that the browser used to send are
+// refused in all three, as an edit of a chart that isn't there.
+func TestTheBrowsersOwnChartIsTaken(t *testing.T) {
+	delay(t, time.Hour)
+	const whole = `{"panesChanged":{"0":{"symbol":"BINANCE:BTCUSDT","tf":"4h","type":"candles","indicators":[{"uid":"a","id":"ema","params":{"length":21}}]}}}`
+	for name, stored := range map[string]string{
+		"an empty state":          `{}`,
+		"watchlists only":         `{"watchlists":{"Main":["X"]},"activeWatchlist":"Main"}`,
+		"a layout without charts": `{"layoutId":"A","layouts":{"A":{"name":"a"}},"settings":{"theme":"dark"}}`,
+	} {
+		dir := t.TempDir()
+		write(t, dir, stored)
+		st := open(t, dir)
+		by := Sender{Origin: "http", OldCopy: true}
+		if strings.Contains(stored, "layouts") {
+			by.Layout = "A"
+		}
+		var few, all patch
+		json.Unmarshal([]byte(`{"panesChanged":{"0":{"tf":"4h"}}}`), &few)
+		json.Unmarshal([]byte(whole), &all)
+		if err := st.PatchBy(by, few); !errors.Is(err, ErrStaleLayout) {
+			t.Errorf("%s: a few fields of a chart that isn't there: %v", name, err)
+		}
+		if err := st.PatchBy(by, all); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		isJSON(t, name+": the charts", st.Get("panes"), `[{"symbol":"BINANCE:BTCUSDT","tf":"4h","type":"candles","indicators":[{"uid":"a","id":"ema","params":{"length":21}}]}]`)
+		var next patch
+		json.Unmarshal([]byte(`{"panesChanged":{"0":{"type":"line"}}}`), &next)
+		if err := st.PatchBy(by, next); err != nil {
+			t.Errorf("%s: the next edit: %v", name, err)
 		}
 	}
 }
