@@ -77,7 +77,7 @@ type replayBar struct {
 	// pick is the Select bar button, which picks a start on the charts, and start its caret, which opens the
 	// start menu with the other ways to start.
 	pick, start, play, forward, speed, step, mode, realtime, exit kit.Area
-	startMenu, speedMenu, stepMenu, modeMenu                kit.Menu
+	startMenu, speedMenu, stepMenu, modeMenu                      kit.Menu
 	// steps is the interval of each of stepMenu's rows, "" for Auto.
 	steps []string
 	rect  image.Rectangle // where the toolbar was laid out last, in px of the window
