@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"tradecraft/internal/alerts"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/store"
 )
 
@@ -30,9 +31,9 @@ func pairServer(t *testing.T) *Server {
 }
 
 // reopen starts another server on the same data folder, as a restart does.
-func reopen(t *testing.T) *Server {
+func reopen(t *testing.T, ks ...*keys.Keys) *Server {
 	t.Helper()
-	s := New(Config{Host: "0.0.0.0", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, CustomDir: t.TempDir(),
+	s := New(Config{Keys: append(ks, nil)[0], Host: "0.0.0.0", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, CustomDir: t.TempDir(),
 		HostNames: []string{"pi.local"}, ShowCode: func(string, time.Time) {}})
 	alerts.Default().Stop()
 	t.Cleanup(func() {

@@ -49,6 +49,7 @@ func (d *desktop) hooks() *shell.DesktopHooks {
 			}
 			return autostartSet(on, exe)
 		},
-		SetProxy: applyProxy,
+		SetProxy:   d.proxy.set,
+		ProxySaved: d.proxy.saved,
 	}
 }

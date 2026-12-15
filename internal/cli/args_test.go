@@ -123,7 +123,7 @@ func TestParseIndicatorAndParams(t *testing.T) {
 
 func TestObjJSONKeepsOrder(t *testing.T) {
 	strategy := json.RawMessage(`{"z":1,"a":{"y":2,"b":3}}`)
-	got := string(objJSON("symbol", "BTC", "skip", nil, "empty", json.RawMessage(nil), "strategy", strategy, "q", true))
+	got := string(ObjJSON("symbol", "BTC", "skip", nil, "empty", json.RawMessage(nil), "strategy", strategy, "q", true))
 	want := `{"symbol":"BTC","strategy":{"z":1,"a":{"y":2,"b":3}},"q":true}`
 	if got != want {
 		t.Errorf("objJSON = %s, want %s", got, want)
@@ -137,13 +137,13 @@ func TestNormalizeStrategy(t *testing.T) {
 		`{"symbol":"BTC","strategy":` + plain + `}`: plain,
 		`"{\"entryLong\":[]}"`:                      `{"entryLong":[]}`,
 	} {
-		got, err := normalizeStrategy([]byte(in))
+		got, err := NormalizeStrategy([]byte(in))
 		if err != nil || string(got) != want {
 			t.Errorf("%s = %s, %v; want %s", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{``, `[]`, `"text"`, `{"a":`} {
-		if _, err := normalizeStrategy([]byte(bad)); err == nil {
+		if _, err := NormalizeStrategy([]byte(bad)); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}
 	}

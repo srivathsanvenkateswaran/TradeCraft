@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -104,18 +103,6 @@ func savedDesktopPrefs(dir string) shell.DesktopPrefs {
 		return shell.DesktopPrefs{}
 	}
 	return p.Desktop
-}
-
-// applySavedProxy sets the proxy that desktop.json has, or the environment's. A proxy that isn't a usable URL
-// (the file was edited by hand) is left out and returned, for the window to say so.
-func applySavedProxy(dir string) error {
-	raw := savedDesktopPrefs(dir).Proxy
-	if err := applyProxy(raw); err != nil {
-		log.Printf("the proxy %s in %s isn't used: %v", redactProxy(raw), prefsName, err)
-		applyProxy("")
-		return err
-	}
-	return nil
 }
 
 // applyProxy sets the proxy of every request and socket of the process from raw, "" for the environment's;

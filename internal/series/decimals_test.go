@@ -57,6 +57,12 @@ func TestMarketDecimals(t *testing.T) {
 		want   int
 		ok     bool
 	}{
+		{"NSE:TCS", 950, 2, true}, {"NSE:TCS", 3200, 1, true}, {"NSE:MRF", 140000, 0, true},
+		{"BSE:TCS", 3200, 2, true}, {"NSE:TCS", math.NaN(), 0, false},
+		{"NSE:NIFTYBEES", 280, 2, true}, {"NSE:BANKNIFTY1", 560, 2, true}, {"NSE:NIFTYIETF", 280, 2, true}, // funds
+		{"NSE:NIFTYIT", 35000, 0, false}, {"NSE:NIFTY50", 25000, 0, false}, {"NSE:INDIAVIX", 14, 0, false},
+		{"BSE:SENSEX", 82000, 0, false}, {"BSE:BANKEX", 62000, 0, false},
+		{"NSE:NIFTY", 25000, 0, false}, {"NSE:BANKNIFTY", 52000, 0, false}, // as YAHOO:^NSEI
 		{"US:BRK.A", 866780, 2, true}, {"US:AAPL", 354.05, 2, true}, {"US:PLUG", 1.13, 2, true}, {"US:X", 1, 2, true},
 		{"US:AUID", 0.3987, 4, true}, {"US:X", 0.9999, 4, true}, {"US:X", math.NaN(), 0, false},
 		{"YAHOO:IFCI.NS", 56.32, 2, true}, {"YAHOO:HDFCBANK.NS", 870.9, 2, true}, {"YAHOO:RELIANCE.NS", 1327.1, 1, true}, {"YAHOO:HAL.NS", 5505, 1, true},
