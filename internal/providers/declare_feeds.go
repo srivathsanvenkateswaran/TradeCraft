@@ -85,6 +85,7 @@ func alpacaDeclare(p Plan) Declaration {
 		Hosts:       []string{"data.alpaca.markets", "paper-api.alpaca.markets", "api.alpaca.markets"},
 		SignUp:      "https://app.alpaca.markets/signup",
 		Adds:        "Live US stock prices from the IEX exchange, and bars since 2016",
+		Sockets:     30, // the free plan's symbols on one stream
 	}
 }
 

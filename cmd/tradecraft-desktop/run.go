@@ -29,6 +29,7 @@ import (
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/single"
 	"tradecraft/internal/desktop/visible"
+	"tradecraft/internal/hub"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
@@ -49,6 +50,10 @@ var (
 	lockFolder = single.Start
 )
 
+// liveOptions is what the hub of the live streams asks the world outside with: nil dials real sockets and
+// asks the providers. Tests give fakes.
+var liveOptions *hub.Options
+
 // runShell opens the app's window on the data folder, as the folder's only writer, with the server in the
 // same process. A second launch on the folder brings the first one's window forward and returns nil; a launch
 // on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
@@ -64,7 +69,7 @@ func runShell(o *options) error {
 		return err
 	}
 	nativewin.Displays() // the first read, on the main thread (nativewin_darwin.go)
-	d, err := launchWith(home, o.port, providerData{}, gioMaker{})
+	d, err := launchWith(home, o.port, &providerData{}, gioMaker{})
 	var held *instance.Held
 	switch {
 	case errors.Is(err, single.ErrRaised):
@@ -81,6 +86,11 @@ func runShell(o *options) error {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
 	quit.Hook(d.quitByUser)
+	// On Windows a logout, a shutdown and an installer that replaces the running copy ask nothing: the app
+	// stops, unsaved layouts stay as drafts, and the state is saved before Windows gets its answer.
+	if err := quit.OnSessionEnd(d.askToQuit, d.stopped); err != nil {
+		log.Printf("a logout or an update may end TradeCraft before its last changes are saved: %v", err)
+	}
 	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
 	if !nativewin.OnReopen(d.reopenWindow) && runtime.GOOS == "darwin" {
 		log.Print("a click on the Dock's icon won't open a window while none is open: Gio's application delegate didn't take the reopen handler")
@@ -254,9 +264,13 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
 		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Keys: k, Raise: d.raiseOrOpen,
-		CustomChanged: d.customChanged,
+		CustomChanged: d.customChanged, Live: liveOptions,
 	})
 	d.srv.Shutdown = d.askToQuit
+	// The charts' live bars come from the server's hub, which the pages share: before the first shell is made.
+	if u, ok := data.(interface{ useHub(*hub.Hub) }); ok {
+		u.useHub(d.srv.Hub())
+	}
 	d.hs = d.srv.HTTPServer()
 	go func() {
 		if err := d.hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {

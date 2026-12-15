@@ -54,7 +54,7 @@ jobs:
         ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
         ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
         ./internal/version/... ./build/notices/... ./internal/notices/... ./internal/keys/... ./internal/barstore/... ./build/release/...
-        ./build/site/...
+        ./build/site/... ./internal/hub/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,8 +86,9 @@ jobs:
           go test $PACKAGES
       # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
       # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
-      # internal/server sends changes to every open page.
-      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/... ./internal/barstore/...
+      # internal/server sends changes to every open page. internal/hub holds the live streams for all of them:
+      # its connections, pollers and each subscriber's queue are goroutines.
+      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/... ./internal/hub/... ./internal/barstore/...
       # The server for ARMv7 has an int of 32 bits, and a PATCH's body has numbers that the state does
       # arithmetic with. This runner runs a 386 program as it is.
       - name: Test the state with a 32-bit int, as the ARMv7 server has
@@ -111,14 +112,20 @@ jobs:
         with:
           node-version: 22
       - run: go test ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/... ./internal/webclient/... ./internal/webapp/...
-      - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/... ./internal/keys/... ./internal/barstore/...
+      - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/... ./internal/keys/... ./internal/barstore/... ./internal/hub/...
         if: ${{ !cancelled() }}
       # Windows has no zone database: the binary carries New York's rules, and Nasdaq's bars follow them.
       - run: go test -run 'TestNewYorkIsUTCMinus4InJuly|TestTheBinaryCarriesItsOwnZoneDatabase' ./internal/providers/
         if: ${{ !cancelled() }}
       - run: go build -o "$env:RUNNER_TEMP/tradecraft-desktop.exe" ./cmd/tradecraft-desktop
         if: ${{ !cancelled() }}
-      - run: go test ./internal/desktop/single/...
+      - run: go test ./internal/desktop/single/... ./internal/desktop/quit/...
+        if: ${{ !cancelled() }}
+      # What only Windows does: the terminal's output of an exe without a console, and the session's end.
+      - run: go test ./cmd/tradecraft-desktop/ -v -run "Console|SessionsEnd"
+        if: ${{ !cancelled() }}
+      # The packaging scripts, in the PowerShell that the release runs them in.
+      - run: go test ./build/release/ -v -run "PortableZip|PackageRefuses|SigningKnowsOnly|TheInstallTest"
         if: ${{ !cancelled() }}
 
   # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the menu bar,

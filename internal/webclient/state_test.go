@@ -143,9 +143,8 @@ func TestAPagesStateOnTheServer(t *testing.T) {
 		}
 	}
 
-	own := *c
-	own.Fetch = httpFetcher{c.Fetch.(httpFetcher).base, "page"} // the page numbers its PATCHes from 1
-	page := remote.Open(ctx, remote.Options{Transport: &own, After: func(time.Duration, func()) func() { return func() {} }})
+	own := &Client{Fetch: httpFetcher{c.Fetch.(httpFetcher).base, "page"}} // the page numbers its PATCHes from 1
+	page := remote.Open(ctx, remote.Options{Transport: own, After: func(time.Duration, func()) func() { return func() {} }})
 	if err := page.LoadErr(); err != nil {
 		t.Fatal(err)
 	}
@@ -239,10 +238,9 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 		var mu sync.Mutex
 		for _, id := range []string{"x", "y"} {
 			g := &gate{Fetcher: httpFetcher{c.Fetch.(httpFetcher).base, "page" + id}, open: make(chan struct{}), came: make(chan string, 8)}
-			own := *c
-			own.Fetch = g
+			own := &Client{Fetch: g}
 			gates[id] = g
-			pages[id] = remote.Open(ctx, remote.Options{Transport: &own, After: never, OnError: func(err error) {
+			pages[id] = remote.Open(ctx, remote.Options{Transport: own, After: never, OnError: func(err error) {
 				mu.Lock()
 				said = append(said, err.Error())
 				mu.Unlock()

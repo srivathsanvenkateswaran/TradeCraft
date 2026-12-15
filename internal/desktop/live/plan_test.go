@@ -11,7 +11,7 @@ import (
 
 func TestPlanFor(t *testing.T) {
 	spot := []string{"wss://stream.binance.com:9443/ws/", "wss://data-stream.binance.vision/ws/"}
-	futures := []string{"wss://fstream.binance.com/ws/"}
+	futures := []string{"wss://fstream.binance.com/market/ws/"}
 	for _, c := range []struct {
 		symbol, provider, tf string
 		want                 Plan

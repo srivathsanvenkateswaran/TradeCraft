@@ -105,3 +105,16 @@ func sourceOf(ctx context.Context) string {
 	id, _ := ctx.Value(sourceKey{}).(string)
 	return id
 }
+
+type freshKey struct{}
+
+// Fresh is ctx for a request of bars that must not be answered from the cache: the hub's request for a
+// stream's last bars after the stream was down, which an answer from before the drop wouldn't repair. The
+// answer it brings is the cache's for the requests after it.
+func Fresh(ctx context.Context) context.Context { return context.WithValue(ctx, freshKey{}, true) }
+
+// IsFresh is whether ctx was made by Fresh.
+func IsFresh(ctx context.Context) bool {
+	fresh, _ := ctx.Value(freshKey{}).(bool)
+	return fresh
+}

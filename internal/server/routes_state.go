@@ -89,7 +89,7 @@ func init() {
 			// A sender that gives its id is a page that follows the state's events and has what others
 			// changed. A browser that doesn't, today's version of the page at /, read the state when its tab
 			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.
-			by := state.Sender{Origin: originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
+			by := state.Sender{Origin: s.originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
 				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client")) && r.Header.Get("Origin") != ""}
 			// A page that numbers its changes (?n=) has them taken in that order, and is told which of
 			// them were taken (state.Taken).
@@ -169,20 +169,31 @@ func layoutOf(r *http.Request) string {
 var clientIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // originOf is the state.Change.Origin of a request. A page that gives its id can tell its own changes from
-// the others in the event stream.
-func originOf(r *http.Request) string {
-	if id := r.Header.Get("x-tc-client"); clientIDRe.MatchString(id) {
-		return "http:" + id
+// the others in the event stream. The id counts only for the browser that has the id's event stream open:
+// another that names it would make that page skip a change it didn't make.
+func (s *Server) originOf(r *http.Request) string {
+	id := r.Header.Get("x-tc-client")
+	if !clientIDRe.MatchString(id) {
+		return "http"
 	}
-	return "http"
+	if gen, owner := s.events.currentOf(id); gen != 0 && owner != s.ownerOf(r) {
+		return "http"
+	}
+	return "http:" + id
 }
 
 // stateChanged is the server's subscription to the state. The store calls it in the order of the changes
 // and after each one, so a page that asks for an event's keys gets that change or a later one.
 func (s *Server) stateChanged(c state.Change) {
-	s.events.Broadcast("state", struct {
+	type event struct {
 		Origin string              `json:"origin"`
 		Keys   []string            `json:"keys"`
 		IDs    map[string][]string `json:"ids,omitempty"` // of the layouts that changed
-	}{c.Origin, c.Keys, c.IDs})
+	}
+	// The id of the page that made the change goes to that page's stream only: the others hear "http".
+	if id, ok := strings.CutPrefix(c.Origin, "http:"); ok {
+		s.events.broadcast("state", event{"http", c.Keys, c.IDs}, s.events.stream(id), event{c.Origin, c.Keys, c.IDs})
+		return
+	}
+	s.events.Broadcast("state", event{c.Origin, c.Keys, c.IDs})
 }
