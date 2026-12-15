@@ -39,9 +39,10 @@ permissions:
   contents: read
 
 env:
-  # The families `check` holds the release to. Later pull requests add the desktop app's on Windows and
-  # Linux: windows, linux.
-  FAMILIES: server,cli,macos
+  # The families `check` holds the release to. A later pull request adds the desktop app's on Linux: linux.
+  FAMILIES: server,cli,macos,windows
+  # The signing backend on Windows. Only `none` is written; sign.ps1 fails on any other.
+  WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING || 'none' }}
 
 jobs:
   version:
@@ -389,9 +390,234 @@ jobs:
         if: always()
         run: build/release/macos/sign.sh cleanup
 
+  # tradecraft.exe for x64 and arm64, from one runner each and without cgo: the portable zip and the per-user
+  # MSI. Nothing is signed yet (WINDOWS_SIGNING), so the job reads no secret and runs in no environment. The
+  # logic is in build/release/windows.
+  windows:
+    name: windows ${{ matrix.arch }}
+    needs: [version, page]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, goarch: amd64 }
+          - { arch: arm64, goarch: arm64 }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      COMMIT: ${{ needs.version.outputs.commit }}
+      ARCH: ${{ matrix.arch }}
+      TARGET_GOARCH: ${{ matrix.goarch }}
+      # The macos job's BUNDLE_ID; here the shortcut's AppUserModelID. A test keeps them equal.
+      BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+    steps:
+      - name: Check out files with the line endings they have in the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page
+          path: internal/webapp/dist
+      - name: Check that the page is whole
+        shell: bash
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' internal/webapp/dist/build.json | head -1)
+          test -n "$want"
+          echo "$want  internal/webapp/dist/app.wasm.gz" | sha256sum -c -
+          test -s internal/webapp/dist/wasm_exec.js
+      # Three builds of one commit: the release's, and the two that the install tests upgrade between. Each
+      # has its version in the exe's resources (git ignores the .syso) and in -version. bin/ is ignored
+      # too, so nothing written here makes a build say that the checkout was modified.
+      - name: Build the app with its icon, version resource and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in "release:$VERSION" test/0.1.0-rc.1:0.1.0-rc.1 test/0.1.0:0.1.0; do
+            dir=bin/${pair%%:*}
+            v=${pair#*:}
+            (cd cmd/tradecraft-desktop && go tool go-winres make --arch "$TARGET_GOARCH" --product-version "$v" --file-version "${v%%-*}.0")
+            CGO_ENABLED=0 GOOS=windows GOARCH=$TARGET_GOARCH go build -trimpath -buildvcs=true \
+              -ldflags "-s -w -H windowsgui -X tradecraft/internal/version.Version=$v -X tradecraft/internal/version.Commit=$COMMIT -X gioui.org/app.ID=$BUNDLE_ID" \
+              -o "$dir/tradecraft.exe" ./cmd/tradecraft-desktop
+            build/release/server/verify-stamp.sh "$COMMIT" "$dir/tradecraft.exe"
+          done
+      - name: Check the exe's resources
+        shell: pwsh
+        run: |
+          $i = (Get-Item bin/release/tradecraft.exe).VersionInfo
+          $i | Format-List ProductName, ProductVersion, FileVersion, CompanyName, FileDescription, OriginalFilename, LegalCopyright
+          if ($i.ProductName -ne 'TradeCraft' -or $i.ProductVersion -ne $env:VERSION -or $i.CompanyName -ne 'TradeCraft contributors') {
+            throw 'the version resource is not what it should be'
+          }
+          if ($env:ARCH -eq 'x64') {
+            $said = (& ./bin/release/tradecraft.exe -version | Out-String).Trim()
+            Write-Host $said
+            if (-not $said.Contains($env:VERSION)) { throw "-version does not say $env:VERSION" }
+          }
+      - name: Sign the exe, when a signing backend is set
+        shell: pwsh
+        run: build/release/windows/sign.ps1 -Backend $env:WINDOWS_SIGNING bin/release/tradecraft.exe
+      - name: Pack the portable zip and the MSI
+        shell: pwsh
+        run: |
+          $wix = @(build/release/windows/get-wix.ps1 -Into "$env:RUNNER_TEMP/wix")[-1]
+          $common = @{ Arch = $env:ARCH; Wix = $wix; BundleId = $env:BUNDLE_ID }
+          build/release/windows/package.ps1 -Zip -Version $env:VERSION -Arch $env:ARCH -Exe bin/release/tradecraft.exe -Out out
+          build/release/windows/package.ps1 -Msi -Version $env:VERSION -Exe bin/release/tradecraft.exe -Out out @common
+          # For the install tests only, in an artifact that collect doesn't take.
+          build/release/windows/package.ps1 -Msi -Version 0.1.0-rc.1 -Exe bin/test/0.1.0-rc.1/tradecraft.exe -Out testmsi @common
+          build/release/windows/package.ps1 -Msi -Version 0.1.0 -Exe bin/test/0.1.0/tradecraft.exe -Out testmsi @common
+          build/release/windows/package.ps1 -Msi -Version 0.0.9 -Exe bin/test/0.1.0/tradecraft.exe -Out testmsi @common
+          Get-ChildItem out, testmsi | Format-Table Name, Length
+      - name: Sign the MSI, when a signing backend is set
+        shell: pwsh
+        run: build/release/windows/sign.ps1 -Backend $env:WINDOWS_SIGNING (Get-ChildItem out -Filter *.msi).FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-windows-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msi-test-${{ matrix.arch }}
+          path: testmsi
+          if-no-files-found: error
+          retention-days: 14
+
+  # Installs, upgrades and uninstalls each MSI on its own architecture, with TradeCraft closed. A release needs
+  # this job; msi-open-test below has TradeCraft open and holds nothing up.
+  msi-test:
+    name: msi-test ${{ matrix.arch }}
+    needs: [version, windows]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-windows-${{ matrix.arch }}
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-test-${{ matrix.arch }}
+          path: testmsi
+      - name: Install, upgrade and uninstall
+        # Less than the job's, so that the logs are uploaded also when something hangs.
+        timeout-minutes: 9
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+        run: |
+          $a = "windows-$env:ARCH.msi"
+          build/release/windows/install-test.ps1 -Msi "testmsi/tradecraft-0.1.0-rc.1-$a" -Msi2 "testmsi/tradecraft-0.1.0-$a" `
+            -Older "testmsi/tradecraft-0.0.9-$a" -Release "out/tradecraft-$env:VERSION-$a" -ReleaseVersion $env:VERSION `
+            -BundleId $env:BUNDLE_ID -Logs "$env:RUNNER_TEMP/msi-logs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 14
+
+  # The same with TradeCraft open, two windows and unsaved changes in it: it has to close by itself and keep
+  # them. No job needs this one and its failure doesn't fail the run, because it can kill GitHub's runner. The
+  # runner has a monitor, provjobd.exe, that now and then reads a started program for a second or two. The
+  # Restart Manager closes every program that uses the files an MSI replaces, so an msiexec in that moment most
+  # likely closes the monitor too, and the job hangs with no log. Run 49559320732 has provjobd.exe in the
+  # Restart Manager's own list in 19 of 22 jobs, and in run 49554602804 4 of 8 runners died. The test waits
+  # for 20 seconds without such a reader first, which makes it rare and can't rule it out.
+  msi-open-test:
+    name: msi-open-test ${{ matrix.arch }}
+    needs: [version, windows]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-windows-${{ matrix.arch }}
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msi-test-${{ matrix.arch }}
+          path: testmsi
+      - name: Upgrade and uninstall with TradeCraft open
+        # Less than the job's, so that the logs are uploaded also when something hangs.
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+        run: |
+          $a = "windows-$env:ARCH.msi"
+          build/release/windows/install-test.ps1 -Msi "testmsi/tradecraft-0.1.0-rc.1-$a" -Msi2 "testmsi/tradecraft-0.1.0-$a" `
+            -Older "testmsi/tradecraft-0.0.9-$a" -Release "out/tradecraft-$env:VERSION-$a" -ReleaseVersion $env:VERSION `
+            -BundleId $env:BUNDLE_ID -Logs "$env:RUNNER_TEMP/msi-logs" -AppOpen -Result "$env:RUNNER_TEMP/msi-open/$env:ARCH.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-open-result-${{ matrix.arch }}
+          path: ${{ runner.temp }}/msi-open
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: msi-open-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 14
+
+  # Tells a check of the installer that failed or a test that hung (this job fails) from a runner that died (it
+  # passes and says so).
+  msi-open-result:
+    needs: [windows, msi-open-test]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: msi-open-result-*
+          merge-multiple: true
+          path: results
+      - name: Say how the tests ended
+        run: build/release/windows/open-result.sh results x64 arm64
+
   # Every build job is in needs, so that a failed one means no release at all.
   collect:
-    needs: [version, page, server, macos]
+    needs: [version, page, server, macos, windows, msi-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -418,9 +644,9 @@ jobs:
           MAC_SIGNED: ${{ needs.macos.outputs.signed }}
         run: |
           set -euo pipefail
-          args=()
+          args=(-windows-signing "$WINDOWS_SIGNING")
           if [ "$MAC_SIGNED" = true ]; then args+=(-mac-signed); fi
-          go run ./build/release info -out out/build-info.json -version "$VERSION" -commit "$COMMIT" -page page/build.json ${args[@]+"${args[@]}"}
+          go run ./build/release info -out out/build-info.json -version "$VERSION" -commit "$COMMIT" -page page/build.json "${args[@]}"
           go run ./build/release sums out
           go run ./build/release check -version "$VERSION" -families "$FAMILIES" out
           (cd out && sha256sum -c SHA256SUMS.txt)

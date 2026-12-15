@@ -144,3 +144,14 @@ func linkFreshness(l link, s Symbol, class AssetClass, tf string) series.Freshne
 	}
 	return f
 }
+
+// BarsFreshness is how current the bars of the provider registered as id are for class, with its name as the
+// source: what a live stream of its bars says too. It is zero for a provider that isn't registered or
+// doesn't serve the class.
+func BarsFreshness(id string, class AssetClass) series.Freshness {
+	p := lookup(id)
+	if p == nil {
+		return series.Freshness{}
+	}
+	return freshnessOf(p, class, Bars, "")
+}

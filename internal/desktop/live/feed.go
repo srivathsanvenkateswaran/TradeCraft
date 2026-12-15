@@ -57,6 +57,14 @@ type Update struct {
 	// Poll is whether Bars are the last bars Candles returned rather than a socket's message: the bars of
 	// a poll while Polling, and of the poll made each time a socket opens, before it is read.
 	Poll bool
+	// Source is the provider that answered a poll (series.Chart.Provider), "" when the answer names none. Bars
+	// of another provider than the chart's own are never put on the chart: it is loaded again, and its feed
+	// then follows the provider that answered that load.
+	Source string
+	// Gap, on an update without bars, says that the feed was down and couldn't get the last bars after it: a
+	// bar may have closed unseen, and the chart is loaded again. The hub's feeds say it; a chart's own
+	// feed (Start) doesn't.
+	Gap bool
 }
 
 const (
@@ -191,7 +199,7 @@ func (f *Feed) repair(ctx context.Context) {
 	if err != nil || len(ch.Candles) == 0 {
 		return
 	}
-	f.emit(ctx, Update{Bars: ch.Candles, State: Streaming, Poll: true})
+	f.emit(ctx, Update{Bars: ch.Candles, State: Streaming, Poll: true, Source: ch.Provider})
 }
 
 // open dials the plan's hosts in order and returns the first socket that opens, or nil.
@@ -348,7 +356,7 @@ func (f *Feed) pollOnce(ctx context.Context) {
 		return
 	}
 	f.lastPoll = slices.Clone(ch.Candles)
-	f.emit(ctx, Update{Bars: ch.Candles, State: Polling, Poll: true})
+	f.emit(ctx, Update{Bars: ch.Candles, State: Polling, Poll: true, Source: ch.Provider})
 }
 
 // every is how often to poll: the plan's Every, or 10 s for a Plan that PlanFor didn't make, rather than

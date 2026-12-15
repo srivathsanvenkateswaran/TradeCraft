@@ -1046,7 +1046,7 @@ export class ChartPane {
     if (ex === "BINANCE" && this.provider === "Binance" && wsTf)
       this.openSocket(ticker(this.cfg.symbol).toLowerCase(), wsTf, 0);
     else if (ex === "BINANCE" && this.provider === "Binance futures" && wsTf && wsTf !== "1s")
-      this.openSocket(ticker(this.cfg.symbol).toLowerCase().replace(/\.p$/, ""), wsTf, 0, ["wss://fstream.binance.com/ws/"]);
+      this.openSocket(ticker(this.cfg.symbol).toLowerCase().replace(/\.p$/, ""), wsTf, 0, ["wss://fstream.binance.com/market/ws/"]);
     else this.poll();
   }
 
