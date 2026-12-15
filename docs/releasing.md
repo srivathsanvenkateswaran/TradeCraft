@@ -20,7 +20,12 @@ A release is a git tag. Pushing `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candida
 
 Each archive holds one folder, named like the archive, with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. `build-info.json` records the version, the commit, the Go version, the SHA-256 of the page (`dist/build.json`'s, which every server serves at `/app/build.json`) and the signing state.
 
-`publish.yml` runs when a release is published and, for now, only writes a summary. The Docker image and the landing page are added to it by later pull requests.
+`publish.yml` runs when a release is published. It writes a summary and builds the project's page (`site/`, filled by `go run ./build/site` from the latest stable release and its `build-info.json`), and deploys the page to GitHub Pages when Pages is on with "GitHub Actions" as its source; otherwise its `pages` job says that nothing is deployed. It also runs on a push to `main` that changes `site/` or `build/site/`, and by hand. A pre-release leaves the page on the latest stable release. The Docker image is added to it by a later pull request.
+
+Before the first release, for the page:
+
+- Draw the pictures again in the golden image, `build/golden/run.sh -shots site/img`, look at each and commit them with `site/img/MANIFEST`. The committed ones say in MANIFEST which system drew them, and those from a Mac's renderer are stand-ins.
+- Switch Pages on: Settings › Pages › Source "GitHub Actions". That is the owner's to do. Then run `publish` by hand once and open the page.
 
 ## A dry run
 
