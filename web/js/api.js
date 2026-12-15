@@ -47,10 +47,11 @@ export const api = {
   put: (u, b) => req("PUT", u, b ?? {}),
   patch: (u, b, init) => req("PATCH", u, b ?? {}, init),
   del: (u) => req("DELETE", u),
+  // days=1 is for the exchange's trading days, which VWAP, pivots and the rest begin anew with (barDays).
   candles: (symbol, tf, limit = 3000) =>
     req(
       "GET",
-      `/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&limit=${limit}`,
+      `/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&limit=${limit}&days=1`,
     ),
   quotes: (symbols) =>
     req("GET", `/api/quotes?symbols=${encodeURIComponent(symbols.join(","))}`),

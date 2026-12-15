@@ -408,11 +408,14 @@ export function barEnd(t, tf) {
 // Without it the bars up to the next one have it too, and the newest chart bar has the value that is still forming.
 // late is how many seconds past the end of their interval the higher bars may have prices from (lateness), and
 // chartLate the chart's: a bar closes when the last of its prices is in.
+// closes, when there is one, has when each of hb's last sessions closes, 0 where that isn't known (/api/candles with
+// days=1): a stock's daily bar ends then, not at midnight UTC.
 // `known` has the last value there was on each bar, which an indicator built on this one reads.
 // This is internal/desktop/indicators' MapToChart, and the two are tested on the same numbers.
-export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf, late = 0, chartLate = 0 } = {}) {
+export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf, late = 0, chartLate = 0, closes = null } = {}) {
   const slack = parseTf(htf).seconds >= 86400 ? 3600 : 0; // the day the clocks go back has 25 hours
   const end = (j) => {
+    if (closes?.[j]) return closes[j];
     const e = barEnd(hb[j].time, htf),
       next = hb[j + 1]?.time;
     return (next <= e + slack ? next : e) + late; // a longer gap is a night, a weekend or a holiday

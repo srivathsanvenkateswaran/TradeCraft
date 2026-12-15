@@ -69,6 +69,15 @@ func IsIntraday(tf string) bool {
 	return err == nil && t.Seconds < 86400
 }
 
+// BarEnd is when a bar of tf that opened at UTC second t ends: a month's when its months do, every other one's its
+// interval's seconds on.
+func BarEnd(t int64, tf TF) int64 {
+	if tf.Unit == "M" {
+		return time.Unix(t, 0).UTC().AddDate(0, int(tf.N), 0).Unix()
+	}
+	return t + tf.Seconds
+}
+
 // BucketStart is the start of the bucket a bar at UTC second t belongs to.
 func BucketStart(t int64, tf TF) int64 {
 	switch tf.Unit {

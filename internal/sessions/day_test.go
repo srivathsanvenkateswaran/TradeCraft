@@ -209,3 +209,51 @@ func sortDays(d []Day) {
 		}
 	}
 }
+
+func TestClockDateGoesByTheClockAlone(t *testing.T) {
+	for _, c := range []struct {
+		symbol, zone string
+		at           [4]int // month, day, hour, minute of 2026
+		want         string
+	}{
+		{"US:AAPL", "America/New_York", [4]int{12, 19, 12, 0}, "2026-12-19"}, // a Saturday
+		{"CME:NQ1!", "America/Chicago", [4]int{12, 19, 17, 0}, "2026-12-20"}, // from 17:00 the next date
+		{"CME:NQ1!", "America/Chicago", [4]int{12, 19, 16, 59}, "2026-12-19"},
+		{"FX:EURUSD", "America/New_York", [4]int{12, 31, 18, 0}, "2027-01-01"},
+	} {
+		if got := For(c.symbol).ClockDate(at(c.zone, 2026, time.Month(c.at[0]), c.at[1], c.at[2], c.at[3])); got != c.want {
+			t.Errorf("%s at %v: %s, want %s", c.symbol, c.at, got, c.want)
+		}
+	}
+	if d := (Exchange{}).ClockDate(time.Now()); d != "" {
+		t.Errorf("no exchange: %s", d)
+	}
+}
+
+func TestLastClose(t *testing.T) {
+	ny, in, sy := "America/New_York", "Asia/Kolkata", "Australia/Sydney"
+	for _, c := range []struct {
+		name, symbol string
+		from, to     time.Time
+		want         time.Time // zero: not known
+	}{
+		{"a day", "US:AAPL", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(ny, 2026, 12, 15, 16, 0)},
+		{"a half day", "US:AAPL", utc(2026, 11, 27, 0, 0), utc(2026, 11, 28, 0, 0), at(ny, 2026, 11, 27, 13, 0)},
+		{"a holiday", "US:AAPL", utc(2026, 12, 25, 0, 0), utc(2026, 12, 26, 0, 0), time.Time{}},
+		{"the week of Good Friday", "US:AAPL", utc(2026, 3, 30, 0, 0), utc(2026, 4, 6, 0, 0), at(ny, 2026, 4, 2, 16, 0)},
+		{"a month that ends on a Sunday", "US:AAPL", utc(2026, 5, 1, 0, 0), utc(2026, 6, 1, 0, 0), at(ny, 2026, 5, 29, 16, 0)},
+		{"a year no table covers", "US:AAPL", utc(2019, 12, 17, 0, 0), utc(2019, 12, 18, 0, 0), time.Time{}},
+		{"NSE", "NSE:TCS", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(in, 2026, 12, 15, 15, 30)},
+		{"NSE in a year without a list yet", "NSE:TCS", utc(2027, 3, 2, 0, 0), utc(2027, 3, 3, 0, 0), time.Time{}},
+		{"BSE's Muhurat, whose hours weren't seen", "BSE:TCS", utc(2026, 11, 8, 0, 0), utc(2026, 11, 9, 0, 0), time.Time{}},
+		{"Sydney", "YAHOO:BHP.AX", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(sy, 2026, 12, 15, 16, 0)},
+		{"futures", "CME:NQ1!", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
+		{"forex", "FX:EURUSD", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
+		{"crypto", "BINANCE:BTCUSDT", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
+	} {
+		got, ok := For(c.symbol).LastClose(c.from, c.to)
+		if ok == c.want.IsZero() || !got.Equal(c.want) {
+			t.Errorf("%s: %v %v, want %v", c.name, got, ok, c.want)
+		}
+	}
+}

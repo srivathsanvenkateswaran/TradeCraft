@@ -1131,11 +1131,11 @@ func (s *Shell) replayRun(raw []series.Candle, tf string, mtf indicators.MTF, wh
 		if !ready || err != nil {
 			return bars, err, ready
 		}
-		k, ok := replay.CutIndex(bars, tf, at-late(tf))
-		if !ok {
+		k := indicators.Closed(indicators.Bars{List: bars, Tf: tf, Late: late(tf), Symbol: when.Symbol}, at)
+		if k == 0 {
 			return nil, nil, true
 		}
-		return bars[: k+1 : k+1], nil, true
+		return bars[:k:k], nil, true
 	}, when, &r
 }
 

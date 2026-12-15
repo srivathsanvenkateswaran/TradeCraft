@@ -537,14 +537,16 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 	return f.err
 }
 
-func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error) {
+// candles is the bars of symbol, and its id: an alert may have been made with a plain ticker.
+func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) (id string, bars []series.Candle, err error) {
 	// Behind a chart on screen, live polls and the watchlist when a source is short.
 	ctx = providers.WithPriority(ctx, providers.PriorityAlerts)
 	if m.Candles != nil {
-		return m.Candles(ctx, symbol, tf, limit)
+		bars, err = m.Candles(ctx, symbol, tf, limit)
+		return symbol, bars, err
 	}
 	c, err := providers.GetCandles(ctx, symbol, tf, limit)
-	return c.Candles, err
+	return c.Symbol, c.Candles, err
 }
 
 // UseState says which state has the watchlists. Without one, or with nil, an alert on a watchlist checks
@@ -623,13 +625,13 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		if tf == "" {
 			continue // JS getCandles refuses an empty timeframe; Go's would default it to 1D
 		}
-		bars, err := m.candles(ctx, symbol, tf, 400)
+		id, bars, err := m.candles(ctx, symbol, tf, 400)
 		if err != nil || len(bars) < 3 {
 			continue
 		}
 		m.mu.Lock()
 		for _, a := range g.alerts {
-			if err := m.check(a, bars, symbol, tf); err != nil {
+			if err := m.check(a, bars, symbol, id, tf); err != nil {
 				a.Set("error", err.Error())
 			}
 		}
@@ -640,13 +642,13 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 	return m.save()
 }
 
-// check evaluates one alert on one symbol's bars of the interval tf. Call with m.mu held.
-func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol, tf string) error {
+// check evaluates one alert on one symbol's bars of the interval tf; id is the symbol as its source has it. Call with m.mu held.
+func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol, id, tf string) error {
 	var inds any
 	if v := backtest.Prop(a, "indicators"); !backtest.IsNullish(v) {
 		inds = v
 	}
-	build := backtest.ConditionFn(bars, inds, backtest.On(tf))
+	build := backtest.ConditionFn(bars, inds, backtest.On(id, tf))
 	var tests []backtest.Test
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)

@@ -104,3 +104,44 @@ func (s *spec) dayOf(date time.Time) (Day, bool) {
 	noon := time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, s.loc)
 	return Day{Date: date.Format(time.DateOnly), Start: start, End: end, Open: open, Close: close, Known: s.known(noon)}, true
 }
+
+// ClockDate is the trade date that t is in by the clock alone, whether or not the market is open then: its date in
+// the exchange's zone, or the next one from the hour a trade date begins in the evening. It is for a bar that came
+// at a time when the tables say nothing trades, such as a session on a Saturday that they don't have. It is "" for
+// an exchange without hours.
+func (e Exchange) ClockDate(t time.Time) string {
+	if e.s == nil {
+		return ""
+	}
+	l := t.In(e.s.loc)
+	date := time.Date(l.Year(), l.Month(), l.Day(), 12, 0, 0, 0, time.UTC)
+	if e.s.anchor > 0 && l.Hour()*60+l.Minute() >= e.s.anchor {
+		date = date.AddDate(0, 0, 1)
+	}
+	return date.Format(time.DateOnly)
+}
+
+// LastClose is when the regular session closes for the last time in the calendar dates from `from` up to, not
+// including, `to`, both UTC midnights as daily bars carry them: a daily bar of those dates has all its prices then.
+//
+// ok is false unless every date from that session to the end is Known, so that an early close nobody told us of
+// can't make it a guess. It is also false for crypto, whose days end at midnight anyway, and for an exchange whose
+// days begin the evening before: its sources cut daily bars at other hours (Yahoo's forex day is London's, OANDA's
+// is asked for at UTC midnight), so such a bar may have prices from after the close.
+func (e Exchange) LastClose(from, to time.Time) (at time.Time, ok bool) {
+	s := e.s
+	if s == nil || s.always || s.anchor > 0 {
+		return time.Time{}, false
+	}
+	from, to = from.UTC(), to.UTC()
+	for d := to.AddDate(0, 0, -1); !d.Before(from); d = d.AddDate(0, 0, -1) {
+		date := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, s.loc)
+		if !s.known(date) {
+			return time.Time{}, false
+		}
+		if day, ok := s.dayOf(date); ok {
+			return day.Close, true
+		}
+	}
+	return time.Time{}, false
+}

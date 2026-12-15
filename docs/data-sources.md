@@ -139,6 +139,33 @@ These pages aren't kept in the in-memory cache: callers that ask for the same pa
 one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
 loads out of the cache. Keeping them on disk is the data design's bar store, later.
 
+## Trading days in indicators
+
+VWAP, TWAP, pivots, the previous day's high and low and session profiles begin anew with the exchange's trading
+day, from `internal/sessions`, on the chart, in alerts, backtests, the CLI, MCP and custom indicators.
+`internal/ta/days.go` decides which day a bar is in:
+
+| Bars | Their day |
+|---|---|
+| Crypto, an imported file, a custom feed, an index without hours | UTC's |
+| Stocks | The exchange's date. Pre-market bars are in the day they come before, post-market bars in the day they follow, also past midnight UTC |
+| Futures, forex | From 17:00 the evening before, Chicago and New York time |
+| Daily and longer bars | The date they have |
+| A bar that opens with the market shut and runs past the next opening (NSE's 4h bar of 00:00 UTC) | The day that opens in it |
+| A bar at a time the tables say is shut (a special session they don't have) | The date on the exchange's clock |
+
+Pivots are of regular-session prices. A day no table covers (`Unknown`) goes by the regular week. For a future
+that leaves a difference on US holidays with a short session: TradingView joins that session with the next day's, and
+TradeCraft begins a new day until CME's table is filled in.
+
+A stock's daily, weekly or monthly value counts from the close of its last session, and only when every day in
+question is known; otherwise from midnight UTC. Futures and forex also wait for midnight UTC, as the sources cut
+their daily bars at other hours than the exchange does.
+
+The classic page has no table of its own. The server sends it the days with the bars (`days=1` in [api.md](api.md)),
+and the two calculations are compared on every exchange by `TestParityWithJS`. The original app in `quant-terminal/`
+has a Node server that knows no hours, so its days are UTC's.
+
 ## Holidays: how to update them each year
 
 `internal/sessions` holds each exchange's hours and holidays as data in code (`holidays.go`). Nothing is

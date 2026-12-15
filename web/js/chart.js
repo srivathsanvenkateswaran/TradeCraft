@@ -1,6 +1,6 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
-import { BY_ID, compute, periodKey } from "../lib/indicators.js";
+import { BY_ID, barDays, compute } from "../lib/indicators.js";
 import {
   barEnd,
   mapToChart,
@@ -107,6 +107,12 @@ function histData(vals, colors, timeAt, n) {
   }
   return out;
 }
+
+// How far behind the market a source's daily and longer bars may be, in ms: shell/studies.go's closeDelay.
+const closeDelay = (tf, fresh) =>
+  parseTf(tf).seconds < 86400 ? 0
+    : fresh?.kind === "delayed" ? (fresh.delayMin || 0) * 60000
+      : fresh?.kind === "unknown-delay" ? 15 * 60000 : 0;
 
 export class ChartPane {
   constructor(app, el, cfg) {
@@ -374,7 +380,9 @@ export class ChartPane {
       this.notes = r.notes || [];
       this.bars = r.candles;
       this.late = r.late || 0;
+      this.days = r.days;
       this.mtf = {};
+      clearTimeout(this.closeTimer);
       this.replay = null;
       this.el.querySelector(".replay-bar")?.remove();
       this.drawings.setItems(this.app.getDrawings(r.symbol));
@@ -563,36 +571,59 @@ export class ChartPane {
         asOf = barEnd(bars.at(-1).time, this.cfg.tf);
         // A whole bar has whatever prices came after its interval, so what had closed by the last of them shows.
         asOf += this.late || 0;
-        hb = hb.filter((x) => barEnd(x.time, ind.tf) + (h.late || 0) <= asOf);
+        hb = hb.filter((x, i) => (h.closes?.[i] || barEnd(x.time, ind.tf) + (h.late || 0)) <= asOf);
       }
       if (!hb.length) return {};
-      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params, parseTf(ind.tf).seconds);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, { wait: ind.tfWait !== false, asOf, late: h.late, chartLate: this.late });
+      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params, parseTf(ind.tf).seconds, h.days);
+      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, { wait: ind.tfWait !== false, asOf, late: h.late, chartLate: this.late, closes: h.closes });
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
       const from = this.indResults[uid], vals = (from?.known || from)?.[key];
       if (!Array.isArray(vals)) return { error: "Its source indicator is missing" };
       const synth = bars.map((x, i) => { const v = vals[i]; return { ...x, open: v, high: v, low: v, close: v }; });
-      return compute(ind.id, synth, { ...ind.params, source: "close" }, step);
+      return compute(ind.id, synth, { ...ind.params, source: "close" }, step, this.days);
     }
-    return compute(ind.id, bars, ind.params, step);
+    return compute(ind.id, bars, ind.params, step, this.days);
   }
 
-  async loadMtf(tf) {
+  // A higher timeframe's bars, again after the close of the newest one's session (watchCloses) with `quiet`, where
+  // the bars there are stay when the new ones don't come.
+  async loadMtf(tf, quiet = false) {
     this.mtfLoading ||= {};
     if (this.mtfLoading[tf]) return;
     this.mtfLoading[tf] = true;
     try {
       if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
+      // Its prices may be older than the moment it is asked.
       const asked = Date.now();
       const r = await api.candles(this.cfg.symbol, tf, 2000);
-      this.mtf[tf] = { bars: r.candles, late: r.late || 0, at: Date.now(), asked };
+      this.mtf[tf] = { bars: r.candles, late: r.late || 0, days: r.days, closes: r.closes, at: Date.now(), asked: asked - closeDelay(tf, r.freshness), delay: closeDelay(tf, r.freshness) };
     } catch (e) {
-      this.mtf[tf] = { error: e.message, at: Date.now() };
+      if (quiet && this.mtf[tf]?.bars) Object.assign(this.mtf[tf], { at: Date.now(), failed: true });
+      else this.mtf[tf] = { error: e.message, at: Date.now() };
     }
     delete this.mtfLoading[tf];
     this.render(false);
+    this.watchCloses();
+  }
+
+  // Loads a higher timeframe again a minute after the session of its newest bar has closed, so that a stock's daily
+  // value reaches the chart: no live bar comes then to do it.
+  watchCloses() {
+    clearTimeout(this.closeTimer);
+    const now = Date.now();
+    let next = Infinity;
+    for (const [tf, h] of Object.entries(this.mtf || {})) {
+      const close = h.closes?.at(-1);
+      if (!close || h.asked >= close * 1000 + 60000) continue;
+      // How late the source is was taken off `asked`, and goes on here.
+      const due = Math.max(close * 1000 + 60000 + (h.delay || 0), h.failed ? h.at + 60000 : 0);
+      if (due <= now) this.loadMtf(tf, true);
+      else next = Math.min(next, due);
+    }
+    // A timer holds less than 25 days.
+    if (next < Infinity) this.closeTimer = setTimeout(() => this.watchCloses(), Math.min(next - now, 864e5));
   }
 
   renderIndicators() {
@@ -644,8 +675,9 @@ export class ChartPane {
       }
       if (res.sessionProfile) {
         const sp = new SessionVolumeProfile(this, res.sessionProfile);
-        sp.keyOf = periodKey;
         sp.tfSeconds = parseTf(this.cfg.tf).seconds;
+        const dates = barDays(this.days, sp.tfSeconds);
+        sp.keyOf = (t, period) => dates.period(t, period);
         this.main.attachPrimitive(sp);
         this.vpPrims.push(sp);
       }
@@ -1055,6 +1087,8 @@ export class ChartPane {
     const tick = async () => {
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5);
+        const until = this.days?.at(-1)?.from ?? 0; // a page open for longer than the days it came with
+        this.days?.push(...(r.days || []).filter((d) => d.from > until));
         this.merge(r.candles);
       } catch {
         /* keep trying */
@@ -1235,6 +1269,7 @@ export class ChartPane {
   }
 
   destroy() {
+    clearTimeout(this.closeTimer);
     this.stopLive();
     clearInterval(this.replayTimer);
     this.chart.remove();
