@@ -186,7 +186,7 @@ func (l *pageLive) lastBars(c *Client, f *pageFeed) {
 		case <-ctx.Done():
 		}
 	}()
-	ch, err := c.Candles(ctx, f.e.key.symbol, f.e.key.tf, 5)
+	ch, err := c.pollCandles(ctx, f.e.key.symbol, f.e.key.tf, 5)
 	cancel()
 	l.mu.Lock()
 	state := f.e.state
@@ -383,7 +383,7 @@ func (l *pageLive) dial(c *Client, key liveKey, always bool) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	e.stop = stop
-	deps := live.Deps{Dial: c.Dial, Candles: c.Candles, After: c.after, Now: c.Now}
+	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
 	// Under the lock, so that an update of the hub's that comes now finds own set and is dropped. Start
 	// only starts a goroutine: its first update waits for the lock in deliver.
 	e.ownGen++

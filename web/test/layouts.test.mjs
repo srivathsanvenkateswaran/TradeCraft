@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { GRIDS, LAYOUTS, chartCount, gridFor } from "../js/layouts.js";
+import { GRIDS, LAYOUTS, chartCount, gridFor, panesFor } from "../js/layouts.js";
 
 test("a TradingView grid id shows its count", () => {
   assert.equal(chartCount("2-3-l"), 5);
@@ -47,4 +47,23 @@ test("the page knows every grid the mirror can carry", () => {
     assert.equal(LAYOUTS[id], count, id);
   }
   assert.equal(Object.keys(LAYOUTS).length, 8 + 47);
+});
+
+// A cell that a larger grid adds starts like the first chart on another interval, without the first chart's own
+// drawings, pane heights, compare settings and sync tag: those are that chart's.
+test("a new grid cell doesn't copy the first chart's drawings and heights", () => {
+  const first = {
+    symbol: "BINANCE:BTCUSDT", tf: "1h", type: "candles", indicators: [{ uid: "r1", id: "rsi" }],
+    compare: ["US:SPY"], compareOpts: { "US:SPY": { scale: "pane" } }, heights: { "": 1, r1: 0.4 },
+    drawings: [{ id: "c1", type: "hline", points: [{ time: 1, price: 2 }] }], syncGroup: "a",
+  };
+  const panes = panesFor("4", [first]);
+  assert.equal(panes.length, 4);
+  assert.equal(panes[0], first);
+  for (const p of panes.slice(1)) {
+    for (const k of ["drawings", "heights", "compareOpts", "syncGroup"]) assert.equal(Object.hasOwn(p, k), false, k);
+    assert.deepEqual(p.indicators, []);
+    assert.equal(p.symbol, first.symbol);
+  }
+  assert.notEqual(panes[1].tf, first.tf);
 });

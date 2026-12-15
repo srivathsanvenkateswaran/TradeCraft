@@ -31,6 +31,13 @@ func TestKeysAreForwardedToGiosTextArea(t *testing.T) {
 			constructor(kind, init) { super(kind, init); for (const k of ["key", "code", "altKey", "shiftKey", "ctrlKey", "metaKey", "repeat"]) this[k] = init[k] ?? (k === "key" || k === "code" ? "" : false); }
 		}`)
 	}
+	// Node says the platform it runs on, and the visitor's is a Mac here.
+	restore := js.Global().Call("eval", `(() => {
+		const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+		Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel", userAgent: "" }, configurable: true });
+		return () => was ? Object.defineProperty(globalThis, "navigator", was) : delete globalThis.navigator;
+	})()`)
+	defer restore.Invoke()
 	target := js.Global().Get("EventTarget")
 	window, area := target.New(), target.New()
 	var got []string
@@ -71,6 +78,13 @@ func TestKeysAreForwardedToGiosTextArea(t *testing.T) {
 		{"shift tab", "keydown", map[string]any{"key": "Tab", "code": "Tab", "shiftKey": true}, []string{"keydown Tab Tab shiftKey"}, true},
 		{"a slash typed with shift", "keydown", map[string]any{"key": "/", "code": "Digit7", "shiftKey": true}, []string{"keydown / Digit7"}, true},
 		{"command T", "keydown", map[string]any{"key": "t", "code": "KeyT", "metaKey": true}, nil, false},
+		{"command S", "keydown", map[string]any{"key": "s", "code": "KeyS", "metaKey": true}, []string{"keydown s KeyS metaKey"}, true},
+		{"command's release", "keyup", map[string]any{"key": "Meta", "code": "MetaLeft"}, []string{"keyup OS MetaLeft"}, false},
+		{"a dot", "keydown", map[string]any{"key": ".", "code": "Period"}, []string{"keydown . Period"}, true},
+		{"option enter", "keydown", map[string]any{"key": "Enter", "code": "Enter", "altKey": true}, []string{"keydown Enter Enter altKey"}, true},
+		{"shift down, the replay's", "keydown", map[string]any{"key": "ArrowDown", "code": "ArrowDown", "shiftKey": true}, []string{"keydown ArrowDown ArrowDown shiftKey"}, true},
+		{"command W", "keydown", map[string]any{"key": "w", "code": "KeyW", "metaKey": true}, nil, false},
+		{"command N", "keydown", map[string]any{"key": "n", "code": "KeyN", "metaKey": true}, nil, false},
 		{"control F", "keydown", map[string]any{"key": "f", "code": "KeyF", "ctrlKey": true}, nil, false},
 		{"F5", "keydown", map[string]any{"key": "F5", "code": "F5"}, nil, false},
 		{"a quote", "keydown", map[string]any{"key": "'", "code": "Quote"}, nil, true},

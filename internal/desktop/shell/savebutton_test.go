@@ -171,6 +171,25 @@ func TestCmdSSaves(t *testing.T) {
 	}
 }
 
+// Neither AppKit nor a Mac's browser sends the release of S while ⌘ is down. ⌘'s own release ends the press, so
+// that the next ⌘S saves too: as NameCommand from AppKit, and from a page under the one name that Gio has there.
+func TestCmdSSavesAgain(t *testing.T) {
+	for _, up := range []key.Name{key.NameCommand, key.NameSuper} {
+		ts, n := bookShell(t, `{"settings":{"autosave":false},`+twoLayouts[1:])
+		n.Store(0)
+		for i, tf := range []string{"4h", "1D"} {
+			ts.setTf(tf)
+			ts.w.Send(key.Event{Name: "S", Modifiers: key.ModCommand, State: key.Press})
+			ts.w.Send(key.Event{Name: "S", Modifiers: key.ModCommand, State: key.Press}) // a repeat
+			ts.w.Send(key.Event{Name: up, State: key.Release})
+			ts.w.Frame()
+			if l, _ := ts.layoutOf("A"); l.Draft != nil || *l.Panes[0].TF != tf {
+				t.Errorf("%s: after ⌘S number %d A is %s", up, i+1, ts.layoutJSON(t, "A"))
+			}
+		}
+	}
+}
+
 func TestDotOpensLoad(t *testing.T) {
 	ts, _ := bookShell(t, twoLayouts)
 	ts.w.Press(".", 0)

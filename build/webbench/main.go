@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -73,7 +74,7 @@ func run(port int, fresh bool) error {
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- hs.Serve(ln) }()
-	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state)\nCtrl+C stops it\n", port)
+	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state, pan-grid, load-grid, idle-grid)\nCtrl+C stops it\n", port)
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
@@ -99,6 +100,9 @@ func open(dir string, app fs.FS, fresh bool) (*server.Server, http.Handler, erro
 	srv := server.New(server.Config{App: app, CustomDir: custom})
 	return srv, &handler{srv: srv, bars: bars, fresh: fresh}, nil
 }
+
+// gridBars is how many bars each chart of the page's grid measurements loads (cmd/tradecraft-web's gridState).
+const gridBars = 3000
 
 // handler answers what the page asks of the market itself, and leaves to the server what needs no network.
 type handler struct {
@@ -127,14 +131,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(w, 400, map[string]string{"error": "webbench has " + fixture.Tf + " bars only"})
 			return
 		}
-		n := min(providers.ParseLimit(q.Get("limit")), len(h.bars))
+		limit := providers.ParseLimit(q.Get("limit"))
+		// A grid's charts each have their own bars, as in the desktop's measured shell (fixtureData): a
+		// symbol with "~k" after it ends k quarters of a grid chart's 3,000 bars before the fixture's end.
+		// That doesn't go by the request's limit, so that a live poll of the last few bars stays in the slice.
+		end := len(h.bars)
+		if _, k, ok := strings.Cut(q.Get("symbol"), "~"); ok {
+			if i, err := strconv.Atoi(k); err == nil && i > 0 {
+				end = max(min(gridBars, end), end-i*gridBars/4)
+			}
+		}
+		n := min(limit, end)
 		// The server plays Binance for BINANCE: symbols, whose provider is what makes the page open a live feed.
 		provider := fixture.Provider
 		if strings.HasPrefix(q.Get("symbol"), "BINANCE:") {
 			provider = "Binance"
 		}
 		send(w, 200, series.Chart{
-			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: provider, Candles: h.bars[len(h.bars)-n:], Reached: n == len(h.bars),
+			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: provider, Candles: h.bars[end-n : end], Reached: n == end,
 		})
 	case p == "/api/quotes":
 		send(w, 200, struct{}{})

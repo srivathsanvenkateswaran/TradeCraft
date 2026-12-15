@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"slices"
+
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -108,6 +110,10 @@ type keys struct {
 	added   []binding      // the keys files added (bindings.go), read after the table
 }
 
+// heldWith is the modifiers whose release ends a shortcut that is held: ⌥, and ⌘ under both of its names. From a
+// page it comes as NameSuper, the one that Gio has for it there (webclient.Forward).
+var heldWith = []key.Name{key.NameAlt, key.NameCommand, key.NameSuper}
+
 // readKeys reads the keys the window has for the shell: the shortcuts, letters and digits. It is the first
 // thing in Layout.
 //
@@ -153,8 +159,11 @@ func (s *Shell) keyFilters() []event.Filter {
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
-	// filter doesn't match. The release of ⌥ ends the press then.
-	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
+	// filter doesn't match. The release of ⌥ ends the press then. And ⌘'s ends that of ⌘S, as nothing sends the
+	// release of S while ⌘ is down.
+	for _, n := range heldWith {
+		fs = append(fs, key.Filter{Name: n, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
+	}
 	add := func(from, to rune) {
 		for r := from; r <= to; r++ {
 			fs = append(fs, key.Filter{Name: key.Name(r), Optional: key.ModShift})
@@ -182,13 +191,13 @@ func (s *Shell) keyFilters() []event.Filter {
 // key does what e asks for.
 func (s *Shell) key(e key.Event) {
 	if e.State == key.Release {
-		if e.Name == s.keys.held || e.Name == key.NameAlt {
+		if e.Name == s.keys.held || slices.Contains(heldWith, e.Name) {
 			s.keys.held = ""
 		}
 		return
 	}
-	// ⌥ alone is read only for its release, and leaves a tooltip where it is.
-	if e.Name == key.NameAlt {
+	// ⌥ and ⌘ alone are read only for their release, and leave a tooltip where it is.
+	if slices.Contains(heldWith, e.Name) {
 		return
 	}
 	// As every other key does on TradingView. The kit's widgets hide the tooltip for the keys they read;

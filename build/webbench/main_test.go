@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -130,5 +132,40 @@ func TestThePagesHeaders(t *testing.T) {
 	do = openTest(t, true)
 	if res, body := do("GET", "/app/boot.js", "", "If-None-Match", tag); res.StatusCode != 200 || body != "// boot" || res.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("with -fresh: %d %q, %s", res.StatusCode, body, res.Header.Get("Cache-Control"))
+	}
+}
+
+// The page's grid measurements (pan-grid, load-grid, idle-grid) have a chart per slice of the fixture, as
+// the desktop's perf.sh grid has: a symbol with "~k" after it has bars that end k quarters of a chart's 3,000
+// bars before the fixture's end, so that no two charts of a grid show the same bars, whatever a request's limit.
+func TestTheBenchHasAGridScenario(t *testing.T) {
+	do := openTest(t, false)
+	bars, err := fixture.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range 16 {
+		sym := "BINANCE:BTCUSDT"
+		if k > 0 {
+			sym += "~" + strconv.Itoa(k)
+		}
+		var ch series.Chart
+		_, body := do("GET", "/api/candles?symbol="+url.QueryEscape(sym)+"&tf=1h&limit=3000", "")
+		if err := json.Unmarshal([]byte(body), &ch); err != nil {
+			t.Fatal(err)
+		}
+		end := len(bars) - k*3000/4
+		if ch.Symbol != sym || len(ch.Candles) != 3000 || ch.Candles[2999] != bars[end-1] || ch.Reached {
+			t.Errorf("%s: %s, %d bars, the last at %d, want %d", sym, ch.Symbol, len(ch.Candles), ch.Candles[len(ch.Candles)-1].Time, bars[end-1].Time)
+		}
+		// A live poll asks for the last few bars (at least 10, ParseLimit), and gets the slice's, not the fixture's.
+		var poll series.Chart
+		_, body = do("GET", "/api/candles?symbol="+url.QueryEscape(sym)+"&tf=1h&limit=5", "")
+		if err := json.Unmarshal([]byte(body), &poll); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(poll.Candles); n == 0 || n > 10 || poll.Candles[n-1].Time != bars[end-1].Time {
+			t.Errorf("%s: a poll's last bar is at %d, want %d", sym, poll.Candles[len(poll.Candles)-1].Time, bars[end-1].Time)
+		}
 	}
 }
