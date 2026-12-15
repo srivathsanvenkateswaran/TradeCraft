@@ -148,8 +148,8 @@ func TestASX(t *testing.T) {
 	if !ex.Known(utc(2026, 6, 1, 0, 0)) || !ex.Known(utc(2027, 6, 1, 0, 0)) {
 		t.Error("ASX 2026 and 2027 are covered")
 	}
-	if ex.Known(utc(2025, 6, 1, 0, 0)) {
-		t.Error("ASX 2025's early closes were not read: not covered")
+	if ex.Known(utc(2024, 6, 1, 0, 0)) || ex.Known(utc(2028, 6, 1, 0, 0)) || !ex.Known(utc(2025, 6, 1, 0, 0)) {
+		t.Error("ASX: 2025 to 2027")
 	}
 }
 
@@ -160,7 +160,6 @@ func TestBSE2026IsNSEsList(t *testing.T) {
 		{"2026-01-15 election", utc(2026, 1, 15, 4, 0), Holiday, utc(2026, 1, 16, 3, 30)},
 		{"Christmas", utc(2026, 12, 25, 4, 0), Holiday, utc(2026, 12, 28, 3, 30)},
 		{"Budget Sunday", utc(2026, 2, 1, 5, 0), Open, utc(2026, 2, 1, 10, 0)},
-		{"Muhurat Sunday", utc(2026, 11, 8, 8, 50), Open, utc(2026, 11, 8, 10, 0)},
 	})
 	if !ex.Known(utc(2026, 6, 1, 0, 0)) || ex.Known(utc(2025, 6, 1, 0, 0)) {
 		t.Error("BSE: 2026 covered (as NSE's list, seen through a search index), 2025 not")

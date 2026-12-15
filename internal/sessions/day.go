@@ -14,6 +14,9 @@ type Day struct {
 // DayAt is the trade date that t is in, or, when the market is shut at t, the last day that began. ok is false
 // for an exchange without hours.
 //
+// DayAt costs about a microsecond and is not kept: an anchored indicator such as VWAP asks once for each day
+// and reuses Start and End for the bars inside it, not once for every bar.
+//
 // A futures day (CME) and a forex day begin at 17:00 in the exchange's zone the evening before its date, so a
 // Sunday evening belongs to Monday; a holiday that halts trading and reopens in the evening starts the next
 // date with the reopening. Tokyo's two halves are one day. A US day starts with its pre-market session and

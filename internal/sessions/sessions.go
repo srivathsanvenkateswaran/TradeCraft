@@ -43,9 +43,11 @@ type Status struct {
 	// State is what the market is doing at the instant asked, or Unknown when that day isn't covered by the
 	// exchange's tables (or the exchange has no hours here).
 	State State
-	// Next is the next instant at which State changes between shut (Closed or Holiday), PreMarket, Open and
-	// PostMarket, or at which the day stops or starts being known. Zero when nothing changes within two weeks
-	// (crypto is always open), and for an exchange without hours.
+	// Next is the next instant at which the answer may change: where the market goes between shut (Closed or
+	// Holiday), PreMarket, Open and PostMarket, or where the day stops or starts being known (a midnight). On a
+	// day that isn't Known it is the regular week's next change, and State can still be Unknown when it comes.
+	// It is not a time to count down to unless Known and NextKnown are both true: use Countdown. Zero when
+	// nothing changes within two weeks (crypto is always open), and for an exchange without hours.
 	Next time.Time
 	// Known is whether the day of the instant asked is covered. NextKnown is the same for Next's day: false
 	// when the change is in a year, or on a day, that no table covers.
@@ -235,6 +237,16 @@ func (e Exchange) StatusAt(t time.Time) Status {
 	st, to := s.computeUntil(t, false)
 	s.last, s.lastAt, s.lastTo, s.have = st, t, to, true
 	return st
+}
+
+// Countdown is the instant to count down to ("opens in", "closes in"): Next, and true, only when both the day of
+// t and the day of Next are known. Otherwise a countdown would be a guess and ok is false.
+func (e Exchange) Countdown(t time.Time) (time.Time, bool) {
+	st := e.StatusAt(t)
+	if st.Known && st.NextKnown && !st.Next.IsZero() {
+		return st.Next, true
+	}
+	return time.Time{}, false
 }
 
 // RegularStatusAt is the state by the regular week's hours alone: no holiday, half day or special session of

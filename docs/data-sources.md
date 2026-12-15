@@ -152,10 +152,12 @@ only when the whole year is there, and changes `Read` to the day of the reading.
 from memory or from a broker's page. A day no table covers answers `Unknown` (`Status.Known` false), and the
 regular week's answer for it is `RegularStatusAt`.
 
-What is covered, as of 2026-12-16: US 2025 to 2028, NSE 2025 and 2026, BSE 2026 (NSE's list: BSE's own page
-could not be read, see its comment), London 2025 to 2028, Xetra 2025 to 2027 (the hours of 2027-12-30 are not
-confirmed), Tokyo 2025 to 2027, ASX 2026 and 2027, crypto always, forex by its weekly rule. Not covered: NSE and BSE
-2027 (not published yet), BSE 2025, ASX 2025's early closes, and all of CME.
+What is covered, as of 2026-12-16: US 2025 to 2028, NSE 2025 and 2026, BSE 2026 (NSE's list, which BSE was seen
+to publish through a search index: BSE's own pages were not read, and its Muhurat hours on 2026-11-08 are
+unconfirmed), London 2025 to 2028, Xetra 2025 to 2027 (the hours of 2027-12-30 are not confirmed), Tokyo 2025 to
+2027 (the Cabinet Office's national holidays, https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv and
+.../gaiyou.html, with JPX's rule and its release of 2024-11-05 seen through a search index), ASX 2025 to 2027,
+crypto always, forex by its weekly rule. Not covered: NSE and BSE 2027 (not published yet), BSE 2025, and all of CME.
 
 **CME.** CME has no table, and is `Unknown` on its likely holidays (the days within one of a NYSE holiday or
 early close, 24 December to 2 January, and every day of a year the NYSE table does not cover). To fill it in, a

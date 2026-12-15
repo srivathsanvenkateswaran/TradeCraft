@@ -166,3 +166,81 @@ func TestStatusIsCachedUntilItChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestForexShutsTheSundayBeforeAMondayChristmasOrNewYear: the rule that forex closes at 17:00 on the evening
+// before 25 December or 1 January holds when that evening is a Sunday, so the Sunday opening is skipped.
+func TestForexShutsTheSundayBeforeAMondayChristmasOrNewYear(t *testing.T) {
+	ex := For("FX:EURUSD")
+	ny := "America/New_York"
+	for _, c := range []struct {
+		name         string
+		eve, holiday time.Time
+		lastDay      string
+	}{
+		{"Christmas 2028", at(ny, 2028, 12, 24, 18, 0), at(ny, 2028, 12, 25, 18, 0), "2028-12-22"},
+		{"New Year 2029", at(ny, 2028, 12, 31, 18, 0), at(ny, 2029, 1, 1, 18, 0), "2028-12-29"},
+	} {
+		st := ex.StatusAt(c.eve)
+		if st.State != Closed || !st.Known {
+			t.Errorf("%s, the Sunday evening: %+v, want Closed and Known", c.name, st)
+		}
+		if got := ex.s.at(c.holiday, false); got != Open { // reopens at 17:00 on the holiday itself
+			t.Errorf("%s, the holiday evening: %q", c.name, got)
+		}
+		if d, ok := ex.DayAt(c.eve); !ok || d.Date != c.lastDay {
+			t.Errorf("%s: DayAt on the shut Sunday evening is %+v, want the last day that began, %s", c.name, d, c.lastDay)
+		}
+		if d, ok := ex.DayAt(c.holiday); !ok || d.Date == c.holiday.Format(time.DateOnly) {
+			t.Errorf("%s: no day is dated the holiday itself: %+v", c.name, d)
+		}
+	}
+}
+
+func TestASX2025EarlyClosesAreConfirmed(t *testing.T) {
+	ex := For("ASX:BHP")
+	// 2025-12-24 and 2025-12-31 (AEDT, UTC+11): continuous trading ends at 14:00, which is 03:00Z.
+	run(t, ex, []probe{
+		{"2025-12-24 13:59", utc(2025, 12, 24, 2, 59), Open, utc(2025, 12, 24, 3, 0)},
+		{"2025-12-24 14:00", utc(2025, 12, 24, 3, 0), Closed, utc(2025, 12, 28, 23, 0)},
+		{"2025-12-31 14:00", utc(2025, 12, 31, 3, 0), Closed, utc(2026, 1, 1, 23, 0)},
+		{"Boxing Day 2025", utc(2025, 12, 26, 1, 0), Holiday, utc(2025, 12, 28, 23, 0)},
+	})
+	if st := ex.StatusAt(utc(2025, 12, 24, 1, 0)); !st.Known || st.State != Open {
+		t.Errorf("2025 is covered: %+v", st)
+	}
+}
+
+func TestBSEMuhuratIsUnsure(t *testing.T) {
+	ex := For("BSE:RELIANCE")
+	if st := ex.StatusAt(utc(2026, 11, 8, 8, 50)); st.Known || st.State != Unknown {
+		t.Errorf("BSE's Muhurat hours were not seen: %+v", st)
+	}
+	if st := ex.StatusAt(utc(2026, 11, 10, 5, 0)); !st.Known || st.State != Holiday {
+		t.Errorf("the next day is known: %+v", st)
+	}
+}
+
+func TestCountdownOnlyWhenBothDaysAreKnown(t *testing.T) {
+	us := For("US:AAPL")
+	if next, ok := us.Countdown(utc(2026, 12, 9, 15, 0)); !ok || !next.Equal(utc(2026, 12, 9, 21, 0)) {
+		t.Errorf("a known day: %v %v", next, ok)
+	}
+	// An unknown day: no countdown, whatever Next says.
+	if _, ok := us.Countdown(utc(2029, 6, 12, 15, 0)); ok {
+		t.Error("an unknown day has no countdown")
+	}
+	// A known day whose next change is the midnight before an unknown one.
+	cme := For("CME:NQ1!")
+	if st := cme.StatusAt(at("America/Chicago", 2026, 11, 24, 21, 0)); !st.Known || st.NextKnown {
+		t.Errorf("CME on the eve of Thanksgiving's neighbour: %+v", st)
+	}
+	if _, ok := cme.Countdown(at("America/Chicago", 2026, 11, 24, 21, 0)); ok {
+		t.Error("no countdown to a midnight where the answer stops being known")
+	}
+	if _, ok := For("BINANCE:BTCUSDT").Countdown(utc(2026, 12, 9, 15, 0)); ok {
+		t.Error("crypto never changes")
+	}
+	if _, ok := (Exchange{}).Countdown(utc(2026, 12, 9, 15, 0)); ok {
+		t.Error("no hours, no countdown")
+	}
+}
