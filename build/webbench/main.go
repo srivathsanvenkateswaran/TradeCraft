@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -73,7 +74,7 @@ func run(port int, fresh bool) error {
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- hs.Serve(ln) }()
-	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state)\nCtrl+C stops it\n", port)
+	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state, pan-grid, load-grid, idle-grid)\nCtrl+C stops it\n", port)
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
@@ -127,14 +128,23 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(w, 400, map[string]string{"error": "webbench has " + fixture.Tf + " bars only"})
 			return
 		}
-		n := min(providers.ParseLimit(q.Get("limit")), len(h.bars))
+		limit := providers.ParseLimit(q.Get("limit"))
+		// A grid's charts each have their own bars, as in the desktop's measured shell (fixtureData): a
+		// symbol with "~k" after it ends k quarters of the limit before the fixture's end.
+		end := len(h.bars)
+		if _, k, ok := strings.Cut(q.Get("symbol"), "~"); ok {
+			if i, err := strconv.Atoi(k); err == nil && i > 0 {
+				end = max(min(limit, end), end-i*limit/4)
+			}
+		}
+		n := min(limit, end)
 		// The server plays Binance for BINANCE: symbols, whose provider is what makes the page open a live feed.
 		provider := fixture.Provider
 		if strings.HasPrefix(q.Get("symbol"), "BINANCE:") {
 			provider = "Binance"
 		}
 		send(w, 200, series.Chart{
-			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: provider, Candles: h.bars[len(h.bars)-n:], Reached: n == len(h.bars),
+			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: provider, Candles: h.bars[end-n : end], Reached: n == end,
 		})
 	case p == "/api/quotes":
 		send(w, 200, struct{}{})
