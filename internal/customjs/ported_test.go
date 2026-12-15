@@ -138,7 +138,11 @@ func TestSignalRunsAsIndicator(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := filepath.Join(t.TempDir(), "signal-test.js")
-	os.WriteFile(f, []byte(imports.SignalIndicatorSource("TEST", sig, "test.csv")), 0o644)
+	src, err := imports.SignalIndicatorSource("TEST", sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(f, []byte(src), 0o644)
 	spec, err := Load(f, "custom:signal-test")
 	if err != nil {
 		t.Fatal(err)

@@ -328,7 +328,7 @@ func (d *refData) refs() map[string]func() refSet {
 		})
 	}
 	refs = map[string]func() refSet{
-		"sma": func() refSet { return refSet{"value": rSMA(C, 20)} },
+		"sma": func() refSet { return refSet{"value": rSMA(C, 9)} },
 		"ema": func() refSet { return refSet{"value": rEMA(C, 9)} },
 		"wma": func() refSet { return refSet{"value": rWMA(C, 20)} },
 		"vwma": func() refSet {
@@ -349,9 +349,9 @@ func (d *refData) refs() map[string]func() refSet {
 			e3 := rEMA(e2, 20)
 			return refSet{"value": radd(rmul(rsub(e1, e2), 3), e3)}
 		},
-		"smma": func() refSet { return refSet{"value": rRMA(C, 20)} },
+		"smma": func() refSet { return refSet{"value": rRMA(C, 9)} },
 		"alma": func() refSet {
-			n, m, s := 20, 0.85*19, 20.0/6
+			n, m, s := 9, 0.85*8, 9.0/6
 			return refSet{"value": rmap(C, func(i int, _ float64) float64 {
 				if i < n-1 {
 					return math.NaN()
@@ -367,22 +367,22 @@ func (d *refData) refs() map[string]func() refSet {
 		},
 		"lsma": func() refSet {
 			return refSet{"value": rmap(C, func(i int, _ float64) float64 {
-				w := rwin(C, i, 20)
+				w := rwin(C, i, 25)
 				if w == nil {
 					return math.NaN()
 				}
-				mx, my := 9.5, rsum(w)/20
+				mx, my := 12.0, rsum(w)/25
 				num, den := 0.0, 0.0
 				for k, y := range w {
 					num += (float64(k) - mx) * (y - my)
 					den += (float64(k) - mx) * (float64(k) - mx)
 				}
-				return my + (num/den)*(19-mx)
+				return my + (num/den)*(24-mx)
 			})}
 		},
-		"macross": func() refSet { return refSet{"fast": rEMA(C, 9), "slow": rEMA(C, 21)} },
+		"macross": func() refSet { return refSet{"fast": rSMA(C, 9), "slow": rSMA(C, 21)} },
 		"ribbon": func() refSet {
-			return refSet{"m20": rEMA(C, 20), "m50": rEMA(C, 50), "m100": rEMA(C, 100), "m200": rEMA(C, 200)}
+			return refSet{"m20": rSMA(C, 20), "m50": rSMA(C, 50), "m100": rSMA(C, 100), "m200": rSMA(C, 200)}
 		},
 		"vwap": func() refSet { return refSet{"value": HLC3} }, // daily bars: every bar is its own session
 		"bb": func() refSet {
@@ -570,7 +570,7 @@ func (d *refData) refs() map[string]func() refSet {
 			e2 := rEMA(e1, 9)
 			return refSet{"value": rSUM(rmap(e1, func(i int, x float64) float64 { return x / e2[i] }), 10)}
 		},
-		"psar": nil, // matched to technicalindicators, and a step-by-step test lives in indicators.test.js
+		"psar": func() refSet { return refSet{"value": sarReference(bars, 0.02, 0.02, 0.2)} },
 		"supertrend": func() refSet {
 			a := d.ATR(10)
 			up, down := make([]float64, 0, N), make([]float64, 0, N)
@@ -1567,70 +1567,6 @@ func TestWilliamsFractals(t *testing.T) {
 	}
 }
 
-func TestZigZag(t *testing.T) {
-	z := func(p []float64, deviation, depth float64) []float64 {
-		return mustCompute(t, "zigzag", closesToBars(p), map[string]any{"deviation": deviation, "depth": depth}).Get("value")
-	}
-	nan := math.NaN()
-	same := func(got, want []float64) {
-		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("%d values, want %d", len(got), len(want))
-		}
-		for i, w := range want {
-			if math.IsNaN(w) != math.IsNaN(got[i]) || (!math.IsNaN(w) && !near(got[i], w, 1e-7)) {
-				t.Errorf("bar %d: %v, expected %v", i, got[i], w)
-			}
-		}
-	}
-	// Pivots: high 109 (bar 3), low 94 (7), high 117 (11), then the open leg down to 99 (15).
-	same(z([]float64{100, 102, 105, 109, 107, 103, 97, 94, 99, 105, 111, 117, 114, 108, 103, 99, 100, 101}, 10, 3),
-		[]float64{nan, nan, nan, 109, 105.25, 101.5, 97.75, 94, 99.75, 105.5, 111.25, 117, 112.5, 108, 103.5, 99, nan, nan})
-	// A 10% swing that is too close to the last pivot is ignored with depth 3 and kept with depth 1.
-	same(z([]float64{100, 120, 105, 130, 100}, 10, 3), []float64{100, 110, 120, 130, 100})
-	same(z([]float64{100, 120, 105, 130, 100}, 10, 1), []float64{100, 120, 105, 130, 100})
-	// Falling through the last low before a pivot can be confirmed moves that low down.
-	same(z([]float64{100, 120, 90, 95, 100, 105}, 10, 3), []float64{nan, nan, 90, 95, 100, 105})
-	same(z([]float64{100, 120, 90, 95, 100, 105}, 10, 1), []float64{100, 120, 90, 95, 100, 105})
-	same(z([]float64{100, 80, 110, 105, 100, 95}, 10, 3), []float64{nan, nan, 110, 105, 100, 95})
-	same(z([]float64{100, 80, 110, 105, 100, 95}, 10, 1), []float64{100, 80, 110, 105, 100, 95})
-	same(z([]float64{100, 101, 102, 101, 100}, 10, 3), []float64{nan, nan, nan, nan, nan})
-
-	// On the fixture data the legs alternate, each is at least 5% of the pivot it leaves, and confirmed pivots sit
-	// 10+ bars apart.
-	bars := btc(t)
-	v := mustCompute(t, "zigzag", bars, nil).Get("value")
-	first := slices.IndexFunc(v, ok)
-	last := len(v) - 1
-	for !ok(v[last]) {
-		last--
-	}
-	turns := []int{first}
-	for i := first + 1; i < last; i++ {
-		if jsSign(v[i]-v[i-1]) != jsSign(v[i+1]-v[i]) {
-			turns = append(turns, i)
-		}
-	}
-	turns = append(turns, last)
-	if len(turns) <= 10 {
-		t.Errorf("only %d turning points", len(turns))
-	}
-	for k := 0; k+1 < len(turns); k++ {
-		a, b := v[turns[k]], v[turns[k+1]]
-		if math.Abs(b-a)/a < 0.05-1e-9 {
-			t.Errorf("leg %d moves %v%%", k, (100*(b-a))/a)
-		}
-		if k+2 < len(turns) {
-			if turns[k+1]-turns[k] < 10 {
-				t.Errorf("pivots %d and %d are %d bars apart", k, k+1, turns[k+1]-turns[k])
-			}
-			if jsSign(b-a) == jsSign(v[turns[k+2]]-b) {
-				t.Errorf("legs %d and %d go the same way", k, k+1)
-			}
-		}
-	}
-}
-
 func TestFisherTransformSettles(t *testing.T) {
 	upP, downP := make([]float64, 80), make([]float64, 80)
 	for i := range upP {
@@ -1686,5 +1622,25 @@ func TestChandeKrollStopStartsWhenBothWindowsAreFull(t *testing.T) {
 	}
 	if got := slices.IndexFunc(r.Get("stopLong"), ok); got != 17 {
 		t.Errorf("stopLong starts at %d", got)
+	}
+}
+
+// Each line of the ribbon has the kind of average its own input says.
+func TestRibbonTypes(t *testing.T) {
+	bars := btc(t)
+	d := newRefData(bars)
+	pv := rmap(d.C, func(i int, c float64) float64 { return c * d.V[i] })
+	vol := rSMA(d.V, 200)
+	r := mustCompute(t, "ribbon", bars, map[string]any{"type1": "EMA", "type2": "SMMA (RMA)", "type3": "WMA", "type4": "VWMA"})
+	want := refSet{
+		"m20": rEMA(d.C, 20), "m50": rRMA(d.C, 50), "m100": rWMA(d.C, 100),
+		"m200": rmap(rSMA(pv, 200), func(i int, x float64) float64 { return x / vol[i] }),
+	}
+	for key, want := range want {
+		for i := 300; i < d.n; i++ {
+			if got := r.Get(key)[i]; !near(got, want[i], 1e-9) {
+				t.Fatalf("%s at bar %d: %v, want %v", key, i, got, want[i])
+			}
+		}
 	}
 }

@@ -223,7 +223,7 @@ jobs:
       # The id the launcher and the login item know the app by (internal/desktop/autostart.ID); a test
       # keeps the two equal.
       BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
-      # The oldest macOS that Go 1.27.1's linker targets by default.
+      # The oldest macOS that Go 1.27.5's linker targets by default.
       MIN_MACOS: "13.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

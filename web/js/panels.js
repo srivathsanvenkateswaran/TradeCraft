@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
-import { syncBrackets } from "./paper.js";
+import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
 import {
   backtest,
   tradesCsv,
@@ -58,7 +58,16 @@ const outputsOf = (def) => [
 const mainInput = (def) =>
   (def.inputs || []).find((i) => i.type === "int" || i.type === "float");
 
-function operandHtml(o) {
+// webhookAnswer is what the host's test of a webhook says. A webhook's redirect isn't followed, so the
+// address it leads to is the one to set.
+export const webhookAnswer = (r) =>
+  r.ok
+    ? "Test message sent."
+    : r.redirectsTo
+      ? `The webhook redirects to ${r.redirectsTo} (HTTP ${r.status}), and redirects aren't followed. Use that address instead.`
+      : `Webhook replied HTTP ${r.status}`;
+
+export function operandHtml(o) {
   const val =
     o.kind === "line"
       ? "l"
@@ -80,15 +89,15 @@ function operandHtml(o) {
   ].join("");
   let extra = "";
   if (o.kind === "value")
-    extra = `<input class="num" data-v type="number" step="any" value="${o.v ?? 0}">`;
+    extra = `<input class="num" data-v type="number" step="any" value="${esc(o.v ?? 0)}">`;
   if (o.kind === "ind") {
     const def = BY_ID[o.id];
     const mi = def && mainInput(def);
     if (mi)
-      extra += `<input class="num" data-p="${mi.key}" type="number" step="any" title="${esc(mi.label)}" value="${o.params?.[mi.key] ?? mi.default}">`;
+      extra += `<input class="num" data-p="${esc(mi.key)}" type="number" step="any" title="${esc(mi.label)}" value="${esc(o.params?.[mi.key] ?? mi.default)}">`;
     const outs = def ? outputsOf(def) : [];
     if (outs.length > 1)
-      extra += `<select data-out>${outs.map((k) => `<option ${k === o.output ? "selected" : ""}>${k}</option>`).join("")}</select>`;
+      extra += `<select data-out>${outs.map((k) => `<option ${k === o.output ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>`;
   }
   const lineData = o.kind === "line" ? ` data-line="${esc(JSON.stringify(o.line))}" data-label="${esc(o.label || "Drawn line")}"` : "";
   return `<span class="operand"${lineData}><select data-kind>${opts}</select>${extra}</span>`;
@@ -391,7 +400,7 @@ export function initPanels(app) {
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
       .map((l) => {
-        const head = showAll() ? `<div class="wl-list-head ${l === app.state.activeWatchlist ? "active" : ""}" data-list="${esc(l)}" title="Add new symbols to this list">${esc(l)} <span class="muted">${lists[l].length}</span></div>` : "";
+        const head = showAll() ? `<div class="wl-list-head ${l === app.state.activeWatchlist ? "active" : ""}" data-list="${esc(l)}" title="Add new symbols to this list">${esc(l)} <span class="muted">${esc(lists[l].length)}</span></div>` : "";
         const body = lists[l].map((s) => row(s, l)).join("") || `<div class="pad hint-text">${showAll() ? "Empty. Drag a symbol here." : "Empty list. Add a symbol above."}</div>`;
         return `<div class="wl-list" data-list="${esc(l)}">${head}${body}</div>`;
       })
@@ -439,7 +448,7 @@ export function initPanels(app) {
       list
         .map(
           (a) =>
-            `<div class="card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close" }[a.trigger] || a.trigger}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
+            `<div class="card" data-id="${esc(a.id)}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close" }[a.trigger] || esc(a.trigger)}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${esc(a.fired)}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
       '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
@@ -455,10 +464,10 @@ export function initPanels(app) {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
       const id = btn.closest("[data-id]").dataset.id;
-      const a = list.find((x) => x.id === id);
-      if (btn.dataset.act === "del") await api.del(`/api/alerts/${id}`);
+      const a = list.find((x) => String(x.id) === id);
+      if (btn.dataset.act === "del") await api.del(`/api/alerts/${encodeURIComponent(id)}`);
       if (btn.dataset.act === "toggle")
-        await api.patch(`/api/alerts/${id}`, {
+        await api.patch(`/api/alerts/${encodeURIComponent(id)}`, {
           active: !a.active,
           lastBar: null,
           lastBars: {},
@@ -515,7 +524,7 @@ export function initPanels(app) {
           url: card.querySelector("#aHook").value.trim(),
         });
         app.toast(
-          r.ok ? "Test message sent." : `Webhook replied HTTP ${r.status}`,
+          webhookAnswer(r),
           r.ok ? "" : "err",
         );
       } catch (e) {
@@ -829,8 +838,9 @@ export function initPanels(app) {
           subBars = r.candles.filter((c) => c.time >= bars[0].time && c.time < bars.at(-1).time + sec);
         }
       }
-      const r = backtest(bars, strat, { subBars });
-      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars };
+      const step = parseTf(p.cfg.tf).seconds;
+      const r = backtest(bars, strat, { subBars, step });
+      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step };
       p.extraMarkers = r.trades.flatMap((t) => [
         {
           time: t.entryTime,
@@ -941,7 +951,7 @@ export function initPanels(app) {
   async function loadScreener() {
     $("#scTable").innerHTML = '<div class="pad hint-text">Loading…</div>';
     try {
-      sc.rows = await api.get(`/api/screener?universe=${sc.universe}`);
+      sc.rows = await api.get(`/api/screener?universe=${encodeURIComponent(sc.universe)}`);
       sc.scan = null;
     } catch (e) {
       sc.rows = [];
@@ -978,7 +988,7 @@ export function initPanels(app) {
       ...new Set(sc.rows.map((r) => r.sector).filter(Boolean)),
     ].sort();
     const n = (k, label, w = 80) =>
-      `<label class="field">${label}<input data-f="${k}" type="number" step="any" style="width:${w}px" value="${sc.filters[k] ?? ""}"></label>`;
+      `<label class="field">${label}<input data-f="${k}" type="number" step="any" style="width:${w}px" value="${esc(sc.filters[k] ?? "")}"></label>`;
     bottom.innerHTML = `<div class="pad"><div class="row-flex">
       <label class="field">Market<select id="scU"><option value="crypto">Crypto (USDT pairs)</option><option value="us">US stocks</option><option value="etf">US ETFs</option><option value="india">India (NSE, 100 largest)</option></select></label>
       <label class="field">Search<input data-f="q" value="${esc(sc.filters.q || "")}" style="width:120px"></label>
@@ -1091,7 +1101,7 @@ export function initPanels(app) {
       drawHeatmap();
     };
     try {
-      const rows = await api.get(`/api/screener?universe=${hm.universe}`);
+      const rows = await api.get(`/api/screener?universe=${encodeURIComponent(hm.universe)}`);
       hm.rows =
         hm.universe === "us"
           ? rows
@@ -1304,7 +1314,7 @@ export function initPanels(app) {
   function paperSymbols() {
     const p = app.state.paper;
     return p
-      ? [...Object.keys(p.positions), ...p.orders.map((o) => o.symbol)]
+      ? [...Object.keys(p.positions), ...knownOrders(p).map((o) => o.symbol)]
       : [];
   }
   function fill(sym, side, qty, px, note = "", acct = null) {
@@ -1351,7 +1361,7 @@ export function initPanels(app) {
     const p = app.state.paper;
     if (!p?.orders.length) return;
     let changed = false;
-    for (const o of [...p.orders]) {
+    for (const o of knownOrders(p)) {
       if (o.symbol !== sym || !p.orders.includes(o)) continue;
       const hit =
         o.type === "limit"
@@ -1362,7 +1372,7 @@ export function initPanels(app) {
             ? px >= o.price
             : px <= o.price;
       if (!hit) continue;
-      p.orders = p.orders.filter((x) => x !== o && (!o.oco || x.oco !== o.oco));
+      dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
       fill(
         sym,
         o.side,
@@ -1423,16 +1433,16 @@ export function initPanels(app) {
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
-      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${p.initial}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${p.feePct}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
+      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${esc(p.initial)}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${esc(p.feePct)}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${p.orders.map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${o.side}</td><td>${o.type}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${o.id}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th></tr></thead><tbody>${p.history
         .slice(0, 100)
         .map(
           (h) =>
-            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${h.side}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
+            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(h.side)}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
         )
         .join("")}</tbody></table>
     </div></div>`;
@@ -1542,13 +1552,13 @@ export function initPanels(app) {
           px2,
           "closed",
         );
-        paper().orders = paper().orders.filter((o) => o.symbol !== close);
+        dropOrders(paper(), (o) => o.symbol === close);
         app.persist();
         renderPaper();
       }
       const cancel = e.target.closest("[data-cancel]")?.dataset.cancel;
       if (cancel) {
-        paper().orders = paper().orders.filter((o) => o.id !== cancel);
+        dropOrders(paper(), (o) => o.id === cancel);
         app.persist();
         renderPaper();
       }
@@ -1661,7 +1671,7 @@ export function initPanels(app) {
   function checkReplayOrders(pane, bar) {
     const p = app.state.replayPaper;
     if (!p?.orders.length) return;
-    for (const o of [...p.orders]) {
+    for (const o of knownOrders(p)) {
       if (o.symbol !== pane.cfg.symbol) continue;
       let px = null;
       if (o.type === "limit" && o.side === "buy" && bar.low <= o.price) px = Math.min(o.price, bar.open);
@@ -1669,7 +1679,7 @@ export function initPanels(app) {
       if (o.type === "stop" && o.side === "buy" && bar.high >= o.price) px = Math.max(o.price, bar.open);
       if (o.type === "stop" && o.side === "sell" && bar.low <= o.price) px = Math.min(o.price, bar.open);
       if (px == null) continue;
-      p.orders = p.orders.filter((x) => x !== o && (!o.oco || x.oco !== o.oco));
+      dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
       fill(o.symbol, o.side, o.qty, px, o.note || `${o.type} order`);
     }
   }

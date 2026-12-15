@@ -50,6 +50,8 @@ type Data struct {
 	Bars                 []series.Candle // in the order of their times, which are all different
 	// Lines are drawn as studies, one for each. SetStudies replaces them, and leaves none.
 	Lines []Overlay
+	// Late is how many seconds past the end of Tf the bars may have prices from (series.Chart.Late).
+	Late int64
 	// Shift is added to bar times for the time axis (scale.Shift): the local UTC offset for
 	// intraday charts, as web/js/chart.js does, zero for D and up.
 	Shift int64

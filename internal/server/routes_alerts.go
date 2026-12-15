@@ -24,13 +24,22 @@ func init() {
 		s.api("/api/alerts", func(r *http.Request) (any, error) {
 			switch r.Method {
 			case http.MethodGet:
-				return m.List(), nil
+				list := m.List()
+				if !fromHost(r) {
+					for _, a := range list {
+						maskWebhook(a)
+					}
+				}
+				return list, nil
 			case http.MethodPost:
 				body, err := readObject(r, 2e6)
 				if err != nil {
 					return nil, err
 				}
-				return alertReply(m.Add(body))
+				if err := checkWebhook(r, body); err != nil {
+					return nil, err
+				}
+				return alertReply(r)(m.Add(body))
 			}
 			return nil, Errorf(404, "Unknown endpoint")
 		})
@@ -57,21 +66,54 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				return alertReply(m.Update(id, body))
+				if err := checkWebhook(r, body); err != nil {
+					return nil, err
+				}
+				return alertReply(r)(m.Update(id, body))
 			}
 			return nil, Errorf(404, "Unknown endpoint")
 		})
 	})
 }
 
-// alertReply turns an alerts.Error into the status it carries.
-func alertReply(a *backtest.Object, err error) (any, error) {
-	var ae *alerts.Error
-	if errors.As(err, &ae) {
-		return nil, Errorf(ae.Status, "%s", ae.Msg)
+// webhookSet is what a browser on another machine sees of an alert's webhook, whose address is often a
+// secret. It isn't an address, so that nobody takes it for one.
+const webhookSet = "set on the host"
+
+// maskWebhook hides the address of a's webhook, if it has one.
+func maskWebhook(a *backtest.Object) {
+	if backtest.Truthy(backtest.Prop(a, "webhook")) {
+		a.Set("webhook", webhookSet)
 	}
-	if err != nil {
-		return nil, err
+}
+
+// checkWebhook refuses a webhook in an alert that doesn't come from the host: it makes this computer send
+// requests. Everything else of an alert is a paired browser's to change, so what an editor sends for a
+// webhook that it left alone (nothing, or the mask) is taken out, and the alert keeps the one it has.
+func checkWebhook(r *http.Request, body *backtest.Object) error {
+	if fromHost(r) {
+		return nil
 	}
-	return a, nil
+	if w := backtest.Prop(body, "webhook"); backtest.Truthy(w) && w != webhookSet {
+		return hostOnly(r, "set an alert's webhook")
+	}
+	body.Delete("webhook")
+	return nil
+}
+
+// alertReply is an alert as r's sender may see it, or an alerts.Error with the status it carries.
+func alertReply(r *http.Request) func(*backtest.Object, error) (any, error) {
+	return func(a *backtest.Object, err error) (any, error) {
+		var ae *alerts.Error
+		if errors.As(err, &ae) {
+			return nil, Errorf(ae.Status, "%s", ae.Msg)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !fromHost(r) {
+			maskWebhook(a)
+		}
+		return a, nil
+	}
 }

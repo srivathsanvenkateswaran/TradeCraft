@@ -221,9 +221,10 @@ func (s *Shell) setWindow(p olderPage) {
 	if len(rs.loaded) > 0 && rs.to > rs.loaded[0].Time {
 		bars, rs.joined = joinNewer(bars, rs.loaded), true
 	}
-	nd := &chart.Data{Symbol: d.Symbol, Tf: d.Tf, Provider: d.Provider, Bars: bars, Time: d.Time, Shift: d.Shift}
-	s.chart.SetSeries(nd)
-	rs.data = nd
+	nd := *d
+	nd.Bars, nd.Late = bars, max(d.Late, p.late)
+	s.chart.SetSeries(&nd)
+	rs.data = &nd
 }
 
 // addNewer joins a page of newer bars after the window.
@@ -243,7 +244,7 @@ func (s *Shell) addNewer(p olderPage) {
 		return
 	}
 	nd := *d
-	nd.Bars = bars
+	nd.Bars, nd.Late = bars, max(d.Late, p.late)
 	s.chart.ReplaceSeries(&nd)
 	rs.data = &nd
 	if rs.shownFor == d {
