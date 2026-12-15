@@ -69,6 +69,13 @@ type seg struct {
 
 func hm(h, m int) int { return h*60 + m }
 
+// finalPrice is how many minutes after the end of continuous trading an exchange's closing auction has made its price,
+// from a date on ("" for every day). Half days have the same.
+type finalPrice struct {
+	from    string
+	minutes int
+}
+
 // spec is an exchange's data.
 type spec struct {
 	id, tz   string
@@ -82,6 +89,7 @@ type spec struct {
 	names    map[string]string // local date -> name of a special day
 	unsure   map[string]bool   // local dates in a covered year that the exchange has not confirmed
 	cal      Calendar
+	final    []finalPrice // from when on the last price comes how long after the close, oldest first; none: with it
 	// knownFn, when set, is the whole rule for which days are known (forex, CME); else the years of cal are.
 	knownFn func(l time.Time) bool
 	// dayFn, when set, adjusts the regular segments of a date by a rule that holds in every year (forex's

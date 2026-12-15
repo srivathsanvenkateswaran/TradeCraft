@@ -112,7 +112,10 @@ function histData(vals, colors, timeAt, n) {
 const closeDelay = (tf, fresh) =>
   parseTf(tf).seconds < 86400 ? 0
     : fresh?.kind === "delayed" ? (fresh.delayMin || 0) * 60000
-      : fresh?.kind === "unknown-delay" ? 15 * 60000 : 0;
+      : fresh?.kind === "unknown-delay" ? 20 * 60000 : 0;
+
+// How long after a load of a higher timeframe the next may start, in ms: shell/studies.go's mtfBarsOf.wait.
+const mtfWait = (fails = 0) => Math.min(60000 * 2 ** Math.max(0, fails - 1), 15 * 60000);
 
 export class ChartPane {
   constructor(app, el, cfg) {
@@ -600,8 +603,8 @@ export class ChartPane {
       const r = await api.candles(this.cfg.symbol, tf, 2000);
       this.mtf[tf] = { bars: r.candles, late: r.late || 0, days: r.days, closes: r.closes, at: Date.now(), asked: asked - closeDelay(tf, r.freshness), delay: closeDelay(tf, r.freshness) };
     } catch (e) {
-      if (quiet && this.mtf[tf]?.bars) Object.assign(this.mtf[tf], { at: Date.now(), failed: true });
-      else this.mtf[tf] = { error: e.message, at: Date.now() };
+      if (quiet && this.mtf[tf]?.bars) Object.assign(this.mtf[tf], { at: Date.now(), fails: (this.mtf[tf].fails || 0) + 1 });
+      else this.mtf[tf] = { error: e.message, at: Date.now(), fails: (this.mtf[tf]?.fails || 0) + 1 };
     }
     delete this.mtfLoading[tf];
     this.render(false);
@@ -609,16 +612,19 @@ export class ChartPane {
   }
 
   // Loads a higher timeframe again a minute after the session of its newest bar has closed, so that a stock's daily
-  // value reaches the chart: no live bar comes then to do it.
+  // value reaches the chart: no live bar comes then to do it. Half an hour later it asks once more, for a last price
+  // that wasn't in the first answer.
   watchCloses() {
     clearTimeout(this.closeTimer);
     const now = Date.now();
     let next = Infinity;
     for (const [tf, h] of Object.entries(this.mtf || {})) {
       const close = h.closes?.at(-1);
-      if (!close || h.asked >= close * 1000 + 60000) continue;
-      // How late the source is was taken off `asked`, and goes on here.
-      const due = Math.max(close * 1000 + 60000 + (h.delay || 0), h.failed ? h.at + 60000 : 0);
+      // How late the source is was taken off `asked`, and goes on to the time it is asked.
+      const first = close * 1000 + 60000,
+        from = h.asked < first ? first : first + 30 * 60000;
+      if (!close || h.asked >= from) continue;
+      const due = Math.max(from + (h.delay || 0), h.fails ? h.at + mtfWait(h.fails) : 0);
       if (due <= now) this.loadMtf(tf, true);
       else next = Math.min(next, due);
     }
@@ -1145,7 +1151,7 @@ export class ChartPane {
     const now = Date.now();
     if (now - (this.mtfCheckedAt || 0) > 60000) {
       this.mtfCheckedAt = now;
-      for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > 60000) this.loadMtf(tf);
+      for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > mtfWait(h.fails)) this.loadMtf(tf);
     }
     if (!simple || now - (this.lastFull || 0) > 1500) {
       this.lastFull = now;

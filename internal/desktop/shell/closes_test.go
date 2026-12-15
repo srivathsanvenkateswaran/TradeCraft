@@ -45,14 +45,14 @@ func TestADaysValueComesWithTheClose(t *testing.T) {
 	}{
 		{"live", series.Freshness{Kind: series.Live}, time.Date(2026, 12, 15, 21, 1, 0, 0, time.UTC)},
 		{"20 minutes late", series.Freshness{Kind: series.Delayed, DelayMin: 20}, time.Date(2026, 12, 15, 21, 21, 0, 0, time.UTC)},
-		{"of an unknown delay", series.Freshness{Kind: series.UnknownDelay}, time.Date(2026, 12, 15, 21, 16, 0, 0, time.UTC)},
+		{"of an unknown delay", series.Freshness{Kind: series.UnknownDelay}, time.Date(2026, 12, 15, 21, 21, 0, 0, time.UTC)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			quiet(t)
 			var now atomic.Int64
 			now.Store(time.Date(2026, 12, 15, 20, 59, 0, 0, time.UTC).Unix())
 			var fail atomic.Bool
-			var asked atomic.Int32
+			var asked, final atomic.Int32
 			ts := openTestShellWith(t, dailyOnFive, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
 				f.noLive = true
 				f.tfBars = appleBars()
@@ -64,7 +64,11 @@ func TestADaysValueComesWithTheClose(t *testing.T) {
 							return nil, false, errors.New("no answer")
 						}
 					}
-					return appleBars()[tf], false, nil
+					bars := appleBars()[tf]
+					if v := final.Load(); v != 0 && tf == "1D" {
+						bars[1].Close = float64(v)
+					}
+					return bars, false, nil
 				}
 				cfg.Now = func() time.Time { return time.Unix(now.Load(), 0) }
 			})
@@ -115,8 +119,17 @@ func TestADaysValueComesWithTheClose(t *testing.T) {
 			fail.Store(false)
 			now.Add(61)
 			waitFor(t, ts, "Tuesday's value", func() bool { return last() == 202 })
-			now.Add(3600)
-			if last(); asked.Load() != n+2 {
+			// What that answer had may have been from before the last price: it is asked for once more, half an hour
+			// after the first time, and then no more.
+			final.Store(250)
+			now.Store(c.due.Unix() + 1799)
+			if v := last(); v != 202 || asked.Load() != n+2 {
+				t.Errorf("a second before the second question: %v, asked %d times", v, asked.Load()-n)
+			}
+			now.Store(c.due.Unix() + 1800)
+			waitFor(t, ts, "the corrected value", func() bool { return last() == 250 })
+			now.Add(36000)
+			if last(); asked.Load() != n+3 {
 				t.Errorf("asked %d times", asked.Load()-n)
 			}
 		})
@@ -154,5 +167,58 @@ func TestIndicatorsAreToldTheSymbol(t *testing.T) {
 	}
 	if len(seen) != 2 || !seen[ta.On{Symbol: "US:AAPL", Tf: "5m"}] || !seen[ta.On{Symbol: "US:AAPL", Tf: "1D"}] {
 		t.Errorf("told %v", seen)
+	}
+}
+
+// A source that doesn't answer after a close is asked again after one minute, two, four and eight, and every fifteen
+// from then on. An answer starts that over.
+func TestAFailingSourceIsAskedLessAndLess(t *testing.T) {
+	quiet(t)
+	due := time.Date(2026, 12, 15, 21, 1, 0, 0, time.UTC).Unix()
+	var now atomic.Int64
+	now.Store(due - 60)
+	var fail atomic.Bool
+	var asked atomic.Int32
+	ts := openTestShellWith(t, dailyOnFive, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.fresh = series.Freshness{Kind: series.Live}
+		f.answer = func(_ context.Context, _, tf string, _ int) ([]series.Candle, bool, error) {
+			if tf == "1D" {
+				asked.Add(1)
+				if fail.Load() {
+					return nil, false, errors.New("no answer")
+				}
+			}
+			return appleBars()[tf], false, nil
+		}
+		cfg.Now = func() time.Time { return time.Unix(now.Load(), 0) }
+	})
+	idle := func() bool {
+		ts.studies.mtfMu.Lock()
+		defer ts.studies.mtfMu.Unlock()
+		e := ts.studies.mtf[mtfKey{"US:AAPL", "1D"}]
+		return e != nil && !e.loading && !e.at.IsZero()
+	}
+	waitFor(t, ts, "the daily bars", idle)
+	waitForStudies(t, ts)
+	fail.Store(true)
+	n, at := asked.Load(), due
+	for k, wait := range []int64{0, 60, 120, 240, 480, 900, 900} {
+		at += wait
+		now.Store(at - 1)
+		if ts.settle(); wait > 0 && asked.Load() != n {
+			t.Fatalf("try %d came before its time", k)
+		}
+		now.Store(at)
+		n++
+		waitFor(t, ts, "the question", func() bool { return asked.Load() == n && idle() })
+	}
+	fail.Store(false)
+	now.Store(at + 900)
+	waitFor(t, ts, "the answer", func() bool { return asked.Load() == n+1 && idle() })
+	ts.studies.mtfMu.Lock()
+	defer ts.studies.mtfMu.Unlock()
+	if e := ts.studies.mtf[mtfKey{"US:AAPL", "1D"}]; e.fails != 0 || e.err != nil {
+		t.Errorf("after an answer: %d failures, %v", e.fails, e.err)
 	}
 }

@@ -69,6 +69,10 @@ var daysCases = []struct {
 		{"2026-12-14", "2026-12-13 22:00", "2026-12-14 22:00"}, {"2026-12-15", "2026-12-14 22:00", "2026-12-15 22:00"}, {"2026-12-16", "2026-12-15 22:00", "2026-12-16 22:00"}}},
 	{"forex into a month", "FX:EURUSD", "1h", true, []tradeDay{
 		{"2026-11-27", "2026-11-26 22:00", "2026-11-27 22:00"}, {"2026-11-30", "2026-11-29 22:00", "2026-11-30 22:00"}, {"2026-12-01", "2026-11-30 22:00", "2026-12-01 22:00"}}},
+	{"forex, bars from after Friday's close", "FX:EURUSD", "1h", true, []tradeDay{
+		{"2026-12-11", "2026-12-10 22:00", "2026-12-12 01:00"}, {"2026-12-14", "2026-12-13 22:00", "2026-12-14 22:00"}, {"2026-12-15", "2026-12-14 22:00", "2026-12-15 22:00"}}},
+	{"Nasdaq futures, bars from after Friday's close", "CME:NQ1!", "15m", true, []tradeDay{
+		{"2026-12-11", "2026-12-10 23:00", "2026-12-12 01:00"}, {"2026-12-14", "2026-12-13 23:00", "2026-12-14 22:00"}}},
 	{"crypto", "BINANCE:BTCUSDT", "1h", true, []tradeDay{
 		{"2026-12-14", "2026-12-14 00:00", "2026-12-15 00:00"}, {"2026-12-15", "2026-12-15 00:00", "2026-12-16 00:00"}}},
 	{"a feed of one's own", "MINE:NQ", "1h", false, []tradeDay{
@@ -357,8 +361,8 @@ func TestCloses(t *testing.T) {
 		{"US:AAPL", "1D", []string{"2024-12-31", "2026-11-25", "2026-11-27", "2026-12-15"}, []string{"", "2026-11-25 21:00", "2026-11-27 18:00", "2026-12-15 21:00"}},
 		{"US:AAPL", "1W", []string{"2026-03-30", "2026-04-06"}, []string{"2026-04-02 20:00", "2026-04-10 20:00"}},
 		{"US:AAPL", "1M", []string{"2026-04-01", "2026-05-01"}, []string{"2026-04-30 20:00", "2026-05-29 20:00"}},
-		{"NSE:TCS", "1D", []string{"2026-12-15"}, []string{"2026-12-15 10:00"}},
-		{"YAHOO:BHP.AX", "1D", []string{"2026-12-15"}, []string{"2026-12-15 05:00"}},
+		{"NSE:TCS", "1D", []string{"2026-12-15"}, []string{"2026-12-15 10:10"}},
+		{"YAHOO:BHP.AX", "1D", []string{"2026-12-15"}, []string{"2026-12-15 05:11"}},
 		{"US:AAPL", "4h", []string{"2026-12-15"}, nil},
 		{"CME:NQ1!", "1D", []string{"2026-12-15"}, nil},
 		{"BINANCE:BTCUSDT", "1D", []string{"2026-12-15"}, nil},
@@ -379,5 +383,22 @@ func TestCloses(t *testing.T) {
 		if got := Closes(bars, On{Symbol: c.symbol, Tf: c.tf}); !slices.Equal(got, want) || (got == nil) != (c.want == nil) {
 			t.Errorf("%s %s: %v, want %v", c.symbol, c.tf, got, want)
 		}
+	}
+}
+
+// The exchange is asked once for a day, whichever calculation and however many ask.
+func TestADayIsAskedForOnce(t *testing.T) {
+	asked := 0
+	old := askDay
+	askDay = func(ex sessions.Exchange, at time.Time) (sessions.Day, bool) { asked++; return old(ex, at) }
+	t.Cleanup(func() { askDay = old })
+	bars, _ := wholeBars(t, []tradeDay{{"2033-03-01", "2033-03-01 14:30", "2033-03-01 21:00"}, {"2033-03-02", "2033-03-02 14:30", "2033-03-02 21:00"}, {"2033-03-03", "2033-03-03 14:30", "2033-03-03 21:00"}}, "30m")
+	for _, id := range []string{"vwap", "twap", "pdhl", "vwap"} {
+		if _, err := ComputeOn(id, bars, nil, On{Symbol: "US:AAPL", Tf: "30m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked != 3 {
+		t.Errorf("asked %d times for 3 days", asked)
 	}
 }

@@ -217,9 +217,9 @@ func TestClockDateGoesByTheClockAlone(t *testing.T) {
 		want         string
 	}{
 		{"US:AAPL", "America/New_York", [4]int{12, 19, 12, 0}, "2026-12-19"}, // a Saturday
-		{"CME:NQ1!", "America/Chicago", [4]int{12, 19, 17, 0}, "2026-12-20"}, // from 17:00 the next date
-		{"CME:NQ1!", "America/Chicago", [4]int{12, 19, 16, 59}, "2026-12-19"},
-		{"FX:EURUSD", "America/New_York", [4]int{12, 31, 18, 0}, "2027-01-01"},
+		{"NSE:TCS", "Asia/Kolkata", [4]int{12, 20, 0, 0}, "2026-12-20"},
+		{"CME:NQ1!", "America/Chicago", [4]int{12, 19, 12, 0}, ""}, // their days begin the evening before
+		{"FX:EURUSD", "America/New_York", [4]int{12, 18, 18, 0}, ""},
 	} {
 		if got := For(c.symbol).ClockDate(at(c.zone, 2026, time.Month(c.at[0]), c.at[1], c.at[2], c.at[3])); got != c.want {
 			t.Errorf("%s at %v: %s, want %s", c.symbol, c.at, got, c.want)
@@ -232,6 +232,11 @@ func TestClockDateGoesByTheClockAlone(t *testing.T) {
 
 func TestLastClose(t *testing.T) {
 	ny, in, sy := "America/New_York", "Asia/Kolkata", "Australia/Sydney"
+	lo, fr, to := "Europe/London", "Europe/Berlin", "Asia/Tokyo"
+	day := func(m time.Month, d int) (time.Time, time.Time) {
+		return utc(2026, m, d, 0, 0), utc(2026, m, d+1, 0, 0)
+	}
+	one := func(m time.Month, d int) [2]time.Time { a, b := day(m, d); return [2]time.Time{a, b} }
 	for _, c := range []struct {
 		name, symbol string
 		from, to     time.Time
@@ -243,10 +248,22 @@ func TestLastClose(t *testing.T) {
 		{"the week of Good Friday", "US:AAPL", utc(2026, 3, 30, 0, 0), utc(2026, 4, 6, 0, 0), at(ny, 2026, 4, 2, 16, 0)},
 		{"a month that ends on a Sunday", "US:AAPL", utc(2026, 5, 1, 0, 0), utc(2026, 6, 1, 0, 0), at(ny, 2026, 5, 29, 16, 0)},
 		{"a year no table covers", "US:AAPL", utc(2019, 12, 17, 0, 0), utc(2019, 12, 18, 0, 0), time.Time{}},
-		{"NSE", "NSE:TCS", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(in, 2026, 12, 15, 15, 30)},
+		{"NSE before its closing auction", "NSE:TCS", one(7, 31)[0], one(7, 31)[1], at(in, 2026, 7, 31, 15, 30)},
+		{"NSE, the auction's first day, 15:15 to 15:35", "NSE:TCS", one(8, 3)[0], one(8, 3)[1], at(in, 2026, 8, 3, 15, 35)},
+		{"NSE's Muhurat", "NSE:TCS", one(11, 8)[0], one(11, 8)[1], at(in, 2026, 11, 8, 15, 35)},
+		{"NSE, the last day of that", "NSE:TCS", one(12, 4)[0], one(12, 4)[1], at(in, 2026, 12, 4, 15, 35)},
+		{"NSE since the auction runs 15:30 to 15:40", "NSE:TCS", one(12, 7)[0], one(12, 7)[1], at(in, 2026, 12, 7, 15, 40)},
+		{"NSE's week into the change", "NSE:TCS", utc(2026, 12, 1, 0, 0), utc(2026, 12, 9, 0, 0), at(in, 2026, 12, 8, 15, 40)},
+		{"BSE", "BSE:TCS", one(12, 15)[0], one(12, 15)[1], at(in, 2026, 12, 15, 15, 40)},
+		{"London", "YAHOO:VOD.L", one(12, 15)[0], one(12, 15)[1], at(lo, 2026, 12, 15, 16, 36)},
+		{"London's half day", "YAHOO:VOD.L", one(12, 24)[0], one(12, 24)[1], at(lo, 2026, 12, 24, 12, 36)},
+		{"Xetra", "YAHOO:SAP.DE", one(12, 15)[0], one(12, 15)[1], at(fr, 2026, 12, 15, 17, 36)},
+		{"Xetra's last day of the year", "YAHOO:SAP.DE", one(12, 30)[0], one(12, 30)[1], at(fr, 2026, 12, 30, 14, 6)},
+		{"Tokyo, whose auction ends with the session", "YAHOO:7203.T", one(12, 15)[0], one(12, 15)[1], at(to, 2026, 12, 15, 15, 30)},
+		{"Sydney's half day", "YAHOO:BHP.AX", one(12, 24)[0], one(12, 24)[1], at(sy, 2026, 12, 24, 14, 11)},
 		{"NSE in a year without a list yet", "NSE:TCS", utc(2027, 3, 2, 0, 0), utc(2027, 3, 3, 0, 0), time.Time{}},
 		{"BSE's Muhurat, whose hours weren't seen", "BSE:TCS", utc(2026, 11, 8, 0, 0), utc(2026, 11, 9, 0, 0), time.Time{}},
-		{"Sydney", "YAHOO:BHP.AX", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(sy, 2026, 12, 15, 16, 0)},
+		{"Sydney", "YAHOO:BHP.AX", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), at(sy, 2026, 12, 15, 16, 11)},
 		{"futures", "CME:NQ1!", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
 		{"forex", "FX:EURUSD", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
 		{"crypto", "BINANCE:BTCUSDT", utc(2026, 12, 15, 0, 0), utc(2026, 12, 16, 0, 0), time.Time{}},
@@ -254,6 +271,20 @@ func TestLastClose(t *testing.T) {
 		got, ok := For(c.symbol).LastClose(c.from, c.to)
 		if ok == c.want.IsZero() || !got.Equal(c.want) {
 			t.Errorf("%s: %v %v, want %v", c.name, got, ok, c.want)
+		}
+	}
+}
+
+// The closing auction moves the last price alone: the trading day, which VWAP and pivots go by, and the market's state
+// have the end of continuous trading as before.
+func TestTheAuctionLeavesTheDayAlone(t *testing.T) {
+	for symbol, c := range map[string]time.Time{
+		"NSE:TCS": at("Asia/Kolkata", 2026, 12, 15, 15, 30), "YAHOO:VOD.L": at("Europe/London", 2026, 12, 15, 16, 30),
+		"YAHOO:SAP.DE": at("Europe/Berlin", 2026, 12, 15, 17, 30), "YAHOO:BHP.AX": at("Australia/Sydney", 2026, 12, 15, 16, 0),
+	} {
+		d, ok := For(symbol).DayAt(c.Add(-time.Minute))
+		if !ok || !d.Close.Equal(c) || !d.End.Equal(c) || For(symbol).StatusAt(c).State != Closed {
+			t.Errorf("%s: closes at %v, ends at %v, then %v", symbol, d.Close, d.End, For(symbol).StatusAt(c).State)
 		}
 	}
 }

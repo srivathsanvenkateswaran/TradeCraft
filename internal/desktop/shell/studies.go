@@ -38,9 +38,15 @@ const (
 	mtfMaxAge = 60 * time.Second
 	// mtfSettle is how long after a session's close its daily bar is taken for settled (closeDue).
 	mtfSettle = 60 * time.Second
-	// unknownDelay is how late a source that doesn't say how late its prices are is taken to be at a close: the
-	// usual fifteen minutes of an exchange's free data.
-	unknownDelay = 15 * time.Minute
+	// closeAgain is how long after that the bar is asked for once more: a source that was later than it says, or
+	// corrected its last price, had an earlier one at the first time, and nothing else asks before the next session.
+	closeAgain = 30 * time.Minute
+	// mtfMaxWait is the longest wait before a source that fails is asked again (mtfBarsOf.wait).
+	mtfMaxWait = 15 * time.Minute
+	// unknownDelay is how late a source that doesn't say how late its prices are is taken to be at a close: the most
+	// Yahoo names for an exchange here, for London, Tokyo and Sydney
+	// (https://help.yahoo.com/kb/finance-for-web/sln2310.html).
+	unknownDelay = 20 * time.Minute
 	// defsRetryMost is the longest wait before the list of indicators is asked for again after it couldn't
 	// be read.
 	defsRetryMost = time.Minute
@@ -164,7 +170,7 @@ type mtfBarsOf struct {
 	bars    []series.Candle
 	late    int64 // series.Chart.Late of bars
 	err     error
-	failed  bool // the last load, after a session's close, failed, and what is here is from before it
+	fails   int // how many loads have failed since the last that didn't
 	at      time.Time
 	asked   time.Time     // when the load that brought bars started
 	closes  int64         // when the session of the newest of bars closes, 0 when that isn't known (indicators.LastEnd)
@@ -235,7 +241,7 @@ func (s *Shell) onLiveBars() {
 	st.mtfMu.Lock()
 	defer st.mtfMu.Unlock()
 	for k, e := range st.mtf {
-		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > mtfMaxAge {
+		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > e.wait() {
 			s.loadMTF(st, k, e, false)
 		}
 	}
@@ -560,6 +566,16 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 	}
 }
 
+// wait is how long after the last load the next may start: mtfMaxAge, and twice as long after each failure in a row
+// but the first, up to mtfMaxWait.
+func (e *mtfBarsOf) wait() time.Duration {
+	w := mtfMaxAge
+	for k := 1; k < e.fails && w < mtfMaxWait; k++ {
+		w *= 2
+	}
+	return min(w, mtfMaxWait)
+}
+
 // closeDelay is how far behind the market the daily and longer bars of a source may be: a bar asked for at the close
 // of a session whose prices are ten minutes old isn't whole. Shorter bars are asked at the chart's own pace.
 func closeDelay(tf string, f series.Freshness) time.Duration {
@@ -576,8 +592,8 @@ func closeDelay(tf string, f series.Freshness) time.Duration {
 }
 
 // closeDue loads the daily and longer bars of e's symbol again once the session of the newest has closed, so that
-// its value reaches the chart: no live bar comes after a close to do it (onLiveBars). It returns the time to look
-// again, zero for none. The caller holds mtfMu.
+// its value reaches the chart: no live bar comes after a close to do it (onLiveBars). It does so once more closeAgain
+// later. It returns the time to look again, zero for none. The caller holds mtfMu.
 func (s *Shell) closeDue(st *studies, k mtfKey, e *mtfBarsOf, now time.Time) time.Time {
 	if e.loading || e.at.IsZero() || k.symbol != st.mtfSymbol {
 		return time.Time{}
@@ -587,12 +603,12 @@ func (s *Shell) closeDue(st *studies, k mtfKey, e *mtfBarsOf, now time.Time) tim
 	}
 	due := time.Unix(e.closes, 0).Add(mtfSettle + e.delay)
 	if !e.asked.Before(due) {
-		return time.Time{}
-	}
-	if e.failed { // the last try after a close
-		if again := e.at.Add(mtfMaxAge); again.After(due) {
-			due = again
+		if due = due.Add(closeAgain); !e.asked.Before(due) {
+			return time.Time{}
 		}
+	}
+	if again := e.at.Add(e.wait()); e.fails > 0 && again.After(due) {
+		due = again
 	}
 	if now.Before(due) {
 		return due
@@ -664,11 +680,16 @@ func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf, quiet bool) {
 		}
 		st.mtfMu.Lock()
 		current := st.mtf[k] == e
+		if current && err != nil {
+			e.fails++
+		} else if current {
+			e.fails = 0
+		}
 		if current && err != nil && quiet {
 			// The bars there are stay, with the values they gave: closeDue asks again.
-			e.at, e.failed, e.loading = now(), true, false
+			e.at, e.loading = now(), false
 		} else if current {
-			e.late, e.delay, e.failed = ch.Late, closeDelay(k.tf, ch.Freshness), false
+			e.late, e.delay = ch.Late, closeDelay(k.tf, ch.Freshness)
 			e.bars, e.err, e.at, e.asked, e.loading = bars, err, now(), asked, false
 			e.closes, _ = indicators.LastEnd(indicators.Bars{List: bars, Tf: k.tf, Symbol: k.symbol})
 		}

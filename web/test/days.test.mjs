@@ -56,21 +56,42 @@ test("a stock's daily value ends with its session, live and in a replay", () => 
   assert.equal(at(1e12, { replay: { index: 11 } }), undefined); // no day has closed
 });
 
-test("the daily bars are asked for again a minute after the close", (t) => {
+test("the daily bars are asked for again a minute after the close, once more half an hour later, and less and less of a source that fails", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000_000 });
-  const asked = [],
-    close = 1_000_000 + 3600;
-  const pane = paneOf({ loadMtf: (tf, quiet) => asked.push([tf, quiet, Date.now()]) });
-  pane.mtf = { "1D": { bars: [], closes: [0, close], asked: Date.now(), at: Date.now(), delay: 15 * 60000 }, "1W": { bars: [], asked: 0, at: 0 } };
-  pane.watchCloses();
-  t.mock.timers.tick(3600e3 + 16 * 60000 - 1);
+  const close = 1_000_000 + 3600,
+    due = close * 1000 + 60000;
+  let asked = [],
+    answer = { candles: [], closes: [0, close], freshness: { kind: "unknown-delay" } };
+  globalThis.fetch = async () => {
+    asked.push(Date.now());
+    if (!answer) throw new Error("no answer");
+    return { ok: true, status: 200, headers: new Map(), json: async () => answer, text: async () => JSON.stringify(answer) };
+  };
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  const until = async (ms) => { while (Date.now() < ms) { t.mock.timers.tick(Math.min(30000, ms - Date.now())); await settle(); } };
+  const pane = paneOf({ render() {} });
+  await pane.loadMtf("1D");
+  assert.equal(pane.mtf["1D"].delay, 20 * 60000); // what Yahoo says of London, Tokyo and Sydney, the latest there are
+  asked = [];
+  const first = due + 20 * 60000;
+  await until(first - 1);
   assert.deepEqual(asked, []);
-  t.mock.timers.tick(1);
-  assert.deepEqual(asked, [["1D", true, (close + 16 * 60) * 1000]]);
-  pane.mtf["1D"].asked = (close + 60) * 1000; // the answer's
+  await until(first);
+  assert.deepEqual(asked, [first]);
+  await until(first + 864e5);
+  assert.deepEqual(asked, [first, first + 30 * 60000]);
+
+  // The next day's close, at a source that fails.
+  const next = close + 86400 * 2,
+    from = next * 1000 + 60000 + 20 * 60000;
+  pane.mtf["1D"].closes = [close, next];
+  pane.mtf["1D"].bars = ["kept"];
+  answer = null;
+  asked = [];
   pane.watchCloses();
-  t.mock.timers.tick(864e5 * 3);
-  assert.equal(asked.length, 1);
+  await until(from + 46 * 60000);
+  assert.deepEqual(asked.map((x) => (x - from) / 60000), [0, 1, 3, 7, 15, 30, 45]);
+  assert.deepEqual(pane.mtf["1D"].bars, ["kept"]);
 });
 
 test("a history cut in the middle of a day doesn't take that day for a whole one", () => {
