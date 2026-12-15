@@ -23,7 +23,7 @@ Each archive holds one folder, named like the archive, with the program, `LICENS
 
 ## A dry run
 
-A pull request that changes the release's files (the two workflows, `build/release`, the server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; the files stay as workflow artifacts for 14 days. `go.mod`'s Go version, the page's size limit and the licence check are the other things that fail a build early.
+A pull request that changes the release's files (the two workflows, `build/release`, the server and command-line programs, the page, the version and notices packages, `go.mod` and `go.sum`) runs the same jobs without `attest` and `draft`. So does `workflow_dispatch` on a branch. Nothing is published, attested or pushed; the files stay as workflow artifacts for 14 days.
 
 To look at one, download the `release` artifact of the run and, in its folder:
 
