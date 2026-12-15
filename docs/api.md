@@ -147,6 +147,33 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 - `message`: up to 4,000 characters. The whole alert, without `lastBars`, is up to 64 KB as JSON when it is added or edited. `lastBars`, which a watchlist alert keeps one key in for each symbol that fired, is the server's own: an edit can only empty it, with `{}` or `null`. An alert that is stopped, deleted or given another symbol, timeframe or watchlist while a check runs doesn't fire in that check. One saved larger by an earlier version still runs, and can be stopped, restarted, made smaller and deleted.
 - Bars: an alert is checked on at least the newest 400 bars, and on more when its indicators need them for the value a chart with a long history shows: two whole periods before the current one for those that begin anew each trading day, week, month or year (by the exchange's trading day, as the indicators go by it) (VWAP, TWAP, pivot points, the previous period's high and low, the volume profiles), the bars back to an anchored VWAP's anchor, and enough for an average to settle, up to 50,000. Alerts on one symbol and timeframe share one load, and later checks ask only for the newest bars, unless they don't join on to those kept or the source changed the older ones. When the source has too few, `error` on the alert says so, and a condition that needs them is neither true nor false (so with `match: "any"` the others can still fire it). `error` goes once a check works again. `POST /api/scan` loads its bars the same way, and gives such a symbol that `error` in its row.
 
+## Paper trading
+
+The app holds the paper account and fills its orders as prices arrive, with every window closed: a limit or stop order fills from the path the price took (a wick between two updates reaches it), and after the stream was down, or the app was stopped, from the bars it missed, each by its path. A fill is saved before it is shown. Every answer below is the account afterwards, in the JSON the state keeps under `paper`:
+
+```json
+{ "initial": 100000, "cash": 98990, "feePct": 0,
+  "positions": { "US:AAPL": { "qty": 10, "avg": 101 } },
+  "orders": [{ "id": "o1800000005000", "symbol": "US:AAPL", "side": "sell", "type": "limit", "price": 110, "qty": 10, "placed": 1800000005000, "cid": "k3" }],
+  "history": [{ "time": 1800000005000, "symbol": "US:AAPL", "side": "buy", "qty": 10, "price": 101, "fee": 0, "realized": 0, "note": "" }],
+  "checkedTo": 1800000005000 }
+```
+
+| Request | Does |
+|---|---|
+| `GET /api/paper` | The account |
+| `POST /api/paper/orders` | Places `{ symbol, side, type, qty, price, stopPrice, takeProfit, stopLoss, note, cid }`. `side` is `buy` or `sell`; `type` is `market`, `limit`, `stop` (its trigger in `price`) or `stopLimit` (the trigger in `stopPrice`, the limit in `price`). `takeProfit` and `stopLoss` are prices: they become orders of their own that wait for this one to fill. A market order fills at the last price. A second request with the same `cid` is the first one, and places nothing, so a retry is safe |
+| `PATCH /api/paper/orders/<id>` | Changes `price`, `stopPrice`, `qty` or `note` of a working order |
+| `DELETE /api/paper/orders/<id>` | Cancels it, and the brackets that wait for it |
+| `POST /api/paper/positions/<symbol>/close` | `{ "qty": 1 }` closes that much of the position at the last price, all of it for `0` or none |
+| `POST /api/paper/positions/<symbol>/reverse` | Turns the position the other way at the last price |
+| `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission |
+
+- An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing.
+- Each fill is a `paper` event on `/api/events`: the history's entry, `{ time, symbol, side, qty, price, fee, realized, note, cid }`, with `afterGap: true` when it filled on bars that came after a gap, and `delayed: true` with `fresh` when the price was delayed.
+- `checkedTo` is the time of the app's last write of the account, in Unix ms. At its next start the bars after it are the ones it didn't see.
+- Only the app writes `paper`. A `PATCH` or `PUT /api/state` with `paper` beside other keys applies the others and answers `"ignored": ["paper"]`; with `paper` alone it is 409, `{ error, paper: true }`, unless `paper` is the account as it is. `replayPaper`, the browser's replay practice account, is the browser's own.
+
 ## Saved charts, lists and drawings
 
 The app keeps its layouts, watchlists, settings and drawings in one JSON object. Open pages and the desktop app's window share it.

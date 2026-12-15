@@ -107,6 +107,15 @@ var accessTable = []access{
 	{pattern: "/api/news", method: get, path: "/api/news", paired: shared},
 	{pattern: "/api/financials", method: get, path: "/api/financials?symbol=AAPL", paired: shared},
 
+	// Paper trading
+	{pattern: "GET /api/paper", method: get, path: "/api/paper", paired: shared},
+	{pattern: "POST /api/paper/orders", method: post, path: "/api/paper/orders", body: `{}`, paired: shared},
+	{pattern: "PATCH /api/paper/orders/{id}", method: patch, path: "/api/paper/orders/none", body: `{}`, paired: shared},
+	{pattern: "DELETE /api/paper/orders/{id}", method: del, path: "/api/paper/orders/none", paired: shared},
+	{pattern: "POST /api/paper/positions/{symbol}/close", method: post, path: "/api/paper/positions/US:AAPL/close", body: `{}`, paired: shared},
+	{pattern: "POST /api/paper/positions/{symbol}/reverse", method: post, path: "/api/paper/positions/US:AAPL/reverse", paired: shared},
+	{pattern: "POST /api/paper/reset", method: post, path: "/api/paper/reset", body: `{}`, paired: shared},
+
 	// PTQ
 	{pattern: "/api/ptq/status", method: get, path: "/api/ptq/status", paired: shared},
 	{pattern: "/api/ptq/overview", method: get, path: "/api/ptq/overview", paired: shared},
