@@ -494,7 +494,12 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours, s
 	// when the symbol is there already. Compare's rows have a tick for the ones there, and three pills for
 	// the others under the pointer (comparedialog.go).
 	room := size.X
+	full := size
 	taken := q.compare && q.has != nil && q.has(r.ID)
+	if taken {
+		size.X -= dp(searchAddBox) + dp(searchAddGap) // the tick's place, after the exchange
+		room = size.X
+	}
 	if q.has != nil && !q.compare {
 		box := dp(searchAddBox)
 		icon, col := icons.Plus, th.Strong
@@ -556,9 +561,9 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours, s
 		}, bw)
 	}
 	if q.compare {
-		s.layoutComparePills(gtx, r.ID, size, st.Hovered, taken)
+		s.layoutComparePills(gtx, r.ID, full, st.Hovered, taken)
 	}
-	return layout.Dimensions{Size: size}
+	return layout.Dimensions{Size: full}
 }
 
 // matchIn is where q first is in s, ignoring case, in runes from to before to; 0 and 0 when it isn't.

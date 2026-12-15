@@ -106,6 +106,22 @@ func (c *Chart) SetCompares(cs []CompareSeries, ver uint64) {
 // Compares is the chart's compare series, for reading only.
 func (c *Chart) Compares() []CompareSeries { return c.compares }
 
+// CompareValue is the value of the compare of symbol sym at display bar bar, in its own prices, as the last
+// frame aligned it: none when it has no bar there, and for a symbol that isn't compared. In replay the display
+// bars end at the cut, and so do these.
+func (c *Chart) CompareValue(sym string, bar int) (float64, bool) {
+	for k := range c.compares {
+		if c.compares[k].Symbol != sym {
+			continue
+		}
+		c.alignCompares()
+		if vs := c.cmp[k].vals; bar >= 0 && bar < len(vs) && finite(vs[bar]) {
+			return vs[bar], true
+		}
+	}
+	return 0, false
+}
+
 // alignCompares makes each compare's values at the display bars, when the bars or the compares changed.
 func (c *Chart) alignCompares() {
 	at := compareAt{data: c.dataVer, ver: c.cmpVer, ok: true}
@@ -114,6 +130,10 @@ func (c *Chart) alignCompares() {
 	}
 	c.cmpAt = at
 	bars := c.disp.bars
+	forming, end := c.replay != nil && c.replay.Forming != nil, int64(0)
+	if forming {
+		end = c.replay.End
+	}
 	for k := range c.compares {
 		cb := c.compares[k].Bars
 		st := &c.cmp[k]
@@ -136,6 +156,11 @@ func (c *Chart) alignCompares() {
 			v := nan
 			if j >= 0 && (step <= 0 || t-cb[j].Time < step) {
 				v = cb[j].Close
+				// In replay the bar that is still forming at the cut has only its open: its close is after the
+				// moment, which nothing may show.
+				if forming && cb[j].Time+step > end {
+					v = cb[j].Open
+				}
 			}
 			st.vals[i] = v
 		}

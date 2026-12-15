@@ -407,8 +407,94 @@ func TestAnEarlierStartWithAnUpdateInterval(t *testing.T) {
 	}
 }
 
+// A compare is cut with its chart: its values end at the replay's moment, whole in both ends of a step, and
+// the bars after it come back when the replay ends.
 func TestComparesAreCutToo(t *testing.T) {
-	t.Skip("needs compare (PR 8)")
+	cmpBars := testBars(500, testStart.Add(-30*time.Minute))
+	for i := range cmpBars {
+		cmpBars[i].Close += 1000 // another price: the value at a bar says which compare bar it is from
+	}
+	ts := replayShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","compare":["X:B"]}]}`, func(f *fakeData) {
+		f.answer = func(_ context.Context, sym, tf string, limit int) ([]series.Candle, bool, error) {
+			if sym == "X:B" {
+				return slices.Clone(cmpBars), false, nil
+			}
+			return slices.Clone(openBars), false, nil
+		}
+	})
+	waitCompares(t, ts)
+	ch := ts.slots[0].chart
+	bars := ch.Data().Bars
+	ts.startAt(0, 300)
+	waitReplay(t, ts)
+	end, ok := ts.cutOf(0)
+	if !ok || end != bars[300].Time {
+		t.Fatalf("the cut is at %d %v, want %d", end, ok, bars[300].Time)
+	}
+	if v, ok := ch.CompareValue("X:B", 300); !ok || v != cmpBars[300].Close {
+		t.Errorf("at the cut the compare is %v (%v), want %v", v, ok, cmpBars[300].Close)
+	}
+	for _, i := range []int{301, 302, 450} {
+		if v, ok := ch.CompareValue("X:B", i); ok {
+			t.Errorf("the compare has %v at bar %d, after the cut", v, i)
+		}
+	}
+	ts.forward(t)
+	if v, ok := ch.CompareValue("X:B", 301); !ok || v != cmpBars[301].Close {
+		t.Errorf("after a step the compare is %v (%v), want %v", v, ok, cmpBars[301].Close)
+	}
+	if _, ok := ch.CompareValue("X:B", 302); ok {
+		t.Error("a step showed two bars of the compare")
+	}
+	// A live bar of the compare during the replay isn't shown, and doesn't come later either.
+	if f := ts.feedOf("X:B"); f != nil {
+		f.tick(moved(cmpBars[len(cmpBars)-1], 9999))
+		ts.w.Frame()
+		if v, _ := ch.CompareValue("X:B", 301); v != cmpBars[301].Close {
+			t.Errorf("a live update moved the cut's value to %v", v)
+		}
+	}
+	ts.stopReplay()
+	waitReplay(t, ts)
+	if v, ok := ch.CompareValue("X:B", len(bars)-1); !ok || v == 0 {
+		t.Errorf("after the replay the compare has %v (%v) at the last bar", v, ok)
+	}
+}
+
+// With an update interval the bar at the cut is still forming: the compare shows its open there, as nothing in
+// the replay is from after the moment.
+func TestAComparesBarFormsWithTheCharts(t *testing.T) {
+	day := testStart.Truncate(24 * time.Hour)
+	daily := barsOf("1D", 300, day.Add(-24*time.Hour))
+	hourly := barsOf("1h", 24*300, testStart.Truncate(time.Hour).Add(-time.Hour))
+	cmpDaily := barsOf("1D", 300, day.Add(-24*time.Hour))
+	for i := range cmpDaily {
+		cmpDaily[i].Open, cmpDaily[i].Close = float64(500+i), float64(700+i)
+	}
+	ts := replayShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","compare":["X:B"]}]}`, func(f *fakeData) {
+		f.tfBars["1D"] = daily
+		f.older = olderFrom(map[string][]series.Candle{"1D": daily, "1h": hourly})
+		f.answer = func(_ context.Context, sym, tf string, limit int) ([]series.Candle, bool, error) {
+			if sym == "X:B" {
+				return slices.Clone(cmpDaily), false, nil
+			}
+			return slices.Clone(daily), false, nil
+		}
+	})
+	waitCompares(t, ts)
+	ts.startAt(0, 250)
+	ts.setReplayStep("1h")
+	waitReplay(t, ts)
+	ts.forward(t)
+	ch := ts.slots[0].chart
+	r, _ := ch.Replay()
+	if r.Forming == nil {
+		t.Skip("the step has no forming bar here")
+	}
+	last := slices.IndexFunc(ch.Data().Bars, func(b series.Candle) bool { return b.Time == r.End })
+	if v, ok := ch.CompareValue("X:B", last); !ok || v != cmpDaily[last].Open {
+		t.Errorf("the compare's forming bar shows %v (%v), want its open %v and not its close %v", v, ok, cmpDaily[last].Open, cmpDaily[last].Close)
+	}
 }
 
 // stepTill steps the replay until its cut is at end, without waiting for its pages.

@@ -140,6 +140,26 @@ func (s *Shell) setCompareOpt(sl *slot, sym string, fn func(o *state.CompareOpt)
 	})
 }
 
+// compareEvent does what a click on a button of a compare's legend row asks: Hide hides the compare, or shows
+// it again, Remove takes it away, Settings opens its dialog. More has no menu yet (P: TradingView's wasn't
+// opened).
+func (s *Shell) compareEvent(e chart.LegendEvent) {
+	switch e.Act {
+	case chart.ActHide:
+		s.setCompareOpt(s.slot, e.Compare, func(o *state.CompareOpt) {
+			hidden := o.Hidden == nil || !*o.Hidden
+			o.Hidden = &hidden
+			if !hidden {
+				o.Hidden = nil // shown is the default
+			}
+		})
+	case chart.ActRemove:
+		s.removeCompare(s.slot, e.Compare)
+	case chart.ActSettings:
+		s.openCompareSettings(e.Compare)
+	}
+}
+
 // compareRecent is how many compares the dialog remembers for its empty field.
 const compareRecent = 6
 

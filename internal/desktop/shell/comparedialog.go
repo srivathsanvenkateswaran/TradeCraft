@@ -108,7 +108,7 @@ func (s *Shell) compareStart() {
 	q.startFor, q.resultsFor, q.list.Selected = key, "", -1
 	q.results = q.results[:0]
 	for _, sym := range s.recentCompares {
-		q.results = append(q.results, Symbol{ID: sym, Name: ticker(sym), Exchange: exchangeOf(sym)})
+		q.results = append(q.results, Symbol{ID: sym, Name: sym, Exchange: exchangeOf(sym)})
 	}
 	for _, d := range compareDefaults {
 		if !slices.Contains(s.recentCompares, d.ID) {
@@ -120,6 +120,9 @@ func (s *Shell) compareStart() {
 // exchangeOf is the part of a symbol before its colon, as a result's exchange.
 func exchangeOf(sym string) string {
 	if exch, _, ok := strings.Cut(sym, ":"); ok {
+		if len(exch) <= 3 {
+			return strings.ToUpper(exch)
+		}
 		return strings.ToUpper(exch[:1]) + strings.ToLower(exch[1:])
 	}
 	return ""

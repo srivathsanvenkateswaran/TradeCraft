@@ -87,6 +87,8 @@ func TestTheShellsIcons(t *testing.T) {
 		// The header's Replay button and the replay toolbar's buttons (Task L26).
 		"Replay": Replay, "ReplayPlay": ReplayPlay, "ReplayPause": ReplayPause, "ReplayForward": ReplayForward,
 		"ReplayRealtime": ReplayRealtime, "ReplayStart": ReplayStart,
+		// The header's Compare button (Task L30).
+		"Compare": Compare,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

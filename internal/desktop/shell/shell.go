@@ -121,6 +121,8 @@ type Shell struct {
 	queue loadQueue
 	// compareButton is the header's Compare button (comparedialog.go).
 	compareButton kit.Area
+	// cmpSettings is a compare's settings dialog (comparesettings.go).
+	cmpSettings cmpSettings
 	// recentCompares are the symbols compared last, newest first, for the Compare dialog's empty field.
 	recentCompares []string
 	maximized      *slot
