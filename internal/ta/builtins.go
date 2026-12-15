@@ -423,7 +423,7 @@ func builtins() []Def {
 		},
 		{
 			ID: "hv", Name: "Historical Volatility", Group: "Volatility",
-			Inputs:  []Input{lenIn(10, ""), intIn("annual", "Periods per year", 365)},
+			Inputs:  []Input{lenIn(10, ""), intIn("annual", "Periods per year (365: from the interval)", 365)},
 			Outputs: []Output{line("value", "HV", "#2962ff")},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				lr := barsf(bars, func(i int, b series.Candle) float64 {
@@ -432,7 +432,13 @@ func builtins() []Def {
 					}
 					return math.Log(b.Close / bars[i-1].Close)
 				})
-				k := math.Sqrt(p.Float("annual"))
+				// The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
+				// TradingView's. Another number is the periods of a year as it was written.
+				annual := p.Float("annual")
+				if annual == 365 && barStep(bars) > 36*3600 {
+					annual /= 7
+				}
+				k := math.Sqrt(annual)
 				return value(mapf(Stdev(lr, p.Int("length")), func(_ int, v float64) float64 { return 100 * v * k }))
 			},
 		},

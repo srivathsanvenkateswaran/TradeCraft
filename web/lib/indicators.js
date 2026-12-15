@@ -1143,15 +1143,24 @@ export const INDICATORS = [
     overlay: false,
     inputs: [
       len(10),
-      { key: "annual", label: "Periods per year", type: "int", default: 365 },
+      {
+        key: "annual",
+        label: "Periods per year (365: from the interval)",
+        type: "int",
+        default: 365,
+      },
     ],
     outputs: [line("value", "HV", "#2962ff")],
     calc: (bars, p) => {
       const lr = bars.map((b, i) =>
         i ? Math.log(b.close / bars[i - 1].close) : N,
       );
+      // The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
+      // TradingView's. Another number is the periods of a year as it was written.
+      const annual =
+        p.annual === 365 && barStep(bars) > 36 * 3600 ? 365 / 7 : p.annual;
       return {
-        value: stdev(lr, p.length).map((v) => 100 * v * Math.sqrt(p.annual)),
+        value: stdev(lr, p.length).map((v) => 100 * v * Math.sqrt(annual)),
       };
     },
   },
@@ -2859,6 +2868,24 @@ function zigzagOf(bars, deviation, depth, project) {
   });
   if (next) draw(projected, points[points.length - 1], next);
   return { value, projected };
+}
+
+// The seconds between bars, the second smallest gap there is: nights and weekends, holes and the start of the
+// history make gaps longer, and only one may be shorter, a newest bar a provider puts under the time of its last
+// trade. A day when there are no two bars.
+function barStep(bars) {
+  let low = Infinity,
+    next = Infinity;
+  for (let i = 1; i < bars.length; i++) {
+    const d = bars[i].time - bars[i - 1].time;
+    if (!(d > 0)) continue;
+    if (d < low) {
+      next = low;
+      low = d;
+    } else if (d < next) next = d;
+  }
+  if (low === Infinity) return 86400;
+  return next === Infinity || bars.length < 4 ? low : next;
 }
 
 function pivotsOf(bars, period) {

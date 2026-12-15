@@ -797,6 +797,29 @@ func PeriodKey(t int64, period string) string {
 	return "w" + strconv.FormatInt(floorDiv64(floorDiv64(t, 86400)+3, 7), 10)
 }
 
+// barStep is the seconds between bars, the second smallest gap there is: nights and weekends, holes and the start
+// of the history make gaps longer, and only one may be shorter, a newest bar a provider puts under the time of its
+// last trade. A day when there are no two bars.
+func barStep(bars []series.Candle) int64 {
+	low, next := int64(math.MaxInt64), int64(math.MaxInt64)
+	for i := 1; i < len(bars); i++ {
+		switch d := bars[i].Time - bars[i-1].Time; {
+		case d <= 0:
+		case d < low:
+			low, next = d, low
+		case d < next:
+			next = d
+		}
+	}
+	switch {
+	case low == math.MaxInt64:
+		return 86400
+	case next == math.MaxInt64 || len(bars) < 4:
+		return low
+	}
+	return next
+}
+
 // periodNum is PeriodKey as a number, for comparing keys in loops without building strings. Keys of
 // different periods never meet, so they may overlap.
 func periodNum(t int64, period string) int64 {
