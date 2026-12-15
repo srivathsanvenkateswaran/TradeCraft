@@ -249,8 +249,8 @@ func (s *Shell) newLayout(name string) {
 }
 
 // deleteLayout takes layout id out of the state, in one update. When it was the open layout the one used
-// most recently of the others opens; when it was the last, the charts stay as an Unnamed layout without an
-// entry (layouts.Delete). A shell bound to it is bound to the one that opens.
+// most recently of the others opens; when it was the last, an Unnamed layout with its charts takes its place
+// (layouts.Delete). A shell bound to it is bound to the one that opens.
 func (s *Shell) deleteLayout(id string) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
