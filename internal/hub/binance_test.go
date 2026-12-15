@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -10,17 +11,26 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
-	"tradecraft/internal/providers"
+	"tradecraft/internal/hub/hubtest"
 )
 
-func providersPriority(ctx context.Context) providers.Priority { return providers.PriorityOf(ctx) }
+// dialOf is f's Dial as the hub's Options.Dial.
+func dialOf(f *hubtest.Binance) func(ctx context.Context, url string, h http.Header) (Conn, error) {
+	return func(ctx context.Context, url string, h http.Header) (Conn, error) {
+		c, err := f.Dial(ctx, url, h)
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+}
 
 const spotURL, mirrorURL = "wss://stream.binance.com:9443/stream", "wss://data-stream.binance.vision/stream"
 
 // testPool is a pool on a fake Binance, with the hub that counts its goroutines.
-func testPool(t *testing.T, f *fakeBinance) (*binancePool, *Hub) {
+func testPool(t *testing.T, f *hubtest.Binance) (*binancePool, *Hub) {
 	t.Helper()
-	h := New(Options{Dial: f.dial})
+	h := New(Options{Dial: dialOf(f)})
 	return newBinancePool(h.ctx, "binance", []string{spotURL, mirrorURL}, h), h
 }
 
@@ -66,7 +76,7 @@ func listen(p *binancePool, stream string) (*sink, func()) {
 }
 
 func TestUnwrapCombinedMessages(t *testing.T) {
-	stream, data, err := unwrap([]byte(`{"stream":"btcusdt@kline_1m","data":` + kline(60, 5, 1) + `}`))
+	stream, data, err := unwrap([]byte(`{"stream":"btcusdt@kline_1m","data":` + hubtest.Kline(60, 5, 1) + `}`))
 	if err != nil || stream != "btcusdt@kline_1m" {
 		t.Fatalf("stream %q, %v", stream, err)
 	}
@@ -91,24 +101,24 @@ func TestUnwrapCombinedMessages(t *testing.T) {
 
 func TestOneConnectionCarriesManyStreams(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		a, _ := listen(p, "btcusdt@kline_1m")
 		b, _ := listen(p, "ethusdt@kline_1m")
 		c, _ := listen(p, "btcusdt@kline_1h")
 		time.Sleep(time.Second)
-		conns := f.open()
-		if len(conns) != 1 || conns[0].url != spotURL {
+		conns := f.Open()
+		if len(conns) != 1 || conns[0].URL != spotURL {
 			t.Fatalf("%d connections, want one to %s", len(conns), spotURL)
 		}
-		if got := conns[0].streams(); !slices.Equal(got, []string{"btcusdt@kline_1h", "btcusdt@kline_1m", "ethusdt@kline_1m"}) {
+		if got := conns[0].Streams(); !slices.Equal(got, []string{"btcusdt@kline_1h", "btcusdt@kline_1m", "ethusdt@kline_1m"}) {
 			t.Errorf("it carries %v", got)
 		}
-		if n := len(conns[0].sent()); n != 1 {
+		if n := len(conns[0].Sent()); n != 1 {
 			t.Errorf("%d messages for three streams asked for together, want 1", n)
 		}
-		f.push("ethusdt@kline_1m", 60, 5, 1)
+		f.Push("ethusdt@kline_1m", 60, 5, 1)
 		synctest.Wait()
 		if a.count() != 0 || b.count() != 1 || c.count() != 0 {
 			t.Errorf("a message of ethusdt went to %d, %d, %d subscribers' sinks", a.count(), b.count(), c.count())
@@ -118,7 +128,7 @@ func TestOneConnectionCarriesManyStreams(t *testing.T) {
 				t.Errorf("%s: states %v, want Streaming once its SUBSCRIBE was answered", s.name, got)
 			}
 		}
-		f.checkLimits(t)
+		f.CheckLimits(t)
 	})
 }
 
@@ -126,33 +136,33 @@ func TestOneConnectionCarriesManyStreams(t *testing.T) {
 // in a second, pings counted.
 func TestSubscribesArePaced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		for i := range 200 {
 			listen(p, fmt.Sprintf("s%03d@kline_1m", i))
 		}
 		time.Sleep(time.Second)
-		c := f.open()[0]
+		c := f.Open()[0]
 		// The connection's goroutine may send its first SUBSCRIBE before the last stream was asked for: then
 		// the rest go in the next.
-		if msgs := c.sent(); len(msgs) > 2 || len(c.streams()) != 200 {
-			t.Fatalf("200 streams went out in %d messages, and the connection carries %d", len(msgs), len(c.streams()))
+		if msgs := c.Sent(); len(msgs) > 2 || len(c.Streams()) != 200 {
+			t.Fatalf("200 streams went out in %d messages, and the connection carries %d", len(msgs), len(c.Streams()))
 		}
-		first := len(c.sent())
+		first := len(c.Sent())
 		for i := 200; i < 1000; i++ {
 			listen(p, fmt.Sprintf("s%03d@kline_1m", i))
 		}
 		time.Sleep(5 * time.Second)
-		msgs := c.sent()
-		if n := len(c.streams()); n != 1000 {
+		msgs := c.Sent()
+		if n := len(c.Streams()); n != 1000 {
 			t.Errorf("the connection carries %d streams, want 1000", n)
 		}
 		if n := len(msgs) - first; n < 4 || n > 5 {
 			t.Errorf("800 more streams went out in %d messages, want 4, or 5 when the first went before the last was asked for", n)
 		}
 		for i := first + 1; i < len(msgs); i++ {
-			if d := msgs[i].at.Sub(msgs[i-1].at); d < sendEvery {
+			if d := msgs[i].At.Sub(msgs[i-1].At); d < sendEvery {
 				t.Errorf("message %d went %v after the one before, want at least %v", i, d, sendEvery)
 			}
 		}
@@ -161,46 +171,46 @@ func TestSubscribesArePaced(t *testing.T) {
 		listen(p, "late@kline_1m")
 		time.Sleep(time.Second)
 		pings := 0
-		for _, m := range c.sent() {
-			if m.method == "PING" {
+		for _, m := range c.Sent() {
+			if m.Method == "PING" {
 				pings++
 			}
 		}
 		if pings != 1 {
 			t.Errorf("%d pings after a minute of silence, want 1", pings)
 		}
-		f.checkLimits(t)
-		if len(f.all()) != 1 {
-			t.Errorf("%d connections, want 1", len(f.all()))
+		f.CheckLimits(t)
+		if len(f.All()) != 1 {
+			t.Errorf("%d connections, want 1", len(f.All()))
 		}
 	})
 }
 
 func TestTheThousandAndTwentyFifthStreamOpensASecondConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		for i := range 1024 {
 			listen(p, fmt.Sprintf("s%04d@kline_1m", i))
 		}
 		time.Sleep(5 * time.Second)
-		if n := len(f.open()); n != 1 {
+		if n := len(f.Open()); n != 1 {
 			t.Fatalf("%d connections for 1,024 streams, want 1", n)
 		}
 		last, _ := listen(p, "s1024@kline_1m")
 		time.Sleep(5 * time.Second)
-		conns := f.open()
+		conns := f.Open()
 		if len(conns) != 2 {
 			t.Fatalf("%d connections for 1,025 streams, want 2", len(conns))
 		}
-		if a, b := len(conns[0].streams()), len(conns[1].streams()); a != 1024 || b != 1 {
+		if a, b := len(conns[0].Streams()), len(conns[1].Streams()); a != 1024 || b != 1 {
 			t.Errorf("they carry %d and %d streams, want 1024 and 1", a, b)
 		}
 		if got := last.states(); !slices.Equal(got, []live.State{live.Streaming}) {
 			t.Errorf("the last stream's states: %v", got)
 		}
-		f.checkLimits(t)
+		f.CheckLimits(t)
 	})
 }
 
@@ -208,7 +218,7 @@ func TestTheThousandAndTwentyFifthStreamOpensASecondConnection(t *testing.T) {
 // carries them, and the first closes. Messages sent in between arrive, from one connection or both.
 func TestTheDayLimitIsTakenAhead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		var sinks []*sink
@@ -220,7 +230,7 @@ func TestTheDayLimitIsTakenAhead(t *testing.T) {
 		sent := make([]int, len(sinks))
 		tick := func(e int64) {
 			for i, s := range sinks {
-				if f.push(s.name, e/1000/60*60, float64(e), e) > 0 {
+				if f.Push(s.name, e/1000/60*60, float64(e), e) > 0 {
 					sent[i]++
 				}
 			}
@@ -229,8 +239,8 @@ func TestTheDayLimitIsTakenAhead(t *testing.T) {
 			time.Sleep(time.Hour)
 			tick(time.Now().UnixMilli())
 		}
-		time.Sleep(time.Until(f.all()[0].at.Add(connLife)) - time.Second)
-		if n := len(f.open()); n != 1 {
+		time.Sleep(time.Until(f.All()[0].At.Add(connLife)) - time.Second)
+		if n := len(f.Open()); n != 1 {
 			t.Fatalf("%d connections a second before 23 h 50 m, want 1", n)
 		}
 		// Through the takeover, a tick every 100 ms.
@@ -239,17 +249,17 @@ func TestTheDayLimitIsTakenAhead(t *testing.T) {
 			tick(time.Now().UnixMilli())
 		}
 		synctest.Wait()
-		all := f.all()
+		all := f.All()
 		if len(all) != 2 {
 			t.Fatalf("%d connections were opened in a day, want 2", len(all))
 		}
-		if !all[0].isClosed() || all[1].isClosed() {
-			t.Errorf("after the takeover the first connection is closed: %v, the second: %v", all[0].isClosed(), all[1].isClosed())
+		if !all[0].IsClosed() || all[1].IsClosed() {
+			t.Errorf("after the takeover the first connection is closed: %v, the second: %v", all[0].IsClosed(), all[1].IsClosed())
 		}
-		if got := all[1].at.Sub(all[0].at); got != connLife {
+		if got := all[1].At.Sub(all[0].At); got != connLife {
 			t.Errorf("the second opened %v after the first, want %v", got, connLife)
 		}
-		if n := len(all[1].streams()); n != 300 {
+		if n := len(all[1].Streams()); n != 300 {
 			t.Errorf("the second carries %d streams, want 300", n)
 		}
 		for i, s := range sinks {
@@ -261,7 +271,7 @@ func TestTheDayLimitIsTakenAhead(t *testing.T) {
 				t.Fatalf("%s: states %v, want Streaming throughout", s.name, got)
 			}
 		}
-		f.checkLimits(t)
+		f.CheckLimits(t)
 	})
 }
 
@@ -269,7 +279,7 @@ func TestTheDayLimitIsTakenAhead(t *testing.T) {
 // and each stream is Connecting and then Streaming once more.
 func TestADroppedConnectionResubscribesAll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		var sinks []*sink
@@ -279,24 +289,24 @@ func TestADroppedConnectionResubscribesAll(t *testing.T) {
 		}
 		time.Sleep(2 * time.Second)
 		_, before := p.state(sinks[0].name)
-		f.open()[0].Close()
+		f.Open()[0].Close()
 		synctest.Wait()
 		if st, _ := p.state(sinks[0].name); st != live.Connecting {
 			t.Errorf("just after the drop a stream is %v, want Connecting", st)
 		}
 		time.Sleep(reconnectAfter - time.Millisecond)
-		if n := f.dialCount(); n != 1 {
+		if n := f.DialCount(); n != 1 {
 			t.Errorf("%d dials before 3 s have passed, want the first one only", n)
 		}
 		time.Sleep(2 * time.Second)
-		all := f.all()
-		if len(all) != 2 || f.dialCount() != 2 {
-			t.Fatalf("%d connections and %d dials after the drop, want 2 and 2", len(all), f.dialCount())
+		all := f.All()
+		if len(all) != 2 || f.DialCount() != 2 {
+			t.Fatalf("%d connections and %d dials after the drop, want 2 and 2", len(all), f.DialCount())
 		}
-		if n := len(all[1].streams()); n != 300 {
+		if n := len(all[1].Streams()); n != 300 {
 			t.Errorf("the new connection carries %d streams, want 300", n)
 		}
-		if n := len(all[1].sent()); n != 2 {
+		if n := len(all[1].Sent()); n != 2 {
 			t.Errorf("300 streams were asked for again in %d messages, want 2", n)
 		}
 		for _, s := range sinks {
@@ -307,38 +317,38 @@ func TestADroppedConnectionResubscribesAll(t *testing.T) {
 		if _, after := p.state(sinks[0].name); after != before+1 {
 			t.Errorf("the stream started %d times more, want 1", after-before)
 		}
-		f.checkLimits(t)
+		f.CheckLimits(t)
 	})
 }
 
 func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		_, cancelA1 := listen(p, "a@kline_1m")
 		_, cancelA2 := listen(p, "a@kline_1m")
 		_, cancelB := listen(p, "b@kline_1m")
 		time.Sleep(time.Second)
-		c := f.open()[0]
+		c := f.Open()[0]
 		cancelA1()
 		time.Sleep(time.Second)
-		if got := c.streams(); !slices.Equal(got, []string{"a@kline_1m", "b@kline_1m"}) {
+		if got := c.Streams(); !slices.Equal(got, []string{"a@kline_1m", "b@kline_1m"}) {
 			t.Errorf("with one of a's two subscribers gone the connection carries %v", got)
 		}
 		cancelA2()
 		cancelA2()
 		time.Sleep(time.Second)
-		if got := c.streams(); !slices.Equal(got, []string{"b@kline_1m"}) {
+		if got := c.Streams(); !slices.Equal(got, []string{"b@kline_1m"}) {
 			t.Errorf("with a's last subscriber gone the connection carries %v", got)
 		}
-		if msgs := c.sent(); len(msgs) != 2 || msgs[1].method != "UNSUBSCRIBE" {
+		if msgs := c.Sent(); len(msgs) != 2 || msgs[1].Method != "UNSUBSCRIBE" {
 			t.Errorf("the messages: %+v", msgs)
 		}
 		// The last stream of all: the connection closes, and nothing of the pool runs.
 		cancelB()
 		synctest.Wait()
-		if !c.isClosed() {
+		if !c.IsClosed() {
 			t.Error("the connection is open with no stream left")
 		}
 		if n := h.Tasks(); n != 0 {
@@ -347,11 +357,11 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 		// A stream asked for and dropped before its SUBSCRIBE went out costs no message.
 		_, keep := listen(p, "c@kline_1m")
 		time.Sleep(time.Second)
-		c2 := f.open()[0]
+		c2 := f.Open()[0]
 		_, cancelD := listen(p, "d@kline_1m")
 		cancelD()
 		time.Sleep(time.Second)
-		if n := len(c2.sent()); n != 1 {
+		if n := len(c2.Sent()); n != 1 {
 			t.Errorf("%d messages, want only c's SUBSCRIBE", n)
 		}
 		keep()
@@ -362,7 +372,7 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 // and when no host opens, the streams are Polling and the hosts are tried again 3, 6, 12 … 60 s apart.
 func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
+		f := hubtest.NewBinance()
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		s, _ := listen(p, "a@kline_1m")
@@ -370,23 +380,23 @@ func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 		start := time.Now()
 		for time.Since(start) < 20*time.Minute {
 			time.Sleep(100 * time.Millisecond)
-			for _, c := range f.open() {
+			for _, c := range f.Open() {
 				c.Close()
 			}
 		}
-		f.checkLimits(t)
-		f.mu.Lock()
+		f.CheckLimits(t)
+		f.Mu.Lock()
 		most := 0
-		for j, d := range f.dials {
+		for j, d := range f.Dials {
 			n := 0
-			for _, later := range f.dials[j:] {
-				if later.at.Sub(d.at) < dialWindow {
+			for _, later := range f.Dials[j:] {
+				if later.At.Sub(d.At) < dialWindow {
 					n++
 				}
 			}
 			most = max(most, n)
 		}
-		f.mu.Unlock()
+		f.Mu.Unlock()
 		if most > dialsPerWindow || most < 50 {
 			t.Errorf("at most %d dials in five minutes, want many and no more than the budget's %d", most, dialsPerWindow)
 		}
@@ -409,8 +419,8 @@ func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 		t.Errorf("five minutes after the first attempt the next waits %v", wait)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBinance()
-		f.down["*"] = true
+		f := hubtest.NewBinance()
+		f.Down["*"] = true
 		p, h := testPool(t, f)
 		defer shut(t, h)
 		s, _ := listen(p, "a@kline_1m")
@@ -421,22 +431,22 @@ func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 		if p.reachable() {
 			t.Error("the pool says Binance is reachable")
 		}
-		f.mu.Lock()
+		f.Mu.Lock()
 		var rounds []time.Duration
-		for i := 0; i < len(f.dials); i += 2 {
-			if f.dials[i].url != spotURL || f.dials[i+1].url != mirrorURL {
-				t.Fatalf("dials %d and %d went to %s and %s", i, i+1, f.dials[i].url, f.dials[i+1].url)
+		for i := 0; i < len(f.Dials); i += 2 {
+			if f.Dials[i].URL != spotURL || f.Dials[i+1].URL != mirrorURL {
+				t.Fatalf("dials %d and %d went to %s and %s", i, i+1, f.Dials[i].URL, f.Dials[i+1].URL)
 			}
 			if i > 0 {
-				rounds = append(rounds, f.dials[i].at.Sub(f.dials[i-2].at))
+				rounds = append(rounds, f.Dials[i].At.Sub(f.Dials[i-2].At))
 			}
 		}
-		f.mu.Unlock()
+		f.Mu.Unlock()
 		want := []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second, 24 * time.Second, 48 * time.Second, time.Minute, time.Minute}
 		if len(rounds) < len(want) || !slices.Equal(rounds[:len(want)], want) {
 			t.Errorf("the rounds of dials came %v apart, want %v", rounds, want)
 		}
-		f.set(func() { delete(f.down, "*") })
+		f.Do(func() { delete(f.Down, "*") })
 		time.Sleep(time.Minute + time.Second)
 		if got := s.states(); !slices.Equal(got, []live.State{live.Polling, live.Streaming}) {
 			t.Errorf("states %v once a host opens", got)

@@ -510,7 +510,11 @@ func (h *Hub) postLocked(sub *subscriber, u Update) {
 // coalesce appends u to q, or puts it in place of the last one when that has the same bars in the same
 // state: both a stream's bar of one time, or both polls that start at the same bar, the later with no fewer
 // (the shell's addUpdate). Only the newest price of a bar counts. An update that says Gap keeps saying it.
-func coalesce(q []Update, u Update) []Update {
+func coalesce(q []Update, u Update) []Update { return Coalesce(q, u) }
+
+// Coalesce is how a queue of one stream's updates takes the next: see coalesce. The server's queue for a
+// page that reads slowly uses it too.
+func Coalesce(q []Update, u Update) []Update {
 	if n := len(q); n > 0 {
 		last := q[n-1]
 		same := last.Poll == u.Poll && last.State == u.State && len(last.Bars) > 0 && len(u.Bars) > 0 && last.Bars[0].Time == u.Bars[0].Time

@@ -113,6 +113,10 @@ type Declaration struct {
 	// hosts go on serving (Binance's main host and its market-data mirror). Otherwise the whole provider
 	// rests, as for Yahoo, whose limit is the address's.
 	RestByHost bool
+	// Sockets is how many symbols the provider streams at once on the user's plan (Alpaca's free feed 30,
+	// Finnhub 50), 0 for a provider without a stream or without such a limit. The hub hands them out
+	// (hub.Slots).
+	Sockets int
 }
 
 // Provider is one data source.

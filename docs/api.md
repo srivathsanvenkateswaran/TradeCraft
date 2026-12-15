@@ -119,7 +119,7 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 | `DELETE /api/alerts/<id>` | Deletes it |
 | `GET /api/alerts/log` | The last 500 times an alert fired |
 | `POST /api/alerts/check` | Checks every alert now instead of waiting |
-| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the events of the next section |
+| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the state's events and, for a client that subscribes, live prices (see Live prices) |
 
 ```json
 {
@@ -175,3 +175,35 @@ A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginT
 - `indicators`: `{}`, after a custom indicator was saved or deleted. `GET /api/indicators` has the new list.
 
 A client that falls 256 events behind gets those and then the end of the stream. When a stream ended, open a new one first and then ask for what you need: you get an event for every change after the new stream's headers.
+
+### Live prices
+
+The app holds each upstream live stream once (one connection to Binance for every symbol, one poll per symbol and interval for the other sources) and hands its updates to the desktop's charts and to every page that subscribes. A page gets them on the event stream it has open already:
+
+| Route | What it does |
+|---|---|
+| `GET /api/events?client=<id>` | The same stream, opened with an id of the client's own (1 to 32 letters, digits, `_` or `-`; the id it sends as `x-tc-client`). Only a stream with an id gets `live` events. A second stream with the same id ends the first |
+| `POST /api/live/subscribe` | `{ "client": "<id>", "subs": [{ "symbol", "provider", "tf", "kind", "priority" }] }` sets the client's subscriptions as a whole: what the list leaves out ends. Answers `{ "unreachable": ["binance"] }`, the sources whose streams the app can't reach from its host just now. 409 when the client has no event stream open |
+
+- `symbol` and `tf` are a chart's. `provider` is the `provider` of the chart's `/api/candles` answer: a `BINANCE:` symbol that Binance served is streamed, and one that another source served is polled, so the live bars always come from the source of the chart's bars. `kind` is `bars` (the default) or `trades`, which nothing sends yet. `priority` is `chart` (the default) or `watchlist`, and decides who waits when a source is short of requests.
+- Subscriptions belong to the event stream. When it ends they end, so send the list again when the next stream is open. At most 1,024 for one client.
+- `/api/health` has `live`: `{ subscribers, streams, polled, sockets: { binance: { connections, streams, dials } } }`.
+
+Each update is a `live` event:
+
+```json
+{ "symbol": "BINANCE:BTCUSDT", "provider": "Binance", "tf": "1m", "kind": "bars",
+  "state": "streaming",
+  "bars": [{ "time": 1717200000, "open": 67000.5, "high": 67010, "low": 66990, "close": 67001, "volume": 12.3 }],
+  "fresh": { "kind": "live", "source": "Binance" } }
+```
+
+- `state` is `connecting`, `streaming` or `polling`, and an event without `bars` only says that it changed. `polling` for a symbol that would be streamed means that the app can't reach the stream; a page may then open Binance's socket itself, for its own charts.
+- `bars` is one bar for a stream's message: the forming bar's newest price, or a new bar. With `"poll": true` it is the last five bars that a source answered with: every poll while `polling`, and once each time a stream opens, before the stream's own bars. A poll's oldest bar after the chart's last one means that bars are missing, and the chart should be loaded again.
+- `source` names the source that answered a poll. When it isn't the subscription's `provider`, the first source stopped answering and these bars are another's, maybe of another instrument: load the chart again and subscribe with the provider that answers.
+- `fresh` is how current the bars are, as on `/api/candles`.
+- `"gap": true` is on the first bars after the stream was down or the client fell behind: prices from before may be old.
+
+A client that reads slowly keeps its stream. Of each subscription the newest price of a bar replaces the one before, and when more than a few updates wait they are dropped and the last five bars come again, with `gap`, once the client reads. Only the 256 events of the other kinds end a stream.
+
+Behind a reverse proxy, turn buffering off for `/api/events` (the answer carries `X-Accel-Buffering: no`, which nginx obeys by itself).

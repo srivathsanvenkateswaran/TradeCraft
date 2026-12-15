@@ -555,7 +555,7 @@ func TestShutdownIsForTheHost(t *testing.T) {
 }
 
 // count is the number of open streams.
-func (h *Hub) count() int {
+func (h *Events) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.clients)

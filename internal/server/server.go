@@ -24,6 +24,7 @@ import (
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/hub"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/keys"
@@ -58,13 +59,18 @@ type Config struct {
 	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
 	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
+	// Live is what the hub of the live streams asks the world outside with; nil dials real sockets and asks
+	// the providers. Tests give fakes.
+	Live *hub.Options
 }
 
 // Server holds the routes and shared state.
 type Server struct {
 	cfg    Config
 	mux    *http.ServeMux
-	events *Hub
+	events *Events
+	hub    *hub.Hub    // the live streams, once for the desktop's charts, every page, alerts and fills
+	live   liveClients // the pages' subscriptions (routes_live.go)
 
 	state     *state.Store // nil when it couldn't be opened
 	stateErr  error        // why
@@ -114,7 +120,13 @@ func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewEvents(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
+	// Before the areas: their routes, and later the alert checker and the paper engine, have the hub.
+	live := hub.Options{Dial: hub.Dial, Candles: providers.LoadCandles}
+	if cfg.Live != nil {
+		live = *cfg.Live
+	}
+	s.hub = hub.New(live)
 	if s.state == nil {
 		if s.state, s.stateErr = state.Open(store.DataDir); s.stateErr != nil {
 			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
@@ -142,9 +154,13 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// Events is the server-sent event hub. Alerts pop up in the browser through it, and the pages hear of
+// Events is the server-sent event fan-out. Alerts pop up in the browser through it, and the pages hear of
 // changes to the state and the custom indicators.
-func (s *Server) Events() *Hub { return s.events }
+func (s *Server) Events() *Events { return s.events }
+
+// Hub is the process's live streams: the desktop's charts subscribe in process, the pages over
+// POST /api/live/subscribe. Stop closes it.
+func (s *Server) Hub() *hub.Hub { return s.hub }
 
 // Pairing is the pairing code and the paired browsers.
 func (s *Server) Pairing() *Pairing { return s.pairing }
@@ -173,6 +189,8 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
+	// The live streams end without a wait: their sockets are closed, not said goodbye to.
+	s.hub.Close()
 	s.oauth.stop()
 	hs.Shutdown(ctx)
 	select {

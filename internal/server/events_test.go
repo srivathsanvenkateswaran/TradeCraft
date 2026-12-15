@@ -85,7 +85,7 @@ func next(t *testing.T, ev <-chan event) event {
 // A client that doesn't read for so long that it would miss an event gets what was in line for it, and
 // then the end of its stream: it connects again and asks for what it shows, which it wouldn't after a gap.
 func TestAStreamHasNoGaps(t *testing.T) {
-	h := server.NewHub()
+	h := server.NewEvents()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	res, err := (&http.Client{Timeout: 20 * time.Second}).Get(srv.URL)
@@ -115,8 +115,8 @@ func TestAStreamHasNoGaps(t *testing.T) {
 	}
 }
 
-func TestHubClose(t *testing.T) {
-	h := server.NewHub()
+func TestEventsClose(t *testing.T) {
+	h := server.NewEvents()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	client := &http.Client{Timeout: 5 * time.Second}
