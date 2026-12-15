@@ -457,3 +457,17 @@ func TestCSVCandlesBefore(t *testing.T) {
 		t.Fatalf("before the first bar: %v bars, reached %v, %v", ch.Candles, ch.Reached, err)
 	}
 }
+
+// An import's newest bars say when they begin with the file's first, so that an alert on them knows there are
+// no more to load.
+func TestCSVCandlesSayWhenTheyHaveTheFirst(t *testing.T) {
+	if _, err := ImportBars("reach 1m.csv", alpacaCSV()); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 100); err != nil || len(ch.Candles) != 100 || ch.Reached {
+		t.Errorf("the newest 100: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 50000); err != nil || ch.Candles[0] != minute[0] || !ch.Reached {
+		t.Errorf("all of them: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+}

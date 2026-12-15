@@ -114,6 +114,7 @@ type kept struct {
 	first  bool      // the source has no bars before bars[0]
 	short  bool      // the last full load got fewer bars than it asked for, and the source didn't say why
 	loaded time.Time // when the last full load was
+	asked  time.Time // when the source was last asked and answered: newer bars opened after it, or were forming
 }
 
 // retryShort is how long a source that gave fewer bars than were asked for is left before it is asked again for
@@ -126,12 +127,13 @@ const retryShort = time.Hour
 const overlap = 5
 
 // poll is how many of the newest bars to ask for so that they join on to k's at now, 0 when a full load is
-// cheaper or k has none.
+// cheaper or k has none. It counts the bars that can have opened since the source was last asked, and not since
+// the last bar kept, which a market that is shut for the night or the weekend leaves far behind.
 func (k *kept) poll(step int64, now time.Time, want int) int {
 	if k == nil || len(k.bars) < overlap || step <= 0 {
 		return 0
 	}
-	gap := max(0, (now.Unix()-k.bars[len(k.bars)-1].Time)/step)
+	gap := max(0, int64(now.Sub(k.asked)/time.Second)/step+1)
 	n := int(min(gap, series.MaxBars)) + overlap
 	if n > 100 && n > want/2 {
 		return 0

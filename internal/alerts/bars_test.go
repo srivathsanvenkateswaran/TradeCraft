@@ -258,3 +258,22 @@ func TestAnEditedAlertHasItsBars(t *testing.T) {
 		t.Errorf("after the edit: asked for %v, %q", src.limits(), errorOn(m, a))
 	}
 }
+
+// While the market is shut, the newest bar stays where it is, and the checks go on asking for the few that may
+// have come since the last one.
+func TestAShutMarketIsntLoadedAgain(t *testing.T) {
+	src := &source{bars: walk(10000, 60, thursday)}
+	m := sourced(t, src)
+	add(t, m, `{"symbol":"AAPL","tf":"1m","indicators":{"v":{"id":"vwap"}},"conditions":[{"left":"v","op":"<","right":0}]}`)
+	evaluate(t, m)
+	src.limits()
+	clock := thursday
+	m.Now = func() time.Time { return clock }
+	for range 2 * 24 * 4 {
+		clock = clock.Add(15 * time.Minute)
+		evaluate(t, m)
+		if got := src.limits(); len(got) != 1 || got[0] > 100 {
+			t.Fatalf("%v after the last bar, asked for %v bars", clock.Sub(thursday), got)
+		}
+	}
+}

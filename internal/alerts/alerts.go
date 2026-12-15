@@ -889,17 +889,19 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 // the source gave none.
 func (m *Manager) bars(ctx context.Context, g *group) *kept {
 	var k *kept
+	now := m.now()
 	if g.poll {
 		k = m.kept[g.key]
 		newer, _, err := m.candles(ctx, g.symbol, g.tf, g.ask)
 		if err != nil {
 			return nil // the next check tries again, and the bars stay
 		}
-		if !k.join(newer) {
+		if k.join(newer) {
+			k.asked = now
+		} else {
 			k = nil
 		}
 	}
-	now := m.now()
 	if k != nil && !k.first && len(k.bars) < g.want && !(k.short && now.Sub(k.loaded) < retryShort) && !g.settled(k) {
 		k = nil
 	}
@@ -909,7 +911,7 @@ func (m *Manager) bars(ctx context.Context, g *group) *kept {
 			delete(m.kept, g.key)
 			return nil
 		}
-		k = &kept{bars: bars, first: first, short: !first && len(bars) < g.want, loaded: now}
+		k = &kept{bars: bars, first: first, short: !first && len(bars) < g.want, loaded: now, asked: now}
 	}
 	k.trim(g.want)
 	m.kept[g.key] = k
