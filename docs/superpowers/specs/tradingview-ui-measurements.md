@@ -1826,7 +1826,7 @@ What a live pass of [D] still has to settle: where the proxy form opens from, it
 
 ### 22.2 Tabs and windows: [D] from the bundle (stage 3, PR 11)
 
-2026-12-15. Section [D] (LM3, TradingView Desktop measured live) was never taken, so this too is the app's bundle, read as sections 22 and 22.1 were: strings and style sheets in `Contents/Resources/app.asar`, read-only; the app wasn't launched. Nothing here was seen on screen. Colours are CSS variables in the bundle whose values weren't followed, so every colour of the strip is (P).
+2026-12-15. Section [D] (LM3, TradingView Desktop measured live) was never taken, so this too is the app's bundle, read as sections 22 and 22.1 were: strings and style sheets in `Contents/Resources/app.asar`, read-only; the app wasn't launched. Nothing here was seen on screen. Colours are CSS variables in the bundle whose values weren't followed; the dark theme's were then measured live (section 35.5), the light theme's are (P).
 
 | What | In the bundle | TradeCraft |
 |---|---|---|
@@ -1838,7 +1838,7 @@ What a live pass of [D] still has to settle: where the proxy form opens from, it
 | New tab | `--create-new-tab-button-width` 34 px, after the last tab, title "New tab" | the same |
 | Windows' buttons | `.action-button` 50 px wide, the strip's height | three of 50 dp at the right on Windows |
 | Tab menu | Duplicate tab `⌘U` · Reload tab `⌘R` · Copy link · Pin tab / Unpin tab · Detach tab · — · Customize tab title… · — · Move tab ▸ (tab groups) · Close `⌘W` · Close other tabs · Close tabs to the right · a "Tab linking" section | Duplicate tab `⌘U` · Detach tab · — · Close `⌘W` · Close other tabs · Close tabs to the right · Tab linking. No Reload, Copy link, Pin, Customize tab title or tab groups: unbuilt tools aren't shown |
-| Tab linking | a row of nine colour tags (Red, Green, Blue, Yellow, Orange, Sky Blue, Grapes Purple, Rose, Purple); a click on the tab's own colour unlinks it; with a colour, four switches: Symbol, Interval, Time, Date range (Interval, Time and Date range only on chart tabs). A newly linked colour starts with Symbol on and the rest off | the same nine names and four switches, Symbol on at first; the tags' colour values are (P) |
+| Tab linking | a row of nine colour tags (Red, Green, Blue, Yellow, Orange, Sky Blue, Grapes Purple, Rose, Purple); a click on the tab's own colour unlinks it; with a colour, four switches: Symbol, Interval, Time, Date range (Interval, Time and Date range only on chart tabs). A newly linked colour starts with Symbol on and the rest off | the same nine names and four switches, Symbol on at first; the tags' colours are those measured (35.5) |
 | Crosshair | "Sync crosshair across windows", a checkbox in the app's settings window beside "Auto-fill broker credentials" | a switch of that name in the main menu's desktop rows (P for its place) |
 | Keys | New tab `⌘T`, New window `⌘N`, Undo «closed tab» `⇧⌘T` (section 22); Close `⌘W`, Duplicate tab `⌘U`; `Ctrl` for `⌘` off the Mac (`CtrlOrCmd`) | the same |
 
@@ -1849,7 +1849,7 @@ What TradeCraft does differently, knowingly:
 | Tab linking | the nine tags are rows of the tab menu with a disc of their colour, and the four switches are rows under them | the bundle has a row of colour buttons; its sizes and the switches' look weren't read |
 | Closing a tab with unsaved changes | "Close tab?" with "Close without saving" and "Save and close", as the bundle names them, and a sentence of ours. Enter is "Save and close", never the button that drops the changes; it is left out for a layout without a name, which can't be saved without asking for one, and Enter does nothing then. Asked only when no other tab shows the layout. Close other tabs and Close tabs to the right leave such a tab open | the bundle asks once for several tabs, with Cancel, "Close all" and Close; its sentence is "There are unsaved changes on your chart layout. You will lose them if you close the tab." |
 | Closing a window or quitting with unsaved tabs | "Close tab?" with Cancel and "Close all" for a window (the red light, the strip's close button on Windows, Alt+F4); "Quit TradeCraft?" with Cancel and "Quit anyway" for a quit on a Mac (`⌘Q`, the Dock, a logout). Cancel is the default. Neither drops anything: an unsaved layout's working copy stays in `state.json` as its draft | "Close all" is the bundle's button for several tabs; "Quit anyway" and "Close anyway" are its buttons after a save that failed while quitting or closing a tab group, the nearest it has. The titles' and sentences' wording for a quit wasn't found in the bundle: (P) |
-| A tab's title | the layout's name and the active chart's symbol, 13 sp | (P): the bundle's title for a chart tab comes from the page |
+| A tab's title | the symbol, the change's arrow, the price, the change, then "/ " and the layout's name, 13 sp (35.5) | measured; no symbol logo |
 | Close button | on the shown tab and the tab under the pointer | the bundle shows it on every tab over a fade of the tab's fill |
 | A double click on the empty strip | nothing on a Mac | Gio v0.10.3 hands a press on the strip's empty part to AppKit's window drag and doesn't report the click; on Windows the system maximises |
 | The Dock's icon with no window open | opens the last window again, as a second launch and New window do | the same as TradingView Desktop; the handler is added to Gio's application delegate (`nativewin.OnReopen`) |
@@ -1857,7 +1857,7 @@ What TradeCraft does differently, knowingly:
 | Sync crosshair across windows | a switch in the main menu, on at first | (P): its place in TradingView Desktop is the settings window, and its default wasn't seen |
 | Reopen closed tab | also brings back the tabs of a closed window, one by one | the bundle has a separate "Reopen closed window" |
 
-What a live pass of [D] still has to settle: every colour of the strip in both themes and with the window inactive; the tab's title (what it shows for a chart, its size and weight, the layout icon left of it); the close button's and the + button's icons and hover fills; how the active tab's shadow and its bottom corners ("extenders") look; what a drag of a tab looks like while it moves and when it leaves the strip; what ⌘T opens (TradingView opens a "New tab" page, TradeCraft a new layout: decision 14); whether closing the last tab closes the window; what is restored at launch; the tags' colour values and the switches' look.
+What a live pass of [D] still has to settle: the light theme's colours of the strip and with the window inactive; other tabs' fills; the close button's icon and hover fill; the active tab's shadow; what a drag of a tab looks like while it moves and when it leaves the strip; what ⌘T opens (TradingView opens a "New tab" page, TradeCraft a new layout: decision 14); whether closing the last tab closes the window; what is restored at launch; the switches' look.
 
 ---
 
@@ -2994,7 +2994,7 @@ Nothing else matches "replay", "sync", "compare", "template", "real" or "jump" i
 
 | Menu | Measure |
 |---|---|
-| Manage layouts | 200.9 × 166 at 900.3, 40 (its left on the chevron's left): section 1.4's menu, rows 32 high (padding 2 4) inside 6 px: Save layout, with ⌘ S at the right (12px/16px, #8c8c8c) and no icon · Download chart data… — a line — Create new layout… — a line — Open layout…, with the key cap "Dot". The last three have a 28 × 28 icon before the name; the lines are 13 high with a 1 px #303030 in the middle; names 14px/18px #b8b8b8. Signed in it holds more (LM2) |
+| Manage layouts | 200.9 × 166 at 900.3, 40 (its left on the chevron's left): section 1.4's menu, rows 32 high (padding 2 4) inside 6 px: Save layout, with ⌘ S at the right (12px/16px, #8c8c8c) and no icon · Download chart data… — a line — Create new layout… — a line — Open layout…, with the key cap "Dot". The last three have a 28 × 28 icon before the name; the lines are 13 high with a 1 px #303030 in the middle; names 14px/18px #b8b8b8. Signed in it holds more (35.2) |
 | The chart Settings dialog's Template | the foot's button (100 × 34 at 285, 631) opens a menu 120.7 × 76 straight under it (y 665), #131313, radius 10, padding 6: Apply defaults, Save as…, 32 high each; no saved templates. Save as… opens the full-window log-in dialog; it was closed and the Settings dialog left with Cancel |
 | Favorite indicators and indicators templates (the chevron) | a menu 310 wide at 438.8, 40 (its left on the chevron's left), radius 10. At its top a segmented control 298 × 34 (padding 3, radius 8, #222222) with two tabs 144.5 × 28, radius 5: Indicators, Templates. The selected tab has a #464646 surface with section 1.4's inset line and 2 px shadow and #fff text, 14px/18px 500; the other #b8b8b8. Indicators, for a visitor: an empty text, "No favorite indicators added yet", in the middle of a 160-high area (card 212 high). Templates: Save indicator template… — a line — Open template…, rows 32 high with a 28 × 28 icon (card 129 high). The tab clicked last is kept in `localStorage` (`tradingview.IndicatorsWidget.menu.savedTab`) |
 
@@ -3316,8 +3316,98 @@ For scale, from the pricing page (https://www.tradingview.com/pricing/, stated):
 
 ---
 
+## 35. TradingView Desktop, signed in (2026-12-15, TradingView Desktop 3.5.1, signed in, free account, dark theme)
+
+For the stage 3 follow-up that applies measured values to what PRs 7, 10 and 11 built from guesses. Raw DevTools protocol against the chart page, the window page (tab strip) and the `app/menu` page; the window was 1152 × 830 CSS at pixel ratio 2, no zoom. Sizes are CSS px (TradeCraft's dp), colours computed values. The account had one layout, "Unnamed" (NIFTY, 1D), one chart and no drawing. Opened and closed: Manage layouts, Rename (Cancel), two upgrade dialogs (their ×), the Layouts dialog, the replay toolbar (Esc, then Exit), the tab and main menus. Nothing was saved, renamed, created, copied, deleted or toggled. The light theme wasn't looked at: every light value in TradeCraft stays as it was.
+
+### 35.1 The Save button and the Manage layouts chevron (CSS, beh)
+
+| What | Measure |
+|---|---|
+| Place | Layout setup 661.1 (38 wide), Save 699.1 → 772.3 (73.1 × 38), the chevron 772.3 → 796.3 (24 × 38) |
+| Label | the layout's name, "Unnamed" for one without; 14px/400 #b8b8b8, one line, no icon. Padding 0 6 0 5 around the text at its natural width ("Unnamed" text 62.1, button 73.1); the 54 least width of the visitor's "Save" (31.1) holds for a short name |
+| Second line | a "Save" span, 10px/10px #2962ff, `hidden` (0 high) while all changes are saved |
+| Fill | none; under the pointer the header's usual (31.1) |
+| Save's tooltip | "All changes saved" while saved; body #303030, text #f2f2f2 13px, padding 3 8, radius 2, 24 high, 8 under the button, centred. While unsaved it is the button's full label and ⌘ + S (31.1) |
+| Chevron's tooltip, hover, open | "Manage layouts"; a rounded dark fill; the glyph turns up while open |
+| Long names | not measured (needs a rename) |
+
+### 35.2 The Manage layouts menu, and the rename and upgrade dialogs (CSS, beh)
+
+The card is 200.9 × 379 at 772.3, 40 (6 under the button's bottom, 2 under the header's row), radius 10, a `::before` of rgba(19,19,19,0.75) with `backdrop-filter: blur(11px) saturate(0.25)`, shadow `inset 0 0 0 1px rgba(140,140,140,0.1), 0 0 2px #000, 0 3px 9px #000`; padding 6; rows 188.9 × 32, radius 6, padding 2 4, content 28 high, hover #222222; names 14px/18px #b8b8b8, keys and right-hand text 12px #8c8c8c. Rows in order (y from the card's top, at the 40 offset):
+
+| Row | y | What |
+|---|---|---|
+| Save layout | 46 | key cap ⌘ S at the right, no icon; the whole row at opacity 0.5 while all changes are saved |
+| Autosave | 78 | a switch 38 × 20, thumb 14 #222222, track #f2f2f2 on, no icon; on for this account |
+| Share layout | 110 | an 18 px "i" hint (#555555) after the name, a switch, off (track #636363) |
+| Make a copy… | 142 | a 28 icon |
+| Rename… | 174 | an icon |
+| Download chart data… | 206 | an icon |
+| line | 238 | 13 high, 1 px #303030 |
+| Create new layout… | 251 | a plus icon |
+| line | 283 | |
+| "Recently used" | 296 | a header 24 high, 11px, upper case, letter-spacing 0.4px, #8c8c8c, padding 0 8 |
+| the layouts | 320 | each 48 high: the name 14px, under it 12px "NIFTY, D" (symbol, interval as the interval button writes it). The open layout is listed, in the inverted colours (#f2f2f2, black text). A star, an action button, shows at the right under the pointer. How many rows it lists beyond one wasn't seen (one layout) |
+| line | | |
+| Open layout… | 381 | a folder icon; the key cap "Dot" at the right |
+
+**Rename**: a dialog 480 × 233 at 336, 299, radius 20, the surface of the menu (rgba(19,19,19,0.85), blur(15px) saturate(0.75)), the same shadow. Title "Rename chart layout" 20px/24px 600 #b8b8b8 at 40 from the edges. The label "New layout name" 14px/21px #8c8c8c. The field 400 × 34, radius 8, 1 px #303030, an emoji picker button 28 × 28 at its left, the input 16px with its text selected on open; the focus ring 2 px #2962ff, radius 8. The foot: Cancel 73.9 × 34 (1 px #303030, white text) and Rename 82.7 × 34 (#f2f2f2, black text), radius 8, 12 apart, right-aligned, 24 under the field. The close × is 34 × 34 at 774, 307, an 18 icon, radius 8 on hover.
+
+**Upgrade dialog** (opened by Make a copy… and Create new layout…, on this plan instead of a name dialog): 616 × 708 at 268, 61, radius 16, #131313, shadow 0 2 4 rgba(0,0,0,0.4); a 600 × 300 picture on top with a 28 close and a pause button, a heading, a short text, two cards 278 × 66 (the plan in use #1a1a1a, the recommended one with a 1 px #808080 line, radius 8) and a white "Upgrade now" 568 × 56, radius 12, 18px/600. **The Basic plan keeps 1 saved layout; the recommended plan 5.** The first save of an Unnamed layout could not be provoked: "Unnamed" is a real name on this account and Save layout is dimmed while saved.
+
+### 35.3 The Layouts dialog (CSS, beh)
+
+"Open layout…" and the "." key. The card is 480 × 540 at 336, 145, the surface and radius 20 of Rename. The title "Layouts" 20px/28px 600, the close × 34 × 34 at 765, 162. The search field 440 × 40 at 356, 213, radius 8, 1 px #636363, a 28 search icon #8c8c8c, the input 16px, placeholder "Search". The header row is 38 high (padding 6 8 4 34): the column title "Layout name" 11px, upper case, #8c8c8c, and at the right a 28 × 28 sort button, tooltip "Sort by layout name, date changed". One column. A row is an `<a>` to the layout's address, 48 high, radius 6, room for a 22 star at the left (364) and a 22 trash at the right (766), both shown under the pointer, tooltips "Add to favorites" and "Remove". The name 14px/18px, under it 12px/16px "NIFTY, 1D (Dec 7, 2026, 21:44)": symbol, interval spelled "1D", the short month, day, year and the 24-hour time in parentheses. The open layout's row is #f2f2f2 with black text, and the dialog opens on it. Esc closes. The default sort and the delete question weren't seen (deleting was off limits).
+
+### 35.4 Bar replay (CSS, canvas, beh)
+
+| What | Measure |
+|---|---|
+| The button | `#header-toolbar-replay`, 38 × 38 at 437, 0 at this width (icon only; 90.2 wide with its label at 1280, 31.1); the icon's box 28 at +5; label and tooltip "Bar replay" (79 × 24, no key, same body as Save's). Pressed (replay mode): `aria-pressed` true, a white (#f2f2f2) fill and a dark glyph; hover #222222, radius 6 |
+| A click, signed in | goes straight to picking: no menu or dialog. The replay toolbar appears, a "Replay Trading" strip under the bottom bar, the Trade button turns into a split button, the legend's delay pill is replaced by a replay pill |
+| The start line | the pane's full height, **2 px wide, #2962ff**, at the centre of the bar under the pointer, snapping to bars; its time label on the time axis, "Re: Fri 06 Nov '26", white on #2962ff |
+| Dimming | the bars right of the line at about **30 %** of their colour (volume #12534d → #081817); candles and volume alike; the last-price line and the "D" marker fade too |
+| Cursor | scissors, drawn on the canvas at the line; the legend reads the bar under the line |
+| Esc | ends the picking ("Select bar" loses its pressed look); the toolbar and the pressed Replay button stay; the toolbar's × ("Exit Bar Replay") or the Replay button closes it |
+| The toolbar | `[data-name=replay-bottom-toolbar]` 746 × 49 at 56, 700 (the chart pane's width), under the pane, over the bottom bar's range row; black, a 1 px #222222 line, an inner row of 48. Buttons all 38 high: "Select bar" 110.6 wide (a 28 icon, 14px text, 5 padding) with a 24 × 38 caret for the start menu (its fill when open #303030-like, radius 6); a separator 9 wide with a 1 × 22 #808080 line; Play; Forward; Replay speed ("1x"); Update interval (shows "D"); a separator; Jump to real-time chart; at the far right Exit Bar Replay (×). No step back. Disabled buttons before a start are dimmed. The controls are centred in the row with 50 px fades at both ends when they overflow |
+| Not opened | the start menu's rows, the speed and interval lists, the mode labels, the Select date dialog, the replay watermark, legend and clock in replay (they need a started session): (P) stays for those |
+
+### 35.5 Tabs (CSS)
+
+The window page `app/window/index.html` and the tab menu page; one tab. Replaces the (P) colours and the title of 22.2.
+
+| What | Measure |
+|---|---|
+| Strip | `--window-header-height` 34, `.app` fill **#1f1f1f**; `.window-controls` 76; tabs start at x 76 |
+| A tab | `flex-basis` 250, shrinks to `min-width` 25 (242.9 shown); padding 0 8 0 12; radius 4 4 0 0; 100 % high; a 3-high link-indicator row at its bottom (margin 0 4 0 0, radius 3, transparent untagged) |
+| Title | an 18 round symbol logo, 4, then "NIFTY" 13px/600 #dbdbdb, "▼ " in #f23645, the price 13px/400 #dbdbdb, the change 13px/600 (#f23645 down), "/ Unnamed" 13px/400 #b8b8b8: the symbol, the change glyph, the price, the change, then the layout name. The font stack is the system's (-apple-system); the strip's own text 14px/400 |
+| The shown tab | fill **#0f0f0f**, with 6 × 6 concave "extenders" of that fill at both feet (x 70 and 318.9, y 28) |
+| Other tabs, a close button | not measured (one tab; the close button's container is 0 wide on a single tab) |
+| The + button | 22 × 22, radius 4, in a 34 × 34 at 319, 0; icon 18 #8c8c8c; hover fill **#4a4a4a**, icon #dbdbdb |
+| Right actions | "Open new window" 50 × 34 at 1051 (28 icon #8c8c8c, hover fill **#3d3d3d**, icon #dbdbdb), a divider 1 × 16 #636363 at 1101, "Main menu" 50 × 34 at 1102 (hover #3d3d3d) |
+| The tab menu | its own window page; 282 × 307 at 4, 13, #1f1f1f, radius 6, shadow `0 2 4 rgba(0,0,0,0.4)`; rows 270 × 32 at x 10, padding 2 4, radius 4, hover **#2e2e2e**; text 14px #dbdbdb, keys 12px #8c8c8c; a 28 icon at the left. Duplicate tab ⌘U, Reload tab ⌘R, Copy link, Pin tab, a line, Customize tab title…, a line, Close ⌘W (no icon), a line, the section "Tab linking" (24 high, 11px, upper case, 0.4 letter-spacing, #8c8c8c, padding 0 8), then a row 270 × 40 (padding 11 6, gap 12) of nine 18 discs. The lines are 13 high rows with a 1 px **#4a4a4a** |
+| The nine tags, left to right | #f23645, #4caf50, #3179f5, #fdd835, #fb8c00, #00bcd4, #9c27b0, #ff80ab, #651fff; no border. They are not the chart's sync tags (`syncTags`, eight colours, a different feature). The pass read the colours, not the names under them: the bundle's names (22.2) are matched by position (P) |
+| Sync crosshair across windows | not in the main menu (Settings ⌘, · New tab · New window · Reopen closed tab · Open link from clipboard · Zoom − 100 % + · System/Dark/Light · Quit) nor the tab menu; Settings wasn't opened |
+| The main menu card | 259 × 448 at 137, 0: the avatar and user name, then those rows; rows 247 × 32 at x 143 |
+
+### 35.6 What TradeCraft does differently, knowingly
+
+| Part | Difference | Reason |
+|---|---|---|
+| Plan limits | none: Make a copy… and Create new layout… always work | TradeCraft has no plan; TradingView's Basic keeps 1 layout (35.2) |
+| Share layout, Download chart data… | not in the Manage layouts menu | Share is TradingView's service and Download has no counterpart |
+| Icons on the menu's rows, the star, the emoji button | none | no icon is copied; a favourite needs state (a layout's star) that the state doesn't have; there is no emoji picker |
+| The first save of an Unnamed layout | still asks for a name (a dialog titled "Save layout") | stage 3's decision; TradingView's "Unnamed" is a real name on its side |
+| Save while everything is saved | the menu row is dimmed as TradingView's, but the button and ⌘S still reach the name question of an Unnamed layout | the data-safety behaviour the reviews asked for |
+| Replay's start menu | its four rows are behind the caret of "Select bar", not a click on Replay | the click goes straight to picking as TradingView's does; the menu's rows themselves weren't seen (P) |
+| Esc while picking, after Replay was pressed | the toolbar and the pressed button stay | as measured |
+| Tab menu, dark values | the strip's, + button's, caption buttons' and menu's fills and lines are the dark theme's only | the light theme wasn't measured |
+| The tab title's logo | no symbol logo | TradeCraft has no logo images |
+
 ## Not seen
 
+- Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.
 - Left over from section 32 (2026-12-09, a visitor): the post-market and holiday states of the status pill and their icons' shapes; the pill in the dark theme for the delayed and closed states; ADJ's look when on; the extended-hours control (Settings › Symbol wasn't opened); a split mark (none was on the charts seen); several events on one bar; the economic events' marks on the chart and Events breaks; the place of the earnings, dividends and splits switches that the model keeps (`esdShow…`); the overlay panel's split width by drag and whether it is remembered; the Clone/Copy, Move to and Manage layout drawings menus; a drawing's row in the object tree and its lock; the data window on an intraday interval (a Time row); what "More info", "More seasonals" and the other details buttons open (not clicked, as they may open a tab); a tile's double click and the sector zoom on the heatmap; the heatmaps, the screener page and News Flow in the dark theme (the site's pages follow the theme cookie, which stayed light); the screener's market menu and the Filters panel; a row's right-click menu in the screener; the IPO calendar's list under its top lists; the Trading panel itself (TM2); a toast.
 - Toast notifications.
 - Left over from section 31 (2026-12-09, a visitor): the replay toolbar and everything after the Replay button, which opens a sign-up card (LM2); Compare on the chart page itself, its legend row in the light theme, and the tooltips of the row's Hide, Settings and Remove (only More's was read); what New price scale and New pane draw; whether the dialog offers the chart's own symbol or one already compared, and whether it stays open after an add (every add was refused); a result row's fill under the pointer; the sync switches in a grid of more than one chart and how a disabled switch looks against an enabled one (LM4); the Layout setup menu in a window lower than 800, where it may scroll; the Save button's unsaved mark; Save indicator template… and Open template… for a visitor (not clicked).
