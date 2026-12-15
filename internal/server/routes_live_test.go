@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,48 @@ func (p *page) live(t *testing.T, what string, ok func(liveEvent) bool) liveEven
 			t.Fatalf("no live event with %s came", what)
 		}
 	}
+}
+
+// each waits until the page has had a "live" event for every one of want, in whatever order they come:
+// two subscriptions' events have no order between them.
+func (p *page) each(t *testing.T, want map[string]func(liveEvent) bool) {
+	t.Helper()
+	left := make(map[string]func(liveEvent) bool, len(want))
+	for what, ok := range want {
+		left[what] = ok
+	}
+	deadline := time.After(10 * time.Second)
+	for len(left) > 0 {
+		select {
+		case e, open := <-p.events:
+			if !open {
+				t.Fatalf("the stream ended while waiting for %v", waited(left))
+			}
+			if e.Type != "live" {
+				continue
+			}
+			var l liveEvent
+			if err := json.Unmarshal([]byte(e.Data), &l); err != nil {
+				t.Fatalf("a live event is %s: %v", e.Data, err)
+			}
+			for what, ok := range left {
+				if ok(l) {
+					delete(left, what)
+				}
+			}
+		case <-deadline:
+			t.Fatalf("no live event with %v came", waited(left))
+		}
+	}
+}
+
+func waited(left map[string]func(liveEvent) bool) []string {
+	var out []string
+	for what := range left {
+		out = append(out, what)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func subsJSON(client string, subs ...string) string {
@@ -276,8 +319,12 @@ func TestAStreamWithoutAClientGetsNoMarketData(t *testing.T) {
 		t.Fatalf("a refused request subscribed: %+v", st)
 	}
 	ask(t, srv, "POST", "/api/live/subscribe", subsJSON("p1", binanceSub("AUSDT"), `{"symbol":"US:AAPL","provider":"Yahoo","tf":"1D","priority":"watchlist"}`), 200)
-	mine.live(t, "the watchlist row's state", func(l liveEvent) bool { return l.Symbol == "US:AAPL" && l.State == "polling" })
-	mine.live(t, "streaming", func(l liveEvent) bool { return l.State == "streaming" })
+	// The row is polling as soon as it is subscribed, and Binance's stream opens on goroutines of the hub's:
+	// either may be told first.
+	mine.each(t, map[string]func(liveEvent) bool{
+		"the watchlist row's state": func(l liveEvent) bool { return l.Symbol == "US:AAPL" && l.State == "polling" },
+		"streaming":                 func(l liveEvent) bool { return l.Symbol == "BINANCE:AUSDT" && l.State == "streaming" },
+	})
 	waitUntil(t, "a bar to go out", func() bool { return f.Push("ausdt@kline_1m", 60, 5, 1) == 1 })
 	mine.live(t, "the bar", func(l liveEvent) bool { return len(l.Bars) == 1 && !l.Poll })
 	ask(t, srv, "PATCH", "/api/state", `{"theme":"light"}`, 200)
