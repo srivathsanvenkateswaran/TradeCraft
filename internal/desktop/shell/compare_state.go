@@ -58,6 +58,9 @@ type cmpItem struct {
 	resume bool
 	// refreshing is whether the load under way loads a compare that has bars again (refreshCompare).
 	refreshing bool
+	// missing is what came after bars were found missing, and during what was put on the bars since the
+	// refresh under way was asked for: both go on the bars it brings (liveChart has the same two).
+	missing, during []live.Update
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
 	load     loader.Loader[*loaded]
@@ -158,8 +161,9 @@ func (s *Shell) startCompareLoad(it *cmpItem) {
 }
 
 // refreshCompare loads a compare that has bars again, which its tab shown again or bars found missing ask for.
-// The bars, the feed and the compare's state stay as they are until the new bars come; a refresh that fails is
-// logged and changes nothing, so that the next gap or the next show tries again, and the line stays.
+// The bars, the feed and the compare's state stay as they are until the new bars come; a refresh that fails, or
+// brings no bars, is logged and changes nothing: the line stays, and a gap tries
+// again after reloadEvery, or the next show does.
 func (s *Shell) refreshCompare(it *cmpItem) {
 	it.refreshing = true
 	s.queueCompareLoad(it)
@@ -276,6 +280,7 @@ func (s *Shell) stopCompareFeed(it *cmpItem) {
 	it.gen++
 	it.queue = nil
 	it.mu.Unlock()
+	it.missing, it.during = nil, nil
 }
 
 // applyCompares takes what the compares' loads, pages and feeds brought since the last frame and gives the
@@ -287,6 +292,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		return
 	}
 	changed := false
+	var landed []*cmpItem // the compares that a refresh has just brought bars for
 	for _, it := range cs.items {
 		r, ok := it.load.Take()
 		if !ok || r.Label != it.sym+" "+it.key.tf {
@@ -294,8 +300,12 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		}
 		refresh := it.refreshing && it.loaded
 		it.refreshing = false
+		if refresh && r.Err == nil && len(r.Val.data.Bars) == 0 {
+			r.Err = errors.New("no bars came")
+		}
 		if r.Err != nil && refresh {
 			logf("compare %s on %s wasn't loaded again: %v", it.sym, it.key.tf, r.Err)
+			it.during = nil                         // they are on the bars that stay
 			if it.feed == nil && len(it.bars) > 0 { // a hidden tab stopped it, and the refresh was to start it again
 				s.startCompareFeed(it)
 			}
@@ -308,6 +318,14 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 			continue
 		}
 		l := r.Val
+		if cs.paging == it {
+			// The page on its way ends at the first of the bars that go: the new ones are paged on their own.
+			cs.older.stop()
+			cs.paging = nil
+		}
+		if refresh {
+			landed = append(landed, it)
+		}
 		it.bars, it.given, it.provider, it.err, it.loaded = l.data.Bars, nil, l.data.Provider, nil, true
 		it.exhausted = l.reached || len(l.data.Bars) == 0
 		if l.dropped > 0 {
@@ -318,7 +336,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		}
 	}
 	for _, it := range cs.items {
-		if s.mergeCompareLive(gtx, it) {
+		if s.mergeCompareLive(gtx, it, slices.Contains(landed, it)) {
 			changed = true
 		}
 	}
@@ -335,15 +353,22 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 // chart replays: the chart shows only the compare's values at its own display bars, which end at the cut, so
 // nothing after the moment shows, and the bars are there when the replay ends. A bar more than a step after the
 // last one, or a poll that doesn't reach back to it, says that bars are missing: the compare loads again, at
-// most every reloadEvery, as the chart does (liveBars).
-func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
+// most every reloadEvery, as the chart does (liveBars), and what came from there on waits for it. landed is
+// whether a refresh has just brought the item's bars: what came while it was under way goes on them, as on the
+// chart's.
+func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) bool {
 	it.mu.Lock()
 	queue := it.queue
 	it.queue = nil
 	it.mu.Unlock()
-	if !it.loaded || it.refreshing || len(queue) == 0 || len(it.bars) == 0 {
-		return false // while it loads again, what the feed brought is in what comes
+	if landed {
+		queue = slices.Concat(it.during, it.missing, queue)
+		it.during, it.missing = nil, nil
 	}
+	if !it.loaded || len(it.bars) == 0 || len(queue) == 0 && len(it.missing) == 0 {
+		return false
+	}
+	from := settledBefore(it.bars, landed)
 	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
 	for _, u := range queue {
@@ -352,18 +377,24 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 			continue
 		}
 		last := it.bars[len(it.bars)-1].Time
-		if tfErr == nil && gap(u.Poll, u.Bars[0].Time, kept, last, tf) {
+		// What ends at the last bar or before it isn't after the gap.
+		missing := len(it.missing) > 0 && kept[len(kept)-1].Time > last
+		if !missing && tfErr == nil && gap(u.Poll, u.Bars[0].Time, kept, last, tf) {
 			logf("%s on %s: bars are missing after %s UTC, loading the compare again", it.sym, it.key.tf,
 				time.Unix(last, 0).UTC().Format(time.DateTime))
-			if due := it.reloadAt.Add(reloadEvery); !it.reloadAt.IsZero() && gtx.Now.Before(due) {
-				gtx.Execute(op.InvalidateCmd{At: due})
-				return changed
-			}
-			it.reloadAt = gtx.Now
-			s.refreshCompare(it)
-			return changed
+			missing = true
+		}
+		if missing {
+			it.missing = addUpdate(it.missing, u)
+			continue
+		}
+		if it.refreshing {
+			it.during = addUpdate(it.during, u)
 		}
 		for _, b := range kept {
+			if b.Time < from {
+				continue
+			}
 			k, ok := slices.BinarySearchFunc(it.bars, b.Time, func(c series.Candle, t int64) int {
 				switch {
 				case c.Time < t:
@@ -382,6 +413,14 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 				it.bars = slices.Insert(it.bars, k, b)
 				changed, it.given = true, nil
 			}
+		}
+	}
+	if len(it.missing) > 0 && !it.refreshing {
+		if due := it.reloadAt.Add(reloadEvery); !it.reloadAt.IsZero() && gtx.Now.Before(due) {
+			gtx.Execute(op.InvalidateCmd{At: due})
+		} else {
+			it.reloadAt = gtx.Now
+			s.refreshCompare(it)
 		}
 	}
 	return changed
@@ -405,6 +444,10 @@ func (s *Shell) pageCompares(gtx layout.Context) bool {
 				it.exhausted = true
 			case err != nil:
 				logf("compare %s: older bars: %v", it.sym, err)
+			case len(it.bars) == 0 || p.end != it.bars[0].Time:
+				// It doesn't end where the bars start now: joined, it would leave a hole. It is asked again below,
+				// also when its source had nothing older than what is dropped here.
+				delete(cs.older.ranOut, p.series)
 			case it.provider != "" && p.provider != "" && p.provider != it.provider:
 				it.exhausted = true // another source's bars aren't a continuation
 			default:

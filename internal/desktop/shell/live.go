@@ -3,6 +3,7 @@ package shell
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -48,7 +49,11 @@ type liveChart struct {
 	held time.Time
 	// missing is what came after bars were found missing, kept until a reload brings what is before it.
 	// Like queue, it keeps one socket update per bar time (addUpdate).
-	missing  []live.Update
+	missing []live.Update
+	// during is what the chart has shown since the reload under way was asked for: its answer may be from
+	// before them, so they are applied again over it (applyReload). It is kept as missing is, and empty
+	// while no reload is under way.
+	during   []live.Update
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
 	// quiet is whether the chart is hidden under another that is maximized: its updates ask for no frame.
@@ -101,13 +106,15 @@ func (s *Shell) startFeed(d *chart.Data) {
 	}
 }
 
-// addUpdate appends u to us, or puts it in place of the last one when both are a socket's bar of the same
-// time in the same state: only the latest price of a bar counts. So a window that draws no frames (one
-// that is minimized) keeps one update per bar however many ticks come, and not one per tick.
+// addUpdate appends u to us, or puts it in place of the last one when it has the same bars in the same state:
+// both a socket's bar of one time, or both polls that start at the same bar, the later with no fewer. Only the
+// latest price of a bar counts. So a window that draws no frames (one that is minimized) and a reload that
+// takes long keep one update per bar however many ticks and polls come, and not one per tick.
 func addUpdate(us []live.Update, u live.Update) []live.Update {
 	if n := len(us); n > 0 {
 		last := us[n-1]
-		if !u.Poll && !last.Poll && last.State == u.State && len(last.Bars) == 1 && len(u.Bars) == 1 && last.Bars[0].Time == u.Bars[0].Time {
+		same := last.Poll == u.Poll && last.State == u.State && len(last.Bars) > 0 && len(u.Bars) > 0 && last.Bars[0].Time == u.Bars[0].Time
+		if same && (u.Poll && len(u.Bars) >= len(last.Bars) || !u.Poll && len(last.Bars) == 1 && len(u.Bars) == 1) {
 			us[n-1] = u
 			return us
 		}
@@ -127,7 +134,7 @@ func (s *Shell) stopFeed() {
 	l.gen++
 	l.queue, l.saidIt = nil, false
 	l.mu.Unlock()
-	l.held, l.missing, l.reloaded = time.Time{}, nil, time.Time{}
+	l.held, l.missing, l.during, l.reloaded = time.Time{}, nil, nil, time.Time{}
 	l.reloads.Stop()
 }
 
@@ -140,21 +147,25 @@ func (s *Shell) applyLive(gtx layout.Context) {
 	}
 	l := &s.live
 	var updates []live.Update
+	landed := false
 	if r, ok := l.reloads.Take(); ok {
-		if s.applyReload(r) {
-			// What came after the gap goes on the reloaded bars, as if it had just arrived.
-			updates, l.missing = l.missing, nil
+		if landed = s.applyReload(r); landed {
+			// What came while it was under way, and after the gap, goes on the reloaded bars, as if it had just
+			// arrived.
+			updates, l.missing = slices.Concat(l.during, l.missing), nil
 		}
+		l.during = nil
 	}
 	l.mu.Lock()
-	if len(l.queue) > 0 && rebuiltOnUpdate(s.chart.Type()) {
+	// The reload has rebuilt the display bars: what waits for that goes with it.
+	if len(l.queue) > 0 && rebuiltOnUpdate(s.chart.Type()) && !landed {
 		if l.held.IsZero() {
 			l.held = gtx.Now
 		}
 		if due := l.held.Add(rebuiltEvery); gtx.Now.Before(due) {
 			l.mu.Unlock()
 			gtx.Execute(op.InvalidateCmd{At: due})
-			s.liveBars(gtx, updates)
+			s.liveBars(gtx, nil, false)
 			return
 		}
 	}
@@ -165,7 +176,7 @@ func (s *Shell) applyLive(gtx layout.Context) {
 	for _, u := range queue {
 		s.liveState(u)
 	}
-	s.liveBars(gtx, append(updates, queue...))
+	s.liveBars(gtx, append(updates, queue...), landed)
 }
 
 // rebuiltOnUpdate is whether a live update rebuilds every display bar of chart type t from all raw bars:
@@ -177,7 +188,11 @@ func rebuiltOnUpdate(t chart.Type) bool { return t.PriceOnly() || t == chart.Ran
 // and the one after a socket opens) whose oldest bar is after it, means bars are missing: that update and those after it wait in missing, and the chart is
 // loaded again (reload). The rest are given to the chart, the last bar for each time, oldest first,
 // leaving out those the chart has already: a quiet market's polls draw nothing.
-func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
+//
+// landed is whether a reload has just put its bars on the chart, which updates may be older or newer than.
+// Those of its last bar and after it are applied. A bar before that had closed when the source answered, so
+// the reload has its close, while the last that came of it may be from before a socket dropped.
+func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool) {
 	l := &s.live
 	d := s.chart.Data()
 	if d == nil || len(d.Bars) == 0 {
@@ -192,6 +207,8 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 		tf, tfErr = series.ParseTf(d.Tf)
 	}
 	last := d.Bars[len(d.Bars)-1].Time
+	from := settledBefore(d.Bars, landed)
+	reloading := l.reloads.Busy()
 	var bars []series.Candle
 	for _, u := range updates {
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
@@ -210,9 +227,14 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 			l.missing = addUpdate(l.missing, u)
 			continue
 		}
-		bars = append(bars, kept...)
+		if reloading {
+			l.during = addUpdate(l.during, u)
+		}
 		for _, b := range kept {
 			last = max(last, b.Time)
+			if b.Time >= from {
+				bars = append(bars, b)
+			}
 		}
 	}
 	if len(l.missing) > 0 {
@@ -233,6 +255,15 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 		s.chart.UpdateLastBar(b, nil)
 	}
 	s.barsApplied()
+}
+
+// settledBefore is the time from which live updates go on bars that a reload has just brought (landed): that of
+// their last bar. Without a reload it is before every bar.
+func settledBefore(bars []series.Candle, landed bool) int64 {
+	if !landed || len(bars) == 0 {
+		return math.MinInt64
+	}
+	return bars[len(bars)-1].Time
 }
 
 // gap is whether an update with bars kept (those with a price) comes after bars that are missing from a
@@ -296,6 +327,9 @@ func (s *Shell) reload(gtx layout.Context) {
 		return
 	}
 	l.reloaded = gtx.Now
+	l.mu.Lock()
+	l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
+	l.mu.Unlock()
 	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
 	l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
 		return s.fetch(ctx, symbol, tf, bars, utc)
