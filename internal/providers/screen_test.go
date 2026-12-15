@@ -39,6 +39,7 @@ type screenNet struct {
 	paths     []string
 	nasdaq    []map[string]any
 	snapshots map[string]float64 // Alpaca's last trade by ticker
+	traded    map[string]string  // its time, RFC 3339; today's when left out
 	grouped   map[string][]map[string]any
 	coins     int
 }
@@ -76,7 +77,11 @@ func withScreenNet(t *testing.T, keys testKeys, n *screenNet) {
 			out := map[string]any{}
 			for _, s := range strings.Split(q.Get("symbols"), ",") {
 				if px, ok := n.snapshots[s]; ok {
-					out[s] = map[string]any{"latestTrade": map[string]any{"p": px}, "dailyBar": map[string]any{"c": px, "v": 1234},
+					at, ok := n.traded[s]
+					if !ok {
+						at = screenNow().UTC().Format(time.RFC3339)
+					}
+					out[s] = map[string]any{"latestTrade": map[string]any{"p": px, "t": at}, "dailyBar": map[string]any{"c": px, "v": 1234},
 						"prevDailyBar": map[string]any{"c": px / 1.01}}
 				}
 			}
@@ -202,21 +207,37 @@ func TestUSUniverseFromNasdaq(t *testing.T) {
 }
 
 func TestUSPricesOverlaidFromAlpaca(t *testing.T) {
-	n := &screenNet{nasdaq: usRows, snapshots: map[string]float64{"AAPL": 263, "MSFT": 481, "XOM": 111, "TINY": 3.1}}
+	n := &screenNet{nasdaq: usRows, snapshots: map[string]float64{"AAPL": 263, "MSFT": 481, "XOM": 111, "TINY": 3.1},
+		traded: map[string]string{"TINY": "2026-12-01T15:00:00Z"}}
 	withScreenNet(t, testKeys{"alpaca/keyId": "PKMADEUP", "alpaca/secretKey": madeUpKey}, n)
 	p, err := Screen(context.Background(), market.ScreenQuery{Market: "us"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// On the IEX feed only the price: IEX's volume is a few percent of the day's, and its last close isn't the
+	// official one, so the volume stays Nasdaq's and the change is from Nasdaq's previous close.
 	r, _ := rowOf(p, "US:AAPL")
-	if r.Values["close"] != 263 || math.Abs(r.Values["change"]-1) > 1e-9 || r.Values["market_cap"] != 3.9e12 {
+	prev := 262.10 / 1.008
+	if r.Values["close"] != 263 || math.Abs(r.Values["change"]-(263/prev-1)*100) > 1e-9 || r.Values["volume"] != 4e7 || r.Values["market_cap"] != 3.9e12 {
 		t.Errorf("%+v", r)
 	}
-	if p.Fresh.Kind != series.LivePartial || p.Fresh.Source != "Alpaca" {
+	// A trade of another day isn't today's price.
+	tiny, _ := rowOf(p, "US:TINY")
+	if tiny.Values["close"] != 3 {
+		t.Errorf("a stale trade overlaid: %+v", tiny)
+	}
+	// Not every price is Alpaca's, so the page is as current as the worse of the two.
+	if p.Fresh.Kind != series.UnknownDelay {
 		t.Errorf("fresh %+v", p.Fresh)
 	}
-	// One snapshot request for the four.
-	if a := n.asked("data.alpaca.markets/v2/stocks/snapshots"); a != 1 {
+	delete(n.traded, "TINY")
+	clearScreens()
+	p, _ = Screen(context.Background(), market.ScreenQuery{Market: "us"})
+	if p.Fresh.Kind != series.LivePartial || p.Fresh.Source != "Alpaca" {
+		t.Errorf("every price Alpaca's: fresh %+v", p.Fresh)
+	}
+	// One snapshot request for the four, each time.
+	if a := n.asked("data.alpaca.markets/v2/stocks/snapshots"); a != 2 {
 		t.Errorf("%d snapshot requests", a)
 	}
 }

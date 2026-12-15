@@ -313,13 +313,19 @@ func massiveUniverse(ctx context.Context) (universe, error) {
 
 // alpacaSnapshot is a stock's latest trade and day as Alpaca's snapshot has them.
 type alpacaSnapshot struct {
-	LatestTrade  struct{ P float64 } `json:"latestTrade"`
+	LatestTrade struct {
+		P float64
+		T string
+	} `json:"latestTrade"`
 	DailyBar     struct{ C, V float64 }
 	PrevDailyBar struct{ C float64 }
 }
 
 // alpacaOverlay puts Alpaca's snapshots over u's prices, 200 symbols a request, when its key is set and it
-// doesn't rest. The universe's freshness is then Alpaca's where every row has one, else the worse of the two.
+// doesn't rest: a price only from a trade of today in New York. On the free IEX feed that is all it takes, as
+// IEX's volume is a few percent of the day's and its last close isn't the official one: the volume stays the
+// universe's, and the change is from the universe's previous close. On SIP the day's volume and previous close
+// are the consolidated ones. The universe's freshness is Alpaca's when every price is, else the worse of the two.
 func alpacaOverlay(ctx context.Context, u *universe) {
 	k := feedConfig().alpaca
 	if k == nil || len(u.rows) == 0 {
@@ -328,7 +334,9 @@ func alpacaOverlay(ctx context.Context, u *universe) {
 	if _, resting := RestOf("alpaca"); resting {
 		return
 	}
-	feed := cmp.Or(k.Feed, "iex")
+	feed := strings.ToLower(cmp.Or(k.Feed, "iex"))
+	ny, _ := time.LoadLocation("America/New_York")
+	today := screenNow().In(ny).Format("2006-01-02")
 	headers := map[string]string{"APCA-API-KEY-ID": k.KeyID, "APCA-API-SECRET-KEY": k.SecretKey}
 	overlaid := 0
 	for i := 0; i < len(u.rows); i += 200 {
@@ -344,16 +352,26 @@ func alpacaOverlay(ctx context.Context, u *universe) {
 		}
 		for _, r := range part {
 			s, ok := snaps[strings.TrimPrefix(r.Symbol, "US:")]
-			if !ok || s.LatestTrade.P == 0 {
+			at, err := time.Parse(time.RFC3339Nano, s.LatestTrade.T)
+			if !ok || s.LatestTrade.P == 0 || err != nil || at.In(ny).Format("2006-01-02") != today {
 				continue
+			}
+			prev := 0.0
+			if c, ok := r.Values["close"]; ok {
+				if chg, ok := r.Values["change"]; ok && chg != -100 {
+					prev = c / (1 + chg/100)
+				}
+			}
+			if feed != "iex" {
+				prev = s.PrevDailyBar.C
+				if s.DailyBar.V > 0 {
+					set(r, "volume", s.DailyBar.V)
+				}
 			}
 			overlaid++
 			set(r, "close", s.LatestTrade.P)
-			if s.DailyBar.V > 0 {
-				set(r, "volume", s.DailyBar.V)
-			}
-			if s.PrevDailyBar.C != 0 {
-				set(r, "change", (s.LatestTrade.P/s.PrevDailyBar.C-1)*100)
+			if prev != 0 {
+				set(r, "change", (s.LatestTrade.P/prev-1)*100)
 			}
 		}
 	}
