@@ -112,6 +112,10 @@ Your own keys for the sources that take one (README, "Your own data feed"). No a
 
 `/api/health` has `keyStore: { backend, error }`, with `error` when the store couldn't be read.
 
+`DELETE /api/sources/{id}` deletes the bars that source fetched from the bar store (`data/cache/bars/<id>`) before it removes the key; when some can't be deleted yet (Windows, while another process reads one), the answer is a `500` that says so, and the next start deletes the rest. A `PUT` clears where the source's symbols were found to begin.
+
+`/api/health` has `bars: { size, fill }` while the bar store is open: `size` in bytes, counted in whole 4 KB blocks, and `fill` the background fill's fetch under way, `[{ Symbol, Source, From, To, Done }]` with `From` and `To` in seconds since 1970 and `Done` from 0 to 1, or `null`.
+
 ## Alerts and webhooks
 
 Alerts run inside the app every 15 seconds, as long as it's running.

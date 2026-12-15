@@ -138,8 +138,41 @@ before OANDA's 2005. Those pages say `provider: "Yahoo"`. An `OANDA:` symbol, wh
 stops at 2005.
 
 These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
-one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
-loads out of the cache. Keeping them on disk is the data design's bar store, later.
+one fetch, so a replay doesn't push the charts' loads out of the cache. The bar store keeps them on disk.
+
+## The bar store
+
+`internal/barstore` keeps closed bars in `data/cache/bars/<source>/<symbol>/<interval>/`, a file a month,
+and daily bars a file a decade (the format is in `month.go`). `internal/providers/store.go` puts it behind
+the chains: a link whose source is kept reads it first, and its source is asked only for what it lacks.
+
+| Source | Kept as | Intervals | What its answer tells the store |
+|---|---|---|---|
+| Binance | `binance`, or `binance-us` for what Binance.US answered | 1s, 1m, 1h, 1D, and longer ones built from them (Binance's own 3m to 12h, 3D, 1W and 1M stay its own) | The newest bars before an end: older ones there unless the last page came short, which is where the symbol begins |
+| Binance futures | `binance-futures` | as Binance, from 1m | as Binance |
+| Bybit | `bybit` | 1m, 1h, 1D | as Binance |
+| Coinbase | `coinbase` | 1m, 1h, 1D | Its windows hold all bars there are in them; it never says where a symbol begins |
+| OANDA | `oanda` | 1m, 1h, 1D | The newest `count` before `to`; candles without `mid` stay unknown; fewer than `count` is the first bar, unless it is at OANDA's 2005 |
+| Yahoo | `yahoo` | 1D only | `range=` has older days than it sent; a window has all its days. Rows without an open, close, high or low stay unknown. It begins at `firstTradeDate` |
+| Binance Vision | `binance-vision` | 1m, 1h, 1D | Whole months that are over |
+| Tiingo, Massive (background) | `tiingo`, `massive` | 1D | The fill's answers: Tiingo all days from its start, Massive two years |
+
+Bars within the day from Yahoo aren't kept: Yahoo has them for 7 to 730 days, and a chart from the store
+would reach further back than one without it. Kraken, BloFin, Nasdaq, Deriv, Alpaca, Polygon, Upstox and
+Angel One aren't kept yet.
+
+A chart from the store is the series its source would have sent: the store's bars cut to as many as the
+source asks for (Binance's limit and one bar, OANDA's 5,000, Coinbase's windows until it has enough,
+Yahoo's 20 years or its window) and built to the chart's interval by the same `finishTf`. A newest bar
+that differs from the kept one by more than half a percent (a split) deletes the symbol's bars at that
+source and asks for the chart again. `TestTheStoreChangesNoChart` loads 13 symbols on 30 intervals with the
+store and without, first and second loads and pages before a time, and compares them.
+
+The fill (`barstore.Filler`) asks Tiingo and Massive, at backfill priority, for the holes in the last 30
+years of the daily bars of the US stocks charted or backtested, a chart's first. A page of a Binance
+symbol's history that the store can't answer asks Binance Vision for up to four monthly files that are
+over, one at a time with a second between them; Binance's link reads those where it has none of its own.
+Removing a key deletes `data/cache/bars/<id>`; what Windows wouldn't let go is deleted at the next start.
 
 ## Trading days in indicators
 
