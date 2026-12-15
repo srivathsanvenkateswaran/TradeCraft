@@ -474,6 +474,32 @@ func (w *world) editLayouts(actor int) (patch map[string]json.RawMessage, chosen
 	if len(drawings) > 0 {
 		patch["drawings"] = state.Join(drawings)
 	}
+	// Nobody deletes the last layout that it has: the shell puts an Unnamed one in its place
+	// (layouts.Delete), so an app that has had layouts never shows charts that are in none.
+	var has []string
+	view := func(st *state.State) { has = st.Layouts.Keys() }
+	if actor < 2 {
+		w.pages[actor].s.View(view)
+	} else {
+		w.store.View(view)
+	}
+	left := len(has)
+	for id, v := range layouts {
+		switch there := slices.Contains(has, id); {
+		case string(v) == "null" && there:
+			left--
+		case string(v) != "null" && !there:
+			left++
+		}
+	}
+	if len(has) > 0 && left == 0 {
+		for id, v := range layouts {
+			if string(v) == "null" {
+				delete(layouts, id)
+				delete(chosen, "l:"+id)
+			}
+		}
+	}
 	if len(layouts) > 0 {
 		patch["layouts"] = state.Join(layouts)
 	}
