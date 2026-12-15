@@ -38,13 +38,16 @@ static int tcLights(NSWindow *w, CGFloat x, CGFloat y) {
 	NSArray<NSButton *> *bs = @[close, mini, zoom];
 	for (NSUInteger i = 0; i < bs.count; i++) {
 		NSButton *b = bs[i];
-		b.hidden = NO;
+		if (b.hidden) {
+			b.hidden = NO;
+		}
 		NSView *bar = b.superview;
 		if (bar != nil) {
 			NSRect f = b.frame;
-			f.origin.x = x + step * i;
-			f.origin.y = bar.isFlipped ? y : bar.frame.size.height - y - f.size.height;
-			[b setFrameOrigin:f.origin];
+			NSPoint to = NSMakePoint(x + step * i, bar.isFlipped ? y : bar.frame.size.height - y - f.size.height);
+			if (to.x != f.origin.x || to.y != f.origin.y) {
+				[b setFrameOrigin:to];
+			}
 		}
 		shown++;
 	}
@@ -97,11 +100,17 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 		if (w == nil) {
 			return;
 		}
-		if ((w.styleMask & NSWindowStyleMaskFullScreen) == 0) {
+		// Only what differs is set: Install runs after every app.ConfigEvent, and a set that changes nothing
+		// must not make AppKit lay the window out again and Gio configure it again.
+		if ((w.styleMask & (NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)) == 0) {
 			w.styleMask |= NSWindowStyleMaskFullSizeContentView;
 		}
-		w.titlebarAppearsTransparent = YES;
-		w.titleVisibility = NSWindowTitleHidden;
+		if (!w.titlebarAppearsTransparent) {
+			w.titlebarAppearsTransparent = YES;
+		}
+		if (w.titleVisibility != NSWindowTitleHidden) {
+			w.titleVisibility = NSWindowTitleHidden;
+		}
 		tcTell(viewRef, w, tcLights(w, lx, ly));
 		tcReadDisplays();
 		if (objc_getAssociatedObject(w, &tcInstalledKey) != nil) {
