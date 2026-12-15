@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/hub"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 	"tradecraft/internal/state"
 )
 
@@ -343,7 +344,7 @@ func (m *Manager) open(ctx context.Context, feed Feed, st *stream) {
 	st.cancel = cancel
 	m.mu.Unlock()
 	if st.win != nil {
-		m.checkStream(st)
+		m.checkStream(st, true) // the bars that closed while the app was down, or since the alert was made
 	}
 }
 
@@ -387,6 +388,7 @@ func (m *Manager) onUpdate(st *stream, u hub.Update) {
 		return
 	}
 	foreign := u.Poll && u.Source != "" && u.Source != st.provider // another source's bars, maybe another instrument's: load the window again
+	catchUp := u.Gap || st.win == nil                              // the bars after a gap are ones missed
 	if st.win == nil || foreign {
 		reload = true
 	} else if _, again := st.win.apply(u); again {
@@ -404,7 +406,7 @@ func (m *Manager) onUpdate(st *stream, u hub.Update) {
 	}
 	st.win.fresh = u.Fresh
 	st.win.k.trim(want)
-	m.checkStream(st)
+	m.checkStream(st, catchUp)
 }
 
 // pick is the bar an alert fires on in a check, if any.
@@ -443,7 +445,7 @@ func lastFired(a *backtest.Object, list bool, symbol string) (float64, bool) {
 // for an alert that has never been checked) that its conditions hold on and its trigger lets it fire on. The last
 // bar is forming, and Once Per Bar Close doesn't look at it. A bar it has fired on before is passed over, so
 // that bars checked again after a crash or a gap fire nothing twice. It only reads a.
-func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.Time) (p pick) {
+func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.Time, catchUp bool) (p pick) {
 	p.at = -1
 	if j.err != nil {
 		p.err = j.err
@@ -475,11 +477,15 @@ func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.
 	if to, ok := checkedTo(a, list, symbol); ok {
 		lo, _ = slices.BinarySearchFunc(bars, int64(to)+1, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
 	}
-	// After a long downtime only the last day's bars count, as TradingView fires nothing older: a bar counts
-	// when it closed (the next one opened) within maxMissedAge.
-	cutoff := now.Add(-maxMissedAge).Unix()
-	for lo < last && lo >= 0 && bars[lo+1].Time <= cutoff {
-		lo++
+	// Bars checked again after the app was down, or a stream was, count only when they closed within
+	// maxMissedAge, as TradingView fires nothing older. The last closed bar always counts: Once Per Bar Close
+	// fires on it, however late the next bar's first trade comes (a holiday Monday, a month whose 1st is a
+	// weekend). In normal running nothing is cut.
+	if catchUp {
+		cutoff := now.Add(-maxMissedAge)
+		for lo >= 0 && lo < last-1 && closedAt(symbol, j.tf, bars, lo).Before(cutoff) {
+			lo++
+		}
 	}
 	floor, fired := lastFired(a, list, symbol)
 	for i := max(lo, 0); i <= hi; i++ {
@@ -506,7 +512,7 @@ func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.
 // checkStream checks st's alerts on its window: each on the bars after what it was checked to. The conditions
 // are worked out on copies without m.mu, and again with it for an alert that was edited meanwhile. The caller
 // holds st.mu.
-func (m *Manager) checkStream(st *stream) {
+func (m *Manager) checkStream(st *stream, catchUp bool) {
 	w := st.win
 	if w == nil || len(w.k.bars) < 2 {
 		return
@@ -548,7 +554,7 @@ func (m *Manager) checkStream(st *stream) {
 	picks := make([]pick, len(members))
 	for i, a := range copies {
 		m.judged.Add(1)
-		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now, e.env()), members[i].list != "", st.symbol, now)
+		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now, e.env()), members[i].list != "", st.symbol, now, catchUp)
 	}
 	e.offline = true
 	if m.afterJudge != nil {
@@ -564,7 +570,7 @@ func (m *Manager) checkStream(st *stream) {
 		}
 		p := picks[i]
 		if m.edits != edits { // an edit came in, or fire let go of m.mu while a webhook was sent
-			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now)
+			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now, catchUp)
 		}
 		changed := setCheckedTo(a, mb.list != "", st.symbol, closed)
 		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && m.withinMinute(a) {
@@ -724,7 +730,7 @@ func (m *Manager) checkSymbol(symbol, tf string, bars []series.Candle, fresh ser
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.win = &window{k: kept{id: symbol, bars: slices.Clone(bars)}, fresh: fresh}
-	m.checkStream(st)
+	m.checkStream(st, false)
 	return nil
 }
 
@@ -779,4 +785,16 @@ func (m *Manager) earningsLoop(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// closedAt is when bar i of bars closed: for a daily or longer bar, the exchange's last close in its period by
+// the trading calendar, when that is known; otherwise when the next bar opened.
+func closedAt(symbol, tf string, bars []series.Candle, i int) time.Time {
+	next := time.Unix(bars[i+1].Time, 0)
+	if t, _ := series.ParseTf(tf); t.Seconds >= 86400 {
+		if at, ok := sessions.For(symbol).LastClose(time.Unix(bars[i].Time, 0), next); ok {
+			return at
+		}
+	}
+	return next
 }
