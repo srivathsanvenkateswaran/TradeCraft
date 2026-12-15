@@ -531,6 +531,47 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 62905745, wit
 
 Both are inside the overview's bounds (no frame but the clock's while idle; panning frame p99 at most 8 ms).
 
+### Stage 3: paths kept between frames
+
+The window lays out every frame in full, and only the charts' bodies and legends were recorded into op lists
+that last. Everything else, the window's icons, its rounded buttons, the corners of each chart, the price
+axes' label boxes and the shadow of the navigation buttons, was recorded into the frame's own ops. Gio v0.10.3
+keeps a path's vertex buffer under the op list it is in, its place there and the list's version, and frees it
+after a frame that doesn't draw it, so each of those was a new Metal buffer, made and freed again, in every
+frame. With 16 charts that was 135 to 151 new paths in a frame in which nothing moved, and up to 257 when the
+pointer moved (with the navigation buttons showing, 219 in a still frame). The CPU profile of the pointer
+moving over one of 16 charts had about 4 s of 10 in Metal's `newBuffer` and `CFRelease`.
+
+Package `kept` now records each such path once, into an op list of its own that is never reset, under a key
+of everything it is made from: an icon and its size, a rounded rectangle, a corner of a ring, an ellipse. It
+is drawn with the same coordinates and transform as before, so its pixels are the same: on this Mac all 662
+images of `TestGolden` (chart, kit, shell, tabs), drawn with `-golden-local` before and after, are identical to
+the last channel value. `TestAMovingPointerMakesFewNewPaths` (shell) counts the new paths of each frame with
+`kittest.Paths`: none in a frame in which nothing moved, and at most 32 in one in which the pointer moved
+(measured: at most 26, 3 on average). What is still new is what shows a new value: the crosshair's time
+label, a label box where the pointer hasn't been yet, and glyphs of the legends' values, which the chart keeps
+but Gio forgets after a frame that doesn't draw them.
+
+Measured on 2026-12-16 on the reference M4 at commit 0bc5865c (stage 3's PR 12, which has `-sync-click`)
+before and with this change on top, with `caffeinate -di tradecraft-desktop -shell -fixture … -sync-click
+-grid 16c4`: the click run as `perf.sh grid` has it, and a pointer run of the same window that clicks once to
+bring the charts to the same moment and then moves the pointer across the last chart in every frame, without
+clicking, so that the other 15 show the synced crosshair. The pointer run is a local change to `-sync-click`
+for this measurement and isn't in the repository. Before and after ran in turn, four times each, with the load
+average beside each run; the machine was shared with other agents. Frame is layout and submission, in ms:
+
+| Run | Load | Frame p50 | Frame p99 | Build p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Pointer, before | 3.6, 3.9, 3.6, 5.1 | 5.93, 6.23, 6.45, 6.47 | 7.68, 8.38, 18.19, 8.38 | 1.44, 1.15, 3.11, 1.16 |
+| Pointer, after | 3.7, 4.3, 6.2, 5.1 | 2.85, 4.45, 2.73, 4.75 | 4.53, 5.75, 6.05, 5.96 | 1.40, 1.27, 1.18, 1.34 |
+| Time-synced click, before | 3.7, 4.0, 5.7, 4.6 | 6.81, 6.88, 6.82, 6.82 | 8.27, 8.59, 8.44, 8.44 | 1.72, 1.75, 1.73, 1.59 |
+| Time-synced click, after | 3.9, 3.9, 5.6, 4.5 | 4.58, 4.47, 4.57, 4.69 | 6.13, 6.03, 6.11, 6.11 | 1.70, 1.63, 1.78, 1.73 |
+
+Both are inside their bounds now: the pointer over one of 16 charts at most 8 ms, a time-synced click at most
+12 ms. The click still builds each other chart's body once (1.00 body builds per chart and click). In the
+pointer run's profile after the change, Metal's buffer calls fell from about 2.2 s to about 1.1 s of the 10 s
+(at a load of about 4); what is left is the legends' glyphs.
+
 ### Stage 3: an inactive tab
 
 Not measured yet. The overview's bound is at most 40 MB over the window without it for an inactive tab with 4 charts (P). On 2026-12-15, when the tabs were built, the reference Mac's display was asleep and Gio can't open a window then, so the run is still to do: on a temp `-home` with `-port 0`, one window with a tab of 4 charts, read its footprint once it has loaded; add 4 more tabs of 4 charts each, show each once so that it loads, go back to the first, and read the footprint again after 20 s. A fifth of the difference is one inactive tab. What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). A hidden tab keeps its bars, so its charts cost what the table above gives a chart of 3,000 bars: about 133 MB for 16, some 8 MB each.

@@ -1,0 +1,72 @@
+<!--
+  The per-user MSI of the desktop app. package.ps1 -Msi builds it with WiX 5 and passes:
+
+    Version   x.y.z, without a release candidate's suffix, which Windows Installer has no place for
+    BundleId  the AppUserModelID, the same id as the Mac app's bundle (internal/desktop/autostart.ID)
+    Exe       the built tradecraft.exe
+    Root      the repository's root
+    Notices   THIRD_PARTY_NOTICES.txt
+
+  It installs for the user who runs it and needs no administrator. Nothing here names the data folder
+  (%AppData%\TradeCraft), so an upgrade and an uninstall leave it as it is.
+
+  A running TradeCraft is closed by Windows Installer itself through the Restart Manager, which sends the
+  app's windows WM_QUERYENDSESSION and WM_ENDSESSION; internal/desktop/quit answers them.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The UpgradeCode ties every version together. It never changes; a test holds it. -->
+  <Package Name="TradeCraft" Manufacturer="TradeCraft contributors" Version="$(Version)"
+           UpgradeCode="F0B58316-5265-4900-B740-14DBFB2AB58E" Scope="perUser" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="TradeCraft" Manufacturer="TradeCraft contributors" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- 0.1.0-rc.1 and 0.1.0 are both 0.1.0 here, so the same version counts as an upgrade. The old version
+         is removed inside the installation's transaction: when the new one fails, the old one comes back. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer TradeCraft is already installed." />
+
+    <Icon Id="TradeCraft.ico" SourceFile="$(Root)/build/release/icons/tradecraft.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TradeCraft.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://srivathsanvenkateswaran.github.io/TradeCraft/" />
+    <!-- The ArtCraft launcher finds the exe through the uninstall entry's InstallLocation. -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+
+    <!-- Run silently, Windows Installer restarts the PC by itself when a file it replaces is in use, if only by
+         a virus scanner. With this it never does: it returns 3010, and the file is replaced at the next start. -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
+
+    <!-- There is nothing to choose, so Settings › Apps offers no Modify, and no Repair beside the Uninstall:
+         a new install of the .msi does what a repair would. -->
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="TradeCraft" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="TradeCraft">
+      <!-- In a user's profile a component's key path is a value under HKCU, and each folder it makes has a
+           RemoveFolder, which deletes it only when it is empty (ICE38 and ICE64). WiX makes no GUID for a
+           component with files and such a key path, so they are written here and stay as they are. -->
+      <Component Id="Program" Directory="INSTALLFOLDER" Guid="E3084AB4-657A-4D4C-BCAE-7F88F3C6DB17">
+        <RegistryValue Root="HKCU" Key="Software\TradeCraft" Name="Program" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="Exe" Source="$(Exe)" Name="tradecraft.exe" />
+        <File Id="LicenseMIT" Source="$(Root)/LICENSE-MIT" />
+        <File Id="LicenseApache" Source="$(Root)/LICENSE-APACHE" />
+        <File Id="Notice" Source="$(Root)/NOTICE" />
+        <File Id="ThirdPartyNotices" Source="$(Notices)" Name="THIRD_PARTY_NOTICES.txt" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+      <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="FC6D369A-9B5E-4194-A96D-4E2717D67E7C">
+        <RegistryValue Root="HKCU" Key="Software\TradeCraft" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <Shortcut Id="StartMenu" Name="TradeCraft" Target="[INSTALLFOLDER]tradecraft.exe" WorkingDirectory="INSTALLFOLDER" Icon="TradeCraft.ico">
+          <!-- Windows shows the app's notifications and groups its windows under this id. -->
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="$(BundleId)" />
+        </Shortcut>
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

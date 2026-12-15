@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/series"
 )
 
@@ -183,7 +184,7 @@ func (c *Chart) pickTimeTag(gtx layout.Context, f *frame) {
 	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
 	x1, box := f.timeTagBox(f.view.X(float64(i)), float64(scale.Round(w)))
 	rad := f.px(2)
-	paint.FillShape(gtx.Ops, pickLineColor, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, pickLineColor, kept.RRect(clip.RRect{Rect: box, SE: rad, SW: rad}))
 	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
 	c.axisText(gtx, s, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, c.Theme.SmallWeight, f.px(x1+timePadX), f.bottom()+scale.Round(base))
 }
