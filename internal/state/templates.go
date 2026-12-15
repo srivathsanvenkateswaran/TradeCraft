@@ -71,3 +71,7 @@ func (t ChartTemplate) clone() ChartTemplate {
 // CloneIndicators is a copy of is that shares nothing with it: every key of each entry, the line styles and
 // the keys the build doesn't know included. nil stays nil.
 func CloneIndicators(is []Indicator) []Indicator { return cloneSlice(is, Indicator.clone) }
+
+// CloneStyle is a copy of s that shares nothing with it, the keys the build doesn't know included. nil stays
+// nil.
+func CloneStyle(s *Style) *Style { return s.clone() }
