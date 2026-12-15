@@ -18,6 +18,7 @@ var (
 	lse    = newLSE()
 	xetra  = newXetra()
 	tokyo  = newTokyo()
+	asx    = newASX()
 	forex  = newForex()
 	crypto = &spec{id: "CRYPTO", always: true}
 )
@@ -114,8 +115,17 @@ func newUS() *spec {
 2027-07-05 Independence Day (observed)
 2027-09-06 Labor Day
 2027-11-25 Thanksgiving Day
-2027-12-24 Christmas Day (observed)`),
-		cal: Calendar{Years: []int{2025, 2026, 2027},
+2027-12-24 Christmas Day (observed)
+2028-01-17 Martin Luther King, Jr. Day
+2028-02-21 Washington's Birthday
+2028-04-14 Good Friday
+2028-05-29 Memorial Day
+2028-06-19 Juneteenth
+2028-07-04 Independence Day
+2028-09-04 Labor Day
+2028-11-23 Thanksgiving Day
+2028-12-25 Christmas Day`),
+		cal: Calendar{Years: []int{2025, 2026, 2027, 2028},
 			Source: "https://www.nyse.com/trade/hours-calendars; 2025: https://ir.theice.com/press/news-details/2022/NYSE-Group-Announces-2023-2024-and-2025-Holiday-and-Early-Closings-Calendar/default.aspx",
 			Read:   "2026-12-15"},
 	}
@@ -125,7 +135,9 @@ func newUS() *spec {
 2025-12-24 Early close
 2026-11-27 Early close
 2026-12-24 Early close
-2027-11-26 Early close`,
+2027-11-26 Early close
+2028-07-03 Early close
+2028-11-24 Early close`,
 		pre, seg{hm(9, 30), hm(13, 0), Open}, seg{hm(13, 0), hm(17, 0), PostMarket})
 	return s
 }
@@ -188,20 +200,47 @@ func newNSE() *spec {
 			Source: "https://nsearchives.nseindia.com/content/circulars/CMTR65587.pdf; https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf; https://nsearchives.nseindia.com/content/circulars/CMTR72260.pdf",
 			Read:   "2026-12-15"},
 	}
-	s.special["2025-10-21"] = []seg{{hm(13, 45), hm(14, 45), Open}}
+	// 2025-10-21: https://nsearchives.nseindia.com/content/circulars/CMTR70319.pdf (NSE/CMTR/70319): pre-open 13:30
+	// to 13:45, normal market 13:45 to 14:45.
+	s.special["2025-10-21"] = []seg{{hm(13, 30), hm(13, 45), PreMarket}, {hm(13, 45), hm(14, 45), Open}}
 	s.names["2025-10-21"] = "Diwali Muhurat trading"
+	// The Union Budget is presented on a Saturday or a Sunday and the market sits for it, "as per the standard
+	// market timings": pre-open 09:00, normal market 09:15 to 15:30.
+	//   2025-02-01 (Saturday): https://nsearchives.nseindia.com/content/circulars/CMTR65729.pdf (NSE/CMTR/65729)
+	//   2026-02-01 (Sunday):   https://nsearchives.nseindia.com/content/circulars/CMTR72349.pdf (NSE/CMTR/72349)
+	for _, d := range []string{"2025-02-01", "2026-02-01"} {
+		s.special[d] = []seg{{hm(9, 0), hm(9, 15), PreMarket}, {hm(9, 15), hm(15, 30), Open}}
+		s.names[d] = "Union Budget session"
+	}
 	s.special["2026-11-08"] = []seg{{hm(14, 5), hm(14, 20), PreMarket}, {hm(14, 20), hm(15, 30), Open}}
 	s.names["2026-11-08"] = "Diwali Muhurat trading"
 	return s
 }
 
-// BSE: its hours are NSE's (09:15 to 15:30, pre-open from 09:00), but that is not read from BSE: its
-// notices (bseindia.com/static/markets/marketinfo/listholi) answered 403 to an automated read, and the
-// circular's text was not available elsewhere. It has no holiday table, so it answers from the regular
-// week with Known false. Its days are usually NSE's, which is not a reason to copy them.
+// BSE: hours 09:00 pre-open, 09:15 to 15:30 (its Equity Master Circular, seen through a search index only). BSE's
+// own pages (bseindia.com/static/markets/marketinfo/listholi) answered 403 to an automated read, so its 2026
+// list is NSE's, which the review of this package saw BSE publish identically (notices 20251212-*, 20260116-33
+// for the Budget Sunday and 20261019-9 for Muhurat), through a search index: not opened. The year counts as
+// covered on that footing. 2025 is not: only six of its dates were seen. Someone should open BSE's page once in
+// a browser and compare it with NSE's 2026 rows before relying on a BSE day.
 func newBSE() *spec {
-	return &spec{id: "BSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"),
-		week: weekdays(seg{hm(9, 0), hm(9, 15), PreMarket}, seg{hm(9, 15), hm(15, 30), Open})}
+	n := newNSE()
+	s := &spec{id: "BSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"),
+		week:    weekdays(seg{hm(9, 0), hm(9, 15), PreMarket}, seg{hm(9, 15), hm(15, 30), Open}),
+		special: map[string][]seg{}, names: map[string]string{}, holidays: map[string]string{},
+		cal: Calendar{Years: []int{2026},
+			Source: "BSE's list of 2026, seen only through a search index; the rows are NSE's (see NSE's source)", Read: "2026-12-15"},
+	}
+	for d, name := range n.holidays {
+		if strings.HasPrefix(d, "2026-") {
+			s.holidays[d] = name
+		}
+	}
+	for _, d := range []string{"2026-02-01", "2026-11-08"} { // the Budget Sunday and Muhurat
+		s.special[d] = n.special[d]
+		s.names[d] = n.names[d]
+	}
+	return s
 }
 
 // ---- CME Globex -------------------------------------------------------------------------------------
@@ -223,19 +262,35 @@ func newCME() *spec {
 	return s
 }
 
-// ---- London, Frankfurt, Tokyo ------------------------------------------------------------------------
+// ---- London, Frankfurt, Tokyo, Sydney -------------------------------------------------------------
 
-// LSE: https://www.londonstockexchange.com/equities-trading/business-days, read 2026-12-15. The page lists
-// the days from today on (to 2028), so 2025 and the rest of 2026 are not on it: only the dates it gives for
-// December 2026 are here, and 2026 is not in Years. 2027 is complete. Early closing days: "Markets closing
-// process commences from 12:30 London time". The page has no hours (it points to a business parameters
-// spreadsheet); 08:00 to 16:30 is the continuous session as the exchange's trading guides give it (found
-// through search), and the auctions around it (07:50 and 16:30 to 16:35) are not modelled.
+// LSE, read 2026-12-16. 2027 and 2028 and the days of December 2026 are from
+// https://www.londonstockexchange.com/equities-trading/business-days (it lists the days from today on).
+// 2025: https://docs.londonstockexchange.com/sites/default/files/documents/lse-turquoise-calendar-2025.pdf and
+// 2026: https://www.lseg.com/content/dam/lseg/en_us/documents/londonstockexchange-backup/turquoise-trading-calendar-2026.pdf,
+// the London Stock Exchange column (the second; 1 is closed, 2 is early). Early closing days: "Markets closing
+// process commences from 12:30 London time". The pages have no hours; 08:00 to 16:30 is the continuous
+// session as LSEG's LSE 24 release gives it, and the auctions around it (07:50 and 16:30 to 16:35) are
+// left out.
 func newLSE() *spec {
 	s := &spec{id: "LSE", tz: "Europe/London", loc: loc("Europe/London"),
 		week:    weekdays(seg{hm(8, 0), hm(16, 30), Open}),
 		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`
+2025-01-01 New Year's Day
+2025-04-18 Good Friday
+2025-04-21 Easter Monday
+2025-05-05 Early May Bank Holiday
+2025-05-26 Spring Bank Holiday
+2025-08-25 Summer Bank Holiday
+2025-12-25 Christmas Day
+2025-12-26 Boxing Day
+2026-01-01 New Year's Day
+2026-04-03 Good Friday
+2026-04-06 Easter Monday
+2026-05-04 Early May Bank Holiday
+2026-05-25 Spring Bank Holiday
+2026-08-31 Summer Bank Holiday
 2026-12-25 Christmas Day
 2026-12-28 Boxing Day (substitute)
 2027-01-01 New Year's Day
@@ -245,44 +300,192 @@ func newLSE() *spec {
 2027-05-31 Spring Bank Holiday
 2027-08-30 Summer Bank Holiday
 2027-12-27 Christmas Day (substitute)
-2027-12-28 Boxing Day (substitute)`),
-		cal: Calendar{Years: []int{2027},
-			Source: "https://www.londonstockexchange.com/equities-trading/business-days", Read: "2026-12-15"},
+2027-12-28 Boxing Day (substitute)
+2028-01-03 New Year's Day (substitute)
+2028-04-14 Good Friday
+2028-04-17 Easter Monday
+2028-05-01 Early May Bank Holiday
+2028-05-29 Spring Bank Holiday
+2028-08-28 Summer Bank Holiday
+2028-12-25 Christmas Day
+2028-12-26 Boxing Day
+2029-01-01 New Year's Day`),
+		cal: Calendar{Years: []int{2025, 2026, 2027, 2028},
+			Source: "https://www.londonstockexchange.com/equities-trading/business-days; 2025: https://docs.londonstockexchange.com/sites/default/files/documents/lse-turquoise-calendar-2025.pdf; 2026: https://www.lseg.com/content/dam/lseg/en_us/documents/londonstockexchange-backup/turquoise-trading-calendar-2026.pdf",
+			Read:   "2026-12-16"},
 	}
 	specialDays(s.special, s.names, `
+2025-12-24 Christmas half day
+2025-12-31 New Year's half day
 2026-12-24 Christmas half day
 2026-12-31 New Year's half day
 2027-12-24 Christmas half day
-2027-12-31 New Year's half day`, seg{hm(8, 0), hm(12, 30), Open})
+2027-12-31 New Year's half day
+2028-12-22 Christmas half day
+2028-12-29 New Year's half day`, seg{hm(8, 0), hm(12, 30), Open})
 	return s
 }
 
-// Xetra: https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours, read
-// 2026-12-15. It lists 2027 (Christmas Eve and New Year's Eve have no trading; Saturday and Sunday holidays are
-// left out) and says "Trading on Xetra takes place from Mondays to Fridays from 9 until 17:30 CET". The 2026
-// and 2025 lists are not on the page (it links a PDF that was not read), so only 2027 is in Years. Of 2026
-// the page says that the last trading day is Wednesday 30 December with an early close, with no hour: not
-// used.
+// Xetra, read 2026-12-16: "Trading on Xetra takes place from Mondays to Fridays from 9 until 17:30 CET"
+// (https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours, which lists 2027:
+// Christmas Eve and New Year's Eve have no trading; Saturday and Sunday holidays are left out). 2025 and 2026 are
+// the trading calendars of the exchange (xetra-trading-calendar-2025.pdf, deutsche-boerse-trading-calendar-2026.pdf
+// under https://www.cashmarket.deutsche-boerse.com/resource/blob/). The last trading day of the year is short:
+// 30 December 2025 and 2026 (the "Final trading session" notices) run to a closing auction call at 14:00, so
+// continuous trading is 09:00 to 14:00. For 2027-12-30 the page says that the hours may differ and a circular
+// will follow, so that day is not confirmed.
 func newXetra() *spec {
-	return &spec{id: "XETRA", tz: "Europe/Berlin", loc: loc("Europe/Berlin"),
-		week: weekdays(seg{hm(9, 0), hm(17, 30), Open}),
+	s := &spec{id: "XETRA", tz: "Europe/Berlin", loc: loc("Europe/Berlin"),
+		week:    weekdays(seg{hm(9, 0), hm(17, 30), Open}),
+		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`
+2025-01-01 New Year's Day
+2025-04-18 Good Friday
+2025-04-21 Easter Monday
+2025-05-01 Labour Day
+2025-12-24 Christmas Eve
+2025-12-25 Christmas Day
+2025-12-26 Boxing Day
+2025-12-31 New Year's Eve
+2026-01-01 New Year's Day
+2026-04-03 Good Friday
+2026-04-06 Easter Monday
+2026-05-01 Labour Day
+2026-12-24 Christmas Eve
+2026-12-25 Christmas Day
+2026-12-31 New Year's Eve
 2027-01-01 New Year's Day
 2027-03-26 Good Friday
 2027-03-29 Easter Monday
 2027-12-24 Christmas Eve
 2027-12-31 New Year's Eve`),
-		cal: Calendar{Years: []int{2027},
-			Source: "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours", Read: "2026-12-15"},
+		unsure: map[string]bool{"2027-12-30": true},
+		cal: Calendar{Years: []int{2025, 2026, 2027},
+			Source: "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/trading-calendar-and-trading-hours; https://www.cashmarket.deutsche-boerse.com/resource/blob/4302124/bc43304f7bdce4d4fe4f38eb2bd79d00/data/xetra-trading-calendar-2025.pdf; https://www.cashmarket.deutsche-boerse.com/resource/blob/4481276/1b643791fcb4d60bdd7f25efad3f4626/data/deutsche-boerse-trading-calendar-2026.pdf; final days: https://www.cashmarket.deutsche-boerse.com/resource/blob/5673886/22764993c4b1617c5f465186066344e6/data/Final%20trading%20session%202026.pdf",
+			Read:   "2026-12-16"},
+	}
+	specialDays(s.special, s.names, `
+2025-12-30 Final trading session
+2026-12-30 Final trading session`, seg{hm(9, 0), hm(14, 0), Open})
+	return s
+}
+
+// Tokyo, read 2026-12-16: hours 09:00 to 11:30 and 12:30 to 15:30
+// (https://www.jpx.co.jp/english/equities/trading/domestic/01.html). The Exchange is shut "on Saturdays, Sundays,
+// national holidays, From January 1 to January 3, December 31". 2026 and 2027 are JPX's own list
+// (https://www.jpx.co.jp/english/corporate/about-jpx/calendar/, updated 2026-02-06). For 2025 the rule is applied
+// to the Cabinet Office's list of national holidays (https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv),
+// which also gives 2026 and 2027, equal to JPX's. Weekends are left out.
+func newTokyo() *spec {
+	return &spec{id: "TSE", tz: "Asia/Tokyo", loc: loc("Asia/Tokyo"),
+		week: weekdays(seg{hm(9, 0), hm(11, 30), Open}, seg{hm(12, 30), hm(15, 30), Open}),
+		holidays: lines(`
+2025-01-01 New Year's Day
+2025-01-02 Market Holiday
+2025-01-03 Market Holiday
+2025-01-13 Coming of Age Day
+2025-02-11 National Foundation Day
+2025-02-24 Emperor's Birthday (substitute)
+2025-03-20 Vernal Equinox Day
+2025-04-29 Showa Day
+2025-05-05 Children's Day
+2025-05-06 Greenery Day (substitute)
+2025-07-21 Marine Day
+2025-08-11 Mountain Day
+2025-09-15 Respect for the Aged Day
+2025-09-23 Autumnal Equinox Day
+2025-10-13 Sports Day
+2025-11-03 Culture Day
+2025-11-24 Labor Thanksgiving Day (substitute)
+2025-12-31 Market Holiday
+2026-01-01 New Year's Day
+2026-01-02 Market Holiday
+2026-01-12 Coming of Age Day
+2026-02-11 National Foundation Day
+2026-02-23 Emperor's Birthday
+2026-03-20 Vernal Equinox Day
+2026-04-29 Showa Day
+2026-05-04 Greenery Day
+2026-05-05 Children's Day
+2026-05-06 Constitution Memorial Day (substitute)
+2026-07-20 Marine Day
+2026-08-11 Mountain Day
+2026-09-21 Respect for the Aged Day
+2026-09-22 National Holiday
+2026-09-23 Autumnal Equinox Day
+2026-10-12 Sports Day
+2026-11-03 Culture Day
+2026-11-23 Labor Thanksgiving Day
+2026-12-31 Market Holiday
+2027-01-01 New Year's Day
+2027-01-11 Coming of Age Day
+2027-02-11 National Foundation Day
+2027-02-23 Emperor's Birthday
+2027-03-22 Vernal Equinox Day (substitute)
+2027-04-29 Showa Day
+2027-05-03 Constitution Memorial Day
+2027-05-04 Greenery Day
+2027-05-05 Children's Day
+2027-07-19 Marine Day
+2027-08-11 Mountain Day
+2027-09-20 Respect for the Aged Day
+2027-09-23 Autumnal Equinox Day
+2027-10-11 Sports Day
+2027-11-03 Culture Day
+2027-11-23 Labor Thanksgiving Day
+2027-12-31 Market Holiday`),
+		cal: Calendar{Years: []int{2025, 2026, 2027},
+			Source: "https://www.jpx.co.jp/english/corporate/about-jpx/calendar/ (2026, 2027); 2025: JPX's rule on https://www.jpx.co.jp/english/equities/trading/domestic/01.html with https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv",
+			Read:   "2026-12-16"},
 	}
 }
 
-// Tokyo: hours 09:00 to 11:30 and 12:30 to 15:30 are from a search result quoting
-// https://www.jpx.co.jp/english/equities/trading/domestic/01.html (read 2026-12-15); the pages answered 403 to a
-// direct read, so no holiday list was read and Known is false.
-func newTokyo() *spec {
-	return &spec{id: "TSE", tz: "Asia/Tokyo", loc: loc("Asia/Tokyo"),
-		week: weekdays(seg{hm(9, 0), hm(11, 30), Open}, seg{hm(12, 30), hm(15, 30), Open})}
+// ASX, read 2026-12-16: normal trading 10:00 to 16:00 Sydney ("from 09:59:45 (randomised 15 seconds) to
+// 16:00:00"; the pre-open from 07:00 and the closing auction from 16:10 are not modelled), at
+// https://www.asx.com.au/markets/market-resources/trading-hours-calendar/cash-market-trading-hours. Closed days
+// of 2026 and 2027 from its /trading-calendar page, those of 2025 from ASX's settlement calendar
+// (https://www.asx.com.au/content/dam/asx/markets/market-resources/t2-settlement-calendar-2025.pdf). The page
+// marks the last business day before Christmas and of the year as early closes in 2026 and 2027 (it says
+// "normal trading ceases at 14:10"; ASX's market notice 1245.26.10, which was not opened, puts the end of
+// continuous trading at 14:00 and the auction at 14:10, and that is used). ASX's 2025 early closes were not
+// found on any page opened, so 2025 is not in Years. ANZAC Day 2027-04-26 is a trading day.
+func newASX() *spec {
+	s := &spec{id: "ASX", tz: "Australia/Sydney", loc: loc("Australia/Sydney"),
+		week:    weekdays(seg{hm(10, 0), hm(16, 0), Open}),
+		special: map[string][]seg{}, names: map[string]string{},
+		holidays: lines(`
+2025-01-01 New Year's Day
+2025-01-27 Australia Day
+2025-04-18 Good Friday
+2025-04-21 Easter Monday
+2025-04-25 ANZAC Day
+2025-06-09 King's Birthday
+2025-12-25 Christmas Day
+2025-12-26 Boxing Day
+2026-01-01 New Year's Day
+2026-01-26 Australia Day
+2026-04-03 Good Friday
+2026-04-06 Easter Monday
+2026-06-08 King's Birthday
+2026-12-25 Christmas Day
+2026-12-28 Boxing Day (substitute)
+2027-01-01 New Year's Day
+2027-01-26 Australia Day
+2027-03-26 Good Friday
+2027-03-29 Easter Monday
+2027-06-14 King's Birthday
+2027-12-27 Christmas Day (substitute)
+2027-12-28 Boxing Day (substitute)`),
+		cal: Calendar{Years: []int{2026, 2027},
+			Source: "https://www.asx.com.au/markets/market-resources/trading-hours-calendar/cash-market-trading-hours/trading-calendar; 2025 closed days: https://www.asx.com.au/content/dam/asx/markets/market-resources/t2-settlement-calendar-2025.pdf",
+			Read:   "2026-12-16"},
+	}
+	specialDays(s.special, s.names, `
+2026-12-24 Early close
+2026-12-31 Early close
+2027-12-24 Early close
+2027-12-31 Early close`, seg{hm(10, 0), hm(14, 0), Open})
+	return s
 }
 
 // ---- Forex ------------------------------------------------------------------------------------------

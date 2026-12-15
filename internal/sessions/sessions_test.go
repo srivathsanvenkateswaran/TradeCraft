@@ -114,7 +114,7 @@ func TestNSEHolidaysAndMuhurat(t *testing.T) {
 		{"Christmas 2025", utc(2025, 12, 25, 4, 0), Holiday, utc(2025, 12, 26, 3, 30)},
 		{"Holi 2025", utc(2025, 3, 14, 4, 0), Holiday, utc(2025, 3, 17, 3, 30)},
 		// Muhurat 2025-10-21 is on the holiday list and has 13:45 to 14:45 IST, which is 08:15 to 09:15 UTC.
-		{"Muhurat 2025 before", utc(2025, 10, 21, 8, 14), Holiday, utc(2025, 10, 21, 8, 15)},
+		{"Muhurat 2025 before", utc(2025, 10, 21, 7, 59), Holiday, utc(2025, 10, 21, 8, 0)},
 		{"Muhurat 2025 open", utc(2025, 10, 21, 8, 15), Open, utc(2025, 10, 21, 9, 15)},
 		{"Muhurat 2025 after", utc(2025, 10, 21, 9, 15), Holiday, utc(2025, 10, 23, 3, 30)},
 		// 2026-11-08 is a Sunday: pre-open 14:05 IST (08:35Z), open 14:20 (08:50Z) to 15:30 (10:00Z).
@@ -135,8 +135,8 @@ func TestNSEHolidaysAndMuhurat(t *testing.T) {
 
 func TestBSEHasHoursAndNoTable(t *testing.T) {
 	ex := For("YAHOO:500325.BO")
-	if ex.ID() != "BSE" || ex.Known(utc(2026, 6, 1, 0, 0)) {
-		t.Fatalf("BSE: %q known %v", ex.ID(), ex.Known(utc(2026, 6, 1, 0, 0)))
+	if ex.ID() != "BSE" || ex.Known(utc(2025, 6, 1, 0, 0)) || ex.Known(utc(2027, 6, 1, 0, 0)) {
+		t.Fatalf("BSE: %q", ex.ID())
 	}
 	run(t, ex, []probe{{"open", utc(2026, 6, 2, 4, 0), Open, utc(2026, 6, 2, 10, 0)}})
 }
@@ -161,8 +161,8 @@ func TestLondonAcrossDaylightSaving(t *testing.T) {
 		{"Christmas 2026", utc(2026, 12, 25, 10, 0), Holiday, utc(2026, 12, 29, 8, 0)},
 		{"Christmas Eve 2026 half day", utc(2026, 12, 24, 12, 30), Closed, utc(2026, 12, 29, 8, 0)},
 	})
-	if ex.Known(utc(2026, 6, 1, 0, 0)) || !ex.Known(utc(2027, 6, 1, 0, 0)) {
-		t.Error("London: 2026 is not complete, 2027 is")
+	if !ex.Known(utc(2026, 6, 1, 0, 0)) || !ex.Known(utc(2027, 6, 1, 0, 0)) || ex.Known(utc(2029, 6, 1, 0, 0)) {
+		t.Error("London: 2025 to 2028 are covered")
 	}
 }
 
@@ -191,8 +191,8 @@ func TestTokyoHasALunchBreak(t *testing.T) {
 			{"after", d.Add(6*time.Hour + 30*time.Minute), Closed, time.Time{}},
 		})
 	}
-	if ex.Known(utc(2026, 6, 1, 0, 0)) {
-		t.Error("Tokyo's holidays were not read")
+	if ex.Known(utc(2028, 6, 1, 0, 0)) {
+		t.Error("Tokyo 2028 is not covered")
 	}
 }
 
@@ -287,9 +287,9 @@ func TestForReadsOurIds(t *testing.T) {
 
 func TestAYearPastTheTableHasNoHolidays(t *testing.T) {
 	ex := For("US:AAPL")
-	// Christmas 2028 is a Monday and Independence Day 2028 a Tuesday: the table ends in 2027, so they read as
+	// Christmas 2029 is a Tuesday and Independence Day 2029 a Wednesday: the table ends in 2028, so they read as
 	// ordinary days, and Known says the answer isn't confirmed.
-	for _, at := range []time.Time{utc(2028, 12, 25, 15, 0), utc(2028, 7, 4, 15, 0)} {
+	for _, at := range []time.Time{utc(2029, 12, 25, 15, 0), utc(2029, 7, 4, 15, 0)} {
 		if st, _ := ex.StatusAt(at); st != Open {
 			t.Errorf("%v: %q, want Open", at, st)
 		}

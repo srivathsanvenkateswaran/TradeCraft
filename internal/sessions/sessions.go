@@ -56,6 +56,7 @@ type spec struct {
 	week     [7][]seg          // the regular day, by time.Weekday
 	holidays map[string]string // local date "2006-01-02" -> name; a weekday on which the exchange is shut
 	special  map[string][]seg  // local date -> the day's segments in place of the regular ones (half days, Muhurat)
+	unsure   map[string]bool   // local dates in a covered year that the exchange has not confirmed
 	names    map[string]string // local date -> name of a special day
 	cal      Calendar
 }
@@ -120,7 +121,11 @@ func (e Exchange) Known(t time.Time) bool {
 	if e.s.always || e.s.free {
 		return true
 	}
-	y := t.In(e.s.loc).Year()
+	l := t.In(e.s.loc)
+	if e.s.unsure[l.Format(time.DateOnly)] {
+		return false
+	}
+	y := l.Year()
 	for _, c := range e.s.cal.Years {
 		if c == y {
 			return true
@@ -238,6 +243,8 @@ func For(symbol string) Exchange {
 		return Exchange{xetra}
 	case "TSE":
 		return Exchange{tokyo}
+	case "ASX":
+		return Exchange{asx}
 	case "FX", "OANDA", "FX_IDC", "FOREXCOM":
 		return Exchange{forex}
 	case "YAHOO":
@@ -252,6 +259,8 @@ func For(symbol string) Exchange {
 			return Exchange{xetra}
 		case strings.HasSuffix(tick, ".T"):
 			return Exchange{tokyo}
+		case strings.HasSuffix(tick, ".AX"):
+			return Exchange{asx}
 		case strings.HasSuffix(tick, "=F"):
 			return Exchange{cme}
 		}
