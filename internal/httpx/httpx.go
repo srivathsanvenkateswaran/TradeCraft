@@ -46,6 +46,26 @@ var Client = &http.Client{
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 8 * time.Second,
 	},
+	CheckRedirect: redirect,
+}
+
+// redirect follows at most ten redirects, as net/http does, and takes every header but the plain ones off a
+// request that goes to another host: net/http takes off Authorization and cookies, and a provider's key may
+// be in a header of its own. The Referer goes too, which is the URL before.
+func redirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.URL.Host != via[0].URL.Host {
+		for k := range req.Header {
+			switch k {
+			case "User-Agent", "Accept", "Accept-Language":
+			default:
+				req.Header.Del(k)
+			}
+		}
+	}
+	return nil
 }
 
 // proxy is what SetProxy set, nil for the environment's.

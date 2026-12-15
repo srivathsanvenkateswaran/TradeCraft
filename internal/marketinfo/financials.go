@@ -163,7 +163,7 @@ func dayOf(d any) string {
 func coinFinancials(ctx context.Context, sym providers.Symbol, frequency string) (*Financials, error) {
 	coin := CoinOf(sym.Ticker)
 	return cached("fin:coin:"+coin, 10*time.Minute, func() (*Financials, error) {
-		rows, err := getJSON(ctx, CoinGeckoAPI+"/api/v3/coins/markets?vs_currency=usd&symbols="+encodeURIComponent(strings.ToLower(coin)), nil)
+		rows, err := getJSON(ctx, CoinGeckoAPI+"/api/v3/coins/markets?vs_currency=usd&symbols="+encodeURIComponent(strings.ToLower(coin)), providers.CoinGeckoHeaders())
 		if err != nil {
 			return nil, err
 		}

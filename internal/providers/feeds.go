@@ -28,10 +28,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -223,75 +221,9 @@ func feedError(status int, msg string) error {
 	return &httpx.Error{Msg: RedactText(msg), Status: status, Upstream: true}
 }
 
-// getFeed asks a key provider. Keys only ever travel in headers.
+// getFeed asks one of the first key providers. Keys only ever travel in headers here.
 func getFeed(ctx context.Context, name, rawURL string, headers map[string]string, out any) error {
-	id := feedIDs[name]
-	if r, ok := restOf(id, ""); ok {
-		return feedError(r.status, r.why)
-	}
-	l := ActiveLimiter()
-	if err := l.Wait(ctx, id, 1); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("%s: %w", name, ctx.Err())
-		}
-		return err
-	}
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	req.Header.Set("Accept", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	res, err := httpx.Client.Do(req)
-	if err != nil && parent.Err() != nil {
-		return fmt.Errorf("%s: %w", name, parent.Err()) // the caller cancelled
-	}
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
-	l.Observe(id, res.Header, res.StatusCode)
-	l.Received(id, len(body))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		if res.StatusCode == 401 {
-			noteKey(id, StateRefused, name+" refused your key")
-		}
-		// Plain words for the chart; the provider's own message stays out of it.
-		var why string
-		switch res.StatusCode {
-		case 401:
-			why = name + " refused your key"
-		case 403:
-			why = "your " + name + " plan doesn't include this"
-		case 429:
-			why = name + " is rate limiting your key"
-		default:
-			why = name + " returned an error"
-		}
-		if res.StatusCode == 401 || res.StatusCode == 429 {
-			// A minute, or longer when the provider says so.
-			d, ok := retryAfter(res.Header.Get("Retry-After"), time.Now())
-			if !ok || d < time.Minute {
-				d = time.Minute
-			}
-			restFor(id, "", time.Now().Add(d), why, res.StatusCode)
-		}
-		return feedError(res.StatusCode, why)
-	}
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("%s sent a reply that isn't JSON", name)
-	}
-	noteKey(id, StateWorks, "")
-	return nil
+	return ask(ctx, keyAsk{id: feedIDs[name], name: name, url: rawURL, headers: headers}, out)
 }
 
 // ---------- shared ----------

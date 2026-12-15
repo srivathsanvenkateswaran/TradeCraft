@@ -165,7 +165,8 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		l.mu.Unlock()
 		return nil
 	}
-	if err := l.overBudget(st, p, now); err != nil {
+	symbol := symbolOf(ctx)
+	if err := l.overBudget(st, p, symbol, now); err != nil {
 		l.mu.Unlock()
 		return err
 	}
@@ -201,6 +202,9 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 				u := l.usage
 				l.mu.Unlock()
 				u.addAt(source, 1, 0, now)
+				if symbol != "" {
+					u.addSymbol(source, symbol, now)
+				}
 				return nil
 			}
 			if p == PriorityBackfill {
@@ -247,8 +251,14 @@ func (l *Limiter) wakeAll() {
 
 // overBudget is the error for a request st's daily or monthly budget has no room for; backfill stops at 90%
 // of a budget, leaving the rest for charts (caller holds mu).
-func (l *Limiter) overBudget(st *sourceState, p Priority, now time.Time) error {
+func (l *Limiter) overBudget(st *sourceState, p Priority, symbol string, now time.Time) error {
 	for _, b := range st.budgets {
+		if b.Symbols {
+			if symbol != "" && l.usage.symbols(st.id, symbol, now) >= b.N {
+				return budgetError(st.name, b, now)
+			}
+			continue
+		}
 		n, bytes := l.usage.counts(st.id, b.Per, now)
 		used, room := n+1, int64(b.N)
 		if b.Bytes {
@@ -277,6 +287,9 @@ func budgetError(name string, b Limit, now time.Time) error {
 	if b.Bytes {
 		what = "bytes"
 	}
+	if b.Symbols {
+		what = "symbols"
+	}
 	return httpx.Upstream(429, "%s's %s %s %s are used up; it counts again from %s", name, thousands(b.N), what, per,
 		next.Format("15:04 UTC on 2 January"))
 }
@@ -287,6 +300,18 @@ func thousands(n int) string {
 	for i := len(s) - 3; i > 0; i -= 3 {
 		s = s[:i] + "," + s[i:]
 	}
+	return s
+}
+
+type symbolKey struct{}
+
+// withSymbol is ctx for a request about symbol, which a limit in distinct symbols counts.
+func withSymbol(ctx context.Context, symbol string) context.Context {
+	return context.WithValue(ctx, symbolKey{}, symbol)
+}
+
+func symbolOf(ctx context.Context) string {
+	s, _ := ctx.Value(symbolKey{}).(string)
 	return s
 }
 
@@ -323,7 +348,7 @@ func (l *Limiter) observe(source, host string, h http.Header, status int) {
 	l.mu.Unlock()
 	if e1 == nil && e2 == nil && limit >= left {
 		for _, b := range budgets {
-			if !b.Bytes {
+			if !b.Bytes && !b.Symbols {
 				l.usage.setAtLeast(source, b.Per, int64(limit-left), now)
 			}
 		}
@@ -420,6 +445,9 @@ func init() {
 			l := ActiveLimiter()
 			l.observe(src, req.URL.Hostname(), res.Header, res.StatusCode)
 			l.Received(src, n)
+			if res.StatusCode == 401 && req.Header.Get(coingeckoHeader) != "" {
+				noteKey(src, StateRefused, "CoinGecko refused your key")
+			}
 		}
 	}
 }

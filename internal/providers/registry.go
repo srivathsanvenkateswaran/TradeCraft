@@ -66,7 +66,9 @@ type Limit struct {
 	PerKey bool // counted per key, not per IP
 	Weight bool // Binance: counted in request weight
 	Budget bool // kept across restarts in usage.json (a day's or a month's)
-	Bytes  bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
+	// Symbols: N counts the distinct symbols asked for in the month (Tiingo's 500), as withSymbol names them.
+	Symbols bool
+	Bytes   bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
 }
 
 // Terms are what the provider's terms ask of the app.
