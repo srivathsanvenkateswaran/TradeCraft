@@ -117,7 +117,7 @@ func LoadRelease(releaseJSON, infoJSON string) (*Release, error) {
 	}
 	switch {
 	case !tagRule.MatchString(gh.TagName):
-		return nil, fmt.Errorf("%s: the tag %q isn't a version like v0.1.0", releaseJSON, gh.TagName)
+		return nil, fmt.Errorf("%s: the tag %q isn't a version like vX.Y.Z", releaseJSON, gh.TagName)
 	case gh.IsDraft:
 		return nil, fmt.Errorf("%s is a draft: the page shows published releases only", gh.TagName)
 	case gh.IsPrerelease || strings.Contains(gh.TagName, "-"):
