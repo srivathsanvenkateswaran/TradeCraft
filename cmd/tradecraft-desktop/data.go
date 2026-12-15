@@ -59,8 +59,8 @@ func (providerData) Indicators(context.Context) ([]ta.Def, error) {
 // Compute is ta.ComputeOn, which runs a custom indicator's JavaScript through the calc the server registered.
 // It takes no context: a run that a newer one cancelled still finishes its custom indicator, for up
 // to customjs.Timeout, and holds a JavaScript runtime meanwhile. Its result is dropped.
-func (providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
-	return ta.ComputeOn(id, bars, params, tf)
+func (providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
+	return ta.ComputeOn(id, bars, params, on)
 }
 
 // Live starts a feed that follows live.PlanFor: a Binance kline socket for a symbol Binance served, on an

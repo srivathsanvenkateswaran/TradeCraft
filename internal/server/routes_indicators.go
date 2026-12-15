@@ -38,7 +38,8 @@ func init() {
 			var body struct {
 				ID     string         `json:"id"`
 				Params map[string]any `json:"params"`
-				Tf     string         `json:"tf"` // the bars' interval
+				Symbol string         `json:"symbol"` // whose bars they are
+				Tf     string         `json:"tf"`     // the bars' interval
 				Bars   [][]*float64   `json:"bars"`
 			}
 			// The longest chart, series.MaxBars bars of at most about 137 bytes each, is under 7 MB.
@@ -57,7 +58,7 @@ func init() {
 			if err := r.Context().Err(); err != nil {
 				return nil, err // the page has left, or started a newer run: nobody reads this
 			}
-			res, err := ta.ComputeOn(body.ID, bars, body.Params, body.Tf)
+			res, err := ta.ComputeOn(body.ID, bars, body.Params, ta.On{Symbol: body.Symbol, Tf: body.Tf})
 			if err != nil {
 				return nil, err
 			}

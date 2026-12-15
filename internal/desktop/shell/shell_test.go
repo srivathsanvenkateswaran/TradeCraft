@@ -103,6 +103,7 @@ type fakeData struct {
 	tfBars map[string][]series.Candle
 	// late is what Candles says of how late its bars of a timeframe are (series.Chart.Late).
 	late  map[string]int64
+	fresh series.Freshness // what Candles says of how current the bars are
 	gates map[string]chan struct{}
 	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
 	gateEnded chan error
@@ -153,7 +154,7 @@ type computeCall struct {
 	ID     string
 	Bars   []series.Candle
 	Params map[string]any
-	Tf     string
+	On     ta.On
 }
 
 func (f *fakeData) Indicators(context.Context) ([]ta.Def, error) {
@@ -167,15 +168,15 @@ func (f *fakeData) Indicators(context.Context) ([]ta.Def, error) {
 	return ta.All(), nil
 }
 
-func (f *fakeData) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
+func (f *fakeData) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
 	f.mu.Lock()
-	f.computed = append(f.computed, computeCall{id, bars, params, tf})
+	f.computed = append(f.computed, computeCall{id, bars, params, on})
 	compute := f.compute
 	f.mu.Unlock()
 	if compute != nil {
 		return compute(ctx, id, bars, params)
 	}
-	return ta.ComputeOn(id, bars, params, tf)
+	return ta.ComputeOn(id, bars, params, on)
 }
 
 // computes is what Compute was asked for so far.
@@ -205,7 +206,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if b, ok := f.tfBars[tf]; ok {
 		bars = b
 	}
-	gate, late := f.gates[tf], f.late[tf]
+	gate, late, fresh := f.gates[tf], f.late[tf], f.fresh
 	switch f.answerTf {
 	case "":
 	case "-":
@@ -235,7 +236,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached, Late: late}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached, Late: late, Freshness: fresh}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {

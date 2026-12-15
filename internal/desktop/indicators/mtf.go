@@ -1,7 +1,9 @@
 package indicators
 
 import (
+	"cmp"
 	"math"
+	"slices"
 
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/series"
@@ -20,10 +22,30 @@ type OnChart struct {
 
 // Bars are the bars of an interval. Late is how many seconds past the end of it they may have prices from
 // (series.Chart.Late): half an hour for a US stock's 4h bars, which are built from 1h bars that open at half past.
+// Symbol is whose they are: a stock's daily bar ends when its session closes (ta.CloseOf), not at midnight UTC.
 type Bars struct {
-	List []series.Candle
-	Tf   string
-	Late int64
+	List   []series.Candle
+	Tf     string
+	Late   int64
+	Symbol string
+}
+
+// Closed is how many of b's bars have ended by at, all prices in.
+func Closed(b Bars, at int64) int {
+	n, _ := slices.BinarySearchFunc(b.List, at, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+	for n > 0 && barEnd(b, n-1) > at {
+		n--
+	}
+	return n
+}
+
+// LastEnd is when the newest of b's bars ends, and whether that is the known close of a session.
+func LastEnd(b Bars) (at int64, session bool) {
+	n := len(b.List)
+	if n == 0 {
+		return 0, false
+	}
+	return ta.CloseOf(b.Symbol, b.List[n-1].Time, replay.End(b.List[n-1].Time, b.Tf))
 }
 
 // MapToChart puts values computed on higher-timeframe bars higher onto the chart's bars, as TradingView's
@@ -90,8 +112,17 @@ func MapToChart(res *ta.Result, higher, shown Bars, wait bool, asOf int64) OnCha
 // barEnd is when bar j of b ends: its interval after its start, a month by the calendar, or where the next one
 // starts when that is sooner, or an hour later at most on a daily or slower one, the day the clocks go back. A
 // longer gap is a night, a weekend or a holiday. Bars with later prices than their interval's end that much later.
+// A daily or longer bar of a stock ends when the last session in it closes, where the exchange's tables say.
 func barEnd(b Bars, j int) int64 {
-	end := replay.End(b.List[j].Time, b.Tf)
+	open := b.List[j].Time
+	end := replay.End(open, b.Tf)
+	till := end
+	if j+1 < len(b.List) {
+		till = min(end, b.List[j+1].Time)
+	}
+	if at, ok := ta.CloseOf(b.Symbol, open, till); ok {
+		return at
+	}
 	if j+1 == len(b.List) {
 		return end + b.Late
 	}
