@@ -71,7 +71,7 @@ func price4(at int64) []string {
 	return []string{f(o), f(h), f(l), f(c)}
 }
 
-func market(r *http.Request) (*http.Response, error) {
+func fakeMarket(r *http.Request) (*http.Response, error) {
 	q := r.URL.Query()
 	now := time.Now().Unix()
 	switch {
@@ -221,9 +221,9 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 		for _, tf := range c.tfs {
 			resetState()
 			if c.market != nil {
-				setHandler(c.market(market))
+				setHandler(c.market(fakeMarket))
 			} else {
-				setHandler(market)
+				setHandler(fakeMarket)
 			}
 			s, err := Resolve(t.Context(), c.symbol)
 			if err != nil {

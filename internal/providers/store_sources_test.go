@@ -109,7 +109,7 @@ func TestWhatEachSourceCuts(t *testing.T) {
 	}
 	for _, c := range cases {
 		resetState()
-		setHandler(market)
+		setHandler(fakeMarket)
 		got := answersOf(t, c.ask)
 		if len(got) != 1 {
 			t.Fatalf("%s: %d answers", c.name, len(got))
@@ -128,7 +128,7 @@ func TestWhatEachSourceCuts(t *testing.T) {
 	}
 	// Yahoo's minutes aren't kept, so nothing of them is told to the store.
 	resetState()
-	setHandler(market)
+	setHandler(fakeMarket)
 	if got := answersOf(t, func(ctx context.Context) error {
 		_, err := yahooCandles(ctx, "AAPL", "5m", 300, false, 0)
 		return err
@@ -181,7 +181,7 @@ func TestARowWithoutAPriceStaysAHole(t *testing.T) {
 	} {
 		resetState()
 		st := withBarStore(t, nil)
-		setHandler(editJSON(t, market, c.edit))
+		setHandler(editJSON(t, fakeMarket, c.edit))
 		s, err := Resolve(t.Context(), c.symbol)
 		if err != nil {
 			t.Fatal(err)
@@ -234,7 +234,7 @@ func TestALimitOfDepthIsNoBegin(t *testing.T) {
 	}
 	// Yahoo's "Data doesn't exist" for a window is no begin either, and isn't told at all.
 	resetState()
-	setHandler(market)
+	setHandler(fakeMarket)
 	got = answersOf(t, func(ctx context.Context) error {
 		_, err := yahooCandles(ctx, "YOUNG", "1D", 300, false, marketBorn("YOUNG", day)-10*day)
 		return err
@@ -309,7 +309,7 @@ func TestYahoosDaysKeepTheirDates(t *testing.T) {
 // or after it, as the market's zone has it.
 func TestYahoosWindowEndsAtMidnight(t *testing.T) {
 	resetState()
-	setHandler(market)
+	setHandler(fakeMarket)
 	end := time.Date(2024, 3, 6, 12, 0, 0, 0, time.UTC).Unix()
 	got := answersOf(t, func(ctx context.Context) error {
 		_, err := yahooCandles(ctx, "AAPL", "1D", 300, false, end)
