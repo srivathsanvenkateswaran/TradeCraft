@@ -30,6 +30,9 @@ const (
 	Copy        // ⌘C
 	Paste       // ⌘V
 	SelectAll   // ⌘A
+	NewTab      // New tab ⌘T
+	NewWindow   // New window ⌘N
+	ReopenTab   // Reopen closed tab ⇧⌘T, enabled while a tab was closed in this run
 
 	end
 )
@@ -69,6 +72,10 @@ type menu struct {
 var bar = []menu{
 	{Title: "TradeCraft", Items: []item{
 		{Title: "Settings…", Key: ",", Mods: "⌘", Cmd: Settings},
+		{},
+		{Title: "New tab", Key: "t", Mods: "⌘", Cmd: NewTab},
+		{Title: "New window", Key: "n", Mods: "⌘", Cmd: NewWindow},
+		{Title: "Reopen closed tab", Key: "t", Mods: "⇧⌘", Cmd: ReopenTab},
 		{},
 		{Title: "Color theme", Sub: []item{
 			{Title: "System", Cmd: ThemeSystem},

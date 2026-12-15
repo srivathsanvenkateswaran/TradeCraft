@@ -6,6 +6,8 @@ import (
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/state"
 )
 
 // hiddenTab is what the shell keeps of being a desktop tab that isn't shown (decision 16). hidden and missed
@@ -78,3 +80,20 @@ func (s *Shell) LayoutID() string { return s.layoutID }
 // Theme is the theme on screen, for what the desktop draws around the shell: the tab strip. It is for the
 // goroutine that lays the shell out, and must not be changed.
 func (s *Shell) Theme() *kit.Theme { return s.th }
+
+// NewTabLayout makes the layout of a new desktop tab (⌘T): an Unnamed layout with one chart of the active
+// chart's symbol and interval (decision 14), which becomes the state's open layout. It returns the
+// layout's id. The shell itself stays on its own layout: a state without layouts first gets its charts as a
+// layout, which the shell is bound to. One update. It is for the goroutine that lays the shell out.
+func (s *Shell) NewTabLayout() string {
+	sym, tf := s.cur().shown.Symbol, s.cur().shown.TF
+	grid, active, now := "s", 0, s.cfg.Now()
+	var id string
+	s.update(func(st *state.State) {
+		if !st.HasLayouts() {
+			s.boundOrDropped(layouts.Ensure(st, now))
+		}
+		id = layouts.Create(st, state.Layout{Grid: &grid, Panes: []state.Pane{{Symbol: &sym, TF: &tf}}, Active: &active}, "", now)
+	})
+	return id
+}

@@ -15,8 +15,10 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/desktop/tabs"
 	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
@@ -81,6 +83,12 @@ type deskTab struct {
 	sh            *shell.Shell
 	win           atomic.Pointer[deskWindow] // the window it is in, for its shell's Wake and Visible
 	extra         map[string]json.RawMessage // its keys in desktop.json that this build doesn't know
+
+	// title and unsaved are what the strip shows of its layout, as of state change labelGen (tabactions.go).
+	title    string
+	unsaved  bool
+	labelGen uint64
+	labelFor string
 }
 
 // deskWindow is one window with its tabs.
@@ -98,6 +106,12 @@ type deskWindow struct {
 
 	view    atomic.Uintptr              // the native view, for visible.Visible
 	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread
+	stripPx atomic.Int32                // the strip's height in px, which the pinch hook takes off
+
+	strip   tabs.Strip
+	host    kit.Host // what the window shows over its content: the tab menu
+	menu    kit.Menu
+	menuTab *deskTab // the tab the menu is for
 
 	postMu sync.Mutex
 	posted []func()
@@ -154,6 +168,7 @@ func (w *deskWindow) shell() *shell.Shell {
 	if w.shownSh.Load() != t.sh {
 		w.shownSh.Store(t.sh)
 	}
+	t.sh.SetHidden(false) // a tab that came from another window, or was hidden when its window last showed it
 	return t.sh
 }
 
@@ -162,24 +177,36 @@ func (w *deskWindow) show(i int) {
 	if i < 0 || i >= len(w.tabs) {
 		return
 	}
-	if old := w.shown(); old != nil && old != w.tabs[i] && old.sh != nil {
-		old.sh.SetHidden(true)
+	for k, t := range w.tabs {
+		if k != i && t.sh != nil {
+			t.sh.SetHidden(true)
+		}
 	}
 	w.d.mu.Lock()
 	w.active = i
 	w.d.mu.Unlock()
-	if sh := w.shell(); sh != nil {
-		sh.SetHidden(false)
-	}
+	w.shell()
 	w.d.saveWindows()
 	w.h.Invalidate()
 }
 
-// layout lays the window out: what was posted, then the shown tab's shell. size is the window's in dp.
+// layout lays the window out: what was posted, the tabs' keys and menu, the strip, and the shown tab's shell
+// under it.
 func (w *deskWindow) layout(gtx layout.Context) {
 	w.pump()
 	sh := w.shell()
 	if w.gone || sh == nil {
+		return
+	}
+	w.readKeys(gtx)
+	w.tabMenuEvents(gtx)
+	if w.gone {
+		return
+	}
+	th := sh.Theme()
+	strip := w.layoutStrip(gtx, th)
+	// What was done on the strip may have shown another tab, or closed the window.
+	if sh = w.shell(); w.gone || sh == nil {
 		return
 	}
 	px := gtx.Metric.PxPerDp
@@ -191,7 +218,12 @@ func (w *deskWindow) layout(gtx layout.Context) {
 		w.frame.W, w.frame.H = size.X, size.Y
 		w.d.saveWindows()
 	}
-	sh.Layout(gtx)
+	cgtx := gtx
+	cgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, max(gtx.Constraints.Max.Y-strip, 0)))
+	under := offset(gtx, image.Pt(0, strip))
+	sh.Layout(cgtx)
+	under.Pop()
+	w.layoutOver(gtx, th)
 	t := w.shown()
 	if id := sh.LayoutID(); id != t.layout {
 		// The tab opened, made or copied another layout, or its own was deleted elsewhere.
@@ -463,8 +495,9 @@ func (d *desktop) windowClosed(w *deskWindow) {
 		d.askToQuit()
 		return
 	}
-	for _, t := range tabs {
+	for i, t := range tabs {
 		d.closeTabShell(t)
+		d.rememberClosed(t, nil, i) // Reopen closed tab brings them back one by one
 	}
 	w.shownSh.Store(nil)
 	d.saveWindows()
@@ -504,7 +537,7 @@ func (gioMaker) New(o windowOpts) windowHandle {
 	case modeFullscreen:
 		opts = append(opts, app.Fullscreen.Option())
 	}
-	w.Option(opts...)
+	w.Option(append(opts, nativewin.Options()...)...)
 	return &gioWindow{w: w, opts: o}
 }
 

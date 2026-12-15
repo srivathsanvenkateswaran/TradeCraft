@@ -135,6 +135,10 @@ type desktop struct {
 	shell      *shell.Shell
 	themeShown string
 	loops      sync.WaitGroup
+	closed     []closedTab // the tabs closed in this run, the last one last (tabactions.go)
+	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
+	stateGen  atomic.Uint64
+	stopState func()
 
 	raise     raiser
 	quit      atomic.Bool
@@ -226,6 +230,10 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	if err := writer.Announce(d.info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}
+	d.stopState = st.Subscribe(func(state.Change) {
+		d.stateGen.Add(1)
+		d.wake() // a tab's title may have changed
+	})
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
@@ -340,6 +348,7 @@ func (d *desktop) close() error {
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
 		d.follow.close() // before the shells: the watch's goroutine calls them
+		d.stopState()
 		d.mu.Lock()
 		shells := d.shellsLocked()
 		d.mu.Unlock()
@@ -406,7 +415,7 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop) error {
 				w.insets = nativewin.Install(e)
 				pinch.Watch(view, func(p pinch.Event) {
 					if sh := w.shownSh.Load(); sh != nil {
-						sh.Pinch(p.Factor, p.X, p.Y)
+						sh.Pinch(p.Factor, p.X, p.Y-float32(w.stripPx.Load()))
 					}
 				})
 				visible.Watch(view)

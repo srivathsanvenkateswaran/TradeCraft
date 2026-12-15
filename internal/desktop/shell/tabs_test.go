@@ -95,3 +95,31 @@ func TestTwoTabsOnOneLayout(t *testing.T) {
 		t.Errorf("the layout has %+v", l.Panes)
 	}
 }
+
+// A new tab's layout is one chart of the active chart's symbol and interval, made in one update, and the
+// shell that made it stays on its own layout, also when the state had no layouts before.
+func TestNewTabLayout(t *testing.T) {
+	a, n := bookShell(t, twoLayouts)
+	a.setTf("4h")
+	n.Store(0)
+	id := a.NewTabLayout()
+	l, ok := a.layoutOf(id)
+	if n.Load() != 1 || !ok || id == "A" || len(l.Panes) != 1 || *l.Panes[0].Symbol != "A:ONE" || *l.Panes[0].TF != "4h" || l.Name != nil {
+		t.Fatalf("after %d updates the new layout %q is %s", n.Load(), id, a.layoutJSON(t, id))
+	}
+	a.w.Frame()
+	if a.LayoutID() != "A" || a.shown.Symbol != "A:ONE" || stateLayoutID(a) != id {
+		t.Errorf("the shell is on %q showing %s; layoutId is %q", a.LayoutID(), a.shown.Symbol, stateLayoutID(a))
+	}
+
+	b, n := bookShell(t, `{"panes":[{"symbol":"X:OLD","tf":"1D"}]}`)
+	n.Store(0)
+	id = b.NewTabLayout()
+	b.w.Frame()
+	if n.Load() != 1 || b.LayoutID() == "" || b.LayoutID() == id || b.shown.Symbol != "X:OLD" {
+		t.Errorf("after %d updates the shell is on %q (the new layout is %q), showing %s", n.Load(), b.LayoutID(), id, b.shown.Symbol)
+	}
+	if l, _ := b.layoutOf(id); len(l.Panes) != 1 || *l.Panes[0].Symbol != "X:OLD" {
+		t.Errorf("the new layout is %s", b.layoutJSON(t, id))
+	}
+}
