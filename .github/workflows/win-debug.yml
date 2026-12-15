@@ -47,6 +47,7 @@ jobs:
       matrix:
         n: [1, 2, 3, 4, 5, 6]
         os: [windows-2025, windows-11-arm]
+        test: [closed, open]
     env:
       ARCH: ${{ matrix.os == 'windows-2025' && 'x64' || 'arm64' }}
     steps:
@@ -58,13 +59,14 @@ jobs:
           name: dbg-m
           path: m
       - name: closed
+        if: matrix.test == 'closed'
         timeout-minutes: 9
         shell: pwsh
         run: |
           $a = "windows-$env:ARCH.msi"
           build/release/windows/install-test.ps1 -Msi m/tradecraft-0.1.0-rc.1-$a -Msi2 m/tradecraft-0.1.0-$a -Older m/tradecraft-0.0.9-$a -Release m/tradecraft-0.1.0-$a -ReleaseVersion 0.1.0 -BundleId io.github.srivathsanvenkateswaran.tradecraft -Logs logs
       - name: open
-        if: ${{ !cancelled() }}
+        if: matrix.test == 'open'
         timeout-minutes: 8
         shell: pwsh
         run: |
