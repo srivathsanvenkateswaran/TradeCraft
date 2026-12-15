@@ -90,6 +90,11 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	})
 }
 
+// loadComing is whether the chart the shell works on waits for a load: one that waits its turn in the queue, is
+// under way, or has ended and wasn't taken yet. Until it is taken the chart shows the bars of the load before,
+// which may be of another symbol or interval.
+func (s *Shell) loadComing() bool { return s.loads.Busy() || s.queue.waits(s.slot) }
+
 // fetch is a load's work, on the load's goroutine: up to bars bars of symbol on tf from Data, made into
 // the chart's data, with times shifted to the local time zone unless utc.
 func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool) (*loaded, error) {

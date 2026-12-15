@@ -854,7 +854,7 @@ func (s *Shell) stepOnce() {
 		if !s.replaying(sl) {
 			return
 		}
-		if s.loads.Pending() != "" {
+		if s.loadComing() {
 			wait = true
 			return
 		}
@@ -984,7 +984,7 @@ func (s *Shell) prepareCut() {
 	s.guardCut()
 	rs := &s.replay
 	at := rs.at
-	if s.loads.Pending() != "" || s.queue.waits(s.slot) {
+	if s.loadComing() {
 		rs.waitLoad = true
 		return
 	}

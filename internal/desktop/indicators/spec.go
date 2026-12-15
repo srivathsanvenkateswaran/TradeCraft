@@ -17,6 +17,16 @@ type Spec struct {
 	TF      string         // "" is the chart's
 	Hidden  bool
 	Colors  map[string]string // output key to #rrggbb
+	// Styles is an output's line width and style by output key (state.Indicator.Styles); an output that isn't
+	// in it keeps its own.
+	Styles map[string]LineStyle
+}
+
+// LineStyle is what a spec says of an output's line: its width in dp, 1 to 4, and its style, "solid", "dashed"
+// or "dotted". 0 and "" leave the output's own.
+type LineStyle struct {
+	Width int
+	Dash  string
 }
 
 // SpecsOf reads a pane's indicators. An indicator without uid or id is left out. Params that aren't a
@@ -51,6 +61,24 @@ func SpecsOf(inds []state.Indicator) []Spec {
 						}
 						sp.Colors[k] = s
 					}
+				}
+			}
+		}
+		if in.Styles != nil {
+			for _, k := range in.Styles.Keys() {
+				ls, _ := in.Styles.Get(k)
+				var st LineStyle
+				if ls.Width != nil && *ls.Width >= 1 && *ls.Width <= 4 {
+					st.Width = *ls.Width
+				}
+				if ls.Dash != nil && (*ls.Dash == "solid" || *ls.Dash == "dashed" || *ls.Dash == "dotted") {
+					st.Dash = *ls.Dash
+				}
+				if st != (LineStyle{}) {
+					if sp.Styles == nil {
+						sp.Styles = map[string]LineStyle{}
+					}
+					sp.Styles[k] = st
 				}
 			}
 		}

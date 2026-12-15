@@ -56,6 +56,8 @@ type rowSpec struct {
 	// compare is a compare's row (measurements 31.6): its exchange in the name's colour, the More button after
 	// the others, and under the pointer the title and the buttons on the pane's fill with no border.
 	compare bool
+	// more is an indicator's row with the More button (Chart.StudyMore).
+	more bool
 }
 
 // hasRow is whether s has a row in the legend. Every study has one, also while it is hidden, failed or
@@ -77,7 +79,7 @@ func (c *Chart) studySpecs(dst []rowSpec, f *frame, pane, bar int) []rowSpec {
 		if s := &c.studies[k]; s.Pane == pane && c.hasRow(s) {
 			dst = append(dst, rowSpec{
 				id: s.ID, parts: c.studyParts(nil, s, bar, f.studyDecimals(pane)), args: s.Args != "",
-				hidden: s.Hidden, loading: s.Pending && !s.Hidden && s.Err == "",
+				hidden: s.Hidden, loading: s.Pending && !s.Hidden && s.Err == "", more: c.StudyMore,
 			})
 		}
 	}
@@ -196,7 +198,7 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 		acts = append(acts, legendAction{ActSettings, icons.Settings})
 	}
 	acts = append(acts, legendAction{ActRemove, icons.Close})
-	if spec.compare {
+	if spec.compare || spec.more {
 		acts = append(acts, legendAction{ActMore, icons.More})
 	}
 	buttons := image.Rectangle{}

@@ -137,6 +137,8 @@ type Shell struct {
 	compareButton kit.Area
 	// cmpSettings is a compare's settings dialog (comparesettings.go).
 	cmpSettings cmpSettings
+	// tpl is the indicator, drawing and chart templates' menus and dialog (tpl.go).
+	tpl templates
 	// recentCompares are the symbols compared last, newest first, for the Compare dialog's empty field.
 	recentCompares []string
 	maximized      *slot
@@ -283,6 +285,7 @@ func New(cfg Config) *Shell {
 	s.initLayoutMenu()
 	s.initReplay()
 	s.initSaveButton()
+	s.initIndTemplates()
 	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
 	if cfg.Link != nil {

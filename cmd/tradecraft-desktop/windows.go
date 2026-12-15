@@ -13,8 +13,10 @@ import (
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/layout"
+	"gioui.org/text"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
@@ -29,8 +31,11 @@ import (
 // laid out: the others are hidden and stop their feeds (shell.SetHidden). Every shell of the process shares
 // one state.Store, one Data and one desktop.json, which also keeps the windows, their frames and their tabs.
 //
-// A window's goroutine calls only its own tabs' shells. What crosses windows (a tab moved to another
-// window, a menu command, a quit) is posted to the window it concerns, which runs it at its next event.
+// A window's goroutine calls only its own tabs' shells, and draws its strip, its tab menu and its question with
+// a theme and a text shaper of its own (deskWindow.theme): a shell takes its own along to another window. After
+// anything that can move or close the shown tab, the shell is taken again (deskWindow.shell). What crosses
+// windows (a tab moved to another window, a menu command, a quit) is posted to the window it concerns, which
+// runs it at its next event.
 // desktop.mu guards the list of windows and each window's list of tabs for those who read them from
 // another goroutine; only a window's own goroutine changes its list.
 
@@ -123,6 +128,7 @@ type deskWindow struct {
 	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread
 	stripPx atomic.Int32                // the strip's height in px, which the pinch hook takes off
 
+	th      *kit.Theme // what the window draws itself with (theme)
 	strip   tabs.Strip
 	host    kit.Host // what the window shows over its content: the tab menu
 	menu    kit.Menu
@@ -175,6 +181,19 @@ func (w *deskWindow) shown() *deskTab {
 	return w.tabs[w.active]
 }
 
+// theme is what the window draws its strip, its tab menu and its question with: the colours and the weights of
+// sh, its shown tab's shell, on the window's own shaper and host. Gio's shaper isn't safe for concurrent use,
+// and sh can move to another window, which lays it out on another goroutine, while this one's frame goes on.
+func (w *deskWindow) theme(sh *shell.Shell) *kit.Theme {
+	of := sh.Theme()
+	if w.th == nil {
+		w.th = kit.NewTheme(of.Tokens, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
+		w.th.Host = &w.host
+	}
+	w.th.Tokens, w.th.Font, w.th.SmallWeight = of.Tokens, of.Font, of.SmallWeight
+	return w.th
+}
+
 // shell is the shown tab's shell, made now if the tab wasn't shown before.
 func (w *deskWindow) shell() *shell.Shell {
 	t := w.shown()
@@ -182,13 +201,22 @@ func (w *deskWindow) shell() *shell.Shell {
 		return nil // a closed window makes no shell
 	}
 	if t.sh == nil {
+		w.d.mu.Lock()
+		gen := w.d.customGen
+		w.d.mu.Unlock()
 		sh := w.d.newShell(t)
 		w.d.mu.Lock()
 		t.sh = sh
 		if w.d.shell == nil {
 			w.d.shell = sh
 		}
+		changed := w.d.customGen != gen
 		w.d.mu.Unlock()
+		// From here on the shell is told what changes. What changed while it was being made went to the others.
+		if changed {
+			sh.IndicatorsChanged()
+		}
+		w.d.showThemeIn(sh)
 	}
 	if w.shownSh.Load() != t.sh {
 		w.shownSh.Store(t.sh)
@@ -219,20 +247,21 @@ func (w *deskWindow) show(i int) {
 // under it.
 func (w *deskWindow) layout(gtx layout.Context) {
 	w.pump()
-	sh := w.shell()
-	if w.gone || sh == nil {
+	if w.shell() == nil {
 		return
 	}
 	w.readKeys(gtx)
 	w.tabMenuEvents(gtx)
 	w.closeQuestionEvents()
-	if w.gone {
+	// A key, the menu or the question may have moved the shown tab to another window, closed it or shown
+	// another: the shell is taken now, not before them.
+	sh := w.shell()
+	if sh == nil {
 		return
 	}
-	th := sh.Theme()
-	strip := w.layoutStrip(gtx, th)
-	// What was done on the strip may have shown another tab, or closed the window.
-	if sh = w.shell(); w.gone || sh == nil {
+	strip := w.layoutStrip(gtx, w.theme(sh))
+	// So may what was done on the strip.
+	if sh = w.shell(); sh == nil {
 		return
 	}
 	px := gtx.Metric.PxPerDp
@@ -256,7 +285,7 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	under := offset(gtx, image.Pt(0, strip))
 	sh.Layout(cgtx)
 	under.Pop()
-	w.layoutOver(gtx, th)
+	w.layoutOver(gtx, w.theme(sh))
 	t := w.shown()
 	if w.gone || t == nil {
 		return
@@ -354,17 +383,30 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 		LayoutID: t.layout,
 		Link:     d.link, LinkColor: t.color,
 	})
-	d.mu.Lock()
-	shown := d.themeShown
-	d.mu.Unlock()
-	if shown != "" {
-		sh.ShowTheme(shown) // the system's appearance, which the windows follow
-	}
 	return sh
 }
 
+// showThemeIn gives sh, a shell that was just made and is in its tab, the theme that ShowTheme told the others:
+// the system's appearance, which the windows follow. ShowTheme may be at work on another goroutine, so the
+// theme is read again after it was shown, until it is still the same: the last one that sh is told is the
+// newest.
+func (d *desktop) showThemeIn(sh *shell.Shell) {
+	for {
+		d.mu.Lock()
+		name := d.themeShown
+		d.mu.Unlock()
+		sh.ShowTheme(name)
+		d.mu.Lock()
+		same := d.themeShown == name
+		d.mu.Unlock()
+		if same {
+			return
+		}
+	}
+}
+
 // ShowTheme shows the theme called name in every tab, and in those made later; "" goes back to the state's.
-// It is the follower's, and may be called on any goroutine.
+// It is the follower's, and may be called on any goroutine, one call at a time.
 func (d *desktop) ShowTheme(name string) {
 	d.mu.Lock()
 	d.themeShown = name
@@ -432,7 +474,12 @@ func (d *desktop) focusedShell() *shell.Shell {
 
 // saveWindows writes the windows and their tabs to desktop.json when they differ from what it has. With no
 // window left it writes nothing: the last window that closed comes back at the next launch.
+//
+// Each window's goroutine calls it. One call at a time reads the windows and writes them, so that a list read
+// earlier is never written over a newer one.
 func (d *desktop) saveWindows() {
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
 	d.mu.Lock()
 	var ws []shell.WindowPrefs
 	for _, w := range d.wins {
@@ -451,7 +498,7 @@ func (d *desktop) saveWindows() {
 		p.Windows = ws
 		return true
 	})
-	d.noteSeenLayout()
+	d.noteSeenLayoutNow()
 }
 
 // savedWindow is a window of desktop.json, ready to be opened.
@@ -561,6 +608,13 @@ func (d *desktop) reopenWindow() {
 
 // noteSeenLayout keeps the state's open layout in desktop.json as the one the desktop saw last.
 func (d *desktop) noteSeenLayout() {
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
+	d.noteSeenLayoutNow()
+}
+
+// noteSeenLayoutNow is noteSeenLayout for a caller that holds saveMu.
+func (d *desktop) noteSeenLayoutNow() {
 	var open string
 	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
 	// Only a layout that some tab shows counts as seen: one opened in the browser while the desktop runs has
@@ -601,10 +655,11 @@ func (d *desktop) addWindowWith(o windowOpts, tabs []*deskTab, active int, extra
 		o.Title = "TradeCraft"
 	}
 	w := &deskWindow{d: d, tabs: tabs, active: active, frame: o.Frame, placed: o.Placed, mode: o.Mode, extra: extra}
+	// The tabs' shells may ask for a frame on any goroutine as soon as they know the window: it has its handle first.
+	w.h = d.maker.New(o)
 	for _, t := range tabs {
 		t.win.Store(w)
 	}
-	w.h = d.maker.New(o)
 	d.mu.Lock()
 	for _, t := range tabs {
 		delete(d.moving, t)

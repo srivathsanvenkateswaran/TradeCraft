@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,8 +33,8 @@ jobs:
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go test -race ./internal/desktop/live/...
       # The shell's loads, quotes and source checks answer on their own goroutines and wake the window. Its tests
-      # take about ten minutes under the race detector, which is go test's default limit.
-      - run: go test -race -timeout 25m ./internal/desktop/shell/... ./internal/desktop/loader/...
+      # take about 8 minutes under -race, and go test stops a package at 10 unless told otherwise.
+      - run: go test -race -timeout 20m ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/... ./internal/desktop/layouts ./internal/desktop/replay)

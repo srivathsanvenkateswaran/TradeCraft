@@ -61,15 +61,16 @@ func (s *Shell) wakeUnlessHidden(wake func()) {
 }
 
 // resumeFeed starts the feed of the chart the shell works on again, and loads its bars again, when
-// SetHidden stopped it: the bars it shows are as old as the tab was hidden long. A chart with a load under
-// way, or without bars, gets its feed from that load.
+// SetHidden stopped it: the bars it shows are as old as the tab was hidden long. A chart without bars, or with
+// a load that waits its turn, is under way or hasn't been taken, gets its feed from that load: its bars may be
+// another symbol's than the one it asks for now.
 func (s *Shell) resumeFeed(gtx layout.Context) {
 	if !s.resume {
 		return
 	}
 	s.resume = false
 	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" || s.loadErr != nil || s.live.feed != nil {
+	if d == nil || len(d.Bars) == 0 || s.loadComing() || s.loadErr != nil || s.live.feed != nil {
 		return
 	}
 	s.startFeed(d)

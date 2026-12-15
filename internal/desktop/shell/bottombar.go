@@ -156,16 +156,37 @@ func (s *Shell) isLive() bool {
 	return s.chart.Counting() || l.feed != nil && l.stateSeen && l.state == live.Streaming
 }
 
-// setUTC writes whether the chart and the clock show UTC instead of the local time.
+// setUTC writes whether the chart on screen and the clock show UTC instead of the local time. The zone is one of
+// the chart's settings (H4): it goes to the chart's own look when it differs from settings.utc, which is the
+// default and what today's browser version reads. A state with charts and no zone saved gets settings.utc at
+// this first change, with the zone it has been showing.
 func (s *Shell) setUTC(on bool) {
-	s.chartSettings.zonePicked(on) // the Settings dialog's zone too, while it is open
+	if d := &s.chartSettings; d.slot == s.slot {
+		d.zonePicked(on) // the Settings dialog's zone too, while it is open
+	}
 	s.update(func(st *state.State) {
+		base := settingsLookOf(st).UTC
 		if st.Settings == nil {
 			st.Settings = &state.Settings{}
 		}
-		st.Settings.UTC = &on
+		if st.Settings.UTC == nil {
+			st.Settings.UTC = &base
+		}
+		s.editPane(st, s.shown.Pane, func(p *state.Pane) {
+			l := &state.Look{}
+			if p.Look != nil {
+				l = state.CloneLook(p.Look)
+			}
+			l.UTC = nil
+			if on != base {
+				l.UTC = &on
+			}
+			p.Look = l
+			if lookEmpty(l) {
+				p.Look = nil
+			}
+		})
 	})
-
 }
 
 // toggleZoneMenu opens the clock's menu over the clock, or closes it. tradingview.com's lists the world's
@@ -299,7 +320,7 @@ func (s *Shell) zoneShift(d *chart.Data) int64 {
 // the clock has gone over a change to or from daylight saving time, and the chart goes with it.
 func (s *Shell) followZone() {
 	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" {
+	if d == nil || len(d.Bars) == 0 || s.loadComing() {
 		return
 	}
 	if shift := s.zoneShift(d); shift != d.Shift {
