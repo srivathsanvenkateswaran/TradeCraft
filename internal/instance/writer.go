@@ -81,6 +81,9 @@ func Acquire(dataDir string) (*Writer, error) {
 	for {
 		w, err := TryAcquire(dataDir)
 		var held *Held
+		if err == nil {
+			noteShared(dataDir) // not in TryAcquire, which tradecraft-cli calls for each change
+		}
 		if !errors.As(err, &held) || held.Known && !held.Locked {
 			return w, err
 		}
