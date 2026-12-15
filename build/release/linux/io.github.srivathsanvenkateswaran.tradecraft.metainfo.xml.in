@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream data for software centres. package.sh fills in @VERSION@ and @DATE@. -->
+<component type="desktop-application">
+  <id>io.github.srivathsanvenkateswaran.tradecraft</id>
+  <name>TradeCraft</name>
+  <summary>Charts, indicators, alerts and paper trading on your own computer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer_name>TradeCraft contributors</developer_name>
+  <description>
+    <p>
+      TradeCraft is a trading terminal that keeps everything on your machine: price charts with indicators
+      and drawing tools, alerts, a screener, a strategy tester, bar replay and a paper trading account. It needs
+      no account and no subscription.
+    </p>
+    <p>
+      Your watchlists, drawings, alerts and paper account are plain JSON files in your own data folder.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.srivathsanvenkateswaran.tradecraft.desktop</launchable>
+  <provides>
+    <binary>tradecraft</binary>
+  </provides>
+  <url type="homepage">https://srivathsanvenkateswaran.github.io/TradeCraft/</url>
+  <url type="bugtracker">https://github.com/srivathsanvenkateswaran/TradeCraft/issues</url>
+  <categories>
+    <category>Office</category>
+    <category>Finance</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
