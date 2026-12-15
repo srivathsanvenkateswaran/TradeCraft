@@ -320,7 +320,7 @@ func (s *Shell) zoneShift(d *chart.Data) int64 {
 // the clock has gone over a change to or from daylight saving time, and the chart goes with it.
 func (s *Shell) followZone() {
 	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" {
+	if d == nil || len(d.Bars) == 0 || s.loadComing() {
 		return
 	}
 	if shift := s.zoneShift(d); shift != d.Shift {

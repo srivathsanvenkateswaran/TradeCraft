@@ -118,8 +118,13 @@ func (w *deskWindow) stripEvent(gtx layout.Context, e tabs.StripEvent) {
 }
 
 // setTabs replaces the window's tabs and keeps shown, one of them, the shown tab.
-func (w *deskWindow) setTabs(ts []*deskTab, shown *deskTab) {
+// leaving is the tabs this takes out for another window: they are moving ones from the same moment on, so that
+// what is told to every shell meanwhile reaches theirs.
+func (w *deskWindow) setTabs(ts []*deskTab, shown *deskTab, leaving ...*deskTab) {
 	w.d.mu.Lock()
+	for _, t := range leaving {
+		w.d.moving[t] = struct{}{}
+	}
 	w.tabs = ts
 	w.active = max(slices.Index(ts, shown), 0)
 	w.d.mu.Unlock()
@@ -195,14 +200,21 @@ func (w *deskWindow) showTitle(t *deskTab) {
 
 // removeTab takes tab i out of the window without closing its shell, and returns it. The tab after it is
 // shown when it was the shown one, else the one before (P).
-func (w *deskWindow) removeTab(i int) *deskTab {
+//
+// A tab that moves goes to another window, and is one of the moving tabs until it is there (addWindow, insertTab).
+// One that doesn't is being closed.
+func (w *deskWindow) removeTab(i int, moves bool) *deskTab {
 	t := w.tabs[i]
 	shown := w.shown()
 	rest := slices.Delete(slices.Clone(w.tabs), i, i+1)
 	if shown == t && len(rest) > 0 {
 		shown = rest[min(i, len(rest)-1)]
 	}
-	w.setTabs(rest, shown)
+	var leaving []*deskTab
+	if moves {
+		leaving = []*deskTab{t}
+	}
+	w.setTabs(rest, shown, leaving...)
 	t.win.Store(nil)
 	if len(rest) > 0 {
 		w.show(w.active)
@@ -264,7 +276,7 @@ func (w *deskWindow) closeTabNow(i int) {
 		w.closeWindow()
 		return
 	}
-	t := w.removeTab(i)
+	t := w.removeTab(i, false)
 	w.d.closeTabShell(t)
 	w.d.rememberClosed(t, w, i)
 	w.d.saveWindows()
@@ -296,7 +308,7 @@ func (w *deskWindow) detachTab(i int) {
 	if i < 0 || i >= len(w.tabs) || len(w.tabs) < 2 {
 		return
 	}
-	t := w.removeTab(i)
+	t := w.removeTab(i, true)
 	w.d.addWindow(w.d.optsBeside(w), []*deskTab{t}, 0)
 	w.d.saveWindows()
 }
@@ -339,10 +351,11 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 		var t *deskTab
 		if last {
 			t = w.tabs[0]
-			w.setTabs(nil, nil)
+			w.setTabs(nil, nil, t)
+			w.shownSh.Store(nil)
 			t.win.Store(nil)
 		} else {
-			t = w.removeTab(i)
+			t = w.removeTab(i, true)
 		}
 		w.d.send(t, target, 1<<30)
 		if last {
@@ -357,7 +370,7 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 		w.h.SetFrame(frame)
 		return
 	}
-	t := w.removeTab(i)
+	t := w.removeTab(i, true)
 	w.d.addWindow(windowOpts{Frame: frame, Placed: true}, []*deskTab{t}, 0)
 	w.d.saveWindows()
 }
@@ -549,8 +562,8 @@ func (w *deskWindow) tabMenuItems(i int) []kit.MenuItem {
 func (w *deskWindow) tabMenuEvents(gtx layout.Context) {
 	t := w.menuTab
 	if row, ok := w.menu.Toggled(gtx); ok && t != nil {
-		w.toggleLinkSwitch(t, row-menuFirstTag-len(tabs.Tags))
-		if i := slices.Index(w.tabs, t); i >= 0 {
+		if i := slices.Index(w.tabs, t); i >= 0 { // else it is another window's by now
+			w.toggleLinkSwitch(t, row-menuFirstTag-len(tabs.Tags))
 			w.menu.Items = w.tabMenuItems(i)
 		}
 	}
