@@ -9,14 +9,20 @@ import (
 // would trip a source's rate limit.
 const maxLoads = 4
 
+// maxReloads is how many of them may be reloads of charts that have bars. One place is left, so that a chart that
+// gets another symbol or interval while a shown tab catches up loads at once, also when a source hangs.
+const maxReloads = maxLoads - 1
+
 // loadQueue runs at most maxLoads loads at once for the window, the active slot's first, then in grid order.
 // A load counts from when it starts until its goroutine has returned, also when a newer load of its chart
 // cancelled it, so that a source never has more than maxLoads requests of the window's.
 //
-// want, drop, hold and release are called on the window's goroutine; a load's goroutine calls done.
+// want, drop, hold and release are called on the window's goroutine; a load's goroutine calls done, or
+// doneReload for a reload.
 type loadQueue struct {
 	mu      sync.Mutex
 	running int
+	reloads int // how many of the running are reloads: maxReloads at most
 	waiting []queuedLoad
 	held    bool // a sync is making its loads: they start together when it releases them, the active one first
 	wake    func()
@@ -135,9 +141,17 @@ func (q *loadQueue) release(s *Shell) {
 
 // done is called by a load's goroutine when it returns. A load that is waiting may start then, in the next
 // frame, which it asks for.
-func (q *loadQueue) done() {
+func (q *loadQueue) done() { q.end(false) }
+
+// doneReload is done for a reload's goroutine.
+func (q *loadQueue) doneReload() { q.end(true) }
+
+func (q *loadQueue) end(reload bool) {
 	q.mu.Lock()
 	q.running--
+	if reload {
+		q.reloads--
+	}
 	waiting := len(q.waiting) > 0
 	wake := q.wake
 	q.mu.Unlock()
@@ -146,7 +160,7 @@ func (q *loadQueue) done() {
 	}
 }
 
-// pump starts waiting loads while fewer than maxLoads run: the active slot's first, then in grid order. A
+// pump starts waiting loads while fewer than maxLoads run, and reloads while fewer than maxReloads do: the active slot's first, then in grid order. A
 // load whose slot is gone is dropped.
 func (q *loadQueue) pump(s *Shell) {
 	for {
@@ -158,6 +172,9 @@ func (q *loadQueue) pump(s *Shell) {
 		// The charts' loads first, then their reloads, then the compares': by the slot's place, the active slot's first.
 		best, bestRank := -1, 0
 		for i, w := range q.waiting {
+			if w.reload && q.reloads >= maxReloads {
+				continue
+			}
 			rank := slices.IndexFunc(s.slots, func(sl *slot) bool { return sl.id == w.slot })
 			switch {
 			case rank < 0:
@@ -176,6 +193,10 @@ func (q *loadQueue) pump(s *Shell) {
 				best, bestRank = i, rank
 			}
 		}
+		if best < 0 { // only reloads wait, and as many as may run do
+			q.mu.Unlock()
+			return
+		}
 		w := q.waiting[best]
 		q.waiting = slices.Delete(q.waiting, best, best+1)
 		if bestRank == 1<<30 {
@@ -183,6 +204,9 @@ func (q *loadQueue) pump(s *Shell) {
 			continue
 		}
 		q.running++
+		if w.reload {
+			q.reloads++
+		}
 		q.mu.Unlock()
 		w.start()
 	}

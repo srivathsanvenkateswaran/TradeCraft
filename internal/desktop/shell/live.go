@@ -340,7 +340,7 @@ func (s *Shell) reload(gtx layout.Context) {
 	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
 	q.wantReload(s, s.slot, func() {
 		l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-			defer q.done()
+			defer q.doneReload()
 			return s.fetch(ctx, symbol, tf, bars, utc)
 		})
 	})

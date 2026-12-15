@@ -78,10 +78,7 @@ func TestAShownTabReloadsWhatIsStale(t *testing.T) {
 			t.Errorf("new feed %d is stopped", i)
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(ts.data.calls()) < before+4 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, ts, "the four reloads", func() bool { return len(ts.data.calls()) >= before+4 && ts.queue.inFlight() == 0 })
 	if got := len(ts.data.calls()) - before; got != 4 {
 		t.Errorf("%d loads after showing, want one per chart", got)
 	}
@@ -96,7 +93,7 @@ func TestAShownTabReloadsWhatIsStale(t *testing.T) {
 	}
 }
 
-// The charts of a tab that is shown again load their bars again through the window's queue: four at a time, the
+// The charts of a tab that is shown again load their bars again through the window's queue: three at a time, the
 // active one first, and each gets them.
 func TestAShownTabsReloadsWaitTheirTurn(t *testing.T) {
 	quiet(t)
@@ -130,15 +127,15 @@ func TestAShownTabsReloadsWaitTheirTurn(t *testing.T) {
 	mu.Lock()
 	first := slices.Clone(asked)
 	mu.Unlock()
-	if m := most.Load(); m > maxLoads || !slices.Contains(first, "X:A6") {
-		t.Errorf("%d requests at once, the limit is %d; the first are for %v, the active chart has X:A6", m, maxLoads, first)
+	if m := most.Load(); m > maxReloads || !slices.Contains(first, "X:A6") {
+		t.Errorf("%d requests at once, the limit is %d; the first are for %v, the active chart has X:A6", m, maxReloads, first)
 	}
 	close(gate)
 	waitFor(t, ts, "every chart's reload", func() bool {
 		return !slices.ContainsFunc(ts.slots, func(sl *slot) bool { return sl.chart.Data().Bars[0].Close != 123 })
 	})
-	if m := most.Load(); m > maxLoads {
-		t.Errorf("%d requests at once, the limit is %d", m, maxLoads)
+	if m := most.Load(); m > maxReloads {
+		t.Errorf("%d requests at once, the limit is %d", m, maxReloads)
 	}
 	if n := ts.queue.inFlight(); n != 0 || ts.queue.waitsAny() {
 		t.Errorf("%d loads still count, others wait: %v", n, ts.queue.waitsAny())
@@ -165,8 +162,11 @@ func TestAWaitingReloadGoesWithItsFeed(t *testing.T) {
 	ts.SetHidden(false)
 	someFrames(ts, 3)
 	ts.within(ts.slots[7], func() { ts.setSymbol("X:NEW") })
-	if n := len(ts.data.calls()) - before; n != maxLoads {
-		t.Errorf("%d requests while four may run", n)
+	waitFor(t, ts, "the new symbol's load, beside the reloads", func() bool {
+		return slices.ContainsFunc(ts.data.calls()[before:], func(c candleCall) bool { return c.Symbol == "X:NEW" })
+	})
+	if n := len(ts.data.calls()) - before; n != maxReloads+1 {
+		t.Errorf("%d requests, want %d reloads and the new symbol's load", n, maxReloads)
 	}
 	close(gate)
 	waitForAll(t, ts)
