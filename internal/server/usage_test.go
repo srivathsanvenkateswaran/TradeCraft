@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/server"
@@ -20,6 +21,7 @@ import (
 func TestAServerWithoutUsageWritesNoCounts(t *testing.T) {
 	_, do := testServer(t)
 	online(t, binanceRows{{"1", "2", "0.5", "1.5", "10"}})
+	httpx.Shared.Forget("candles:BINANCE:ODDCUSDT:1D:100") // kept from a run before, with -count
 	if st, b := do("GET", "/api/candles?symbol=BINANCE:ODDCUSDT&tf=1D&limit=100", ""); st != 200 {
 		t.Fatalf("%d %s", st, b)
 	}
