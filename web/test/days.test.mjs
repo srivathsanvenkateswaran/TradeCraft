@@ -94,6 +94,38 @@ test("the daily bars are asked for again a minute after the close, once more hal
   assert.deepEqual(pane.mtf["1D"].bars, ["kept"]);
 });
 
+test("a live refresh that fails five minutes before the close keeps the daily bars, and they are asked for after it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000_000 });
+  const close = 1_000_000 + 3600,
+    due = close * 1000 + 60000;
+  let asked = [],
+    fail = false;
+  const answer = { candles: [{ time: close - 86400, close: 201 }], closes: [close], freshness: { kind: "live" } };
+  globalThis.fetch = async () => {
+    asked.push(Date.now());
+    if (fail) throw new Error("no answer");
+    return { ok: true, status: 200, headers: new Map(), json: async () => answer, text: async () => JSON.stringify(answer) };
+  };
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  const until = async (ms) => { while (Date.now() < ms) { t.mock.timers.tick(Math.min(30000, ms - Date.now())); await settle(); } };
+  const bar = { time: close - 3600, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+  const pane = paneOf({ render() {}, app: { onPrice() {} }, bars: [bar], cfg: { tf: "5m", type: "renko", indicators: [] } });
+  await until(close * 1000 - 7 * 60000);
+  await pane.loadMtf("1D");
+  asked = [];
+  fail = true;
+  await until(close * 1000 - 5 * 60000);
+  pane.merge([{ ...bar, time: close - 300 }]);
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(pane.mtf["1D"].bars, answer.candles);
+  fail = false;
+  await until(due + 60000);
+  assert.deepEqual(asked.map((x) => (x - close * 1000) / 60000), [-5, 1]); // minutes from the close
+  assert.deepEqual(pane.mtf["1D"].bars, answer.candles);
+  assert.equal(pane.mtf["1D"].error, undefined);
+});
+
 test("a history cut in the middle of a day doesn't take that day for a whole one", () => {
   // The days are the whole chart's, the bars a part of it (a custom indicator's, a replay's).
   const all = [{ from: sunday - 72 * H, date: "2026-12-11" }, ...days, { from: sunday + 48 * H, date: "2026-12-16" }];

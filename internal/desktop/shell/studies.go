@@ -242,7 +242,8 @@ func (s *Shell) onLiveBars() {
 	defer st.mtfMu.Unlock()
 	for k, e := range st.mtf {
 		if !e.loading && !e.at.IsZero() && now.Sub(e.at) > e.wait() {
-			s.loadMTF(st, k, e, false)
+			// Bars there are stay if this fails: an error in their place would stop closeDue asking at the close.
+			s.loadMTF(st, k, e, e.bars != nil)
 		}
 	}
 }

@@ -222,3 +222,57 @@ func TestAFailingSourceIsAskedLessAndLess(t *testing.T) {
 		t.Errorf("after an answer: %d failures, %v", e.fails, e.err)
 	}
 }
+
+// A live refresh that fails five minutes before the close keeps the values there were, and the day's bar is still
+// asked for after the close: the evening doesn't show an error in place of the daily line.
+func TestALiveRefreshThatFailsBeforeTheClose(t *testing.T) {
+	quiet(t)
+	closes := time.Date(2026, 12, 15, 21, 0, 0, 0, time.UTC).Unix()
+	var now atomic.Int64
+	now.Store(closes - 7*60)
+	var fail atomic.Bool
+	var asked atomic.Int32
+	ts := openTestShellWith(t, dailyOnFive, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.fresh = series.Freshness{Kind: series.Live}
+		f.answer = func(_ context.Context, _, tf string, _ int) ([]series.Candle, bool, error) {
+			if tf == "1D" {
+				asked.Add(1)
+				if fail.Load() {
+					return nil, false, errors.New("no answer")
+				}
+			}
+			return appleBars()[tf], false, nil
+		}
+		cfg.Now = func() time.Time { return time.Unix(now.Load(), 0) }
+	})
+	idle := func() bool {
+		ts.studies.mtfMu.Lock()
+		defer ts.studies.mtfMu.Unlock()
+		e := ts.studies.mtf[mtfKey{"US:AAPL", "1D"}]
+		return e != nil && !e.loading && !e.at.IsZero()
+	}
+	values := func() []float64 {
+		waitForStudies(t, ts)
+		if s := studyByID(t, ts.chart, "d1"); len(s.Series) > 0 {
+			return s.Series[0].Values
+		}
+		return nil
+	}
+	waitFor(t, ts, "the daily bars", func() bool { return idle() && len(values()) > 0 })
+	fail.Store(true)
+	n := asked.Load()
+	now.Store(closes - 5*60)
+	ts.onLiveBars()
+	waitFor(t, ts, "the live refresh", func() bool { return asked.Load() == n+1 && idle() })
+	if v := values(); len(v) < 78 || v[77] != 201 {
+		t.Errorf("after a failed live refresh Monday's value is gone: %v", studyByID(t, ts.chart, "d1").Err)
+	}
+	now.Store(closes)
+	fail.Store(false)
+	now.Store(closes + 61)
+	waitFor(t, ts, "Tuesday's value", func() bool {
+		v := values()
+		return len(v) == 156 && v[77] == 201 && v[155] == 202
+	})
+}

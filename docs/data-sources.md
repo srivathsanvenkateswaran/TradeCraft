@@ -176,7 +176,7 @@ is a few minutes after the close. VWAP and pivots keep the close itself.
 The addresses and the day of reading are beside each table in `internal/sessions/holidays.go`. The charts ask for the
 daily bar a minute after that time plus the source's delay (20 minutes where it doesn't say), and once more half an
 hour later, in case the first answer was too early. A source that fails is asked again after 1, 2, 4 and 8 minutes,
-then every 15. Futures and forex also wait for midnight UTC, as the sources cut
+then every 15. A refresh that fails while live bars come keeps the bars there were, so the close is still asked for. Futures and forex also wait for midnight UTC, as the sources cut
 their daily bars at other hours than the exchange does.
 
 The classic page has no table of its own. The server sends it the days with the bars (`days=1` in [api.md](api.md)),

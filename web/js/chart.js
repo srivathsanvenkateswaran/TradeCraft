@@ -1151,7 +1151,8 @@ export class ChartPane {
     const now = Date.now();
     if (now - (this.mtfCheckedAt || 0) > 60000) {
       this.mtfCheckedAt = now;
-      for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > mtfWait(h.fails)) this.loadMtf(tf);
+      // Bars there are stay if this fails: an error in their place would stop watchCloses asking at the close.
+      for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > mtfWait(h.fails)) this.loadMtf(tf, !!h.bars);
     }
     if (!simple || now - (this.lastFull || 0) > 1500) {
       this.lastFull = now;
