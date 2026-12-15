@@ -8,6 +8,7 @@ package providers
 import (
 	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,7 +84,8 @@ func cryptoHeatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPa
 		if q.SizeBy == "volume" {
 			t.Size = c.Volume
 		}
-		if r, ok := pairs[c.Symbol]; ok {
+		// Binance's pair of the same ticker, when its price says it is the same coin.
+		if r, ok := pairs[c.Symbol]; ok && c.Price > 0 && math.Abs(r.Values["close"]/c.Price-1) <= 0.1 {
 			t.Symbol = r.Symbol
 			if v, ok := r.Values["change"]; ok {
 				t.Change = v

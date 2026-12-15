@@ -16,6 +16,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 	"tradecraft/internal/sessions"
 )
 
@@ -33,6 +34,8 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		if next, ok := ex.Countdown(now); ok {
 			d.NextChange = next
 		}
+	} else if providers.KindOf(sym.ID) == "crypto" {
+		d.Status = market.Open // every hour of every day
 	}
 	chart, err := providers.GetCandles(ctx, sym.ID, "1D", 31)
 	if err == nil && len(chart.Candles) == 0 {
@@ -46,13 +49,25 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		d.Price, d.Volume, d.Fresh = last.Close, last.Volume, chart.Freshness
 		if len(c) > 1 && c[len(c)-2].Close != 0 {
 			prev := c[len(c)-2].Close
-			d.Change, d.ChangePct = last.Close-prev, (last.Close-prev)/prev*100
+			// In the instrument's own steps: a share's cents, a pair's pips.
+			n, ok := series.MarketDecimals(sym.ID, last.Close)
+			if !ok {
+				n, _ = series.Decimals(sym.ID, c)
+			}
+			d.Change, d.ChangePct = roundTo(last.Close-prev, n), roundTo((last.Close-prev)/prev*100, 2)
 		}
-		var sum float64
-		for _, b := range c[max(0, len(c)-30):] {
-			sum += b.Volume
+		// The average of the last 30 whole days: today's bar is still forming.
+		whole := c
+		if last.Time+86400 > now.Unix() {
+			whole = c[:len(c)-1]
 		}
-		d.AvgVolume30 = sum / float64(min(30, len(c)))
+		if len(whole) > 0 {
+			var sum float64
+			for _, b := range whole[max(0, len(whole)-30):] {
+				sum += b.Volume
+			}
+			d.AvgVolume30 = math.Round(sum / float64(min(30, len(whole))))
+		}
 	}
 	switch {
 	case providers.KindOf(sym.ID) == "crypto":
@@ -63,6 +78,12 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		d.Missing = lacking("Key stats for Indian stocks", "No free official source has fundamentals for Indian stocks yet.", "")
 	}
 	return d, nil
+}
+
+// roundTo is v to n decimals.
+func roundTo(v float64, n int) float64 {
+	p := math.Pow(10, float64(n))
+	return math.Round(v*p) / p
 }
 
 // priceMissing says why a symbol has no price: its chart's sources rest, and until when, or what they said.
@@ -307,6 +328,13 @@ func coinDetails(ctx context.Context, sym providers.Symbol, d *market.Details) {
 		return
 	}
 	c := got.value
+	if d.Price > 0 && c.Price > 0 && math.Abs(c.Price/d.Price-1) > 0.1 {
+		if d.Missing == nil {
+			d.Missing = &market.Missing{What: "Figures for " + coin, Why: "CoinGecko's largest " + coin + " (" + c.Name +
+				") is priced far from this chart, so it is another coin with the same ticker."}
+		}
+		return
+	}
 	d.Name, d.Attribution = c.Name, "Data from CoinGecko"
 	if d.Price == 0 && c.Price != 0 {
 		d.Price, d.ChangePct, d.Fresh = c.Price, c.Change24h, providers.FreshnessOf("coingecko", providers.Crypto, providers.Fundamentals)

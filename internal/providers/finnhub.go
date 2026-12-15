@@ -7,6 +7,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,6 +176,13 @@ func finnhubBasics(ctx context.Context, ticker string) ([]Stat, error) {
 	for _, s := range finnhubStats {
 		if v, ok := j.Metric[s.id].(float64); ok {
 			v *= s.times
+			// Finnhub's millions times a million aren't a whole number in floating point: a figure is as precise
+			// as it is meant, whole above a million and to four places below.
+			if math.Abs(v) >= 1e6 {
+				v = math.Round(v)
+			} else {
+				v = math.Round(v*1e4) / 1e4
+			}
 			out = append(out, Stat{Name: s.name, Value: strconv.FormatFloat(v, 'f', -1, 64), Num: v, Unit: s.unit})
 		}
 	}

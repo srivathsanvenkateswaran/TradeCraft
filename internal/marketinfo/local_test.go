@@ -642,3 +642,35 @@ func TestTheDefaultWeekIsTheUsers(t *testing.T) {
 		t.Errorf("asked %v", a)
 	}
 }
+
+// The day's change is in the instrument's own steps, the 30-day average leaves out today's bar, which is still
+// forming, and Finnhub's figures are as precise as they are meant.
+func TestDetailsFiguresAreTidy(t *testing.T) {
+	l, net := localWith(t, finnhubKey, "finnhub profile", "finnhub metric")
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/quote/AAPL/historical", file: "nasdaq_historical_noise.json"})
+	l.Now = func() time.Time { return time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC) }
+	d, err := l.Details(context.Background(), "US:AAPL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Change != -3.14 || d.ChangePct != -0.94 || d.AvgVolume30 != 5e7 {
+		t.Errorf("change %v %v, average %v", d.Change, d.ChangePct, d.AvgVolume30)
+	}
+	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3881519100000" {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A coin of the same ticker that isn't this one (its price far from the chart's) gives no figures, and a coin
+// is open: crypto trades all the time.
+func TestACoinsFiguresAreItsOwn(t *testing.T) {
+	l, net := localWith(t, nil, "coingecko sol")
+	net.routes = append([]route{{host: "api.binance.com", path: "/api/v3/klines", file: "binance_sol.json"}}, net.routes...)
+	d, err := l.Details(context.Background(), "BINANCE:SOLUSDT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Price != 140 || d.Name == "Solana" || len(d.Stats) != 0 || d.Missing == nil || d.Status != market.Open {
+		t.Errorf("%+v %+v", d, d.Missing)
+	}
+}
