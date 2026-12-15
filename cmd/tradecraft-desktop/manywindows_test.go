@@ -253,3 +253,39 @@ func TestTurningFollowingOffIsTheLastWord(t *testing.T) {
 		t.Errorf("the theme shown last is %q after following was turned off", sh.last)
 	}
 }
+
+// hookMaker calls during while it makes a window, before the window is there.
+type hookMaker struct {
+	windowMaker
+	during func()
+}
+
+func (m hookMaker) New(o windowOpts) windowHandle {
+	m.during()
+	return m.windowMaker.New(o)
+}
+
+// A tick or a load of the shown tab asks for frames on another goroutine while the tab's new window is made,
+// which takes a while.
+func TestATabWakesWhileItsNewWindowIsMade(t *testing.T) {
+	d, _, _, _ := twoDesk(t)
+	d.maker = hookMaker{d.maker, func() { time.Sleep(2 * time.Millisecond) }}
+	w := d.wins[0]
+	sh := w.shown().sh
+	var stop atomic.Bool
+	failed := make(chan any, 1)
+	go func() {
+		defer func() { failed <- recover() }()
+		for on := true; !stop.Load(); on = !on {
+			sh.SetTouch(on) // which wakes the window
+		}
+	}()
+	w.detachTab(w.active)
+	stop.Store(true)
+	if p := <-failed; p != nil {
+		t.Fatalf("a wake while the window was being made: %v", p)
+	}
+	if len(d.wins) != 3 || d.wins[2].shown().sh != sh {
+		t.Error("the tab wasn't detached")
+	}
+}

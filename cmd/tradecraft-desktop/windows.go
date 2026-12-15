@@ -641,10 +641,11 @@ func (d *desktop) addWindowWith(o windowOpts, tabs []*deskTab, active int, extra
 		o.Title = "TradeCraft"
 	}
 	w := &deskWindow{d: d, tabs: tabs, active: active, frame: o.Frame, placed: o.Placed, mode: o.Mode, extra: extra}
+	// The tabs' shells may ask for a frame on any goroutine as soon as they know the window: it has its handle first.
+	w.h = d.maker.New(o)
 	for _, t := range tabs {
 		t.win.Store(w)
 	}
-	w.h = d.maker.New(o)
 	d.mu.Lock()
 	for _, t := range tabs {
 		delete(d.moving, t)
