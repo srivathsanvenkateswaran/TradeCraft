@@ -39,6 +39,7 @@ type fakeWindow struct {
 	performed   []system.Action
 	closed      bool
 	title       string
+	fronted     int
 }
 
 func (m *fakeMaker) New(o windowOpts) windowHandle {
@@ -73,6 +74,7 @@ func (w *fakeWindow) SetFrame(r nativewin.Rect) bool {
 	return true
 }
 func (w *fakeWindow) Close()            { w.mu.Lock(); w.closed = true; w.mu.Unlock() }
+func (w *fakeWindow) Front()            { w.mu.Lock(); w.fronted++; w.mu.Unlock() }
 func (w *fakeWindow) SetTitle(s string) { w.mu.Lock(); w.title = s; w.mu.Unlock() }
 func (w *fakeWindow) titled() string {
 	w.mu.Lock()

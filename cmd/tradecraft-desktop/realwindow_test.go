@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/io/system"
 
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
@@ -36,6 +38,12 @@ func TestMain(m *testing.M) {
 // realDesk launches the desktop with n real windows of one tab each on a temp home.
 func realDesk(t *testing.T, n int) *desktop {
 	t.Helper()
+	return realDeskOn(t, n, deskLayouts, "A")
+}
+
+// realDeskOn is realDesk on a state, each window's tab on layout.
+func realDeskOn(t *testing.T, n int, stateJSON, layout string) *desktop {
+	t.Helper()
 	if !realWindows {
 		t.Skip("opens windows: set TRADECRAFT_WINDOW_TESTS=1 with the display awake")
 	}
@@ -43,11 +51,11 @@ func realDesk(t *testing.T, n int) *desktop {
 	var p shell.Prefs
 	for i := range n {
 		p.Windows = append(p.Windows, shell.WindowPrefs{
-			Frame: [4]int{80 + 60*i, 80 + 60*i, 700, 480}, Mode: modeWindowed, Tabs: []shell.TabPrefs{{Layout: "A"}},
+			Frame: [4]int{80 + 60*i, 80 + 60*i, 700, 480}, Mode: modeWindowed, Tabs: []shell.TabPrefs{{Layout: layout}},
 		})
 	}
 	b, _ := json.Marshal(p)
-	for name, js := range map[string][]byte{state.File: []byte(deskLayouts), prefsName: b} {
+	for name, js := range map[string][]byte{state.File: []byte(stateJSON), prefsName: b} {
 		if err := os.WriteFile(filepath.Join(home.DataDir, name), js, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -172,4 +180,38 @@ func TestRealWindowsKeepTheirSizesWhenTitled(t *testing.T) {
 	for _, w := range ws {
 		w.h.Close()
 	}
+}
+
+// A quit while the window that asks is minimised brings it out of the Dock with the question open: the
+// system holds the quit until it is answered, so it must be where the user sees it.
+func TestRealQuitQuestionComesToTheFront(t *testing.T) {
+	d := realDeskOn(t, 1, draftLayouts, "B")
+	w := d.windows()[0]
+	g := w.h.(*gioWindow)
+	w.h.Perform(system.ActionMinimize)
+	waitFor(t, "the window in the Dock", 10*time.Second, func() bool { return nativewin.Minimized(g.native()) })
+	d.quitByUser()
+	var open atomic.Bool
+	waitFor(t, "the question in a window that isn't minimised", 10*time.Second, func() bool {
+		w.post(func() { open.Store(w.ask.kind == closeApp && w.ask.dialog.Body != nil && w.ask.dialog.IsOpen(&w.host)) })
+		return open.Load() && !nativewin.Minimized(g.native())
+	})
+	if d.quitting() {
+		t.Error("the app quit without the answer")
+	}
+	// A second Quit keeps the question.
+	d.quitByUser()
+	time.Sleep(300 * time.Millisecond)
+	w.post(func() { open.Store(w.ask.dialog.IsOpen(&w.host)) })
+	time.Sleep(200 * time.Millisecond)
+	if !open.Load() || !d.quitAsking.Load() || d.quitting() {
+		t.Errorf("after a second Quit: question open %v, asking %v, quitting %v", open.Load(), d.quitAsking.Load(), d.quitting())
+	}
+	// No quit is held in this test, so nothing is answered to AppKit.
+	d.quitAsking.Store(false)
+	w.post(func() { w.endQuestion(closeCancelled) })
+	time.Sleep(200 * time.Millisecond)
+	d.askToQuit()
+	d.loops.Wait()
+	w.h.Close()
 }

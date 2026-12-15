@@ -145,6 +145,8 @@ type desktop struct {
 	// be closed if the app quits meanwhile.
 	moving   map[*deskTab]struct{}
 	reopenMu sync.Mutex // one reopenWindow at a time
+	// quitAsking is whether a quit waits for the answer to its question (closequestion.go).
+	quitAsking atomic.Bool
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
@@ -199,6 +201,7 @@ func (wakeWindow) Perform(system.Action)         {}
 func (wakeWindow) Frame() (nativewin.Rect, bool) { return nativewin.Rect{}, false }
 func (wakeWindow) SetFrame(nativewin.Rect) bool  { return false }
 func (wakeWindow) SetTitle(string)               {}
+func (wakeWindow) Front()                        {}
 func (wakeWindow) Close()                        {}
 
 // open starts the state, the server and the shell on a folder that writer holds. On an error the folder is

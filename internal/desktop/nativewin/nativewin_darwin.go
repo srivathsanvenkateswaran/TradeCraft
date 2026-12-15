@@ -7,7 +7,7 @@ package nativewin
 #import <objc/runtime.h>
 #include <stdlib.h>
 
-extern void tcFrameChanged(uintptr_t view, double x, double y, double w, double h, int lights, double lx, double ly);
+extern void tcFrameChanged(uintptr_t view, double x, double y, double w, double h, int lights, double lx, double ly, int mini);
 extern void tcDisplaysChanged(double *rects, int n);
 extern void tcReopenAsked(void);
 
@@ -90,7 +90,7 @@ static void tcTell(uintptr_t viewRef, NSWindow *w, int lights) {
 		lx = r.origin.x;
 		ly = f.size.height - (r.origin.y + r.size.height);
 	}
-	tcFrameChanged(viewRef, f.origin.x, tcMainHeight() - (f.origin.y + f.size.height), f.size.width, f.size.height, lights, lx, ly);
+	tcFrameChanged(viewRef, f.origin.x, tcMainHeight() - (f.origin.y + f.size.height), f.size.width, f.size.height, lights, lx, ly, w.isMiniaturized ? 1 : 0);
 }
 
 static void tcReadDisplays(void) {
@@ -157,7 +157,8 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 		__weak NSWindow *weak = w;
 		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
 		for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidMoveNotification,
-				NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowDidExitFullScreenNotification,
+				NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+				NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification, NSWindowDidExitFullScreenNotification,
 				NSWindowDidEnterFullScreenNotification, NSWindowDidEndLiveResizeNotification]) {
 			[nc addObserverForName:name object:w queue:nil usingBlock:^(NSNotification *n) {
 				NSWindow *s = weak;
@@ -166,6 +167,24 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 				}
 			}];
 		}
+	});
+}
+
+// tcFront brings the window in front of everything, where the user sees it: the app is unhidden and made
+// the active one, and a window in the Dock comes out of it.
+static void tcFront(uintptr_t viewRef) {
+	NSView *v = (__bridge NSView *)(void *)viewRef;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSWindow *win = v.window;
+		if (win == nil) {
+			return;
+		}
+		[NSApp unhide:nil];
+		if (win.isMiniaturized) {
+			[win deminiaturize:nil];
+		}
+		[NSApp activateIgnoringOtherApps:YES];
+		[win makeKeyAndOrderFront:nil];
 	});
 }
 
@@ -241,6 +260,7 @@ type winState struct {
 	lights int // how many traffic lights are shown; 0 in full screen
 	// lightsX and lightsY are where the close button is, from the window's top left; -1 without lights.
 	lightsX, lightsY float64
+	mini             bool // it is in the Dock
 }
 
 var (
@@ -250,9 +270,9 @@ var (
 )
 
 //export tcFrameChanged
-func tcFrameChanged(view C.uintptr_t, x, y, w, h C.double, lights C.int, lx, ly C.double) {
+func tcFrameChanged(view C.uintptr_t, x, y, w, h C.double, lights C.int, lx, ly C.double, mini C.int) {
 	mu.Lock()
-	windows[uintptr(view)] = winState{frame: Rect{round(x), round(y), round(w), round(h)}, lights: int(lights), lightsX: float64(lx), lightsY: float64(ly)}
+	windows[uintptr(view)] = winState{frame: Rect{round(x), round(y), round(w), round(h)}, lights: int(lights), lightsX: float64(lx), lightsY: float64(ly), mini: mini != 0}
 	mu.Unlock()
 }
 
@@ -399,4 +419,24 @@ func peek(v app.ViewEvent) {
 	if view := viewOf(v); view != 0 {
 		C.tcPeek(C.uintptr_t(view))
 	}
+}
+
+// Front brings the window of v in front of everything, where the user sees it: the app is unhidden and made
+// the active one, and a minimised window comes out of the Dock. A question that holds a quit or a logout is
+// asked there. Call it on the window's goroutine; it doesn't wait for the main thread. It reports whether it
+// is done here.
+func Front(v app.ViewEvent) bool {
+	view := viewOf(v)
+	if view == 0 {
+		return false
+	}
+	C.tcFront(C.uintptr_t(view))
+	return true
+}
+
+// Minimized is whether the window is in the Dock, as the main thread last told it.
+func Minimized(v app.ViewEvent) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return windows[viewOf(v)].mini
 }

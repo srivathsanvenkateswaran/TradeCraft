@@ -66,6 +66,9 @@ type windowHandle interface {
 	Frame() (nativewin.Rect, bool)
 	SetFrame(nativewin.Rect) bool
 	SetTitle(string)
+	// Front brings the window in front of everything, out of the Dock or the task bar if it is there. It is
+	// for the window's goroutine.
+	Front()
 	Close()
 }
 
@@ -688,6 +691,17 @@ func (g *gioWindow) SetTitle(title string) {
 	}
 	if !nativewin.SetTitle(v, title) {
 		go g.w.Option(app.Title(title))
+	}
+}
+
+// Front brings the window where the user sees it: natively on a Mac and on Windows, where a minimised or
+// hidden window comes back; elsewhere through Gio's raise.
+func (g *gioWindow) Front() {
+	g.mu.Lock()
+	v := g.view
+	g.mu.Unlock()
+	if v == nil || !nativewin.Front(v) {
+		g.Perform(system.ActionRaise)
 	}
 }
 

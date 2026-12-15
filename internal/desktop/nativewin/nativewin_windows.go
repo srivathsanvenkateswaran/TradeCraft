@@ -1,6 +1,7 @@
 package nativewin
 
 import (
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -17,6 +18,9 @@ var (
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	procSetWindowTextW      = user32.NewProc("SetWindowTextW")
+	procShowWindowAsync     = user32.NewProc("ShowWindowAsync")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procIsIconic            = user32.NewProc("IsIconic")
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
@@ -142,6 +146,36 @@ func SetTitle(v app.ViewEvent, title string) bool {
 	if err != nil {
 		return false
 	}
-	go procSetWindowTextW.Call(h, uintptr(unsafe.Pointer(p)))
+	go func() {
+		procSetWindowTextW.Call(h, uintptr(unsafe.Pointer(p)))
+		runtime.KeepAlive(p) // the text is read during the call
+	}()
 	return true
+}
+
+// Front brings the window in front, restored when it is minimised. Neither call waits for the window's
+// thread: ShowWindowAsync posts, and SetForegroundWindow runs on a goroutine of its own.
+func Front(v app.ViewEvent) bool {
+	h := hwndOf(v)
+	if h == 0 {
+		return false
+	}
+	const swRestore = 9
+	go func() {
+		if iconic, _, _ := procIsIconic.Call(h); iconic != 0 {
+			procShowWindowAsync.Call(h, swRestore)
+		}
+		procSetForegroundWindow.Call(h)
+	}()
+	return true
+}
+
+// Minimized is whether the window is minimised.
+func Minimized(v app.ViewEvent) bool {
+	h := hwndOf(v)
+	if h == 0 {
+		return false
+	}
+	iconic, _, _ := procIsIconic.Call(h)
+	return iconic != 0
 }

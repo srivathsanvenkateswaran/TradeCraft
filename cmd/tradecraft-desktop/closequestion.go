@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"log"
 	"slices"
 	"strconv"
 	"time"
@@ -168,11 +169,19 @@ func (w *deskWindow) askCloseWindow() {
 	q := &w.ask
 	q.all.Label, q.all.Kind = "Close all", kit.Plain
 	w.openQuestion(closeWholeWindow, "Close tab?", manySentence(w.d.unsavedIn(w)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
+	w.h.Front() // the close may have come from the Dock or the task bar, with the window out of sight
 }
 
 // askQuit opens the question for a quit.
 func (w *deskWindow) askQuit() {
 	q := &w.ask
+	// The quit may come while nobody sees the window: from the Dock with the app in the background or
+	// hidden, with the window minimised or on another Space, or from a logout. The system holds the quit
+	// until the question is answered, so the window comes in front, out of the Dock if it is there.
+	w.h.Front()
+	if q.kind == closeApp && q.dialog.Body != nil && q.dialog.IsOpen(&w.host) {
+		return // asked already: a second Quit keeps the question, and the answer the system waits for
+	}
 	q.all.Label, q.all.Kind = "Quit anyway", kit.Plain
 	w.openQuestion(closeApp, "Quit TradeCraft?", manySentence(w.d.unsavedIn(nil)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
 }
@@ -180,20 +189,43 @@ func (w *deskWindow) askQuit() {
 // quitByUser is the quit hook's: ⌘Q, the Dock's Quit, a logout. With tabs that have unsaved changes the
 // window that has the keyboard asks first, and the quit is held until it is answered; else the app stops. It
 // runs on the main thread and doesn't block.
+//
+// A window's loop that doesn't take the question within quitAskLimit (it hangs) doesn't hold the quit: the
+// app stops then, under the watchdog, as it would have without unsaved changes. Nothing is dropped by that.
 func (d *desktop) quitByUser() {
 	w := d.focused()
 	if w == nil || d.quitting() {
 		d.askToQuit()
 		return
 	}
+	taken := make(chan struct{})
 	w.post(func() {
+		close(taken)
+		if d.quitAsking.Load() && w.ask.kind == closeApp && w.ask.dialog.Body != nil && w.ask.dialog.IsOpen(&w.host) {
+			w.h.Front() // a second Quit while the question is open: it stays, in front
+			return
+		}
 		if w.gone || d.unsavedIn(nil) == 0 {
 			d.askToQuit()
 			return
 		}
+		d.quitAsking.Store(true)
 		w.askQuit()
 	})
+	limit := quitAskLimit
+	go func() {
+		select {
+		case <-taken:
+		case <-time.After(limit):
+			log.Printf("the window didn't take the quit's question within %v: TradeCraft stops without asking", limit)
+			d.askToQuit()
+		}
+	}()
 }
+
+// quitAskLimit is how long a window's loop may take to open the quit's question before the app stops
+// without asking.
+var quitAskLimit = 5 * time.Second
 
 // endQuestion closes the question with an answer.
 func (w *deskWindow) endQuestion(a closeAnswer) {
@@ -202,8 +234,11 @@ func (w *deskWindow) endQuestion(a closeAnswer) {
 	if q.dialog.IsOpen(&w.host) {
 		q.dialog.Close(&w.host)
 	}
-	if a == closeCancelled && q.kind == closeApp {
-		quit.Cancel() // the system is waiting for the quit it was told would come later
+	if q.kind == closeApp {
+		if a == closeCancelled && w.d.quitAsking.Load() {
+			quit.Cancel() // the system is waiting for the quit it was told would come later
+		}
+		w.d.quitAsking.Store(false)
 	}
 	if a == closeCancelled {
 		q.answer, q.tab = closeUnanswered, nil

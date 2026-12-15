@@ -404,3 +404,49 @@ func TestClosingAWindowAndQuittingAsk(t *testing.T) {
 		t.Error("a quit without unsaved changes waits")
 	}
 }
+
+// The quit's question comes to the front; a second Quit keeps it; and a window that never takes the question
+// doesn't hold the quit past its limit.
+func TestTheQuitQuestionIsSeenAndBounded(t *testing.T) {
+	d, m, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	d.quitByUser()
+	s.Frame()
+	s.Frame()
+	fake := m.made()[0]
+	fronted := func() int { fake.mu.Lock(); defer fake.mu.Unlock(); return fake.fronted }
+	if fronted() == 0 || !w.ask.dialog.IsOpen(&w.host) || !d.quitAsking.Load() {
+		t.Fatalf("the quit's question: fronted %d times, open %v", fronted(), w.ask.dialog.IsOpen(&w.host))
+	}
+	n := fronted()
+	d.quitByUser() // a second Quit
+	s.Frame()
+	s.Frame()
+	if !w.ask.dialog.IsOpen(&w.host) || !d.quitAsking.Load() || d.quitting() || fronted() <= n {
+		t.Errorf("after a second Quit: open %v, asking %v, quitting %v, fronted %d", w.ask.dialog.IsOpen(&w.host), d.quitAsking.Load(), d.quitting(), fronted())
+	}
+	// The window's own question comes to the front too.
+	click(t, s, "Cancel")
+	s.Frame()
+	s.Frame()
+	n = fronted()
+	w.askCloseWindow()
+	if fronted() <= n {
+		t.Error("the window's question didn't bring the window forward")
+	}
+
+	// A window whose loop never runs: the quit goes on after the limit.
+	old := quitAskLimit
+	quitAskLimit = 30 * time.Millisecond
+	defer func() { quitAskLimit = old }()
+	d2, _, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d2.quitByUser()
+	for end := time.Now().Add(5 * time.Second); !d2.quitting() && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !d2.quitting() {
+		t.Error("a window that never took the question held the quit")
+	}
+}

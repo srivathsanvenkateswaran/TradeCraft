@@ -32,3 +32,9 @@ func DisplayAsleep() bool { return false }
 
 // SetTitle answers false: the caller sets the title through Gio.
 func SetTitle(app.ViewEvent, string) bool { return false }
+
+// Front answers false: the caller raises the window through Gio.
+func Front(app.ViewEvent) bool { return false }
+
+// Minimized is false: it isn't known here.
+func Minimized(app.ViewEvent) bool { return false }
