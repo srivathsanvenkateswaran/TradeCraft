@@ -25,6 +25,7 @@ type Usage struct {
 	rows     map[string]*usageRow
 	dirty    bool
 	flushed  time.Time
+	deltas   []usageDelta // read-only: the counts since the last Flush
 }
 
 // usageRow is one source's counts.
@@ -72,13 +73,23 @@ func memUsage() *Usage { return &Usage{rows: map[string]*usageRow{}} }
 // OpenUsage reads path, an empty count when there is no file. A file that can't be read as counts is renamed
 // usage.json.bad-<time>, kept for whoever wants to look, and counting starts again.
 func OpenUsage(path string) (*Usage, error) {
-	u := &Usage{path: path, rows: map[string]*usageRow{}}
-	b, err := os.ReadFile(path)
+	u := &Usage{path: path}
+	if err := u.load(); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// load reads u's file into u, replacing what u held. A file that can't be read as counts is renamed (caller
+// holds mu, or u is new).
+func (u *Usage) load() error {
+	u.rows, u.other = map[string]*usageRow{}, nil
+	b, err := os.ReadFile(u.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return u, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var doc map[string]json.RawMessage
 	err = json.Unmarshal(b, &doc)
@@ -92,18 +103,29 @@ func OpenUsage(path string) (*Usage, error) {
 		u.rows = map[string]*usageRow{} // "sources": null
 	}
 	if err != nil {
-		bad := path + ".bad-" + time.Now().UTC().Format("20060102-150405")
-		log.Printf("%s couldn't be read (%v), so it is kept as %s and the counts start again", filepath.Base(path), err, filepath.Base(bad))
-		if rerr := os.Rename(path, bad); rerr != nil {
-			return nil, rerr
+		bad := u.path + ".bad-" + time.Now().UTC().Format("20060102-150405")
+		log.Printf("%s couldn't be read (%v), so it is kept as %s and the counts start again", filepath.Base(u.path), err, filepath.Base(bad))
+		if rerr := os.Rename(u.path, bad); rerr != nil {
+			return rerr
 		}
-		return &Usage{path: path, rows: map[string]*usageRow{}}, nil
+		u.rows = map[string]*usageRow{}
+		return nil
 	}
 	u.other = doc
-	return u, nil
+	return nil
 }
 
-// SetReadOnly has Add leave the file to Flush (the CLI writes only under the data folder's lock).
+// usageDelta is one count a read-only Usage hasn't written yet.
+type usageDelta struct {
+	source string
+	n      int
+	bytes  int64
+	at     time.Time
+}
+
+// SetReadOnly has Add leave the file to Flush, which then reads the file again and adds what this process
+// counted since its last Flush, so that another process's counts written meanwhile stay (the CLI writes only
+// under the data folder's lock, one write at a time).
 func (u *Usage) SetReadOnly(ro bool) {
 	u.mu.Lock()
 	u.readOnly = ro
@@ -142,7 +164,11 @@ func (u *Usage) addAt(source string, n int, bytes int64, now time.Time) error {
 	r.DayBytes += bytes
 	r.MonthBytes += bytes
 	u.dirty = true
-	if u.path != "" && !u.readOnly && time.Since(u.flushed) >= time.Second {
+	if u.readOnly {
+		u.deltas = append(u.deltas, usageDelta{source, n, bytes, now})
+		return nil
+	}
+	if u.path != "" && time.Since(u.flushed) >= time.Second {
 		return u.flushLocked()
 	}
 	return nil
@@ -200,12 +226,37 @@ func (u *Usage) Flush() error {
 	return u.flushLocked()
 }
 
+// Unsaved reports whether there are counts Flush would write.
+func (u *Usage) Unsaved() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.dirty && u.path != ""
+}
+
 // Close writes what is left.
 func (u *Usage) Close() error { return u.Flush() }
 
 func (u *Usage) flushLocked() error {
 	if u.path == "" || !u.dirty {
 		return nil
+	}
+	if u.readOnly {
+		deltas := u.deltas
+		if err := u.load(); err != nil {
+			return err
+		}
+		for _, d := range deltas {
+			r := u.row(d.source, d.at)
+			if r.Day == dayOfT(d.at) {
+				r.DayCount += int64(d.n)
+				r.DayBytes += d.bytes
+			}
+			if r.Month == monthOfT(d.at) {
+				r.MonthCount += int64(d.n)
+				r.MonthBytes += d.bytes
+			}
+		}
+		u.deltas = nil
 	}
 	doc := make(map[string]any, len(u.other)+1)
 	for k, v := range u.other {
