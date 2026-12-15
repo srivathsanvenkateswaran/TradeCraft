@@ -95,9 +95,10 @@ const (
 	repairTries = 3
 	repairRetry = 2 * time.Second
 	// silentAfter is how long an open stream may say nothing before its last bars are asked for, to see
-	// whether the source traded meanwhile. A symbol that didn't is asked again after twice as long each
+	// whether the source traded meanwhile. It is longer than a minute, in which a 1m stream sends its closing
+	// bar even without a trade, a little late at times. A symbol that didn't is asked again after twice as long each
 	// time, up to silentMost. watchEvery is how often a stream's silence is looked at.
-	silentAfter = time.Minute
+	silentAfter = 90 * time.Second
 	silentMost  = 32 * time.Minute
 	watchEvery  = 15 * time.Second
 )
@@ -346,11 +347,12 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 	return e
 }
 
-// watch looks every watchEvery at how long e's stream has been silent. Binance sends a stream's bar only
-// when it traded, so silence alone says nothing: after e.quiet of it the last bars are asked for once, at
-// the lowest priority. When they show a trade the stream didn't report, the stream is taken for dead
-// though its connection lives, and the symbol is polled (message ends that). When they don't, the symbol
-// is a quiet one, and is asked about again after twice as long, up to silentMost.
+// watch looks every watchEvery at how long e's stream has been silent. A stream sends a bar when it traded
+// and when the bar closes, so a symbol nobody trades is silent for most of an interval above 1m, and silence
+// alone says nothing: after e.quiet of it the last bars are asked for once, at the lowest priority. When
+// they show a trade the stream didn't report, the stream is taken for dead though its connection lives,
+// and the symbol is polled (message ends that). When they don't, the symbol is a quiet one, and is asked
+// about again after twice as long, up to silentMost.
 func (h *Hub) watch(e *entry) {
 	defer h.tasks.done()
 	for {

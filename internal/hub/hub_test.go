@@ -785,3 +785,46 @@ func TestAgainOnAPolledSymbol(t *testing.T) {
 		}
 	})
 }
+
+// Many polled charts: up to 60 symbols each keep their own interval, 3 s on a crypto exchange. Beyond that
+// every interval grows with the count, so that all the polls together stay at 20 a second, under half of
+// what the limiter lets Binance have. A symbol only a watchlist follows is polled half as often then.
+func TestManyPolledSymbolsArePolledSlower(t *testing.T) {
+	polls := func(n int, watch bool) (all, first, last int) {
+		synctest.Test(t, func(t *testing.T) {
+			c := hubtest.NewCandles()
+			h := New(Options{Candles: c.Load}) // no Dial: Binance's symbols are polled
+			defer shut(t, h)
+			for i := range n {
+				prio := providers.PriorityChart
+				if watch && i == n-1 {
+					prio = providers.PriorityWatchlist
+				}
+				h.Subscribe(Sub{Symbol: fmt.Sprintf("BINANCE:S%03dUSDT", i), TF: "1m", Provider: "Binance"}, prio, func(Update) {})
+			}
+			time.Sleep(10 * time.Minute)
+			c.Mu.Lock()
+			defer c.Mu.Unlock()
+			all = len(c.Calls)
+			for _, call := range c.Calls {
+				switch call.Symbol {
+				case "BINANCE:S000USDT":
+					first++
+				case fmt.Sprintf("BINANCE:S%03dUSDT", n-1):
+					last++
+				}
+			}
+		})
+		return
+	}
+	if all, first, _ := polls(60, false); first < 195 || first > 200 || all < 60*195 {
+		t.Errorf("60 symbols: %d polls in ten minutes, %d of the first; want each every 3 s", all, first)
+	}
+	all, first, last := polls(300, true)
+	if all > 20*600 || all < 18*600 {
+		t.Errorf("300 symbols: %d polls in ten minutes, want about 20 a second", all)
+	}
+	if first < 38 || first > 40 || last < 19 || last > 20 {
+		t.Errorf("300 symbols: a chart's was polled %d times and a watchlist's %d, want every 15 s and every 30 s", first, last)
+	}
+}

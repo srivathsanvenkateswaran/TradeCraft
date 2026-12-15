@@ -78,7 +78,8 @@ func TestASilentStreamIsPolled(t *testing.T) {
 }
 
 // A symbol that nobody trades is silent too. Its bars show no trade, so it goes on streaming, and is looked
-// at less and less often: after 1, 3, 7 minutes and so on, and every 32 minutes in the end.
+// at less and less often: after a minute and a half, then twice as long each time, and every 32 minutes in
+// the end.
 func TestAQuietSymbolIsLeftAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, c := hubtest.NewBinance(), hubtest.NewCandles()
@@ -143,4 +144,25 @@ func (s Sub) withKind() Sub {
 		s.Kind = "bars"
 	}
 	return s
+}
+
+// A quiet 1m stream still gets its closing bar every minute, without volume, a little late now and then.
+// That is the stream speaking: no request is made for it.
+func TestAQuietMinuteStreamCostsNoRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, c := hubtest.NewBinance(), hubtest.NewCandles()
+		c.Set("BINANCE:BTCUSDT", traded(0, 1, 3))
+		c.Provider["BINANCE:BTCUSDT"] = "Binance"
+		h := testHub(f, c)
+		defer shut(t, h)
+		listenTo(h, btc("1m"))
+		time.Sleep(time.Second)
+		for i := range 60 {
+			time.Sleep(time.Minute + time.Duration(i%5)*time.Second)
+			f.Push("btcusdt@kline_1m", int64(60*i), 1, int64(i+1))
+		}
+		if n := c.Count(); n != 1 {
+			t.Errorf("%d requests in an hour of a quiet 1m stream that sends its closing bars", n)
+		}
+	})
 }

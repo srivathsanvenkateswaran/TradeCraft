@@ -26,6 +26,29 @@ type poller struct {
 	cancel  context.CancelFunc
 }
 
+const (
+	// pollsFree is how many polled symbols keep their own interval. With more, each is polled at most once in
+	// pollCost for every polled symbol there is: 20 polls a second in all, which is under half of the 5,000
+	// request weights a minute the limiter lets Binance have (a request for bars costs about 2). The count is
+	// of every source's symbols, which errs on the slow side. A symbol that only watchlists follow waits twice
+	// as long then, so the charts on screen are the more current.
+	pollsFree = 60
+	pollCost  = 50 * time.Millisecond
+)
+
+// pollEveryLocked is how long p waits for its next poll, when its best subscriber asks at prio.
+func (h *Hub) pollEveryLocked(p *poller, prio providers.Priority) time.Duration {
+	n := len(h.pollers)
+	if n <= pollsFree {
+		return p.every
+	}
+	every := max(p.every, time.Duration(n)*pollCost)
+	if prio > providers.PriorityLive {
+		every *= 2
+	}
+	return every
+}
+
 // attachLocked has e's subscribers get the polls of its symbol and interval, starting the poller with the
 // first entry.
 func (h *Hub) attachLocked(e *entry) {
@@ -67,7 +90,7 @@ func (h *Hub) detachLocked(e *entry) {
 	}
 }
 
-// poll is a poller's goroutine. Every p.every it asks for the last five bars once, at the best priority
+// poll is a poller's goroutine. Every p.every, or less often when many symbols are polled (pollEveryLocked), it asks for the last five bars once, at the best priority
 // of the subscribers it asks for, and hands them to each subscriber that hasn't had the same bars from the
 // poll before: a quiet market costs a chart no frame. The first poll is one wait after the start, as a
 // chart's feed has it, since the chart has just been loaded. A poll that fails or has no bars hands out
@@ -89,10 +112,11 @@ func (h *Hub) poll(ctx context.Context, p *poller) {
 				prio, any = min(prio, sub.prio), true
 			}
 		}
+		// A chart's poll waits behind a chart that is loading when its source is short.
+		prio = max(prio, providers.PriorityLive)
+		every := h.pollEveryLocked(p, prio)
 		h.mu.Unlock()
 		if any {
-			// A chart's poll waits behind a chart that is loading when its source is short.
-			prio = max(prio, providers.PriorityLive)
 			ch, err := h.opts.Candles(providers.WithPriority(ctx, prio), p.key.symbol, p.key.tf, pollBars)
 			if ctx.Err() != nil {
 				return
@@ -101,7 +125,7 @@ func (h *Hub) poll(ctx context.Context, p *poller) {
 				h.polled(p, ch)
 			}
 		}
-		t.Reset(p.every)
+		t.Reset(every)
 	}
 }
 
