@@ -47,8 +47,11 @@ var ErrDrawingsChanged = errors.New("the drawings changed on the server while th
 // hadn't heard of when it made the PATCH. The server changed nothing.
 var ErrStaleLayout = errors.New("the server keeps its charts in layouts now")
 
-// ErrLate is in the error of a Transport's Patch that the server refused because a request with a later
-// number of the page's came first. The server changed nothing, and that later request had all of this one.
+// ErrLate is in the error of a Transport's Patch that the server refused because it had already seen the
+// PATCH's number from this page or a higher one. The refusal changed nothing. A later request of the page's
+// came first, which had all of this one, or this one came twice, and the server may have taken its first
+// copy. With the error Patch still answers what the server knows of the page's PATCHes, when the refusal
+// says.
 var ErrLate = errors.New("a later change of this page came first")
 
 // ErrRefused is in the error of a Transport's Patch that the server answered with a status from 400 to 499:

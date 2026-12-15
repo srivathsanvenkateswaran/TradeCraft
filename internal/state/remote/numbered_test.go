@@ -202,3 +202,140 @@ func TestThePageDeletesTheLastLayout(t *testing.T) {
 		t.Errorf("said %q, or the page isn't at rest", *said)
 	}
 }
+
+// A browser sends a plain PATCH again by itself when the connection was reset under it, and the page sees
+// only the second answer: refused, the number came before. The server took the first. With no later PATCH
+// of the page's, the refusal says nothing about that, so the PATCH stays open and the next save asks. The
+// user set 4h and went back to 1h before the answer: the server has 1h in the end.
+func TestAPatchThatTheBrowserSentTwiceKeepsAnUndo(t *testing.T) {
+	withTF := strings.Replace(withLayouts, `"A":{"name":"a","layout":"s","panes":[{"symbol":"A1"}]`, `"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","tf":"1h"}]`, 1)
+	for _, undone := range []bool{false, true} {
+		s, srv, c, said := page(t, withTF)
+		tf := func(v string) {
+			s.Update("page", func(st *state.State) {
+				a, _ := st.Layouts.Get("A")
+				a.Panes[0].TF = &v
+				st.Layouts.Set("A", a)
+			})
+		}
+		tf("4h")
+		c.Advance(400 * ms)
+		srv.Reach() // the first copy of the request, which the server takes
+		want := `"tf":"4h"`
+		if undone {
+			tf("1h")
+			want = `"tf":"1h"`
+		}
+		srv.Lose(1, fmt.Errorf("HTTP 409: %w", ErrLate)) // the answer to the second copy
+		settle(srv, c)
+		if got := srv.Stored(); !strings.Contains(got, want) {
+			t.Errorf("undone %v: the server is %s; want %s\nthe PATCHes: %q", undone, got, want, srv.Patches())
+		}
+		if asks := srv.Asks(); asks != 1 {
+			t.Errorf("undone %v: the page asked %d times", undone, asks)
+		}
+		same(t, fmt.Sprintf("undone %v: the page", undone), view(s), srv.Stored())
+		if len(*said) != 0 || !s.Leave() {
+			t.Errorf("undone %v: said %q, or the page isn't at rest", undone, *said)
+		}
+	}
+}
+
+// The user opens layout A, which sends a PATCH with no more than the time of opening. Another window
+// deletes A, and before the answer comes the user gives A a new name. The answer says that the edit of A
+// was dropped, and the page takes A out with the new name. That PATCH had nothing worth a word, and what
+// the user did since has: the page says so.
+func TestAnEditOfADeletedLayoutThatItsPatchOnlyOpenedIsSaid(t *testing.T) {
+	s, srv, c, said := page(t, withLayouts)
+	s.Update("page", func(st *state.State) {
+		a, _ := st.Layouts.Get("A")
+		a.Opened = ptr(float64(99))
+		st.Layouts.Set("A", a)
+	})
+	srv.Set(`{"layoutId":"B","layouts":{"A":null}}`)
+	c.Advance(400 * ms)
+	retitle(s, "A", "mine")
+	srv.Let(1)
+	settle(srv, c)
+	want := `The layout "mine" was deleted in another window, so the change to it wasn't saved.`
+	if view(s); len(*said) != 1 || (*said)[0] != want {
+		t.Errorf("the page said %q", *said)
+	}
+	if strings.Contains(view(s), `"A":`) || strings.Contains(srv.Stored(), `"A":`) {
+		t.Errorf("the layout is back: the page %s, the server %s", view(s), srv.Stored())
+	}
+
+	// Opened and nothing else: dropped without a word, as before.
+	s, srv, c, said = page(t, withLayouts)
+	s.Update("page", func(st *state.State) {
+		a, _ := st.Layouts.Get("A")
+		a.Opened = ptr(float64(99))
+		st.Layouts.Set("A", a)
+	})
+	srv.Set(`{"layoutId":"B","layouts":{"A":null}}`)
+	settle(srv, c)
+	if view(s); len(*said) != 0 || strings.Contains(view(s), `"A":`) {
+		t.Errorf("after only opening it the page said %q and is %s", *said, view(s))
+	}
+}
+
+// Two PATCHes of the page's are open, both with an edit of a layout that was deleted elsewhere: the save's,
+// and the one that leaving sent with a later name. The server drops both edits, and the page says it once.
+// A layout of the same id that is deleted later, after the page made it again, is said again.
+func TestTwoDroppedEditsOfOneDeletedLayoutAreSaidOnce(t *testing.T) {
+	s, srv, c, said := page(t, withLayouts)
+	srv.Set(`{"layoutId":"B","layouts":{"A":null}}`)
+	retitle(s, "A", "one")
+	c.Advance(400 * ms)
+	retitle(s, "A", "two")
+	s.Leave()
+	if got := srv.Patches(); len(got) != 2 {
+		t.Fatalf("the PATCHes are %q", got)
+	}
+	srv.Let(2)
+	settle(srv, c)
+	want := `The layout "one" was deleted in another window, so the change to it wasn't saved.`
+	if view(s); len(*said) != 1 || (*said)[0] != want {
+		t.Errorf("the page said %q", *said)
+	}
+	if strings.Contains(view(s), `"A":`) {
+		t.Errorf("the page still has the layout: %s", view(s))
+	}
+
+	srv.Set(`{"layouts":{"A":` + layoutA + `}}`)
+	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"A"}}})
+	settle(srv, c)
+	srv.Set(`{"layouts":{"A":null}}`)
+	retitle(s, "A", "three")
+	settle(srv, c)
+	if view(s); len(*said) != 2 || !strings.Contains((*said)[1], `"three"`) {
+		t.Errorf("after the layout came back and went again the page said %q", *said)
+	}
+}
+
+// The server has seen a higher number from this page than the page has given out. Its refusal says which,
+// and the page goes on from there: it doesn't climb one number with every try.
+func TestAPageBehindTheServersNumberCatchesUpAtOnce(t *testing.T) {
+	s, srv, c, said := page(t, base)
+	srv.mu.Lock()
+	srv.taken[""] = &Taken{From: 1, Top: 12}
+	srv.mu.Unlock()
+	set(s, `{"layout":"2v"}`)
+	settle(srv, c)
+	if got := srv.Stored(); !strings.Contains(got, `"layout":"2v"`) {
+		t.Errorf("the server is %s", got)
+	}
+	srv.mu.Lock()
+	var ns []uint64
+	for _, r := range srv.patches {
+		ns = append(ns, r.n)
+	}
+	top := srv.taken[""].Top
+	srv.mu.Unlock()
+	if !slices.Equal(ns, []uint64{1, 14}) || srv.Asks() != 1 || top != 14 {
+		t.Errorf("the PATCHes had the numbers %d and the page asked %d times, up to number %d", ns, srv.Asks(), top)
+	}
+	if len(*said) != 0 || !s.Leave() {
+		t.Errorf("said %q, or the page isn't at rest", *said)
+	}
+}

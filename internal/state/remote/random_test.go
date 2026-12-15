@@ -43,8 +43,13 @@ type world struct {
 	// restarts: the server is started again now and then, as the desktop app is, with the same data folder
 	// (see restart). Every fourth seed.
 	restarts bool
-	pages    []*visitor
-	log      []string // what happened, for a seed that fails
+	// twice: now and then a PATCH that the server took reaches it a second time, as a browser sends a
+	// request again when its connection was reset, and the page gets the second copy's answer: refused,
+	// the number came before. Every third seed from twiceFrom on, so that the seeds named in this file
+	// stay the runs they were.
+	twice bool
+	pages []*visitor
+	log   []string // what happened, for a seed that fails
 
 	// many is for TestManyDrawingsConverge: every edit adds, removes or changes one drawing of the symbol
 	// S:many, each with an id of its own, so that the pages merge lists of several drawings.
@@ -279,6 +284,9 @@ func tallies(text []byte, keys []string) map[string]string {
 	return out
 }
 
+// twiceFrom is the first seed in whose runs a PATCH can come twice (world.twice).
+const twiceFrom = 900000
+
 func newWorld(t *testing.T, seed uint64, mode string) *world {
 	dir := t.TempDir()
 	start := randomStart
@@ -305,6 +313,7 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, dir: dir, opening: true}
 	t.Cleanup(func() { w.store.Close() })
 	w.restarts = seed%4 == 3
+	w.twice = seed >= twiceFrom && seed%3 == 1
 	w.lists = mode == "lists"
 	w.fields = mode == "fields" || w.lists
 	w.outOfMain = map[string]bool{}
@@ -1466,6 +1475,11 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		err = fmt.Errorf("HTTP 409: %w", ErrStaleLayout)
 	} else if f.late {
 		err = fmt.Errorf("HTTP 409: %w", ErrLate)
+	} else if w.twice && f.arrived && len(f.body) > 2 && (f.n+uint64(f.page))%4 == 0 {
+		// The second copy of the request, which the store refuses whatever it is: its number came before.
+		f.taken = w.store.TakenOf(fmt.Sprintf("p%d", f.page))
+		err = fmt.Errorf("HTTP 409: %w", ErrLate)
+		w.note("PATCH %d of page %d came twice", f.n, f.page)
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
 	v := w.pages[f.page]
@@ -1991,7 +2005,9 @@ func TestLayoutsConverge(t *testing.T) {
 	// And seeds that lost a drawing or left a layout other than its only writer's while the merge of a
 	// layout was written: 484 and 1158 with two PATCHes of one layout under way at a time, 1281 with a
 	// layout that the page made and the server had too, 1660 with one of two PATCHes at a time unanswered.
-	seeds = append(seeds, 219, 484, 1158, 1281, 1660)
+	// In 900004 a PATCH comes twice (world.twice), and the page took the second copy's refusal for the
+	// server not having taken it.
+	seeds = append(seeds, 219, 484, 1158, 1281, 1660, 900004)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "layouts")
 	}
@@ -2015,7 +2031,8 @@ func TestChartFieldsConverge(t *testing.T) {
 	// and 613 with a drawing that the server took in the later of two PATCHes and that was erased elsewhere.
 	// In 721464 the state lost its layouts again, and the server kept its charts as a layout when a page
 	// that still had layouts sent one: the page never heard of that layout.
-	seeds = append(seeds, 560, 613, 2607, 51236, 60257, 721464)
+	// 900118 is the same as 900004 of TestLayoutsConverge.
+	seeds = append(seeds, 560, 613, 2607, 51236, 60257, 721464, 900118)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "fields")
 	}
@@ -2030,6 +2047,7 @@ func TestListsAndLookConverge(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		seeds = append(seeds, seed)
 	}
+	seeds = append(seeds, 900034) // a PATCH that comes twice, as 900004 of TestLayoutsConverge
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "lists")
 	}

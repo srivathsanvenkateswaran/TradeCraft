@@ -262,9 +262,9 @@ func (f *fakeServer) patch(page string, body []byte, keepalive bool, rev string,
 		if f.askErr != nil {
 			return Taken{}, f.askErr
 		}
-		f.take(r)
+		err := f.take(r) // late, when a PATCH with a higher number came first
 		f.answered(r)
-		return r.taken, nil
+		return r.taken, err
 	}
 	f.patches = append(f.patches, r)
 	if f.auto {

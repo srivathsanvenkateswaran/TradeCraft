@@ -190,6 +190,9 @@ type flight struct {
 	flying bool // it has no answer yet
 	// real has the names of the layouts that the body has with more of an edit than the time of opening.
 	real map[string]string
+	// quiet has the layouts of which the page has said that their edit was dropped, when an earlier PATCH
+	// with them was answered. It isn't said again for this one.
+	quiet map[string]bool
 }
 
 var null = json.RawMessage("null")
@@ -330,7 +333,12 @@ func (s *Store) begin() *flight {
 		keys["after"] = state.Join(after)
 	}
 	s.flights++
-	f := &flight{n: s.flights, body: state.Join(keys), parts: ids, at: s.now, flying: true, real: real}
+	f := &flight{n: s.flights, body: state.Join(keys), parts: ids, at: s.now, flying: true, real: real, quiet: map[string]bool{}}
+	for _, o := range s.open {
+		for id := range o.quiet {
+			f.quiet[id] = true
+		}
+	}
 	f.keepalive = s.underway.keepaliveBytes+len(f.body) <= keepaliveBytes
 	s.open = append(s.open, f)
 	s.count(f, 1)
@@ -493,6 +501,7 @@ func (s *Store) resolve() error {
 	if errors.Is(err, ErrLate) {
 		// Leave sent a PATCH meanwhile, which came first. It has all that the open ones have, and its
 		// answer says which of them the server took.
+		s.catchUp(taken)
 		s.dirty = true
 		return nil
 	}
@@ -542,8 +551,18 @@ func (s *Store) settle(t state.Taken) {
 				// The layout was deleted elsewhere before the PATCH came, and the server dropped the edit.
 				p := part{layout: true, name: id}
 				gone = append(gone, p)
-				if name, real := f.real[id]; real {
+				name, real := f.real[id]
+				if now, ok := s.now.layouts[id]; ok && !real && !sameButOpened(f.at.layouts[id], now) {
+					// The PATCH only opened it, and the page has edited it since. That edit goes with
+					// the layout.
+					name, real = layoutName(now), true
+				}
+				if real && !f.quiet[id] {
 					s.spawn(func() { s.o.OnError(layoutDeleted{name}) })
+					// Once, however many of the open PATCHes had an edit of it dropped.
+					for _, o := range s.open {
+						o.quiet[id] = true
+					}
 				}
 			}
 		}
@@ -566,6 +585,13 @@ func (s *Store) settle(t state.Taken) {
 	s.take(false, want, parts{}, s.tick)
 }
 
+// catchUp is for a refusal that says which numbers the server has seen from this page. When they go beyond
+// the ones that the page gave out, the page goes on after them: one number at a time, every try would be
+// refused until it got there. The caller holds mu.
+func (s *Store) catchUp(t state.Taken) {
+	s.flights = max(s.flights, t.Top)
+}
+
 // fly sends a PATCH that begin made and waits for the answer. The caller holds mu, which fly lets go of
 // while it waits.
 func (s *Store) fly(f *flight) error {
@@ -579,8 +605,12 @@ func (s *Store) fly(f *flight) error {
 		s.settle(taken)
 	case errors.Is(err, ErrLate):
 		// A later PATCH of the page's came first, which has all that this one has (see begin). Whether
-		// the server took that one, its own answer says, and the next save sends what is left.
-		s.open = slices.DeleteFunc(s.open, func(o *flight) bool { return o == f })
+		// the server took that one, its own answer says, and the next save sends what is left. Or the
+		// browser sent this request twice, on a connection that was reset under it, and the server took
+		// the first copy: the refusal is the second one's. The page can't tell the two apart, so the PATCH
+		// stays open, and an answer of the server's says what became of it: the later PATCH's, or the one
+		// to the next save's question (resolve).
+		s.catchUp(taken)
 		s.dirty = true
 		err = nil
 	case errors.Is(err, ErrDrawingsChanged) || errors.Is(err, ErrStaleLayout) || errors.Is(err, ErrRefused):
