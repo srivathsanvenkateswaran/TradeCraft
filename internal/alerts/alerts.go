@@ -553,8 +553,30 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 	return m.UpdateAs(id, patch, Host)
 }
 
-// switching is the keys that the Stop and Restart buttons send.
-var switching = map[string]bool{"active": true, "lastBar": true, "lastBars": true}
+// onOff is whether patch only switches an alert on or off, as the Stop and Restart buttons do: active, and
+// lastBar and lastBars set to nothing. Such a patch makes an alert no larger than a few bytes.
+func onOff(patch *backtest.Object) bool {
+	for _, k := range patch.Keys() {
+		v := backtest.Prop(patch, k)
+		switch k {
+		case "active":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		case "lastBar":
+			if v != nil {
+				return false
+			}
+		case "lastBars":
+			if o, ok := v.(*backtest.Object); !ok || len(o.Keys()) > 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // UpdateAs applies a patch that by sent to an alert (its id can't change) and saves it. An alert larger than
 // MaxSize is refused when the patch makes it larger, unless it only switches it on or off, so that one saved
@@ -587,7 +609,7 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 	if err := validate(merged); err != nil {
 		return nil, err
 	}
-	onOff := !slices.ContainsFunc(patch.Keys(), func(k string) bool { return !switching[k] })
+	onOff := onOff(patch)
 	if err := tooLarge(merged); err != nil && !onOff && sizeOf(merged) > sizeOf(a) {
 		return nil, err
 	}

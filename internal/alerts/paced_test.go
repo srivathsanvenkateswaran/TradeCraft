@@ -138,6 +138,9 @@ func TestAnAlertHasASize(t *testing.T) {
 	if _, err := m.Update("a", obj(t, `{"active":false,"lastBar":null,"lastBars":{}}`)); err != nil {
 		t.Errorf("stopping it: %.80v", err)
 	}
+	if _, err := m.Update("a", obj(t, `{"active":false,"lastBars":{"X":"`+big[:5000]+`"}}`)); err == nil {
+		t.Error("growing it along with stopping it")
+	}
 	if _, err := m.Update("a", obj(t, `{"extra":"`+big[:66_000]+`"}`)); err != nil {
 		t.Errorf("shortening it: %.80v", err)
 	}
