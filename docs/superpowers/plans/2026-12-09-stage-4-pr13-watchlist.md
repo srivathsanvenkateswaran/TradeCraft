@@ -10,15 +10,22 @@
 
 **Spec:** overview decisions 25, 26, H7; measurements 6.1 (the details pane, the row), 6.2 and 6.4 (the row menu, sections' headings, the list menu and what TradeCraft left out), 6.5 (dragging), 32 (the details' sections), [A4] (flags, sections, the list menu signed in, the file format); parity design row "Watchlist import and export"; stage 3's plan ("Add X to compare"); today's `research.js` (news), `web/lib/seasonals.js`.
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3 PRs 1 to 8, 10 and 11 merged) and PR 1's branch at `d2b39df5`. What changed:
+>
+> - The details pane follows the grid's active chart, is each tab's own and asks nothing in a hidden tab. T56.
+> - No right click reaches a watchlist row on `main`: the kit's list has to report one. Click and double click have their meaning since stage 3. T57.
+> - `addCompare` takes the slot and a scale. T57.
+> - `###` sections sit beside All lists' headings in `wlSec`, and `internal/desktop/watch` moves entries as symbols; T58 names what changes.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
 
 - Branch `app/stage-4-13-watchlist`, cut from `main` once PR 12 has merged (track C).
-- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler, the CLI); the shell's quotes and `Data.Resolve` calls through it too.
+- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler, the CLI); the shell's quotes (`rebuildWatchlist`'s `syms` and `all`) and `Data.Resolve` calls through it too.
 - **Today's browser version keeps working on the lists:** it skips `###` entries (a one-line patch in `web/js/watchlist.js` and the quotes it asks for) and keeps `watchlistFlags`, which it doesn't know.
 - A flag, a section, a move between sections, an import: one `State.Update` each.
-- The details pane asks nothing while it is collapsed or the page isn't shown.
+- The details pane asks nothing while it is collapsed or the page isn't shown, or while its tab is hidden (`Shell.Hidden`): each desktop tab has its own pane.
 
 ## Review Focus
 
@@ -37,11 +44,12 @@ The overview's apply. For this PR:
 
 **Interfaces:**
 - Consumes: `market.Source.Details`, `News`, `missingView`, `freshBadge`, `marketStatus`, `Config.OpenPage` (a headline's "More news" opens News Flow; TradingView opens a News view over the chart area with "Back to chart", measured, section 32.8: the shell does the same, its rows PR 15's), `Config.OpenURL` (PR 7).
+- The chart's symbol is the active chart's (`s.cur().shown.Symbol`): making another chart of the grid active changes the pane. An answer is matched by its symbol, not by the slot. `Prefs.DetailsH` and `DetailsOpen` are in the `SharedPrefs` every tab has. In replay the pane shows the market's present figures (P).
 - Produces: `type detailsPane struct{ /* symbol, details, news, seasonals */ }`, `func (s *Shell) headlineRows(items []market.NewsItem) []kit.ListRow` (PR 15's News Flow uses it).
 
 - [ ] **Step 1: Read** section 32's details rows into the test's table (section 6.1 has the sizes measured so far).
-- [ ] **Step 2: Write the failing tests:** `TestTheSplitHandle` (5 dp, `ns-resize`, at section 6.4's place; the height remembered); `TestTheHead` (ticker 600 14px, the name and exchange 12/22, the type 12/17 #8c8c8c, section 6.4); `TestThePriceAndChange` (600 28/36 with the currency 12/16; the change 600 16/24); `TestTheSessionLine` ("Market open" 13/18 #089981, from `marketStatus`); `TestKeyStats` (Volume and Avg. volume (30D), then section 32's rows the source fills); `TestHeadlinesUnderTheStats` (a row's title, source and age; a click opens the publisher's page); `TestAMissingSectionSaysWhy`; `TestTheChartsSymbolDrivesIt` (a symbol change cancels the old request); `TestNothingAskedWhileCollapsed`; goldens: AAPL and BTCUSDT, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'SplitHandle|TheHead|PriceAndChange|SessionLine|KeyStats|HeadlinesUnder|MissingSection|ChartsSymbolDrives|NothingAskedWhile'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheSplitHandle` (5 dp, `ns-resize`, at section 6.4's place; the height remembered); `TestTheHead` (ticker 600 14px, the name and exchange 12/22, the type 12/17 #8c8c8c, section 6.4); `TestThePriceAndChange` (600 28/36 with the currency 12/16; the change 600 16/24); `TestTheSessionLine` ("Market open" 13/18 #089981, from `marketStatus`); `TestKeyStats` (Volume and Avg. volume (30D), then section 32's rows the source fills); `TestHeadlinesUnderTheStats` (a row's title, source and age; a click opens the publisher's page); `TestAMissingSectionSaysWhy`; `TestTheChartsSymbolDrivesIt` (a symbol change cancels the old request); `TestAnotherActiveChartDrivesIt`; `TestNothingAskedWhileCollapsed`; `TestNothingAskedWhileTheTabIsHidden`; goldens: AAPL and BTCUSDT, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'SplitHandle|TheHead|PriceAndChange|SessionLine|KeyStats|HeadlinesUnder|MissingSection|ChartsSymbolDrives|AnotherActiveChart|NothingAskedWhile'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Watchlist: the chart symbol's details and headlines under the list"`
@@ -52,10 +60,11 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/wlflags.go`, `wlflags_test.go`, `wlmenus.go`, `wlmenus_test.go`, `internal/desktop/icons/src/flag.svg`
-- Modify: `internal/desktop/shell/watchlist_draw.go` (the flag's mark), `watchlist.go` (right click opens the menu; multi-select for the menu as section 6.4's selected row fill)
+- Modify: `internal/desktop/shell/watchlist_draw.go` (the flag's mark), `watchlist.go` (right click opens the menu; multi-select for the menu as section 6.4's selected row fill), `internal/desktop/kit/list.go` (the table's rows are its: a row reports a right click; today it has `Clicked` and `DoubleClicked`)
 
 **Interfaces:**
-- Consumes: `state.WatchlistFlags`, `addMenuRow` (`MenuWatchlistRow`: the rows of H7 in their order, the alert row registered by PR 8), stage 3's `addCompare`.
+- Consumes: `state.WatchlistFlags`, `addMenuRow` (`MenuWatchlistRow`: the rows of H7 in their order, the alert row registered by PR 8), stage 3's `addCompare(sl, sym, scale)` (`compare.go`), with the active slot and `chart.ComparePercent`.
+- A click on a row sets the active chart's symbol and, with sync on, the other charts'; a double click sets every chart's (`setSymbolEverywhere`, section 33.4). Both stay; selecting several rows is ⌘ or ⇧ with a click (P).
 - Produces: `type flags struct{}`, `func (s *Shell) setFlag(symbols []string, colour string)`, `type rowMenu struct{}`.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheRowMenusRowsInOrder` (H7: Flag/Unflag X ⌥↵, the seven colours, a line, Add X to watchlist ›, Add X to compare, a line, Add section, Add symbol; 252 wide, rows 32; Add note isn't shown); `TestFlagIsOneUpdate`; `TestOptionEnterFlags` (the row's last colour, P: red); `TestAFlagFollowsTheSymbol`; `TestTheFlagsMark` (at the row's left, [A4]'s size); `TestFlaggedListsInTheListMenu` (each colour with a flag is a list to show); `TestAddToWatchlistSubmenu` (every list; one `Update`); `TestAddToCompare` (the active chart's `compare`, stage 3's colour rule); `TestTheSelectedRowsFill` (section 6.4's #142e61 / #bbd9fb); goldens: the menu and flagged rows, both themes.
@@ -70,10 +79,12 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/wlsections.go`, `wlsections_test.go`, `wlimport.go`, `wlimport_test.go`, `web/test/watchlist-sections.test.mjs`
-- Modify: `internal/desktop/shell/watchlist_draw.go` (section headings, sticky), `wldrag.go` (dragging into and out of sections), the list menu (`MenuWatchlistList`: Add section, Upload list…, Export list…, and the alert row of PR 8; 6.4's "left out" rows now built), `web/js/watchlist.js` (skip `###`), `web/js/panels.js` (the quotes it asks for skip `###`)
+- Modify: `internal/desktop/watch/watch.go` (a move of a section, or to one), `internal/desktop/shell/watchlist.go` (`rebuildWatchlist`, `buildWatchMenu`, `watchAct`), `internal/desktop/shell/watchlist_draw.go` (section headings, sticky), `wldrag.go` (dragging into and out of sections), the list menu (`MenuWatchlistList`: Add section, Upload list…, Export list…, and the alert row of PR 8; 6.4's "left out" rows now built), `web/js/watchlist.js` (skip `###`), `web/js/panels.js` (the quotes it asks for skip `###`)
 
 **Interfaces:**
 - Consumes: `Config.Files`, `Data.Resolve`.
+- All lists already draws a heading per list (`wlSec`, `wlHead`); a `###` section is a heading inside one, so a list's rows are no longer its entries one for one: `wlSec`, `flatOf`, `dropAt` and `watch.Move`'s `before` count entries. Sorted by a column, the list shows no sections (P).
+- `watch.Add` and `watch.Move` treat an entry as a symbol and keep one of each, so two sections of one name in a list can't be told apart: a second one gets a number (P).
 - Produces: `type sections struct{}`, `func parseList(text string) (entries []string)`, `func formatList(entries []string) string` (TradingView's: comma-separated, `###NAME` for a section, P until TM2), `func (s *Shell) importList()`, `func (s *Shell) exportList(name string)`.
 
 - [ ] **Step 1: Write the failing tests:** `TestAddSectionAsksItsName` (one `Update`: `###NAME` after the row it was asked on); `TestTheSectionHeading` (section 6.4: 300 × 37, the chevron, 11/16 capitals, sticky at the top while its rows scroll); `TestCollapsingASection` (P: not saved, as section 6.4 couldn't see); `TestDraggingIntoASection`; `TestASymbolIsOncePerList`; `TestAnEmptySectionStays`; `TestParseAndFormatRoundTrip` (a TradingView export with sections: the same text back); `TestUploadListMakesANewList` (named after the file, P until TM2); `TestUnresolvedImportsAreKept`; `TestExportListWritesTheFile`; node: `the browser skips sections`, `the browser keeps watchlistFlags`; goldens: a list with two sections, both themes.
@@ -87,7 +98,7 @@ The overview's apply. For this PR:
 ### Task T59: Seasonals in the details, and the checks
 
 **Files:**
-- Create: `internal/seasonals/seasonals.go`, `seasonals_test.go`, `testdata/`, `internal/desktop/shell/seasonals.go`, `seasonals_view_test.go`, `golden_cases_watchlist_test.go`, `exit_watchlist_test.go`
+- Create: `internal/seasonals/seasonals.go`, `seasonals_test.go`, `testdata/`, `internal/desktop/shell/seasonals.go`, `seasonals_view_test.go`, `golden_cases_watchlist_test.go`, `golden_watchlist_test.go` (the `golden` tag's half), `exit_watchlist_test.go`
 - Modify: `build/wasm-imports.sh` (allow `internal/seasonals`)
 
 **Interfaces:**
@@ -121,4 +132,5 @@ func Of(bars []series.Candle, years int) Result
 ## Self-review notes
 
 - **Checked in the code:** stage 1b's watchlist files and section 6.4's table of what it left out (sections, the list menu's rows, the right click, details under the list); `web/js/watchlist.js` and `addSymbol`; `web/lib/seasonals.js` (95 lines).
+- **Checked in the code (2026-12-15):** `watchlist.go`, `wldrag.go`, `quotes.go`, `internal/desktop/watch`, `kit/list.go`'s `Clicked` and `DoubleClicked`, `compare.go`'s `addCompare`, `sync.go`, `hidden.go`; `web/js/panels.js` asks for the quotes of every entry of the shown lists.
 - Notes ("Add note for X") stay out (overview, "Out").

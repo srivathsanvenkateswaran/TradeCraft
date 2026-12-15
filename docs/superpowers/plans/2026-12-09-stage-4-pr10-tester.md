@@ -10,6 +10,15 @@
 
 **Spec:** overview decisions 14 to 16, 28, 34; parity design "Calculations run where the interface runs", "Can't be matched" (strategies as rules); measurements 8.5 (the Indicators dialog), 7 (legend rows), 2 (the Indicators chevron), [A4] (a strategy on the chart, the tester's tabs and rows, Properties, the chevron's favourites); today's `web/js/panels.js` (`renderTester`, `runTester`, `showResult`, the import buttons, the JSON dialog), `quantui.js`, `ptq.js`' check; stage 3's plan (favourite indicators left to stage 4).
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3 PRs 1 to 8, 10 and 11 merged) and PR 1's branch at `d2b39df5`. What changed:
+>
+> - A run belongs to its slot: the loader, where it is made and stopped, what drops a result, and what it computes on in replay. T41.
+> - Replay holds a step for every indicator on the chart, so a strategy must be left out of that wait. T41.
+> - The tester follows the active chart, and each tab has its own panel; the settings dialog keeps its slot. T43, T44.
+> - The picker has no star: it is built here. The text area is `kit.TextField` with `Lines`. T44, T45.
+> - The Indicators chevron and `indtemplates.go` come from stage 3's PR 9, which isn't merged. T45.
+> - `?bench=` runs measurements from `benches`, not scenarios. T42.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
@@ -32,10 +41,14 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/strategies.go`, `strategies_test.go`, `strategy_run.go`, `strategy_run_test.go`
-- Modify: `build/wasm-imports.sh` (allow `internal/backtest`, `internal/quant`)
+- Modify: `internal/desktop/shell/slot.go` (the slot's `strategies`: made in `newSlot`, stopped in `closeSlot`), `studies_edit.go` (the legend's Settings on a strategy), `replay.go` (a step doesn't wait for a strategy), `build/wasm-imports.sh` (allow `internal/backtest`, `internal/quant`)
 
 **Interfaces:**
 - Consumes: `addPickerSource` (Strategies, after My scripts: the examples of `backtest.ExampleStrategies()` and `state.strategies`), `addStudyKind` (`strategy:`; its `Run` starts the run and draws nothing itself, its `Dialog` opens `strategyDialog`), the studies' model, `backtest.Backtest`, `backtest.MagnifierTf`, `Data.Candles`.
+- A run is the slot's, as `studies.runs` is: a `loader.Loader` in `slot.strategies` with the shell's `Wake`, its result taken within the slot and dropped when the chart's generation or cut has moved. It computes on the raw bars (`Chart.Data`), in replay on the cut ones as `replayRun` gives them, never on `DisplayBars`' Heikin Ashi or Renko (P).
+- The study is added, replaced and edited with `changeIndicators`, which writes the pane of the window's layout through `layouts.Edit` (`editPane`); one in the other charts of the layout stays.
+- `tryApply` holds a replay's step until the studies of every chart that replays are there. `needsRun` and `tryApply` count every indicator of the pane, so a strategy is left out of the count: its report follows the step, and at 10 steps a second a newer run cancels it.
+- A hidden tab or a chart behind a maximized one starts no run; it runs when it shows again.
 - Produces:
 
 ```go
@@ -45,8 +58,8 @@ func (s *Shell) runStrategy(sl *slot, key string)
 func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Object, err error)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestStrategiesInTheDialog` (the examples and two saved ones under "Strategies", after My scripts); `TestAddingAStrategyIsOneUpdate` (a study `strategy:Golden cross` with its rules); `TestAddingASecondStrategyReplacesTheFirst` (one update: the old strategy study is removed and the new one added, so one strategy study is on the chart; one at a time from TradingView's help pages, section 34.4, that adding another replaces the first (P)); `TestItsLegendRow` (its name and properties' short form, P until TM2; Hide, Settings, Remove); `TestTheShellsRunIsTheServers` (the fixture's 5,000 bars and each example: trades and stats equal `POST /api/backtest`'s); `TestALiveChartRerunsAtTheClose`; `TestAStrategyInReplayStopsAtTheCut` (each step reruns it through `addReplayStepHook`, PR 7); `TestANewerRunCancelsTheOlder`; `TestTheMagnifierLoadsLowerBars` (an hour chart: 1m bars asked for the span, as today's `runTester`); `TestABadRuleSaysWhy`; `TestTheBrowserKeepsTheStudy` (the state written holds the study; today's browser fixture loads it and writes it back).
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'StrategiesInTheDialog|AddingAStrategy|SecondStrategy|ItsLegendRow|ShellsRunIsTheServers|RerunsAtTheClose|StopsAtTheCut|NewerRunCancels|MagnifierLoads|BadRuleSays|BrowserKeepsTheStudy'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestStrategiesInTheDialog` (the examples and two saved ones under "Strategies", after My scripts); `TestAddingAStrategyIsOneUpdate` (a study `strategy:Golden cross` with its rules); `TestAddingASecondStrategyReplacesTheFirst` (one update: the old strategy study is removed and the new one added, so one strategy study is on the chart; one at a time from TradingView's help pages, section 34.4, that adding another replaces the first (P)); `TestItsLegendRow` (its name and properties' short form, P until TM2; Hide, Settings, Remove); `TestTheShellsRunIsTheServers` (the fixture's 5,000 bars and each example: trades and stats equal `POST /api/backtest`'s); `TestALiveChartRerunsAtTheClose`; `TestAStrategyInReplayStopsAtTheCut` (each step reruns it through `addReplayStepHook`, PR 7; the step shows without waiting for the run); `TestANewerRunCancelsTheOlder`; `TestARunLandsOnItsOwnChart` (two charts with a strategy each, the runs ending in the other order; one whose chart went is dropped); `TestTheMagnifierLoadsLowerBars` (an hour chart: 1m bars asked for the span, as today's `runTester`); `TestABadRuleSaysWhy`; `TestTheBrowserKeepsTheStudy` (the state written holds the study; today's browser fixture loads it and writes it back).
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'StrategiesInTheDialog|AddingAStrategy|SecondStrategy|ItsLegendRow|ShellsRunIsTheServers|RerunsAtTheClose|StopsAtTheCut|NewerRunCancels|RunLandsOnItsOwn|MagnifierLoads|BadRuleSays|BrowserKeepsTheStudy'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test -race ./internal/desktop/shell/...`, the wasm build and `build/wasm-imports.sh`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Tester: rule strategies in the Indicators dialog, run on the chart in the shell"`
@@ -57,7 +70,7 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 
 **Files:**
 - Create: `internal/desktop/shell/strategy_marks.go`, `strategy_marks_test.go`
-- Modify: `cmd/tradecraft-web/bench.go` (a backtest scenario), `docs/web-perf.md` ("Stage 4: a backtest")
+- Modify: `cmd/tradecraft-web/bench.go` (a backtest measurement in `benches`, which `?bench=` names), `build/webbench/main.go` if it should run it, `docs/web-perf.md` ("Stage 4: a backtest")
 
 **Interfaces:**
 - Consumes: `Chart.SetTradeMarks`, `strategyRun`.
@@ -79,6 +92,7 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 
 **Interfaces:**
 - Consumes: `addBottomTab` ("tester", "Strategy Tester", shown while a strategy is on the active chart; opened when one is added), `strategyRun`, `backtest.Stats`, `backtest.TradesCSV`, the chart package for the equity curve (a small `chart.Chart` in line mode on the equity points, no input), the kit's table.
+- The tab shows the active chart's strategy (`s.cur()`): another chart made active shows its own, and one without a strategy takes the tab out of the strip. Each desktop tab has its own panel.
 - Produces: `type testerTab struct{ /* the chart's one strategy, the tab */ }`.
 
 - [ ] **Step 1: Read** [A4]'s tester rows and section 34.4's header row into the test's table: the head (its settings button, the date range, Buy & hold and a strategy menu, export, from TradingView's help pages, section 34.4; the menu lists the chart's one strategy, decision 14, and picking another strategy from it is (P): section 34.4's picking row is the Pine Script manual's several-on-a-chart case), each tab with its rows and charts, the list of trades' columns; where a stat has no `backtest.Stats` field, the row isn't shown and the pull request lists it.
@@ -96,7 +110,8 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 - Create: `internal/desktop/shell/strategydialog.go`, `strategydialog_test.go`, `rulebuilder.go`, `rulebuilder_test.go`, `ptqcheck.go`, `ptqcheck_test.go`, `internal/webclient/ptq.go`, `cmd/tradecraft-desktop/wire_ptq.go`, `cmd/tradecraft-web/wire_ptq.go`
 
 **Interfaces:**
-- Consumes: the kit's dialog, tabs, selects, number fields, text area; `Config.Files`; `Config.Imports.Signal` (PR 7: the page through `/api/import/signal`, the desktop through `imports` in process); `PTQData.Check`; `state.strategies`.
+- The dialog keeps the slot it was opened for (`onSlot`), and `closeDialogsOf` closes it, as the indicator settings (`settings.slot`).
+- Consumes: the kit's dialog, tabs, selects, number fields, text area (`kit.TextField` with `Lines`); `Config.Files`; `Config.Imports.Signal` (PR 7: the page through `/api/import/signal`, the desktop through `imports` in process); `PTQData.Check`; `state.strategies`.
 - Produces: `type strategyDialog struct{ /* Inputs, Properties, Style */ }`, `type ruleBuilder struct{ /* groups of conditions */ }`, `func (s *Shell) importSignal()`, `func (s *Shell) checkWithPTQ(key string)`.
 
 Inputs: today's four groups (Buy when, Sell when, Enter short when, Exit short when), each a list of conditions (operand, operator, operand) with "+ Condition"; Exits (all or any, after N bars); Risk (stop loss %, take profit %, trailing stop %); "Edit as JSON…"; "Import signal (CSV)…"; "Save as…" to `state.strategies`. Properties (TradingView's names, P until TM2): Initial capital, Order size (% of equity), Commission (%), Slippage (%), our Spread (%) with "Live spread" (today's), Fill orders: standard OHLC, Using bar magnifier, and our "Stop first when a bar touches both". Style: the marks' visibility.
@@ -112,11 +127,11 @@ Inputs: today's four groups (Buy when, Sell when, Enter short when, Exit short w
 ### Task T45: Quant checks, favourite indicators, and the checks
 
 **Files:**
-- Create: `internal/desktop/shell/quanttab.go`, `quanttab_test.go`, `favourites.go`, `favourites_test.go`, `golden_cases_tester_test.go`, `exit_tester_test.go`
-- Modify: the Indicators chevron's menu (stage 3's `indtemplates.go`: favourites above the templates, H8 of stage 3)
+- Create: `internal/desktop/shell/quanttab.go`, `quanttab_test.go`, `favourites.go`, `favourites_test.go`, `golden_cases_tester_test.go`, `golden_tester_test.go` (the `golden` tag's half), `exit_tester_test.go`
+- Modify: the Indicators chevron's menu (stage 3's `indtemplates.go`: favourites above the templates, H8 of stage 3; its PR 9 isn't merged on 2026-12-15, and without it the chevron is made here as an `afterIndicators` header item at order 0), `internal/desktop/shell/picker.go` (a star on each row)
 
 **Interfaces:**
-- Consumes: `quant.QuantChecks`, `testerTab`, `state.Settings`' favourite indicators (stage 1b's picker star, if it stored them; else `settings.favIndicators`, typed here).
+- Consumes: `quant.QuantChecks`, `testerTab`, `settings.favIndicators`, typed here in `state.Settings` (stage 1b's picker has no star and stores no favourites; section 32.13 has the star, 22 × 22, before the name).
 - Produces: `type quantTab struct{ /* run, result */ }`.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheQuantChecksTab` (ours, after TradingView's tabs; "Run quant checks" runs `QuantChecks` on a goroutine; the gates, walk-forward and Monte Carlo as today's `quantui.js` shows them; the same numbers as `POST /api/backtest` with `quantChecks`); `TestQuantChecksNeverBlockAFrame`; `TestFavouritesInTheChevronsMenu` (a starred indicator in the picker shows in the chevron's menu above the templates; a click adds it); `TestExitTester` (add Golden cross from the dialog; change its fast length in Inputs and its commission in Properties; open each tab; export trades; run the quant checks; reload on the same store: the study, its params and the saved strategies are the same; today's browser version's fixture keeps the study and lists the saved strategies).
@@ -139,4 +154,5 @@ Inputs: today's four groups (Buy when, Sell when, Enter short when, Exit short w
 ## Self-review notes
 
 - **Checked in the code:** `backtest.Backtest(bars, strategy, Options{SubBars})`, `Settings`, `ExampleStrategies`, `MagnifierTf`, `TradesCSV`, `Stats`' fields; `quant.QuantChecks`; `/api/backtest`'s `quantChecks` reply; `/api/import/signal`; the browser's tester form and `strategies` key.
+- **Checked in the code (2026-12-15):** `studies.go`'s `startRun`, `replay.go`'s `tryApply`, `needsRun`, `replayRun` and `holdReplayRun`, `newSlot` and `closeSlot`, `picker.go`, `changeIndicators` and `editPane`, the kit's file list; `quant` and `backtest` import nothing the wasm check refuses.
 - TradingView's report has rows our `Stats` doesn't compute (margin calls, max run-up); they aren't shown, and the pull request lists them as differences or computes them in `backtest` only if `web/lib/backtest.js` gets the same, to keep the parity test.

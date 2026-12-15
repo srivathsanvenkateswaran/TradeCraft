@@ -4,11 +4,18 @@
 
 **Goal:** News Flow as a page; the Calendars panel in the rail with economic, earnings, dividend and IPO calendars; events on the chart's time scale as Settings › Events turns them on (economic events, latest news, earnings, dividends, splits) with their cards; financials drawn on the chart as indicators from the Indicators dialog's Financials source; and a symbol's financials page with its statements. Today's browser version's News, Calendar and Financials tabs are covered.
 
-**Architecture:** News Flow (`pages/newsflow`) and the financials page (`pages/financials`) are page kinds. The Calendars panel is a rail page in the shell. Events are fetched per slot for its symbol and visible range through `market.Source.Events` (and the calendar for economic events), drawn by the chart's time-events layer, which this PR draws in `chart/timeevents.go`. A financial study is a study with id `fin:<metric>`; the studies' runner asks `MetricSeries` instead of computing, and steps the points onto the chart's bars by report date.
+**Architecture:** News Flow (`pages/newsflow`) and the financials page (`pages/financials`) are page kinds. The Calendars panel is a rail page in the shell. Events are fetched per slot, matched by the slot's id, for its symbol and visible range through `market.Source.Events` (and the calendar for economic events), drawn by the chart's time-events layer, which this PR draws in `chart/timeevents.go`. A financial study is a study with id `fin:<metric>`; the studies' runner asks `MetricSeries` instead of computing, and steps the points onto the chart's bars by report date.
 
 **Tech Stack:** Go 1.27.1, the kit, PR 7's pages, rail, picker and Settings registries, `Chart.SetTimeEvents`, `market.Source` (PR 5), the headline rows of PR 13.
 
 **Spec:** overview decisions 19 to 22, H3; parity design row "Financials drawn on the chart"; data design "Panels and other features" (news, calendars, fundamentals), decision 8 (India); measurements 23.7 (Settings › Events), 8.5 (the Indicators dialog), 17 (indicator panes), 32 (News Flow, the Calendars page, events' marks and cards, the Financials source), [A4] (a financial study on the chart); today's `research.js` (`renderNews`, `renderFinancials`), `panels.js` (`renderCalendar`).
+
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3 PRs 1 to 8, 10 and 11 merged) and PR 1's branch at `d2b39df5`. What changed:
+>
+> - Events are kept per slot and asked for once per symbol and range across the grid; a hidden tab asks nothing. T67.
+> - In replay no event and no reported figure after the cut shows, and a financial study doesn't make a step wait for a request. T67, T68.
+> - The visible range comes from `Chart.VisibleSpan`, in shifted time. T67.
+> - The Calendars panel is per tab and takes its zone from the active chart. T66.
 
 ## Global Constraints
 
@@ -72,6 +79,7 @@ The overview's apply. For this PR:
 
 **Interfaces:**
 - Consumes: `addRailPage` (order 80, "Calendars", `Overlay: true`: the overlay panel, measured, section 32.6), `market.Source.Calendar`, `missingView`.
+- The panel is each tab's own; the chart's zone is the active chart's (`s.cur().shown.UTC`).
 - Produces: `type calendarsPage struct{ /* kind, range, filters */ }`.
 
 - [ ] **Step 1: Read** section 32's Calendars rows into the test's table.
@@ -87,17 +95,19 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/chartevents.go`, `chartevents_test.go`, `settings_events.go`, `settings_events_test.go`
-- Modify: `internal/desktop/chart/timeevents.go` (PR 7's stub: draws the marks on the time scale's strip and their hover card), `timeevents_test.go`, `internal/desktop/shell/alertseed.go` (PR 8's seeds: `seedFromEarnings` joins them here, with the mark it seeds from)
+- Modify: `internal/desktop/chart/timeevents.go` (PR 7's stub: draws the marks on the time scale's strip and their hover card), `timeevents_test.go`, `internal/desktop/shell/alertseed.go` (PR 8's seeds: `seedFromEarnings` joins them here, with the mark it seeds from), `internal/desktop/shell/slot.go` (the slot's `events`: made in `newSlot`, stopped in `closeSlot`)
 
 **Interfaces:**
-- Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range, `openAlertDialog` (PR 8).
+- Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range (`Chart.VisibleSpan`, in the time axis' time: less `Data.Shift` for UTC), `openAlertDialog` (PR 8).
+- Two charts of one symbol ask once: the answers are the shell's, by symbol and range, and each slot draws those in its view. A symbol change drops the old symbol's marks in the same frame. A hidden tab and a chart behind a maximized one ask nothing. Compares have no events.
+- A chart in replay shows no event after its cut's moment, future economic events included (P); News notification is about the present and goes on. Its toast shows in a window's shown tab only (PR 8, T35).
 - Produces: `type chartEvents struct{ /* per slot: fetched ranges, events */ }`, `func (s *Shell) seedFromEarnings(sl *slot, figure string) alertSeed` // figure is "eps" or "revenue"; the Earnings mark's card calls it and opens the dialog with its seed (decision 22, from TradingView's help pages, section 34.3)
 
 Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (the series keeps `esdShowEarnings`, `esdShowDividends`, `esdShowSplits` and `showLastNews`, measured, section 32.7; where TradingView offers those switches wasn't seen, so they stay on for stocks, P).
 
 - [ ] **Step 1: Read** section 32's events rows.
-- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (measured, section 32.7: earnings a hexagon about 24 × 26 with E, stroked 1.5 in the beat or miss colour; dividends a ring of radius 9.5, 2 dp #2962ff, with D on a disc of 11.5 in the pane's colour; news a ring of 9.8 in #9c27b0 / #ab47bc; centred 12.5 above the time scale's top; splits P), `TestEventsOnOneBarStack`, `TestAClickOpensTheCard` (a click, not a hover, measured, section 32.7); `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestSeedFromAnEarningsMark` (the symbol and figure, no financial operand); `TestAnEarningsMarkOpensAnEarningsAlert` (the earnings card's alert action for a figure calls `seedFromEarnings` with that figure and opens the dialog on its seed, from TradingView's help pages, section 34.3); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|ClickOpensTheCard|EarningsDividendsSplits|SeedFromAnEarningsMark|EarningsMarkOpens|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (measured, section 32.7: earnings a hexagon about 24 × 26 with E, stroked 1.5 in the beat or miss colour; dividends a ring of radius 9.5, 2 dp #2962ff, with D on a disc of 11.5 in the pane's colour; news a ring of 9.8 in #9c27b0 / #ab47bc; centred 12.5 above the time scale's top; splits P), `TestEventsOnOneBarStack`, `TestAClickOpensTheCard` (a click, not a hover, measured, section 32.7); `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestSeedFromAnEarningsMark` (the symbol and figure, no financial operand); `TestAnEarningsMarkOpensAnEarningsAlert` (the earnings card's alert action for a figure calls `seedFromEarnings` with that figure and opens the dialog on its seed, from TradingView's help pages, section 34.3); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange` (two charts of AAPL: one request); `TestAnAnswerLandsOnItsOwnChart`; `TestNoEventAfterTheReplaysCut`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|ClickOpensTheCard|EarningsDividendsSplits|SeedFromAnEarningsMark|EarningsMarkOpens|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|LandsOnItsOwnChart|AfterTheReplaysCut|SettingsEventsRows'`. Expected: FAIL.
 - [ ] **Step 4: Implement,** and wire the Earnings mark's card to `seedFromEarnings` and `openAlertDialog` (PR 8's dialog takes the seed as built there).
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Events: earnings, dividends, splits, economic events and news on the time scale, and Settings › Events"`
@@ -107,15 +117,16 @@ Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic even
 ### Task T68: Financials on the chart and their page, and the checks
 
 **Files:**
-- Create: `internal/desktop/shell/financials.go`, `financials_test.go`, `internal/desktop/pages/financials/page.go`, `page_test.go`, `golden_cases_news_test.go`, `exit_news_test.go`
+- Create: `internal/desktop/shell/financials.go`, `financials_test.go`, `internal/desktop/pages/financials/page.go`, `page_test.go`, `golden_cases_news_test.go`, `golden_news_test.go` (the `golden` tag's half), `exit_news_test.go`
 
 **Interfaces:**
 - Consumes: `addStudyKind` (`fin:`: `Run` asks `MetricSeries` and steps it onto the bars; `Def` gives its period input, FQ, FY or TTM, so the usual settings dialog shows it), `addPickerSource` (Built-In › Fundamentals with tabs Income statement, Balance sheet, Cash flow, Statistics, Forecasts, measured, section 32.13; rows 32 high under "Metric name"; the symbol's `Metrics`), `market.Source.MetricSeries`, `Financials`, `pages.Register("/symbols/", …)` (the financials-overview address), PR 13's details ("More financials" opens it), the alert dialog's operand list (PR 8 reads `Metrics` itself; nothing here).
+- A study is added with `changeIndicators`, to the active chart's pane in the window's layout. In replay it is one of the studies a step waits for (`tryApply`), so its points are asked for once and kept: a step only steps them onto the cut bars, and no figure reported after the cut shows.
 - Produces: `type financialsSource struct{}`, `func stepMetric(bars []series.Candle, pts []market.MetricPoint) []float64`.
 
 - [ ] **Step 1: Read** section 32's Financials source and [A4]'s financial study rows.
-- [ ] **Step 2: Write the failing tests:** `TestTheFinancialsSourceListsCategories`; `TestAddingAMetricIsOneUpdate` (a study `fin:total_revenue` with `period` FQ); `TestAFinancialStudyStepsAtReportDates` (`stepMetric`: each bar takes the last report on or before it; before the first, nothing drawn); `TestItsPaneAndLegend` (its own pane, columns as [A4], the legend's value with its unit and fiscal label); `TestChangingThePeriod` (FQ to FY in its settings: one `Update`, the series asked again); `TestARestatedQuarterDrawsTheLatest`; `TestFinancialsForASymbolWithout`; `TestTheFinancialsPage` (`/symbols/NASDAQ-AAPL/financials-overview/`: income statement, balance sheet, cash flow and statistics, annual and quarterly, the source and freshness; a coin's: CoinGecko's figures with its attribution); `TestExitNews` (open News Flow and a headline, the Calendars panel's four kinds, turn each event kind on and off, add Total revenue and EPS to AAPL, open the financials page; reload on the same store: the same; today's browser version keeps the `fin:` studies); goldens: AAPL with Total revenue, the financials page, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/pages/financials/ -run 'FinancialsSource|AddingAMetric|StepsAtReportDates|ItsPaneAndLegend|ChangingThePeriod|RestatedQuarter|FinancialsForASymbol|TheFinancialsPage|ExitNews'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheFinancialsSourceListsCategories`; `TestAddingAMetricIsOneUpdate` (a study `fin:total_revenue` with `period` FQ); `TestAFinancialStudyStepsAtReportDates` (`stepMetric`: each bar takes the last report on or before it; before the first, nothing drawn); `TestItsPaneAndLegend` (its own pane, columns as [A4], the legend's value with its unit and fiscal label); `TestChangingThePeriod` (FQ to FY in its settings: one `Update`, the series asked again); `TestARestatedQuarterDrawsTheLatest`; `TestAReplayStepAsksNothing`; `TestFinancialsForASymbolWithout`; `TestTheFinancialsPage` (`/symbols/NASDAQ-AAPL/financials-overview/`: income statement, balance sheet, cash flow and statistics, annual and quarterly, the source and freshness; a coin's: CoinGecko's figures with its attribution); `TestExitNews` (open News Flow and a headline, the Calendars panel's four kinds, turn each event kind on and off, add Total revenue and EPS to AAPL, open the financials page; reload on the same store: the same; today's browser version keeps the `fin:` studies); goldens: AAPL with Total revenue, the financials page, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/pages/financials/ -run 'FinancialsSource|AddingAMetric|StepsAtReportDates|ItsPaneAndLegend|ChangingThePeriod|RestatedQuarter|ReplayStepAsksNothing|FinancialsForASymbol|TheFinancialsPage|ExitNews'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** draw the goldens in CI and look at each.
 - [ ] **Step 5: Compare** News Flow, the Calendars page, events on the chart, a financial study and the financials page with tradingview.com in both themes (section 32, [A4]); list what differs in the pull request.
 - [ ] **Step 6: Commit** `git commit -m "Financials on the chart and their page, with golden images and exit checks"`
@@ -134,4 +145,5 @@ Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic even
 ## Self-review notes
 
 - **Checked in the code:** today's news (`GetNews`, crypto RSS and Nasdaq), calendars (`/api/calendar`, `/api/earnings`, `/api/dividends` for five days), financials (`GetFinancials` with annual and quarterly, coins' stats) as today's browser shows them; stage 1b's studies' runner and pane placement.
+- **Checked in the code (2026-12-15):** `slot.go`, `studies.go`' `startRun`, `replay.go`'s `tryApply` and `replayRun`, `chart/timerange.go`, `hidden.go`, `drawings.go`' `ChartMenu`; `webapp.Handler` serves only `/app` and `/app/chart/<id>/` until PR 7.
 - `pages/financials` registers `/symbols/` for the financials-overview address only; other symbol pages TradingView has aren't built.
