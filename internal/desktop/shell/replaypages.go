@@ -116,6 +116,16 @@ func (s *Shell) askLower(open int64) {
 // takeReplayPages takes the pages that came for the chart the shell works on.
 func (s *Shell) takeReplayPages() {
 	rs := &s.replay
+	if d := s.chart.Data(); rs.data != nil && d != rs.data {
+		// A load came, of another interval perhaps. The pages on their way, or just arrived, were for the bars
+		// before it; those of the new ones are asked for when they are cut (prepareCut).
+		s.older.stop()
+		rs.ask = pageAsk{}
+		if lb := &rs.lower; lb.pages != nil {
+			lb.pages.stop()
+			lb.asked = pageAsk{}
+		}
+	}
 	came := false
 	if p, err, ok := s.older.take(); ok && rs.ask.kind != noPage && p.end == rs.ask.end {
 		kind := rs.ask.kind
