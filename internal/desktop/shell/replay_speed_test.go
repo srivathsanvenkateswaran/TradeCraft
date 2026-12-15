@@ -47,7 +47,12 @@ func TestPlayingKeepsTheSpeed(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the step's run of the studies didn't end")
 			}
-			time.Sleep(time.Millisecond) // its result reaches the loader
+			// Its result reaches the loader on the run's own goroutine, which a busy machine can hold back.
+			for late := time.Now().Add(5 * time.Second); ts.slots[0].studies.runs.Pending() != ""; time.Sleep(100 * time.Microsecond) {
+				if time.Now().After(late) {
+					t.Fatal("the step's run of the studies ended, but its result didn't reach the loader")
+				}
+			}
 		}
 	}
 	if n := ts.rp.shown - shown; n < 97 || n > 101 {
