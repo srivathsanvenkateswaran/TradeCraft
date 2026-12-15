@@ -117,16 +117,24 @@ func TestASyncedCrosshairRebuildsNoBody(t *testing.T) {
 		ts.w.Frame()
 		ts.w.Frame()
 	}
-	// Each chart has its own slice of the fixture, so a time may lie outside a few of them.
+	// Each chart has its own slice of the fixture, by the order in which the loads came in, which differs from run
+	// to run: the pointer's time comes before the first bar of some, and those show nothing.
+	at, _, ok := ts.slots[5].chart.CrosshairAt()
+	if !ok {
+		t.Fatal("the chart under the pointer has no crosshair")
+	}
 	on, _ := ts.syncedAt()
 	shown := 0
-	for _, v := range on {
-		if v {
+	for i, sl := range ts.slots {
+		if want := i != 5 && sl.chart.Data().Bars[0].Time <= at; on[i] != want {
+			t.Errorf("chart %d shows the crosshair: %v, want %v", i, on[i], want)
+		}
+		if on[i] {
 			shown++
 		}
 	}
-	if shown < 12 || on[5] {
-		t.Fatalf("%d of 15 charts show the crosshair: %v", shown, on)
+	if shown == 0 {
+		t.Fatal("no chart shows the crosshair")
 	}
 	for i, sl := range ts.slots {
 		if got := sl.chart.BodyBuilds() - builds[i]; got != 0 {

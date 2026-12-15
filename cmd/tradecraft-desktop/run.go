@@ -134,8 +134,10 @@ type desktop struct {
 	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
 
+	// saveMu is held while the windows are read and written to the preferences (saveWindows), taken before mu.
+	saveMu sync.Mutex
 	// mu guards the windows, each window's tabs for readers on other goroutines, the focused window, the
-	// first shell and the theme shown.
+	// first shell, the theme shown and customGen.
 	mu      sync.Mutex
 	wins    []*deskWindow
 	focus   *deskWindow
@@ -143,6 +145,7 @@ type desktop struct {
 	// shell is the first tab's shell: what a launch with one window and one tab shows.
 	shell      *shell.Shell
 	themeShown string
+	customGen  uint64 // counts customChanged, for a shell that was being made meanwhile (deskWindow.shell)
 	loops      sync.WaitGroup
 	closed     []closedTab // the tabs closed in this run, the last one last (tabactions.go)
 	// moving is the tabs on their way from one window to another: in neither's list, their shells still to
@@ -284,10 +287,11 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 }
 
 // customChanged is the server's CustomChanged: a custom indicator saved or deleted from the browser version
-// or the CLI is in the window's list at its next run. Before the shell is made there is nothing to tell: it
-// asks for the list when it first needs it.
+// or the CLI is in the window's list at its next run. Before a shell is made there is nothing to tell: it
+// asks for the list when it first needs it. One that is being made is told when it is there (deskWindow.shell).
 func (d *desktop) customChanged() {
 	d.mu.Lock()
+	d.customGen++
 	shells := d.shellsLocked()
 	d.mu.Unlock()
 	for _, sh := range shells {
