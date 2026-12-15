@@ -296,6 +296,9 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		it.refreshing = false
 		if r.Err != nil && refresh {
 			logf("compare %s on %s wasn't loaded again: %v", it.sym, it.key.tf, r.Err)
+			if it.feed == nil && len(it.bars) > 0 { // a hidden tab stopped it, and the refresh was to start it again
+				s.startCompareFeed(it)
+			}
 			continue
 		}
 		changed = true
