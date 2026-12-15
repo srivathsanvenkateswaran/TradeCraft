@@ -1,5 +1,5 @@
 @echo off
-rem Double-click this on Windows to build and start TradeCraft. Needs Go 1.27+ (https://go.dev/dl/).
+rem Double-click this on Windows to build and start TradeCraft. Needs Go 1.27.5+ (https://go.dev/dl/).
 cd /d "%~dp0"
 go generate ./internal/webapp
 if errorlevel 1 (

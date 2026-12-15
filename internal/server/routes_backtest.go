@@ -6,7 +6,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"runtime"
 	"sync"
+	"time"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/jsonx"
@@ -19,9 +21,72 @@ import (
 // scan (POST /api/scan). Same rule format as the tester panel.
 func init() {
 	register(func(s *Server) {
-		s.api("POST /api/scan", scanRoute)
-		s.api("POST /api/backtest", backtestRoute)
+		s.api("POST /api/scan", heavyRoute(Scan))
+		s.api("POST /api/backtest", heavyRoute(Backtest))
 	})
+}
+
+// A strategy or a scan has at most maxIndicators indicators and maxRules conditions.
+const (
+	maxIndicators = 50
+	maxRules      = 200
+)
+
+// heavy has room for the backtests and scans that run at once: the host's, and those of the paired devices
+// together, which then can't keep the host waiting. A paired device's run also ends after heavyTime.
+var heavy = struct{ host, paired chan struct{} }{make(chan struct{}, max(4, runtime.GOMAXPROCS(0))), make(chan struct{}, 2)}
+
+var heavyTime = 2 * time.Minute
+
+// heavyRoute is run once there is room for it, with a context that ends with the request.
+func heavyRoute(run func(context.Context, *backtest.Object) (any, error)) APIFunc {
+	return func(r *http.Request) (any, error) {
+		body, err := readObject(r, 2e6)
+		if err != nil {
+			return nil, err
+		}
+		ctx, slots := r.Context(), heavy.host
+		if !fromHost(r) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, heavyTime)
+			defer cancel()
+			slots = heavy.paired
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-ctx.Done():
+			return nil, errOverTime()
+		}
+		v, err := run(ctx, body)
+		if err != nil && ctx.Err() != nil {
+			return nil, errOverTime()
+		}
+		return v, err
+	}
+}
+
+// errOverTime is the answer to a run that its context ended. Only one that took too long still has a reader.
+func errOverTime() error {
+	return Errorf(503, "This took longer than the %.0f minutes a paired browser has, so it was stopped. Try fewer symbols or bars, or run it on the computer TradeCraft runs on", heavyTime.Minutes())
+}
+
+// tooMany refuses more indicators or conditions than a run takes.
+func tooMany(indicators any, rules int) error {
+	n := 0
+	switch x := indicators.(type) {
+	case *backtest.Object:
+		n = x.Len()
+	case []any:
+		n = len(x)
+	}
+	if n > maxIndicators {
+		return Errorf(400, "A strategy or a scan can have up to %d indicators, and this one has %d", maxIndicators, n)
+	}
+	if rules > maxRules {
+		return Errorf(400, "A strategy or a scan can have up to %d conditions, and this one has %d", maxRules, rules)
+	}
+	return nil
 }
 
 // readObject reads a JSON object body as server.js's readBody does, keeping its key order (it
@@ -118,14 +183,6 @@ func mapLimit[T any](n, limit int, fn func(i int) T) []T {
 	return out
 }
 
-func scanRoute(r *http.Request) (any, error) {
-	body, err := readObject(r, 2e6)
-	if err != nil {
-		return nil, err
-	}
-	return Scan(r.Context(), body)
-}
-
 // Scan is POST /api/scan for a decoded body: { symbols, tf, indicators, rules }. tradecraft-cli
 // calls it in-process. Errors carry the status the route answers with (*HTTPError).
 func Scan(ctx context.Context, body *backtest.Object) (any, error) {
@@ -146,7 +203,9 @@ func Scan(ctx context.Context, body *backtest.Object) (any, error) {
 	if v := backtest.Prop(body, "indicators"); backtest.Truthy(v) {
 		indicators = v
 	}
-	ctx = context.WithoutCancel(ctx)
+	if err := tooMany(indicators, len(rules)); err != nil {
+		return nil, err
+	}
 	rows := mapLimit(len(symbols), 4, func(k int) scanRow {
 		symbol := symbols[k]
 		pass, passes, close, err := scanOne(ctx, symbol, tf, indicators, rules)
@@ -157,10 +216,16 @@ func Scan(ctx context.Context, body *backtest.Object) (any, error) {
 		c := jsonx.F(close)
 		return scanRow{Symbol: symbol, Pass: &pass, Passes: passes, Close: &c}
 	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return rows, nil
 }
 
 func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules []any) (bool, []bool, float64, error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil, 0, err
+	}
 	chart, err := providers.GetCandles(ctx, backtest.String(symbol), tf, 400)
 	if err != nil {
 		return false, nil, 0, err
@@ -171,6 +236,9 @@ func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules [
 	passes := make([]bool, len(rules))
 	all := true
 	for k, rule := range rules {
+		if err := ctx.Err(); err != nil {
+			return false, nil, 0, err
+		}
 		test, err := build(rule)
 		if err != nil {
 			return false, nil, 0, err
@@ -216,14 +284,6 @@ type quantReply struct {
 	MonteCarlo  *quant.MonteCarloResult `json:"monteCarlo"`
 }
 
-func backtestRoute(r *http.Request) (any, error) {
-	body, err := readObject(r, 2e6)
-	if err != nil {
-		return nil, err
-	}
-	return Backtest(r.Context(), body)
-}
-
 // Backtest is POST /api/backtest for a decoded body (backtest.Decode keeps its key order, which
 // decides the settings the quant checks vary). tradecraft-cli calls it in-process. Errors carry the
 // status the route answers with (*HTTPError, or an upstream *httpx.Error).
@@ -232,9 +292,16 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 	if !backtest.Truthy(backtest.Prop(body, "symbol")) || !isObj {
 		return nil, Errorf(400, "Send { symbol, tf, strategy: { indicators, entryLong, exitLong, ... } }")
 	}
+	conditions := 0
+	for _, k := range []string{"entryLong", "exitLong", "entryShort", "exitShort"} {
+		list, _ := backtest.Prop(strategy, k).([]any)
+		conditions += len(list)
+	}
+	if err := tooMany(backtest.Prop(strategy, "indicators"), conditions); err != nil {
+		return nil, err
+	}
 	tfV := orValue(backtest.Prop(body, "tf"), "1D")
 	tf := backtest.String(tfV)
-	ctx = context.WithoutCancel(ctx)
 	chart, err := providers.GetCandles(ctx, backtest.String(backtest.Prop(body, "symbol")), tf, limitOf(orValue(backtest.Prop(body, "limit"), 1500.0)))
 	if err != nil {
 		return nil, err
@@ -261,7 +328,10 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 			}
 		}
 	}
-	res, err := backtest.Backtest(candles, strategy, backtest.Options{SubBars: sub, Tf: tf})
+	res, err := backtest.Backtest(candles, strategy, backtest.Options{SubBars: sub, Tf: tf, Ctx: ctx})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, Errorf(400, "%s", err.Error())
 	}
@@ -273,7 +343,10 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 		reply.Equity = res.Equity
 	}
 	if backtest.Truthy(backtest.Prop(body, "quantChecks")) {
-		q, err := quant.QuantChecks(candles, strategy, quant.Options{SubBars: sub, Tf: tf})
+		q, err := quant.QuantChecks(candles, strategy, quant.Options{SubBars: sub, Tf: tf, Ctx: ctx})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			return nil, Errorf(400, "%s", err.Error())
 		}

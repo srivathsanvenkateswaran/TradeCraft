@@ -197,7 +197,11 @@ func signalFile(t testing.TB, bars []series.Candle) string {
 		t.Fatal(err)
 	}
 	f := filepath.Join(t.TempDir(), "signal-test.js")
-	if err := os.WriteFile(f, []byte(imports.SignalIndicatorSource("TEST", sig, "test.csv")), 0o644); err != nil {
+	src, err := imports.SignalIndicatorSource("TEST", sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return f

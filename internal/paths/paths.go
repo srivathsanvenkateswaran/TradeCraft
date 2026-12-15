@@ -120,8 +120,8 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// Ensure creates the data folder.
-func (h Home) Ensure() error { return os.MkdirAll(h.DataDir, 0o755) }
+// Ensure creates the data folder, for its owner only.
+func (h Home) Ensure() error { return os.MkdirAll(h.DataDir, 0o700) }
 
 // IsCheckout reports whether dir is a TradeCraft checkout: a go.mod declaring `module tradecraft`
 // and web/embed.go. (web/index.html alone matches any web project.)
