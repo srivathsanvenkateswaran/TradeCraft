@@ -595,7 +595,8 @@ jobs:
           path: ${{ runner.temp }}/msi-logs
           retention-days: 14
 
-  # Tells a check of the installer that failed (this job fails) from a runner that died (it passes and says so).
+  # Tells a check of the installer that failed or a test that hung (this job fails) from a runner that died (it
+  # passes and says so).
   msi-open-result:
     needs: [windows, msi-open-test]
     if: ${{ !cancelled() && needs.windows.result == 'success' }}

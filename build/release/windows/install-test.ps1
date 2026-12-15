@@ -145,7 +145,8 @@ function Get-Entries {
     foreach ($key in 'HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft') {
         foreach ($k in Get-ChildItem "$key\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore) {
             if ($k.GetValue('DisplayName') -eq 'TradeCraft') {
-                [pscustomobject]@{ Key = $k.Name; Publisher = $k.GetValue('Publisher'); InstallLocation = [string]$k.GetValue('InstallLocation') }
+                [pscustomobject]@{ Key = $k.Name; Publisher = $k.GetValue('Publisher'); InstallLocation = [string]$k.GetValue('InstallLocation')
+                    NoModify = $k.GetValue('NoModify'); NoRepair = $k.GetValue('NoRepair') }
             }
         }
     }
@@ -165,6 +166,7 @@ function Assert-Installed([string]$version) {
     if ($entries.Count -eq 0) { return }
     Assert ($entries[0].Publisher -eq 'TradeCraft contributors') 'its publisher is TradeCraft contributors'
     Assert ($entries[0].InstallLocation.TrimEnd('\') -eq $folder) "its InstallLocation is $folder"
+    Assert ($entries[0].NoModify -eq 1 -and $entries[0].NoRepair -eq 1) 'Settings offers no Modify and no Repair for it'
     foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt') {
         Assert (Test-Path (Join-Path $folder $f)) "$f is installed"
     }
@@ -172,12 +174,14 @@ function Assert-Installed([string]$version) {
 }
 
 # Starts the installed app on a home of its own with two windows, one of them with a layout whose changes
-# are not saved. Such a window refuses an ordinary close and asks.
+# are not saved. Such a window refuses an ordinary close and asks. The state is one the app could have saved
+# itself: its top level is the open layout's (TestTheInstallTestStartsOnAnOrdinaryState).
 function Start-App([string]$name) {
     $appHome = Join-Path ([IO.Path]::GetTempPath()) "tradecraft-$name-$PID"
     $data = New-Item -ItemType Directory -Force (Join-Path $appHome 'data')
     [IO.File]::WriteAllText((Join-Path $data 'state.json'), @'
-{"settings":{"autosave":false},"layoutId":"A","layouts":{
+{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,
+"settings":{"syncCrosshair":true,"syncSymbol":false,"autosave":false},"layoutId":"A","layouts":{
 "A":{"name":"Alpha","layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"opened":9},
 "B":{"name":"Beta","layout":"s","panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}],"active":0,"opened":5,
 "draft":{"layout":"s","panes":[{"symbol":"BINANCE:SOLUSDT","tf":"1h"}],"active":0}}}}
@@ -213,6 +217,7 @@ function Assert-Stopped($app) {
     Get-Content (Join-Path $Logs "app-$($app.Name).log") | Out-Host
     Assert ($app.Process.ExitCode -eq 0) "it stopped by itself (exit code $($app.Process.ExitCode))"
     Assert (-not (Test-Path (Join-Path $app.Data 'tradecraft-app.json'))) 'it freed its data folder'
+    Assert (@(Get-ChildItem $app.Data -Filter 'state.json.bad-*').Count -eq 0) 'it set no state aside as state.json.bad-<time>'
     $state = Get-Content -Raw (Join-Path $app.Data 'state.json') | ConvertFrom-Json
     Assert ($state.layouts.B.draft.panes[0].symbol -eq 'BINANCE:SOLUSDT') 'the unsaved layout is still there as a draft'
     Assert ($state.layouts.B.panes[0].symbol -eq 'BINANCE:ETHUSDT') 'the draft was not saved over the layout'

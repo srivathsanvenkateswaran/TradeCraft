@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"tradecraft/internal/state"
 )
 
 // node is an element of the .wxs.
@@ -121,6 +123,19 @@ func TestTheSameVersionUpgrades(t *testing.T) {
 	m := wxs(t).all("MajorUpgrade")
 	if len(m) != 1 || m[0].attr("AllowSameVersionUpgrades") != "yes" || m[0].attr("DowngradeErrorMessage") == "" {
 		t.Errorf("MajorUpgrade is %+v", m)
+	}
+}
+
+// Settings › Apps offers only Uninstall: Modify would only run a repair, and there is nothing to choose.
+func TestSettingsOffersOnlyUninstall(t *testing.T) {
+	want := map[string]bool{"ARPNOMODIFY": true, "ARPNOREPAIR": true}
+	for _, p := range wxs(t).all("Property") {
+		if want[p.attr("Id")] && p.attr("Value") == "1" {
+			delete(want, p.attr("Id"))
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not set to 1: %v", want)
 	}
 }
 
@@ -258,7 +273,8 @@ func TestTheInstallTestRunsOnActionsOnlyAndWantsItsFiles(t *testing.T) {
 	}
 }
 
-// A failed check of the installer fails the job; a runner that died and sent nothing doesn't, and both say so.
+// A failed check of the installer and a test that hung on a live runner fail the job; a runner that died and
+// sent nothing doesn't, and each says so.
 func TestOpenResultTellsAFailedCheckFromADeadRunner(t *testing.T) {
 	for _, c := range []struct {
 		x64, want string
@@ -266,7 +282,7 @@ func TestOpenResultTellsAFailedCheckFromADeadRunner(t *testing.T) {
 	}{
 		{"passed\r\n", "- x64: passed", false},
 		{"failed: the uninstall entry is gone; 1 checks failed\r\n", "the installer's checks failed", true},
-		{"unfinished\r\n", "cut off before its end", false},
+		{"unfinished\r\n", "the test hung", true},
 		{"", "- x64: no result. The runner died", false},
 	} {
 		dir := t.TempDir()
@@ -353,5 +369,29 @@ func TestWorkflowWindowsJobs(t *testing.T) {
 	}
 	if !strings.Contains(wf, "WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING || 'none' }}\n") {
 		t.Error("WINDOWS_SIGNING is not the repository variable, none by default")
+	}
+}
+
+// The state the install test starts TradeCraft on is one the app itself could have saved: its top-level
+// chart is the open layout's, so the app doesn't take it for a file from a version without layouts and set
+// it aside as state.json.bad-<time>. The test is about a user's ordinary state.
+func TestTheInstallTestStartsOnAnOrdinaryState(t *testing.T) {
+	raw, err := os.ReadFile("windows/install-test.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)'state\.json'\), @'\r?\n(.*?)\r?\n'@`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("install-test.ps1 writes no state.json")
+	}
+	st, err := state.Parse(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasLayouts() || !state.MirrorIsDerived(st) {
+		c := st.Clone()
+		state.DeriveMirror(c)
+		b, _ := c.Marshal()
+		t.Errorf("the state's top level is not its open layout's; with it, it is\n%s", b)
 	}
 }

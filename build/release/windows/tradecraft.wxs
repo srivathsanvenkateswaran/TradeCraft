@@ -35,6 +35,11 @@
          a virus scanner. With this it never does: it returns 3010, and the file is replaced at the next start. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
 
+    <!-- There is nothing to choose, so Settings › Apps offers no Modify, and no Repair beside the Uninstall:
+         a new install of the .msi does what a repair would. -->
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="TradeCraft" />
