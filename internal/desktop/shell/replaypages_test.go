@@ -224,6 +224,42 @@ func TestAFailedPageIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A source that keeps failing says so once while the replay is stuck, not at every retry.
+func TestAFailingSourceSaysSoOnce(t *testing.T) {
+	serve := olderFrom(map[string][]series.Candle{"1h": deep})
+	var calls atomic.Int32
+	ts := deepShell(t, func(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+		if calls.Add(1) > 1 {
+			return series.Chart{}, errors.New("down")
+		}
+		return serve(ctx, symbol, tf, end, limit)
+	})
+	ts.slots[0].older.now = ts.w.Now
+	ts.replayFrom(replay.End(deep[1000].Time, "1h"), 0)
+	waitReplay(t, ts)
+	ts.stepTill(t, deep[1000+replayPage-replayAhead-5].Time)
+	for range 3 {
+		ts.togglePlay() // pressed again after each pause, as a user would
+		for range 60 {
+			ts.w.Advance(time.Second)
+			select {
+			case <-ts.data.woke:
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+		if !ts.rp.sess.Playing {
+			continue
+		}
+		ts.togglePlay()
+	}
+	if calls.Load() < 3 { // the window, then the next page failing at least twice
+		t.Fatalf("the page was asked for %d times", calls.Load())
+	}
+	if n := ts.rp.failToasts; n != 1 {
+		t.Errorf("%d toasts for one source that keeps failing", n)
+	}
+}
+
 func TestReachingTheLiveBarsStopsPlaying(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	ts.startAt(0, 495)

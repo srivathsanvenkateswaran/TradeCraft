@@ -131,8 +131,10 @@ func (s *Shell) takeReplayPages() {
 			s.replayPageFailed(err)
 		case kind == windowPage:
 			s.setWindow(p)
+			s.rp.failSaid = false
 		default:
 			s.addNewer(p)
+			s.rp.failSaid = false
 		}
 	}
 	if lb := &rs.lower; lb.pages != nil {
@@ -147,6 +149,7 @@ func (s *Shell) takeReplayPages() {
 				s.replayPageFailed(err)
 			default:
 				s.addLower(p)
+				s.rp.failSaid = false
 			}
 		}
 	}
@@ -184,7 +187,11 @@ func (s *Shell) noOlderBars() {
 // has passed (replayRetry).
 func (s *Shell) replayPageFailed(err error) {
 	s.pauseReplay()
-	s.host.Toast("Couldn't load the bars the replay needs: "+err.Error()+". The replay is paused.", kit.Failure)
+	// Once while a source keeps failing: the retries that fail say nothing more until a page has come.
+	if rp := &s.rp; !rp.failSaid {
+		rp.failSaid, rp.failToasts = true, rp.failToasts+1
+		s.host.Toast("Couldn't load the bars the replay needs: "+err.Error()+". The replay is paused.", kit.Failure)
+	}
 }
 
 // setWindow shows a window of older bars in place of the chart's load: from now on the replay pages after it.

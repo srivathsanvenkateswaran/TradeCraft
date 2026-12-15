@@ -352,10 +352,14 @@ func TestExitGoesLive(t *testing.T) {
 
 func TestASymbolChangeEndsTheReplay(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
-	at := ts.startAt(0, 300)
+	ts.startAt(0, 300)
 	ts.togglePlay()
 	ts.w.Frame()
-	writes := ts.replayWrites(t)
+	ts.w.Advance(3 * time.Second)
+	at := ts.rp.sess.At // played on: the layout has the start, not this
+	updates := 0
+	cancel := ts.store.Subscribe(func(state.Change) { updates++ })
+	t.Cleanup(cancel)
 	ts.setSymbol("BINANCE:ETHUSDT")
 	waitForAll(t, ts)
 	ts.w.Frame()
@@ -365,12 +369,34 @@ func TestASymbolChangeEndsTheReplay(t *testing.T) {
 	if _, ok := ts.cutOf(0); ok {
 		t.Error("the new symbol is cut")
 	}
-	// Written as the toolbar's exit writes it: paused, where it was, in one update.
+	// Written as the toolbar's exit writes it, paused where it was, in the update that changed the symbol.
 	if r := ts.savedReplay(); r == nil || *r.Playing || int64(*r.At) != at {
 		t.Errorf("the layout's replay is %+v, want it paused at %d", r, at)
 	}
-	if *writes != 1 {
-		t.Errorf("%d writes of the layouts' replay", *writes)
+	if updates != 1 {
+		t.Errorf("%d updates for the symbol and the replay", updates)
+	}
+}
+
+// On a state without layouts the replay's first write makes the Unnamed layout and binds the shell to it, so
+// that opening another layout writes the replay there.
+func TestAReplayOnAStateWithoutLayoutsBindsTheShell(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 300)
+	if ts.layoutID == "" {
+		t.Fatal("the shell isn't bound to the layout the replay was written to")
+	}
+	id := ts.layoutID
+	ts.togglePlay()
+	ts.w.Frame()
+	ts.w.Advance(3 * time.Second)
+	at := ts.rp.sess.At
+	ts.newLayout("other")
+	ts.w.Frame()
+	var r *state.ReplayState
+	ts.store.View(func(st *state.State) { r = layouts.OpenOf(st, id).Replay })
+	if r == nil || int64(*r.At) != at {
+		t.Errorf("the left layout's replay is %+v, want the moment %d", r, at)
 	}
 }
 

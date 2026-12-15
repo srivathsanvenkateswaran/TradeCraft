@@ -280,6 +280,7 @@ func (s *Shell) update(fn func(st *state.State)) {
 		}
 		fn(st)
 		s.writeResolved(st)
+		s.replayInUpdate(st) // a symbol changed on a chart that replays ends the replay in this same update
 		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
 			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
 				utc := s.shown.UTC

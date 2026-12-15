@@ -40,7 +40,14 @@ type layoutReplay struct {
 	on, picking, has bool
 	pickChart        int // the chart that picks in one-chart mode
 	shown            int // steps shown that moved the moment (ReplayStats)
-	sess             replay.Session
+	// failSaid is whether a failed page has been told and no page has come since; failToasts counts the
+	// toasts (tests).
+	failSaid   bool
+	failToasts int
+	// ended is a replay that the window's own update ended and wrote (replayInUpdate): the sync after it ends
+	// it without writing again.
+	ended bool
+	sess  replay.Session
 	// stepping is whether a step to stepAt is under way: its cuts wait for their pages and studies. start is
 	// whether that step is the session's first.
 	stepping bool
@@ -337,7 +344,7 @@ func (s *Shell) jumpToRealTime() {
 	rp.has, rp.stepping, rp.waiting, rp.forward, rp.sess.Playing = false, false, false, false, false
 	s.forEachSlot(func(*slot) { s.leaveReplay() })
 	s.keyFiltersChanged()
-	s.writeReplay(s.grid.ID, nil)
+	s.writeReplay(nil)
 }
 
 // togglePlay plays or pauses. A pause is written (H2); playing writes nothing until it pauses.
@@ -472,21 +479,26 @@ func replayKey(r *state.ReplayState) string {
 // saveReplay writes the session into the open layout, when it isn't what was written last.
 func (s *Shell) saveReplay() {
 	if s.rp.has {
-		s.writeReplay(s.grid.ID, s.replayRecord(s.rp.sess.Playing))
+		s.writeReplay(s.replayRecord(s.rp.sess.Playing))
 	}
 }
 
-// writeReplay writes r as layout id's replay, nil to remove it, in one update, unless it is what was
-// written last.
-func (s *Shell) writeReplay(id string, r *state.ReplayState) {
+// writeReplay writes r as the replay of the layout the shell is bound to, nil to remove it, in one update,
+// unless it is what was written last.
+func (s *Shell) writeReplay(r *state.ReplayState) {
 	rp := &s.rp
 	key := replayKey(r)
-	if rp.known && key == rp.saved && id == rp.layoutID {
+	if rp.known && key == rp.saved && s.layoutID == rp.layoutID {
 		return
 	}
 	rp.saved, rp.known = key, true
 	now := s.cfg.Now()
-	s.update(func(st *state.State) { layouts.SetReplay(st, id, now, r) })
+	s.update(func(st *state.State) {
+		// On a state without layouts the write makes the Unnamed layout, which the shell is bound to from then
+		// on; a layout deleted elsewhere drops it, as any edit of it.
+		s.boundOrDropped(layouts.SetReplay(st, s.layoutID, now, r))
+	})
+	rp.layoutID = s.layoutID
 }
 
 // savedReplay is the open layout's replay, nil when it has none.
@@ -542,12 +554,39 @@ func (s *Shell) syncReplay() {
 			end = true
 		}
 	}
-	if end {
+	switch {
+	case rp.ended: // ended and written in the update that changed the symbol
+		rp.ended = false
+		s.endReplay()
+	case end:
 		rp.later = append(rp.later, func() {
 			if rp.has {
 				s.stopReplay()
 			}
 		})
+	}
+}
+
+// replayInUpdate ends the replay in the window's own update that changes the symbol of a chart that replays,
+// writing it paused into that update as the toolbar's exit would (P until measurements [A]): one update for
+// the symbol and the replay. The sync after it ends replay mode without writing again.
+func (s *Shell) replayInUpdate(st *state.State) {
+	rp := &s.rp
+	if !rp.has || rp.ended {
+		return
+	}
+	o := layouts.OpenOf(st, s.layoutID)
+	for _, sl := range s.slots {
+		rs := &sl.replay
+		p := sl.shown.Pane
+		if !rs.on || rs.symbol == "" || p >= len(o.Panes) || o.Panes[p].Symbol == nil || *o.Panes[p].Symbol == rs.symbol {
+			continue
+		}
+		rp.sess.Playing = false
+		rec := s.replayRecord(false)
+		s.boundOrDropped(layouts.SetReplay(st, s.layoutID, s.cfg.Now(), rec))
+		rp.saved, rp.known, rp.layoutID, rp.ended = replayKey(rec), true, s.layoutID, true
+		return
 	}
 }
 
