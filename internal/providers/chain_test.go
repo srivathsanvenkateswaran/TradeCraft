@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -38,8 +40,93 @@ var (
 		"alpaca": map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]},
 		"oanda":  map[string]string{"token": feedKeys["token"]},
 	}
-	polygonOnly = map[string]any{"polygon": map[string]string{"apiKey": feedKeys["apiKey"]}}
+	polygonOnly      = map[string]any{"polygon": map[string]string{"apiKey": feedKeys["apiKey"]}}
+	alpacaAndPolygon = map[string]any{
+		"alpaca":  map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]},
+		"polygon": map[string]string{"apiKey": feedKeys["apiKey"]},
+	}
 )
+
+// TestEveryChainIsMains asks 23 symbols on 8 sets of keys, on 1D and 5m, without and with an end, and
+// compares each answer with what main gave before the registry (testdata/chains-main.txt, recorded at
+// a8492458 by the review's probe): the sources asked in order, or the source that served.
+func TestEveryChainIsMains(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "chains-main.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, _ := strings.Cut(strings.TrimPrefix(line, "PROBE "), " => ")
+		want[k] = v
+	}
+	ak := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]}
+	aks := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"], "feed": "sip"}
+	pk := map[string]string{"apiKey": feedKeys["apiKey"]}
+	ok := map[string]string{"token": feedKeys["token"]}
+	keysets := []struct {
+		name string
+		keys any
+	}{
+		{"none", nil}, {"alpaca", map[string]any{"alpaca": ak}}, {"alpacaSip", map[string]any{"alpaca": aks}},
+		{"polygon", map[string]any{"polygon": pk}}, {"massiveAlias", map[string]any{"massive": pk}},
+		{"alpaca+polygon", map[string]any{"alpaca": ak, "polygon": pk}}, {"oanda", map[string]any{"oanda": ok}},
+		{"all", map[string]any{"alpaca": ak, "polygon": pk, "oanda": ok}},
+	}
+	syms := []Symbol{sym("BINANCE", "BTCUSDT"), sym("BINANCE", "BTCUSD"), sym("BINANCE", "BTCEUR"), sym("BINANCE", "BTCUSDT.P"),
+		sym("BYBIT", "BTCUSDT.P"), sym("BYBIT", "BTCUSDT"), sym("BLOFIN", "BTCUSDT.P"), sym("BLOFIN", "BTCUSDT"),
+		sym("COINBASE", "BTC-USD"), sym("COINBASE", "BTC-USD.P"), sym("KRAKEN", "XBTUSD"),
+		sym("US", "AAPL"), sym("YAHOO", "RELIANCE.NS"), sym("YAHOO", "^GSPC"), sym("TVC", "DXY"),
+		sym("FX", "EURUSD"), sym("FX", "XAUUSD"), sym("FX", "XAGUSD"), sym("FX", "XPTUSD"), sym("OANDA", "EUR_USD"),
+		sym("CME", "NQ1!"), sym("CME", "ES1!"), sym("CME", "FOO")}
+	defer writeFeeds(t, nil)
+	defer SetLimiter(ActiveLimiter())
+	n := 0
+	for _, ks := range keysets {
+		for _, s := range syms {
+			for _, tf := range []string{"1D", "5m"} {
+				for _, end := range []int64{0, 1700000000} {
+					resetState()
+					SetLimiter(NewLimiter(nil)) // 736 loads in a row would wait on the real buckets; the order is the point here
+					setHandler(failEverything)
+					writeFeeds(t, ks.keys)
+					k := fmt.Sprintf("%s %s %s %d", ks.name, s.ID, tf, end)
+					if got := triedOrServed(s, tf, end); got != want[k] {
+						t.Errorf("%s: %s, main %s", k, got, want[k])
+					}
+					n++
+				}
+			}
+		}
+	}
+	if n != len(want) {
+		t.Fatalf("asked %d cases, main has %d", n, len(want))
+	}
+}
+
+// triedOrServed is tried as the probe wrote it: the names joined, "OK <source>" for a chart that loaded (a
+// source that answered without bars before a time), or NO-HISTORY.
+func triedOrServed(s Symbol, tf string, end int64) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ch, err := loadCandles(ctx, s, tf, 10, end)
+	if errors.Is(err, ErrNoHistory) {
+		return "NO-HISTORY"
+	}
+	if err == nil {
+		return "OK " + ch.Provider
+	}
+	const lead = "No source could load this chart. "
+	if !strings.HasPrefix(err.Error(), lead) {
+		return "ERR " + err.Error()
+	}
+	var names []string
+	for _, part := range strings.Split(strings.TrimPrefix(err.Error(), lead), " | ") {
+		name, _, _ := strings.Cut(part, ":")
+		names = append(names, name)
+	}
+	return strings.Join(names, ",")
+}
 
 // TestChainsAreTodays pins each symbol's sources, in order, to the lists today's hand-written loadCandles
 // asked (recorded on main at a8492458, before the registry).
@@ -72,6 +159,13 @@ func TestChainsAreTodays(t *testing.T) {
 		{sym("FX", "XAUUSD"), "1D", 0, nil, []string{"Yahoo", "Binance", "Coinbase"}},
 		{sym("FX", "XAUUSD"), "1D", 0, alpacaAndOanda, []string{"OANDA", "Yahoo", "Binance", "Coinbase"}},
 		{sym("FX", "XAGUSD"), "1D", 0, nil, []string{"Yahoo"}},
+		{sym("BINANCE", "BTCEUR"), "1D", 0, nil, []string{"Binance"}},
+		{sym("DERIV", "R_75"), "1D", 0, nil, []string{"Deriv"}},
+		{sym("US", "AAPL"), "1D", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Nasdaq", "Yahoo"}},
+		{sym("US", "AAPL"), "5m", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Yahoo", "Nasdaq"}},
+		{sym("US", "AAPL"), "1D", 1700000000, alpacaAndPolygon, []string{"Alpaca (IEX)", "Yahoo"}},
+		{sym("FX", "EURUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA", "Yahoo"}},
+		{sym("FX", "XAUUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA"}},
 		{sym("CME", "NQ1!"), "1D", 0, nil, []string{"Yahoo (delayed)"}},
 		{sym("CME", "NQ1!"), "1D", 0, polygonOnly, []string{"Polygon " + frontContract("NQ", time.Now()), "Yahoo (delayed)"}},
 	}
