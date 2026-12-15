@@ -131,6 +131,7 @@ func (s *Shell) openLayout(id string) {
 
 // leaving does, in the update that leaves the shell's layout, what the question before it was answered with.
 func (s *Shell) leaving(st *state.State, now time.Time) {
+	s.replayLeaving(st, now) // its replay, as it is (H2)
 	if fn := s.book.leave; fn != nil {
 		s.book.leave = nil
 		fn(st, now)
@@ -176,6 +177,7 @@ func (s *Shell) saveLayoutAs(name string) {
 			s.rebind(id)
 			return
 		}
+		s.replayLeaving(st, now) // the replay as it is, which the new layout starts with too
 		l, _ := layouts.WorkingCopy(st, id)
 		layouts.Discard(st, id)
 		s.switchTo(layouts.Create(st, l, name, now))
@@ -211,6 +213,7 @@ func (s *Shell) copyLayout() {
 		if _, ok := st.Layouts.Get(id); !ok || id == "" {
 			id = layouts.Ensure(st, now)
 		}
+		s.replayLeaving(st, now) // the replay as it is, which the copy starts with too
 		l, _ := layouts.WorkingCopy(st, id)
 		s.switchTo(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
 	})

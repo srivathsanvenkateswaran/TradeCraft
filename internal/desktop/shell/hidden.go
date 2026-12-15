@@ -17,7 +17,7 @@ type hiddenTab struct {
 	missed atomic.Bool // a goroutine of the shell's asked for a frame while it was hidden
 }
 
-// SetHidden hides the shell's tab, or shows it again. Hidden, its charts' feeds stop, the watchlist and the
+// SetHidden hides the shell's tab, or shows it again. Hidden, a replay that plays is paused, its charts' feeds stop, the watchlist and the
 // title ask for no quotes, and nothing of it asks the window for a frame: a load that ends meanwhile waits.
 // Each chart keeps its bars and its view. Shown again, it asks for one frame, in which every chart that had
 // a feed starts one and loads its bars again under what it shows, without moving. It is for the window's
@@ -34,6 +34,7 @@ func (s *Shell) SetHidden(hidden bool) {
 	}
 	s.Blur()
 	s.linkCrossGone() // the crosshair this tab showed the others goes with it
+	s.pauseReplay()   // a replay doesn't play on out of sight: it keeps its moment, and is written as paused
 	s.forEachSlot(func(sl *slot) {
 		if s.live.feed != nil {
 			s.stopFeed()

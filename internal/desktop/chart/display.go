@@ -64,7 +64,11 @@ func buildDisplayInto(t Type, raw []series.Candle, shift int64, old *display) di
 	default:
 		d.bars = raw
 	}
-	d.times = resize(into.times, len(d.bars))
+	times := into.times
+	if old != nil {
+		times = old.times // the old display's times are no one else's: their array is reused for any type
+	}
+	d.times = resize(times, len(d.bars))
 	for i, b := range d.bars {
 		d.times[i] = b.Time + shift
 	}

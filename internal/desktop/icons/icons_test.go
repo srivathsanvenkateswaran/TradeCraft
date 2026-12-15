@@ -86,6 +86,9 @@ func TestTheShellsIcons(t *testing.T) {
 		"SyncGroup": SyncGroup,
 		// The window's own buttons in the desktop's tab strip on Windows, beside Close (Task L45).
 		"WinMinimize": WinMinimize, "WinMaximize": WinMaximize, "WinRestore": WinRestore,
+		// The header's Replay button and the replay toolbar's buttons (Task L26).
+		"Replay": Replay, "ReplayPlay": ReplayPlay, "ReplayPause": ReplayPause, "ReplayForward": ReplayForward,
+		"ReplayRealtime": ReplayRealtime, "ReplayStart": ReplayStart,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

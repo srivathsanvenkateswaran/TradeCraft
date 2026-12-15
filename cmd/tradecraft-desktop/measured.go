@@ -30,6 +30,7 @@ import (
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/pinch"
+	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/series"
@@ -113,10 +114,11 @@ func (fixtureData) Live(string, string, string, func(live.Update)) shell.Feed { 
 
 // measuredShell is the shell that -shell opens, and the temp folder its state is in.
 type measuredShell struct {
-	dir   string
-	state *state.Store
-	shell *shell.Shell
-	view  atomic.Uintptr // the window's view, for visible.Visible
+	replay *replayBench // -replay's, nil without it
+	dir    string
+	state  *state.Store
+	shell  *shell.Shell
+	view   atomic.Uintptr // the window's view, for visible.Visible
 }
 
 // openMeasured reads the fixture, writes the state that the flags say into a new temp folder and opens the
@@ -135,6 +137,9 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 		return nil, err
 	}
 	m := &measuredShell{dir: dir}
+	if o.replay > 0 {
+		m.replay = &replayBench{speed: o.replay}
+	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), b, 0o644); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
@@ -187,11 +192,37 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 		st["layout"], st["panes"] = state.BrowserGrid(o.grid), panes // the top-level key has the browser's id
 		st["settings"].(map[string]any)["bars"] = 3000
 	}
+	if o.replay > 0 { // -replay: the open layout has a replay of all its charts, which the shell resumes paused
+		grid := "s"
+		if o.grid != "" {
+			grid = o.grid
+		}
+		at := replay.End(bars[max(len(bars)-measuredReplayBack, 0)].Time, fixture.Tf)
+		st["layoutId"] = "perf"
+		st["layouts"] = map[string]any{"perf": map[string]any{
+			"layout": grid, "panes": st["panes"], "active": 0,
+			"replay": map[string]any{"at": at, "mode": "all", "chart": 0},
+		}}
+	}
 	if o.drawings > 0 { // -drawings: all 17 tools in turn over the last bars (bench.Drawings)
 		st["drawings"] = map[string]any{fixture.Symbol: bench.Drawings(bars, o.drawings)}
 	}
-	return json.Marshal(st)
+	b, err := json.Marshal(st)
+	if err != nil || o.replay == 0 {
+		return b, err
+	}
+	// With layouts the top-level keys are the open layout's mirror, as the store derives it.
+	parsed, err := state.Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	state.DeriveMirror(parsed)
+	return parsed.Marshal()
 }
+
+// measuredReplayBack is how many of the fixture's bars before its end the replay of -replay starts: before
+// every chart's own slice, so that each asks for its window and pages as a replay into the past does.
+const measuredReplayBack = 20000
 
 // close stops the shell, then the state, and removes the temp folder.
 func (m *measuredShell) close() error {
@@ -258,12 +289,16 @@ func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 				m.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
 			}
 			gtx := app.NewContext(&ops, e)
+			m.replay.beforeFrame(m.shell) // -replay plays once the charts show
 			benching := d.step(m.shell)
 			d.hover(m.shell, gtx)
 			m.shell.Layout(gtx)
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			d.frameDone(m.shell, build, time.Since(t0), benching)
+			if m.replay.frameDone(m.shell, build, time.Since(t0)) {
+				return nil // measured: the window ends
+			}
 			left.giveBack(m.shell)
 		}
 		if end.Load() {

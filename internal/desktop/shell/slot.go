@@ -127,6 +127,7 @@ func (s *Shell) closeSlot(sl *slot) {
 		s.loads.Stop()
 		s.stopStudies()
 		s.older.stop()
+		s.stopReplayPages()
 		s.chart.Close()
 	})
 }

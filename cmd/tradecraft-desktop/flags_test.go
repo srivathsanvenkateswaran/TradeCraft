@@ -430,6 +430,29 @@ func TestShellGridFlag(t *testing.T) {
 	}
 }
 
+// -replay gives the measured shell's layout a replay of all its charts 20,000 bars back, which the shell
+// resumes paused and the window then plays, for docs/desktop-perf.md's "Stage 3: bar replay".
+func TestShellReplayFlag(t *testing.T) {
+	noServer(t)
+	o := mustParse(t, "-shell", "-fixture", fixtureFile, "-grid", "16c4", "-replay", "10")
+	m, _ := openTestMeasured(t, o)
+	var r *state.ReplayState
+	var panes int
+	m.state.View(func(st *state.State) {
+		if l, ok := st.Layouts.Get("perf"); ok {
+			r, panes = l.Replay, len(l.Panes)
+		}
+	})
+	if r == nil || *r.Mode != "all" || panes != 16 || m.replay == nil || m.replay.speed != 10 {
+		t.Errorf("the measured layout's replay is %+v with %d panes", r, panes)
+	}
+	for _, args := range []string{"-shell -fixture x -replay 0", "-fixture x -replay 5", "-shell -fixture x -replay 5 -bench 5s", "-shell -fixture x -replay 5 -idle 10s"} {
+		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
+			t.Errorf("%s was taken", args)
+		}
+	}
+}
+
 // -shell opens the shell instead of 1a's bare window: on the fixture's bars, with no server and no lock,
 // as the chart type, theme, volume and indicators that the flags say. It needs -fixture, and doesn't go
 // with the flags of 1a's window that the shell has no place for, nor with the app's own.

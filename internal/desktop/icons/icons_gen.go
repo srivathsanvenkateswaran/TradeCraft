@@ -1411,6 +1411,61 @@ var (
 		23.5, 10,
 		19, 14.5,
 	}}
+	ReplayForward = &Icon{box: 28, stroke: 1, verbs: "MLLZML", coords: []float32{
+		8.5, 8.5,
+		8.5, 19.5,
+		17, 14,
+		19.5, 8.5,
+		19.5, 19.5,
+	}}
+	ReplayPause = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZ", coords: []float32{
+		9.5, 7.5,
+		12.5, 7.5,
+		12.5, 20.5,
+		9.5, 20.5,
+		15.5, 7.5,
+		18.5, 7.5,
+		18.5, 20.5,
+		15.5, 20.5,
+	}}
+	ReplayPlay = &Icon{box: 28, stroke: 1, verbs: "MLLZ", coords: []float32{
+		9.5, 7.5,
+		9.5, 20.5,
+		20.5, 14,
+	}}
+	ReplayRealtime = &Icon{box: 28, stroke: 1, verbs: "MLMLLML", coords: []float32{
+		6.5, 14,
+		18.5, 14,
+		14.5, 10,
+		18.5, 14,
+		14.5, 18,
+		21.5, 8,
+		21.5, 20,
+	}}
+	ReplayStart = &Icon{box: 28, stroke: 1, verbs: "MLMLLZMLML", coords: []float32{
+		14, 9.5,
+		14, 22.5,
+		11, 5.5,
+		17, 5.5,
+		14, 8.5,
+		6.5, 16.5,
+		9.5, 16.5,
+		18.5, 16.5,
+		21.5, 16.5,
+	}}
+	Replay = &Icon{box: 28, stroke: 1, verbs: "MCCCCMLLMLLZ", coords: []float32{
+		6.5, 14,
+		6.4968, 17.5782, 9.0219, 20.6604, 12.5308, 21.3613,
+		16.0397, 22.0622, 19.5551, 20.1868, 20.9269, 16.8819,
+		22.2988, 13.5771, 21.1449, 9.7635, 18.1711, 7.7734,
+		15.1972, 5.7834, 11.2318, 6.1714, 8.7, 8.7,
+		8.5, 5.5,
+		8.5, 9,
+		12, 9,
+		12.5, 11,
+		12.5, 17,
+		17.5, 14,
+	}}
 	Reset = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCMLL", coords: []float32{
 		12, 7,
 		14.7153, 7.0017, 17.0909, 8.8268, 17.7925, 11.4499,
@@ -2315,6 +2370,12 @@ var all = []struct {
 	{"Plus", Plus},
 	{"Proxy", Proxy},
 	{"Redo", Redo},
+	{"ReplayForward", ReplayForward},
+	{"ReplayPause", ReplayPause},
+	{"ReplayPlay", ReplayPlay},
+	{"ReplayRealtime", ReplayRealtime},
+	{"ReplayStart", ReplayStart},
+	{"Replay", Replay},
 	{"Reset", Reset},
 	{"Scripts", Scripts},
 	{"ScrollLatest", ScrollLatest},

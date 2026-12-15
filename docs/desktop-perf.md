@@ -353,6 +353,68 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 0eabd3bf, wit
 | Shell, 16 charts of 3,000 bars, idle | - | - | - | - | - | 111 at 20 s, 111 at 29 s | 0.55 ms, 0 frames |
 | Shell, 16 charts, panning one with 1,280 bars | 276 | 1.20 ms | 5.67 ms | 60.0 | 228 | - | - |
 
+## Stage 3: bar replay
+
+Sixteen charts replaying together at 10 steps a second, the overview's bound: one body build per chart per step,
+and the frame's p99 at most 8 ms (P). A step shows once every chart has its cut and the indicators computed on
+it, all in one frame, so no chart builds its body twice for a step (`TestSyncedReplayStepBuildsEachBodyOnce`, in
+CI's perf job too), and playing asks for a frame at the next step's time and none between
+(`TestPlayAsksForTimedFrames`).
+
+| What | Bound | Checked by | Measured |
+|---|---|---|---|
+| A step of 16 synced charts at 10× | one body build per chart; the step's frame op build p99 at most 8 ms (CI 16 ms) | `TestSyncedReplayStepBuildsEachBodyOnce`; `TestReplayOpBuildBudget` | on an M4 with `TRADECRAFT_PERF_BUDGET=ci`, not a measured run: op build p99 2.37 ms over 200 steps, each chart on its own window of older bars |
+| 16 charts playing at 10× in a window | frame p99 at most 8 ms | `perf.sh replay` | frame p99 not reported by this run (see below); CPU 2.25 s and 152 frames over 10 s, 235 MB; with an EMA 21 on each chart 2.71 s, 163 frames, 238 MB |
+
+`perf.sh replay` opens the window as `-shell -fixture … -grid 16c4 -replay 10`: the measured layout has a replay of
+all its charts 20,000 bars before the fixture's end, which the shell resumes paused and the window plays once the
+charts show, each chart asking `CandlesBefore` for its window and its pages as a replay into the past does. Since
+the review's fix round `-replay` measures itself: from the first step shown, for 10 s, it times each frame's build
+and its total with the submission as the pan benchmark does, counts the steps shown against the 100 that 10 a
+second asks for and the body builds per chart and step, and prints them as `BENCH` lines, which `perf.sh` reads
+with the peak footprint; without indicators and with an EMA 21 on each chart. That run waits for the reference
+Mac. The run before it, which measured footprint, CPU and frames over 10 s:
+
+Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit a14e855c, with `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Footprint, MB | Playing over 10 s |
+| --- | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 235 at 20 s, 235 at 29 s | 2247.24 ms of CPU, 152 frames |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 237 at 20 s, 238 at 29 s | 2711.98 ms of CPU, 163 frames |
+
+About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps.
+
+The first timed run, on 2026-12-15 at commit c0e6af34 with the load average about 7, missed the bound:
+
+| Run | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 87 of 100 | 1.00 | 13.40 ms | 19.57 ms | 227 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 75 of 100 | 1.00 | 13.08 ms | 20.23 ms | 269 |
+
+Where a step's time goes, from a CPU profile of `TestReplayOpBuildBudget` (16 charts at 2×, every chart on its own window): the 16 charts' Layout is about half of it, their body builds and the axes; a quarter was the chart's time-axis work after the cut moved (`computeScales`, `axisTimes`), and most of that was clearing newly allocated memory: every step made each chart's display again in new arrays, filled the time axis' weights of all its 3,000 bars again and made the bars to come and their weights again in new arrays; an eighth was `SetReplay` itself; the legends' and price tags' text is most of the rest. Since then a step makes the display in the old one's arrays, a cut that moves on keeps the times and weights of the bars before it and fills only the new ones', and the bars to come grow the times' own array once instead of a new one each time. In-process, under the same load, a step's op build went from p50 2.5 to 2.9 ms and p99 3.0 to 5.7 ms (three runs) to p50 2.1 to 2.3 ms and p99 2.6 to 2.8 ms.
+
+That is far under the 13.4 ms the window measured. The window's run also timed the frames while the charts still waited for their windows of older bars, which load as the replay starts (87 steps shown of 100 says it waited), so `-replay` now starts timing at the first step after every chart has its bars and prints the time until then apart. Whether the rest of the gap is the window's own (its GPU submission is the 6 ms between build and frame p99) or the load the run had takes a run on the reference Mac with a low load.
+
+Measured on 2026-12-15 on an Apple M4 with macOS 26.6.2, at commit 5970dfe9, with the load average at 1.9 and `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Until every chart had its bars | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 148.79 ms | 86 of 100 | 1.00 | 2.68 ms | 5.96 ms | 202 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 133.50 ms | 75 of 100 | 1.00 | 2.69 ms | 6.45 ms | 207 |
+
+The frame bound holds: frame p99 5.96 and 6.45 ms, of at most 8 ms. The build is what the test measures in-process, so the first run's 13.4 ms was its load and the start it timed.
+
+The steps shown say the replay played slow: about 8.6 and 7.5 steps a second at 10. Each step was asked for a step's time after the one before had shown, so the frame that shows a step, and the run of the studies an EMA makes it wait for, were added to every step's time. The next step is now due a step's time after the one before was due, on the speed's clock, whenever that one shows; a step that waits for its studies delays only itself, and one more than a step late starts the clock again from now rather than catching up in a burst. `TestPlayingKeepsTheSpeed` plays 10 s at 10 with an EMA, each step shown a frame of 10 ms after it was asked for: 90 steps showed before, about 100 since. The measured run of that waits for the reference Mac.
+
+Measured again on 2026-12-15 on an Apple M4 with macOS 26.6.2, at commit ca7ca44d, after playing was put on the speed's clock, with the load average at 2.1 and `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Until every chart had its bars | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 148.85 ms | 101 of 100 | 1.00 | 2.40 ms | 5.76 ms | 172 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 133.52 ms | 100 of 100 | 1.00 | 2.26 ms | 6.32 ms | 207 |
+
+Both runs keep the speed and stay within the 8 ms frame bound, with one body build per chart and step.
+
 ## Generated fixture
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the
