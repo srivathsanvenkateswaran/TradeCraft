@@ -105,6 +105,19 @@ func init() {
 				}
 				delete(patch, "paper")
 			}
+			// The bodies under a numbered patch's "after" are patches too.
+			if raw, ok := patch["after"]; ok {
+				var cases map[string]map[string]json.RawMessage
+				if json.Unmarshal(raw, &cases) == nil {
+					for _, c := range cases {
+						if _, ok := c["paper"]; ok {
+							delete(c, "paper")
+							ignored = []string{"paper"}
+						}
+					}
+					patch["after"], _ = json.Marshal(cases)
+				}
+			}
 			// A sender that gives its id is a page that follows the state's events and has what others
 			// changed. A browser that doesn't, today's version of the page at /, read the state when its tab
 			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.

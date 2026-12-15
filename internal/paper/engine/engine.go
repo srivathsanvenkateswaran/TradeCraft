@@ -268,7 +268,14 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		// A new subscription: the price now. What came before the order is no path of it.
 		ex = work.OnPrice(symbol, now.Close, at, u.Fresh)
 	default:
-		ex = work.OnForming(symbol, s.last, now, at, u.Fresh)
+		// A poll has the bars since the last one: the rest of the bar last seen, then the newer ones.
+		prev := s.last
+		for _, b := range u.Bars {
+			if b.Time >= prev.Time {
+				ex = append(ex, work.OnForming(symbol, prev, b, at, u.Fresh)...)
+				prev = b
+			}
+		}
 	}
 	if len(ex) > 0 {
 		if err := e.write(work); err != nil {
@@ -375,7 +382,20 @@ func (e *Engine) Place(o paper.Order) (paper.Account, error) {
 
 // Modify changes a working order's prices, quantity or note.
 func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
-	return e.change(func(a *paper.Account, _ int64) ([]paper.Execution, error) { return nil, a.Modify(id, o) })
+	// A limit moved through the price fills at the price, as Place fills a marketable order.
+	var px float64
+	var f series.Freshness
+	for _, w := range e.Account().Orders {
+		if w.ID == id {
+			px, f, _ = e.last(w.Symbol)
+		}
+	}
+	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		if err := a.Modify(id, o); err != nil {
+			return nil, err
+		}
+		return a.Marketable(id, px, at, f), nil
+	})
 }
 
 // Cancel cancels a working order and the brackets that wait for it.

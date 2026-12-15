@@ -74,6 +74,7 @@ func trigger(o *Order, cur, to float64, mode fillMode) (dist, px float64, ok boo
 func (a *Account) move(sym string, from, to float64, mode fillMode, at int64, f series.Freshness, gap bool, only func(*Order) bool) []Execution {
 	var out []Execution
 	cur := from
+	stopped := "" // a stop limit whose stop was just reached: its limit fills at that price or better
 	for {
 		best, bestDist, bestPx := -1, 0.0, 0.0
 		for i := range a.Orders {
@@ -89,11 +90,15 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, at int64, f 
 			return out
 		}
 		o := a.Orders[best]
+		if o.ID == stopped && bestDist == 0 {
+			bestPx = cur
+		}
 		if bestDist > 0 {
 			cur, _ = level(&o) // the price is there now
 		}
 		if o.Type == StopLimit { // its stop is reached: it is a limit order from now on
 			a.Orders[best].Type, a.Orders[best].StopPrice = Limit, nil
+			stopped = o.ID
 			continue
 		}
 		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool {
@@ -131,14 +136,16 @@ func (a *Account) OnBars(symbol string, bars []series.Candle, f series.Freshness
 }
 
 func (a *Account) bar(sym string, b series.Candle, at int64, f series.Freshness, gap bool) []Execution {
-	out := a.move(sym, b.Open, b.Open, atStart, at, f, gap, nil)
+	// An order placed after the bar opened wasn't there for its path.
+	only := func(o *Order) bool { return o.Placed <= b.Time*1000 }
+	out := a.move(sym, b.Open, b.Open, atStart, at, f, gap, only)
 	path := []float64{b.High, b.Low, b.Close}
 	if math.Abs(b.High-b.Open) > math.Abs(b.Open-b.Low) {
 		path = []float64{b.Low, b.High, b.Close}
 	}
 	cur := b.Open
 	for _, p := range path {
-		out = append(out, a.move(sym, cur, p, atLimit, at, f, gap, nil)...)
+		out = append(out, a.move(sym, cur, p, atLimit, at, f, gap, only)...)
 		cur = p
 	}
 	return out
@@ -392,4 +399,14 @@ func (a *Account) Reverse(symbol string, last float64, at int64, f series.Freshn
 		side = Sell
 	}
 	return []Execution{a.fill(symbol, side, 2*math.Abs(pos.Qty), last, "reversed", "", at, f, false)}, nil
+}
+
+// Marketable fills the working order id, and what waits for it, where last is already through it: at last,
+// as Place fills a marketable order. For an order that Modify moved through the price.
+func (a *Account) Marketable(id string, last float64, at int64, f series.Freshness) []Execution {
+	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id })
+	if i < 0 || !(last > 0) {
+		return nil
+	}
+	return a.move(a.Orders[i].Symbol, last, last, atStart, at, f, false, func(x *Order) bool { return x.ID == id || x.Parent == id })
 }
