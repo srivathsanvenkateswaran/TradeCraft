@@ -72,9 +72,9 @@ const goldenDir = "testdata/golden"
 // layout's name. The second is shown and tagged, the third has unsaved changes and the pointer on it.
 func goldenTabs() []Tab {
 	return []Tab{
-		{Title: "BTCUSDT / Day", Symbol: "BTCUSDT", Price: "47,447.47", Change: "0.04%", Dir: 1, Name: "Day"},
+		{Title: "SPX / Day", Symbol: "SPX", Price: "5,890.10", Change: "0.04%", Dir: 1, Name: "Day"},
 		{Title: "AAPL / Swing", Symbol: "AAPL", Price: "189.30", Change: "1.12%", Dir: -1, Name: "Swing", Color: red},
-		{Title: "ETHUSDT / Scalp", Symbol: "ETHUSDT", Price: "2,461.50", Change: "0.80%", Dir: 1, Name: "Scalp", Unsaved: true},
+		{Title: "NVDA / Scalp", Symbol: "NVDA", Price: "131.20", Change: "0.80%", Dir: 1, Name: "Scalp", Unsaved: true},
 	}
 }
 
