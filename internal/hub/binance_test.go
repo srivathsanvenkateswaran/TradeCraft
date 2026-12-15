@@ -648,3 +648,84 @@ func TestAnUnansweredSubscribeLeadsToPolling(t *testing.T) {
 		}
 	})
 }
+
+// A stream that Binance refuses when the replacement connection asks for it, at the day's rollover, is
+// polled. It stood on Connecting for good, with no stream and no polls.
+func TestAStreamRefusedAtTheRolloverIsPolled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := hubtest.NewBinance()
+		p, h := testPool(t, f)
+		defer shut(t, h)
+		s, _ := listen(p, "a@kline_1m")
+		time.Sleep(connLife - time.Minute)
+		if st, _ := p.state("a@kline_1m"); st != live.Streaming || f.DialCount() != 1 {
+			t.Fatalf("before the rollover the stream is %v on %d dials", st, f.DialCount())
+		}
+		f.Do(func() { f.Refuse["a@kline_1m"] = true })
+		time.Sleep(30 * time.Minute)
+		if st, _ := p.state("a@kline_1m"); st != live.Polling {
+			t.Errorf("half an hour after the replacement was refused the stream is %v, want Polling; it saw %v", st, s.states())
+		}
+	})
+}
+
+// A name that was refused alone may have been refused once only. At the next rollover it is asked for once
+// more, on a connection of its own, so that another refusal costs the other streams nothing.
+func TestARefusedNameIsAskedForAgainAtTheRollover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := hubtest.NewBinance()
+		f.Refuse["bad@kline_1m"] = true
+		p, h := testPool(t, f)
+		defer shut(t, h)
+		good, _ := listen(p, "good@kline_1m")
+		time.Sleep(time.Minute)
+		listen(p, "bad@kline_1m")
+		time.Sleep(time.Hour)
+		if st, _ := p.state("bad@kline_1m"); st != live.Polling {
+			t.Fatalf("the refused stream is %v", st)
+		}
+		first := f.Open()[0]
+		dials := f.DialCount()
+		// Still refused at the first rollover: the replacement and one more connection, and the good stream
+		// never leaves Streaming.
+		seen := len(good.states())
+		time.Sleep(time.Until(first.At.Add(connLife)) + 10*time.Minute)
+		if n := f.DialCount() - dials; n != 2 {
+			t.Errorf("%d dials at a rollover with a refused name, want the replacement and one for the name", n)
+		}
+		if st, _ := p.state("bad@kline_1m"); st != live.Polling {
+			t.Errorf("refused again, the stream is %v", st)
+		}
+		if got := good.states(); len(got) != seen {
+			t.Errorf("the good stream changed state at the rollover: %v", got[seen:])
+		}
+		if open := f.Open(); len(open) != 1 || !slices.Equal(open[0].Streams(), []string{"good@kline_1m"}) {
+			t.Errorf("%d connections are open after it", len(open))
+		}
+		asked := 0
+		for _, c := range f.All() {
+			for _, m := range c.Sent() {
+				if m.Method == "SUBSCRIBE" && slices.Contains(m.Params, "bad@kline_1m") {
+					asked++
+					if len(m.Params) != 1 {
+						t.Errorf("the refused name was asked for with others: %v", m.Params)
+					}
+				}
+			}
+		}
+		if asked != 2 {
+			t.Errorf("the refused name was asked for %d times in all, want once at the start and once at the rollover", asked)
+		}
+		// Binance takes it at the next one.
+		f.Do(func() { delete(f.Refuse, "bad@kline_1m") })
+		second := f.Open()[0]
+		time.Sleep(time.Until(second.At.Add(connLife)) + 10*time.Minute)
+		if st, _ := p.state("bad@kline_1m"); st != live.Streaming {
+			t.Errorf("a day later, with the refusal gone, the stream is %v", st)
+		}
+		if open := f.Open(); len(open) != 1 || len(open[0].Streams()) != 2 {
+			t.Errorf("%d connections are open, the first with %v", len(open), open[0].Streams())
+		}
+		f.CheckLimits(t)
+	})
+}

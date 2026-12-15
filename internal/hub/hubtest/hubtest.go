@@ -27,7 +27,7 @@ type Binance struct {
 	Dials  []DialRec
 	Down   map[string]bool // hosts that refuse; "*" is all of them
 	Hang   bool            // dials wait for their context
-	Refuse map[string]bool // streams that make a SUBSCRIBE naming them fail as a whole, and the connection close 5 s later
+	Refuse map[string]bool // streams that make a SUBSCRIBE naming them fail as a whole, and the connection go silent and close 5 s later
 	Mute   bool            // SUBSCRIBEs get no answer
 	NoPing bool            // connections can't ping
 	Deaf   bool            // pings get no pong
@@ -54,6 +54,7 @@ type Conn struct {
 	At     time.Time
 	Msgs   []Msg
 	Subs   map[string]bool
+	silent bool // it refused a SUBSCRIBE: Binance answers nothing more on such a connection
 	queue  [][]byte
 	more   chan struct{}
 	closed chan struct{}
@@ -138,6 +139,11 @@ func (c *Conn) Write(ctx context.Context, msg []byte) error {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	c.Msgs = append(c.Msgs, Msg{time.Now(), m.Method, m.Params})
+	if c.silent {
+		// After a refusal Binance answers nothing more on the connection, on spot and futures, until it
+		// closes it: what is asked for meanwhile doesn't start.
+		return nil
+	}
 	// One name it refuses, and Binance refuses the whole SUBSCRIBE: none of its streams start.
 	refused := false
 	for _, s := range m.Params {
@@ -158,6 +164,7 @@ func (c *Conn) Write(ctx context.Context, msg []byte) error {
 		c.sendLocked([]byte(fmt.Sprintf(`{"error":{"code":2,"msg":"Invalid request: invalid stream"},"id":%d}`, m.ID)))
 		// And about 5 s later it closes the connection (1008, "Invalid request"), as measured on spot and
 		// futures on 2026-12-15.
+		c.silent = true
 		time.AfterFunc(RefusedCloses, c.Close)
 	default:
 		c.sendLocked([]byte(fmt.Sprintf(`{"result":null,"id":%d}`, m.ID)))

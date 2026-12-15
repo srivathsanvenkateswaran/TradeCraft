@@ -385,6 +385,7 @@ func (p *binancePool) manage() {
 			continue
 		case roll != nil && rollIn <= 0:
 			p.replace(roll)
+			p.tasks.Go(p.askRefused) // not started when the hub is closing, which the loop sees next
 			continue
 		}
 		var rollTimer, takeTimer <-chan time.Time
@@ -565,12 +566,79 @@ func (p *binancePool) replace(old *binanceConn) {
 	p.mu.Unlock()
 }
 
+// askedAgain is how many refused names are asked for again at one rollover.
+const askedAgain = 4
+
+// askRefused asks once more for the names that Binance refused alone: a refusal may have been a one-off,
+// and such a name was polled until its last chart closed. Each is asked for on a connection of its own,
+// which Binance closes when it refuses again, so the connection the other streams share isn't touched.
+// The manager starts it at each rollover.
+func (p *binancePool) askRefused() {
+	defer p.tasks.done()
+	p.mu.Lock()
+	var names []string
+	for _, name := range p.sortedLocked() {
+		if p.streams[name].refused && len(names) < askedAgain {
+			names = append(names, name)
+		}
+	}
+	p.mu.Unlock()
+	for _, name := range names {
+		if !p.takes(name) {
+			continue
+		}
+		p.mu.Lock()
+		var told []*poolSub
+		if ps := p.streams[name]; ps != nil && ps.refused {
+			ps.refused = false
+			told = p.setLocked(ps, live.Connecting, told)
+		}
+		p.mu.Unlock()
+		tell(told)
+		p.poke()
+	}
+}
+
+// takes is whether Binance confirms a SUBSCRIBE of name alone, on a connection made for the question.
+func (p *binancePool) takes(name string) bool {
+	c, _, _ := p.open()
+	if c == nil {
+		return false
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(p.ctx, pingWait)
+	defer cancel()
+	msg, _ := json.Marshal(struct {
+		Method string   `json:"method"`
+		Params []string `json:"params"`
+		ID     int64    `json:"id"`
+	}{"SUBSCRIBE", []string{name}, 1})
+	if c.Write(ctx, msg) != nil {
+		return false
+	}
+	for {
+		msg, err := c.Read(ctx)
+		if err != nil {
+			return false
+		}
+		if id, refused, ok := answer(msg); ok && id == 1 {
+			return refused == ""
+		}
+	}
+}
+
 // takeOverLocked moves old's streams to its heir and returns who to tell. A stream the heir hasn't
 // confirmed yet is Connecting until it has.
 func (p *binancePool) takeOverLocked(old *binanceConn) (told []*poolSub) {
 	heir := old.heir
 	for _, ps := range p.streams {
 		if ps.conn != old {
+			continue
+		}
+		if ps.refused {
+			// The replacement asked for it and was refused: it has no connection, and is polled.
+			ps.conn = nil
+			told = p.setLocked(ps, live.Polling, told)
 			continue
 		}
 		ps.conn = heir
@@ -604,6 +672,7 @@ type binanceConn struct {
 	heirOf   *binanceConn  // the connection whose streams it takes over
 	takeBy   time.Time     // an heir takes over by then, confirmed or not
 	closed   bool          // it carries nothing any more
+	refused  bool          // the server refused a SUBSCRIBE on it: it answers nothing more, and closes it 5 s later
 	woke     bool          // it was closed because the machine slept
 	work     chan struct{} // has a token when want changed
 	heard    chan struct{} // has a token when a message came
@@ -654,8 +723,8 @@ func (c *binanceConn) frame() []byte {
 	p := c.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if c.closed {
-		return nil
+	if c.closed || c.refused {
+		return nil // after a refusal Binance answers nothing more on the connection
 	}
 	var add, drop []string
 	for s := range c.want {
@@ -931,6 +1000,7 @@ func (c *binanceConn) answered(id int64, refused string) {
 			}
 			continue
 		}
+		c.refused = true
 		delete(c.on, s) // the server has none of the message's streams
 		switch {
 		case len(a.streams) > 1 && ps != nil:
@@ -1004,6 +1074,9 @@ func (c *binanceConn) gone() {
 			wait = 0
 		case p.now().Sub(c.opened) >= shortLife:
 			p.flap = 0
+		case c.refused:
+			// Binance closed it for a name it refused. What was refused is asked for in smaller parts on the
+			// next, so this ends by itself, in a few connections.
 		default:
 			// It was lost within seconds of opening: Binance closed it for a name it refused, never answered
 			// a SUBSCRIBE on it, or the network keeps cutting it. The next is dialled later each time.
@@ -1024,6 +1097,11 @@ func (c *binanceConn) gone() {
 			if ps.conn == nil && !ps.refused {
 				told = p.setLocked(ps, st, told)
 			}
+		}
+	}
+	for _, ps := range p.streams {
+		if ps.conn == nil && ps.refused {
+			told = p.setLocked(ps, live.Polling, told) // whatever a takeover made of it meanwhile
 		}
 	}
 	p.mu.Unlock()
