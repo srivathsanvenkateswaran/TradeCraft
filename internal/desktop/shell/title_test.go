@@ -50,13 +50,18 @@ func initialShell(t *testing.T, stateJSON, sym, tf string) (ts *testShell, chang
 	return ts, changes
 }
 
+// chartCalls is what the chart was asked to load: Candles' calls without those for the chart's compares.
+func (ts *testShell) chartCalls() []candleCall {
+	return slices.DeleteFunc(ts.data.calls(), func(c candleCall) bool { return slices.Contains(ts.shown.Compares, c.Symbol) })
+}
+
 // twoPanes is a state of one chart, the first pane's, with a second pane beyond the grid.
 const twoPanes = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","type":"line","compare":["US:AAPL","US:KO"]},` +
 	`{"symbol":"US:KO","tf":"1W"}]}`
 
 func TestInitialOpensTheAddressesChart(t *testing.T) {
 	ts, changes := initialShell(t, twoPanes, "US:AAPL", "240")
-	if got := ts.data.calls(); !slices.Equal(got, []candleCall{{"US:AAPL", "4h", 3000}}) {
+	if got := ts.chartCalls(); !slices.Equal(got, []candleCall{{"US:AAPL", "4h", 3000}}) {
 		t.Errorf("loaded %v", got)
 	}
 	// The pane on screen has it, as if the symbol had been chosen, and nothing else is different.
@@ -79,7 +84,7 @@ func TestInitialWithOneOfTheTwo(t *testing.T) {
 		{"BINANCE:BTCUSDT", "5", candleCall{"BINANCE:BTCUSDT", "5m", 3000}},
 	} {
 		ts, _ := initialShell(t, twoPanes, c.sym, c.tf)
-		if got := ts.data.calls(); !slices.Equal(got, []candleCall{c.want}) {
+		if got := ts.chartCalls(); !slices.Equal(got, []candleCall{c.want}) {
 			t.Errorf("%q %q: loaded %v", c.sym, c.tf, got)
 		}
 	}
@@ -105,7 +110,7 @@ func TestABadInitialIntervalIsIgnored(t *testing.T) {
 	if _, ok := ts.w.Find("The page's address has an interval that isn't one: zz"); !ok {
 		t.Errorf("no toast: %v", ts.w.Texts())
 	}
-	if got := ts.data.calls(); changes.Load() != 0 || !slices.Equal(got, []candleCall{{"BINANCE:BTCUSDT", "1D", 3000}}) {
+	if got := ts.chartCalls(); changes.Load() != 0 || !slices.Equal(got, []candleCall{{"BINANCE:BTCUSDT", "1D", 3000}}) {
 		t.Errorf("%d changes, loaded %v", changes.Load(), got)
 	}
 	// The symbol beside it counts, and a long one is cut.
@@ -113,7 +118,7 @@ func TestABadInitialIntervalIsIgnored(t *testing.T) {
 	if _, ok := ts.w.Find("The page's address has an interval that isn't one: " + strings.Repeat("z", 20) + "…"); !ok {
 		t.Errorf("no toast: %v", ts.w.Texts())
 	}
-	if got := ts.data.calls(); !slices.Equal(got, []candleCall{{"US:AAPL", "1D", 3000}}) {
+	if got := ts.chartCalls(); !slices.Equal(got, []candleCall{{"US:AAPL", "1D", 3000}}) {
 		t.Errorf("loaded %v", got)
 	}
 }

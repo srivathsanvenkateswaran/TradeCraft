@@ -1,4 +1,409 @@
 package shell
 
-// compareState is what a chart's compare symbols keep: PR 8 fills it, in this file alone.
-type compareState struct{}
+import (
+	"context"
+	"errors"
+	"image/color"
+	"reflect"
+	"slices"
+	"sync"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/loader"
+	"tradecraft/internal/series"
+)
+
+// compareState is what a chart's compare symbols keep: per symbol its bars on the chart's interval, how
+// they were loaded, and a live feed. The slot gives the chart the series (showCompares). Everything but an
+// item's queue is the UI goroutine's.
+//
+// A compare's load, page or live update belongs to its slot and its symbol: a result is taken from the
+// item's own loader, so one for a compare that was removed meanwhile, or one for an interval the chart left,
+// never lands.
+type compareState struct {
+	items []*cmpItem
+	ver   uint64 // the version SetCompares was last given
+	// older fetches the pages of older bars, one at a time for all the compares of the chart; paging is the
+	// item whose page is in flight.
+	older  *olderBars
+	paging *cmpItem
+}
+
+// cmpKey is what a compare's bars were loaded for: they are loaded again when the chart's symbol, interval or
+// number of bars changes.
+type cmpKey struct {
+	symbol, tf string
+	bars       int
+}
+
+// cmpItem is one compare symbol of a chart.
+type cmpItem struct {
+	sym      string
+	key      cmpKey
+	bars     []series.Candle // its own, on the chart's interval, ascending
+	provider string          // where the load's bars came from, which its feed and its pages go by
+	err      error           // why its latest load failed
+	loaded   bool            // its bars came
+	// exhausted is whether the source has no bars older than the first.
+	exhausted bool
+	load      loader.Loader[*loaded]
+	feed      Feed
+
+	mu    sync.Mutex // guards gen and queue, which the feed's goroutine writes
+	gen   uint64
+	queue []live.Update
+}
+
+// item is the compare of symbol sym, or nil.
+func (c *compareState) item(sym string) *cmpItem {
+	for _, it := range c.items {
+		if it.sym == sym {
+			return it
+		}
+	}
+	return nil
+}
+
+// busy is whether a load or a page of the compares is in flight or untaken.
+func (c *compareState) busy() bool {
+	if c.paging != nil {
+		return true
+	}
+	for _, it := range c.items {
+		if it.load.Busy() {
+			return true
+		}
+	}
+	return false
+}
+
+// compareKey is what the chart's compares are loaded for now.
+func (s *Shell) compareKey() cmpKey {
+	return cmpKey{symbol: s.shown.Symbol, tf: s.shown.TF, bars: s.askedBars}
+}
+
+// syncCompares shows the compares that the view has: a symbol that is new loads, one that is gone stops with
+// its feed, and all of them load again when the chart's symbol, interval or number of bars isn't what they
+// were loaded for. It runs in syncSlot after the chart's own load was asked for.
+func (s *Shell) syncCompares(old view, first bool) {
+	cs, v := &s.compare, s.shown
+	key := s.compareKey()
+	changed := first || !slices.Equal(v.Compares, old.Compares) || !reflect.DeepEqual(v.CompareOpts, old.CompareOpts)
+	for _, it := range slices.Clone(cs.items) {
+		if !slices.Contains(v.Compares, it.sym) {
+			s.dropCompare(it)
+			changed = true
+		}
+	}
+	for _, sym := range v.Compares {
+		it := cs.item(sym)
+		switch {
+		case it == nil:
+			it = &cmpItem{sym: sym}
+			it.load.Timeout, it.load.Wake = loadTimeout, s.cfg.Wake
+			cs.items = append(cs.items, it)
+			it.key = key
+			s.startCompareLoad(it)
+			changed = true
+		case it.key != key:
+			s.resetCompare(it)
+			it.key = key
+			s.startCompareLoad(it)
+			changed = true
+		}
+	}
+	if changed {
+		s.showCompares()
+	}
+}
+
+// dropCompare forgets a compare: its load, its page and its feed stop.
+func (s *Shell) dropCompare(it *cmpItem) {
+	cs := &s.compare
+	s.resetCompare(it)
+	cs.items = slices.DeleteFunc(cs.items, func(x *cmpItem) bool { return x == it })
+}
+
+// resetCompare stops what an item has under way and forgets its bars.
+func (s *Shell) resetCompare(it *cmpItem) {
+	cs := &s.compare
+	s.queue.dropCompare(s.slot, it.sym)
+	it.load.Stop()
+	s.stopCompareFeed(it)
+	if cs.paging == it {
+		cs.older.stop()
+		cs.paging = nil
+	}
+	it.bars, it.err, it.loaded, it.exhausted, it.provider = nil, nil, false, false, ""
+}
+
+// startCompareLoad asks the queue for the item's bars on its key's interval, as many as the chart asked for.
+func (s *Shell) startCompareLoad(it *cmpItem) {
+	it.err, it.loaded = nil, false
+	sl, q := s.slot, &s.queue
+	sym, tf, bars := it.sym, it.key.tf, it.key.bars
+	if bars <= 0 {
+		bars = defaultBars
+	}
+	it.load.Stop()
+	q.wantCompare(s, sl, sym, func() {
+		it.load.Start(sym+" "+tf, func(ctx context.Context) (*loaded, error) {
+			defer q.done()
+			l, err := s.fetch(ctx, sym, tf, bars, true)
+			if l != nil {
+				l.slot = sl.id
+			}
+			return l, err
+		})
+	})
+}
+
+// retryCompares loads the compares whose load failed again, with the chart's own retry or load.
+func (s *Shell) retryCompares() {
+	cs := &s.compare
+	for _, it := range cs.items {
+		if it.err != nil && !it.load.Busy() && !s.queue.waitsCompare(s.slot) {
+			it.key = s.compareKey()
+			s.startCompareLoad(it)
+			s.showCompares()
+		}
+	}
+}
+
+// stopCompares stops every compare of the slot: its loads, its pages and its feeds.
+func (s *Shell) stopCompares() {
+	cs := &s.compare
+	for _, it := range cs.items {
+		it.load.Stop()
+		s.stopCompareFeed(it)
+	}
+	if cs.older != nil {
+		cs.older.stop()
+	}
+	cs.paging = nil
+}
+
+// startCompareFeed asks Data for a feed that keeps the item's last bar up to date.
+func (s *Shell) startCompareFeed(it *cmpItem) {
+	s.stopCompareFeed(it)
+	it.mu.Lock()
+	it.gen++
+	gen := it.gen
+	it.queue = nil
+	it.mu.Unlock()
+	wake := s.cfg.Wake
+	out := func(u live.Update) {
+		it.mu.Lock()
+		if it.gen != gen {
+			it.mu.Unlock()
+			return
+		}
+		first := len(it.queue) == 0
+		it.queue = addUpdate(it.queue, u)
+		it.mu.Unlock()
+		if first {
+			wake()
+		}
+	}
+	if f := s.cfg.Data.Live(it.sym, it.provider, it.key.tf, out); f != nil {
+		it.feed = f
+	}
+}
+
+// stopCompareFeed stops an item's feed and forgets what it brought. Stop is called without the item's lock,
+// which the feed's callback takes.
+func (s *Shell) stopCompareFeed(it *cmpItem) {
+	if it.feed != nil {
+		it.feed.Stop()
+		it.feed = nil
+	}
+	it.mu.Lock()
+	it.gen++
+	it.queue = nil
+	it.mu.Unlock()
+}
+
+// applyCompares takes what the compares' loads, pages and feeds brought since the last frame and gives the
+// chart the series when that changed them. Nothing live is shown while the chart replays: the bars after the
+// moment aren't there yet, and a compare is cut with its chart.
+func (s *Shell) applyCompares(gtx layout.Context) {
+	cs := &s.compare
+	if len(cs.items) == 0 {
+		return
+	}
+	changed := false
+	for _, it := range cs.items {
+		r, ok := it.load.Take()
+		if !ok || r.Label != it.sym+" "+it.key.tf {
+			continue
+		}
+		changed = true
+		if r.Err != nil {
+			it.err = r.Err
+			logf("compare %s on %s: %v", it.sym, it.key.tf, r.Err)
+			continue
+		}
+		l := r.Val
+		it.bars, it.provider, it.err, it.loaded = l.data.Bars, l.data.Provider, nil, true
+		it.exhausted = l.reached || len(l.data.Bars) == 0
+		if l.dropped > 0 {
+			logf("%s on %s: %d bars without a price were left out", it.sym, it.key.tf, l.dropped)
+		}
+		if len(it.bars) > 0 {
+			s.startCompareFeed(it)
+		}
+	}
+	for _, it := range cs.items {
+		if s.mergeCompareLive(it) {
+			changed = true
+		}
+	}
+	if s.pageCompares(gtx) {
+		changed = true
+	}
+	if changed {
+		s.showCompares()
+	}
+}
+
+// mergeCompareLive puts what the item's feed brought on its bars: the last bar for each time replaces the
+// bar of that time, and a bar after the last is added. It reports whether a bar changed.
+func (s *Shell) mergeCompareLive(it *cmpItem) bool {
+	it.mu.Lock()
+	queue := it.queue
+	it.queue = nil
+	it.mu.Unlock()
+	if s.replay.on || !it.loaded || len(queue) == 0 {
+		return false // a replay shows nothing that is live: those bars are dropped
+	}
+	changed := false
+	for _, u := range queue {
+		kept, _ := cleanBars(slices.Clone(u.Bars))
+		for _, b := range kept {
+			k, ok := slices.BinarySearchFunc(it.bars, b.Time, func(c series.Candle, t int64) int {
+				switch {
+				case c.Time < t:
+					return -1
+				case c.Time > t:
+					return 1
+				}
+				return 0
+			})
+			switch {
+			case ok && it.bars[k] == b:
+			case ok:
+				it.bars[k], changed = b, true
+			default:
+				it.bars = slices.Insert(it.bars, k, b)
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// pageCompares asks for the bars before the first of a compare that doesn't reach the chart's first bar, one
+// page at a time, and puts a page that arrived before its bars. It reports whether bars were added. A symbol
+// whose source has no older bars is marked, and isn't asked again.
+func (s *Shell) pageCompares(gtx layout.Context) bool {
+	cs := &s.compare
+	if cs.older == nil {
+		cs.older = newOlderBars(s.cfg.Wake)
+	}
+	added := false
+	if p, err, ok := cs.older.take(); ok {
+		it := cs.paging
+		cs.paging = nil
+		if it != nil && p.series == it.sym+"\x00"+it.key.tf {
+			switch {
+			case errors.Is(err, ErrNoHistory):
+				it.exhausted = true
+			case err != nil:
+				logf("compare %s: older bars: %v", it.sym, err)
+			case it.provider != "" && p.provider != "" && p.provider != it.provider:
+				it.exhausted = true // another source's bars aren't a continuation
+			default:
+				page, _ := cleanBars(slices.Clone(p.bars))
+				if len(page) == 0 {
+					it.exhausted = true
+				} else {
+					it.bars = joinOlder(page, it.bars)
+					added = true
+				}
+				if p.exhausted {
+					it.exhausted = true
+				}
+			}
+		}
+	}
+	d := s.chart.Data()
+	if cs.paging != nil || d == nil || len(d.Bars) == 0 {
+		return added
+	}
+	first := d.Bars[0].Time
+	for _, it := range cs.items {
+		if !it.loaded || it.exhausted || len(it.bars) == 0 || it.bars[0].Time <= first {
+			continue
+		}
+		step := int64(1)
+		if t, err := series.ParseTf(it.key.tf); err == nil && t.Seconds > 0 {
+			step = t.Seconds
+		}
+		n := min(max(int((it.bars[0].Time-first)/step)+2, 100), olderMaxBars)
+		end := it.bars[0].Time
+		ser := it.sym + "\x00" + it.key.tf
+		if cs.older.ask(s.cfg.Data, it.sym, it.key.tf, end, n) {
+			cs.paging = it
+			break
+		}
+		if at, ok := cs.older.ranOut[ser]; ok && end <= at {
+			it.exhausted = true
+		} else if w, ok := cs.older.waits[ser]; ok {
+			gtx.Execute(op.InvalidateCmd{At: w.until}) // after its backoff
+		}
+	}
+	return added
+}
+
+// showCompares gives the chart the series of the view's compares, in the order added: each with its bars, its
+// colour (its option's, or the loop's by its place for one that the browser added), its width, its scale, whether
+// it is hidden, and why its load failed.
+func (s *Shell) showCompares() {
+	cs, v := &s.compare, s.shown
+	if len(v.Compares) == 0 && len(s.chart.Compares()) == 0 {
+		return
+	}
+	out := make([]chart.CompareSeries, 0, len(v.Compares))
+	for i, sym := range v.Compares {
+		o := v.CompareOpts[sym]
+		c := chart.CompareSeries{Symbol: sym}
+		col := compareColor(i)
+		if o.Color != nil {
+			col = *o.Color
+		}
+		c.Color, _ = cssColor(col)
+		if c.Color == (color.NRGBA{}) {
+			c.Color, _ = cssColor(compareColor(i))
+		}
+		if o.Width != nil {
+			c.Width = float32(*o.Width)
+		}
+		if o.Scale != nil {
+			c.Scale = scaleOf(*o.Scale)
+		}
+		c.Hidden = o.Hidden != nil && *o.Hidden
+		if it := cs.item(sym); it != nil {
+			c.Bars = slices.Clone(it.bars) // the chart takes them
+			if it.err != nil {
+				c.Err = it.err.Error()
+			}
+		}
+		out = append(out, c)
+	}
+	cs.ver++
+	s.chart.SetCompares(out, cs.ver)
+}
