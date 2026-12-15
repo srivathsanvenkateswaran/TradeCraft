@@ -496,6 +496,13 @@ func TestARefusedNameLeavesTheOthersStreaming(t *testing.T) {
 			good = append(good, s)
 		}
 		time.Sleep(2 * time.Second)
+		// A message has just gone out when the bad name comes, so the connection's next waits sendEvery,
+		// and the clock stands until this goroutine has asked for the 150 names after it: they are all in
+		// the bad name's message. Without that the connection could send the bad name alone, before the
+		// others were asked for, and nothing would be there to halve.
+		primer, _ := listen(p, "s300@kline_1m")
+		good = append(good, primer)
+		synctest.Wait()
 		bad, cancelBad := listen(p, "bad@kline_1m")
 		for i := 150; i < 300; i++ { // in the bad name's message
 			s, _ := listen(p, fmt.Sprintf("s%03d@kline_1m", i))
@@ -536,7 +543,7 @@ func TestARefusedNameLeavesTheOthersStreaming(t *testing.T) {
 			}
 		}
 		if asked < 2 || asked > 9 {
-			t.Errorf("the bad name was in %d SUBSCRIBEs, want it halved down from 200 names to itself", asked)
+			t.Errorf("the bad name was in %d SUBSCRIBEs, want it halved down from 151 names to itself", asked)
 		}
 		dials := f.DialCount()
 		if dials > 12 {
