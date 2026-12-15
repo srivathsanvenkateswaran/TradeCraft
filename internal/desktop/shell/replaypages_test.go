@@ -541,3 +541,60 @@ func TestANewReplayTellsAFailureAgain(t *testing.T) {
 		t.Errorf("the resume kept the failure told (resumed %v)", ts.rp.has)
 	}
 }
+
+// A stock's 2h and 4h bars, built from 1h bars that open at half past, keep their late closes in a window of older
+// bars, on the pages that join it, and in the chart's own bars again after a new start.
+func TestAWindowKeepsHowLateItsBarsAre(t *testing.T) {
+	hours := testBars(12000, testStart.Add(-30*time.Minute))
+	two, four := series.Resample(hours, series.MustParseTf("2h")), series.Resample(hours, series.MustParseTf("4h"))
+	const late = 1800
+	ts := replayShell(t, `{"panes":[{"symbol":"A:ONE","tf":"2h","indicators":[{"uid":"c1","id":"sma","params":{"length":1},"tf":"4h"}]}]}`, func(f *fakeData) {
+		f.tfBars = map[string][]series.Candle{"2h": two[len(two)-3000:], "4h": four}
+		f.late = map[string]int64{"2h": late, "4h": late}
+		older := olderFrom(map[string][]series.Candle{"2h": two})
+		f.older = func(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+			ch, err := older(ctx, symbol, tf, end, limit)
+			ch.Late = late
+			return ch, err
+		}
+	})
+	check := func(how string, window bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); studyByID(t, ts.slots[0].chart, "c1").Pending && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+			waitReplay(t, ts)
+		}
+		d := ts.slots[0].chart.Data()
+		if ts.slots[0].replay.window != window || d.Late != late {
+			t.Errorf("%s: a window %v, %d s late", how, ts.slots[0].replay.window, d.Late)
+		}
+		cut, _ := ts.cutOf(0)
+		v, seen := studyByID(t, ts.slots[0].chart, "c1").Series[0].Values, 0
+		for i, b := range d.Bars {
+			if b.Time > cut {
+				break
+			}
+			closes := b.Time%14400 == 7200
+			if closes {
+				seen++
+			}
+			if finiteAt(v, i) != closes || closes && v[i] != b.Close {
+				t.Fatalf("%s: the bar of %v has %v, its close is %v", how, time.Unix(b.Time, 0).UTC(), v[i], b.Close)
+			}
+		}
+		if seen < 10 {
+			t.Errorf("%s: %d values", how, seen)
+		}
+	}
+	waitReplay(t, ts)
+	ts.replayFrom(replay.End(two[1000].Time, "2h"), 0)
+	waitReplay(t, ts)
+	check("window", true)
+	for range 3 {
+		ts.forward(t)
+		check("a step on", true)
+	}
+	ts.replayFrom(replay.End(two[len(two)-100].Time, "2h"), 0)
+	waitReplay(t, ts)
+	check("a later start", false)
+}

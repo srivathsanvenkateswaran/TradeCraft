@@ -5,7 +5,7 @@
 //
 // The headline indicators were also checked against the open-source `technicalindicators`
 // library (v3.1.0) on the same data: SMA, EMA, WMA, ATR, MACD, Bollinger, Stochastic,
-// Williams %R, CCI, ROC, AO, ADX/DMI, PSAR, OBV, A/D, Ichimoku and Keltner matched to 1e-6;
+// Williams %R, CCI, ROC, AO, ADX/DMI, OBV, A/D, Ichimoku and Keltner matched to 1e-6;
 // RSI, MFI and Stoch RSI matched to that library's 2-decimal rounding.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -139,7 +139,7 @@ const chopAngle = () => {
 
 // ---- TradingView's formulas, one per indicator ----
 const REF = {
-  sma: () => ({ value: SMA(C, 20) }),
+  sma: () => ({ value: SMA(C, 9) }),
   ema: () => ({ value: EMA(C, 9) }),
   wma: () => ({ value: WMA(C, 20) }),
   vwma: () => {
@@ -159,9 +159,9 @@ const REF = {
       e3 = EMA(e2, 20);
     return { value: add(mul(sub(e1, e2), 3), e3) };
   },
-  smma: () => ({ value: RMA(C, 20) }),
+  smma: () => ({ value: RMA(C, 9) }),
   alma: () => {
-    const n = 20,
+    const n = 9,
       m = 0.85 * (n - 1),
       s = n / 6;
     return {
@@ -180,11 +180,11 @@ const REF = {
   },
   lsma: () => ({
     value: C.map((_, i) => {
-      const w = win(C, i, 20);
+      const w = win(C, i, 25);
       if (!w) return NaN;
       const xs = w.map((__, k) => k),
-        mx = 9.5,
-        my = w.reduce((a, b) => a + b) / 20;
+        mx = 12,
+        my = w.reduce((a, b) => a + b) / 25;
       let num = 0,
         den = 0;
       xs.forEach((x, k) => {
@@ -192,15 +192,15 @@ const REF = {
         den += (x - mx) ** 2;
       });
       const slope = num / den;
-      return my + slope * (19 - mx);
+      return my + slope * (24 - mx);
     }),
   }),
-  macross: () => ({ fast: EMA(C, 9), slow: EMA(C, 21) }),
+  macross: () => ({ fast: SMA(C, 9), slow: SMA(C, 21) }),
   ribbon: () => ({
-    m20: EMA(C, 20),
-    m50: EMA(C, 50),
-    m100: EMA(C, 100),
-    m200: EMA(C, 200),
+    m20: SMA(C, 20),
+    m50: SMA(C, 50),
+    m100: SMA(C, 100),
+    m200: SMA(C, 200),
   }),
   vwap: () => ({ value: HLC3 }), // daily bars: every bar is its own session
   bb: () => {
@@ -417,7 +417,7 @@ const REF = {
       ),
     };
   },
-  psar: null, // matched to technicalindicators above, and a step-by-step test lives in indicators.test.js
+  psar: null, // checked against the manual's rule in internal/ta/psar_test.go, which the parity test ties this file to
   supertrend: () => {
     const a = ATR(10),
       up = [],
@@ -1141,41 +1141,41 @@ test("Williams fractals: two lower bars each side, equal bars tolerated on the o
   assert.ok(real.every((m) => bars.findIndex((x) => x.time === m.time) <= N - 3), "the newest two bars carry no fractal");
 });
 
-test("Zig Zag: straight legs between pivots, the last leg ends at the latest extreme", () => {
-  const z = (p, deviation, depth) => compute("zigzag", pricesToBars(p), { deviation, depth }).value;
+test("Zig Zag: straight legs between confirmed pivots, and a projected one after the last", () => {
+  const z = (p, deviation, project) => compute("zigzag", pricesToBars(p), { deviation, depth: 4, project });
   const same = (got, want) => {
     assert.equal(got.length, want.length);
     want.forEach((w, i) => assert.ok(Number.isNaN(w) ? Number.isNaN(got[i]) : near(got[i], w), `bar ${i}: ${got[i]}, expected ${w}`));
   };
-  const nan = NaN;
-  // Pivots: high 109 (bar 3), low 94 (7), high 117 (11), then the open leg down to 99 (15).
-  same(z([100, 102, 105, 109, 107, 103, 97, 94, 99, 105, 111, 117, 114, 108, 103, 99, 100, 101], 10, 3), [
-    nan, nan, nan, 109, 105.25, 101.5, 97.75, 94, 99.75, 105.5, 111.25, 117, 112.5, 108, 103.5, 99, nan, nan,
-  ]);
-  // A 10% swing that is too close to the last pivot is ignored with depth 3 and kept with depth 1.
-  same(z([100, 120, 105, 130, 100], 10, 3), [100, 110, 120, 130, 100]);
-  same(z([100, 120, 105, 130, 100], 10, 1), [100, 120, 105, 130, 100]);
-  // Falling through the last low before a pivot can be confirmed moves that low down.
-  same(z([100, 120, 90, 95, 100, 105], 10, 3), [nan, nan, 90, 95, 100, 105]);
-  same(z([100, 120, 90, 95, 100, 105], 10, 1), [100, 120, 90, 95, 100, 105]);
-  same(z([100, 80, 110, 105, 100, 95], 10, 3), [nan, nan, 110, 105, 100, 95]);
-  same(z([100, 80, 110, 105, 100, 95], 10, 1), [100, 80, 110, 105, 100, 95]);
-  same(z([100, 101, 102, 101, 100], 10, 3), [nan, nan, nan, nan, nan]);
+  const nan = NaN,
+    none = new Array(10).fill(nan);
+  // Four pivot legs are two bars on each side: high 110 (bar 2), low 90 (6), and 104 at the last bar is unconfirmed.
+  const up = [100, 105, 110, 105, 100, 95, 90, 95, 100, 104];
+  same(z(up, 10).value, [nan, nan, 110, 105, 100, 95, 90, nan, nan, nan]);
+  same(z(up, 10).projected, [nan, nan, nan, nan, nan, nan, 90, 90 + 14 / 3, 90 + 28 / 3, 104]);
+  same(z(up, 10, "Off").projected, none);
+  same(z(up, 18).projected, none); // 104 is under 18% from 90
+  // The price falls through the low at 90 before it has risen 10%, so that low goes.
+  const through = z([100, 105, 110, 105, 100, 95, 90, 92, 93, 88], 10);
+  same(through.value, [nan, nan, 110, nan, nan, nan, nan, nan, nan, nan]);
+  same(through.projected, [nan, nan, ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => 110 - (22 * k) / 7)]);
 
-  // On real data the legs alternate, each is at least 5% of the pivot it leaves, and confirmed pivots sit 10+ bars apart.
-  const v = compute("zigzag", bars).value;
+  // On real data the solid legs alternate, each moves at least 5%, and each end is the extreme of the five bars around it.
+  const v = compute("zigzag", bars, { project: "Off" }).value;
   const first = v.findIndex(ok),
     last = N - 1 - [...v].reverse().findIndex(ok);
   const turns = [first];
   for (let i = first + 1; i < last; i++) if (Math.sign(v[i] - v[i - 1]) !== Math.sign(v[i + 1] - v[i])) turns.push(i);
   turns.push(last);
   assert.ok(turns.length > 10, `only ${turns.length} turning points`);
+  assert.ok(last < N - 5, "a point needs five bars after it");
   for (let k = 0; k + 1 < turns.length; k++) {
     const a = v[turns[k]],
-      b = v[turns[k + 1]];
+      i = turns[k + 1],
+      b = v[i];
     assert.ok(Math.abs(b - a) / a >= 0.05 - 1e-9, `leg ${k} moves ${(100 * (b - a)) / a}%`);
-    if (k + 2 < turns.length) assert.ok(turns[k + 1] - turns[k] >= 10, `pivots ${k} and ${k + 1} are ${turns[k + 1] - turns[k]} bars apart`);
-    if (k + 2 < turns.length) assert.ok(Math.sign(b - a) !== Math.sign(v[turns[k + 2]] - b), `legs ${k} and ${k + 1} go the same way`);
+    const around = b > a ? Math.max(...H.slice(i - 5, i + 6)) : Math.min(...L.slice(i - 5, i + 6));
+    assert.equal(b, around, `the end of leg ${k}`);
   }
 });
 

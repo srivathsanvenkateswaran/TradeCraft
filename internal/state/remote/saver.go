@@ -173,6 +173,9 @@ func checkServer(h Health, dataDirID string) error {
 		return errForeign{errors.New("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes")}
 	}
 	if h.DataDirID != dataDirID {
+		if h.DataDir == "" { // only the host is told
+			return errForeign{errors.New("TradeCraft now uses another data folder. Reload the page to see it")}
+		}
 		return errForeign{fmt.Errorf("TradeCraft now uses another data folder, %s. Reload the page to see it", h.DataDir)}
 	}
 	return nil

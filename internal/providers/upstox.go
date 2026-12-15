@@ -261,7 +261,7 @@ func upstoxCandles(ctx context.Context, key, tf string, limit int, end int64) ([
 		}
 		day = from.AddDate(0, 0, -1)
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // indiaCandle is a row [time, open, high, low, close, volume, …], as Upstox and Angel One both send bars.

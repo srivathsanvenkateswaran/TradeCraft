@@ -1136,23 +1136,30 @@ func cutBars(raw []series.Candle, r chart.Replay) []series.Candle {
 
 // replayRun is what a run of the studies of a chart in replay is computed on: the cut bars, and the bars of
 // other intervals that ended by the cut's moment, as the browser's computeIndicator filters them.
-func (s *Shell) replayRun(raw []series.Candle, mtf indicators.MTF) ([]series.Candle, indicators.MTF, *chart.Replay) {
+func (s *Shell) replayRun(raw []series.Candle, tf string, mtf indicators.MTF, when indicators.Times) ([]series.Candle, indicators.MTF, indicators.Times, *chart.Replay) {
 	r, at, ok := s.replayCutOf()
 	if !ok {
-		return raw, mtf, nil
+		return raw, mtf, when, nil
 	}
 	cut := cutBars(raw, r)
+	if n := len(cut); n > 0 && r.Forming == nil {
+		// The newest bar is whole, with whatever prices it has from after its interval: what had closed by the
+		// last of them shows on it, as it does on the same bar once the replay has gone on.
+		at = max(at, replay.End(cut[n-1].Time, tf)+when.ChartLate)
+	}
+	late := when.Late
+	when.AsOf = func(string) int64 { return at }
 	return cut, func(tf string) ([]series.Candle, error, bool) {
 		bars, err, ready := mtf(tf)
 		if !ready || err != nil {
 			return bars, err, ready
 		}
-		k, ok := replay.CutIndex(bars, tf, at)
+		k, ok := replay.CutIndex(bars, tf, at-late(tf))
 		if !ok {
 			return nil, nil, true
 		}
 		return bars[: k+1 : k+1], nil, true
-	}, &r
+	}, when, &r
 }
 
 // holdReplayRun keeps a run's result for the step under way, which shows it with its cut (tryApply), and

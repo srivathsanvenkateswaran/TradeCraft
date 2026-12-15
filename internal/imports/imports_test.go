@@ -122,6 +122,7 @@ func TestCleanName(t *testing.T) {
 		"test v10":                             "TEST_V10",
 		"eth.TXT":                              "ETH",
 		"__a__":                                "A",
+		"a\nb\rc\u2028d\u2029e.csv":            "A_B_C_D_E",
 		"straße.csv":                           "STRASSE",
 		"abcdefghijklmnopqrstuvwxyz0123456789": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
 	} {
@@ -379,8 +380,11 @@ func TestSignalIndicatorSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := SignalIndicatorSource("TEST", s, "test\r\n.csv")
-	head := fmt.Sprintf("// Position signal imported from test  .csv on %s.\n// +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.\nconst T = [%d,%d,%d,%d];\nconst P = [0,1,-1,0];\n\nexport default {\n  name: \"Signal: TEST\",\n",
+	src, err := SignalIndicatorSource("test.csv", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := fmt.Sprintf("// Position signal imported from TEST on %s.\n// +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.\nconst T = [%d,%d,%d,%d];\nconst P = [0,1,-1,0];\n\nexport default {\n  name: \"Signal: TEST\",\n",
 		time.Now().UTC().Format("2006-01-02"), minute[0].Time, minute[10].Time, minute[17].Time, minute[22].Time)
 	if !strings.HasPrefix(src, head) {
 		t.Fatalf("source starts\n%s", src[:300])
@@ -388,8 +392,8 @@ func TestSignalIndicatorSource(t *testing.T) {
 	if !strings.HasSuffix(src, "    return { position, colors };\n  },\n};\n") {
 		t.Fatal("source ending")
 	}
-	if !strings.Contains(SignalIndicatorSource("X", s, ""), "imported from X on") {
-		t.Fatal("falls back to the name")
+	if _, err := SignalIndicatorSource("...", s); err == nil {
+		t.Fatal("a name with no letter or digit")
 	}
 }
 
@@ -451,5 +455,23 @@ func TestCSVCandlesBefore(t *testing.T) {
 	ch, err = CSVCandlesBefore("BEFORE_1M", "1m", minute[0].Time, 100)
 	if err != nil || len(ch.Candles) != 0 || !ch.Reached || ch.Candles == nil {
 		t.Fatalf("before the first bar: %v bars, reached %v, %v", ch.Candles, ch.Reached, err)
+	}
+}
+
+// A file of 1h bars may end with the bar that was open when it was written, at the time of its last trade.
+func TestAFilesNewestBarAtItsLastTradeIsntLate(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("time,open,high,low,close,volume")
+	from := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
+	for i := range 64 { // to 15:00 on the third day
+		fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(time.Duration(i)*time.Hour).Format(time.RFC3339))
+	}
+	fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(63*time.Hour+42*time.Minute).Format(time.RFC3339))
+	if _, err := ImportBars("last trade.csv", b.String()); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := CSVCandles("LAST_TRADE", "4h", 0)
+	if err != nil || ch.Late != 0 {
+		t.Errorf("%d s late, %v", ch.Late, err)
 	}
 }

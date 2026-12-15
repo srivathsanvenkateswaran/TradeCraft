@@ -391,12 +391,12 @@ What that means:
 | Layer | Holds | Where | Kept |
 |---|---|---|---|
 | In-memory cache | Every answer, short TTL, in-flight sharing | `httpx.Shared` | As today |
-| Bar store | Closed bars per source, symbol and base interval (1s, 1m, 1h, 1D), with their freshness | `data/cache/bars/<source>/<symbol>/<interval>/<YYYY-MM>.bin` | Until the size cap (2 GB by default, a setting) evicts the least recently read month |
+| Bar store | Closed bars per source, symbol and base interval (1s, 1m, 1h, 1D), with their freshness | `data/cache/bars/<source>/<symbol>/<interval>/<YYYY-MM>.bin`, daily bars in a file a decade, `1D/<YYYY>s.bin` (`2020s.bin`) | Until the size cap (2 GB by default, a setting, counted in whole 4 KB blocks) evicts the least recently used file |
 | Trade store (stage 8) | Trades per source, symbol and day | `data/cache/trades/<source>/<symbol>/<YYYY-MM-DD>.bin` | Same cap |
 | Reference cache | Symbol catalogues (a day), fundamentals (a day), calendars (an hour), news (5 minutes), Forex Factory (an hour at least) | `data/cache/ref/` | TTL |
 
-- **Closed bars only.** The forming bar is never stored. A month's file is compressed when the month
-  ends; the current month is appended to. Bars are 48 bytes raw (time and five numbers), so a year of
+- **Closed bars only.** The forming bar is never stored. A file is compressed when its month
+  (for daily bars its decade) ends; the current one is appended to. Bars are 48 bytes raw (time and five numbers), so a year of
   1m bars for one symbol is about 25 MB before compression.
 - **Per source, never mixed.** Bars from a stand-in or another source are stored under that source, so
   a cache can't turn Coinbase bars into Binance history. A chart reads the store for its chain's sources

@@ -9,7 +9,7 @@ import {
   compute,
 } from "../lib/indicators.js";
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
-import { LOOK_DEFAULTS } from "../lib/look.js";
+import { LOOK_DEFAULTS, outputColour } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver, snapshot } from "./persist.js";
 import { GRIDS, chartCount, gridFor } from "./layouts.js";
@@ -117,7 +117,8 @@ class App {
       state: this.state,
       loaded,
       ownCharts, // the default chart of a state without charts
-      ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
+      // Only the host is told the folder itself.
+      ready: async () => checkServer({ dataDir: "which only its own computer names", ...(await api.get("/api/health", { timeout })) }, dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.
       // With drawingsRev the server takes the patch only if its drawings are still the ones of that
@@ -600,26 +601,26 @@ class App {
             .flatMap((x) => BY_ID[x.id].outputs.map((o) => [`ind:${x.uid}:${o.key}`, `${(/\(([^)]+)\)$/.exec(BY_ID[x.id].name)?.[1].split(" / ")[0] || BY_ID[x.id].name)} ${pane.indicatorParamsLabel(x)}: ${o.label}`]));
           const price = ["close", "open", "high", "low", "hl2", "hlc3", "ohlc4", "hlcc4"].map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("");
           const inds = others.map(([val, label]) => `<option value="${esc(val)}" ${val === v ? "selected" : ""}>${esc(label)}</option>`).join("");
-          return `<label class="field">${esc(i.label)}<select data-k="${i.key}"><optgroup label="Price">${price}</optgroup>${inds ? `<optgroup label="Another indicator">${inds}</optgroup>` : ""}</select></label>`;
+          return `<label class="field">${esc(i.label)}<select data-k="${esc(i.key)}"><optgroup label="Price">${price}</optgroup>${inds ? `<optgroup label="Another indicator">${inds}</optgroup>` : ""}</select></label>`;
         }
         if (i.type === "select")
-          return `<label class="field">${esc(i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("")}</select></label>`;
+          return `<label class="field">${esc(i.label)}<select data-k="${esc(i.key)}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>`;
         if (i.type === "time") {
           const local = v ? new Date((v - new Date(v * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 16) : "";
-          return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${i.key}">Pick on chart</button></label>`;
+          return `<label class="field">${esc(i.label)}<input data-k="${esc(i.key)}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${esc(i.key)}">Pick on chart</button></label>`;
         }
-        return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${v}"></label>`;
+        return `<label class="field">${esc(i.label)}<input data-k="${esc(i.key)}" data-type="${esc(i.type)}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${esc(v)}"></label>`;
       })
       .join("");
     const colors = def.outputs
       .map(
         (o) =>
-          `<label class="field">${esc(o.label)}<input data-c="${o.key}" type="color" value="${(ind.colors?.[o.key] || o.color).slice(0, 7)}"></label>`,
+          `<label class="field">${esc(o.label)}<input data-c="${esc(o.key)}" type="color" value="${esc(outputColour(ind, o).slice(0, 7))}"></label>`,
       )
       .join("");
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${esc(pane.cfg.tf)})`}</option>`).join("")}</select></label><label class="field">Wait for timeframe closes<select data-tf-wait><option value="1">On</option><option value="0" ${ind.tfWait === false ? "selected" : ""}>Off</option></select></label></div><p class="hint-text">A higher timeframe's value is on the bar that closes it, so history never peeks ahead. Without waiting, the newest bar also shows the value that is still forming.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
       {
         foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
       },
@@ -641,6 +642,7 @@ class App {
         ind.colors[el.dataset.c] = el.value;
       });
       ind.tf = card.querySelector("[data-tf]").value || undefined;
+      ind.tfWait = ind.tf && card.querySelector("[data-tf-wait]").value === "0" ? false : undefined;
       this.closeModal();
       pane.render(false);
       this.persist();
@@ -666,16 +668,16 @@ class App {
     const card = this.modal(
       "Settings",
       `<div class="form-grid">
-      <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${s.bars}"></label>
+      <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${esc(s.bars)}"></label>
       <label class="field">Time axis<select id="sUtc"><option value="0" ${!s.utc ? "selected" : ""}>My local time</option><option value="1" ${s.utc ? "selected" : ""}>UTC</option></select></label>
       <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
     </div><h4>Chart look</h4><div class="form-grid">
-      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || "#089981"}"></label>
-      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || "#f23645"}"></label>
+      <label class="field">Up candles<input id="lUp" type="color" value="${esc(look.up || "#089981")}"></label>
+      <label class="field">Down candles<input id="lDown" type="color" value="${esc(look.down || "#f23645")}"></label>
       <label class="field">Background<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>Follow the theme</option><option value="1" ${look.bg ? "selected" : ""}>My colour</option></select></label>
-      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || "#131722"}"></label>
+      <label class="field">Background colour<input id="lBg" type="color" value="${esc(look.bg || "#131722")}"></label>
       <label class="field">Grid lines<select id="lGrid">${[["both", "Both"], ["vert", "Vertical only"], ["horz", "Horizontal only"], ["none", "None"]].map(([v, t]) => `<option value="${v}" ${look.grid === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
@@ -755,7 +757,7 @@ class App {
       <label class="field">Pattern<input id="cPat" value="${esc(f.pattern)}" placeholder="DD/MM/YYYY HH:mm"></label>
       <label class="field">Pattern time zone<select id="cUtc">${opt("1", "UTC", f.utc ? "1" : "0")}${opt("0", "My local time", f.utc ? "1" : "0")}</select></label>
       <label class="field">Separator<select id="cDelim">${opt(",", "Comma ,", f.delimiter)}${opt(";", "Semicolon ;", f.delimiter)}${opt("\t", "Tab", f.delimiter)}${opt("|", "Pipe |", f.delimiter)}</select></label>
-      <label class="field">Decimals<input id="cDec" type="number" min="0" max="12" value="${f.decimals ?? ""}" placeholder="As is"></label>
+      <label class="field">Decimals<input id="cDec" type="number" min="0" max="12" value="${esc(f.decimals ?? "")}" placeholder="As is"></label>
       <label class="field">Decimal mark<select id="cComma">${opt("0", "Point 1234.5", f.decimalComma ? "1" : "0")}${opt("1", "Comma 1234,5", f.decimalComma ? "1" : "0")}</select></label>
       <label class="field">Header row<select id="cHead">${opt("1", "Yes", f.header ? "1" : "0")}${opt("0", "No", f.header ? "1" : "0")}</select></label>
     </div><h4>Columns</h4><div class="row-flex" style="flex-wrap:wrap;gap:6px 16px">${cols.map((k) => `<label class="hint-text"><input type="checkbox" data-col="${esc(k)}" ${f.off.includes(k) ? "" : "checked"}> ${esc(k)}</label>`).join("")}</div>

@@ -24,7 +24,7 @@ import path from "node:path";
 import { DATA_DIR } from "./store.js";
 import {
   parseTf,
-  resample,
+  barsFor,
   nativeBase,
   isIntraday,
 } from "../public/lib/series.js";
@@ -166,7 +166,7 @@ function finish(bars, base, tf, limit) {
   const asc = bars.sort((a, b) => a.time - b.time);
   const out = [];
   for (const b of asc) if (!out.length || b.time > out.at(-1).time) out.push(b);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Alpaca (US stocks) ----------

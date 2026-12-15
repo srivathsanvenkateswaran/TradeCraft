@@ -4,7 +4,8 @@ Everything the app does goes through a small HTTP API on your own computer, so y
 
 - **Address:** `http://127.0.0.1:3777` (or the port TradeCraft printed when it started). `PORT=4000 ./start.sh` or `tradecraft -port 4000` picks one.
 - **This computer, and paired browsers.** The server answers requests from this computer addressed to `localhost`, `127.0.0.1` or `[::1]`. Started with `-host 0.0.0.0`, it also answers browsers on other machines once they are paired (README, "Open it from another machine"); any other request gets `401` with `{ "error": "..." }`, or a redirect to `/pair` for a page. A request over HTTP/1.0, or one that carries a proxy's header (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and the like), counts as one from another machine.
-- **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing.
+- **This computer only.** A paired browser gets `403` for stopping the server, pairing, entering or removing data keys, `POST` and `DELETE /api/custom`, `POST /api/import/signal`, an alert's `webhook`, `POST /api/webhook-test`, and PTQ's check, kill switch and disarm.
+- **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing. A request that a browser marks as sent by another website's page (`Sec-Fetch-Site: cross-site`) gets `403`, reads too.
 - **JSON in and out.** Errors come back as `{ "error": "..." }` with a 4xx or 5xx status.
 - **Times** are Unix seconds (UTC). Symbols are `EXCHANGE:TICKER` like the app's search (`BINANCE:BTCUSDT`, `US:AAPL`, `FX:EURUSD`, `CME:NQ1!`), and plain tickers (`btc`, `aapl`) are resolved for you.
 - **Timeframes:** `1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`, `1M`, and custom ones like `7m`, `2h`, `3D`.
@@ -15,10 +16,10 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, stateChanges, patchNumbers, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, `layoutsById` when saving one layout leaves the others, `stateChanges` when it takes `settingsChanged`, `panesChanged` and `layoutsFrom`, and `patchNumbers` when it takes `settingsKeysChanged`, `listsChanged` and numbered requests (`?n=`; see Saved charts, lists and drawings) |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, stateChanges, patchNumbers, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `root` and `dataDir` are left out for a paired browser. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, `layoutsById` when saving one layout leaves the others, `stateChanges` when it takes `settingsChanged`, `panesChanged` and `layoutsFrom`, and `patchNumbers` when it takes `settingsKeysChanged`, `listsChanged` and numbered requests (`?n=`; see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
-| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
+| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500). `late` is there when the bars are built from shorter ones that don't open on the hour: a US stock's 4h bar of 12:00 UTC has prices to 16:30, so `late` is 1800 seconds |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500&end=1600000000` | The same for the bars that opened before `end` (seconds since 1970; 0 or a time after now is now), for replay and compare. `reached` is true when the source ran out before `limit`, so no bars and `reached` is an end before the symbol's first bar. A symbol whose sources can't give older bars (Kraken, BloFin, Nasdaq, Deriv) is a 422 `{ error, noHistory: true }`; an `end` that isn't a whole number of seconds is a 400. [data-sources.md](data-sources.md) has how far back each source goes |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
@@ -27,7 +28,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/news?symbol=AAPL` | Headlines |
 | `GET /api/indicators` | Every indicator id with its inputs (key, type, default) and output keys |
 | `GET /api/indicators/custom` | Your own indicators with their whole definitions: group, inputs with labels and limits, outputs with colours |
-| `POST /api/indicators/compute` | Body: `{ id, params, bars: [[time, open, high, low, close, volume]] }`, at most 50000 bars. A price that is `null` is a missing value. Returns the indicator's values per bar by output key, `null` where there is none. Only for your own indicators (`custom:...`) |
+| `POST /api/indicators/compute` | Body: `{ id, params, tf, bars: [[time, open, high, low, close, volume]] }`, at most 50000 bars. `tf` is the interval of the chart the bars are from (`1h`), which the indicator gets as `ta.interval`; without it, it has none. A price that is `null` is a missing value. Returns the indicator's values per bar by output key, `null` where there is none. Only for your own indicators (`custom:...`) |
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
@@ -59,6 +60,8 @@ It returns `{ symbol, tf, provider, bars, from, to, stats, trades }`:
 - `equity` (when you send `"equity": true`): `[{ time, value }]` per bar.
 - `quantChecks` (when you send `"quantChecks": true`): `{ passed, total, gates: [{ label, value, pass }], walkForward, monteCarlo }`. The same walk-forward, overfitting, deflated Sharpe, cost stress, nearby settings and Monte Carlo checks as the tester's gold box.
 
+A strategy has at most 50 indicators and 200 conditions, and so has a scan. A built-in indicator's length counts up to the number of bars: a longer one has no value on any bar either way. A run ends when its client goes away. From paired browsers two run at once and one gets `503` after two minutes, the wait included.
+
 `POST /api/scan` checks rules on the latest bar of many symbols at once: `{ symbols: [...], tf, indicators, rules: [{ left, op, right }] }` returns `[{ symbol, pass, passes, close }]`.
 
 Indicator ids are the built-in ones (`ema`, `rsi`, `macd`, `bb`...) and your own (`custom:<file name>`). `GET /api/indicators` lists every one with its inputs and outputs.
@@ -68,8 +71,10 @@ Indicator ids are the built-in ones (`ema`, `rsi`, `macd`, `bb`...) and your own
 | Request | Does |
 |---|---|
 | `POST /api/import/bars?name=NAME` | Body: an OHLCV CSV. Saves it and returns `{ symbol: "CSV:NAME", bars, tf, from, to }`. Chart or backtest it as `CSV:NAME` on its own timeframe or longer |
-| `POST /api/import/signal?name=NAME` | Body: a `time, position` CSV (1, 0, -1). Returns `{ id, strategy }`: send that `strategy` to `/api/backtest` with the bars it was made on |
+| `POST /api/import/signal?name=NAME` | Body: a `time, position` CSV (1, 0, -1). Returns `{ id, strategy }`: send that `strategy` to `/api/backtest` with the bars it was made on. From this computer only: the file becomes a custom indicator |
 | `GET /api/imports` | Your imported bar files |
+
+A bar file can be 300 MB and a signal file 100 MB (`413`). `data/imports` takes up to 500 files and 2 GB (`413`), one file is imported at a time (`429` while another is), and an upload that sends nothing for a minute ends.
 
 The README's "Your own data files" section has the column and time formats.
 
@@ -119,6 +124,7 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 | `DELETE /api/alerts/<id>` | Deletes it |
 | `GET /api/alerts/log` | The last 500 times an alert fired |
 | `POST /api/alerts/check` | Checks every alert now instead of waiting |
+| `POST /api/webhook-test` | Body `{ "url": "..." }`. Sends a test message there, from this computer only, and returns `{ ok, status }`, with `redirectsTo` when the answer is a redirect |
 | `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the events of the next section |
 
 ```json
@@ -136,7 +142,9 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 - `op`: `>`, `<`, `>=`, `<=`, `crossesAbove`, `crossesBelow`, `crosses`. Up to 5 conditions; `match` is `all` or `any`.
 - `trigger`: `once` (then it switches off), `oncePerBar` or `oncePerBarClose`.
 - `watchlist`: send the name of one of your watchlists instead of `symbol` and the alert checks every symbol on it. `once` then means once per symbol, and each event's `symbol` says which one fired.
-- `webhook`: when it fires, the app POSTs JSON to this URL. Discord, Slack and Telegram URLs get their own message format; any other URL gets `{ text, alert, event }`, where `event` is `{ alertId, symbol, tf, text, price, barTime, at }`. That's the hook for your own code: point it at a small server of yours and act on the alert there.
+- `webhook`: when it fires, the app POSTs JSON to this URL. Discord, Slack and Telegram URLs get their own message format; any other URL gets `{ text, alert, event }`, where `event` is `{ alertId, symbol, tf, text, price, barTime, at }`. That's the hook for your own code: point it at a small server of yours and act on the alert there. A redirect isn't followed and counts as a failure, so give the final address: TradeCraft's log on this computer names the server it leads to, and `POST /api/webhook-test` the whole address. Only this computer sets or changes it: from a paired browser another address is `403`, an edit leaves the alert's webhook as it is, and `webhook` reads `set on the host` in the answers. A paired browser can change everything else of an alert that has a webhook: when it fires, its `message`, `symbol`, conditions and any other field, and it can make it fire again. So code that acts on these messages shouldn't trust more than it would trust everyone you paired.
+- Pace: one webhook address gets up to 150 messages at once and then one every 2 seconds, whichever alerts they are from. A message over that isn't sent: `webhook` in the alert log reads `held back`, with the reason on the first one. In Discord a message mentions nobody, and Slack shows its `&`, `<` and `>` as they are.
+- `message`: up to 4,000 characters.
 
 ## Saved charts, lists and drawings
 
@@ -232,7 +240,7 @@ A `PATCH` with `layout`, `panes`, `panesChanged` or `active` and without `layout
 
 Three top-level keys hold templates, each entry with a `name` and the keys a program doesn't know kept as they are: `indicatorTemplates`, by id, `{ name, indicators, symbol?, tf? }` with `indicators` as a pane has them (an entry's `uid` is only the name the sources between the entries use; applying one gives each a new uid) and `symbol` and `tf` present only when the template remembers them; `drawingTemplates`, by drawing tool type, each a list of `{ id, name, color?, style? }` that is applied and deleted by its `id`; and `chartTemplates`, by id, `{ name, look }`. The app reads the three and keeps what it doesn't understand.
 
-A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`.
+A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`. With a `tf` of its own it may have `tfWait`: `false` shows the timeframe's bars before they close; without it they are waited for.
 
 `GET /api/events` says when something changed:
 

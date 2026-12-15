@@ -14,7 +14,8 @@ import (
 
 // PTQ connector (internal/ptq): reads, the strategy check and fail-safe controls only. There
 // is no route here that arms a strategy or places an order; that stays inside PTQ
-// (`ptq arm-strategy`). The check only creates a research strategy in PTQ and backtests it.
+// (`ptq arm-strategy`). The check only creates a research strategy in PTQ and backtests it. The check can
+// cost credits and the controls stop live trading, so those three are the host's only.
 func init() {
 	register(func(s *Server) {
 		// Like the Node app, the reads answer any method.
@@ -25,6 +26,9 @@ func init() {
 			return ptq.Overview(r.Context()), nil
 		})
 		s.api("POST /api/ptq/check", func(r *http.Request) (any, error) {
+			if err := hostOnly(r, "run a check in PTQ"); err != nil {
+				return nil, err
+			}
 			var body map[string]any
 			err := ReadBody(r, 2e6, &body)
 			if err == nil {
@@ -36,9 +40,15 @@ func init() {
 			return ptqCheckError(err)
 		})
 		s.api("POST /api/ptq/kill-switch", func(r *http.Request) (any, error) {
+			if err := hostOnly(r, "use PTQ's kill switch"); err != nil {
+				return nil, err
+			}
 			return ptqReply(ptq.EngageKillSwitch(r.Context()))
 		})
 		s.api("POST /api/ptq/arms/{id}/disarm", func(r *http.Request) (any, error) {
+			if err := hostOnly(r, "disarm a PTQ strategy"); err != nil {
+				return nil, err
+			}
 			// The Node app matches the decoded path, then decodes the id once more.
 			if !utf8.ValidString(r.URL.Path) {
 				return Raw{Status: 400, ContentType: "text/plain; charset=utf-8", Body: []byte("Bad URL")}, nil

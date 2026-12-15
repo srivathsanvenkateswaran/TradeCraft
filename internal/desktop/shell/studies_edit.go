@@ -24,7 +24,8 @@ func sameIndicators(a, b []state.Indicator) bool {
 	return slices.EqualFunc(a, b, func(x, y state.Indicator) bool {
 		str := func(p, q *string) bool { return p == nil && q == nil || p != nil && q != nil && *p == *q }
 		hid := func(p *bool) bool { return p != nil && *p }
-		return str(x.UID, y.UID) && str(x.ID, y.ID) && str(x.TF, y.TF) && hid(x.Hidden) == hid(y.Hidden) &&
+		wait := func(p *bool) bool { return p == nil || *p }
+		return str(x.UID, y.UID) && str(x.ID, y.ID) && str(x.TF, y.TF) && wait(x.TFWait) == wait(y.TFWait) && hid(x.Hidden) == hid(y.Hidden) &&
 			bytes.Equal(x.Params, y.Params) && bytes.Equal(x.Colors, y.Colors) && sameStyles(x.Styles, y.Styles)
 	})
 }
@@ -184,12 +185,20 @@ func (s *Shell) toggleIndicator(uid string) {
 // dialog does when it is applied: params and colors are replaced, and tf "" is the chart's, which takes
 // the key away. Its other keys stay.
 func (s *Shell) setIndicator(uid string, params map[string]any, colors map[string]string, tf string) {
-	s.setIndicatorStyled(uid, params, colors, tf, nil, false)
+	s.setIndicatorStyled(uid, params, colors, tf, true, nil, false)
 }
 
-// setIndicatorStyled is setIndicator that also gives the indicator the line styles, when setStyles says so:
-// nil takes them away.
-func (s *Shell) setIndicatorStyled(uid string, params map[string]any, colors map[string]string, tf string, styles *state.Ordered[state.LineStyle], setStyles bool) {
+// waitJSON is the entry's tfWait: left out when the timeframe's bars are waited for, as without one.
+func waitJSON(wait bool) *bool {
+	if wait {
+		return nil
+	}
+	return &wait
+}
+
+// setIndicatorStyled is setIndicator that also says whether bars of tf are waited for until they close, and gives
+// the indicator the line styles, when setStyles says so: nil takes them away.
+func (s *Shell) setIndicatorStyled(uid string, params map[string]any, colors map[string]string, tf string, wait bool, styles *state.Ordered[state.LineStyle], setStyles bool) {
 	p, err := json.Marshal(params)
 	if err != nil || params == nil {
 		p = json.RawMessage(`{}`)
@@ -201,7 +210,7 @@ func (s *Shell) setIndicatorStyled(uid string, params map[string]any, colors map
 	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
 		for i := range inds {
 			if in := &inds[i]; in.UID != nil && *in.UID == uid {
-				in.Params, in.Colors, in.TF = p, c, nil
+				in.Params, in.Colors, in.TF, in.TFWait = p, c, nil, waitJSON(wait)
 				if setStyles {
 					in.Styles = state.CloneIndicators([]state.Indicator{{Styles: styles}})[0].Styles
 				}

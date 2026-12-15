@@ -1287,6 +1287,8 @@ func TestWhichServersGetThisPagesChanges(t *testing.T) {
 		id, wants string
 	}{
 		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		// A paired browser isn't told the folder.
+		{Health{DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "d1", "TradeCraft now uses another data folder. Reload the page to see it"},
 		// An earlier version reports neither, also on the same folder.
 		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},

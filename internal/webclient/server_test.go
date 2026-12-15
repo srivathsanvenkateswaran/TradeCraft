@@ -112,7 +112,7 @@ func TestCustomIndicatorOnTheServer(t *testing.T) {
 	bars := testBars(4)
 	bars[1].Open, bars[1].High, bars[1].Low, bars[1].Close = math.NaN(), math.NaN(), math.NaN(), math.NaN()
 	for _, params := range []map[string]any{nil, {"by": 4.0}} {
-		got, err := c.computeOnServer(context.Background(), d.ID, bars, params)
+		got, err := c.computeOnServer(context.Background(), d.ID, bars, params, "1h")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestCustomIndicatorOnTheServer(t *testing.T) {
 			t.Errorf("%v: %s, want %s", params, g, w)
 		}
 	}
-	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil); err == nil || err.Error() != "Unknown custom indicator: custom:gone" {
+	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil, ""); err == nil || err.Error() != "Unknown custom indicator: custom:gone" {
 		t.Errorf("%v", err)
 	}
 }

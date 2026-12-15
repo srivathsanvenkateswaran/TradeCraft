@@ -25,9 +25,12 @@
 package backtest
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,8 +95,17 @@ func LinePrice(line any) func(t float64) float64 {
 // Cache holds the price series and indicator results operands have used, so rules over the same
 // bars compute each once. Not safe for concurrent use.
 type Cache struct {
+	// Tf is the interval of the bars, "1D" for one, which some indicators go by. Without it they infer it.
+	Tf  string
 	src map[string][]float64
 	ind map[string]*ta.Result
+}
+
+// On is an empty cache for bars of the interval tf.
+func On(tf string) *Cache {
+	c := NewCache()
+	c.Tf = tf
+	return c
 }
 
 // NewCache returns an empty cache.
@@ -204,7 +216,7 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 		res, ok := cache.ind[key]
 		if !ok {
 			var err error
-			if res, err = compute(id, bars, Prop(spec, "params")); err != nil {
+			if res, err = compute(id, bars, Prop(spec, "params"), cache.Tf); err != nil {
 				return nil, err
 			}
 			cache.ind[key] = res
@@ -228,15 +240,50 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 }
 
 // compute is the JS compute(spec.id, bars, spec.params || {}).
-func compute(id string, bars []series.Candle, params any) (*ta.Result, error) {
+func compute(id string, bars []series.Candle, params any, tf string) (*ta.Result, error) {
 	if protoKeys[id] {
 		return nil, errors.New("def.calc is not a function")
 	}
 	p := map[string]any{}
 	if Truthy(params) && IsObject(params) {
-		p, _ = Plain(params).(map[string]any)
+		plain, _ := Plain(params).(map[string]any)
+		p = make(map[string]any, len(plain)) // a map[string]any is the caller's own
+		maps.Copy(p, plain)
+		capLengths(id, len(bars), p)
 	}
-	return ta.Compute(id, bars, p)
+	return ta.ComputeOn(id, bars, p, tf)
+}
+
+// notLengths are the built-in indicators' whole numbers that don't count bars.
+var notLengths = map[string]bool{"annual": true, "divisor": true, "rows": true, "width": true, "valueArea": true}
+
+// capLengths makes the lengths in a built-in indicator's params at most one more than there are bars. An
+// indicator has no value on any of them then, as with every greater length, and some take time or memory
+// that grows with the length. A custom indicator's numbers can mean anything and stay: its run has a limit
+// of its own (customjs.Timeout).
+func capLengths(id string, bars int, p map[string]any) {
+	def, ok := ta.Get(id)
+	if !ok || strings.HasPrefix(id, "custom:") {
+		return
+	}
+	most := float64(bars + 1)
+	for _, in := range def.Inputs {
+		if in.Type != "int" || notLengths[in.Key] {
+			continue
+		}
+		v := math.NaN()
+		switch x := p[in.Key].(type) {
+		case float64:
+			v = x
+		case string: // ta.Params reads these too
+			if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
+				v = f
+			}
+		}
+		if v > most {
+			p[in.Key] = most
+		}
+	}
 }
 
 // outputSeries is res[key] as a series, when it is an array. Arrays that aren't numbers (markers,
@@ -467,6 +514,18 @@ type Result struct {
 type Options struct {
 	// SubBars are the lower-timeframe bars for intrabar 'magnifier'.
 	SubBars []series.Candle
+	// Tf is the interval of the bars, "1D" for one, for the indicators that go by it.
+	Tf string
+	// Ctx ends the run early, between two indicators or bars; nil never does. The error is Ctx's then.
+	Ctx context.Context
+}
+
+// over is the error of a run that should end early.
+func (o Options) over() error {
+	if o.Ctx == nil {
+		return nil
+	}
+	return o.Ctx.Err()
 }
 
 // ---------- the tester ----------
@@ -607,7 +666,13 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	if v, _ := s.Get("indicators"); Truthy(v) {
 		inds = v
 	}
-	cond := ConditionFn(bars, inds, nil)
+	build := ConditionFn(bars, inds, On(opt.Tf))
+	cond := func(rule any) (Test, error) {
+		if err := opt.over(); err != nil {
+			return nil, err
+		}
+		return build(rule)
+	}
 	exits := allOf
 	if v, _ := s.Get("exitMatch"); v == "any" {
 		exits = anyOf
@@ -801,6 +866,11 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 
 	walk := intrabar == "ohlc" || intrabar == "magnifier"
 	for i, b := range bars {
+		if i%256 == 0 {
+			if err := opt.over(); err != nil {
+				return nil, err
+			}
+		}
 		// 1. fill orders decided on the previous close
 		if pending != nil {
 			if pending.close && pos != nil {
