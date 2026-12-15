@@ -471,3 +471,21 @@ func TestCSVCandlesSayWhenTheyHaveTheFirst(t *testing.T) {
 		t.Errorf("all of them: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
 	}
 }
+
+// A file of 1h bars may end with the bar that was open when it was written, at the time of its last trade.
+func TestAFilesNewestBarAtItsLastTradeIsntLate(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("time,open,high,low,close,volume")
+	from := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
+	for i := range 64 { // to 15:00 on the third day
+		fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(time.Duration(i)*time.Hour).Format(time.RFC3339))
+	}
+	fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(63*time.Hour+42*time.Minute).Format(time.RFC3339))
+	if _, err := ImportBars("last trade.csv", b.String()); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := CSVCandles("LAST_TRADE", "4h", 0)
+	if err != nil || ch.Late != 0 {
+		t.Errorf("%d s late, %v", ch.Late, err)
+	}
+}

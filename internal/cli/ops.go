@@ -264,7 +264,7 @@ func Compute(ctx context.Context, b Backend, paths Paths, id, symbol, tf string,
 	if len(c.Candles) == 0 {
 		return nil, fmt.Errorf("no bars for %s %s", c.Symbol, c.Tf)
 	}
-	res, err := ta.Compute(def.ID, c.Candles, params)
+	res, err := ta.ComputeOn(def.ID, c.Candles, params, c.Tf)
 	if err != nil {
 		return nil, err
 	}

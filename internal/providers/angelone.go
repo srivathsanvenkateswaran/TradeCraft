@@ -209,7 +209,7 @@ func angelCandles(ctx context.Context, token, tf string, limit int, end int64) (
 		}
 		to = from
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // angelQuotes is the last prices of instruments, 50 a request, by their keys ("NSE:2885").

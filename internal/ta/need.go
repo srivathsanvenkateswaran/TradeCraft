@@ -134,12 +134,10 @@ func autoPivots(step int64) string {
 	switch {
 	case step <= 900:
 		return "day"
-	case step < 86400:
+	case step < 20*3600:
 		return "week"
-	case step < 7*86400:
-		return "month"
 	}
-	return "year"
+	return "month"
 }
 
 // longest is how long a period can be, in seconds.

@@ -995,9 +995,9 @@ func judge(a *backtest.Object, k *kept, needs Needs, now time.Time) (v verdict) 
 	if x := backtest.Prop(a, "indicators"); !backtest.IsNullish(x) {
 		inds = x
 	}
-	build := backtest.ConditionFn(bars, inds, nil)
-	anyMatch := backtest.Prop(a, "match") == "any"
 	tf := backtest.String(backtest.Prop(a, "tf"))
+	build := backtest.ConditionFn(bars, inds, backtest.On(tf))
+	anyMatch := backtest.Prop(a, "match") == "any"
 	some, all := false, true
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)

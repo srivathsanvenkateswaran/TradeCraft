@@ -19,7 +19,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `root` and `dataDir` are left out for a paired browser. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, and `layoutsById` when saving one layout leaves the others (see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
-| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
+| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500). `late` is there when the bars are built from shorter ones that don't open on the hour: a US stock's 4h bar of 12:00 UTC has prices to 16:30, so `late` is 1800 seconds |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500&end=1600000000` | The same for the bars that opened before `end` (seconds since 1970; 0 or a time after now is now), for replay and compare. `reached` is true when the source ran out before `limit`, so no bars and `reached` is an end before the symbol's first bar. A symbol whose sources can't give older bars (Kraken, BloFin, Nasdaq, Deriv) is a 422 `{ error, noHistory: true }`; an `end` that isn't a whole number of seconds is a 400. [data-sources.md](data-sources.md) has how far back each source goes |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
@@ -28,7 +28,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/news?symbol=AAPL` | Headlines |
 | `GET /api/indicators` | Every indicator id with its inputs (key, type, default) and output keys |
 | `GET /api/indicators/custom` | Your own indicators with their whole definitions: group, inputs with labels and limits, outputs with colours |
-| `POST /api/indicators/compute` | Body: `{ id, params, bars: [[time, open, high, low, close, volume]] }`, at most 50000 bars. A price that is `null` is a missing value. Returns the indicator's values per bar by output key, `null` where there is none. Only for your own indicators (`custom:...`) |
+| `POST /api/indicators/compute` | Body: `{ id, params, tf, bars: [[time, open, high, low, close, volume]] }`, at most 50000 bars. `tf` is the interval of the chart the bars are from (`1h`), which the indicator gets as `ta.interval`; without it, it has none. A price that is `null` is a missing value. Returns the indicator's values per bar by output key, `null` where there is none. Only for your own indicators (`custom:...`) |
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
@@ -176,7 +176,7 @@ A `PATCH` with `layout`, `panes` or `active` and without `layouts` is what today
 
 Three top-level keys hold templates, each entry with a `name` and the keys a program doesn't know kept as they are: `indicatorTemplates`, by id, `{ name, indicators, symbol?, tf? }` with `indicators` as a pane has them (an entry's `uid` is only the name the sources between the entries use; applying one gives each a new uid) and `symbol` and `tf` present only when the template remembers them; `drawingTemplates`, by drawing tool type, each a list of `{ id, name, color?, style? }` that is applied and deleted by its `id`; and `chartTemplates`, by id, `{ name, look }`. The app reads the three and keeps what it doesn't understand.
 
-A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`.
+A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginTop?, marginBottom?, legendVolume?, utc? }` and holds only what differs from `settings.look` and `settings.utc`, which stay the default and what today's browser version reads. An indicator entry may have `styles`: an object by output key, each `{ width?, dash? }` with `width` 1 to 4 and `dash` `solid`, `dashed` or `dotted`. With a `tf` of its own it may have `tfWait`: `false` shows the timeframe's bars before they close; without it they are waited for.
 
 `GET /api/events` says when something changed:
 

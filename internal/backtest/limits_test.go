@@ -81,7 +81,7 @@ func TestAnEnormousLengthIsQuick(t *testing.T) {
 // What a strategy says of a length stays as it was sent.
 func TestTheCapLeavesTheStrategy(t *testing.T) {
 	params := map[string]any{"length": 1e9}
-	if _, err := compute("sma", ta.TrialBars(50), params); err != nil || params["length"] != 1e9 {
+	if _, err := compute("sma", ta.TrialBars(50), params, ""); err != nil || params["length"] != 1e9 {
 		t.Errorf("%v, %v", params, err)
 	}
 }

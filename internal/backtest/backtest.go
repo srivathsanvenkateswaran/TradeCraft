@@ -95,8 +95,17 @@ func LinePrice(line any) func(t float64) float64 {
 // Cache holds the price series and indicator results operands have used, so rules over the same
 // bars compute each once. Not safe for concurrent use.
 type Cache struct {
+	// Tf is the interval of the bars, "1D" for one, which some indicators go by. Without it they infer it.
+	Tf  string
 	src map[string][]float64
 	ind map[string]*ta.Result
+}
+
+// On is an empty cache for bars of the interval tf.
+func On(tf string) *Cache {
+	c := NewCache()
+	c.Tf = tf
+	return c
 }
 
 // NewCache returns an empty cache.
@@ -207,7 +216,7 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 		res, ok := cache.ind[key]
 		if !ok {
 			var err error
-			if res, err = compute(id, bars, Prop(spec, "params")); err != nil {
+			if res, err = compute(id, bars, Prop(spec, "params"), cache.Tf); err != nil {
 				return nil, err
 			}
 			cache.ind[key] = res
@@ -231,7 +240,7 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 }
 
 // compute is the JS compute(spec.id, bars, spec.params || {}).
-func compute(id string, bars []series.Candle, params any) (*ta.Result, error) {
+func compute(id string, bars []series.Candle, params any, tf string) (*ta.Result, error) {
 	if protoKeys[id] {
 		return nil, errors.New("def.calc is not a function")
 	}
@@ -242,7 +251,7 @@ func compute(id string, bars []series.Candle, params any) (*ta.Result, error) {
 		maps.Copy(p, plain)
 		capLengths(id, len(bars), p)
 	}
-	return ta.Compute(id, bars, p)
+	return ta.ComputeOn(id, bars, p, tf)
 }
 
 // capLengths makes the lengths in a built-in indicator's params at most one more than there are bars. An
@@ -502,6 +511,8 @@ type Result struct {
 type Options struct {
 	// SubBars are the lower-timeframe bars for intrabar 'magnifier'.
 	SubBars []series.Candle
+	// Tf is the interval of the bars, "1D" for one, for the indicators that go by it.
+	Tf string
 	// Ctx ends the run early, between two indicators or bars; nil never does. The error is Ctx's then.
 	Ctx context.Context
 }
@@ -652,7 +663,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	if v, _ := s.Get("indicators"); Truthy(v) {
 		inds = v
 	}
-	build := ConditionFn(bars, inds, nil)
+	build := ConditionFn(bars, inds, On(opt.Tf))
 	cond := func(rule any) (Test, error) {
 		if err := opt.over(); err != nil {
 			return nil, err

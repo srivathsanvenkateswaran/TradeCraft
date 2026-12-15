@@ -192,7 +192,7 @@ func binanceCandles(ctx context.Context, ticker, tf string, limit int, futures b
 			break
 		}
 	}
-	return finishTf(joinPages(pages), base, tf, limit), nil
+	return finishFor(ctx, joinPages(pages), base, tf, limit), nil
 }
 
 // scanCandlesFirst is scanCandles that also reports the first row's raw time.
@@ -321,7 +321,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 			break
 		}
 	}
-	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
+	return finishFor(ctx, dedupe(joinPages(pages)), base, tf, limit), nil
 }
 
 // ---------- BloFin ----------
@@ -385,7 +385,7 @@ func blofinCandles(ctx context.Context, pair, tf string, limit int) ([]series.Ca
 		// BloFin sometimes sends one bar short of a full page, so only an empty page means the end.
 		after = jsNumString(lastTime)
 	}
-	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
+	return finishFor(ctx, dedupe(joinPages(pages)), base, tf, limit), nil
 }
 
 // ---------- Coinbase ----------
@@ -461,7 +461,7 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int, before 
 		end = start
 	}
 	mark("coinbase", true, nil)
-	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
+	return finishFor(ctx, dedupe(joinPages(pages)), base, tf, limit), nil
 }
 
 // ---------- Kraken ----------
@@ -587,5 +587,5 @@ func krakenCandles(ctx context.Context, pair, tf string, limit int) ([]series.Ca
 	if len(out) < krakenRows {
 		ranOut(ctx) // Kraken sends its last 720 bars of an interval, or all there are
 	}
-	return finishTf(out, base, tf, limit), nil
+	return finishFor(ctx, out, base, tf, limit), nil
 }

@@ -357,6 +357,9 @@ func DefFromSpec(spec Spec) Def {
 		o.Kind, _ = m["kind"].(string)
 		o.Color, _ = m["color"].(string)
 		o.Dots, _ = m["dots"].(bool)
+		if d, _ := m["dash"].(string); d == "dashed" || d == "dotted" {
+			o.Dash = d
+		}
 		if isInteger(m["lineWidth"]) {
 			o.LineWidth = int(num(m["lineWidth"]))
 		}
@@ -429,6 +432,9 @@ func (d Def) Spec() Spec {
 		}
 		if o.LineWidth != 0 {
 			m["lineWidth"] = o.LineWidth
+		}
+		if o.Dash != "" {
+			m["dash"] = o.Dash
 		}
 		if o.Dots {
 			m["dots"] = true

@@ -417,7 +417,9 @@ func csvChart(name, tf string) ([]series.Candle, series.Chart, error) {
 	if want.Seconds > p.BaseSeconds {
 		note = fmt.Sprintf("Your own bars from %s.csv, built from its %s bars.", name, TfLabel(p.BaseSeconds))
 	}
+	base := series.TF{N: p.BaseSeconds, Unit: "s", Seconds: p.BaseSeconds}
 	return b.bars, series.Chart{
+		Late:     series.Late(p.Bars.Bars, base, want),
 		Symbol:   "CSV:" + name,
 		Tf:       tf,
 		Provider: fmt.Sprintf("Your file %s.csv", name),

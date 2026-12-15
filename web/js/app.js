@@ -620,7 +620,7 @@ class App {
       .join("");
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${esc(pane.cfg.tf)})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${esc(pane.cfg.tf)})`}</option>`).join("")}</select></label><label class="field">Wait for timeframe closes<select data-tf-wait><option value="1">On</option><option value="0" ${ind.tfWait === false ? "selected" : ""}>Off</option></select></label></div><p class="hint-text">A higher timeframe's value is on the bar that closes it, so history never peeks ahead. Without waiting, the newest bar also shows the value that is still forming.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
       {
         foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
       },
@@ -642,6 +642,7 @@ class App {
         ind.colors[el.dataset.c] = el.value;
       });
       ind.tf = card.querySelector("[data-tf]").value || undefined;
+      ind.tfWait = ind.tf && card.querySelector("[data-tf-wait]").value === "0" ? false : undefined;
       this.closeModal();
       pane.render(false);
       this.persist();

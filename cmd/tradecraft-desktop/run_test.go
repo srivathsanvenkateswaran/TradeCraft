@@ -49,7 +49,7 @@ func (offlineData) Quotes(context.Context, []string) (map[string]shell.Quote, er
 }
 func (offlineData) Sources(context.Context) (map[string]shell.Source, error) { return nil, errOffline }
 func (offlineData) Indicators(context.Context) ([]ta.Def, error)             { return nil, errOffline }
-func (offlineData) Compute(context.Context, string, []series.Candle, map[string]any) (*ta.Result, error) {
+func (offlineData) Compute(context.Context, string, []series.Candle, map[string]any, string) (*ta.Result, error) {
 	return nil, errOffline
 }
 func (offlineData) Live(string, string, string, func(live.Update)) shell.Feed { return nil }

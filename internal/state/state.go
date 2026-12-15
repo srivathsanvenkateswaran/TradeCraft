@@ -63,6 +63,7 @@ type Indicator struct {
 	UID, ID *string             // "uid", "id"
 	Params  json.RawMessage     // "params"
 	TF      *string             // "tf"
+	TFWait  *bool               // "tfWait": false shows bars of tf that haven't closed; absent is true
 	Hidden  *bool               // "hidden"
 	Colors  json.RawMessage     // "colors": output key to #rrggbb
 	Styles  *Ordered[LineStyle] // "styles": an output's line width and style, by output key
@@ -203,6 +204,7 @@ func (i *Indicator) fields() ([]field, *map[string]json.RawMessage) {
 		optional("id", &i.ID, stringCodec),
 		raw("params", &i.Params),
 		optional("tf", &i.TF, stringCodec),
+		optional("tfWait", &i.TFWait, boolCodec),
 		optional("hidden", &i.Hidden, boolCodec),
 		raw("colors", &i.Colors),
 		optional("styles", &i.Styles, orderedCodec(recordCodec[LineStyle]())),
@@ -552,7 +554,7 @@ func (p Pane) clone() Pane {
 
 func (i Indicator) clone() Indicator {
 	return Indicator{UID: clonePtr(i.UID), ID: clonePtr(i.ID), Params: bytes.Clone(i.Params), TF: clonePtr(i.TF),
-		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
+		TFWait: clonePtr(i.TFWait), Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
 		Extra: cloneExtra(i.Extra)}
 }
 

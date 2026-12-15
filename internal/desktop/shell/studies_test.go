@@ -673,7 +673,7 @@ func dailyBars(n int) []series.Candle {
 
 func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 	gate := make(chan struct{})
-	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{},"tf":"1D"}]}]}`,
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{},"tf":"1D","tfWait":false}]}]}`,
 		func(f *fakeData) {
 			f.tfBars = map[string][]series.Candle{"1D": dailyBars(60)}
 			f.gates = map[string]chan struct{}{"1D": gate}
