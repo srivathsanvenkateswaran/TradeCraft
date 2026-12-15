@@ -3,6 +3,7 @@ package alerts
 import (
 	"cmp"
 	"context"
+	"log"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -62,7 +63,10 @@ type streamState struct {
 	judged     atomic.Int64   // how often an alert's conditions were worked out on a stream, for the tests
 	dirty      bool           // with m.mu: a check changed an alert that isn't written yet
 	flushAt    *time.Timer
-	gen        uint64 // with m.mu: one more at each Stop and Load, so that what was under way writes nothing
+	gen        uint64           // with m.mu: one more at each Stop and Load, so that what was under way writes nothing
+	afterJudge func(key string) // the tests'
+	loadSlots  chan struct{}    // the windows being loaded as streams open, maxLoads at most
+	capped     map[string]bool  // with m.mu: the watchlist alerts whose list was cut to MaxListSymbols, logged
 	hookCtx    context.Context
 	hookCancel context.CancelFunc
 }
@@ -120,6 +124,15 @@ func (w *window) apply(u hub.Update) (bars []series.Candle, reload bool) {
 	w.ver++
 	return w.k.bars, false
 }
+
+// maxMissedAge is how old a bar missed while the app was down or the alert unchecked can be and still fire.
+const maxMissedAge = 24 * time.Hour
+
+// maxLoads is how many streams load their windows at once when they open.
+const maxLoads = 4
+
+// MaxListSymbols is how many of a watchlist's symbols a watchlist alert checks.
+const MaxListSymbols = 500
 
 // flushEvery is how long a check's change that fired nothing (the bar an alert was checked to, its error) waits
 // to be written: what fires is written at once. A crash loses no fire by it, only some checking already done.
@@ -209,6 +222,16 @@ func (m *Manager) moved() {
 		if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
 			list = backtest.String(w)
 			symbols = lists[list]
+			if len(symbols) > MaxListSymbols {
+				symbols = symbols[:MaxListSymbols]
+				if id := backtest.String(backtest.Prop(a, "id")); !m.capped[id] {
+					if m.capped == nil {
+						m.capped = map[string]bool{}
+					}
+					m.capped[id] = true
+					log.Printf("an alert on the watchlist %q checks its first %d symbols: each is a live stream or a poll of the app's", list, MaxListSymbols)
+				}
+			}
 			if by, ok := backtest.Prop(a, "checkedToBySymbol").(*backtest.Object); ok && m.state != nil { // a symbol out of the list is checked from when it comes back
 				for _, s := range by.Keys() {
 					if !slices.Contains(symbols, s) {
@@ -292,10 +315,18 @@ func (m *Manager) open(ctx context.Context, feed Feed, st *stream) {
 	m.mu.Lock()
 	want := st.want
 	m.mu.Unlock()
+	// A few loads at a time, so that a long watchlist doesn't ask its source for every symbol at once.
+	select {
+	case m.loadSlots <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
 	if ctx.Err() != nil {
+		<-m.loadSlots
 		return // stopped before it began: a cancelled request would mark its source as unreachable
 	}
 	provider := m.load(ctx, st, want)
+	<-m.loadSlots
 	m.mu.Lock()
 	if st.dead {
 		m.mu.Unlock()
@@ -444,6 +475,12 @@ func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.
 	if to, ok := checkedTo(a, list, symbol); ok {
 		lo, _ = slices.BinarySearchFunc(bars, int64(to)+1, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
 	}
+	// After a long downtime only the last day's bars count, as TradingView fires nothing older: a bar counts
+	// when it closed (the next one opened) within maxMissedAge.
+	cutoff := now.Add(-maxMissedAge).Unix()
+	for lo < last && lo >= 0 && bars[lo+1].Time <= cutoff {
+		lo++
+	}
 	floor, fired := lastFired(a, list, symbol)
 	for i := max(lo, 0); i <= hi; i++ {
 		t := float64(bars[i].Time)
@@ -514,6 +551,9 @@ func (m *Manager) checkStream(st *stream) {
 		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now, e.env()), members[i].list != "", st.symbol, now)
 	}
 	e.offline = true
+	if m.afterJudge != nil {
+		m.afterJudge(st.key)
+	}
 	closed := float64(w.k.bars[len(w.k.bars)-2].Time)
 	m.mu.Lock()
 	released := false
@@ -527,6 +567,9 @@ func (m *Manager) checkStream(st *stream) {
 			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now)
 		}
 		changed := setCheckedTo(a, mb.list != "", st.symbol, closed)
+		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && m.withinMinute(a) {
+			p.at = -1 // another stream of the alert fired it while this one checked
+		}
 		var err error
 		if p.at >= 0 {
 			if mb.list != "" {

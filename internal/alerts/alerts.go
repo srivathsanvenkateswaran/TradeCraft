@@ -129,6 +129,7 @@ func Default() *Manager {
 func New() *Manager {
 	m := &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
 	m.hookCtx, m.hookCancel = context.WithCancel(context.Background())
+	m.loadSlots = make(chan struct{}, maxLoads)
 	return m
 }
 
