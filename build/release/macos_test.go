@@ -22,6 +22,13 @@ echo "$tool $*" >>"$FAKE_DIR/calls"
 case "$tool $1" in
 "security find-identity")
   printf '%b' "${FAKE_IDENTITIES:-}" ;;
+"security list-keychains")
+  case " $* " in *" -s "*) ;; *) printf '%b' "${FAKE_KEYCHAINS:-}" ;; esac ;;
+"xcrun stapler")
+  umask >>"$FAKE_DIR/staple-umask"
+  n=$(cat "$FAKE_DIR/staples" 2>/dev/null || echo 0)
+  echo $((n + 1)) >"$FAKE_DIR/staples"
+  [ "$n" -ge "${FAKE_STAPLE_FAILS:-0}" ] || exit 1 ;;
 "xcrun notarytool")
   case $2 in
   submit)
@@ -65,6 +72,8 @@ func newMacRun(t *testing.T) *macRun {
 		"MACOS_CERTIFICATE_P12=c2VjcmV0LWNlcnRpZmljYXRl", // "secret-certificate"
 		"MACOS_CERTIFICATE_PASSWORD=pw-of-the-p12", "APPLE_TEAM_ID=ABCDE12345",
 		"APPLE_API_KEY_P8=-----BEGIN PRIVATE KEY-----", "APPLE_API_KEY_ID=KEYID12345", "APPLE_API_ISSUER_ID=issuer-uuid",
+		`FAKE_KEYCHAINS=    "/Users/runner/Library/Keychains/login.keychain-db"\n    "/Library/Keychains/System.keychain"\n`,
+		"STAPLE_RETRY_DELAY=0", "RELEASE=true",
 		`FAKE_IDENTITIES=  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Someone (ABCDE12345)"\n     1 valid identities found\n`,
 	}}
 }
@@ -119,18 +128,29 @@ func TestSigningUsesAKeychainOfItsOwnAndSignsInnerFirst(t *testing.T) {
 	run("dmg", "/w/t.dmg")
 	calls := m.calls()
 	kc := filepath.Join(state, "signing.keychain-db")
-	for _, bad := range []string{"login.keychain", "list-keychains", "default-keychain", "MACOS_CERTIFICATE_P12", "c2VjcmV0"} {
+	for _, bad := range []string{"default-keychain", "MACOS_CERTIFICATE_P12", "c2VjcmV0"} {
 		if strings.Contains(calls, bad) {
 			t.Errorf("a call mentions %q:\n%s", bad, calls)
 		}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(calls), "\n") {
-		if strings.HasPrefix(line, "security ") && !strings.Contains(line, kc) {
+		if strings.HasPrefix(line, "security ") && !strings.Contains(line, kc) && !strings.HasPrefix(line, "security list-keychains") {
 			t.Errorf("a security call does not name the run's own keychain: %s", line)
 		}
 		if strings.HasPrefix(line, "codesign ") && !strings.Contains(line, "--keychain "+kc) {
 			t.Errorf("codesign does not name the run's own keychain: %s", line)
 		}
+	}
+	// codesign finds an identity only in a keychain on the user's search list: the run's own goes first,
+	// the entries that were there stay, and cleanup puts the list back as it was.
+	const login, system = "/Users/runner/Library/Keychains/login.keychain-db", "/Library/Keychains/System.keychain"
+	add := "security list-keychains -d user -s " + kc + " " + login + " " + system
+	restore := "security list-keychains -d user -s " + login + " " + system
+	if !strings.Contains(calls, add+"\n") {
+		t.Errorf("setup did not put the keychain first on the search list, keeping the others:\n%s", calls)
+	}
+	if strings.Count(calls, restore+"\n") != 0 {
+		t.Errorf("the list is restored before cleanup:\n%s", calls)
 	}
 	lines := strings.Split(calls, "\n")
 	var signs []string
@@ -157,8 +177,9 @@ func TestSigningUsesAKeychainOfItsOwnAndSignsInnerFirst(t *testing.T) {
 	if _, err := os.Stat(state); err == nil {
 		t.Error("cleanup leaves the secrets folder")
 	}
-	if !strings.Contains(m.calls(), "security delete-keychain "+kc) {
-		t.Errorf("cleanup did not delete the keychain:\n%s", m.calls())
+	after := m.calls()
+	if !strings.Contains(after, restore+"\n") || strings.Index(after, restore) > strings.Index(after, "security delete-keychain "+kc) {
+		t.Errorf("cleanup did not put the search list back before deleting the keychain:\n%s", after)
 	}
 }
 
@@ -173,6 +194,17 @@ func TestSetupWantsExactlyOneIdentityOfTheTeam(t *testing.T) {
 		out, err := m.script(t, "sign.sh", []string{"FAKE_IDENTITIES=" + ids}, "setup")
 		if err == nil || !strings.Contains(out, "exactly one") {
 			t.Errorf("%s: accepted (%v)\n%s", name, err, out)
+		}
+		// A setup that failed halfway puts the list back and removes everything it made.
+		calls := m.calls()
+		if !strings.Contains(calls, "security list-keychains -d user -s /Users/runner/Library/Keychains/login.keychain-db /Library/Keychains/System.keychain\n") {
+			t.Errorf("%s: the search list was not restored:\n%s", name, calls)
+		}
+		if !strings.Contains(calls, "security delete-keychain") {
+			t.Errorf("%s: the keychain was not deleted", name)
+		}
+		if _, err := os.Stat(filepath.Join(m.runner, "tradecraft-sign")); err == nil {
+			t.Errorf("%s: the secrets folder stays", name)
 		}
 	}
 }
@@ -232,7 +264,7 @@ func TestHalfASetOfSecretsFailsAndNamesWhatIsMissing(t *testing.T) {
 		for _, n := range names {
 			env = append(env, "HAVE_"+n+"="+map[bool]string{true: "true", false: "false"}[set[n]])
 		}
-		out, err := m.script(t, "secrets.sh", append(env, "GITHUB_OUTPUT="+gh))
+		out, err := m.script(t, "secrets.sh", append(env, "RELEASE=true", "GITHUB_OUTPUT="+gh))
 		b, _ := os.ReadFile(gh)
 		return out, string(b), err
 	}
@@ -257,7 +289,7 @@ func TestHalfASetOfSecretsFailsAndNamesWhatIsMissing(t *testing.T) {
 		}
 	}
 	m := newMacRun(t)
-	if _, err := m.script(t, "secrets.sh", []string{"GITHUB_OUTPUT=" + filepath.Join(m.dir, "o")}); err == nil {
+	if _, err := m.script(t, "secrets.sh", []string{"RELEASE=true", "GITHUB_OUTPUT=" + filepath.Join(m.dir, "o")}); err == nil {
 		t.Error("an unset answer is taken for false")
 	}
 }
@@ -365,10 +397,16 @@ func TestWorkflowKeepsTheSecretsInTheMacOSJob(t *testing.T) {
 	if dec == "" || !strings.Contains(dec, "secrets.sh") || !strings.Contains(dec, "id: decide") {
 		t.Fatal("no step `decide` that runs secrets.sh")
 	}
+	if !strings.Contains(dec, "RELEASE: ${{ needs.version.outputs.release }}") {
+		t.Error("the decision is not told whether this is a tag's release")
+	}
 	// The decision step is given whether each secret is set, never a value.
 	for _, m := range regexp.MustCompile(`HAVE_[A-Z0-9_]+: (.*)`).FindAllStringSubmatch(dec, -1) {
 		if !strings.HasSuffix(m[1], " != '' }}") {
 			t.Errorf("%s passes a value, not a boolean", m[0])
+		}
+		if !strings.Contains(m[1], "needs.version.outputs.release == 'true' && ") {
+			t.Errorf("%s is set on a run that is not a tag's release", m[0])
 		}
 	}
 	// Elsewhere a secret reaches a step's env only, and only on the signed path.
@@ -414,5 +452,57 @@ func TestWorkflowBundleIDIsTheLoginItemsID(t *testing.T) {
 	}
 	if !strings.Contains(string(wf), "BUNDLE_ID: "+string(id[1])+"\n") {
 		t.Errorf("the workflow's BUNDLE_ID is not autostart.ID, %s", id[1])
+	}
+}
+
+func TestStaplingRunsUnderTheUsualUmaskAndIsTriedAgain(t *testing.T) {
+	m := newMacRun(t)
+	target := filepath.Join(m.dir, "t.dmg")
+	os.WriteFile(target, []byte("x"), 0o644)
+	out, err := m.script(t, "notarize.sh", []string{"FAKE_STAPLE_FAILS=2"}, target)
+	if err != nil {
+		t.Fatalf("a staple that works the third time failed: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(filepath.Join(m.dir, "staple-umask"))
+	masks := strings.Fields(string(b))
+	if len(masks) != 3 {
+		t.Fatalf("stapler ran %d times, want 3", len(masks))
+	}
+	for _, mk := range masks {
+		if strings.TrimLeft(mk, "0") != "22" {
+			t.Errorf("stapler ran under umask %s, want 022 so that other accounts can read the ticket", mk)
+		}
+	}
+	m2 := newMacRun(t)
+	os.WriteFile(filepath.Join(m2.dir, "t.dmg"), []byte("x"), 0o644)
+	if _, err := m2.script(t, "notarize.sh", []string{"FAKE_STAPLE_FAILS=9"}, filepath.Join(m2.dir, "t.dmg")); err == nil {
+		t.Error("a staple that never works passed")
+	}
+}
+
+func TestOnlyAReleaseSigns(t *testing.T) {
+	m := newMacRun(t)
+	names := []string{"MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "APPLE_TEAM_ID", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"}
+	var env []string
+	for _, n := range names {
+		env = append(env, "HAVE_"+n+"=true")
+	}
+	gh := filepath.Join(m.dir, "output")
+	for _, rel := range []string{"RELEASE=false", "RELEASE="} {
+		os.Remove(gh)
+		if out, err := m.script(t, "secrets.sh", append(env, rel, "GITHUB_OUTPUT="+gh)); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if b, _ := os.ReadFile(gh); string(b) != "signed=false\n" {
+			t.Errorf("%s with all six set: %q", rel, b)
+		}
+	}
+}
+
+func TestAP12WithLineBreaksStillDecodes(t *testing.T) {
+	m := newMacRun(t)
+	out, err := m.script(t, "sign.sh", []string{"MACOS_CERTIFICATE_P12=c2VjcmV0\nLWNlcnRpZmljYXRl\r\n"}, "setup")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Checks the app and the disk image the release made, and fails at the first thing that is not so:
 #
-#   verify.sh <version> <app> <dmg> [--signed]
+#   verify.sh <version> <app> <dmg> [--signed] [program...]
 #
+#   each program given (the server and the command line, one per architecture) has a whole signature, and
+#   with --signed a Developer ID's with the hardened runtime;
+#   everything in the app can be read by every account, the stapled ticket included;
 #   both slices are there and each runs -version, the x86_64 one under Rosetta;
 #   Info.plist names the version, the licences and notices are inside, and the signature is whole;
 #   without --signed the signature is ad hoc; with it, a Developer ID's, hardened, notarised and stapled
@@ -18,11 +21,12 @@ args=()
 for a in "$@"; do
   if [ "$a" = --signed ]; then signed=true; else args+=("$a"); fi
 done
-if [ "${#args[@]}" -ne 3 ]; then
-  echo "usage: $0 <version> <app> <dmg> [--signed]" >&2
+if [ "${#args[@]}" -lt 3 ]; then
+  echo "usage: $0 <version> <app> <dmg> [--signed] [program...]" >&2
   exit 2
 fi
 version=${args[0]} app=${args[1]} dmg=${args[2]}
+programs=("${args[@]:3}")
 
 fail() { echo "verify: $*" >&2; exit 1; }
 
@@ -40,7 +44,8 @@ want() { # key, value
   [ "$got" = "$2" ] || fail "Info.plist says $1 is '$got', expected '$2'"
 }
 want CFBundleExecutable tradecraft
-want CFBundleVersion "$version"
+want CFBundleVersion "${version%%-*}"
+want TradeCraftVersion "$version"
 want CFBundleShortVersionString "${version%%-*}"
 want CFBundlePackageType APPL
 want CFBundleIconFile TradeCraft
@@ -48,6 +53,10 @@ bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$plist")
 for f in TradeCraft.icns LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_NOTICES.txt; do
   [ -s "$app/Contents/Resources/$f" ] || fail "Contents/Resources/$f is missing or empty"
 done
+
+# Every account must be able to read the app, and open its folders.
+unreadable=$(find "$app" -type f ! -perm -o=r -o -type d ! -perm -o=rx | head -5)
+[ -z "$unreadable" ] || fail "other accounts can't read: $unreadable"
 
 # Both slices, and a run of each.
 archs=$(lipo -archs "$exe" | tr ' ' '\n' | sort | tr '\n' ' ')
@@ -81,6 +90,14 @@ if [ "$signed" = true ]; then
 else
   case $details in *"Signature=adhoc"*) ;; *) fail "the app's signature is not ad hoc: $details" ;; esac
 fi
+for prog in ${programs[@]+"${programs[@]}"}; do
+  codesign --verify --strict "$prog" || fail "$prog's signature is not accepted"
+  if [ "$signed" = true ]; then
+    pd=$(codesign -dvv "$prog" 2>&1)
+    case $pd in *"flags=0x10000(runtime)"*) ;; *) fail "$prog is not signed with the hardened runtime" ;; esac
+    case $pd in *"Authority=Developer ID Application"*) ;; *) fail "$prog is not signed by a Developer ID Application certificate" ;; esac
+  fi
+done
 echo "ok: the signature is $([ "$signed" = true ] && echo "a notarised Developer ID's" || echo "ad hoc")"
 
 # The image.
@@ -100,9 +117,10 @@ hdiutil attach -quiet -readonly -nobrowse -noautoopen -noverify -mountpoint "$mn
 attached=true
 inner=$mnt/TradeCraft.app
 [ -d "$inner" ] || fail "the disk image holds no TradeCraft.app"
+[ -z "$(find "$mnt" -maxdepth 0 ! -perm -o=rx)" ] || fail "the disk image's top folder can't be opened by other accounts"
 [ "$(readlink "$mnt/Applications")" = /Applications ] || fail "the disk image's Applications is not a link to /Applications"
 inner_plist=$inner/Contents/Info.plist
-[ "$(plutil -extract CFBundleVersion raw -o - "$inner_plist")" = "$version" ] || fail "the app in the image is not version $version"
+[ "$(plutil -extract TradeCraftVersion raw -o - "$inner_plist")" = "$version" ] || fail "the app in the image is not version $version"
 [ "$(plutil -extract CFBundleIdentifier raw -o - "$inner_plist")" = "$bundle_id" ] || fail "the app in the image has another bundle id"
 for f in LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_NOTICES.txt; do
   cmp -s "$app/Contents/Resources/$f" "$inner/Contents/Resources/$f" || fail "the image's $f is not the app's"

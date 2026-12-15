@@ -14,6 +14,7 @@ app=$1 dmg=$2
 if [ ! -d "$app" ]; then echo "dmg.sh: $app is not a folder" >&2; exit 1; fi
 
 stage=$(mktemp -d)
+chmod 755 "$stage" # mktemp makes it 0700, and the image takes the mode of its root
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/TradeCraft.app"
 ln -s /Applications "$stage/Applications"
