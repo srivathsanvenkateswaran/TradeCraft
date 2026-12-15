@@ -100,3 +100,51 @@ func TestTheMenuRowsReachTheDesktop(t *testing.T) {
 		t.Errorf("the switch asked autostart for %v, wanted it to turn the entry off", f.sets)
 	}
 }
+
+// An AppImage runs from a mount under /tmp that is gone once it quits, with a new one at each start. The
+// runtime names the image file itself in $APPIMAGE, and that is what a login item must start.
+func TestAnAppImageRegistersTheImageFile(t *testing.T) {
+	oldOS, oldExe := appImageOS, osExecutable
+	t.Cleanup(func() { appImageOS, osExecutable = oldOS, oldExe })
+	appImageOS = true
+	const image = "/home/me/Applications/tradecraft-0.1.0-linux-x86_64.AppImage"
+	t.Setenv("APPIMAGE", image)
+
+	// Two starts of the same image, each from its own mount: the switch set in the first shows on in the
+	// second.
+	f := useFakeLogin(t)
+	executablePath = executable
+	autostartEnabled = func(exe string) (bool, error) {
+		f.asked = append(f.asked, exe)
+		return f.on && len(f.exes) > 0 && f.exes[len(f.exes)-1] == exe, nil
+	}
+	for i, mount := range []string{"/tmp/.mount_tradecAbc123/usr/bin/tradecraft", "/tmp/.mount_tradecXyz789/usr/bin/tradecraft"} {
+		osExecutable = func() (string, error) { return mount, nil }
+		exe, err := executable()
+		if err != nil || exe != image {
+			t.Fatalf("start %d: executable() is %q, %v, want the image file", i+1, exe, err)
+		}
+		h := (&desktop{}).hooks()
+		if i == 0 {
+			if err := h.SetLoginItem(true); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if on, err := h.LoginItem(); err != nil || !on {
+			t.Errorf("after a relaunch Launch at login is %v, %v", on, err)
+		}
+	}
+
+	// A relative $APPIMAGE, or one on another system, is not used.
+	osExecutable = func() (string, error) { return "/opt/tc/bin/tradecraft", nil }
+	t.Setenv("APPIMAGE", "tradecraft.AppImage")
+	if exe, _ := executable(); exe != "/opt/tc/bin/tradecraft" {
+		t.Errorf("a relative APPIMAGE gave %q", exe)
+	}
+	appImageOS = false
+	t.Setenv("APPIMAGE", image)
+	if exe, _ := executable(); exe != "/opt/tc/bin/tradecraft" {
+		t.Errorf("APPIMAGE was used on another system: %q", exe)
+	}
+}

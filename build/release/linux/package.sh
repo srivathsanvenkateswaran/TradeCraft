@@ -37,8 +37,9 @@ kind=$1 version=$2 arch=$3 binary=$4 out=$5
 here=$(cd "$(dirname "$0")" && pwd)
 
 case $kind in tarball | appimage | native) ;; *) die "'$kind' is not tarball, appimage or native" ;; esac
-# The version reaches the metainfo through sed and the package managers' version fields, so it must be plain.
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "'$version' is not a version"
+# The version is a tag's (X.Y.Z or X.Y.Z-rc.N) or a dry run's (0.0.0-pr.N), and nothing else: it reaches the
+# metainfo through sed, and each package manager has to order a pre-release before its release (below).
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(rc|pr)\.[0-9]+)?$ ]] || die "'$version' is not X.Y.Z, X.Y.Z-rc.N or X.Y.Z-pr.N"
 case $arch in
   x86_64) goarch=amd64 ;;
   aarch64) goarch=arm64 ;;

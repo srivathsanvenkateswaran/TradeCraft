@@ -149,7 +149,7 @@ func tarball(t *testing.T, version, arch string) (map[string]*tar.Header, map[st
 
 // The launcher unpacks the tarball and looks for bin/<app> and share/ at its root.
 func TestTheTarballHasNoTopFolder(t *testing.T) {
-	hdrs, _, _ := tarball(t, "0.1.0", "x86_64")
+	hdrs, _, _ := tarball(t, "0.0.0-pr.12", "x86_64") // a dry run's version
 	for name := range hdrs {
 		top := strings.SplitN(strings.TrimSuffix(name, "/"), "/", 2)[0]
 		if top != "bin" && top != "share" {
@@ -220,6 +220,9 @@ func TestLinuxPackageRefusesWhatItCantName(t *testing.T) {
 	}{
 		"an unknown kind":      {good, []string{"zip", "0.1.0", "x86_64", bin, out}},
 		"a bad version":        {good, []string{"tarball", "0.1.0|x", "x86_64", bin, out}},
+		"a beta":               {good, []string{"tarball", "0.1.0-beta", "x86_64", bin, out}},
+		"an rc without a dot":  {good, []string{"tarball", "0.1.0-rc1", "x86_64", bin, out}},
+		"two pre-releases":     {good, []string{"tarball", "0.1.0-rc.1.2", "x86_64", bin, out}},
 		"an unknown arch":      {good, []string{"tarball", "0.1.0", "armv7", bin, out}},
 		"a missing binary":     {good, []string{"tarball", "0.1.0", "x86_64", bin + "x", out}},
 		"no bundle id":         {[]string{"BUNDLE_ID="}, []string{"tarball", "0.1.0", "x86_64", bin, out}},

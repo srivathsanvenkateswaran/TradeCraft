@@ -146,11 +146,20 @@ native_case() { # the release's package, then the upgrade between the two test p
   before=$(pm_version "$pm")
   mkdir -p "$(dirname "$marker")"
   echo kept >"$marker"
-  pm_install "$pm" "/pkgs/test/tradecraft-0.1.0-linux-$ARCH.$ext"
+  # pacman installs an older version over a newer one with only a warning, so the upgrade's own words count.
+  local log
+  log=$(mktemp)
+  pm_install "$pm" "/pkgs/test/tradecraft-0.1.0-linux-$ARCH.$ext" 2>&1 | tee "$log"
+  if grep -i downgrad "$log" >/dev/null; then fail "$pm took 0.1.0 for older than 0.1.0-rc.1"; fi
   says_version 0.1.0 tradecraft
   after=$(pm_version "$pm")
   say "upgraded from $before to $after"
   [ "$before" != "$after" ] || fail "the package manager sees no new version"
+  case $pm in
+    deb) dpkg --compare-versions "$before" lt "$after" || fail "dpkg orders $after before $before" ;;
+    rpm) [ "$(rpm --eval "%{lua: print(rpm.vercmp('$before', '$after'))}")" = -1 ] || fail "rpm orders $after before $before" ;;
+    arch) [ "$(vercmp "$before" "$after")" = -1 ] || fail "pacman orders $after before $before" ;;
+  esac
   [ "$(cat "$marker")" = kept ] || fail "the upgrade changed the data folder"
   pm_remove "$pm"
   if command -v tradecraft >/dev/null; then fail "tradecraft is still there after its removal"; fi
