@@ -259,7 +259,7 @@ Each has its own branch, cut from `main` when what it needs has merged ("Order")
 
 ### Order, and what can run side by side
 
-**The owner's rule of 2026-12-15: as many tracks at once as quality allows, across all stages, as long as they share no files beyond `README.md`, the generated icons (`icons_gen.go`) and the golden images;** each agent in its own worktree, one agent at a time on the owner's Chrome or TradingView Desktop (ruled by the orchestrator, 2026-12-15). Where a line below names another file that two tracks change, its lines go in before the tracks split, in the pull request they all wait for, or the second track waits for the first.
+**The owner's rule of 2026-12-15: as many tracks at once as quality allows, across all stages.** How the orchestrator applies it: each agent in its own worktree; one agent at a time on the owner's Chrome or TradingView Desktop; tracks don't change the same code. Lines that are only added to a list or a table are fine on both sides (`README.md`, the measurements file, `build/wasm-imports.sh`'s allowed list, `kit/gallery.go`, a step in `.github/workflows/desktop.yml`), as are generated files (`icons_gen.go`) and golden images: the second branch to land merges `main`, generates and redraws. Where a line below names another file whose code two tracks change, the second track waits for the first, or the change goes in before they split. PR 7 waits for TM2's row on where TradingView's Trading panel is, since its bottom panel's tabs depend on decision 3.
 
 ```
 now:                           PR 0 (Chrome, TradingView Desktop, market hours)

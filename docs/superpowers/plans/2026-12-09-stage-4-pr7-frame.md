@@ -23,7 +23,7 @@
 > - The legend's title row is in `legend.go` and recorded under a key; trade marks, events and values stop at a replay's cut, and values cover compares.
 > - `godbus` is a direct dependency already (stage 3's PR 2).
 >
-> **Ruled by the orchestrator, 2026-12-15:** this PR waits for stage 3's PRs 9 (templates, which changes `settings.go`, `chartmenu.go` and the legend's menu) and 12. Decision 9 stays: closing the last window on Windows and Linux quits the app, as `windowClosed` does on `main`, and alerts and fills stop with it; TM3 still confirms what TradingView Desktop does.
+> **Ruled by the orchestrator, 2026-12-15:** this PR waits for stage 3's PRs 9 (templates, which changes `settings.go`, `chartmenu.go` and the legend's menu) and 12. It also waits for TM2's row on where TradingView's Trading panel is, because decision 3 puts that tab in this PR's bottom panel. Decision 9 stays: closing the last window on Windows and Linux quits the app, as `windowClosed` does on `main`, and alerts and fills stop with it; TM3 still confirms what TradingView Desktop does.
 
 ## Global Constraints
 
