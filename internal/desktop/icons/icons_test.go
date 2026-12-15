@@ -84,6 +84,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Globe": Globe,
 		// The status line's sync button (Task L22).
 		"SyncGroup": SyncGroup,
+		// The window's own buttons in the desktop's tab strip on Windows, beside Close (Task L45).
+		"WinMinimize": WinMinimize, "WinMaximize": WinMaximize, "WinRestore": WinRestore,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic
