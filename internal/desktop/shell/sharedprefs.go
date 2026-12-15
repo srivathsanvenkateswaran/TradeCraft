@@ -11,6 +11,11 @@ type SharedPrefs struct{ k *prefsKeeper }
 // OpenSharedPrefs reads the preferences from store. What can't be read is logged and counts as nothing.
 func OpenSharedPrefs(store PrefsStore) *SharedPrefs { return &SharedPrefs{k: openPrefs(store)} }
 
+// Unread is why the preferences started empty though the store has some, for the host to tell: unread when they
+// couldn't be read, so that no change is saved, and unparsed when they couldn't be parsed, so that a copy of them
+// is kept before the first save. Both are nil when nothing went wrong.
+func (p *SharedPrefs) Unread() (unread, unparsed error) { return p.k.loadErr, p.k.badErr }
+
 // View calls fn with the preferences, which it must not change or keep.
 func (p *SharedPrefs) View(fn func(*Prefs)) { p.k.view(fn) }
 
