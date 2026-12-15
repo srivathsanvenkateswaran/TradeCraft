@@ -10,14 +10,22 @@
 
 **Spec:** data design, "Panels and other features" (the source chain of every row), "Gaps by stage" (sessions, holidays, pre- and post-market; dividends and splits; the keyless crypto heatmap budget), "Delays, gaps and how the app shows them" (missing data), "Terms and attribution"; item 10 of "What stage 4's plan takes from this"; overview decisions 17 to 22, 30.
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3 PRs 1 to 8, 10 and 11 merged) and PR 1's branch at `d2b39df5`. What changed:
+>
+> - TradeCraft's symbol ids aren't TradingView's: `Resolve` makes `US:AAPL` of "AAPL", `YAHOO:RELIANCE.NS` of an NSE listing (`.BO` on BSE) and `CME:NQ1!` of a future. `sessions.For`, the routes' examples and the checks go by those.
+> - PR 1 declares Nasdaq's, CoinGecko's, Forex Factory's and the news feeds' requests with their hosts, so every function this PR calls waits at its source's limiter already. Chains are `ChainFor(class, kind, true)`, and a screener's requests carry `PriorityScreener`.
+> - The desktop has a shell per tab: one `marketinfo.Local` per process serves them all and the server's routes.
+> - `internal/market` reaches the page through `internal/webclient`, which `build/wasm-imports.sh` checks.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-5-market`, cut from `main` once PRs 3 and 4 have merged (it needs the new providers, the store and stage 1c's `webclient`).
+- Branch `app/stage-4-5-market`, cut from `main` once PRs 3 and 4 have merged (it needs the new providers and the store).
 - Today's `/api/screener`, `/api/calendar`, `/api/earnings`, `/api/dividends`, `/api/news` and `/api/financials` answer byte for byte as before: today's browser version reads them until stage 6. The new routes sit beside them.
 - **Every answer has `Fresh` and, when empty or partial, `Missing`.** No empty list without a reason.
 - Calendars and reference data go through the reference cache (`data/cache/ref/`) with the data design's lifetimes: catalogues and fundamentals a day, calendars an hour, news 5 minutes, Forex Factory an hour at least.
+- **Symbols are ours:** `US:AAPL` for a US stock or ETF, `YAHOO:RELIANCE.NS` and `.BO` for India (and the `NSE:` ids PR 2's Upstox catalogue adds), `CME:NQ1!`, `BINANCE:BTCUSDT`. A US id doesn't name the exchange; `Details.Exchange` does, from Nasdaq's listing.
 - India has no news and no fundamentals in stage 4: the answer says so in `Missing` (data design decision 8).
 
 ## Review Focus
@@ -113,7 +121,7 @@ type Source interface {
 - Modify: `internal/marketinfo/news.go` (chains), `financials.go` (SEC first), `internal/marketinfo/testdata/`
 
 **Interfaces:**
-- Consumes: the providers' functions of PR 2 (`finnhub*`, `fred*`, `sec*`, `coingeckoMarkets`), today's Nasdaq, Yahoo and RSS functions, the reference cache, `market` types.
+- Consumes: the providers' functions of PR 2 (`finnhub*`, `fred*`, `sec*`, `coingeckoMarkets`), today's Nasdaq, Yahoo and RSS functions, the registry's `ChainFor` and `Resting` (PR 1: what rests and until when, for `Missing`), the reference cache, `market` types. `providers.EconomicCalendar` keeps Forex Factory's file 30 minutes; the new calendar keeps it an hour and leaves that function to today's route.
 - Produces: `type Local struct{ /* chains */ }`, `func NewLocal() *Local` implementing `market.Source` except `Screen` and `Heatmap` (T19).
 
 Chains (data design): details: the quote chain, then Nasdaq's summary or CoinGecko for coins, Finnhub `profile2` and basics (key); news: crypto RSS; US Finnhub company news (key) → Alpaca news (key, if the free plan has it, checked here and written in `docs/data-sources.md`) → Nasdaq; India `Missing`; forex and futures Finnhub market news (key) else `Missing`; economic calendar: Forex Factory this week, plus FRED release dates and actuals (key); earnings: Finnhub (key, with estimates) → Nasdaq; dividends: Nasdaq; IPOs: Finnhub (key) else `Missing` with `Provider: "finnhub"`; fundamentals and metric series: SEC EDGAR (contact set) → Finnhub reported (key) → FMP (key, T75) → Nasdaq; coins: CoinGecko; events: earnings, dividends and splits from the same chains, economic events from the calendar, headlines from news; dividends and splits for ADJ: Yahoo chart events → Nasdaq dividend history → Tiingo fields (key).
@@ -133,7 +141,7 @@ Chains (data design): details: the quote chain, then Nasdaq's summary or CoinGec
 - Modify: `internal/providers/screener.go` (today's functions kept for `/api/screener`), `internal/marketinfo/local.go` (`Screen`, `Heatmap` delegate)
 
 **Interfaces:**
-- Consumes: Nasdaq's stock and ETF screeners, Massive grouped daily (key), Alpaca snapshots (key), Binance 24h tickers, Upstox quotes for the Nifty 500 (key), Angel One's (key) when Upstox isn't set, or Yahoo spark for the Nifty 100, CoinGecko markets (10 minutes at most keyless), the bar store's daily bars, `internal/ta`, `backtest.ConditionFn` for the custom condition, `Filler.Want(symbol, "screener")`.
+- Consumes: Nasdaq's stock and ETF screeners, Massive grouped daily (key), Alpaca snapshots (key), Binance 24h tickers, Upstox quotes for the Nifty 500 (key), Angel One's (key) when Upstox isn't set, or Yahoo spark for the Nifty 100, CoinGecko markets (10 minutes at most keyless), the bar store's daily bars, `internal/ta`, `backtest.ConditionFn` for the custom condition, as `/api/scan`'s `scanRoute` uses it, `Filler.Want(symbol, "screener")`. Requests carry `providers.WithPriority(ctx, providers.PriorityScreener)`, so a chart goes first.
 - Produces: `func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error)`, `func Heatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPage, error)`, `func Technicals(bars []series.Candle) map[string]float64` (RSI 14, the SMA and EMA 20, 50 and 200 and the price's distance from each, MACD level and signal, the technical rating from the moving averages and oscillators as TradingView's help describes it (help, P)).
 
 Columns a market's source can't fill aren't in its `Columns`. The universe is fetched once per refresh and sorted and filtered in memory; `Offset` and `Limit` page it.
@@ -158,13 +166,15 @@ Columns a market's source can't fill aren't in its `Columns`. The universe is fe
 ```go
 // package sessions
 type Exchange struct{ ID, TZ string /* trading hours, pre and post, half days, holidays */ }
-// For is the exchange of a symbol id: NASDAQ, NYSE, NSE, BSE, CME; crypto is always open.
+// For is the exchange of a symbol id: US: is New York's hours (Nasdaq's and NYSE's are the same), NSE: and
+// YAHOO:….NS are NSE's, YAHOO:….BO is BSE's, CME: is CME's; crypto is always open; a spread or an id it doesn't
+// know has no hours, and says nothing.
 func For(symbol string) Exchange
 func (e Exchange) StatusAt(t time.Time) (market.MarketStatus, time.Time /* next change */)
 func (e Exchange) ExtendedHours() bool // has pre- and post-market sessions
 ```
 
-Holidays for 2026 and 2027 from each exchange's published list (NYSE and Nasdaq, NSE, BSE, CME), with the year they cover; a year past them is treated as having no holidays and `docs/data-sources.md` says how a maintainer adds the next. Finnhub's market status (key) overrides the US day when it differs.
+Holidays for 2026 and 2027 from each exchange's published list (NYSE and Nasdaq, NSE, BSE, CME), with the year they cover; `sessions` imports `market` for the status and nothing else of this module; a year past them is treated as having no holidays and `docs/data-sources.md` says how a maintainer adds the next. Finnhub's market status (key) overrides the US day when it differs.
 
 | Route | Answer |
 |---|---|
@@ -177,8 +187,8 @@ Holidays for 2026 and 2027 from each exchange's published list (NYSE and Nasdaq,
 | `GET /api/financials/v2?symbol=&period=` | `market.Financials` |
 | `GET /api/chart-events?symbol=&from=&to=&kinds=` | `[]market.ChartEvent` |
 
-- [ ] **Step 1: Write the failing tests:** `sessions`: `TestNasdaqOpenPreAndPost` (09:30 to 16:00 New York, pre from 04:00, post to 20:00), `TestHolidaysAndHalfDays`, `TestNSEHours` (09:15 to 15:30 IST), `TestCryptoIsAlwaysOpen`, `TestAYearPastTheTableHasNoHolidays`; `server`: one test per route against `marketinfo.Local` with recorded sources, `TestRoutesKeepTheOldOnes`; `webclient`: `TestMarketOverHTTP` (each method against an `httptest` server of the routes); `cmd/tradecraft-desktop`: `TestTheDesktopsMarketIsLocal`.
-- [ ] **Step 2: Run** `go test ./internal/sessions/ ./internal/server/ ./internal/webclient/ ./cmd/tradecraft-desktop/ -run 'Nasdaq|Holidays|NSEHours|Crypto|PastTheTable|Details|NewsList|Calendars|Screen|Heatmap|Metrics|FinancialsV2|ChartEvents|KeepTheOld|MarketOver|MarketIsLocal'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `sessions`: `TestNasdaqOpenPreAndPost` (09:30 to 16:00 New York, pre from 04:00, post to 20:00), `TestHolidaysAndHalfDays`, `TestNSEHours` (09:15 to 15:30 IST), `TestCryptoIsAlwaysOpen`, `TestForReadsOurIds` (`US:AAPL`, `YAHOO:RELIANCE.NS`, `CME:NQ1!`, a spread), `TestAYearPastTheTableHasNoHolidays`; `server`: one test per route against `marketinfo.Local` with recorded sources, `TestRoutesKeepTheOldOnes`; `webclient`: `TestMarketOverHTTP` (each method against an `httptest` server of the routes); `cmd/tradecraft-desktop`: `TestTheDesktopsMarketIsLocal` (`market.go` gives `desktop` one `marketinfo.Local`, the server's own, for every tab's shell; PR 7 puts it in the `Config` that `newShell` makes).
+- [ ] **Step 2: Run** `go test ./internal/sessions/ ./internal/server/ ./internal/webclient/ ./cmd/tradecraft-desktop/ -run 'Nasdaq|Holidays|NSEHours|Crypto|PastTheTable|ForReadsOurIds|Details|NewsList|Calendars|Screen|Heatmap|Metrics|FinancialsV2|ChartEvents|KeepTheOld|MarketOver|MarketIsLocal'`. Expected: FAIL.
 - [ ] **Step 3: Implement,** and the routes in `docs/api.md`.
 - [ ] **Step 4: Run** the four packages, `GOOS=js GOARCH=wasm go build ./internal/webclient/` and `build/wasm-imports.sh`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Market: sessions and holidays, the panels' routes, and their data on the desktop and in the page"`
@@ -191,10 +201,10 @@ Holidays for 2026 and 2027 from each exchange's published list (NYSE and Nasdaq,
 - Modify: `README.md` (the data sources' table: news, calendars, fundamentals, screener and heatmap by market, with and without each key)
 
 - [ ] **Step 1: Write** the table rows from the data design's "Panels and other features" as they now ship, and that India has no news or fundamentals yet.
-- [ ] **Step 2: Check** `curl …/api/details?symbol=NASDAQ:AAPL`, `/api/calendars/economic`, `/api/news/list?symbol=NSE:RELIANCE` (its `missing`) on a temp `-home`.
+- [ ] **Step 2: Check** `curl …/api/details?symbol=US:AAPL`, `/api/calendars/economic`, `/api/news/list?symbol=YAHOO:RELIANCE.NS` (its `missing`) on a temp `-home`.
 - [ ] **Step 3: Commit** `git commit -m "README: where each panel's data comes from"`
 
 ## Self-review notes
 
-- **Checked in the code:** `marketinfo.GetNews`, `GetFinancials`, `Earnings`, `Dividends`, `CoinOf`; `providers.CryptoScreener`, `StockScreener(kind)`, `EconomicCalendar`; the `/api/scan` route's `ConditionFn` use.
+- **Checked in the code:** `marketinfo.GetNews`, `GetFinancials`, `Earnings`, `Dividends`, `CoinOf`; `providers.CryptoScreener`, `StockScreener(kind)`, `EconomicCalendar`; the `/api/scan` route's `ConditionFn` use (`routes_backtest.go`); `providers.Resolve`'s ids and `KindOf`.
 - The technical rating's formula is TradingView's help's description; PR 14's comparison checks a few symbols' ratings against the screener page and lists differences.

@@ -10,6 +10,12 @@
 
 **Spec:** desktop design ("Packaging": "macOS needs a Developer ID … signed with a Developer ID, hardened runtime, notarised with `notarytool` and stapled"; "one macOS runner builds arm64 and x86_64 and joins them into a universal binary with `lipo`"; "Decisions to confirm" 5); docs/BRAND.md (the mark's geometry and colour); overview decisions 2, 14, owner's list 1 and 3.
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e`. What changed:
+>
+> - The desktop app has more AppKit code than when this was written: several windows, tabs in the title bar, the Dock's reopen. The hardened-runtime check names it.
+> - The bundle id is also in `internal/desktop/autostart`, so it isn't one line in the workflow.
+> - `golang.org/x/image` is in `go.mod`; `-version` exists and opens no window. The rest holds.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
@@ -24,7 +30,7 @@ The overview's apply. For this PR:
 
 - **An unsigned download on Apple silicon** (overview Review Focus 3). Task R21 `verify.sh`.
 - **The x86_64 slice** that nobody runs on the arm64 runner. Expected: `arch -x86_64 TradeCraft.app/Contents/MacOS/tradecraft -version` prints the version under Rosetta on the runner. Task R21 `verify.sh`.
-- **Hardened runtime refusing something the app does** (cgo, the Metal layer, the notification centre, `SMAppService`). Expected: a notarised build opens a window, fires a notification and registers its login item on the reference Mac; an entitlement is added only for a refusal seen, with its reason. Task R22 Step 5.
+- **Hardened runtime refusing something the app does** (cgo, the Metal layer, the notification centre, `SMAppService`). Expected: a notarised build opens its windows with the tab strip in the title bar (`internal/desktop/nativewin`, `macmenu`, `quit`, `pinch` and `visible` reach into AppKit through cgo), opens the last window again from the Dock, fires a notification and registers its login item on the reference Mac; an entitlement is added only for a refusal seen, with its reason. Task R22 Step 5.
 
 ---
 
@@ -92,5 +98,5 @@ The build: `CGO_ENABLED=1 GOARCH=arm64` and `CGO_ENABLED=1 GOARCH=amd64 CC="clan
 
 ## Self-review notes
 
-- The bundle id and team come from the owner (overview owner's list 1 and 3); every script reads them from the workflow's environment, so a change is one line in `release.yml`.
+- The bundle id and team come from the owner (overview owner's list 1 and 3); every script reads them from the workflow's environment, so a change is one line in `release.yml`, and one in `internal/desktop/autostart/autostart.go`, whose `ID` is the LaunchAgent's label.
 - `macos-latest` is arm64; the x86_64 slice is built with Apple clang's `-arch` and checked under Rosetta, which the runner has.
