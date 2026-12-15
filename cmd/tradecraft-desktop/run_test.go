@@ -188,16 +188,17 @@ func TestStoppingSavesTheOpenSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the state wasn't saved: %v", err)
 	}
+	// The look is the chart's own (H4): the pane has it, settings.look stays as it was.
 	var saved struct {
-		Settings struct {
+		Panes []struct {
 			Look struct{ Grid string }
 		}
 	}
 	if err := json.Unmarshal(b, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Settings.Look.Grid != "horz" {
-		t.Errorf("settings.look.grid is %q in state.json, want horz: %s", saved.Settings.Look.Grid, b)
+	if len(saved.Panes) == 0 || saved.Panes[0].Look.Grid != "horz" {
+		t.Errorf("the chart's look.grid is not horz in state.json: %s", b)
 	}
 }
 

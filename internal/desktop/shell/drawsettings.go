@@ -29,7 +29,8 @@ import (
 // Cancel, the close button, Esc, a symbol change and the drawing going close it and write nothing. Enter in
 // a field applies the field; Enter elsewhere is Ok. The dialog opens on the tab last used for its tool.
 //
-// Not built (overview, decision 13): the Template select, the Visibility tab, the rows a tool doesn't list.
+// The foot has the Template select (drawtemplates.go). Not built (overview, decision 13): the Visibility tab,
+// the rows a tool doesn't list.
 
 // The dialog's lengths in dp (25.5).
 const (
@@ -76,6 +77,11 @@ type drawSettings struct {
 	palette    kit.Palette
 	paletteRow *dsRow
 	paletteFor string // the key the palette's colour sets
+
+	// template is the foot's select, and templateIDs the ids of the saved templates it lists after its two
+	// actions, as it listed them last (drawtemplates.go).
+	template    kit.Select
+	templateIDs []string
 
 	// The bar numbers count from the last bar's time when the shown series was loaded (30.4).
 	anchorTime int64
@@ -165,13 +171,14 @@ func (s *Shell) openDrawSettings(id string) {
 	ds.tabs.Selected = min(ds.last[ds.tool], len(ds.tabs.Labels)-1)
 	ds.cancel = kit.Button{Label: "Cancel"}
 	ds.ok = kit.Button{Kind: kit.Primary, Label: "Ok"}
+	ds.template = kit.Select{Label: "Template", Value: -1, Width: settingsTemplate}
 	width := dsWidth
 	if hasLevels(b) {
 		width = dsLevelsW
 	}
 	ds.dialog = kit.Dialog{
 		Title: d.Info.Name, Width: width, NoScrim: true, KeepTop: true, Margin: dsMargin,
-		Body: s.layoutDrawSettings, Foot: []*kit.Button{&ds.cancel, &ds.ok}, Default: &ds.ok,
+		Body: s.layoutDrawSettings, Left: s.layoutDrawTemplate, Foot: []*kit.Button{&ds.cancel, &ds.ok}, Default: &ds.ok,
 		OnClose: s.drawSettingsClosed,
 	}
 	ds.dialog.Open(&s.host, nil)
@@ -525,7 +532,14 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		id := ds.id
 		var steps []step
 		for _, e := range ds.edits {
-			steps = append(steps, step{ds.dsLabel(e.what), func(list []state.Drawing) []state.Drawing {
+			label := ds.dsLabel(e.what)
+			if e.key == templateKey {
+				label = "apply template"
+				if e.v.(templateEdit).Reset {
+					label = "apply default"
+				}
+			}
+			steps = append(steps, step{label, func(list []state.Drawing) []state.Drawing {
 				if i := indexOf(list, id); i >= 0 {
 					list[i] = s.withKey(list[i], e.key, e.v)
 				}
@@ -534,7 +548,9 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		}
 		s.editSteps(steps...)
 		for _, e := range ds.edits {
-			s.rememberEdit(ds.orig, id, e.key, e.v)
+			if e.key != templateKey {
+				s.rememberEdit(ds.orig, id, e.key, e.v)
+			}
 		}
 	}
 	s.chart.ClearOverride()
@@ -581,6 +597,10 @@ func (s *Shell) drawSettingsEvents(gtx layout.Context) bool {
 	}
 	if ds.tabs.Changed(gtx) {
 		ds.last = keyed(ds.last, ds.tool, ds.tabs.Selected)
+	}
+	s.drawTemplateEvents(gtx)
+	if !ds.open {
+		return false
 	}
 	d := s.dsPreview()
 	for _, tab := range ds.rows {

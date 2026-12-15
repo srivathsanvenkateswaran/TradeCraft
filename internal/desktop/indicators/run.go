@@ -36,6 +36,7 @@ type Line struct {
 	Kind       string // "line" or "histogram"
 	Color      string // the spec's colour for the key, else the output's
 	Width      int
+	Dash       string // "dashed" or "dotted"; "" is solid
 	Dots       bool
 	Values     []float64 // one per bar, and Extend more
 }
@@ -341,7 +342,16 @@ func lines(d ta.Def, sp Spec, res *ta.Result, n int) ([]Line, int) {
 		if width == 0 {
 			width = 1
 		}
-		out = append(out, Line{Key: o.Key, Label: o.Label, Kind: kind, Color: color, Width: width, Dots: o.Dots, Values: vals})
+		dash := ""
+		if st := sp.Styles[o.Key]; st != (LineStyle{}) {
+			if st.Width > 0 {
+				width = st.Width
+			}
+			if st.Dash != "solid" {
+				dash = st.Dash
+			}
+		}
+		out = append(out, Line{Key: o.Key, Label: o.Label, Kind: kind, Color: color, Width: width, Dash: dash, Dots: o.Dots, Values: vals})
 	}
 	for i := range out {
 		if len(out[i].Values) < longest {

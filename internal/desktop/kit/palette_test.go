@@ -524,3 +524,29 @@ func TestThePercentFieldsText(t *testing.T) {
 		}
 	}
 }
+
+// A line without opacity (an indicator's) has the thickness and the style where the opacity was: the card is
+// 56 dp lower than the one with it and has no opacity, and the choices are as they were less that.
+func TestALineWithoutOpacity(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		w, p, _, _ := lowerWindow(t, scale, true)
+		withOpacity := p.Rect()
+		w.Press(key.NameEscape, 0)
+		w.Frame()
+		p.NoOpacity = true
+		a, _ := w.FindButton("Colour")
+		w.Click(float32(a.Min.X+3), float32(a.Min.Y+3))
+		w.Frame()
+		o := p.Rect()
+		if o.Dy() != withOpacity.Dy()-56*scale {
+			t.Errorf("at %d×: the card is %d high, was %d with the opacity", scale, o.Dy(), withOpacity.Dy())
+		}
+		if _, ok := w.Find("Opacity"); ok {
+			t.Errorf("at %d×: the card has an opacity", scale)
+		}
+		r, ok := w.FindButton("2px")
+		if want := scaled(image.Rect(10+57, 334-56, 10+57*2, 366-56), scale).Add(o.Min); !ok || r != want {
+			t.Errorf("at %d×: 2px is at %v, want %v", scale, r, want)
+		}
+	}
+}
