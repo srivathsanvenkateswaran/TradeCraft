@@ -137,3 +137,62 @@ func TestUnknownTriggers(t *testing.T) {
 		t.Error("an edit took an unknown trigger")
 	}
 }
+
+// An alert that was saved with another trigger, or none, is stopped and edited like any other. Only a new
+// trigger has to be one of the three.
+func TestAnAlertWithAnotherTriggerIsEdited(t *testing.T) {
+	for name, trigger := range map[string]string{"unknown": `,"trigger":"every_bar"`, "missing": "", "null": `,"trigger":null`, "a list": `,"trigger":["once"]`} {
+		t.Run(name, func(t *testing.T) {
+			m := setup(t)
+			saved := `[{"id":"a","symbol":"X","tf":"1D","left":"close","op":">","right":1,"active":true` + trigger + `}]`
+			if err := os.WriteFile(store.Path("alerts"), []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.Load()
+			edits := []string{`{"active":false}`, `{"message":"m"}`}
+			if trigger != "" {
+				edits = append(edits, `{"right":2`+trigger+`}`) // an editor sends back what it read
+			}
+			for _, edit := range edits {
+				if _, err := m.Update("a", obj(t, edit)); err != nil {
+					t.Errorf("%s: %v", edit, err)
+				}
+			}
+			if m.ActiveCount() != 0 {
+				t.Error("it wasn't stopped")
+			}
+			if _, err := m.Update("a", obj(t, `{"trigger":"always"}`)); err == nil || !strings.Contains(err.Error(), "Unknown trigger") {
+				t.Errorf("another unknown trigger: %v", err)
+			}
+			if _, err := m.Update("a", obj(t, `{"trigger":"once"}`)); err != nil {
+				t.Errorf("a known trigger: %v", err)
+			}
+		})
+	}
+}
+
+// The host's log says which server a redirect leads to. The rest of the address can be a secret, and what
+// paired browsers read has none of it.
+func TestARedirectedWebhookIsLogged(t *testing.T) {
+	m := setup(t)
+	said := logged(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Location", "https://name:pass@new.example:8443/T0/token?key=token#token")
+		w.WriteHeader(http.StatusPermanentRedirect)
+	}))
+	defer srv.Close()
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"webhook":"`+srv.URL+`/secret"}`)
+	evaluate(t, m)
+	if !strings.Contains(said.String(), "https://new.example:8443") {
+		t.Errorf("the log says %q", said)
+	}
+	for _, secret := range []string{"token", "pass", "name:", "/secret"} {
+		if strings.Contains(said.String(), secret) {
+			t.Errorf("the log has %q: %s", secret, said)
+		}
+	}
+	if v, _ := firedFor(m, a)[0].Get("webhook"); v != "failed: Webhook returned HTTP 308" {
+		t.Errorf("the alert's log has %v", v)
+	}
+}

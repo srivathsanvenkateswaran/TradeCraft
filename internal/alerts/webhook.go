@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -71,6 +72,11 @@ func (m *Manager) sendWebhook(rawURL, text string, payload *backtest.Object) err
 		return errors.New("fetch failed")
 	}
 	res.Body.Close()
+	if to, err := res.Location(); err == nil && res.StatusCode >= 300 && res.StatusCode < 400 {
+		// In this log and not in the alert's, which paired browsers read, and without the path and the
+		// rest, which are often a secret.
+		log.Printf("an alert's webhook answered HTTP %d: it has moved to another address on %s://%s. Redirects aren't followed, so give the alert the new address. Test in the Create alert dialog shows it", res.StatusCode, to.Scheme, to.Host)
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return fmt.Errorf("Webhook returned HTTP %d", res.StatusCode)
 	}

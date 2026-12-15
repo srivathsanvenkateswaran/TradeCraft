@@ -331,6 +331,22 @@ func isOp(v any) bool {
 // Validate refuses an alert with a bad symbol, watchlist, match, trigger, webhook, operator or operand. Every
 // condition is tried on Probe, so an unknown operand or indicator is caught up front.
 func Validate(a *backtest.Object) error {
+	if err := validTrigger(a); err != nil {
+		return err
+	}
+	return validate(a)
+}
+
+func validTrigger(a *backtest.Object) error {
+	if t, _ := backtest.Prop(a, "trigger").(string); !slices.Contains(Triggers, t) {
+		return bad("Unknown trigger %q. Use one of %s", backtest.String(backtest.Prop(a, "trigger")), strings.Join(Triggers, ", "))
+	}
+	return nil
+}
+
+// validate is Validate without the trigger, which a saved alert may have of any kind: triggers weren't
+// always checked.
+func validate(a *backtest.Object) error {
 	if a.Has("watchlist") {
 		if w := backtest.Prop(a, "watchlist"); w != backtest.Undefined {
 			if s, ok := w.(string); !ok || s == "" {
@@ -350,9 +366,6 @@ func Validate(a *backtest.Object) error {
 	match := orValue(backtest.Prop(a, "match"), "all")
 	if match != "all" && match != "any" {
 		return bad(`match must be "all" or "any"`)
-	}
-	if t, _ := backtest.Prop(a, "trigger").(string); !slices.Contains(Triggers, t) {
-		return bad("Unknown trigger %q. Use one of %s", backtest.String(backtest.Prop(a, "trigger")), strings.Join(Triggers, ", "))
 	}
 	if w := backtest.Prop(a, "webhook"); backtest.Truthy(w) && !webhookRe.MatchString(backtest.String(w)) {
 		return bad("Webhook must be an http(s) URL")
@@ -481,7 +494,12 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 	for _, k := range patch.Keys() {
 		merged.Set(k, backtest.Prop(patch, k))
 	}
-	if err := Validate(merged); err != nil {
+	if patch.Has("trigger") && !same(backtest.Prop(patch, "trigger"), backtest.Prop(a, "trigger")) {
+		if err := validTrigger(merged); err != nil {
+			return nil, err
+		}
+	}
+	if err := validate(merged); err != nil {
 		return nil, err
 	}
 	for _, k := range patch.Keys() {
@@ -492,6 +510,13 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 		return nil, err
 	}
 	return a.Clone(), nil
+}
+
+// same reports whether two values are the same JSON.
+func same(a, b any) bool {
+	x, err := backtest.Marshal(a)
+	y, err2 := backtest.Marshal(b)
+	return err == nil && err2 == nil && bytes.Equal(x, y)
 }
 
 // Remove deletes an alert (no error when there is none) and saves.
