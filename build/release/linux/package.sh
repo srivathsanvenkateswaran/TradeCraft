@@ -52,8 +52,8 @@ esac
 # Checked before anything is built, so that a missing tool fails at once.
 case $kind in
   appimage)
-    [ -n "${APPIMAGETOOL:-}" ] && [ -x "$APPIMAGETOOL" ] || die "APPIMAGETOOL does not name appimagetool"
-    [ -n "${APPIMAGE_RUNTIME:-}" ] && [ -f "$APPIMAGE_RUNTIME" ] || die "APPIMAGE_RUNTIME does not name the runtime"
+    if [ -z "${APPIMAGETOOL:-}" ] || [ ! -x "$APPIMAGETOOL" ]; then die "APPIMAGETOOL does not name appimagetool"; fi
+    if [ -z "${APPIMAGE_RUNTIME:-}" ] || [ ! -f "$APPIMAGE_RUNTIME" ]; then die "APPIMAGE_RUNTIME does not name the runtime"; fi
     ;;
   native)
     NFPM=${NFPM:-nfpm}
