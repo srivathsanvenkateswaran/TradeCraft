@@ -592,6 +592,10 @@ func drawTitle(gtx layout.Context, th *kit.Theme, lk look, t Tab, active bool, c
 			return
 		}
 		size := th.Measure(gtx, text, st)
+		if room := box.X - x; size.X > room && room < 2*th.Measure(gtx, "…", st).X {
+			x = box.X // no room for a letter and its "…": the part is left out, not drawn as a dot or two
+			return
+		}
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(box.X-x, box.Y)}
 		off := op.Offset(image.Pt(at.X+x, at.Y+(box.Y-size.Y)/2)).Push(gtx.Ops)

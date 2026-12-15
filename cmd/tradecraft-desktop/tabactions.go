@@ -49,6 +49,7 @@ func (d *desktop) label(t *deskTab) (string, bool) {
 		o := layouts.OpenOf(st, t.layout)
 		t.name, t.unsaved = o.Name, o.Unsaved && !o.Autosave
 		t.sym, t.symFull = "", activeSymbol(o)
+		t.replays = savedReplay(o)
 		if t.symFull != "" {
 			t.sym = shell.TabSymbol(t.symFull)
 		}
@@ -62,6 +63,19 @@ func (d *desktop) label(t *deskTab) (string, bool) {
 		d.pokeQuotes() // the new symbol's price is asked for soon
 	}
 	return t.title, t.unsaved
+}
+
+// savedReplay is whether layout o has a replay saved that cuts its active chart.
+func savedReplay(o layouts.Open) bool {
+	r := o.Replay
+	if r == nil || r.At == nil {
+		return false
+	}
+	chart := 0
+	if r.Chart != nil {
+		chart = *r.Chart
+	}
+	return r.Mode != nil && *r.Mode == "all" || chart == o.Active
 }
 
 // activeSymbol is the symbol of layout o's active chart, "" for none.
@@ -83,6 +97,9 @@ func (d *desktop) tabLook(t *deskTab) tabs.Tab {
 			out.Price = price
 			return out
 		}
+	}
+	if t.replays {
+		return out // a replay's price is the cut's, and its shell hasn't said it; the live price would be a lie
 	}
 	if q := d.tabQuote.Load(); q != nil {
 		if p, ok := (*q)[t.symFull]; ok {
@@ -314,6 +331,12 @@ func (w *deskWindow) closeTabNow(i int) {
 
 // closeWindow closes the window with its tabs.
 func (w *deskWindow) closeWindow() {
+	// A pointer that the charts hid (picking a replay's start) is shown again by a frame before the window goes.
+	if sh := w.shell(); sh != nil && !w.closeAfterFrame && sh.PrepareClose() {
+		w.closeAfterFrame = true
+		w.h.Invalidate()
+		return
+	}
 	w.d.windowClosed(w)
 	w.h.Close()
 }

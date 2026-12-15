@@ -8,7 +8,6 @@ import (
 
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/shell"
-	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/state"
 )
 
@@ -21,21 +20,33 @@ import (
 // tabQuoteEvery is how often the tabs' symbols are quoted.
 const tabQuoteEvery = 5 * time.Second
 
-// tabQuoteTimeout is how long one request may take.
-const tabQuoteTimeout = 10 * time.Second
+// tabQuoteGap is the least time between two requests, so that a flurry of pokes (tabs arriving, windows coming
+// back) is one request, and tabQuotePoll how often the loop looks whether the symbols to ask for have changed.
+const (
+	tabQuoteGap  = time.Second
+	tabQuotePoll = time.Second
+)
 
-// visibleSymbols is the distinct symbols of the tabs of the windows that can be seen, in the order of the
-// windows and tabs.
+// tabQuoteTimeout is how long one request is waited for. A source that ignores its context may take longer: the
+// loop leaves it, drops its answer, and asks for nothing more until it has returned, so that at most one request
+// is ever under way.
+var tabQuoteTimeout = 10 * time.Second
+
+// visibleSymbols is the distinct symbols of the tabs of the windows that can be seen, and of the tabs on their way
+// from one window to another, in the order of the windows and tabs. Closed windows have left d.wins.
 func (d *desktop) visibleSymbols() []string {
 	d.mu.Lock()
 	var layoutIDs []string
 	for _, w := range d.wins {
-		if w.gone || w.minimized || !visible.Visible(w.view.Load()) {
+		if w.minimized || !d.visibleView(w.view.Load()) {
 			continue
 		}
 		for _, t := range w.tabs {
 			layoutIDs = append(layoutIDs, t.layout)
 		}
+	}
+	for t := range d.moving { // they arrive in a window at once, and show their price there
+		layoutIDs = append(layoutIDs, t.layout)
 	}
 	d.mu.Unlock()
 	var syms []string
@@ -49,17 +60,41 @@ func (d *desktop) visibleSymbols() []string {
 	return syms
 }
 
-// refreshQuotes asks for the visible tabs' symbols once, and says whether any tab's price changed. With no
-// window to be seen it asks for nothing and drops every price.
-func (d *desktop) refreshQuotes(ctx context.Context) bool {
-	syms := d.visibleSymbols()
+// askQuotes asks for syms on a goroutine of its own and waits for the answer, for the timeout, or for ctx: the
+// app closing never waits for a source. It says whether a request was made; with one still under way, from a wait
+// that gave up, it makes none.
+func (d *desktop) askQuotes(ctx context.Context, syms []string) (reply map[string]shell.Quote, asked, ok bool) {
+	if !d.quoteBusy.CompareAndSwap(false, true) {
+		return nil, false, false
+	}
+	type result struct {
+		reply map[string]shell.Quote
+		err   error
+	}
+	rctx, cancel := context.WithTimeout(ctx, tabQuoteTimeout)
+	defer cancel()
+	ch := make(chan result, 1)
+	go func() {
+		defer d.quoteBusy.Store(false)
+		r, err := d.data.Quotes(rctx, syms)
+		ch <- result{r, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.reply, true, r.err == nil && ctx.Err() == nil
+	case <-rctx.Done():
+		return nil, true, false
+	}
+}
+
+// refresh asks for syms once and says whether any tab's price changed, and whether it made a request. With no
+// symbol to ask for, no window can be seen: nothing is asked and every price is dropped.
+func (d *desktop) refresh(ctx context.Context, syms []string) (changed, asked bool) {
 	next := map[string]shell.TabTitle{}
 	if len(syms) > 0 {
-		rctx, cancel := context.WithTimeout(ctx, tabQuoteTimeout)
-		reply, err := d.data.Quotes(rctx, syms)
-		cancel()
-		if err != nil || ctx.Err() != nil {
-			return false // the prices there are stay until the next request answers
+		reply, asked, ok := d.askQuotes(ctx, syms)
+		if !ok {
+			return false, asked // the prices there are stay until a request answers
 		}
 		for _, sym := range syms {
 			if q, ok := reply[sym]; ok {
@@ -69,26 +104,53 @@ func (d *desktop) refreshQuotes(ctx context.Context) bool {
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return false, true
+	}
 	was := d.tabQuote.Load()
 	if was != nil && maps.Equal(*was, next) || was == nil && len(next) == 0 {
-		return false
+		return false, len(syms) > 0
 	}
 	d.tabQuote.Store(&next)
-	return true
+	return true, len(syms) > 0
 }
 
-// startTabQuotes starts the request loop. It asks at once, then every every, and when pokeQuotes says the
-// symbols or the windows changed.
+// refreshQuotes asks for the visible tabs' symbols once, and says whether any tab's price changed.
+func (d *desktop) refreshQuotes(ctx context.Context) bool {
+	changed, _ := d.refresh(ctx, d.visibleSymbols())
+	return changed
+}
+
+// startTabQuotes starts the request loop: a request at once, then one every every, and one soon after the symbols
+// to ask for change (a tab arrives or changes its symbol, a window comes back into view), never closer than
+// tabQuoteGap to the one before. A poke only makes the loop look at once.
 func (d *desktop) startTabQuotes(every time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.quotesStop, d.quotesDone, d.quotePoke = cancel, make(chan struct{}), make(chan struct{}, 1)
+	gap, poll := d.quoteGap, tabQuotePoll
+	if gap == 0 {
+		gap = tabQuoteGap
+	}
+	poll = min(poll, gap)
 	go func() {
 		defer close(d.quotesDone)
-		tick := time.NewTicker(every)
+		var last time.Time
+		var lastSyms []string
+		started := false
+		tick := time.NewTicker(poll)
 		defer tick.Stop()
 		for {
-			if d.refreshQuotes(ctx) {
-				d.wake() // the strips are drawn again with the new prices
+			now := time.Now()
+			syms := d.visibleSymbols()
+			due := !started || now.Sub(last) >= every || !slices.Equal(syms, lastSyms)
+			if due && (len(syms) == 0 || !started || now.Sub(last) >= gap) {
+				changed, asked := d.refresh(ctx, syms)
+				if asked || len(syms) == 0 {
+					last, lastSyms, started = time.Now(), syms, true
+				}
+				if changed {
+					d.wake() // the strips are drawn again with the new prices
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -100,7 +162,7 @@ func (d *desktop) startTabQuotes(every time.Duration) {
 	}()
 }
 
-// stopTabQuotes ends the request loop and waits for it.
+// stopTabQuotes ends the request loop and waits for it, which never waits for a source (askQuotes).
 func (d *desktop) stopTabQuotes() {
 	if d.quotesStop == nil {
 		return
@@ -109,7 +171,7 @@ func (d *desktop) stopTabQuotes() {
 	<-d.quotesDone
 }
 
-// pokeQuotes asks the loop to ask again soon: a window came back or a tab's symbol changed. It never blocks.
+// pokeQuotes makes the loop look again now: a window came back or a tab's symbol changed. It never blocks.
 func (d *desktop) pokeQuotes() {
 	select {
 	case d.quotePoke <- struct{}{}:

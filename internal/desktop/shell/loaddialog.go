@@ -289,7 +289,7 @@ func (s *Shell) loadRow(gtx layout.Context, row int, st kit.RowState) layout.Dim
 		second += " (" + t + ")"
 	}
 	size := gtx.Dp(loadDeleteSize)
-	room := gtx.Constraints.Max.X - size - gtx.Dp(loadTrashGap)
+	room := gtx.Constraints.Max.X - size - gtx.Dp(loadTrashGap) // the text stops short of where the trash would be
 	tg := gtx
 	tg.Constraints = layout.Constraints{Max: image.Pt(max(0, room), gtx.Constraints.Max.Y)}
 	h1, h2 := th.Measure(gtx, "", kit.Roomy).Y, th.Measure(gtx, "", kit.Small).Y
@@ -304,7 +304,8 @@ func (s *Shell) loadRow(gtx layout.Context, row int, st kit.RowState) layout.Dim
 		b := &d.del
 		b.Label = "Delete " + r.name
 		d.delOf = r.id
-		x, y := gtx.Constraints.Max.X-size, (gtx.Constraints.Max.Y-size)/2
+		// In the column of the header's sort button: the row's own width is Pad short of the dialog's at each side.
+		x, y := gtx.Constraints.Max.X+gtx.Dp(loadRowPad)-gtx.Dp(dialogPadding)-gtx.Dp(loadSortBox)/2-size/2, (gtx.Constraints.Max.Y-size)/2
 		m = op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		if b.Hovered() && !st.Selected { // on the open row the inverted icon is on the fill, which a hover would hide it in
 			kit.Fill(gtx, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(loadDeleteR), th.Hover)

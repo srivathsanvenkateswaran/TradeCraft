@@ -367,3 +367,46 @@ func TestPickingHidesTheCrosshair(t *testing.T) {
 		t.Error("the crosshair didn't come back")
 	}
 }
+
+// With a tool armed the pick still takes the click first: it picks, and puts no point.
+func TestThePickTakesTheClickBeforeAnArmedTool(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	c.ArmTool("trend")
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(600, 300)
+	m.click(600, 300)
+	if _, ok := c.PickedBar(); !ok {
+		t.Error("the click with a tool armed didn't pick")
+	}
+	if c.PickingBar() {
+		t.Error("still picking after the click")
+	}
+}
+
+// While picking the pointer is hidden whatever is armed, as the scissors are drawn in its place.
+func TestThePickDrawsScissorsWithAToolArmed(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	c.ArmTool("trend")
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(600, 300)
+	if c.pointerMode.drawn.Empty() {
+		t.Error("no scissors with a tool armed, while the pointer is hidden")
+	}
+}
+
+// The crosshair's "+" button isn't there while the charts pick, and a press where it was picks.
+func TestPickingHidesThePlusButton(t *testing.T) {
+	m := plusMouse(t)
+	c := m.c
+	m.hover(400, 300)
+	if !c.plus.on {
+		t.Fatal("the test chart has no plus button to start with")
+	}
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(401, 300)
+	if c.plus.on {
+		t.Errorf("the plus button is at %v while picking", c.plus.box)
+	}
+}

@@ -218,3 +218,25 @@ func TestTheLayoutsRowsAreInsideTheirFill(t *testing.T) {
 		t.Errorf("the title is at %d and the name at %d", title.Min.X, a.Min.X)
 	}
 }
+
+// The row's trash is under the header's sort button, not 54 dp in from the dialog's side.
+func TestTheTrashIsUnderTheSortButton(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"utc":true},`+threeLayouts[1:])
+	ts.openLoad(t)
+	card := ts.book.load.dialog.Rect()
+	b, _ := findIn(ts.w, card, "Beta")
+	ts.w.Move(float32(b.Min.X+40), float32(b.Min.Y+8))
+	ts.w.Frame()
+	ts.w.Frame()
+	trash, ok := ts.w.FindButton("Delete Beta")
+	if !ok {
+		t.Fatal("no trash under the pointer")
+	}
+	sort, ok := ts.w.FindButton("Sort")
+	if !ok {
+		t.Fatal("no sort button")
+	}
+	if d := (trash.Min.X+trash.Max.X)/2 - (sort.Min.X+sort.Max.X)/2; d < -1 || d > 1 {
+		t.Errorf("the trash %v and the sort button %v aren't in one column", trash, sort)
+	}
+}

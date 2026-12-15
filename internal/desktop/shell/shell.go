@@ -33,8 +33,10 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
@@ -85,6 +87,9 @@ type Config struct {
 	// (link.go, SetLinkColor). nil in the page, which has no tabs.
 	Link      *Link
 	LinkColor string
+	// TabPrice is whether the shell publishes the close of its replay for a tab strip (TabReplayPrice). Only the
+	// desktop has one.
+	TabPrice bool
 	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
@@ -105,6 +110,7 @@ type Config struct {
 // when the window goes.
 type Shell struct {
 	tabReplay atomic.Pointer[string] // TabReplayPrice
+	closing   bool                   // PrepareClose: the frame ends with the normal pointer
 	cfg       Config
 
 	shaper *text.Shaper
@@ -354,6 +360,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
+	if s.closing {
+		defer clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops).Pop()
+		pointer.CursorDefault.Add(gtx.Ops) // over what the charts hid it with
+	}
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
 	s.forEachSlot(func(sl *slot) {
 		if !s.hidden(sl) {
@@ -363,8 +373,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
-	if s.publishTabReplay() {
-		gtx.Execute(op.InvalidateCmd{}) // the strip is drawn before the shell: it shows the price in the next frame
+	if s.cfg.TabPrice && s.publishTabReplay() && !s.rp.sess.Playing {
+		// The strip is drawn before the shell, so it shows the price in the next frame. While playing that is
+		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	return layout.Dimensions{Size: size}
 }

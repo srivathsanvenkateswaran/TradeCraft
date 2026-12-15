@@ -89,6 +89,11 @@ type replayBar struct {
 	// can be; over is also the tag of the wheel's handler.
 	scroll, most int
 	over         bool
+	// left and right are the arrows at the group's ends, as the header has them, shown while the pointer is over
+	// the bar; focused is the button that had the keyboard at the last frame, which is scrolled into view when it
+	// gets it.
+	left, right kit.Area
+	focused     *kit.Area
 }
 
 // replayFade is how wide the group's fade is at an end that has more behind it, 50 dp as TradingView's (35.4).
@@ -392,6 +397,8 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		}
 		barFill(gtx, th, box, a, false, cols)
 	}
+	var reveal func(a *kit.Area, x, w int) // set where the group is placed
+	var focused *kit.Area
 	iconButton := func(a *kit.Area, ic *icons.Icon, x int, disabled, filled bool) int {
 		w := dp(replayButton)
 		a.Disabled = disabled
@@ -407,6 +414,7 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 			t.Pop()
 			a.Layout(gtx, th, box.Size(), barRadius)
 		})
+		reveal(a, x, w)
 		return x + w
 	}
 	// textW is the width of a labelled button.
@@ -444,6 +452,7 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 			}
 			a.Layout(gtx, th, box.Size(), barRadius)
 		})
+		reveal(a, x, w)
 		return x + w
 	}
 	separator := func(x int) int {
@@ -484,6 +493,14 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 	viewMax := exitX - dp(replayLeft)
 	room := viewMax - dp(replayLeft)
 	b.most = max(0, total-room)
+	// An arrow moves the group by what shows of it between the arrows' places.
+	page := max(1, room-2*dp(scrollWidth))
+	for b.left.Clicked(gtx) {
+		b.scroll -= page
+	}
+	for b.right.Clicked(gtx) {
+		b.scroll += page
+	}
 	b.scroll = max(0, min(b.scroll, b.most))
 	s.replayWheel(gtx)
 	x := max(dp(replayLeft), min((r.Dx()-total)/2, viewMax-total))
@@ -491,6 +508,27 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		x = dp(replayLeft) - b.scroll
 	}
 	group := clip.Rect(image.Rect(0, 0, viewMax, h)).Push(gtx.Ops)
+	// reveal scrolls a button that just got the keyboard, at x and w wide in the window, in between the arrows.
+	reveal = func(a *kit.Area, x, w int) {
+		if !a.Focused() {
+			return
+		}
+		focused = a
+		if b.focused == a || b.most == 0 {
+			return
+		}
+		edge := dp(scrollWidth)
+		to := b.scroll
+		if x < edge {
+			to += x - edge
+		} else if x+w > viewMax-edge {
+			to += x + w - (viewMax - edge)
+		}
+		if to = max(0, min(to, b.most)); to != b.scroll {
+			b.scroll = to
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
 
 	none := !rp.has
 	b.pick.Disabled = false
@@ -509,6 +547,7 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		t.Pop()
 		b.pick.Layout(gtx, th, box.Size(), barRadius)
 	})
+	reveal(&b.pick, x, pickW)
 	x += pickW
 	b.start.Open = b.startMenu.IsOpen(&s.host)
 	off(x, func() {
@@ -517,6 +556,7 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		chevron(gtx, box, b.start.Open, th.Text)
 		b.start.Layout(gtx, th, box.Size(), barRadius)
 	})
+	reveal(&b.start, x, dp(replayCaret))
 	x += dp(replayCaret)
 	x = separator(x)
 	playIcon, playName := icons.ReplayPlay, "Play"
@@ -559,6 +599,21 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 			fade(image.Rect(viewMax-w, 0, viewMax, h), th.Bg, clear, false)
 		}
 	}
+	if b.most > 0 && b.over {
+		arrow := image.Pt(dp(scrollWidth), bh)
+		b.left.Label, b.right.Label = "Scroll left", "Scroll right"
+		if b.scroll > 0 {
+			t := op.Offset(image.Pt(0, oy)).Push(gtx.Ops)
+			scrollArrow(gtx, th, &b.left, arrow, -1, cols.scrollFill)
+			t.Pop()
+		}
+		if b.scroll < b.most {
+			t := op.Offset(image.Pt(viewMax-arrow.X, oy)).Push(gtx.Ops)
+			scrollArrow(gtx, th, &b.right, arrow, 1, cols.scrollFill)
+			t.Pop()
+		}
+	}
+	b.focused = focused
 	group.Pop()
 	// The exit is at the far right.
 	iconButton(&b.exit, icons.Close, r.Dx()-dp(replayLeft)-dp(replayButton), false, false)
@@ -575,6 +630,7 @@ func (s *Shell) replayWheel(gtx layout.Context) {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: &b.over, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel | pointer.Scroll,
 			ScrollX: pointer.ScrollRange{Min: -b.scroll, Max: b.most - b.scroll},
+			ScrollY: pointer.ScrollRange{Min: -b.scroll, Max: b.most - b.scroll},
 		})
 		if !ok {
 			break
@@ -589,7 +645,12 @@ func (s *Shell) replayWheel(gtx layout.Context) {
 		case pointer.Leave, pointer.Cancel:
 			b.over = false
 		case pointer.Scroll:
-			b.scroll = max(0, min(b.scroll+int(math.Round(float64(e.Scroll.X))), b.most))
+			// The vertical wheel moves it too, as a mouse that has no horizontal one needs.
+			d := e.Scroll.X
+			if d == 0 {
+				d = e.Scroll.Y
+			}
+			b.scroll = max(0, min(b.scroll+int(math.Round(float64(d))), b.most))
 		}
 	}
 }

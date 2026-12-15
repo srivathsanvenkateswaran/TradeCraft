@@ -95,7 +95,10 @@ type deskTab struct {
 	name  string // the layout's name alone, for the window's title
 	sym   string // the active chart's symbol as a tab writes it: without its exchange
 	// symFull is the symbol as the state has it, which quotes are asked for by.
-	symFull  string
+	symFull string
+	// replays is whether the layout has a replay saved for its active chart: its price is the cut's, which only
+	// its shell knows, so that a tab whose shell has not said it shows none.
+	replays  bool
 	unsaved  bool
 	labelGen uint64
 	labelFor string
@@ -127,10 +130,11 @@ type deskWindow struct {
 	ask     closeQuestion // closequestion.go
 	title   string        // the window's title as it was last set
 
-	postMu sync.Mutex
-	posted []func()
-	gone   bool        // closed: nothing more is laid out
-	dead   atomic.Bool // gone, for the goroutines that post to it
+	postMu          sync.Mutex
+	posted          []func()
+	closeAfterFrame bool        // closeWindow waits for a frame that shows the pointer
+	gone            bool        // closed: nothing more is laid out
+	dead            atomic.Bool // gone, for the goroutines that post to it
 }
 
 // post leaves fn for the window's goroutine, which runs it at its next event, and wakes it.
@@ -258,6 +262,11 @@ func (w *deskWindow) layout(gtx layout.Context) {
 		return
 	}
 	w.showTitle(t)
+	if w.closeAfterFrame {
+		w.closeAfterFrame = false
+		w.closeWindow() // the frame has drawn the normal pointer
+		return
+	}
 	if id := sh.LayoutID(); id != t.layout {
 		// The tab opened, made or copied another layout, or its own was deleted elsewhere.
 		w.d.mu.Lock()
@@ -329,7 +338,7 @@ func (w *deskWindow) prefs() shell.WindowPrefs {
 // newShell makes a tab's shell on the process's state, data and preferences, bound to the tab's layout.
 func (d *desktop) newShell(t *deskTab) *shell.Shell {
 	sh := shell.New(shell.Config{
-		State: d.state, Data: d.data, SharedPrefs: d.prefs,
+		State: d.state, Data: d.data, SharedPrefs: d.prefs, TabPrice: true,
 		GOOS: runtime.GOOS, Now: time.Now, OpenURL: server.OpenBrowser,
 		Wake: func() {
 			if w := t.win.Load(); w != nil {

@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
@@ -25,13 +24,13 @@ type TabTitle struct {
 func TabSymbol(symbol string) string { return ticker(symbol) }
 
 // QuoteTab is the tab's parts for a quote of symbol, and false for one that has no price: a symbol that can't
-// be quoted shows none. The price has as many decimals as it needs, at least 2.
+// be quoted shows none. The price is the watchlist's text of it (priceText), so that the tab, the watchlist and the title agree.
 func QuoteTab(symbol string, q Quote) (TabTitle, bool) {
 	p := TabTitle{Symbol: ticker(symbol)}
 	if q.Err != "" || math.IsNaN(q.Price) || math.IsInf(q.Price, 0) {
 		return p, false
 	}
-	p.Price = signed(scale.Conv{Fixed: true, Decimals: decimalsOf(q.Price)}.PriceLabel(q.Price))
+	p.Price = signed(priceText(symbol, q.Price)) // the watchlist's text of it
 	if pct := math.Round(q.ChangePct*100) / 100; !math.IsNaN(pct) && !math.IsInf(pct, 0) {
 		p.Change = strconv.FormatFloat(math.Abs(pct), 'f', -1, 64) + "%"
 		switch {
@@ -42,14 +41,6 @@ func QuoteTab(symbol string, q Quote) (TabTitle, bool) {
 		}
 	}
 	return p, true
-}
-
-// decimalsOf is how many decimals write v exactly, from 2 to 8.
-func decimalsOf(v float64) int {
-	s := strconv.FormatFloat(math.Abs(v), 'f', 8, 64)
-	s = strings.TrimRight(s, "0")
-	d := len(s) - strings.IndexByte(s, '.') - 1
-	return min(max(d, 2), 8)
 }
 
 // TabReplayPrice is the close of the bar the active chart's replay is cut at, written as a tab writes a price,
@@ -71,7 +62,7 @@ func (s *Shell) publishTabReplay() bool {
 	if s.active < len(s.slots) {
 		if sl := s.slots[s.active]; s.replaying(sl) {
 			if c, ok := replayClose(sl); ok {
-				text := signed(scale.Conv{Fixed: true, Decimals: decimalsOf(c)}.PriceLabel(c))
+				text := signed(scale.Conv{Fixed: true, Decimals: sl.chart.Decimals()}.PriceLabel(c)) // as the chart writes it
 				next = &text
 			}
 		}

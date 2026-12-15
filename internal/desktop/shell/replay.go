@@ -153,8 +153,30 @@ func (s *Shell) startPicking() {
 	}
 	for i, sl := range s.slots {
 		on := rp.sess.All || i == rp.pickChart
+		sl.chart.ArmTool("") // the pick takes the next click, not a drawing tool
 		sl.chart.PickBarWith(chart.BarPick{On: on, Line: on, DimRight: on})
 	}
+}
+
+// Picking is whether the charts wait for a pick of the replay's start.
+func (s *Shell) Picking() bool { return s.rp.picking }
+
+// PrepareClose makes the next frame one that leaves no hidden pointer behind: the charts stop picking, and the
+// frame ends with the normal pointer over the whole window. Gio hides the pointer for the whole process, and a
+// window that goes while it is hidden may leave it so. It says whether anything was hidden, so that the next
+// frame is needed. It is for the window's goroutine.
+func (s *Shell) PrepareClose() bool {
+	hidden := s.rp.picking
+	if hidden {
+		s.endPicking()
+	}
+	if s.chart != nil {
+		if c := s.chart.Cursor(); c == chart.CursorDot || c == chart.CursorEraser {
+			hidden = true
+		}
+	}
+	s.closing = hidden
+	return hidden
 }
 
 // endPicking ends the charts' wait for a pick.

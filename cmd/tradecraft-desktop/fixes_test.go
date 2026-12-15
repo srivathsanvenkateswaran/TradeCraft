@@ -596,3 +596,36 @@ func TestCloseAllCountsWhatGoesOutOfSight(t *testing.T) {
 		t.Errorf("under the question the menu made %d tabs and %d windows", len(w1.tabs), len(d.wins))
 	}
 }
+
+// A window closed while its charts pick a replay's start leaves the picking, and draws a frame with a normal
+// pointer, before it goes: Gio hides the pointer for the whole process, and a window that goes without drawing one
+// would leave it hidden.
+func TestAWindowClosedWhilePickingShowsThePointerFirst(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.goos = "darwin"
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	r, ok := s.FindButton("Replay")
+	if !ok {
+		t.Fatal("no Replay button")
+	}
+	s.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+	s.Frame()
+	sh := w.shell()
+	if !sh.Picking() {
+		t.Fatal("the charts aren't picking")
+	}
+	w.requestClose()
+	if sh.Picking() {
+		t.Error("the window closes while its charts still pick")
+	}
+	if m.made()[0].closed {
+		t.Error("the window closed before a frame drew a normal pointer")
+	}
+	s.Frame()
+	s.Frame()
+	if !m.made()[0].closed {
+		t.Error("the window didn't close after the frame")
+	}
+}

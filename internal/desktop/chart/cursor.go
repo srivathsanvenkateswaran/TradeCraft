@@ -89,7 +89,7 @@ func (c *Chart) modeCursor(pricePane bool) pointer.Cursor {
 // not over a drawing, where the drawing's pointer shows.
 func (c *Chart) drawPointer(gtx layout.Context, f *frame) {
 	c.pointerMode.drawn = image.Rectangle{}
-	if f.hover < 0 || !c.hovering || c.drawIn.tool != "" {
+	if f.hover < 0 || !c.hovering || c.drawIn.tool != "" && !c.pick.line {
 		return
 	}
 	if c.pick.line {

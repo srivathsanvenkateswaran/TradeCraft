@@ -162,10 +162,13 @@ type desktop struct {
 	stopState func()
 	// tabQuote is the tabs' prices by symbol, as the last quote request brought them (tabquotes.go); the map is
 	// never changed once it is stored. quotesStop ends the request loop, which quotesDone says has ended.
-	tabQuote   atomic.Pointer[map[string]shell.TabTitle]
-	quotePoke  chan struct{}
-	quotesStop context.CancelFunc
-	quotesDone chan struct{}
+	tabQuote    atomic.Pointer[map[string]shell.TabTitle]
+	quoteBusy   atomic.Bool             // a request for the tabs' prices is under way (tabquotes.go)
+	quoteGap    time.Duration           // the least time between two of them, tabQuoteGap when 0
+	visibleView func(view uintptr) bool // visible.Visible, replaced in tests
+	quotePoke   chan struct{}
+	quotesStop  context.CancelFunc
+	quotesDone  chan struct{}
 
 	raise     raiser
 	quit      atomic.Bool
@@ -238,7 +241,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
+	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{}, visibleView: visible.Visible,
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.

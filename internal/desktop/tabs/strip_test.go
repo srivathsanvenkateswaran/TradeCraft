@@ -302,3 +302,21 @@ func TestTheTagColours(t *testing.T) {
 		}
 	}
 }
+
+// A part of a title that has no room for a letter and its "…" is left out, not drawn as a dot or two (35.5).
+func TestNoClippedEllipsisInATitle(t *testing.T) {
+	for width := 300; width <= 900; width += 7 {
+		s := newStrip(t, width, 1, macInsets, "")
+		s.tabs = []Tab{
+			{Title: "SPX / Day", Symbol: "SPX", Price: "5,890.10", Change: "0.04%", Dir: 1, Name: "Day"},
+			{Title: "AAPL / Swing", Symbol: "AAPL", Price: "189.30", Change: "1.12%", Dir: -1, Name: "Swing"},
+			{Title: "NVDA / Scalp", Symbol: "NVDA", Price: "131.20", Change: "0.80%", Dir: 1, Name: "Scalp", Unsaved: true},
+		}
+		s.w.Frame()
+		for _, tx := range s.w.Texts() {
+			if n := len([]rune(tx.Text)); n >= 4 && tx.Bounds.Dx() > 0 && tx.Bounds.Dx() < 14 {
+				t.Errorf("width %d: %q is drawn %d px wide", width, tx.Text, tx.Bounds.Dx())
+			}
+		}
+	}
+}

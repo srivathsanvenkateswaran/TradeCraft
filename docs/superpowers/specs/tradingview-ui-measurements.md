@@ -3408,7 +3408,7 @@ The window page `app/window/index.html` and the tab menu page; one tab. Replaces
 | The pointer while picking a replay start | the crosshair is hidden and a pair of scissors of our own is drawn at the line | the pointer can be hidden and drawn (Gio's CursorNone), and TradingView's cursor image isn't copied |
 | The replay's update interval | "Auto" where TradingView shows "D" | TradeCraft's Auto steps by the chart's interval, or the largest that divides all charts' |
 | Every tab's price | one request every 5 s for the distinct symbols of the tabs in visible windows; none while every window is hidden or minimised | TradingView Desktop's own refresh rate wasn't measured (P) |
-| A tab's price in a replay | the replay's last bar's close, with no change | the change would have to be read from the day before the cut, which a tab doesn't load |
+| A tab's price in a replay | the replay's last bar's close, with no change, one step behind the chart while playing | the change would have to be read from the day before the cut, which a tab doesn't load |
 | Layouts dialog, the sort button's mark | an arrow with three lines, drawn here | no icon is copied |
 
 ## Not seen
