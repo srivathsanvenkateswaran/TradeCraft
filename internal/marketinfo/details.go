@@ -33,7 +33,13 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 			d.NextChange = next
 		}
 	}
-	if chart, err := providers.GetCandles(ctx, sym.ID, "1D", 31); err == nil && len(chart.Candles) > 0 {
+	chart, err := providers.GetCandles(ctx, sym.ID, "1D", 31)
+	if err == nil && len(chart.Candles) == 0 {
+		err = statusError(404, "no bars")
+	}
+	if err != nil {
+		d.Missing = priceMissing(sym, class, err)
+	} else {
 		c := chart.Candles
 		last := c[len(c)-1]
 		d.Price, d.Volume, d.Fresh = last.Close, last.Volume, chart.Freshness
@@ -52,10 +58,24 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		coinDetails(ctx, sym, &d)
 	case class == providers.USStock:
 		stockDetails(ctx, sym, &d)
-	case class == providers.INStock:
+	case class == providers.INStock && d.Missing == nil:
 		d.Missing = lacking("Key stats for Indian stocks", "No free official source has fundamentals for Indian stocks yet.", "")
 	}
 	return d, nil
+}
+
+// priceMissing says why a symbol has no price: its chart's sources rest, and until when, or what they said.
+func priceMissing(sym providers.Symbol, class providers.AssetClass, err error) *market.Missing {
+	var s served[struct{}]
+	for _, id := range chainOf(class, providers.Bars, true) {
+		if r, ok := providers.RestOf(id); ok {
+			s.rests = append(s.rests, r)
+		}
+	}
+	if len(s.rests) == 0 {
+		s.failed = []string{providers.RedactText(err.Error())}
+	}
+	return s.missing("The price of "+sym.ID, "", "")
 }
 
 // typeOf is the kind of instrument s is, as the details show it.
@@ -125,7 +145,9 @@ func stockDetails(ctx context.Context, sym providers.Symbol, d *market.Details) 
 	}, func(p profile) bool { return p.Name == "" && len(p.Stats) == 0 })
 	p := got.value
 	if got.by == "" {
-		d.Missing = got.missing("Key stats for "+t, "No source has key stats for "+t+".", "finnhub")
+		if d.Missing == nil {
+			d.Missing = got.missing("Key stats for "+t, "No source has key stats for "+t+".", "finnhub")
+		}
 		return
 	}
 	d.Name, d.Exchange, d.Sector, d.Industry, d.Stats = p.Name, p.Exchange, p.Sector, p.Industry, p.Stats
@@ -278,7 +300,9 @@ func coinDetails(ctx context.Context, sym providers.Symbol, d *market.Details) {
 		},
 	}, nil)
 	if got.by == "" {
-		d.Missing = got.missing("Figures for "+coin, "No source has figures for "+coin+".", "")
+		if d.Missing == nil {
+			d.Missing = got.missing("Figures for "+coin, "No source has figures for "+coin+".", "")
+		}
 		return
 	}
 	c := got.value

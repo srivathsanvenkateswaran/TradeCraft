@@ -214,6 +214,27 @@ func TestDetailsForAStock(t *testing.T) {
 	}
 }
 
+// Without a price the details say why: the chart's sources rest, and until when.
+func TestDetailsWithoutAPriceSayWhy(t *testing.T) {
+	l, _ := localWith(t, nil, "nasdaq summary", "nasdaq info")
+	until := time.Now().Add(time.Minute).Truncate(time.Second)
+	for _, id := range []string{"nasdaq", "yahoo"} {
+		providers.ActiveLimiter().Rest(id, until, "made up")
+	}
+	d, err := l.Details(context.Background(), "US:AAPL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Price != 0 || d.Missing == nil || d.Missing.What != "The price of US:AAPL" || !d.Missing.Until.Equal(until) || !strings.Contains(d.Missing.Why, "resting") {
+		t.Errorf("%+v %+v", d, d.Missing)
+	}
+	// A forex pair with no source answering says so too.
+	d, err = l.Details(context.Background(), "FX:EURUSD")
+	if err != nil || d.Missing == nil || d.Missing.What != "The price of FX:EURUSD" {
+		t.Errorf("%+v, %v", d, err)
+	}
+}
+
 func TestDetailsForACoin(t *testing.T) {
 	l, _ := localWith(t, nil, "coingecko sol")
 	d, err := l.Details(context.Background(), "BINANCE:SOLUSDT")
