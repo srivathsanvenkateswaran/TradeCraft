@@ -624,3 +624,47 @@ func writeRelease(t *testing.T, js string) string {
 	}
 	return path
 }
+
+// A picture below the first screen is fetched when the visitor gets near it. Until it has arrived its frame
+// has the picture's size, from the width and height in the page, and the app's dark backdrop, so the visitor
+// sees a window that is filling in and never an empty box that jumps open. The first picture isn't put off.
+func TestAPictureThatLoadsLateHasItsSizeAndBackdrop(t *testing.T) {
+	css, err := os.ReadFile(filepath.Join(siteDir, "style.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?s)\.app-dark\s*\{[^}]*background:\s*#0[0-9a-f]{5};`).Match(css) {
+		t.Error("style.css gives .app-dark no dark backdrop")
+	}
+	if !regexp.MustCompile(`(?s)(\.shot img,\s*\.browser img|\.browser img,\s*\.shot img)\s*\{[^}]*height:\s*auto;`).Match(css) {
+		t.Error("style.css doesn't keep a picture's proportions")
+	}
+	figure := regexp.MustCompile(`(?s)<figure class="([^"]*)">(.*?)</figure>`)
+	img := regexp.MustCompile(`<img\b([^>]*)>`)
+	for name, page := range pages(t) {
+		var late, first int
+		for _, f := range figure.FindAllStringSubmatch(page, -1) {
+			for _, m := range img.FindAllStringSubmatch(f[2], -1) {
+				for _, want := range []string{` width="`, ` height="`, ` alt="`} {
+					if !strings.Contains(m[1], want) {
+						t.Errorf("%s: <img%s> has no%s", name, m[1], strings.TrimSuffix(want, `="`))
+					}
+				}
+				if !strings.Contains(m[1], `loading="lazy"`) {
+					first++
+					continue
+				}
+				late++
+				if !slices.Contains(strings.Fields(f[1]), "app-dark") {
+					t.Errorf("%s: the frame %q of a picture that loads late has no backdrop", name, f[1])
+				}
+				if !strings.Contains(m[1], "-dark.png") && !strings.Contains(m[1], `src="img/web.png"`) {
+					t.Errorf("%s: <img%s> has the dark backdrop and isn't a dark picture", name, m[1])
+				}
+			}
+		}
+		if n := len(img.FindAllString(page, -1)); first != 1 || late != 2 || n != 3 {
+			t.Errorf("%s: %d pictures, %d at once and %d late in their frames; want 3, 1 and 2", name, n, first, late)
+		}
+	}
+}

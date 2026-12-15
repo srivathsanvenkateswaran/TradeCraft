@@ -436,6 +436,12 @@ h1 {
   border-radius: 13px;
 }
 
+/* The frame of a picture of the dark app. It has the picture's size from the page and the app's own
+   backdrop, so one that is still on its way looks like a window filling in. */
+.app-dark {
+  background: #0c0c0c;
+}
+
 .hero .shot {
   margin-top: 60px;
 }

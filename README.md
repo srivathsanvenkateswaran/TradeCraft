@@ -1,14 +1,12 @@
 # TradeCraft
 
-A trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart. The project's page, with the download for your system, is https://srivathsanvenkateswaran.github.io/TradeCraft/; it is served once GitHub Pages is switched on for this repository, and until the first release it says how to build from source.
+A trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
 
 The server is a single Go binary. The UI is plain HTML, CSS and JavaScript served from that binary, so there is no Node.js, no `npm install` and no build step for the front end. Your watchlists, drawings, alerts and paper account are plain JSON files in the `data` folder, on your machine.
 
 There is also a desktop app (preview): the same data folder in a native window drawn in Go, with the look of TradingView Desktop. See [Desktop app](#desktop-app-preview) below. The same window also runs in your browser, at `/app`: see [The same app in the browser](#the-same-app-in-the-browser-preview).
 
 ## Download
-
-The [project's page](https://srivathsanvenkateswaran.github.io/TradeCraft/) offers the download for your system and lists every file of the latest release with its size. What follows is the same list by file name.
 
 Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the Mac app (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The Windows and Linux packages of the desktop app come in later pull requests.
 
@@ -618,7 +616,7 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `build/webbench` | A server with 50,000 bars for measuring the page in a browser |
 | `internal/version` | The one version and commit every binary prints with `-version`, set by the release build with `-ldflags "-X tradecraft/internal/version.Version=… -X tradecraft/internal/version.Commit=…"` |
 | `build/release`, `.github/workflows/release.yml` | The release: asset names, the expected list, checksums and `build-info.json` (`build/release`), and the workflow that builds, checks and drafts it ([docs/releasing.md](docs/releasing.md)) |
-| `site/`, `build/site`, `.github/workflows/publish.yml` | The project's page: a template, one stylesheet, one script (`pick.js`, which puts the visitor's download first) and pictures of the app drawn from generated bars. `build/site` fills it from the latest stable release and `publish.yml` deploys it to GitHub Pages ([below](#the-projects-page)) |
+| `site/`, `build/site`, `.github/workflows/publish.yml` | The project's page: a template, one stylesheet, one script (`pick.js`, which puts the visitor's download first) and pictures of the app drawn from generated bars. `build/site` fills it from the latest stable release and `publish.yml` deploys it to GitHub Pages once that is switched on ([below](#the-projects-page)) |
 | `build/notices`, `internal/notices` | The generator of the third-party licences and the package that embeds what it writes |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
@@ -638,7 +636,7 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 ### The project's page
 
-`site/` is the page at https://srivathsanvenkateswaran.github.io/TradeCraft/. It is plain HTML and CSS with the system's fonts, and it asks no other host for anything: no web fonts, no analytics, no trackers, and a content security policy that says so. Every download is a plain link in the page. `site/pick.js` only decides which one the top of the page shows first, from what the browser says of its system; a phone, a tablet or an unknown system gets the list.
+`site/` is the project's page, which GitHub Pages will serve at `srivathsanvenkateswaran.github.io/TradeCraft/` once it is switched on for this repository; until then that address answers 404, so nothing here links it. It is plain HTML and CSS with the system's fonts, and it asks no other host for anything: no web fonts, no analytics, no trackers, and a content security policy that says so. Every download is a plain link in the page. `site/pick.js` only decides which one the top of the page shows first, from what the browser says of its system; a phone, a tablet or an unknown system gets the list.
 
 ```bash
 go run ./build/site -out _site                 # the page before any release: how to build from source

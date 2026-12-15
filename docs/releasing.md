@@ -26,6 +26,7 @@ Before the first release, for the page:
 
 - Draw the pictures again in the golden image, `build/golden/run.sh -shots site/img`, look at each and commit them with `site/img/MANIFEST`. The committed ones say in MANIFEST which system drew them, and those from a Mac's renderer are stand-ins.
 - Switch Pages on: Settings › Pages › Source "GitHub Actions". That is the owner's to do. Then run `publish` by hand once and open the page.
+- Once the page answers, put its address, https://srivathsanvenkateswaran.github.io/TradeCraft/, into `README.md` in two places: at the end of the first paragraph ("The project's page, with the download for your system, is …"), and as the first lines under "## Download", above the table of files. Make the mention under "The project's page" a link and take out its sentence about the 404. The README leaves the address out until then, because a link that answers 404 is worse than none.
 
 ## A dry run
 

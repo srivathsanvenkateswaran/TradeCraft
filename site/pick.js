@@ -8,9 +8,13 @@ export function pick({ ua = "", platform = "", arch = "", touch = 0 } = {}) {
   const none = { os: null, arch: null };
   const arm = arch === "arm" || /\b(aarch64|arm64)\b/i.test(ua);
   if (/Android|iPhone|iPad|iPod/i.test(ua) || /^(Android|iOS)$/i.test(platform)) return none;
-  if (/^macOS$/i.test(platform) || /Macintosh|Mac OS X/.test(ua)) {
-    // An iPad asking for desktop sites calls itself a Mac. Macs have no touch screen.
-    return touch > 1 ? none : { os: "macos", arch: "universal" };
+  if (/^macOS$/i.test(platform)) return { os: "macos", arch: "universal" };
+  if (/Macintosh|Mac OS X/.test(ua)) {
+    // An iPad asking for desktop sites calls itself a Mac. It is told apart by its touch screen's five
+    // points and by being Safari underneath, whatever the browser: Chrome, Edge and Firefox on a Mac name
+    // their own engines, so a Mac with a touch display keeps its download in them.
+    const safari = !/\b(Chrome|Chromium|Firefox|Edg)\//.test(ua);
+    return touch > 1 && safari ? none : { os: "macos", arch: "universal" };
   }
   if (/^Windows$/i.test(platform) || /Windows NT/.test(ua)) return { os: "windows", arch: arm ? "arm64" : "x64" };
   if (/^(Linux|Chrome OS|Chromium OS)$/i.test(platform) || /\b(Linux|CrOS)\b/.test(ua)) {

@@ -60,6 +60,18 @@ test("a phone or a tablet gets no download", () => {
   assert.deepEqual(pick({ ua: UA.macSafari, touch: 0 }), { os: "macos", arch: "universal" });
 });
 
+test("a Mac that reports touch points is still a Mac", () => {
+  const mac = { os: "macos", arch: "universal" };
+  // Chrome and Edge say "macOS" themselves, which no iPad's browser does.
+  assert.deepEqual(pick({ ua: UA.macChrome, platform: "macOS", touch: 10 }), mac);
+  // Every browser on an iPad is Safari underneath and says so; Chrome and Firefox on a Mac don't.
+  assert.deepEqual(pick({ ua: UA.macChrome, touch: 10 }), mac);
+  assert.deepEqual(pick({ ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0", touch: 1 }), mac);
+  assert.deepEqual(pick({ ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0", touch: 5 }), mac);
+  // One touch point is a pointing device, not an iPad's screen, which reports five.
+  assert.deepEqual(pick({ ua: UA.macSafari, touch: 1 }), mac);
+});
+
 test("a browser that says nothing, or something unknown, gets no download", () => {
   assert.deepEqual(pick({ ua: "" }), none);
   assert.deepEqual(pick({}), none);
