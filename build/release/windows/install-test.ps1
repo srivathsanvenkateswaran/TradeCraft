@@ -96,12 +96,8 @@ function Assert-Installed([string]$version) {
     $said = (& $exe -version | Out-String).Trim()
     Assert ($said -match "(^|\s)$([regex]::Escape($version))(\s|$)") "the installed exe says it is ${version}: $said"
     Assert (Test-Path $shortcut) 'the Start menu has the shortcut'
-    # In a process of its own: the shell's objects keep installed files open, and Windows Installer closes
-    # every program that holds one at the next upgrade, this script and the runner's console with it.
-    $id = & (Get-Process -Id $PID).Path -NoProfile -Command {
-        param($folder, $name)
-        (New-Object -ComObject Shell.Application).Namespace($folder).ParseName($name).ExtendedProperty('System.AppUserModel.ID')
-    } -args (Split-Path $shortcut), (Split-Path -Leaf $shortcut)
+    $link = (New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut)).ParseName((Split-Path -Leaf $shortcut))
+    $id = $link.ExtendedProperty('System.AppUserModel.ID')
     Assert ("$id" -eq $BundleId) "the shortcut's AppUserModelID is ${BundleId}: $id"
     $entries = @(Get-Entries)
     $entries | ForEach-Object { Write-Host "uninstall entry: $($_.Key)" }
@@ -217,8 +213,9 @@ Assert-Installed $ReleaseVersion
 Assert ((Invoke-Msi 'uninstall-release' "/x `"$Release`" /qn") -eq 0) 'the uninstall succeeds'
 Assert-Gone
 
-# The runner's own user is an administrator. This is the same MSI for one who isn't.
-Write-Host '--- A user without administrator rights'
+# The runner's own user is an administrator. This is the same MSI for one who isn't. Windows Server's default
+# policy (DisableMsi) lets only administrators install an unmanaged MSI, so this runs on Windows 10 and 11.
+function Test-StandardUser {
 $shared = New-Item -ItemType Directory -Force (Join-Path $env:PUBLIC 'tradecraft-test')
 Copy-Item $Release (Join-Path $shared 'tradecraft.msi')
 Set-Content (Join-Path $shared 'as-user.ps1') @'
@@ -245,7 +242,7 @@ $password = ConvertTo-SecureString -AsPlainText -Force ('Aa1!' + [guid]::NewGuid
 New-LocalUser $user -Password $password | Out-Null
 Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user -ErrorAction Ignore # Users
 icacls $shared /grant "${user}:(OI)(CI)M" | Out-Null
-$p = Start-Process (Get-Process -Id $PID).Path -PassThru -LoadUserProfile -WorkingDirectory $shared `
+$p = Start-Process (Get-Process -Id $PID).Path -PassThru -LoadUserProfile -UseNewEnvironment -WorkingDirectory $shared `
     -Credential ([pscredential]::new("$env:COMPUTERNAME\$user", $password)) `
     -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$shared\as-user.ps1`" -Shared `"$shared`""
 $null = $p.Handle
@@ -262,6 +259,11 @@ if (Test-Path $result) {
     Assert ($r['Entry'] -eq 1) 'the uninstall entry is under HKCU'
     Assert ($r['Uninstall'] -eq 0 -and $r['Left'] -eq $false) 'the uninstall succeeds'
 }
+}
+Write-Host '--- A user without administrator rights'
+$os = Get-CimInstance Win32_OperatingSystem
+if ($os.ProductType -eq 1) { Test-StandardUser }
+else { Write-Host "skipped: $($os.Caption) lets only administrators install an MSI" }
 
 if ($script:failed) { throw "FAILED: $($script:failed.Count) checks: $($script:failed -join '; ')" }
 Write-Host 'The install tests passed.'
