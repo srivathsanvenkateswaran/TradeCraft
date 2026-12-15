@@ -122,6 +122,7 @@ func TestCleanName(t *testing.T) {
 		"test v10":                             "TEST_V10",
 		"eth.TXT":                              "ETH",
 		"__a__":                                "A",
+		"a\nb\rc\u2028d\u2029e.csv":            "A_B_C_D_E",
 		"straße.csv":                           "STRASSE",
 		"abcdefghijklmnopqrstuvwxyz0123456789": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
 	} {

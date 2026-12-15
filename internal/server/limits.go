@@ -11,7 +11,9 @@ import (
 
 const (
 	headerTime = 10 * time.Second // for a request's headers
-	idleTime   = 60 * time.Second // a connection may wait for its next request
+	// A connection may wait this long for its next request: longer than common proxies keep one, so that
+	// none sends a request on a connection that is being closed.
+	idleTime = 150 * time.Second
 	// A caller that isn't let in yet sends its request in doorTime and takes the answer in doorReply.
 	doorTime  = 10 * time.Second
 	doorReply = 30 * time.Second

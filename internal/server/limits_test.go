@@ -26,7 +26,7 @@ import (
 
 // ---------- what a paired browser may do ----------
 
-// The program that a signal file becomes is written for the host only, and has the cleaned name.
+// A signal file becomes a custom indicator for the host only, under the cleaned name.
 func TestASignalImportIsTheHosts(t *testing.T) {
 	s := accessServer(t)
 	tablet := pairedLaptop(t, s)
@@ -37,10 +37,10 @@ func TestASignalImportIsTheHosts(t *testing.T) {
 	if files, _ := os.ReadDir(s.cfg.CustomDir); len(files) != 0 {
 		t.Errorf("it wrote %v", files)
 	}
-	t.Cleanup(func() { ta.Unregister("custom:signal-a_b") })
-	w := host.do(s, "POST", "/api/import/signal?name=a%E2%80%A8b.csv", csv, "x-qt", "1")
-	b, err := os.ReadFile(filepath.Join(s.cfg.CustomDir, "signal-a_b.js"))
-	if w.Code != 200 || err != nil || !strings.HasPrefix(string(b), "// Position signal imported from A_B on ") {
+	t.Cleanup(func() { ta.Unregister("custom:signal-a_b_1") })
+	w := host.do(s, "POST", "/api/import/signal?name=a.b-1.csv", csv, "x-qt", "1")
+	b, err := os.ReadFile(filepath.Join(s.cfg.CustomDir, "signal-a_b_1.js"))
+	if w.Code != 200 || err != nil || !strings.HasPrefix(string(b), "// Position signal imported from A_B_1 on ") {
 		t.Errorf("the host: %d %s, %v, %.80q", w.Code, w.Body, err, b)
 	}
 }
@@ -243,8 +243,8 @@ func TestConnectionsPerAddress(t *testing.T) {
 	}
 }
 
-// live serves s as the app does, on a free loopback port.
-func live(t *testing.T, s *Server) (addr string, hs *http.Server) {
+// serveHTTP serves s as the app does, on a free loopback port.
+func serveHTTP(t *testing.T, s *Server) (addr string, hs *http.Server) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -265,8 +265,8 @@ func TestConnectionsThatWait(t *testing.T) {
 	old := stallTime
 	stallTime = 2 * time.Second
 	t.Cleanup(func() { stallTime = old })
-	addr, hs := live(t, s)
-	if hs.IdleTimeout <= 0 || hs.IdleTimeout > 2*time.Minute || hs.ReadHeaderTimeout <= 0 || hs.ReadTimeout != 0 || hs.WriteTimeout != 0 {
+	addr, hs := serveHTTP(t, s)
+	if hs.IdleTimeout <= 2*time.Minute || hs.IdleTimeout > 3*time.Minute || hs.ReadHeaderTimeout <= 0 || hs.ReadTimeout != 0 || hs.WriteTimeout != 0 {
 		t.Errorf("%+v", hs)
 	}
 	tablet := pairedLaptop(t, s)
@@ -445,5 +445,18 @@ func TestTheProbeStaysOffline(t *testing.T) {
 	w := host.do(s, "GET", "/api/probe", "")
 	if w.Code != 200 || out.n.Load() != 0 || !strings.Contains(w.Body.String(), "QT_OFFLINE") {
 		t.Errorf("%d requests, %d %s", out.n.Load(), w.Code, w.Body)
+	}
+}
+
+// A paired browser's run that took too long is told so in plain words.
+func TestARunThatTookTooLong(t *testing.T) {
+	s := accessServer(t)
+	tablet := pairedLaptop(t, s)
+	old := heavyTime
+	heavyTime = time.Nanosecond
+	t.Cleanup(func() { heavyTime = old })
+	w := tablet.do(s, "POST", "/api/scan", `{"symbols":["BTCUSDT"],"rules":[{"left":"close","op":">","right":1}]}`, "x-qt", "1")
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "took longer") || strings.Contains(w.Body.String(), "context") {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }

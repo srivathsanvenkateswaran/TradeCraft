@@ -36,7 +36,7 @@ const (
 // together, which then can't keep the host waiting. A paired device's run also ends after heavyTime.
 var heavy = struct{ host, paired chan struct{} }{make(chan struct{}, max(4, runtime.GOMAXPROCS(0))), make(chan struct{}, 2)}
 
-const heavyTime = 2 * time.Minute
+var heavyTime = 2 * time.Minute
 
 // heavyRoute is run once there is room for it, with a context that ends with the request.
 func heavyRoute(run func(context.Context, *backtest.Object) (any, error)) APIFunc {
@@ -56,19 +56,19 @@ func heavyRoute(run func(context.Context, *backtest.Object) (any, error)) APIFun
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		case <-ctx.Done():
-			return nil, overTime(ctx)
+			return nil, errOverTime()
 		}
 		v, err := run(ctx, body)
 		if err != nil && ctx.Err() != nil {
-			return nil, overTime(ctx)
+			return nil, errOverTime()
 		}
 		return v, err
 	}
 }
 
-// overTime is the answer to a run that its context ended. Only one that took too long still has a reader.
-func overTime(ctx context.Context) error {
-	return Errorf(503, "This took longer than a paired device's %d minutes and was stopped: %v", int(heavyTime/time.Minute), ctx.Err())
+// errOverTime is the answer to a run that its context ended. Only one that took too long still has a reader.
+func errOverTime() error {
+	return Errorf(503, "This took longer than the %.0f minutes a paired browser has, so it was stopped. Try fewer symbols or bars, or run it on the computer TradeCraft runs on", heavyTime.Minutes())
 }
 
 // tooMany refuses more indicators or conditions than a run takes.
