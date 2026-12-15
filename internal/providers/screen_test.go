@@ -43,6 +43,7 @@ type screenNet struct {
 	traded    map[string]string  // its time, RFC 3339; today's when left out
 	grouped   map[string][]map[string]any
 	coins     int
+	unpriced  string // an instrument key Upstox sends no price for
 }
 
 func (n *screenNet) asked(prefix string) int {
@@ -132,6 +133,9 @@ func withScreenNet(t *testing.T, keys testKeys, n *screenNet) {
 		case p == "api.upstox.com/v3/market-quote/ltp":
 			data := map[string]any{}
 			for _, k := range strings.Split(q.Get("instrument_key"), ",") {
+				if k == n.unpriced {
+					continue
+				}
 				data[k] = map[string]any{"last_price": 2500.0, "instrument_token": k, "volume": 10, "cp": 2450.0}
 			}
 			return jsonResp(r, 200, map[string]any{"status": "success", "data": data}), nil
@@ -534,5 +538,18 @@ func TestCustomConditionsHaveLimits(t *testing.T) {
 	cancel()
 	if err := ask(ctx, rule); !errors.Is(err, context.Canceled) {
 		t.Errorf("a caller gone: %v", err)
+	}
+}
+
+// A Nifty 500 stock that Upstox doesn't price (its ISIN changed since the list was copied) is counted.
+func TestUnpricedNiftyStocksAreCounted(t *testing.T) {
+	withScreenNet(t, testKeys{"upstox/api_key": madeUpKey, "upstox/api_secret": madeUpSecret, "upstox/token": madeUpToken,
+		"upstox/token_expires": time.Now().Add(6 * time.Hour).UTC().Format(time.RFC3339)}, &screenNet{unpriced: "NSE_EQ|INE002A01018"})
+	p, err := Screen(context.Background(), market.ScreenQuery{Market: "india"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 499 || p.Missing == nil || p.Missing.What != "1 of the Nifty 500" || !strings.Contains(p.Missing.Why, nifty500Date) {
+		t.Errorf("%d %+v", p.Total, p.Missing)
 	}
 }

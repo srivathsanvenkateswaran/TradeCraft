@@ -72,7 +72,7 @@ var screenColumns = func() map[string]market.Column {
 		"rsi":         {ID: "rsi", Title: "RSI (14)", Kind: "number"},
 		"macd":        {ID: "macd", Title: "MACD level (12, 26)", Kind: "number"},
 		"macd_signal": {ID: "macd_signal", Title: "MACD signal (12, 26)", Kind: "number"},
-		"rating":      {ID: "rating", Title: "Technical rating", Kind: "rating"},
+		"rating":      {ID: "rating", Title: "Technical rating", Kind: "rating", Note: ratingLeavesOut},
 	}
 	for _, kind := range []string{"sma", "ema"} {
 		name := map[string]string{"sma": "Simple Moving Average", "ema": "Exponential Moving Average"}[kind]
@@ -431,6 +431,7 @@ func indiaUniverse(ctx context.Context) universe {
 			if len(u.rows) == 0 {
 				return universe{}, statusError(502, "Upstox sent no prices for the Nifty 500")
 			}
+			u.missing = unpriced(len(list)-len(u.rows), "Upstox")
 			return u, nil
 		},
 		"angelone": func(ctx context.Context) (universe, error) {
@@ -453,6 +454,7 @@ func indiaUniverse(ctx context.Context) universe {
 			if len(u.rows) == 0 {
 				return universe{}, statusError(502, "Angel One sent no prices for the Nifty 500")
 			}
+			u.missing = unpriced(len(list)-len(u.rows), "Angel One")
 			return u, nil
 		},
 		"yahoo": func(ctx context.Context) (universe, error) {
@@ -477,6 +479,15 @@ func indiaUniverse(ctx context.Context) universe {
 	u := got.value
 	u.fresh = FreshnessOf(got.by, INStock, Screener)
 	return u
+}
+
+// unpriced is what n stocks of the Nifty 500 that source didn't price say, nil for none.
+func unpriced(n int, source string) *market.Missing {
+	if n <= 0 {
+		return nil
+	}
+	return &market.Missing{What: fmt.Sprintf("%d of the Nifty 500", n), Why: source + " sent no price for them. The list is NSE's of " +
+		nifty500Date + ": a stock whose ISIN changed since isn't found until the list is brought up to date."}
 }
 
 // ---------- crypto ----------

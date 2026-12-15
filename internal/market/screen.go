@@ -13,6 +13,8 @@ type Column struct {
 	Title string `json:"title"`
 	Unit  string `json:"unit,omitempty"`
 	Kind  string `json:"kind"`
+	// Note is what the column's tooltip adds: how it differs from TradingView's.
+	Note string `json:"note,omitempty"`
 }
 
 // ScreenFilter is one of the screener's filter pills: Column Op Value, with Value2 for "between" and Text for a

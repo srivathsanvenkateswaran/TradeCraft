@@ -2,11 +2,11 @@ package providers
 
 // The screener's technical columns, from a symbol's stored daily bars: RSI 14, the simple and exponential
 // averages of 20, 50 and 200 days with the price's distance from each, MACD 12, 26, 9, and TradingView's
-// technical rating. The rating follows TradingView's help ("Technical Ratings"): each moving average votes buy
-// when it is below the price and sell when above; each oscillator votes by its own rule; a group's rating is
-// its buys less its sells over its votes, and the rating is the mean of the averages' and the oscillators'
-// ratings, from -1 (strong sell) to 1 (strong buy). The Ichimoku base line, Stochastic RSI and Bull Bear Power
-// aren't among the votes yet.
+// technical rating. The rating follows TradingView's help ("Technical Ratings", read 2026-12-16): the 15
+// averages and filters vote buy when below the price and sell when above (Ichimoku by its own rule); each
+// oscillator votes by its rule; a group's rating is its buys less its sells over its votes, and the rating is
+// the mean of the two groups', from -1 (strong sell) to 1 (strong buy). Stochastic RSI and Bull Bear Power,
+// whose rules need a trend the help doesn't define, aren't among the oscillators' votes: ratingLeavesOut.
 
 import (
 	"math"
@@ -86,6 +86,28 @@ func Technicals(bars []series.Candle) map[string]float64 {
 	if n >= 9 {
 		vote(last(ta.HMA(closes, 9)))
 	}
+	if r, err := ta.Compute("ichimoku", bars, nil); err == nil {
+		c, ok1 := last(r.Get("conversion"))
+		b, ok2 := last(r.Get("base"))
+		at := func(k string) (float64, bool) { // the leading spans are drawn ahead: the bar's own is at its index
+			v := r.Get(k)
+			if len(v) < n || math.IsNaN(v[n-1]) {
+				return 0, false
+			}
+			return v[n-1], true
+		}
+		a, ok3 := at("spanA")
+		bb, ok4 := at("spanB")
+		if ok1 && ok2 && ok3 && ok4 {
+			maN++
+			switch ichimokuVote(price, c, b, a, bb) {
+			case 1:
+				maBuy++
+			case -1:
+				maSell++
+			}
+		}
+	}
 
 	// The oscillators' votes: 1 buy, -1 sell, 0 neutral; ok false when there are too few bars.
 	var oscBuy, oscSell, oscN int
@@ -120,17 +142,20 @@ func Technicals(bars []series.Candle) map[string]float64 {
 		v, up, down, ok := rising(r.Get("value"))
 		osc(pick(v < -100 && up, v > 100 && down), ok)
 	}
-	// ADX 14: over 20 and rising, buy with +DI over -DI, sell under.
+	// ADX 14.
 	dmi := ta.DMI(bars, 14, 14)
-	if adx, up, _, ok := rising(dmi.ADX); ok {
+	if adx, ok := last(dmi.ADX); ok {
+		was, ok0 := prev(dmi.ADX)
 		p, ok1 := last(dmi.Plus)
 		mi, ok2 := last(dmi.Minus)
-		osc(pick(adx > 20 && up && p > mi, adx > 20 && up && p < mi), ok1 && ok2)
+		osc(adxVote(adx, was, p, mi), ok0 && ok1 && ok2)
 	}
-	// Awesome Oscillator: buy above zero and rising, sell below and falling.
+	// Awesome Oscillator.
 	if r, err := ta.Compute("ao", bars, nil); err == nil {
-		v, up, down, ok := rising(r.Get("value"))
-		osc(pick(v > 0 && up, v < 0 && down), ok)
+		v := r.Get("value")
+		if len(v) >= 3 && !math.IsNaN(v[len(v)-3]) {
+			osc(aoVote(v[len(v)-3:]), true)
+		}
 	}
 	// Momentum 10: buy rising, sell falling.
 	if n > 11 {
@@ -178,4 +203,27 @@ func pick(buy, sell bool) int {
 		return -1
 	}
 	return 0
+}
+
+// ratingLeavesOut is what the technical rating doesn't count of TradingView's, as its column says.
+const ratingLeavesOut = "Without Stochastic RSI and Bull Bear Power, whose rules need a trend TradingView's help doesn't define"
+
+// adxVote is ADX's: buy with +DI over -DI, ADX over 20 and rising; sell with +DI under -DI, ADX over 20 and
+// falling.
+func adxVote(adx, was, plus, minus float64) int {
+	return pick(plus > minus && adx > 20 && adx > was, plus < minus && adx > 20 && adx < was)
+}
+
+// aoVote is the Awesome Oscillator's on its last three values: buy as it crosses over 0, or with a saucer above
+// it (two bars over 0, the one before last lower than the one before it, the last higher); sell the other way.
+func aoVote(v []float64) int {
+	a, b, c := v[len(v)-3], v[len(v)-2], v[len(v)-1]
+	return pick(b < 0 && c > 0 || b > 0 && c > 0 && b < a && c > b, b > 0 && c < 0 || b < 0 && c < 0 && b > a && c < b)
+}
+
+// ichimokuVote is the Ichimoku Cloud's: buy with span A over span B, the base line over span A, the conversion
+// line over the base line and the price over the conversion line; sell with each the other way.
+func ichimokuVote(price, conversion, base, spanA, spanB float64) int {
+	return pick(spanA > spanB && base > spanA && conversion > base && price > conversion,
+		spanA < spanB && base < spanA && conversion < base && price < conversion)
 }
