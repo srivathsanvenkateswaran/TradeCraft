@@ -85,7 +85,11 @@ func (s *Shell) syncModes() {
 	if s.chart.Tool() != "" {
 		s.endEraser()
 	}
-	s.chart.SetCursor(chartCursors[s.cursorNow().id])
+	if s.closing {
+		s.chart.SetCursor(chart.CursorArrow) // the pointer is the system's: nothing is drawn in its place
+	} else {
+		s.chart.SetCursor(chartCursors[s.cursorNow().id])
+	}
 	s.chart.SetDrawMode(s.drawMode())
 	s.chart.PlusButton = s.plusButtonOn() // the price scale's menu's tick (scalemenu.go)
 	s.chart.NavButtons = true

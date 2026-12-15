@@ -78,6 +78,7 @@ func (s *Shell) leaveLayout() {
 		return
 	}
 	s.book.left = false
+	s.textLeft() // before the undo stack goes, which a text that is written adds to
 	s.book.question.close(s)
 	if d := &s.book.name; d.then != nil { // the question's name dialog was about the layout left
 		d.then = nil
@@ -136,6 +137,7 @@ func (s *Shell) openLayout(id string) {
 
 // leaving does, in the update that leaves the shell's layout, what the question before it was answered with.
 func (s *Shell) leaving(st *state.State, now time.Time) {
+	s.textLeaving(st)
 	s.replayLeaving(st, now) // its replay, as it is (H2)
 	if fn := s.book.leave; fn != nil {
 		s.book.leave = nil
@@ -163,13 +165,14 @@ func (s *Shell) saveLayout() {
 
 // saveLayoutAs saves what the shell shows under name, in one update. An Unnamed layout is named where it is,
 // its draft saved: the first save of a state without layouts makes its one entry. A named one is left as it
-// was last saved, and a new layout with its working copy is made, opened and bound.
+// was last saved, and a new layout with its working copy is made, opened and bound. While another tab shows the named
+// one, its draft stays for that tab.
 func (s *Shell) saveLayoutAs(name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return
 	}
-	now := s.cfg.Now()
+	now, elsewhere := s.cfg.Now(), s.layoutElsewhere()
 	s.update(func(st *state.State) {
 		id := s.layoutID
 		if _, ok := st.Layouts.Get(id); !ok || id == "" {
@@ -182,9 +185,12 @@ func (s *Shell) saveLayoutAs(name string) {
 			s.rebind(id)
 			return
 		}
+		s.textLeaving(st)
 		s.replayLeaving(st, now) // the replay as it is, which the new layout starts with too
 		l, _ := layouts.WorkingCopy(st, id)
-		layouts.Discard(st, id)
+		if !elsewhere {
+			layouts.Discard(st, id)
+		}
 		s.switchTo(layouts.Create(st, l, name, now))
 	})
 }
@@ -218,6 +224,7 @@ func (s *Shell) copyLayout() {
 		if _, ok := st.Layouts.Get(id); !ok || id == "" {
 			id = layouts.Ensure(st, now)
 		}
+		s.textLeaving(st)
 		s.replayLeaving(st, now) // the replay as it is, which the copy starts with too
 		l, _ := layouts.WorkingCopy(st, id)
 		s.switchTo(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
@@ -242,8 +249,8 @@ func (s *Shell) newLayout(name string) {
 }
 
 // deleteLayout takes layout id out of the state, in one update. When it was the open layout the one used
-// most recently of the others opens; when it was the last, the charts stay as an Unnamed layout without an
-// entry (layouts.Delete). A shell bound to it is bound to the one that opens.
+// most recently of the others opens; when it was the last, an Unnamed layout with its charts takes its place
+// (layouts.Delete). A shell bound to it is bound to the one that opens.
 func (s *Shell) deleteLayout(id string) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {

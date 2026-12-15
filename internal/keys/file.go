@@ -205,6 +205,19 @@ var tempSeq atomic.Int64
 // rename is os.Rename; a test makes it fail.
 var rename = os.Rename
 
+// renameWait is how long renameSoon tries.
+var renameWait = 500 * time.Millisecond
+
+// renameSoon renames, and tries again for a short while when that fails: Windows refuses to rename a file that
+// someone has open, or to rename over one, and most have it open for a moment only.
+func renameSoon(from, to string) error {
+	for end := time.Now().Add(renameWait); ; time.Sleep(10 * time.Millisecond) {
+		if err := rename(from, to); err == nil || errors.Is(err, fs.ErrNotExist) || !time.Now().Before(end) {
+			return err
+		}
+	}
+}
+
 // write replaces secrets.json with doc. The new version is on the disk, with its owner-only mode, before it
 // takes the file's name (caller holds mu, and the data folder's lock).
 func (k *Keys) write(doc *secrets) error {
@@ -239,7 +252,7 @@ func (k *Keys) write(doc *secrets) error {
 			err = cerr
 		}
 		if err == nil {
-			err = rename(tmp, file)
+			err = renameSoon(tmp, file)
 		}
 		if err != nil {
 			os.Remove(tmp)

@@ -81,10 +81,17 @@ type Config struct {
 	// starts (the state's layoutId); the shell is bound to it from then on, and only opening another layout
 	// in this shell rebinds it (layoutbook.go).
 	LayoutID string
+	// LayoutElsewhere is whether another tab of the process shows layout id: leaving the layout then asks nothing and
+	// drops no draft, which that tab goes on showing (beforeLeaving). It is called on the goroutine that lays the
+	// shell out, never inside an update. nil for none, as in the page.
+	LayoutElsewhere func(id string) bool
 	// Link is what carries sync between the desktop's tabs, and LinkColor the tab's colour tag at the start
 	// (link.go, SetLinkColor). nil in the page, which has no tabs.
 	Link      *Link
 	LinkColor string
+	// TabPrice is whether the shell publishes the close of its replay for a tab strip (TabReplayPrice). Only the
+	// desktop has one.
+	TabPrice bool
 	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
@@ -104,7 +111,10 @@ type Config struct {
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
 // when the window goes.
 type Shell struct {
-	cfg Config
+	inReplay  atomic.Bool            // InReplay
+	tabReplay atomic.Pointer[string] // TabReplayPrice
+	closing   bool                   // PrepareClose: the frame ends with the normal pointer
+	cfg       Config
 
 	shaper *text.Shaper
 	th     *kit.Theme // the state's theme; a theme switch makes a new one with the same Host
@@ -291,6 +301,7 @@ func New(cfg Config) *Shell {
 		s.sync() // the theme, and the first load
 	}
 	s.tellTitle(cfg.Now())
+	s.inReplay.Store(s.rp.has)
 	return s
 }
 
@@ -324,9 +335,13 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	})
 	s.showToasts()
-	s.forEachSlot(func(sl *slot) {
-		s.resumeFeed(gtx) // of a tab that was hidden (hidden.go)
+	s.queue.hold() // of a tab that was hidden (hidden.go): the active chart's reload starts first
+	s.forEachSlot(func(*slot) {
+		s.resumeFeed(gtx)
 		s.resumeCompares()
+	})
+	s.queue.release(s)
+	s.forEachSlot(func(sl *slot) {
 		if s.hidden(sl) {
 			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
 		}
@@ -364,6 +379,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	})
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
+	}
+	s.inReplay.Store(s.rp.has)
+	if s.cfg.TabPrice && s.publishTabReplay() && !s.rp.sess.Playing {
+		// The strip is drawn before the shell, so it shows the price in the next frame. While playing that is
+		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -407,11 +428,14 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// keepOpenSettings closes the chart's and an indicator's settings as their Ok does. Both write what was
+// keepOpenSettings closes the chart's, an indicator's and a compare's settings as their Ok does. They write what was
 // changed only when they close, and the chart has been showing it: a window that goes keeps it, as
 // tradingview.com keeps a change from when it is made.
 func (s *Shell) keepOpenSettings() {
 	s.closeSettings(true)
+	if s.cmpSettings.open {
+		s.closeCompareSettings(true)
+	}
 	s.chartSettings.dialog.Close(&s.host)
 }
 
@@ -462,7 +486,8 @@ func (s *Shell) showToasts() {
 	}
 }
 
-// Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
+// Close keeps the text typed in an open text box (keepOpenText) and what an open settings dialog shows on the chart
+// (keepOpenSettings). Then it stops the chart's
 // live feed, cancels the load, the sources check, the search, the indicators' run, the watchlist's symbol
 // checks and the quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
 // saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
@@ -475,6 +500,7 @@ func (s *Shell) Close() {
 			s.linkCrossGone()
 			s.link.leave()
 		}
+		s.keepOpenText()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
 		s.closeReplay()
 		for _, sl := range s.slots {

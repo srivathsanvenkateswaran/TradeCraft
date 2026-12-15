@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"image"
 	"slices"
 	"strings"
@@ -8,12 +9,16 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 
+	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/nativewin"
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -231,7 +236,16 @@ func TestATabOnItsWayIsNotLost(t *testing.T) {
 	second.gone = false
 	second.dead.Store(false)
 	first.dragOut(slices.Index(first.tabs, tab), image.Pt(1600-100+300, 100-80+10), 1)
+	// It still shows its layout, so that another tab that leaves the layout needs to ask nothing.
 	d.mu.Lock()
+	was := tab.layout
+	tab.layout = "only here"
+	d.mu.Unlock()
+	if !d.shownElsewhere(first.tabs[0], "only here") || d.shownElsewhere(tab, "only here") {
+		t.Error("the tab on its way doesn't count among those that show its layout")
+	}
+	d.mu.Lock()
+	tab.layout = was
 	shells := len(d.shellsLocked())
 	_, moving := d.moving[tab]
 	d.mu.Unlock()
@@ -594,5 +608,188 @@ func TestCloseAllCountsWhatGoesOutOfSight(t *testing.T) {
 	s.Frame()
 	if len(w1.tabs) != 2 || len(d.wins) != 1 || !w1.ask.dialog.IsOpen(&w1.host) {
 		t.Errorf("under the question the menu made %d tabs and %d windows", len(w1.tabs), len(d.wins))
+	}
+}
+
+// A window closed while its charts pick a replay's start leaves the picking, and draws a frame with a normal
+// pointer, before it goes: Gio hides the pointer for the whole process, and a window that goes without drawing one
+// would leave it hidden.
+func TestAWindowClosedWhilePickingShowsThePointerFirst(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.goos = "darwin"
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	r, ok := s.FindButton("Replay")
+	if !ok {
+		t.Fatal("no Replay button")
+	}
+	s.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+	s.Frame()
+	sh := w.shell()
+	if !sh.Picking() {
+		t.Fatal("the charts aren't picking")
+	}
+	w.requestClose()
+	if sh.Picking() {
+		t.Error("the window closes while its charts still pick")
+	}
+	if m.made()[0].closed {
+		t.Error("the window closed before a frame drew a normal pointer")
+	}
+	s.Frame()
+	s.Frame()
+	if !m.made()[0].closed {
+		t.Error("the window didn't close after the frame")
+	}
+}
+
+// closesAfterOneFrame asks w to close and counts the frames it draws before it is closed.
+func closesAfterOneFrame(t *testing.T, m *fakeMaker, w *deskWindow, s *kittest.Window, what string) {
+	t.Helper()
+	w.requestClose()
+	for i := 0; i < 1 && !m.made()[0].closed; i++ {
+		s.Frame()
+	}
+	if !m.made()[0].closed {
+		t.Fatalf("%s: the window is still open after one frame", what)
+	}
+}
+
+func TestAWindowWithTheDotCursorClosesAtOnce(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.prefs.Change(func(p *shell.Prefs) bool { p.Draw.Cursor = "dot"; return true })
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	s.Frame()
+	closesAfterOneFrame(t, m, w, s, "Dot")
+}
+
+// barData answers every symbol with the fixture's bars.
+type barData struct{ offlineData }
+
+func (barData) Candles(ctx context.Context, sym, tf string, n int) (series.Chart, error) {
+	bars, err := fixture.LoadFile(fixtureFile)
+	return series.Chart{Symbol: sym, Tf: tf, Candles: bars}, err
+}
+
+// The frame before the close is the one that was asked for, with the pointer hidden over the chart until then.
+func TestTheFrameBeforeTheCloseIsAsked(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, barData{}, mainScreen)
+	d.prefs.Change(func(p *shell.Prefs) bool { p.Draw.Cursor = "dot"; return true })
+	w := d.wins[0]
+	s := screenOf(t, w)
+	for range 40 {
+		s.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.Move(500, 400)
+	s.Frame()
+	s.Frame()
+	if c := s.Cursor(); c != pointer.CursorNone {
+		t.Fatalf("with the Dot cursor over the chart the pointer is %v, want none", c)
+	}
+	w.requestClose()
+	s.Frame()
+	if !m.made()[0].closed {
+		t.Fatal("the window didn't close after its frame")
+	}
+}
+
+func TestAWindowWithTheEraserClosesAtOnce(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	b, ok := s.FindButton("Cursors")
+	if !ok {
+		t.Fatal("no Cursors button")
+	}
+	s.Click(float32(b.Min.X+b.Max.X)/2, float32(b.Min.Y+b.Max.Y)/2)
+	s.Frame()
+	e, ok := s.FindButton("Eraser")
+	if !ok {
+		t.Fatal("no Eraser row")
+	}
+	s.Click(float32(e.Min.X+e.Max.X)/2, float32(e.Min.Y+e.Max.Y)/2)
+	s.Frame()
+	closesAfterOneFrame(t, m, w, s, "Eraser")
+}
+
+func TestAMinimisedWindowClosesWithoutAFrame(t *testing.T) {
+	d, m, _ := deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.prefs.Change(func(p *shell.Prefs) bool { p.Draw.Cursor = "dot"; return true })
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	s.Frame()
+	m.made()[0].mu.Lock()
+	m.made()[0].minimized = true
+	m.made()[0].mu.Unlock()
+	w.requestClose()
+	if !m.made()[0].closed {
+		t.Error("a minimised window waits for a frame it won't draw")
+	}
+}
+
+func TestTheTabShowsTheLivePriceAfterLeavingAReplay(t *testing.T) {
+	for _, exit := range []string{"Exit Bar Replay", "Replay"} {
+		state := `{"layoutId":"A","layouts":{` +
+			`"A":{"name":"Alpha","layout":"s","panes":[{"symbol":"A:ONE","tf":"1h"}],"active":0,"opened":9,"replay":{"at":1700000000,"mode":"one","chart":0}},` +
+			`"B":{"name":"Beta","layout":"s","panes":[{"symbol":"B:ONE","tf":"1h"}],"active":0,"opened":5}}}`
+		data := &quoteData{prices: map[string]shell.Quote{"A:ONE": {Price: 100}, "B:ONE": {Price: 200}}}
+		d, _, _ := deskOn(t, state, `{"windows":[{"frame":[100,80,1000,700],"mode":"windowed","tabs":[{"layout":"A"},{"layout":"B"}],"active":0}]}`, data, mainScreen)
+		stopQuotes(d)
+		d.refreshQuotes(context.Background())
+		w := d.wins[0]
+		if p := d.tabLook(w.tabs[0]).Price; p != "" {
+			t.Fatalf("%s: before leaving the replay the tab reads %q", exit, p)
+		}
+		s := screenOf(t, w)
+		s.Frame()
+		s.Frame()
+		b, ok := s.FindButton(exit)
+		if !ok {
+			t.Fatalf("no %q button", exit)
+		}
+		s.Click(float32(b.Min.X+b.Max.X)/2, float32(b.Min.Y+b.Max.Y)/2)
+		s.Frame()
+		s.Frame()
+		if p := d.tabLook(w.tabs[0]).Price; p != "100.00" {
+			t.Errorf("%s: after leaving the replay the tab reads %q, want 100.00", exit, p)
+		}
+	}
+}
+
+// Two tabs show Beta, which has changes that aren't saved. One of them opens Alpha from Manage layouts: nothing is
+// asked and the draft stays, as the other tab still shows it.
+func TestLeavingALayoutThatAnotherTabShowsKeepsItsDraft(t *testing.T) {
+	d, _, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	w.duplicateTab(1)
+	s.Frame()
+	s.Frame()
+	click(t, s, "Manage layouts")
+	s.Frame()
+	click(t, s, "Alpha")
+	s.Frame()
+	s.Frame()
+	if _, asked := s.FindButton("Don't save"); asked {
+		click(t, s, "Don't save")
+		s.Frame()
+		s.Frame()
+		t.Error("the question was asked")
+	}
+	if l, _ := tabsOf(w); !slices.Contains(l, "B") || slices.Index(l, "A") == slices.Index(l, "B") {
+		t.Errorf("the tabs are %v", l)
+	}
+	if got := w.shown().sh.LayoutID(); got != "A" {
+		t.Errorf("the tab shows %q", got)
+	}
+	if sym, draft := layoutB(d); !draft || sym != "B:ONE" {
+		t.Errorf("Beta is saved with %s, its draft is there: %v", sym, draft)
 	}
 }

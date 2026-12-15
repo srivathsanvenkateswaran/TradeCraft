@@ -46,3 +46,27 @@ func TestFlyoutCardPixels(t *testing.T) {
 		}
 	}
 }
+
+// A menu's Hover and Line replace the theme's fill under the pointer and colour of lines: the desktop's tab menu
+// has #2e2e2e and #4a4a4a.
+func TestMenuHoverAndLineColours(t *testing.T) {
+	hover, line := theme.Hex("#2e2e2e"), theme.Hex("#4a4a4a")
+	m := &Menu{Hover: hover, Line: line, Items: []MenuItem{{Label: "Bars"}, {}, {Label: "Candles"}}}
+	w := newMenuWindow(t, 1, m)
+	w.open()
+	card := m.popup.Rect()
+	w.Move(float32(card.Min.X+30), float32(card.Min.Y+6+16))
+	w.Frame()
+	w.Frame()
+	img := goldentest.Render(t, w.Ops(), image.Pt(600, 400))
+	px := func(x, y int) color.NRGBA {
+		c := img.RGBAAt(x, y)
+		return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}
+	}
+	if got := px(card.Max.X-12, card.Min.Y+6+16); !sameColour(got, hover) {
+		t.Errorf("the row under the pointer is %v, want %v", got, hover)
+	}
+	if got := px(card.Max.X-12, card.Min.Y+6+32+6); !sameColour(got, line) {
+		t.Errorf("the line is %v, want %v", got, line)
+	}
+}

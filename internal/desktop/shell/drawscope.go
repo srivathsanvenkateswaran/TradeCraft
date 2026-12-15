@@ -161,7 +161,11 @@ func elemJSON(d state.Drawing) string {
 // override moves the drawings it names, and puts back the ones it names that aren't there; a new drawing goes
 // where settings.drawingsSync says. A drawing that joins the chart's own list gets its symbol, and one that
 // leaves it loses it. A list that is as it was isn't written. It runs in an update.
-func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.Drawing, override map[string]drawScope) {
+//
+// With the shell's layout deleted elsewhere, a change of the chart's or the layout's list has nowhere to go. Then none
+// of the three is written, so that a drawing on its way from the global list into one of them stays where it is;
+// a toast says so, and writeDrawings is false.
+func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.Drawing, override map[string]drawScope) bool {
 	type old struct {
 		js   string
 		id   string
@@ -226,6 +230,9 @@ func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.D
 		_, b := copyList(split[sc])
 		return a == b
 	}
+	if (!same(scopeLayout) || !same(scopeChart)) && s.layoutGone(st) {
+		return false
+	}
 	if !same(scopeGlobal) {
 		if st.Drawings == nil {
 			st.Drawings = state.NewOrdered[[]state.Drawing]()
@@ -254,6 +261,7 @@ func (s *Shell) writeDrawings(st *state.State, p int, sym string, list []state.D
 			pane.Drawings = append(kept, own...)
 		})
 	}
+	return true
 }
 
 // emptyNotNil is list, or an empty one for none: a symbol whose drawings all went keeps its key, as the
@@ -321,8 +329,9 @@ func (s *Shell) setDrawingScope(sl *slot, id string, to drawScope) {
 				d := list[i]
 				list = append(slices.Delete(list, i, i+1), d)
 			}
-			s.writeDrawings(st, p, sym, list, map[string]drawScope{id: to})
-			move = &scopeMove{ID: id, From: from, To: to}
+			if s.writeDrawings(st, p, sym, list, map[string]drawScope{id: to}) {
+				move = &scopeMove{ID: id, From: from, To: to}
+			}
 		})
 		if move != nil {
 			s.pushUndo(undoEntry{Label: "sync drawing", Symbol: sym, Moved: move})
@@ -344,8 +353,7 @@ func (s *Shell) applyMove(st *state.State, p int, sym string, m *scopeMove, back
 	if sc, ok := scopes[m.ID]; !ok || sc != from {
 		return false
 	}
-	s.writeDrawings(st, p, sym, list, map[string]drawScope{m.ID: to})
-	return true
+	return s.writeDrawings(st, p, sym, list, map[string]drawScope{m.ID: to})
 }
 
 // drawingScope is where the drawing id of the chart the shell works on is kept.

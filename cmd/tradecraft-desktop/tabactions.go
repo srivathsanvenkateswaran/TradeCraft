@@ -2,8 +2,8 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"slices"
-	"strings"
 	"time"
 
 	"gioui.org/io/event"
@@ -19,6 +19,7 @@ import (
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/tabs"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -36,35 +37,94 @@ type closedTab struct {
 const closedMost = 25
 
 // label is the tab's title and whether its layout has unsaved changes, read from the state when it changed.
-// The title is the layout's name and the active chart's symbol (P until TradingView Desktop was looked at).
+// The title is TradingView Desktop's (35.5): the active chart's symbol, then its price and change, then
+// "/ " and the layout's name. The symbol is the state's; the price is the desktop's quote of it (tabquotes.go).
 func (d *desktop) label(t *deskTab) (string, bool) {
 	gen := d.stateGen.Load() + 1
 	if t.labelGen == gen && t.labelFor == t.layout {
 		return t.title, t.unsaved
 	}
+	was := t.symFull
 	d.state.View(func(st *state.State) {
 		o := layouts.OpenOf(st, t.layout)
-		t.title, t.name, t.unsaved = o.Name, o.Name, o.Unsaved && !o.Autosave
-		if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
-			sym := *o.Panes[o.Active].Symbol
-			if i := strings.LastIndex(sym, ":"); i >= 0 {
-				sym = sym[i+1:]
-			}
-			if sym != "" {
-				t.title += " · " + sym
-			}
+		t.name, t.unsaved = o.Name, o.Unsaved && !o.Autosave
+		t.sym, t.symFull = "", activeSymbol(o)
+		t.replays = savedReplay(o)
+		if t.symFull != "" {
+			t.sym = shell.TabSymbol(t.symFull)
+		}
+		t.title = t.name
+		if t.sym != "" {
+			t.title = t.sym + " / " + t.name
 		}
 	})
 	t.labelGen, t.labelFor = gen, t.layout
+	if t.symFull != was {
+		d.pokeQuotes() // the new symbol's price is asked for soon
+	}
 	return t.title, t.unsaved
+}
+
+// savedReplay is whether layout o has a replay saved that cuts its active chart.
+func savedReplay(o layouts.Open) bool {
+	r := o.Replay
+	if r == nil || r.At == nil {
+		return false
+	}
+	chart := 0
+	if r.Chart != nil {
+		chart = *r.Chart
+	}
+	return r.Mode != nil && *r.Mode == "all" || chart == o.Active
+}
+
+// activeSymbol is the symbol of layout o's active chart, "" for none.
+func activeSymbol(o layouts.Open) string {
+	if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
+		return *o.Panes[o.Active].Symbol
+	}
+	return ""
+}
+
+// tabLook is a tab as the strip draws it: the title's parts, with the price the desktop's last quote request
+// brought for its symbol (tabquotes.go). In a replay the price is the close of the bar the replay is cut at
+// and there is no change, so that the tab shows nothing from after the replay's moment.
+func (d *desktop) tabLook(t *deskTab) tabs.Tab {
+	title, unsaved := d.label(t)
+	out := tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color), Symbol: t.sym, Name: t.name}
+	if t.sh != nil {
+		if price, ok := t.sh.TabReplayPrice(); ok {
+			out.Price = price
+			return out
+		}
+		if t.sh.InReplay() {
+			return out // the cut isn't known yet (loading): the live price would be a lie
+		}
+	} else if t.replays {
+		return out // no shell to say, and the saved replay cuts the chart
+	}
+	if q := d.tabQuote.Load(); q != nil {
+		if p, ok := (*q)[t.symFull]; ok {
+			out.Price, out.Change, out.Dir = p.Price, p.Change, p.Dir
+		}
+	}
+	return out
+}
+
+// tabMenuColours are the tab menu's row under the pointer and its lines in the dark theme, #2e2e2e and #4a4a4a
+// (35.5); zero, the theme's own, in the light theme, which wasn't measured.
+func tabMenuColours(th *kit.Theme) (hover, line color.NRGBA) {
+	if th.Name == theme.Light.Name {
+		return color.NRGBA{}, color.NRGBA{}
+	}
+	return theme.Hex("#2e2e2e"), theme.Hex("#4a4a4a")
 }
 
 // stripTabs is the window's tabs as the strip draws them.
 func (w *deskWindow) stripTabs() []tabs.Tab {
 	out := make([]tabs.Tab, len(w.tabs))
 	for i, t := range w.tabs {
-		title, unsaved := w.d.label(t)
-		out[i] = tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color)}
+		out[i] = w.d.tabLook(t)
 	}
 	return out
 }
@@ -83,6 +143,7 @@ func (w *deskWindow) layoutStrip(gtx layout.Context, th *kit.Theme) int {
 	if w.host.Modal() {
 		sgtx = sgtx.Disabled() // under the window's question the strip takes no click, as the shell takes none
 	}
+	w.menu.Hover, w.menu.Line = tabMenuColours(th)
 	for _, e := range w.strip.Layout(sgtx, th, w.stripTabs(), w.active, in) {
 		w.stripEvent(gtx, e)
 	}
@@ -284,6 +345,19 @@ func (w *deskWindow) closeTabNow(i int) {
 
 // closeWindow closes the window with its tabs.
 func (w *deskWindow) closeWindow() {
+	// A pointer that the charts hid (picking a replay's start, the Dot, the Eraser) is shown again by a frame
+	// before the window goes. A window that draws no frame (minimised, covered) goes at once.
+	sh := w.shell()
+	if sh != nil && !w.closeAfterFrame && !w.h.Minimized() && w.d.visibleView(w.view.Load()) && sh.PrepareClose() {
+		w.closeAfterFrame = true
+		w.h.Invalidate()
+		return
+	}
+	w.closeNow()
+}
+
+// closeNow closes the window without another frame.
+func (w *deskWindow) closeNow() {
 	w.d.windowClosed(w)
 	w.h.Close()
 }
