@@ -48,6 +48,7 @@ func (s *Server) startBars() {
 		return
 	}
 	providers.SetStore(b)
+	providers.SetDailyStore(providers.StoredDaily{}) // the screener's technical columns
 	s.bars.stop = make(chan struct{})
 	s.refill()
 	providers.OnFillKeyChanged(func() { go s.refill() })
@@ -120,6 +121,7 @@ func (s *Server) stopBars() {
 	}
 	s.bars.mu.Unlock()
 	providers.SetFiller(nil)
+	providers.SetDailyStore(nil)
 	s.bars.done.Wait()
 	providers.SetStore(nil) // after the answers on their way are kept
 	if err := b.Close(); err != nil {

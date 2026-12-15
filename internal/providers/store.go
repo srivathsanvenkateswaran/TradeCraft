@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -830,19 +831,32 @@ func (k *keeper) visionRun() {
 // dailySources are the sources whose stored daily bars StoredDaily reads, the deepest first.
 var dailySources = []string{"tiingo", "massive", "yahoo"}
 
-// StoredDaily is the store's daily bars of US stocks for the screener's technical columns (the market
-// branch's providers.DailyStore): those of one source, Tiingo's if it has any, then Massive's, then Yahoo's.
+// StoredDaily is the store's daily bars of US stocks for the screener's technical columns (DailyStore):
+// those of one source, Tiingo's if it has any, then Massive's, then Yahoo's.
 type StoredDaily struct{}
+
+// tickerOf is the ticker that the store keeps a US stock under ("US:AAPL" is AAPL), or "" for another market.
+func tickerOf(symbol string) string {
+	ex, t, ok := strings.Cut(symbol, ":")
+	switch {
+	case !ok:
+		return symbol
+	case ex == "US":
+		return t
+	}
+	return ""
+}
 
 // Daily is symbol's stored daily bars, oldest first, from one source; none without a store or bars.
 func (StoredDaily) Daily(symbol string) []series.Candle {
 	k := storeNow.Load()
-	if k == nil {
+	t := tickerOf(symbol)
+	if k == nil || t == "" {
 		return nil
 	}
 	now := time.Now().Unix()
 	for _, src := range dailySources {
-		f, err := k.s.Read(barstore.Key{Source: src, Symbol: symbol, Interval: "1D"}, now-40*365*86400, now+86400)
+		f, err := k.s.Read(barstore.Key{Source: src, Symbol: t, Interval: "1D"}, now-40*365*86400, now+86400)
 		if err == nil && len(f.Bars) > 0 {
 			return f.Bars
 		}
@@ -850,9 +864,14 @@ func (StoredDaily) Daily(symbol string) []series.Candle {
 	return nil
 }
 
-// Want queues symbol for the background fill.
-func (StoredDaily) Want(symbol, reason string) {
-	if b := fillNow.Load(); b != nil {
-		b.w.Want(symbol, reason)
+// Want queues symbol for the background fill, for a screen of the host's only: a paired page's screen of a
+// thousand rows would spend the host's Tiingo symbols.
+func (StoredDaily) Want(ctx context.Context, symbol, reason string) {
+	b := fillNow.Load()
+	if host, _ := ctx.Value(hostKey{}).(bool); b == nil || !host {
+		return
+	}
+	if t := tickerOf(symbol); t != "" {
+		b.w.Want(t, reason)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tradecraft/internal/barstore"
+	"tradecraft/internal/market"
 	"tradecraft/internal/series"
 )
 
@@ -400,7 +401,8 @@ func TestStoredDailyIsOneSourcesBars(t *testing.T) {
 	w := &wants{}
 	SetFiller(w)
 	defer SetFiller(nil)
-	d.Want("AAPL", "screener")
+	d.Want(context.Background(), "AAPL", "screener") // not the host's
+	d.Want(ForHost(context.Background()), "US:AAPL", "screener")
 	if !slices.Equal(w.list, []string{"AAPL screener"}) {
 		t.Fatalf("wanted %v", w.list)
 	}
@@ -540,5 +542,50 @@ func TestTheCLIDoesNotReadBarsThatChanged(t *testing.T) {
 	k := barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}
 	if f := stored(t, st, k); len(f.Bars) > 0 && f.Bars[0].Close == 1.5 {
 		t.Fatal("the bars from before the change are still kept")
+	}
+}
+
+// The screener's technical columns come from the store's daily bars; a paired page's screen asks the fill
+// for nothing, the host's for the symbols the store lacks.
+func TestTheScreenersTechnicalsFillFromTheStore(t *testing.T) {
+	st := withBarStore(t, nil)
+	keep := func(symbol string, start, step float64) {
+		k := barstore.Key{Source: "tiingo", Symbol: symbol, Interval: "1D"}
+		f, _ := st.Read(k, 0, 1)
+		bars := trend(260, start, step)
+		last := bars[len(bars)-1].Time + day
+		if err := st.Keep(k, barstore.Answer{Ticket: f.Ticket, From: bars[0].Time, To: last, Bars: bars, Newest: last}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep("AAPL", 100, 1)
+	keep("MSFT", 400, -1)
+	withScreenNet(t, nil, &screenNet{nasdaq: usRows})
+	SetDailyStore(StoredDaily{})
+	t.Cleanup(func() { SetDailyStore(nil); clearTechnicals() })
+	w := &wants{}
+	SetFiller(w)
+	defer SetFiller(nil)
+
+	// A browser paired with the host: the columns, and no symbol queued.
+	p, err := Screen(context.Background(), market.ScreenQuery{Market: "us", Sort: "rsi", Desc: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aapl, _ := rowOf(p, "US:AAPL")
+	msft, _ := rowOf(p, "US:MSFT")
+	if aapl.Values["rsi"] < 70 || msft.Values["rsi"] > 30 || p.Rows[0].Symbol != "US:AAPL" {
+		t.Fatalf("rows %+v", p.Rows)
+	}
+	if len(w.list) != 0 {
+		t.Fatalf("a paired page's screen wanted %v", w.list)
+	}
+	// The host's: the symbols without stored bars are wanted, by their tickers.
+	clearTechnicals()
+	if _, err := Screen(ForHost(context.Background()), market.ScreenQuery{Market: "us", Sort: "rsi", Desc: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(w.list, "XOM screener") || slices.Contains(w.list, "AAPL screener") {
+		t.Fatalf("the host's screen wanted %v", w.list)
 	}
 }

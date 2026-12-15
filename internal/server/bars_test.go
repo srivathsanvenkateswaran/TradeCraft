@@ -21,6 +21,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
+	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 	"tradecraft/internal/store"
@@ -219,3 +220,21 @@ func TestThePairedPageDoesntSeeTheFill(t *testing.T) {
 }
 
 func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }
+
+// The screener reads the store's daily bars while it is open, and not after Stop.
+func TestTheScreenerReadsTheStore(t *testing.T) {
+	s, bars := barsServer(t)
+	keepSome(t, bars, "tiingo")
+	if got := (providers.StoredDaily{}).Daily("US:AAPL"); len(got) == 0 {
+		t.Fatal("no daily bars from the store")
+	}
+	// Screen's columns follow SetDailyStore: a screen of a market the store keeps has the technical ones.
+	page, err := s.Market().Screen(t.Context(), market.ScreenQuery{Market: "us"})
+	if err == nil && !slices.ContainsFunc(page.Columns, func(c market.Column) bool { return c.ID == "rsi" }) {
+		t.Fatalf("the screen's columns are %v, without the technical ones", page.Columns)
+	}
+	s.stopBars()
+	if got := (providers.StoredDaily{}).Daily("US:AAPL"); len(got) != 0 {
+		t.Fatal("the screener reads a closed store")
+	}
+}
