@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type Usage struct {
 	dirty    bool
 	flushed  time.Time
 	deltas   []usageDelta // read-only: the counts since the last Flush
+	closed   bool         // Close has run: counts stay in memory
 }
 
 // usageRow is one source's counts.
@@ -234,10 +236,25 @@ func (u *Usage) Unsaved() bool {
 }
 
 // Close writes what is left.
-func (u *Usage) Close() error { return u.Flush() }
+// After it, counts stay in memory: the process is about to free the data folder for the next one.
+func (u *Usage) Close() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	err := u.flushLocked()
+	u.closed = true
+	return err
+}
+
+var tempSeq atomic.Int64
+
+// usageTemp is a name for one write of path's next version: this process's and this write's own, so that
+// two processes writing at once (the app and a CLI that took the lock after it) never share one.
+func usageTemp(p string) string {
+	return fmt.Sprintf("%s.tmp-%d-%d", p, os.Getpid(), tempSeq.Add(1))
+}
 
 func (u *Usage) flushLocked() error {
-	if u.path == "" || !u.dirty {
+	if u.path == "" || !u.dirty || u.closed {
 		return nil
 	}
 	if u.readOnly {
@@ -246,12 +263,23 @@ func (u *Usage) flushLocked() error {
 			return err
 		}
 		for _, d := range deltas {
-			r := u.row(d.source, d.at)
-			if r.Day == dayOfT(d.at) {
+			r := u.rows[d.source]
+			if r == nil {
+				r = &usageRow{}
+				u.rows[d.source] = r
+			}
+			// A day or month the file has moved past since is over: its count isn't added to the new one.
+			if day := dayOfT(d.at); r.Day <= day {
+				if r.Day < day {
+					r.Day, r.DayCount, r.DayBytes = day, 0, 0
+				}
 				r.DayCount += int64(d.n)
 				r.DayBytes += d.bytes
 			}
-			if r.Month == monthOfT(d.at) {
+			if month := monthOfT(d.at); r.Month <= month {
+				if r.Month < month {
+					r.Month, r.MonthCount, r.MonthBytes = month, 0, 0
+				}
 				r.MonthCount += int64(d.n)
 				r.MonthBytes += d.bytes
 			}
@@ -267,11 +295,25 @@ func (u *Usage) flushLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := u.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+	// The new version is on the disk before it takes the file's name, so a crash leaves the old one or the
+	// new one, never half of one.
+	tmp := usageTemp(u.path)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, u.path); err != nil {
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, u.path)
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	u.dirty, u.flushed = false, time.Now()
