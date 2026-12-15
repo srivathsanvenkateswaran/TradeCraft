@@ -241,6 +241,14 @@ func (s *Subscription) Cancel() {
 	})
 }
 
+// SetPriority has the subscriber's requests made at p from now on.
+func (s *Subscription) SetPriority(p providers.Priority) {
+	h := s.s.h
+	h.mu.Lock()
+	s.s.prio = p
+	h.mu.Unlock()
+}
+
 // Resync has the subscriber get the last bars again, with Gap set, as after a stream that was down: for a
 // subscriber that dropped updates on its own side.
 func (s *Subscription) Resync() {

@@ -60,7 +60,7 @@ func init() {
 			if err := ReadBody(r, 20e6, &patch); err != nil {
 				return nil, err
 			}
-			err := s.state.PatchFromIf(originOf(r), layoutOf(r), patch, r.URL.Query().Get("drawingsRev"))
+			err := s.state.PatchFromIf(s.originOf(r), layoutOf(r), patch, r.URL.Query().Get("drawingsRev"))
 			if errors.Is(err, state.ErrDrawingsChanged) {
 				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
 			}
@@ -121,20 +121,31 @@ func layoutOf(r *http.Request) string {
 var clientIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // originOf is the state.Change.Origin of a request. A page that gives its id can tell its own changes from
-// the others in the event stream.
-func originOf(r *http.Request) string {
-	if id := r.Header.Get("x-tc-client"); clientIDRe.MatchString(id) {
-		return "http:" + id
+// the others in the event stream. The id counts only for the browser that has the id's event stream open:
+// another that names it would make that page skip a change it didn't make.
+func (s *Server) originOf(r *http.Request) string {
+	id := r.Header.Get("x-tc-client")
+	if !clientIDRe.MatchString(id) {
+		return "http"
 	}
-	return "http"
+	if gen, owner := s.events.currentOf(id); gen != 0 && owner != s.ownerOf(r) {
+		return "http"
+	}
+	return "http:" + id
 }
 
 // stateChanged is the server's subscription to the state. The store calls it in the order of the changes
 // and after each one, so a page that asks for an event's keys gets that change or a later one.
 func (s *Server) stateChanged(c state.Change) {
-	s.events.Broadcast("state", struct {
+	type event struct {
 		Origin string              `json:"origin"`
 		Keys   []string            `json:"keys"`
 		IDs    map[string][]string `json:"ids,omitempty"` // of the layouts that changed
-	}{c.Origin, c.Keys, c.IDs})
+	}
+	// The id of the page that made the change goes to that page's stream only: the others hear "http".
+	if id, ok := strings.CutPrefix(c.Origin, "http:"); ok {
+		s.events.broadcast("state", event{"http", c.Keys, c.IDs}, s.events.stream(id), event{c.Origin, c.Keys, c.IDs})
+		return
+	}
+	s.events.Broadcast("state", event{c.Origin, c.Keys, c.IDs})
 }

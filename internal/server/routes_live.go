@@ -34,6 +34,21 @@ type liveSub struct {
 	TF       string `json:"tf"`
 	Kind     string `json:"kind,omitempty"`     // "bars" when left out
 	Priority string `json:"priority,omitempty"` // "chart" when left out, or "watchlist"
+	// Join is a number the page changes when another of its charts joins the stream: the last bars are
+	// sent again, as every chart gets them that joins a stream in the desktop app.
+	Join int `json:"join,omitempty"`
+}
+
+// liveWant is what a page asks for one stream.
+type liveWant struct {
+	prio providers.Priority
+	join int
+}
+
+// liveHeld is one subscription a page has, and what it asked for it last.
+type liveHeld struct {
+	*hub.Subscription
+	liveWant
 }
 
 // liveClients is the pages' subscriptions, by client id.
@@ -44,13 +59,14 @@ type liveClients struct {
 
 type liveClient struct {
 	gen  uint64 // the event stream the subscriptions belong to
-	subs map[hub.Sub]*hub.Subscription
+	subs map[hub.Sub]*liveHeld
 }
 
 func init() {
 	register(func(s *Server) {
 		s.live.clients = map[string]*liveClient{}
 		s.events.gone = s.live.gone
+		s.events.owner = s.ownerOf
 		s.OnHealth(func(h map[string]any) { h["live"] = s.hub.Stats() })
 		s.api("POST /api/live/subscribe", s.liveSubscribe)
 	})
@@ -73,7 +89,7 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 	if len(body.Subs) > maxLiveSubs {
 		return nil, Errorf(400, "At most %d live streams for one page", maxLiveSubs)
 	}
-	want := map[hub.Sub]providers.Priority{}
+	want := map[hub.Sub]liveWant{}
 	for _, b := range body.Subs {
 		if b.Symbol == "" || len(b.Symbol) > 200 || len(b.Provider) > 100 {
 			return nil, Errorf(400, "A live stream needs a symbol")
@@ -96,13 +112,17 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 			return nil, Errorf(400, "priority must be chart or watchlist")
 		}
 		key := hub.Sub{Symbol: b.Symbol, TF: b.TF, Provider: b.Provider, Kind: b.Kind}
-		if old, ok := want[key]; !ok || p < old {
-			want[key] = p
+		if old, ok := want[key]; ok {
+			p, b.Join = min(p, old.prio), max(b.Join, old.join)
 		}
+		want[key] = liveWant{p, b.Join}
 	}
-	gen := s.events.current(body.Client)
+	gen, owner := s.events.currentOf(body.Client)
 	if gen == 0 {
 		return nil, Errorf(409, "Open /api/events?client=%s first: live prices arrive on that stream", body.Client)
+	}
+	if owner != s.ownerOf(r) {
+		return nil, Errorf(409, "The event stream of client %s was opened by another browser", body.Client)
 	}
 	s.live.set(s, body.Client, gen, want)
 	unreachable := []string{}
@@ -115,8 +135,10 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 }
 
 // set makes want the subscriptions of client's stream gen: those it has and doesn't want end, those it
-// wants and doesn't have start.
-func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub]providers.Priority) {
+// wants and doesn't have start, and those it has take the priority asked for now, and the last bars again
+// when their join number changed. A stream that has ended meanwhile gets none: its end has been told
+// (gone), or will find nothing to end. Events.mu is taken under l.mu here, and gone takes l.mu without it.
+func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub]liveWant) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c := l.clients[client]
@@ -125,36 +147,60 @@ func (l *liveClients) set(s *Server, client string, gen uint64, want map[hub.Sub
 		for _, sub := range c.subs {
 			sub.Cancel()
 		}
+		delete(l.clients, client)
 		c = nil
 	}
+	if s.events.current(client) != gen {
+		return
+	}
 	if c == nil {
-		c = &liveClient{gen: gen, subs: map[hub.Sub]*hub.Subscription{}}
+		c = &liveClient{gen: gen, subs: map[hub.Sub]*liveHeld{}}
 		l.clients[client] = c
 	}
 	for key, sub := range c.subs {
 		if _, ok := want[key]; !ok {
 			sub.Cancel()
 			delete(c.subs, key)
+			s.events.drop(client, gen, liveKey(key)) // what still waits for the page
 		}
 	}
-	for key, prio := range want {
-		if _, ok := c.subs[key]; ok {
+	for key, w := range want {
+		if have, ok := c.subs[key]; ok {
+			if have.prio != w.prio {
+				have.SetPriority(w.prio)
+			}
+			if have.join != w.join {
+				have.Resync()
+			}
+			have.liveWant = w
 			continue
 		}
 		name := liveKey(key)
 		// The subscription is known only once Subscribe has returned, and its first update may come before.
 		var sub *hub.Subscription
 		ready := make(chan struct{})
-		sub = s.hub.Subscribe(key, prio, func(u hub.Update) {
+		sub = s.hub.Subscribe(key, w.prio, func(u hub.Update) {
 			<-ready
 			s.events.send(client, gen, name, u, sub.Resync)
 		})
 		close(ready)
-		c.subs[key] = sub
+		c.subs[key] = &liveHeld{sub, w}
 	}
 	if len(c.subs) == 0 {
 		delete(l.clients, client)
 	}
+}
+
+// ownerOf is who r comes from, for the client ids: the machine the server runs on, or one paired browser.
+// A client id belongs to the one that opened its event stream.
+func (s *Server) ownerOf(r *http.Request) string {
+	if fromHost(r) {
+		return "host"
+	}
+	if b := s.pairing.paired(r); b != nil {
+		return "browser:" + b.ID
+	}
+	return ""
 }
 
 // gone ends the subscriptions of client's stream gen, which has ended.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +36,9 @@ type Events struct {
 	// gone is told, without the lock, that the stream of a client's id has ended: what was subscribed for
 	// it goes with it.
 	gone func(id string, gen uint64)
+	// owner says who a request comes from (Server.ownerOf). A client's id is its owner's while its stream is
+	// open: nobody else opens a stream with it, which would end that one. nil: every request is the same's.
+	owner func(r *http.Request) string
 
 	closing sync.Once
 	closed  chan struct{}
@@ -43,6 +47,7 @@ type Events struct {
 // eventStream is one open /api/events. Its market queue is guarded by Events.mu.
 type eventStream struct {
 	id    string
+	owner string
 	gen   uint64
 	queue chan []byte // the state's events and alerts, closed when the client is too far behind
 
@@ -70,15 +75,29 @@ func (h *Events) Close() { h.closing.Do(func() { close(h.closed) }) }
 // Broadcast sends one event to every client, and doesn't wait for any. The stream of a client that is too
 // far behind to get the event ends after those that are in line for it. A browser then opens a new one by
 // itself, and the page can ask for what it may have missed.
-func (h *Events) Broadcast(typ string, payload any) {
+func (h *Events) Broadcast(typ string, payload any) { h.broadcast(typ, payload, nil, nil) }
+
+// broadcast sends payload to every client, and to one of them, when it is still open, its own instead.
+func (h *Events) broadcast(typ string, payload any, one *eventStream, own any) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
 	msg := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", typ, data))
+	var ownMsg []byte
+	if one != nil {
+		if data, err = json.Marshal(own); err != nil {
+			return
+		}
+		ownMsg = []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", typ, data))
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
+		msg := msg
+		if c == one {
+			msg = ownMsg
+		}
 		select {
 		case c.queue <- msg:
 		default:
@@ -90,12 +109,37 @@ func (h *Events) Broadcast(typ string, payload any) {
 
 // current is the stream that client's id has open now, 0 for none.
 func (h *Events) current(client string) uint64 {
+	gen, _ := h.currentOf(client)
+	return gen
+}
+
+// currentOf is current, and who opened that stream.
+func (h *Events) currentOf(client string) (gen uint64, owner string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.byID[client]; c != nil {
-		return c.gen
+		return c.gen, c.owner
 	}
-	return 0
+	return 0, ""
+}
+
+// stream is the stream that client's id has open now, nil for none.
+func (h *Events) stream(client string) *eventStream {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.byID[client]
+}
+
+// drop forgets what waits of the live stream key for the client whose stream is gen.
+func (h *Events) drop(client string, gen uint64, key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.byID[client]
+	if c == nil || c.gen != gen || c.pending[key] == nil {
+		return
+	}
+	delete(c.pending, key)
+	c.order = slices.DeleteFunc(c.order, func(k string) bool { return k == key })
 }
 
 // send puts one update of a live stream in line for the client whose stream is gen, and never waits. key
@@ -150,7 +194,8 @@ func (h *Events) take(c *eventStream) *marketQueue {
 
 // ServeHTTP holds one /api/events stream open. With ?client=<id>, the id the page sends as x-tc-client
 // elsewhere (an EventSource sends no headers of its own), the stream also carries the live streams that
-// client subscribes to (POST /api/live/subscribe). A second stream with the same id ends the first.
+// client subscribes to (POST /api/live/subscribe). A second stream with the same id ends the first when
+// the same browser opens it, as a page that loads again does, and is answered 409 from any other.
 func (h *Events) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -163,13 +208,22 @@ func (h *Events) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Join before the headers go out: a client that has them may act at once, and an event sent after
 	// that must reach it.
-	c := &eventStream{id: id, queue: make(chan []byte, streamQueue), pending: map[string]*marketQueue{}, more: make(chan struct{}, 1)}
+	owner := ""
+	if h.owner != nil {
+		owner = h.owner(r)
+	}
+	c := &eventStream{id: id, owner: owner, queue: make(chan []byte, streamQueue), pending: map[string]*marketQueue{}, more: make(chan struct{}, 1)}
 	h.mu.Lock()
 	h.gen++
 	c.gen = h.gen
 	var old *eventStream
 	if id != "" {
-		if old = h.byID[id]; old != nil {
+		if old = h.byID[id]; old != nil && old.owner != owner {
+			h.mu.Unlock()
+			http.Error(w, "This client id has an event stream open from another browser", http.StatusConflict)
+			return
+		}
+		if old != nil {
 			if _, open := h.clients[old]; open {
 				delete(h.clients, old)
 				close(old.queue)

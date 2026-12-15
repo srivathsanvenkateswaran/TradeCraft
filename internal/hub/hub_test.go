@@ -692,3 +692,31 @@ func TestOrdinaryPollsTakeTheCache(t *testing.T) {
 		}
 	})
 }
+
+// A subscriber that names another priority asks at it from the next request on: a watchlist's symbol that
+// gets a chart is polled at the charts' priority.
+func TestASubscribersPriorityCanChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := hubtest.NewCandles()
+		c.Set("US:AAPL", hubtest.Bar(0, 1))
+		h := New(Options{Candles: c.Load})
+		defer shut(t, h)
+		sub := h.Subscribe(Sub{Symbol: "US:AAPL", TF: "1D", Provider: "Yahoo"}, providers.PriorityWatchlist, func(Update) {})
+		time.Sleep(25 * time.Second)
+		last := func() int {
+			c.Mu.Lock()
+			defer c.Mu.Unlock()
+			return c.Calls[len(c.Calls)-1].Prio
+		}
+		if got := last(); got != int(providers.PriorityWatchlist) {
+			t.Fatalf("a watchlist's symbol is polled at priority %d", got)
+		}
+		sub.SetPriority(providers.PriorityLive)
+		time.Sleep(25 * time.Second)
+		if got := last(); got != int(providers.PriorityLive) {
+			t.Errorf("after the change it is polled at priority %d, want %d", got, providers.PriorityLive)
+		}
+		sub.Cancel()
+		sub.SetPriority(providers.PriorityWatchlist) // of one that has ended: nothing
+	})
+}

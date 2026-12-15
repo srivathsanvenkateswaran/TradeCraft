@@ -78,7 +78,7 @@ func TestAStalePatchIs409(t *testing.T) {
 	patch(t, srv, `{"panes":[{"symbol":"older"}]}`, "X-TradeCraft-Layout", "A")
 	withLayouts(t, srv)
 	before := string(st.Raw())
-	ev := events(t, srv)
+	ev := events(t, srv, "tab1")
 
 	// A browser tab from before the layouts sends no header.
 	b := ask(t, srv, "PATCH", "/api/state", `{"panes":[{"symbol":"Z"}],"watchlists":{}}`, 409)
