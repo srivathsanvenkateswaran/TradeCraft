@@ -127,6 +127,9 @@ func New() *Manager {
 func (m *Manager) Load() {
 	a, l := readList("alerts"), readList("alert-log")
 	m.mu.Lock()
+	for _, x := range m.alerts {
+		x.Set("active", false) // a check that is running may still have it
+	}
 	m.alerts, m.log = a, l
 	m.edits++
 	m.mu.Unlock()
@@ -657,6 +660,8 @@ func (m *Manager) Remove(id string) error {
 	for _, a := range m.alerts {
 		if !backtest.StrictEqual(backtest.Prop(a, "id"), id) {
 			kept = append(kept, a)
+		} else {
+			a.Set("active", false) // a check that is running may still have it
 		}
 	}
 	m.alerts = kept
@@ -807,10 +812,23 @@ func (m *Manager) watchlists() any {
 type group struct {
 	key, symbol, tf string
 	alerts          []*backtest.Object
-	needs           []Needs // by alert
-	want            int     // the bars to load: what the alert that needs the most needs
-	ask             int     // what this check asks for
-	poll            bool    // ask is the newest bars, to add to those kept
+	lists           []string // by alert: the watchlist it checks the symbol for, "" for none
+	needs           []Needs  // by alert
+	want            int      // the bars to load: what the alert that needs the most needs
+	ask             int      // what this check asks for
+	poll            bool     // ask is the newest bars, to add to those kept
+}
+
+// still is whether g's alert i is still active and checks g's symbol and timeframe, as it did when the check
+// began. Call with m.mu held: an edit, or a delete, may have come while the bars loaded or a webhook was sent.
+func (g *group) still(i int) bool {
+	a := g.alerts[i]
+	list := ""
+	if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
+		list = backtest.String(w)
+	}
+	return backtest.Truthy(backtest.Prop(a, "active")) && backtest.String(backtest.Prop(a, "tf")) == g.tf &&
+		list == g.lists[i] && (list != "" || backtest.String(backtest.Prop(a, "symbol")) == g.symbol)
 }
 
 // settled is whether bars give every alert of g the values that a chart with a long history has on the bar it
@@ -864,7 +882,11 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 				groups = append(groups, g)
 			}
 			n := NeedsOf(backtest.Prop(a, "indicators"), ConditionsOf(a), symbol, tf)
-			g.alerts, g.needs = append(g.alerts, a), append(g.needs, n)
+			list := ""
+			if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
+				list = backtest.String(w)
+			}
+			g.alerts, g.lists, g.needs = append(g.alerts, a), append(g.lists, list), append(g.needs, n)
 			g.want = max(g.want, n.Load(now))
 		}
 	}
@@ -912,6 +934,9 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		}
 		m.mu.Lock()
 		for i, a := range g.alerts {
+			if !g.still(i) {
+				continue // stopped, deleted or moved while the check ran
+			}
 			checked[a] = true
 			v := verdicts[i]
 			if m.edits != edits { // fire lets go of m.mu while a webhook is sent
