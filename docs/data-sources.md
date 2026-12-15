@@ -166,7 +166,7 @@ source asks for (Binance's limit and one bar, OANDA's 5,000, Coinbase's windows 
 Yahoo's 20 years or its window) and built to the chart's interval by the same `finishTf`. The newest bars
 are asked from five kept bars back; one of those that differs from the kept one by more than half a
 percent (a split, also one applied a day late) deletes the symbol's bars at that source and asks for the
-chart again. `TestTheStoreChangesNoChart` loads 23 symbols on 45 intervals, stand-ins, a resting Yahoo and a switch between Binance's hosts among them, with the
+chart again. `TestTheStoreChangesNoChart` loads 22 symbols on 43 intervals, stand-ins, a resting Yahoo and a switch between Binance's hosts among them, with the
 store and without, first and second loads and pages before a time, and compares them.
 
 The fill (`barstore.Filler`) asks Tiingo and Massive, at backfill priority, for the holes in the last 30
