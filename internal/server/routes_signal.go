@@ -32,15 +32,11 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
-			done, err := oneImport()
+			text, done, err := upload(r, 100e6)
 			if err != nil {
 				return nil, err
 			}
 			defer done()
-			text, err := ReadText(r, 100e6)
-			if err != nil {
-				return nil, err
-			}
 			sig, err := imports.ParseSignals(text)
 			if err != nil {
 				return nil, err

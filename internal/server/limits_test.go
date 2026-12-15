@@ -310,13 +310,13 @@ func TestConnectionsThatWait(t *testing.T) {
 	stopped := time.Now()
 	_, stalled := dial("POST /api/import/bars?name=stalled HTTP/1.1\r\n" + in + "Content-Length: 4000\r\n\r\ntime")
 	time.Sleep(200 * time.Millisecond)
-	if w := host.do(s, "POST", "/api/import/bars?name=second", csv, "x-qt", "1"); w.Code != 429 {
+	if w := tablet.do(s, "POST", "/api/import/bars?name=second", csv, "x-qt", "1"); w.Code != 429 {
 		t.Errorf("a second import at once: %d %s", w.Code, w.Body)
 	}
 	if line, err := stalled.ReadString('\n'); err != nil || !strings.Contains(line, "400") || time.Since(stopped) > 10*time.Second {
 		t.Errorf("the stalled upload: %q %v after %v", line, err, time.Since(stopped))
 	}
-	if w := host.do(s, "POST", "/api/import/bars?name=second", csv, "x-qt", "1"); w.Code != 200 {
+	if w := tablet.do(s, "POST", "/api/import/bars?name=second", csv, "x-qt", "1"); w.Code != 200 {
 		t.Errorf("after it: %d %s", w.Code, w.Body)
 	}
 
@@ -458,5 +458,63 @@ func TestARunThatTookTooLong(t *testing.T) {
 	w := tablet.do(s, "POST", "/api/scan", `{"symbols":["BTCUSDT"],"rules":[{"left":"close","op":">","right":1}]}`, "x-qt", "1")
 	if w.Code != 503 || !strings.Contains(w.Body.String(), "took longer") || strings.Contains(w.Body.String(), "context") {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+// A paired browser's slow upload takes the place of other paired browsers' uploads, not of the host's.
+func TestASlowUploadLeavesTheHostRoom(t *testing.T) {
+	s := accessServer(t)
+	tablet := pairedLaptop(t, s)
+	csv := "time,open,high,low,close"
+	for i := range 12 {
+		csv += fmt.Sprintf("\n%d,1,2,0.5,1.5", 1_700_000_000+86400*i)
+	}
+	body, rest := io.Pipe()
+	reading, done := make(chan struct{}), make(chan int)
+	go func() {
+		rest.Write([]byte(csv[:30]))
+		close(reading)
+	}()
+	go func() {
+		r := httptest.NewRequest("POST", "http://"+tablet.host+"/api/import/bars?name=slow", body)
+		r.RemoteAddr, r.Host = tablet.addr, tablet.host
+		r.Header.Set("x-qt", "1")
+		for _, k := range tablet.cookies {
+			r.AddCookie(k)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		done <- w.Code
+	}()
+	<-reading
+	if w := host.do(s, "POST", "/api/import/bars?name=mine", csv, "x-qt", "1"); w.Code != 200 {
+		t.Errorf("the host: %d %s", w.Code, w.Body)
+	}
+	if w := tablet.do(s, "POST", "/api/import/bars?name=two", csv, "x-qt", "1"); w.Code != 429 {
+		t.Errorf("another paired upload: %d %s", w.Code, w.Body)
+	}
+	rest.Write([]byte(csv[30:]))
+	rest.Close()
+	if code := <-done; code != 200 {
+		t.Errorf("the slow one: %d", code)
+	}
+	if w := tablet.do(s, "POST", "/api/import/bars?name=two", csv, "x-qt", "1"); w.Code != 200 {
+		t.Errorf("after it: %d %s", w.Code, w.Body)
+	}
+}
+
+// Each page's policy starts from this server only, and names where its styles and fonts come from.
+func TestThePagesPolicies(t *testing.T) {
+	s := accessServer(t)
+	for page, also := range map[string][]string{
+		"/":    {"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;", "font-src 'self' https://fonts.gstatic.com;"},
+		"/app": {"style-src 'self' 'unsafe-inline';"},
+	} {
+		csp := host.do(s, "GET", page, "").Header().Get("Content-Security-Policy")
+		for _, want := range append(also, "default-src 'self';", "script-src 'self'", "object-src 'none';", "frame-ancestors 'none'") {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: no %q in %q", page, want, csp)
+			}
+		}
 	}
 }

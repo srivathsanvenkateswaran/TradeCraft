@@ -55,7 +55,7 @@ func TestIndexHasThePolicyAndNoCache(t *testing.T) {
 			t.Errorf("%s: %d %q", target, w.Code, w.Header().Get("Content-Type"))
 		}
 		if got := w.Header().Get("Content-Security-Policy"); got != "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; "+
-			"form-action 'self'; frame-src 'none'; img-src 'self' data: blob:; connect-src 'self' "+
+			"style-src 'self' 'unsafe-inline'; default-src 'self'; form-action 'self'; frame-src 'none'; img-src 'self' data: blob:; connect-src 'self' "+
 			"wss://stream.binance.com:9443 wss://data-stream.binance.vision wss://fstream.binance.com; frame-ancestors 'none'" {
 			t.Errorf("%s: the policy is %q", target, got)
 		}

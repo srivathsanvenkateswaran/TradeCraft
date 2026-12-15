@@ -463,8 +463,10 @@ func LANAddresses() []string {
 
 // csp lets a page run only the app's own script files, send its forms only here, reach only this server and
 // the exchange's live prices, show pictures only from here or made in the page, have no frames, and be in
-// no other website's frame. The stylesheet and the font from Google (index.html) aren't limited by it.
-const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; " + webapp.Reach + "; frame-ancestors 'none'"
+// no other website's frame. Its styles are its own, inline ones included, and Google's for the fonts
+// (index.html), which come from there too.
+const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; " +
+	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; " + webapp.Reach + "; frame-ancestors 'none'"
 
 var mime = map[string]string{
 	".html":  "text/html; charset=utf-8",
