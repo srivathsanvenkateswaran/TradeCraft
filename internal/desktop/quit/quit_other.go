@@ -7,3 +7,6 @@ package quit
 
 // Hook does nothing on this platform.
 func Hook(f func()) {}
+
+// Cancel does nothing on this platform.
+func Cancel() {}

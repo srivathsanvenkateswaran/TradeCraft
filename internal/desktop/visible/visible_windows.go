@@ -21,3 +21,6 @@ func Visible(hwnd uintptr) bool {
 	r, _, _ := isIconic.Call(hwnd)
 	return r == 0
 }
+
+// Forget does nothing here: nothing is kept of a window.
+func Forget(view uintptr) {}

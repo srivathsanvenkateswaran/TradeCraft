@@ -38,6 +38,8 @@ type mainMenu struct {
 	// switch.
 	classic, dark, login, proxy int
 	sub                         bool
+	// cross is the place of "Sync crosshair across windows", -1 for none: the desktop's tabs have it (link.go).
+	cross int
 }
 
 // colorThemeRow is whether the desktop's main menu has the Color theme row, in place of the switch: it has no
@@ -75,6 +77,12 @@ func (s *Shell) toggleMainMenu() {
 				items = append(items, kit.MenuItem{Label: "Proxy…", Icon: proxyIcon})
 			}
 		}
+		m.cross = -1
+		if s.cfg.Link != nil {
+			// TradingView Desktop's setting, by its name; its place there is its settings window (22.2), here (P).
+			m.cross = len(items)
+			items = append(items, kit.MenuItem{Label: "Sync crosshair across windows", Icon: icons.CursorCross, Trailing: kit.TrailingSwitch})
+		}
 		m.menu.Items = items
 		m.menu.Flyout, m.menu.MinWidth, m.menu.Gap = true, mainMenuWidth, mainMenuGap
 		m.menu.Flush = true // from the window's top, where its button is
@@ -89,6 +97,9 @@ func (s *Shell) toggleMainMenu() {
 // syncMainMenu shows the theme as it is now: the switch, or the checked row of the Color theme submenu.
 func (s *Shell) syncMainMenu() {
 	m := &s.mainMenu
+	if m.cross >= 0 {
+		m.menu.Items[m.cross].On = s.crossWindows()
+	}
 	if m.sub {
 		m.menu.Items[m.dark].Sub = s.colorThemeItems()
 		return
@@ -117,6 +128,12 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 			} else {
 				s.pickTheme(theme.Dark.Name)
 			}
+		case m.cross:
+			on := !s.crossWindows()
+			s.prefs.change(func(p *Prefs) bool {
+				p.CrosshairAcrossWindows = &on
+				return true
+			})
 		case m.login:
 			s.toggleLogin(!m.menu.Items[m.login].On)
 			m.menu.Items[m.login].On = s.loginRow() // what the system has now, which a failure leaves as it was

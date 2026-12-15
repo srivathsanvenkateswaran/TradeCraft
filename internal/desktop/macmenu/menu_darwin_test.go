@@ -133,6 +133,7 @@ func TestAKeyEquivalentRunsItsCommand(t *testing.T) {
 	}{
 		{",", "⌘", Settings}, {"c", "⌘", Copy}, {"v", "⌘", Paste}, {"x", "⌘", Cut}, {"a", "⌘", SelectAll},
 		{"z", "⌘", Undo}, {"Z", "⇧⌘", Redo},
+		{"t", "⌘", NewTab}, {"n", "⌘", NewWindow}, {"T", "⇧⌘", ReopenTab},
 	} {
 		h.chosen = nil
 		var took bool

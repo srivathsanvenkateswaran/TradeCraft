@@ -1824,6 +1824,41 @@ The design's earlier table for this menu (an app menu with About TradeCraft, Set
 
 What a live pass of [D] still has to settle: where the proxy form opens from, its size and layout, whether TradingView Desktop's Color theme has a checked System by default, and what it does with a failed test.
 
+### 22.2 Tabs and windows: [D] from the bundle (stage 3, PR 11)
+
+2026-12-15. Section [D] (LM3, TradingView Desktop measured live) was never taken, so this too is the app's bundle, read as sections 22 and 22.1 were: strings and style sheets in `Contents/Resources/app.asar`, read-only; the app wasn't launched. Nothing here was seen on screen. Colours are CSS variables in the bundle whose values weren't followed, so every colour of the strip is (P).
+
+| What | In the bundle | TradeCraft |
+|---|---|---|
+| Window | `frame: false`, `titleBarStyle: "hidden"`, `trafficLightPosition: {x: 11, y: 10}`; a new window is 1024 × 768; one opened from another is 34 px right and below it | the same place for the lights; a new window is 1024 × 768 (the first launch keeps 1280 × 800), 34 dp right and below the focused one |
+| Strip | `--window-header-height` 34 px; `--darwin-controls-width` 76 px, none in full screen; the strip is the drag region | 34 dp, 76 dp left of the tabs on a Mac |
+| A tab | `--tab-default-width` 250 px, shrinking, `min-width` 25 px; padding 0 8px 0 12px; top corners 4 px; a divider 1 × 16 px between tabs that are neither active nor hovered; the active tab has a fill of its own, an inactive one is transparent and filled on hover | 250 dp at most, 25 dp at least (48 dp (P) while its close button shows), the same padding, corners and divider |
+| Link indicator | `.tab-link-indicator`: 3 px high in the tab's bottom row, radius 3 px, in the tag's colour | the same |
+| Close button | on every tab, over a fade of the tab's fill 36 px wide (24 and 16 on narrower tabs); hidden on an inactive tab of the narrowest size | on the active tab and the tab under the pointer (P): a fade needs the fills, which weren't read |
+| New tab | `--create-new-tab-button-width` 34 px, after the last tab, title "New tab" | the same |
+| Windows' buttons | `.action-button` 50 px wide, the strip's height | three of 50 dp at the right on Windows |
+| Tab menu | Duplicate tab `⌘U` · Reload tab `⌘R` · Copy link · Pin tab / Unpin tab · Detach tab · — · Customize tab title… · — · Move tab ▸ (tab groups) · Close `⌘W` · Close other tabs · Close tabs to the right · a "Tab linking" section | Duplicate tab `⌘U` · Detach tab · — · Close `⌘W` · Close other tabs · Close tabs to the right · Tab linking. No Reload, Copy link, Pin, Customize tab title or tab groups: unbuilt tools aren't shown |
+| Tab linking | a row of nine colour tags (Red, Green, Blue, Yellow, Orange, Sky Blue, Grapes Purple, Rose, Purple); a click on the tab's own colour unlinks it; with a colour, four switches: Symbol, Interval, Time, Date range (Interval, Time and Date range only on chart tabs). A newly linked colour starts with Symbol on and the rest off | the same nine names and four switches, Symbol on at first; the tags' colour values are (P) |
+| Crosshair | "Sync crosshair across windows", a checkbox in the app's settings window beside "Auto-fill broker credentials" | a switch of that name in the main menu's desktop rows (P for its place) |
+| Keys | New tab `⌘T`, New window `⌘N`, Undo «closed tab» `⇧⌘T` (section 22); Close `⌘W`, Duplicate tab `⌘U`; `Ctrl` for `⌘` off the Mac (`CtrlOrCmd`) | the same |
+
+What TradeCraft does differently, knowingly:
+
+| Part | Difference | Reason |
+|---|---|---|
+| Tab linking | the nine tags are rows of the tab menu with a disc of their colour, and the four switches are rows under them | the bundle has a row of colour buttons; its sizes and the switches' look weren't read |
+| Closing a tab with unsaved changes | "Close tab?" with "Close without saving" and "Save and close", as the bundle names them, and a sentence of ours. Enter is "Save and close", never the button that drops the changes; it is left out for a layout without a name, which can't be saved without asking for one, and Enter does nothing then. Asked only when no other tab shows the layout. Close other tabs and Close tabs to the right leave such a tab open | the bundle asks once for several tabs, with Cancel, "Close all" and Close; its sentence is "There are unsaved changes on your chart layout. You will lose them if you close the tab." |
+| Closing a window or quitting with unsaved tabs | "Close tab?" with Cancel and "Close all" for a window (the red light, the strip's close button on Windows, Alt+F4); "Quit TradeCraft?" with Cancel and "Quit anyway" for a quit on a Mac (`⌘Q`, the Dock, a logout). Cancel is the default. Neither drops anything: an unsaved layout's working copy stays in `state.json` as its draft | "Close all" is the bundle's button for several tabs; "Quit anyway" and "Close anyway" are its buttons after a save that failed while quitting or closing a tab group, the nearest it has. The titles' and sentences' wording for a quit wasn't found in the bundle: (P) |
+| A tab's title | the layout's name and the active chart's symbol, 13 sp | (P): the bundle's title for a chart tab comes from the page |
+| Close button | on the shown tab and the tab under the pointer | the bundle shows it on every tab over a fade of the tab's fill |
+| A double click on the empty strip | nothing on a Mac | Gio v0.10.3 hands a press on the strip's empty part to AppKit's window drag and doesn't report the click; on Windows the system maximises |
+| The Dock's icon with no window open | opens the last window again, as a second launch and New window do | the same as TradingView Desktop; the handler is added to Gio's application delegate (`nativewin.OnReopen`) |
+| A window's title | its shown tab's layout's name | (P): the Mac's Window menu and the task bar list the windows by it |
+| Sync crosshair across windows | a switch in the main menu, on at first | (P): its place in TradingView Desktop is the settings window, and its default wasn't seen |
+| Reopen closed tab | also brings back the tabs of a closed window, one by one | the bundle has a separate "Reopen closed window" |
+
+What a live pass of [D] still has to settle: every colour of the strip in both themes and with the window inactive; the tab's title (what it shows for a chart, its size and weight, the layout icon left of it); the close button's and the + button's icons and hover fills; how the active tab's shadow and its bottom corners ("extenders") look; what a drag of a tab looks like while it moves and when it leaves the strip; what ⌘T opens (TradingView opens a "New tab" page, TradeCraft a new layout: decision 14); whether closing the last tab closes the window; what is restored at launch; the tags' colour values and the switches' look.
+
 ---
 
 ## 23. The chart's Settings dialog (2026-12-08, 1280 × 800, CSS unless marked)

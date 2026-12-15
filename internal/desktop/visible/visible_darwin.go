@@ -71,3 +71,15 @@ func Visible(view uintptr) bool {
 	defer mu.Unlock()
 	return !hidden[view]
 }
+
+// Forget drops what is known of view, whose window has gone. A later window may get a view at the same
+// address, and must not start as hidden as this one ended. A zero view does nothing.
+func Forget(view uintptr) {
+	if view == 0 {
+		return
+	}
+	mu.Lock()
+	delete(hidden, view)
+	delete(watched, view)
+	mu.Unlock()
+}
