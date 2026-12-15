@@ -386,7 +386,10 @@ func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 	if got := saveErrText(errors.New("Failed to fetch")); got != "Couldn't save, trying again: Failed to fetch" {
 		t.Errorf("a save that failed: %q", got)
 	}
-	if got := saveErrText(remote.ErrLayoutDeleted); got != "This layout was deleted in another window, so the change wasn't saved." {
-		t.Errorf("an edit of a layout that was deleted elsewhere: %q", got)
+	// An edit that the store dropped is said in the store's words, without "trying again".
+	for _, err := range []error{remote.ErrLayoutDeleted, remote.ErrChartsDropped} {
+		if got := saveErrText(err); got != err.Error() {
+			t.Errorf("an edit that was dropped: %q", got)
+		}
 	}
 }

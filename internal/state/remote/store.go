@@ -765,14 +765,14 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			}
 			s.dirty = true
 			resend = true
-		case id == (part{name: "settings"}) && doubted && has && have && known && bytes.Equal(mine, was) && isObject(theirs) && isObject(mine):
+		case id == (part{name: "settings"}) && doubted && has && have && known && len(was) > 0 && isObject(theirs) && isObject(mine):
 			// Two PATCHes of the page had members of the settings at the same time. Where the server has
 			// the value of the older one, it took the two in the other order: that member goes again, as
 			// the page has it. Every other member is the server's, the page's own or changed elsewhere
-			// after both.
+			// after both. An edit of the settings that the page hasn't sent goes with them, as below.
 			older := olderMembers(s.doubt[id], theirs)
 			delete(s.doubt, id)
-			if len(older) == 0 {
+			if len(older) == 0 && bytes.Equal(mine, was) {
 				s.sent.keys["settings"] = theirs
 				if !bytes.Equal(theirs, mine) {
 					patch["settings"] = theirs
@@ -785,7 +785,8 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 					s.settingsTried = append(s.settingsTried, m)
 				}
 			}
-			// The server's settings with those members as the page has them, which are sent.
+			// The server's settings with those members, and the ones that the page changed since, as the
+			// page has them: they are sent.
 			list := s.settingsOver(theirs, mine)
 			s.sent.keys["settings"] = theirs
 			if list != nil && !bytes.Equal(list, mine) {

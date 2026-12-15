@@ -132,9 +132,8 @@ func TestAMergedLayoutDoesntHoldUpUpdate(t *testing.T) {
 		"layouts":     json.RawMessage(`{"A":` + layout(base+","+drawnList("m", 1)) + `}`),
 		"layoutsFrom": json.RawMessage(`{"A":[` + layout(base) + `,` + layout(base+","+drawnList("q", 1)) + `,` + layout(base+","+drawnList("z", 1)) + `]}`),
 	}
-	// The longest wait of three tries counts least: the machine may be busy with other tests.
-	best := time.Hour
-	for try := 0; try < 3 && best > 150*time.Millisecond; try++ {
+	// wait is the longest that an Update waited while the store took a PATCH.
+	wait := func(body patch) time.Duration {
 		dir := t.TempDir()
 		write(t, dir, `{"layoutId":"A","layouts":{"A":`+layout(base+","+drawnList("t", 1))+`}}`)
 		st := open(t, dir)
@@ -155,17 +154,30 @@ func TestAMergedLayoutDoesntHoldUpUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		stop.Store(true)
-		best = min(best, <-worst)
+		w := <-worst
 		got := layoutText(t, st, "A")
-		for _, id := range []string{`"m0000000"`, `"t0000000"`, `"a0004999"`} {
+		for _, id := range []string{`"m0000000"`, `"a0004999"`} {
 			if !bytes.Contains([]byte(got), []byte(id)) {
-				t.Fatalf("the merged layout doesn't have %s", id)
+				t.Fatalf("the layout doesn't have %s", id)
 			}
 		}
+		if _, merged := body["layoutsFrom"]; merged && !bytes.Contains([]byte(got), []byte(`"t0000000"`)) {
+			t.Fatal("the merged layout doesn't have the server's drawing")
+		}
+		return w
 	}
-	if best > 150*time.Millisecond {
-		t.Errorf("an Update waited %v for a PATCH that merged a layout", best)
+	// A layout that replaces the stored one is read into the state with the lock held, as ever, and that
+	// is what a merged one may cost an Update too: the bound is twice that wait, which is long under the
+	// race detector. The best of three tries counts: the machine may be busy with other tests.
+	var best, bound time.Duration
+	for try := 0; try < 3; try++ {
+		whole := wait(patch{"layouts": body["layouts"]})
+		merged := wait(body)
+		if best, bound = merged, max(150*time.Millisecond, 2*whole); best <= bound {
+			return
+		}
 	}
+	t.Errorf("an Update waited %v for a PATCH that merged a layout, and %v at most for one that replaced it", best, bound)
 }
 
 // An Update of the same layout that comes in while a PATCH is being written isn't lost, and neither is the

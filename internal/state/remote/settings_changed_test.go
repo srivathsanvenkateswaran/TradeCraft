@@ -126,3 +126,36 @@ func TestTwoSettingsPatchesInTheOtherOrder(t *testing.T) {
 		t.Errorf("said %q, or the page isn't at rest", *said)
 	}
 }
+
+// The same, and before the page's question about the two is answered its user changes another setting. The
+// doubt ended with that edit, as it does for a key, whose new value goes anyway. The new PATCH has the
+// theme alone, and the older member stayed.
+func TestTwoSettingsPatchesInTheOtherOrderAndAnEdit(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		s, srv, c, _ := page(t, withLayouts)
+		s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(100) })
+		c.Advance(400 * ms)
+		s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(200) })
+		if !s.Leave() {
+			t.Fatal("both are small")
+		}
+		srv.Hold(false, true)
+		srv.LetNewest()
+		srv.Let(1)
+		s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+		if sent {
+			srv.AnswerState(errors.New("no server"))
+			c.Advance(400 * ms)
+			srv.Let(1)
+		}
+		srv.Hold(false, false)
+		srv.AnswerState(nil)
+		settle(srv, c)
+		s.Resync()
+		settle(srv, c)
+		if got := srv.Stored(); !strings.Contains(got, `"bars":200`) || !strings.Contains(got, `"theme":"light"`) {
+			t.Errorf("the theme was sent first: %v: the server is %s\nthe PATCHes: %q", sent, got, srv.Patches())
+		}
+		same(t, "the page", view(s), srv.Stored())
+	}
+}

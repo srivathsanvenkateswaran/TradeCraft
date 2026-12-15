@@ -141,7 +141,7 @@ func savedCharts(t *testing.T, patch string) string {
 	var p struct {
 		LayoutID string                                     `json:"layoutId"`
 		Layouts  map[string]struct{ Panes json.RawMessage } `json:"layouts"`
-		Settings struct{ UTC *bool }                        `json:"settings"`
+		Settings struct{ UTC *bool }                        `json:"settingsChanged"` // the members that the page changed
 	}
 	if err := json.Unmarshal([]byte(patch), &p); err != nil || p.Settings.UTC == nil {
 		t.Fatalf("the patch %s: %v", patch, err)

@@ -627,7 +627,10 @@ func (s *Store) count(f *flight, n int) {
 		s.flying[id] += n
 		if n > 0 {
 			// A PATCH that starts now is later than any pair before it, and its value the one that counts.
-			delete(s.doubt, id)
+			// Not for the settings: it has the members that changed, and the doubt is about the others.
+			if id != (part{name: "settings"}) {
+				delete(s.doubt, id)
+			}
 			text, ok := s.now.of(id)[id.name]
 			if !ok {
 				text = goneText(id)

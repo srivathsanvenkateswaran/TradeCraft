@@ -1849,12 +1849,16 @@ func TestLayoutsConverge(t *testing.T) {
 // writer left it (fieldsAreKept): no settings sent from an older copy and no chart merged from one took
 // them back.
 //
-// It runs seeds 1 to 40, or those of TRADECRAFT_SEEDS=from-to.
+// It runs seeds 1 to 40 and a few more, or those of TRADECRAFT_SEEDS=from-to.
 func TestChartFieldsConverge(t *testing.T) {
 	var seeds []uint64
 	for seed := uint64(1); seed <= 40; seed++ {
 		seeds = append(seeds, seed)
 	}
+	// And seeds that failed while this was written: 12 and 2607 with two PATCHes of one settings member
+	// taken in the other order, the second with another setting changed before the page had asked; 560
+	// and 613 with a drawing that the server took in the later of two PATCHes and that was erased elsewhere.
+	seeds = append(seeds, 560, 613, 2607)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "fields")
 	}
