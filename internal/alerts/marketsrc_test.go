@@ -3,6 +3,7 @@ package alerts_test
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/market"
+	"tradecraft/internal/store"
 )
 
 // source is a market.Source with recorded answers for what alerts ask of it.
@@ -104,7 +106,9 @@ func TestAMissingMetricSaysWhy(t *testing.T) {
 	src := newSource()
 	m.UseMarket(alerts.FromMarket(src))
 	on(m, daily(100, 120, 130))
-	add(t, m, `{"symbol":"US:AAPL","tf":"1D","left":{"financial":"market_cap","period":"FQ"},"op":">","right":1}`)
+	// One saved before the rule still loads, and says why on each check.
+	os.WriteFile(store.Path("alerts"), []byte(`[{"id":"mc","symbol":"US:AAPL","tf":"1D","left":{"financial":"market_cap","period":"FQ"},"op":">","right":1,"match":"all","indicators":{},"trigger":"once","webhook":"","message":"","active":true,"createdAt":"2027-01-01T00:00:00.000Z","lastBar":null,"fired":0}]`), 0o600)
+	m.Load()
 	evaluate(t, m)
 	if e := backtest.String(get(m, "error")); !strings.Contains(e, "Market cap") || !strings.Contains(e, "P/E") {
 		t.Errorf("market cap: error %q", e)
@@ -117,5 +121,16 @@ func TestAMissingMetricSaysWhy(t *testing.T) {
 	evaluate(t, m2)
 	if e := backtest.String(get(m2, "error")); !strings.Contains(e, "SEC EDGAR") {
 		t.Errorf("no EPS for the symbol: error %q", e)
+	}
+}
+
+// A figure the market doesn't serve is refused when an alert is made or edited to use it, with the reason.
+func TestAnUnservedFigureIsRefused(t *testing.T) {
+	m := setup(t)
+	m.UseMarket(alerts.FromMarket(newSource()))
+	refused(t, m, `{"symbol":"US:AAPL","tf":"1D","left":{"financial":"market_cap","period":"FQ"},"op":">","right":1}`, "has no Market cap yet")
+	a := add(t, m, `{"symbol":"US:AAPL","tf":"1D","left":{"financial":"price_earnings","period":"TTM"},"op":">","right":20}`)
+	if _, err := m.Update(id(a), obj(t, `{"left":{"financial":"price_book","period":"FQ"}}`)); err == nil || !strings.Contains(err.Error(), "has no P/B yet") {
+		t.Errorf("an edit to P/B: %v", err)
 	}
 }

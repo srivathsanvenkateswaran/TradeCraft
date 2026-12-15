@@ -25,8 +25,8 @@ func (m marketSource) Listing(ctx context.Context, symbol string) (Listing, erro
 }
 
 func (m marketSource) MetricSeries(ctx context.Context, symbol, metric, period string) ([]MetricPoint, error) {
-	if slices.Contains(Valuation, metric) && !slices.Contains(derived, metric) {
-		return nil, fmt.Errorf("TradeCraft's company data has no %s yet: of the valuation figures it has P/E and earnings yield, worked out from the diluted EPS that SEC EDGAR files", valuationNames[metric])
+	if !m.Serves(metric) {
+		return nil, errUnserved(metric)
 	}
 	ms, err := m.s.MetricSeries(ctx, symbol, metric, period)
 	if err != nil {
@@ -52,4 +52,14 @@ func (m marketSource) Earnings(ctx context.Context, symbol string, from, to time
 		out = append(out, Earnings{Time: r.Time, EPSActual: r.EPSActual, EPSEstimate: r.EPSEstimate, RevenueActual: r.RevenueActual, RevenueEstimate: r.RevenueEstimate})
 	}
 	return out, nil
+}
+
+// Serves is whether the market gives metric: of the valuation figures, those worked out from its EPS.
+func (m marketSource) Serves(metric string) bool {
+	return !slices.Contains(Valuation, metric) || slices.Contains(derived, metric)
+}
+
+// errUnserved is why an alert can't have metric.
+func errUnserved(metric string) error {
+	return fmt.Errorf("TradeCraft's company data has no %s yet: of the valuation figures it has P/E and earnings yield, worked out from the diluted EPS that SEC EDGAR files", valuationNames[metric])
 }

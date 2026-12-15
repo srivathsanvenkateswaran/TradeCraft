@@ -114,6 +114,15 @@ func (m *Manager) checkListing(a *backtest.Object) error {
 	if mk == nil {
 		return bad("Alerts on financial figures and earnings need company data, and TradeCraft has no source of it here")
 	}
+	// A figure the market doesn't give is refused here; an alert saved before keeps it, with the reason as its
+	// error at each check.
+	if sv, ok := mk.(interface{ Serves(string) bool }); ok {
+		for _, id := range financialIDs(a) {
+			if !sv.Serves(id) {
+				return bad("%s", errUnserved(id).Error())
+			}
+		}
+	}
 	symbol := backtest.String(backtest.Prop(a, "symbol"))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -311,4 +320,20 @@ type metricCache struct {
 	points []MetricPoint
 	err    error
 	at     time.Time
+}
+
+// financialIDs is the metrics of a's financial operands.
+func financialIDs(a *backtest.Object) []string {
+	var out []string
+	for _, c := range ConditionsOf(a) {
+		if backtest.IsNullish(c) {
+			continue
+		}
+		for _, side := range []string{"left", "right", "right2"} {
+			if v := backtest.Prop(c, side); kind(v) == "financial" {
+				out = append(out, backtest.String(backtest.Prop(v, "financial")))
+			}
+		}
+	}
+	return out
 }
