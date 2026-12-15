@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"image"
 	"strings"
 	"time"
 
@@ -13,8 +14,15 @@ import (
 )
 
 // The dialogs that ask a layout's name: the first save of an Unnamed layout, Rename and Create new layout.
-// A visitor's tradingview.com shows none of them and [A] wasn't measured, so their wording is TradeCraft's
-// and their form the kit's, as the watchlist's name dialog (P until [A]).
+// Rename is measured (35.2): 480 wide, titled "Rename chart layout", a label "New layout name" over the field,
+// Cancel and Rename. The first-save and Create new layout dialogs weren't reachable, so their wording is
+// TradeCraft's and their form the same (P).
+
+// nameDialogWidth is the name dialogs' width (35.2).
+const nameDialogWidth = 480
+
+// nameLabelGap is from the label to the field (P).
+const nameLabelGap = 8
 
 // layoutNameDialog asks for a layout's name.
 type layoutNameDialog struct {
@@ -29,7 +37,7 @@ type layoutNameDialog struct {
 func (d *layoutNameDialog) init(s *Shell) {
 	d.cancel = kit.Button{Label: "Cancel"}
 	d.ok = kit.Button{Kind: kit.Primary}
-	d.dialog = kit.Dialog{Body: s.layoutLayoutNameDialog, Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok}
+	d.dialog = kit.Dialog{Width: nameDialogWidth, Body: s.layoutLayoutNameDialog, Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok}
 }
 
 // askLayoutName opens the dialog that asks a layout's name for kind. The field has the name to start from,
@@ -46,7 +54,7 @@ func (s *Shell) askLayoutName(kind layoutNameKind) {
 		d.dialog.Title, d.ok.Label = "Save layout", "Save"
 		d.field.SetText("")
 	case nameRenameLayout:
-		d.dialog.Title, d.ok.Label = "Rename layout", "Rename"
+		d.dialog.Title, d.ok.Label = "Rename chart layout", "Rename"
 		name := ""
 		if o := s.shownLayout(); o.Named {
 			name = o.Name
@@ -95,7 +103,16 @@ func (s *Shell) layoutLayoutNameDialog(gtx layout.Context) layout.Dimensions {
 	if !d.dialog.IsOpen(&s.host) {
 		return layout.Dimensions{}
 	}
-	return d.field.Layout(gtx, s.th, &s.focus)
+	if d.kind != nameRenameLayout {
+		return d.field.Layout(gtx, s.th, &s.focus)
+	}
+	// "New layout name" over the field, in the muted colour (35.2).
+	label := s.th.Label(gtx, "New layout name", kit.Roomy, s.th.Muted)
+	y := label.Size.Y + gtx.Dp(nameLabelGap)
+	t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	f := d.field.Layout(gtx, s.th, &s.focus)
+	t.Pop()
+	return layout.Dimensions{Size: image.Pt(f.Size.X, y+f.Size.Y)}
 }
 
 // The question before the shell leaves a layout with changes that aren't saved: autosave is off and its
