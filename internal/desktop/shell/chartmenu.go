@@ -34,6 +34,7 @@ const (
 	priceScaleMenu
 	timeScaleMenu
 	chartSyncMenu
+	legendMoreMenu // an indicator's More button (indtemplates.go)
 )
 
 // chartMenu is the open menu, what it is and what its rows act on.
@@ -106,6 +107,10 @@ func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 	if n := s.indicatorCount(); n > 0 {
 		items = append(items, kit.MenuItem{}, kit.MenuItem{Label: "Remove " + counted(n, "indicator")})
 		acts = append(acts, nil, func() { s.removeAll(false, true) })
+		if len(s.slots) > 1 && len(s.shown.Indicators) > 0 {
+			items = append(items, kit.MenuItem{Label: applyToLayout})
+			acts = append(acts, s.applyIndicatorsToLayout)
+		}
 	}
 	items = append(items, kit.MenuItem{}, kit.MenuItem{Label: menuChartSettings, Icon: icons.Settings})
 	acts = append(acts, nil, s.openChartSettings)

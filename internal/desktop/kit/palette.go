@@ -61,8 +61,11 @@ type Palette struct {
 	Alpha   uint8         // the opacity, 0 to 255
 	Custom  []color.NRGBA // the user's own colours, in the row before the "+"
 	Line    bool          // for a line: "Thickness" and "Line style" under the opacity
-	Width   int           // 1 to 4
-	Dash    int           // 0 solid, 1 dashed, 2 dotted
+	// NoOpacity leaves the opacity out of a Line popup, for a line whose colour has none: an indicator's
+	// (decision 14). The thickness and the style move up into its place.
+	NoOpacity bool
+	Width     int // 1 to 4
+	Dash      int // 0 solid, 1 dashed, 2 dotted
 	// Focus is the window's FocusSet, which the popup's fields are laid out with; nil for one of its own.
 	Focus *FocusSet
 	// Gap is between the popup and what it hangs from: 0 under a colour button of a dialog, 2 dp under the
@@ -294,6 +297,8 @@ func (p *Palette) paletteSize(gtx layout.Context) image.Point {
 	switch {
 	case p.picking:
 		return image.Pt(gtx.Dp(pickerWidth), gtx.Dp(pickerHeight))
+	case p.Line && p.NoOpacity:
+		return image.Pt(gtx.Dp(paletteWidth), gtx.Dp(paletteLineHeight-paletteLowerStep))
 	case p.Line:
 		return image.Pt(gtx.Dp(paletteWidth), gtx.Dp(paletteLineHeight))
 	case p.Opacity:
@@ -372,7 +377,17 @@ func SwatchLine(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width u
 	return swatch(gtx, th, b, c, max(width, 1))
 }
 
+// SwatchStyled is SwatchLine for a line with a style: dash 1 shows dashes of 5 dp with 3 between (measurements
+// 8.3, a dashed level), dash 2 dots as long as the line is thick (P); 0 is solid.
+func SwatchStyled(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp, dash int) layout.Dimensions {
+	return swatchDashed(gtx, th, b, c, max(width, 1), dash)
+}
+
 func swatch(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp) layout.Dimensions {
+	return swatchDashed(gtx, th, b, c, width, 0)
+}
+
+func swatchDashed(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp, dash int) layout.Dimensions {
 	b.read(gtx, th)
 	size := image.Pt(gtx.Dp(swatchBox), gtx.Dp(swatchBox))
 	if width > 0 {
@@ -396,7 +411,20 @@ func swatch(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.
 	if width > 0 {
 		x, w := gtx.Dp(swatchLineAt), gtx.Dp(width)
 		y := (size.Y - w) / 2
-		Fill(gtx, image.Rect(x, y, x+gtx.Dp(swatchLine), y+w), 0, c)
+		on, off := gtx.Dp(swatchLine), 0
+		switch dash {
+		case 1:
+			on, off = gtx.Dp(5), gtx.Dp(3)
+		case 2:
+			on, off = w, gtx.Dp(3)
+		}
+		end := x + gtx.Dp(swatchLine)
+		for at := x; at < end; at += on + off {
+			Fill(gtx, image.Rect(at, y, min(at+on, end), y+w), 0, c)
+			if off == 0 {
+				break
+			}
+		}
 	}
 	b.ring(gtx, th, radius)
 	area.Pop()
@@ -421,6 +449,7 @@ const (
 	palettePercentW      unit.Dp = 47
 	palettePercentPad    unit.Dp = 14 // right of the number, where the "%" is
 	paletteThickY        unit.Dp = 318
+	paletteLowerStep     unit.Dp = paletteThickY - paletteTitleY // how far the thickness moves up without the opacity
 	paletteStyleY        unit.Dp = 376
 	paletteChoiceGap     unit.Dp = 16 // from a title's top to its choices
 	paletteChoiceX       unit.Dp = 10
@@ -517,27 +546,32 @@ func (p *Palette) layoutLower(gtx layout.Context, th *Theme) {
 	at.Pop()
 
 	// The opacity: its title, the slider and the field.
-	p.title(gtx, th, opacityTitle, gtx.Dp(paletteTitleY))
-	c := opaque(p.Value)
-	p.slider.Color = &c
-	sgtx := gtx
-	sgtx.Constraints.Min = image.Point{}
-	at = op.Offset(image.Pt(left, gtx.Dp(paletteSliderY)-(gtx.Dp(sliderThumb)-gtx.Dp(sliderHeight))/2)).Push(gtx.Ops)
-	p.slider.Layout(sgtx, th, paletteSliderW)
-	at.Pop()
-	p.percent.Size, p.percent.Width, p.percent.Numeric, p.percent.Whole = Inline, palettePercentW, true, true
-	p.percent.End, p.percent.Suffix = true, "%"
-	fgtx := gtx
-	fgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(palettePercentW), gtx.Dp(fieldLooks[Inline].height))}
-	at = op.Offset(image.Pt(gtx.Dp(palettePercentX), gtx.Dp(palettePercentY))).Push(gtx.Ops)
-	p.percent.Layout(fgtx, th, p.focusSet())
-	at.Pop()
+	up := unit.Dp(0) // how far the lines' choices move up where there is no opacity
+	if p.Line && p.NoOpacity {
+		up = paletteLowerStep
+	} else {
+		p.title(gtx, th, opacityTitle, gtx.Dp(paletteTitleY))
+		c := opaque(p.Value)
+		p.slider.Color = &c
+		sgtx := gtx
+		sgtx.Constraints.Min = image.Point{}
+		at = op.Offset(image.Pt(left, gtx.Dp(paletteSliderY)-(gtx.Dp(sliderThumb)-gtx.Dp(sliderHeight))/2)).Push(gtx.Ops)
+		p.slider.Layout(sgtx, th, paletteSliderW)
+		at.Pop()
+		p.percent.Size, p.percent.Width, p.percent.Numeric, p.percent.Whole = Inline, palettePercentW, true, true
+		p.percent.End, p.percent.Suffix = true, "%"
+		fgtx := gtx
+		fgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(palettePercentW), gtx.Dp(fieldLooks[Inline].height))}
+		at = op.Offset(image.Pt(gtx.Dp(palettePercentX), gtx.Dp(palettePercentY))).Push(gtx.Ops)
+		p.percent.Layout(fgtx, th, p.focusSet())
+		at.Pop()
+	}
 
 	if !p.Line {
 		return
 	}
-	p.title(gtx, th, thicknessTitle, gtx.Dp(paletteThickY))
-	y = gtx.Dp(paletteThickY) + gtx.Dp(paletteChoiceGap)
+	p.title(gtx, th, thicknessTitle, gtx.Dp(paletteThickY-up))
+	y = gtx.Dp(paletteThickY-up) + gtx.Dp(paletteChoiceGap)
 	for i := range p.widths {
 		r := image.Rect(0, 0, gtx.Dp(paletteWidthW), gtx.Dp(paletteChoiceH)).Add(image.Pt(gtx.Dp(paletteChoiceX)+i*gtx.Dp(paletteWidthW), y))
 		a := &p.widths[i]
@@ -548,8 +582,8 @@ func (p *Palette) layoutLower(gtx layout.Context, th *Theme) {
 			Fill(gtx, image.Rect(x, y, x+sample, y+thick), 0, th.Text)
 		})
 	}
-	p.title(gtx, th, lineStyleTitle, gtx.Dp(paletteStyleY))
-	y = gtx.Dp(paletteStyleY) + gtx.Dp(paletteChoiceGap)
+	p.title(gtx, th, lineStyleTitle, gtx.Dp(paletteStyleY-up))
+	y = gtx.Dp(paletteStyleY-up) + gtx.Dp(paletteChoiceGap)
 	for i := range p.dashes {
 		r := image.Rect(0, 0, gtx.Dp(paletteDashW), gtx.Dp(paletteChoiceH)).Add(image.Pt(gtx.Dp(paletteChoiceX)+i*gtx.Dp(paletteDashW), y))
 		a := &p.dashes[i]

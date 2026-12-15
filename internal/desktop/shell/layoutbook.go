@@ -87,6 +87,11 @@ func (s *Shell) leaveLayout() {
 	for _, sl := range s.slots {
 		s.closeDialogsOf(sl)
 	}
+	// The Settings dialog edited the layout left: it closes, writing nothing, and the next layout isn't
+	// previewed with it.
+	if s.chartSettings.previewing {
+		s.closeChartSettings()
+	}
 	if s.maximized != nil {
 		s.setMaximized(nil)
 	}

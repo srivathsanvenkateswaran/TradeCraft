@@ -68,7 +68,7 @@ func testItem(id string, g headerGroup, order, w, narrow int, sep bool) headerIt
 func TestHeaderItemsInTheirGroups(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	// The real Replay and Compare buttons go, so that the test's stand in their place.
-	ts.header.items = slices.DeleteFunc(ts.header.items, func(it *headerItem) bool { return it.ID == "replay" || it.ID == "compare" })
+	ts.header.items = slices.DeleteFunc(ts.header.items, func(it *headerItem) bool { return it.ID == "replay" || it.ID == "compare" || it.ID == "indtemplates" })
 	ts.addHeaderItem(testItem("replay", afterIndicators, 2, 90, 38, false))
 	ts.addHeaderItem(testItem("right", rightGroup, 100, 38, 38, false)) // after Layout setup
 	ts.addHeaderItem(testItem("compare", afterSymbol, 0, 38, 38, false))
