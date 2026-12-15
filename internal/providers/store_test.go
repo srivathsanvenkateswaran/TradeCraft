@@ -322,4 +322,3 @@ func halveRows(t *testing.T, res *http.Response) io.ReadCloser {
 	b, _ := json.Marshal(rows)
 	return io.NopCloser(bytes.NewReader(b))
 }
-

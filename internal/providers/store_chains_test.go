@@ -2,8 +2,8 @@ package providers
 
 import (
 	"fmt"
-	"slices"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
