@@ -102,6 +102,10 @@ func init() {
 			return account(p.Reverse(r.PathValue("symbol")))
 		})
 		s.api("POST /api/paper/reset", func(r *http.Request) (any, error) {
+			// Emptying the account loses its history: the owner's to do, as TradingView's reset is.
+			if err := hostOnly(r, "reset the paper account"); err != nil {
+				return nil, err
+			}
 			p, err := e()
 			if err != nil {
 				return nil, err

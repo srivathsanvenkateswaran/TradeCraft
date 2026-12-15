@@ -175,12 +175,13 @@ The app holds the paper account and fills its orders as prices arrive, with ever
 | `DELETE /api/paper/orders/<id>` | Cancels it, and the brackets that wait for it |
 | `POST /api/paper/positions/<symbol>/close` | `{ "qty": 1 }` closes that much of the position at the last price, all of it for `0` or none |
 | `POST /api/paper/positions/<symbol>/reverse` | Turns the position the other way at the last price |
-| `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission |
+| `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission and the client ids it has seen. This computer only: a paired browser gets `403` |
 
-- An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing.
+- An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing, and so is a change of `qty` past it. An account has up to 500 working orders and follows up to 100 symbols. `id`, `placed`, `bracket`, `parent` and `oco` in a request are the account's own and are ignored.
+- An order only acts on prices from after it was placed: after a gap or a restart, the bars missed before it was placed don't fill it. A limit moved through the price fills at the price, and a stop limit whose limit is through its stop fills at the stop. A restart more than a day after the last write checks the last day's bars only, and TradeCraft's log says so; when the source doesn't answer for the bars missed, nothing fills until it does.
 - Each fill is a `paper` event on `/api/events`: the history's entry, `{ time, symbol, side, qty, price, fee, realized, note, cid }`, with `afterGap: true` when it filled on bars that came after a gap, and `delayed: true` with `fresh` when the price was delayed.
 - `checkedTo` is the time of the app's last write of the account, in Unix ms. At its next start the bars after it are the ones it didn't see.
-- Only the app writes `paper`. A `PATCH` or `PUT /api/state` with `paper` beside other keys applies the others and answers `"ignored": ["paper"]`; with `paper` alone it is 409, `{ error, paper: true }`, unless `paper` is the account as it is. `replayPaper`, the browser's replay practice account, is the browser's own.
+- Only the app writes `paper`. A `PATCH` or `PUT /api/state` with `paper` beside other keys applies the others and answers `"ignored": ["paper"]`; with `paper` alone it is 409, `{ error, paper: true }`, unless `paper` is the account as it is. `paper` in the bodies under a numbered request's `after` is dropped the same way. `replayPaper`, the browser's replay practice account, is the browser's own.
 
 ## Saved charts, lists and drawings
 

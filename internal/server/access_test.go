@@ -114,7 +114,7 @@ var accessTable = []access{
 	{pattern: "DELETE /api/paper/orders/{id}", method: del, path: "/api/paper/orders/none", paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/close", method: post, path: "/api/paper/positions/US:AAPL/close", body: `{}`, paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/reverse", method: post, path: "/api/paper/positions/US:AAPL/reverse", paired: shared},
-	{pattern: "POST /api/paper/reset", method: post, path: "/api/paper/reset", body: `{}`, paired: shared},
+	{pattern: "POST /api/paper/reset", method: post, path: "/api/paper/reset", body: `{}`, paired: hostsOnly},
 
 	// PTQ
 	{pattern: "/api/ptq/status", method: get, path: "/api/ptq/status", paired: shared},
