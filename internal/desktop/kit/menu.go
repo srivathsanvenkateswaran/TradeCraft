@@ -44,7 +44,7 @@ type MenuItem struct {
 	// symbol and interval of a layout in the Manage layouts menu (measurements 35.2).
 	Detail string
 	Header string // when set, the item is a section's header and nothing else
-	Tip      Tip    // shown to the right of the menu while the pointer is on the row
+	Tip    Tip    // shown to the right of the menu while the pointer is on the row
 	// Trailing is a star or a switch at the row's right end, and On whether the star is filled or the
 	// switch is on. The menu reports a toggle with Toggled and stays open; the caller changes On.
 	Trailing Trailing
