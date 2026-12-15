@@ -48,6 +48,7 @@ type batch struct {
 	percentBase                    []rect    // see percentBaseLine
 	syncDash                       []rect    // the synced crosshair's dashes (drawSynced)
 	pickLine, pickDim              []rect    // the picking line and what it dims (drawPickLine)
+	pickTag                        string    // the picking line's label on the time axis, "" for none
 	compareLines                   int       // how many compares' lines the body has, for tests
 	leftLabels                     []string  // the left axis' texts in the last frame, for tests
 	levels, separators             []rect    // see studyLevels and drawPanes

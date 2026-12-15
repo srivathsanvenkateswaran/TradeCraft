@@ -3,10 +3,14 @@ package shell
 import (
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -81,7 +85,14 @@ type replayBar struct {
 	// steps is the interval of each of stepMenu's rows, "" for Auto.
 	steps []string
 	rect  image.Rectangle // where the toolbar was laid out last, in px of the window
+	// scroll is how far the group is moved to the left when it is wider than its room, and most how far it
+	// can be; over is also the tag of the wheel's handler.
+	scroll, most int
+	over         bool
 }
+
+// replayFade is how wide the group's fade is at an end that has more behind it, 50 dp as TradingView's (35.4).
+const replayFade = 50
 
 // initReplayBar registers the header's button and the keys, and sets the menus up.
 func (s *Shell) initReplayBar() {
@@ -327,6 +338,15 @@ func replayLine(th *kit.Theme) (top, sep color.NRGBA) {
 	return theme.Hex("#222222"), theme.Hex("#808080")
 }
 
+// replayPressed is the fill of Select bar while the charts pick, with its text and icon unchanged: #303030 in
+// the dark theme (35.4). The light theme's wasn't measured and has its usual open fill.
+func replayPressed(th *kit.Theme) color.NRGBA {
+	if th.Name == theme.Light.Name {
+		return th.Hover
+	}
+	return theme.Hex("#303030")
+}
+
 // layoutReplayBar draws the toolbar in its row: the Select bar button with the start menu's caret, a
 // separator, play or pause, forward, the speed, the update interval and, with several charts, the mode,
 // another separator and Jump to real-time, centred in the row; the exit at the right (35.4).
@@ -361,15 +381,13 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		switch {
 		case disabled:
 			return th.DisabledText
-		case pressed:
-			return th.ToggleOnText
 		}
 		return th.Text
 	}
 	// fill is what is behind a button: the pressed look, or the usual ones.
 	fill := func(box image.Rectangle, a *kit.Area, pressed bool) {
 		if pressed {
-			kit.Fill(gtx, box.Inset(dp(barInset)), dp(barRadius), th.ToggleOnBg)
+			kit.Fill(gtx, box.Inset(dp(barInset)), dp(barRadius), replayPressed(th))
 			return
 		}
 		barFill(gtx, th, box, a, false, cols)
@@ -459,14 +477,27 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 		total += textW(mode, nil, true)
 	}
 	total += dp(replaySep) + dp(replayButton)
-	x := max(dp(replayLeft), (r.Dx()-total)/2)
+	// The group has the room between the left edge and the exit, which it stays clear of. In that room it is
+	// centred in the row; wider than it, it starts at the left and the wheel moves it, with a fade at each
+	// end that has more behind it.
+	exitX := r.Dx() - dp(replayLeft) - dp(replayButton)
+	viewMax := exitX - dp(replayLeft)
+	room := viewMax - dp(replayLeft)
+	b.most = max(0, total-room)
+	b.scroll = max(0, min(b.scroll, b.most))
+	s.replayWheel(gtx)
+	x := max(dp(replayLeft), min((r.Dx()-total)/2, viewMax-total))
+	if b.most > 0 {
+		x = dp(replayLeft) - b.scroll
+	}
+	group := clip.Rect(image.Rect(0, 0, viewMax, h)).Push(gtx.Ops)
 
 	none := !rp.has
 	b.pick.Disabled = false
 	off(x, func() {
 		box := image.Rect(0, 0, pickW, bh)
 		fill(box, &b.pick, rp.picking)
-		col := glyph(false, rp.picking)
+		col := glyph(false, false)
 		t := op.Offset(image.Pt(dp(replayPickPad), (bh-dp(replayIcon))/2)).Push(gtx.Ops)
 		icons.ReplayStart.Draw(gtx, replayIcon, col)
 		t.Pop()
@@ -502,8 +533,65 @@ func (s *Shell) layoutReplayBar(gtx layout.Context) {
 	}
 	x = separator(x)
 	iconButton(&b.realtime, icons.ReplayRealtime, x, none, false)
+	if gtx.Enabled() { // what takes the wheel is over the buttons and lets all else through
+		pass := pointer.PassOp{}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &b.over)
+		pass.Pop()
+	}
+	if b.most > 0 {
+		fade := func(at image.Rectangle, from, to color.NRGBA, left bool) {
+			f := clip.Rect(at).Push(gtx.Ops)
+			a, z := f32.Pt(float32(at.Min.X), 0), f32.Pt(float32(at.Max.X), 0)
+			if !left {
+				a, z = z, a
+			}
+			paint.LinearGradientOp{Stop1: a, Color1: from, Stop2: z, Color2: to}.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			f.Pop()
+		}
+		clear := th.Bg
+		clear.A = 0
+		w := min(dp(replayFade), viewMax/3)
+		if b.scroll > 0 {
+			fade(image.Rect(0, 0, w, h), th.Bg, clear, true)
+		}
+		if b.scroll < b.most {
+			fade(image.Rect(viewMax-w, 0, viewMax, h), th.Bg, clear, false)
+		}
+	}
+	group.Pop()
 	// The exit is at the far right.
 	iconButton(&b.exit, icons.Close, r.Dx()-dp(replayLeft)-dp(replayButton), false, false)
+}
+
+// replayWheel moves the group by the wheel while the pointer is over the toolbar.
+func (s *Shell) replayWheel(gtx layout.Context) {
+	b := &s.rp.bar
+	if !gtx.Enabled() {
+		b.over = false
+		return
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &b.over, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel | pointer.Scroll,
+			ScrollX: pointer.ScrollRange{Min: -b.scroll, Max: b.most - b.scroll},
+		})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Enter:
+			b.over = true
+		case pointer.Leave, pointer.Cancel:
+			b.over = false
+		case pointer.Scroll:
+			b.scroll = max(0, min(b.scroll+int(math.Round(float64(e.Scroll.X))), b.most))
+		}
+	}
 }
 
 // selectDate is the Select date dialog: a date and the calendar under it, as Go to's Date tab (9.2), whose

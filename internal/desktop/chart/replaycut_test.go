@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
 )
 
@@ -325,5 +327,43 @@ func TestALiveBarInReplayWaitsForTheEnd(t *testing.T) {
 	m.frame()
 	if n := len(c.disp.bars); n != 2001 {
 		t.Errorf("%d display bars after the replay, want 2001", n)
+	}
+}
+
+// While the charts pick a start, the crosshair is hidden: no dashes, no price label, no dot, and the pointer
+// is ours, scissors at the line (35.4). The time axis has the blue "Re: " label of the bar under the line.
+func TestPickingHidesTheCrosshair(t *testing.T) {
+	m := newMouse(testChart())
+	c := m.c
+	m.hover(600, 300)
+	if len(c.batch.dash) == 0 {
+		t.Fatal("the test chart's crosshair has no dashes before the picking")
+	}
+	c.PickBarWith(BarPick{On: true, Line: true, DimRight: true})
+	m.hover(601, 300)
+	if len(c.batch.dash) != 0 {
+		t.Errorf("%d crosshair dashes while picking", len(c.batch.dash))
+	}
+	if got := c.modeCursor(true); got != pointer.CursorNone {
+		t.Errorf("the pointer is %v while picking, want none (the scissors are drawn)", got)
+	}
+	if c.pointerMode.drawn.Empty() {
+		t.Error("no scissors drawn at the pointer")
+	}
+	f := &c.last
+	want := "Re: " + scale.CrosshairTime(c.timeAt(f.cross), c.data.Time)
+	if got := c.batch.pickTag; got != want {
+		t.Errorf("the time label is %q, want %q", got, want)
+	}
+	// Off the plot there is neither.
+	m.hover(float32(f.plot.Max.X+20), 300)
+	if c.batch.pickTag != "" || !c.pointerMode.drawn.Empty() {
+		t.Errorf("label %q and scissors %v on the price axis", c.batch.pickTag, c.pointerMode.drawn)
+	}
+	// With the picking over, the crosshair is back.
+	c.PickBarWith(BarPick{})
+	m.hover(600, 300)
+	if len(c.batch.dash) == 0 || c.batch.pickTag != "" {
+		t.Error("the crosshair didn't come back")
 	}
 }

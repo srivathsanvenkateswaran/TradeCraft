@@ -2,11 +2,16 @@ package chart
 
 import (
 	"cmp"
+	"image"
 	"image/color"
 	"slices"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
 )
 
@@ -167,4 +172,50 @@ func (c *Chart) drawPickLine(gtx layout.Context, f *frame) {
 		c.fillRects(gtx.Ops, b.pickDim, bg)
 	}
 	c.fillRects(gtx.Ops, b.pickLine, pickLineColor)
+}
+
+// pickTimeTag is the label the picking line has on the time axis, "Re: " and the bar's time as the crosshair
+// has it, white on the line's blue (35.4).
+func (c *Chart) pickTimeTag(gtx layout.Context, f *frame) {
+	i := min(f.cross, f.last)
+	s := "Re: " + scale.CrosshairTime(c.timeAt(i), c.data.Time)
+	c.batch.pickTag = s
+	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
+	x1, box := f.timeTagBox(f.view.X(float64(i)), float64(scale.Round(w)))
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, pickLineColor, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
+	c.axisText(gtx, s, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, c.Theme.SmallWeight, f.px(x1+timePadX), f.bottom()+scale.Round(base))
+}
+
+// The scissors that are the pointer while the charts pick, drawn as strokes in dp around the line: the pivot
+// is the pointer, two blades go up from it and two rings hang under it.
+const (
+	scissorsBlade = 11.0
+	scissorsSpan  = 4.5 // how far apart the blades' tips are, either side
+	scissorsRingY = 8.0
+	scissorsRingX = 4.0
+	scissorsRingR = 3.2
+	scissorsWidth = 1.5
+)
+
+// drawScissors draws the scissors with the pivot at p.
+func drawScissors(gtx layout.Context, f *frame, p f32.Point, col color.NRGBA) image.Rectangle {
+	k := float32(f.ratio)
+	at := func(x, y float32) f32.Point { return f32.Pt(p.X+x*k, p.Y+y*k) }
+	var path clip.Path
+	path.Begin(gtx.Ops)
+	// The blades cross at the pivot and end in the rings.
+	path.MoveTo(at(-scissorsRingX, scissorsRingY-scissorsRingR))
+	path.LineTo(at(scissorsSpan, -scissorsBlade))
+	path.MoveTo(at(scissorsRingX, scissorsRingY-scissorsRingR))
+	path.LineTo(at(-scissorsSpan, -scissorsBlade))
+	for _, x := range [...]float32{-scissorsRingX, scissorsRingX} {
+		circle(&path, at(x, scissorsRingY), scissorsRingR*k)
+	}
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: scissorsWidth * k}.Op())
+	return image.Rectangle{
+		Min: at(-scissorsRingX-scissorsRingR-1, -scissorsBlade-1).Round(),
+		Max: at(scissorsRingX+scissorsRingR+1, scissorsRingY+scissorsRingR+1).Round(),
+	}
 }

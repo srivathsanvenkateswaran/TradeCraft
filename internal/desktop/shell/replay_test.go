@@ -771,3 +771,51 @@ func TestTheTabsPriceInReplayIsTheCuts(t *testing.T) {
 		t.Error("the price stays after replay")
 	}
 }
+
+// In a chart area too narrow for the whole group, the group scrolls with the wheel and stays clear of the exit:
+// Jump to real-time is reachable at the end (35.4).
+func TestEveryReplayButtonIsReachableAtAnyWidth(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	ts.w.Resize(image.Pt(420, 800))
+	ts.w.Frame()
+	r := ts.rp.bar.rect
+	exit := button(t, ts.w, exitReplayLabel)
+	if exit.Max.X > r.Max.X || exit.Min.X < r.Min.X {
+		t.Fatalf("the exit %v is outside the toolbar %v", exit, r)
+	}
+	room := exit.Min.X
+	clear := func(name string) bool {
+		b, ok := ts.w.FindButton(name)
+		return ok && b.Min.X >= r.Min.X && b.Max.X <= room
+	}
+	if clear(jumpToRealTime) {
+		t.Fatalf("the test's window is wide enough for the group: %v", r)
+	}
+	if !clear(selectBarLabel) {
+		t.Errorf("Select bar isn't in view at the start")
+	}
+	for range 10 {
+		ts.w.Scroll(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20), 200, 0)
+		ts.w.Frame()
+	}
+	if !clear(jumpToRealTime) {
+		b, _ := ts.w.FindButton(jumpToRealTime)
+		t.Errorf("after scrolling to the end Jump to real-time is at %v, the exit at %v", b, exit)
+	}
+	// Back at the start, with the wheel the other way.
+	for range 10 {
+		ts.w.Scroll(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20), -200, 0)
+		ts.w.Frame()
+	}
+	if !clear(selectBarLabel) {
+		t.Error("Select bar didn't come back")
+	}
+	// Wide again: the group is centred as before and nothing scrolls.
+	ts.w.Resize(image.Pt(1280, 800))
+	ts.w.Frame()
+	if ts.rp.bar.scroll != 0 || ts.rp.bar.most != 0 {
+		t.Errorf("the bar still scrolls: %d of %d", ts.rp.bar.scroll, ts.rp.bar.most)
+	}
+}
