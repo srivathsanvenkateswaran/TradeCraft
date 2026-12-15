@@ -80,6 +80,9 @@ test("the browser saves the indicators back unchanged", () => {
   const sent = snapshot(state);
   state.settings = { theme: "dark", volume: true, bars: 3000, utc: false, ...state.settings };
   state.panes = state.panes.map((p) => paneOf(p).cfg);
+  // They are as the file has them, so they aren't sent.
   const { patch } = changedKeys(sent, state);
-  assert.deepEqual(patch.panes[0].indicators, file.state.panes[0].indicators);
+  assert.deepEqual(state.panes[0].indicators, file.state.panes[0].indicators);
+  assert.equal(patch?.panesChanged?.[0]?.indicators, undefined);
+  assert.equal(Object.hasOwn(patch || {}, "panes"), false);
 });

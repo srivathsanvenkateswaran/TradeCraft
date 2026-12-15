@@ -14,6 +14,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 )
 
 // ScaleAct is one of the two buttons at the foot of a pane's part of the price axis, as on
@@ -222,9 +223,9 @@ func (c *Chart) scaleButton(gtx layout.Context, f *frame, r image.Rectangle, lab
 		fill = th.LegendButtonHover
 	}
 	rad, line := f.px(scaleRadius), f.px(scaleBorder)
-	paint.FillShape(gtx.Ops, edge, clip.UniformRRect(r, rad).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, edge, kept.RRect(clip.UniformRRect(r, rad)))
 	if fill != edge {
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(r.Inset(line), max(0, rad-line)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, kept.RRect(clip.UniformRRect(r.Inset(line), max(0, rad-line))))
 	}
 	c.centred(gtx, r, label, ink)
 }

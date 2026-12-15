@@ -383,8 +383,12 @@ func TestAHeaderlessPatchWithoutLayoutsIsAsBefore(t *testing.T) {
 	st.Subscribe(func(c Change) { got = append(got, c) })
 	mustPatch(t, st, `{"layout":"4","panes":[{"symbol":"Y"}],"active":1}`)
 	is(t, st, dir, `{"layout":"4","panes":[{"symbol":"Y"}],"active":1,"settings":{"theme":"dark"}}`)
-	// With a header too: there is no layout to put it in, and none is made.
-	if err := patchFrom(t, st, "A", `{"panes":[{"symbol":"Z"}]}`); err != nil {
+	// A header names a layout that the sender loaded, and the state has none: its charts aren't these, and
+	// the patch is refused (TestALayoutHeaderIsStaleOnceNoLayoutsAreLeft).
+	if err := patchFrom(t, st, "A", `{"panes":[{"symbol":"Z"}]}`); !errors.Is(err, ErrStaleLayout) {
+		t.Fatal(err)
+	}
+	if err := patchFrom(t, st, "", `{"panes":[{"symbol":"Z"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	is(t, st, dir, `{"layout":"4","panes":[{"symbol":"Z"}],"active":1,"settings":{"theme":"dark"}}`)

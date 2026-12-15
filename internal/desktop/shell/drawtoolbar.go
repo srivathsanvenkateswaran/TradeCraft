@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
 )
@@ -668,7 +669,7 @@ func colourBar(gtx layout.Context, size image.Point) image.Rectangle {
 
 // gradientBar fills r, its corners round by radius, with cs from left to right, each blending into the next.
 func gradientBar(gtx layout.Context, r image.Rectangle, radius int, cs []color.NRGBA) {
-	defer clip.UniformRRect(r, radius).Push(gtx.Ops).Pop()
+	defer kept.RRect(clip.UniformRRect(r, radius)).Push(gtx.Ops).Pop()
 	n := len(cs) - 1
 	for i := range n {
 		x0 := r.Min.X + i*r.Dx()/n

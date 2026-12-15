@@ -10,6 +10,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kept"
 )
 
 // regions is where the parts of the window are, in px: the header, the gap of the page colour under it,
@@ -146,6 +148,26 @@ func roundedCorners(r image.Rectangle, width int) (left, right bool) {
 	return r.Min.X > 0, r.Max.X < width
 }
 
+// topCorner is a corner that roundTopCorners rounds: its place, the direction to the inside and the radius.
+type topCorner struct{ x0, y0, dx, rad float32 }
+
+// topCorners are the kept paths of the corners that roundTopCorners rounds: two for each chart and panel.
+var topCorners = kept.New[topCorner](256)
+
+// path records the corner's path into o.
+func (c topCorner) path(o *op.Ops) clip.PathSpec {
+	// k puts a cubic Bézier's control points so that it follows a quarter circle.
+	const k = 0.5523
+	x0, y0, dx, rad := c.x0, c.y0, c.dx, c.rad
+	var p clip.Path
+	p.Begin(o)
+	p.MoveTo(f32.Pt(x0, y0))
+	p.LineTo(f32.Pt(x0+dx*rad, y0))
+	p.CubeTo(f32.Pt(x0+dx*rad*(1-k), y0), f32.Pt(x0, y0+rad*(1-k)), f32.Pt(x0, y0+rad))
+	p.Close()
+	return p.End()
+}
+
 // roundTopCorners rounds the top corners of r that left and right name by radius px, by painting what is
 // outside the rounding in col. A rounded clip around the chart would cost a stencil pass over all of it in
 // every frame.
@@ -154,16 +176,9 @@ func roundTopCorners(ops *op.Ops, r image.Rectangle, radius int, col color.NRGBA
 	if rad <= 0 {
 		return
 	}
-	// k puts a cubic Bézier's control points so that it follows a quarter circle.
-	const k = 0.5523
 	corner := func(x0, y0, dx float32) {
-		var p clip.Path
-		p.Begin(ops)
-		p.MoveTo(f32.Pt(x0, y0))
-		p.LineTo(f32.Pt(x0+dx*rad, y0))
-		p.CubeTo(f32.Pt(x0+dx*rad*(1-k), y0), f32.Pt(x0, y0+rad*(1-k)), f32.Pt(x0, y0+rad))
-		p.Close()
-		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+		k := topCorner{x0, y0, dx, rad}
+		paint.FillShape(ops, col, clip.Outline{Path: topCorners.Path(k, k.path)}.Op())
 	}
 	if left {
 		corner(float32(r.Min.X), float32(r.Min.Y), 1)

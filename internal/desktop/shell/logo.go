@@ -8,6 +8,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -20,8 +21,8 @@ func Logo(gtx layout.Context, at image.Point, size int) {
 		rr := int(rad * s)
 		return clip.RRect{Rect: image.Rect(at.X+int(x*s), at.Y+int(y*s), at.X+int((x+w)*s), at.Y+int((y+h)*s)), NW: rr, NE: rr, SW: rr, SE: rr}
 	}
-	paint.FillShape(gtx.Ops, tile, r(0, 0, 32, 32, 7).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, white, r(6, 6, 20, 4.5, 1.5).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, white, r(15, 9, 2, 18, 1).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, white, r(12, 14, 8, 8, 1.5).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, tile, kept.RRect(r(0, 0, 32, 32, 7)))
+	paint.FillShape(gtx.Ops, white, kept.RRect(r(6, 6, 20, 4.5, 1.5)))
+	paint.FillShape(gtx.Ops, white, kept.RRect(r(15, 9, 2, 18, 1)))
+	paint.FillShape(gtx.Ops, white, kept.RRect(r(12, 14, 8, 8, 1.5)))
 }
