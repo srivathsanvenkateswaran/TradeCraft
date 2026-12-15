@@ -30,6 +30,13 @@ func sixteenOf(extra string) string {
 // fixtureSlices answers each load with its own slice of the fixture's 50,000 hourly bars, as many as it asks
 // for, the slices further back for each chart: as sixteen charts of their own would have.
 func fixtureSlices(t *testing.T) func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
+	return fixtureSlicesApart(t, 4)
+}
+
+// fixtureSlicesApart is fixtureSlices with each slice ending a parts-th of what a load asks for before the one
+// before it: with 40, sixteen charts of 3,000 bars show nearly the same stretch of time, as perf.sh's
+// -sync-click charts do.
+func fixtureSlicesApart(t *testing.T, parts int) func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
 	bars, err := fixture.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +45,7 @@ func fixtureSlices(t *testing.T) func(ctx context.Context, symbol, tf string, li
 	n := 0
 	return func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
 		mu.Lock()
-		end := len(bars) - n*limit/4
+		end := len(bars) - n*limit/parts
 		n++
 		mu.Unlock()
 		end = max(end, limit)
@@ -50,7 +57,12 @@ func fixtureSlices(t *testing.T) func(ctx context.Context, symbol, tf string, li
 // chart loaded and settled, with no live feeds: the bars' last has closed.
 func sixteenShell(t *testing.T, size image.Point, scale float32) *testShell {
 	t.Helper()
-	answer := fixtureSlices(t)
+	return sixteenShellOn(t, size, scale, fixtureSlices(t))
+}
+
+// sixteenShellOn is sixteenShell with the bars that answer gives.
+func sixteenShellOn(t *testing.T, size image.Point, scale float32, answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)) *testShell {
+	t.Helper()
 	bars, _ := fixture.Load()
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(2 * time.Hour)
 	ts := openTestShellWith(t, sixteenOf(`,"settings":{"bars":3000}`), &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {

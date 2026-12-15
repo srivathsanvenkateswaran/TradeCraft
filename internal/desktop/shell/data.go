@@ -44,11 +44,11 @@ type Data interface {
 	// server couldn't say which custom ones there are: a shell without a list uses the part, and asks again
 	// until the whole list comes.
 	Indicators(ctx context.Context) ([]ta.Def, error)
-	// Compute runs one indicator on bars of the interval tf, with params over its defaults. It may block: the web version
+	// Compute runs one indicator on bars of the symbol and the interval on says, with params over its defaults. It may block: the web version
 	// asks the server for a custom one. It must not change bars or params. The shell calls it once for
 	// each indicator of a run, with the bars that indicator is computed on; stage 1c may send a server
 	// only what changed since the last call, as the arguments say all there is to know.
-	Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error)
+	Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error)
 	// Live keeps a chart up to date: out gets new bars on the feed's goroutine until the feed is stopped.
 	// provider is the data source that served the chart's load. A Data without live updates returns nil
 	// (the measured shell of Task 51, the web stub).

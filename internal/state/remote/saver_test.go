@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,11 @@ type request struct {
 	body      string
 	keepalive bool
 	rev       string // of a PATCH: the drawings' revision it is for, or empty
+	n         uint64 // of a PATCH: its number
+	page      string // and its page
+	taken     Taken  // what the server knew of the page's PATCHes when it answered
+	reached   bool   // of a PATCH: the server has taken or refused it, and not answered yet (Reach)
+	refusal   error
 	reply     []byte // of a GET: what the server had when it was asked
 	answer    chan error
 	answered  bool
@@ -89,6 +95,13 @@ type fakeServer struct {
 	drawingsErr       error
 	reads             []*request // every Drawings call that was answered or waits
 	refused           int        // PATCHes that came with another revision than the drawings had
+	// taken is what the server knows of the page's PATCHes. asks counts the page's questions about them,
+	// which are answered at once, with askErr when that is set, and aren't among patches.
+	taken    map[string]*Taken // by page: "" for the only one
+	forgot   bool
+	asks     int
+	askErr   error
+	onTheWay []*request // PATCHes that timed out for the page and may still reach the server
 }
 
 func newFakeServer(stored string) *fakeServer {
@@ -96,7 +109,7 @@ func newFakeServer(stored string) *fakeServer {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, taken: map[string]*Taken{}}
 }
 
 // wait parks the calling goroutine, which is one of the store's, until the test answers r.
@@ -106,9 +119,16 @@ func (f *fakeServer) wait(r *request) error {
 }
 
 func (f *fakeServer) release(r *request, err error) {
-	r.answered = true
+	f.answered(r)
 	f.tr.add(0, -1)
 	r.answer <- err
+}
+
+// answered notes what the server knows of the page's PATCHes when it answers r.
+func (f *fakeServer) answered(r *request) {
+	r.answered = true
+	t := f.ledger(r.page)
+	r.taken = Taken{From: t.From, Top: t.Top, Patches: slices.Clone(t.Patches)}
 }
 
 func (f *fakeServer) Health(context.Context) (Health, error) {
@@ -229,21 +249,80 @@ func (f *fakeServer) Reads() int {
 	return len(f.reads)
 }
 
-func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool, rev string) error {
-	r := &request{body: string(body), keepalive: keepalive, rev: rev, answer: make(chan error, 1)}
+func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool, rev string, n uint64) (Taken, error) {
+	return f.patch("", body, keepalive, rev, n)
+}
+
+func (f *fakeServer) patch(page string, body []byte, keepalive bool, rev string, n uint64) (Taken, error) {
+	r := &request{body: string(body), keepalive: keepalive, rev: rev, n: n, page: page, answer: make(chan error, 1)}
 	f.mu.Lock()
+	if string(body) == "{}" {
+		defer f.mu.Unlock()
+		f.asks++
+		if f.askErr != nil {
+			return Taken{}, f.askErr
+		}
+		err := f.take(r) // late, when a PATCH with a higher number came first
+		f.answered(r)
+		return r.taken, err
+	}
 	f.patches = append(f.patches, r)
 	if f.auto {
 		defer f.mu.Unlock()
-		r.answered = true
-		return f.take(r)
+		err := f.take(r)
+		f.answered(r)
+		return r.taken, err
 	}
 	f.mu.Unlock()
-	return f.wait(r)
+	err := f.wait(r)
+	return r.taken, err
 }
 
-// take is the server's Store.PatchIf for a PATCH that reaches it. The caller holds mu.
+// Restart is the server started again without the file of the numbers it took: it knows of no PATCH that
+// came before.
+func (f *fakeServer) Restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.taken, f.forgot = map[string]*Taken{}, true
+}
+
+// ledger is what the server knows of a page's PATCHes. The caller holds mu.
+func (f *fakeServer) ledger(page string) *Taken {
+	if f.taken[page] == nil {
+		f.taken[page] = &Taken{From: 1}
+		if f.forgot {
+			f.taken[page] = &Taken{}
+		}
+	}
+	return f.taken[page]
+}
+
+// second is the fake server for a second page, whose numbers the server keeps apart.
+type second struct{ *fakeServer }
+
+func (p second) Patch(ctx context.Context, body []byte, keepalive bool, rev string, n uint64) (Taken, error) {
+	return p.patch("second", body, keepalive, rev, n)
+}
+
+// Asks is how often the page asked which of its PATCHes the server took.
+func (f *fakeServer) Asks() int {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asks
+}
+
+// take is the server's Store.PatchNumbered for a PATCH that reaches it. The caller holds mu.
 func (f *fakeServer) take(r *request) error {
+	taken := f.ledger(r.page)
+	if taken.Top == 0 && taken.From == 0 {
+		taken.From = r.n
+	}
+	if r.n <= taken.Top {
+		f.refused++
+		return fmt.Errorf("HTTP 409: %w", ErrLate)
+	}
+	taken.Top = r.n
 	if rev, _ := f.drawings(); r.rev != "" && r.rev != rev {
 		f.refused++
 		return fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
@@ -251,6 +330,20 @@ func (f *fakeServer) take(r *request) error {
 	// A patch of the top-level charts, without the header that names a layout, on a state with layouts.
 	var patch map[string]json.RawMessage
 	json.Unmarshal([]byte(r.body), &patch)
+	// The body for the latest of the page's earlier PATCHes that was taken.
+	var after map[string]map[string]json.RawMessage
+	json.Unmarshal(patch["after"], &after)
+	delete(patch, "after")
+	best := uint64(0)
+	for k, body := range after {
+		n, _ := strconv.ParseUint(k, 10, 64)
+		if took, _ := taken.Took(n); took && n >= best {
+			best, patch = n, body
+		}
+	}
+	if len(patch) == 0 {
+		return nil
+	}
 	if _, knows := patch["layouts"]; f.stored.HasLayouts() && !knows {
 		for _, k := range state.MirrorKeys() {
 			if _, ok := patch[k]; ok {
@@ -259,7 +352,30 @@ func (f *fakeServer) take(r *request) error {
 			}
 		}
 	}
-	f.merge(r.body)
+	// An edit of a layout that the server no longer has is dropped, and the answer says so.
+	var layouts, from map[string]json.RawMessage
+	json.Unmarshal(patch["layouts"], &layouts)
+	json.Unmarshal(patch[state.LayoutsFromKey], &from)
+	var dropped []string
+	for id, l := range layouts {
+		if _, has := f.stored.Layouts.Get(id); !has && string(l) != "null" && from[id] != nil && string(from[id]) != "[null]" {
+			dropped = append(dropped, id)
+		}
+	}
+	slices.Sort(dropped)
+	had := map[string]bool{}
+	for _, id := range f.stored.Layouts.Keys() {
+		had[id] = true
+	}
+	f.merge(string(state.Join(patch)))
+	// A layout that the server made by itself, of the charts of a state without layouts.
+	var made []string
+	for _, id := range f.stored.Layouts.Keys() {
+		if _, sent := layouts[id]; !had[id] && !sent {
+			made = append(made, id)
+		}
+	}
+	taken.Patches = append(slices.Clip(taken.Patches), state.TakenPatch{N: r.n, Dropped: dropped, Made: made})
 	return nil
 }
 
@@ -302,9 +418,12 @@ func (f *fakeServer) answerPatches(n int, reaches bool, err error) {
 			f.mu.Unlock()
 			panic("no PATCH is waiting")
 		}
-		if reaches {
-			if refusal := f.take(f.patches[i]); err == nil {
-				err = refusal
+		if r := f.patches[i]; reaches {
+			if !r.reached {
+				r.refusal = f.take(r)
+			}
+			if err == nil {
+				err = r.refusal
 			}
 		}
 		f.release(f.patches[i], err)
@@ -313,20 +432,66 @@ func (f *fakeServer) answerPatches(n int, reaches bool, err error) {
 	}
 }
 
-// LetNewest lets the newest waiting PATCH through, before the ones that were sent before it.
-func (f *fakeServer) LetNewest() {
+// Reach has the oldest waiting PATCH reach the server, which takes it and doesn't answer yet.
+func (f *fakeServer) Reach() {
 	f.tr.settle()
 	f.mu.Lock()
-	for i := len(f.patches) - 1; ; i-- {
-		if i < 0 {
-			f.mu.Unlock()
-			panic("no PATCH is waiting")
-		}
-		if r := f.patches[i]; !r.answered {
-			f.release(r, f.take(r))
-			break
+	defer f.mu.Unlock()
+	i := slices.IndexFunc(f.patches, func(r *request) bool { return !r.answered && !r.reached })
+	if i < 0 {
+		panic("no PATCH is waiting")
+	}
+	f.patches[i].reached, f.patches[i].refusal = true, f.take(f.patches[i])
+}
+
+// Timeout fails the oldest waiting PATCH for the page while it is still on its way: Arrive has it reach
+// the server after all.
+func (f *fakeServer) Timeout() {
+	f.tr.settle()
+	f.mu.Lock()
+	i := slices.IndexFunc(f.patches, func(r *request) bool { return !r.answered })
+	if i < 0 {
+		f.mu.Unlock()
+		panic("no PATCH is waiting")
+	}
+	f.onTheWay = append(f.onTheWay, f.patches[i])
+	f.release(f.patches[i], errors.New("timeout"))
+	f.mu.Unlock()
+	f.tr.settle()
+}
+
+// Arrive has the oldest PATCH that timed out reach the server, and is the server's refusal of it.
+func (f *fakeServer) Arrive() error {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.onTheWay[0]
+	f.onTheWay = f.onTheWay[1:]
+	return f.take(r)
+}
+
+// LetNewest lets the newest waiting PATCH through, before the ones that were sent before it.
+func (f *fakeServer) LetNewest() { f.LetAt(-1) }
+
+// LetAt lets one of the waiting PATCHes through: the one that k others were sent before, or with -1 the
+// newest.
+func (f *fakeServer) LetAt(k int) {
+	f.tr.settle()
+	f.mu.Lock()
+	var waiting []*request
+	for _, r := range f.patches {
+		if !r.answered {
+			waiting = append(waiting, r)
 		}
 	}
+	if k < 0 {
+		k = len(waiting) - 1
+	}
+	if k < 0 || k >= len(waiting) {
+		f.mu.Unlock()
+		panic("no PATCH is waiting")
+	}
+	f.release(waiting[k], f.take(waiting[k]))
 	f.mu.Unlock()
 	f.tr.settle()
 }
@@ -485,7 +650,9 @@ func (c *clock) Advance(d time.Duration) {
 // open is a page on srv. Pages on one server share the clock.
 func open(t *testing.T, srv *fakeServer, clock *clock, o Options) *Store {
 	t.Helper()
-	o.Transport, o.After = srv, clock.After
+	if o.After = clock.After; o.Transport == nil {
+		o.Transport = srv
+	}
 	s := Open(context.Background(), o)
 	if srv.tr == nil {
 		srv.tr = newTrack()
@@ -582,7 +749,7 @@ func TestOneChangedKeyIsTheWholePatch(t *testing.T) {
 	})
 	clock.Advance(400 * ms)
 	srv.Let(1)
-	if got := srv.Patches(); len(got) != 1 || got[0] != `{"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]}}` {
+	if got := srv.Patches(); len(got) != 1 || got[0] != `{"listsChanged":{"watchlists":{"Main":{"from":["BINANCE:BTCUSDT"],"to":["BINANCE:BTCUSDT","US:AAPL"]}}}}` {
 		t.Fatalf("patches: %q", got)
 	}
 }
@@ -611,7 +778,7 @@ func TestNextIsTheNewBaseline(t *testing.T) {
 	s, srv, clock, _ := page(t, base)
 	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"settings":{"theme":"light"}}`)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`)
 	srv.Let(1)
 	// What was sent isn't sent again with the next edit.
 	s.Update("page", func(st *state.State) {
@@ -619,7 +786,7 @@ func TestNextIsTheNewBaseline(t *testing.T) {
 		st.Layout = ptr("2v")
 	})
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"settings":{"theme":"light"}}`, `{"layout":"2v"}`)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`, `{"layout":"2v"}`)
 }
 
 // Go has no undefined: a key that the state doesn't have isn't sent.
@@ -660,16 +827,16 @@ func TestASaveWaitsForMoreEdits(t *testing.T) {
 	clock.Advance(300 * ms)
 	sent(t, srv)
 	clock.Advance(100 * ms)
-	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
 	srv.Let(1)
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`) // nothing changed, nothing is sent
+	sent(t, srv, `{"layout":"2v","settingsChanged":{"theme":"light"}}`) // nothing changed, nothing is sent
 }
 
 func TestTwoPagesKeepEachOthersEdits(t *testing.T) {
 	srv, clock := newFakeServer(base), newClock()
-	a, b := open(t, srv, clock, Options{}), open(t, srv, clock, Options{})
+	a, b := open(t, srv, clock, Options{}), open(t, srv, clock, Options{Transport: second{srv}})
 	set(a, `{"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]},"drawings":{"BINANCE:BTCUSDT":[]}}`)
 	set(b, `{"settings":{"theme":"light"},"drawings":{"US:AAPL":[{"id":"b"}]}}`)
 	clock.Advance(400 * ms)
@@ -759,7 +926,7 @@ func TestAnEditAfterAFailedPatch(t *testing.T) {
 	srv.Fail(1, errors.New("no server"))
 	set(s, `{"settings":{"theme":"light"}}`)
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
 	srv.Fail(1, errors.New("no server"))
 	if len(*said) != 2 {
 		t.Errorf("the new edit isn't saved either, so it is said again: %q", *said)
@@ -809,16 +976,20 @@ func TestLeavingDuringAPatch(t *testing.T) {
 	if !s.Leave() {
 		t.Fatal("both are small")
 	}
-	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`)
+	second := `{"layout":"2v","settingsChanged":{"theme":"light"},"after":{"1":{"settingsChanged":{"theme":"light"}}}}`
+	sent(t, srv, `{"layout":"2v"}`, second)
 	// The page stays after all, and both fail.
 	srv.Fail(2, errors.New("no server"))
 	clock.Advance(10 * sec)
-	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v"}`, second, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
+	if srv.Asks() != 1 {
+		t.Errorf("the page asked %d times which of the two the server took", srv.Asks())
+	}
 }
 
-// Leave sends beside a PATCH that is under way, and the server may take the two in the other order. Both
-// are answered with ok, and the older value is what the server has. persist.js leaves it at that. A page
-// that stays sends once more what two PATCHes had at the same time.
+// Leave sends beside a PATCH that is under way, and the two may come in the other order. The later one
+// has all that the earlier one has, and the server refuses the earlier one when it comes second: nothing is
+// missing, nothing is sent again and nothing is said.
 func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
 	s, srv, clock, said := page(t, base)
 	set(s, `{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`)
@@ -829,27 +1000,19 @@ func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
 	}
 	srv.LetNewest()
 	srv.Let(1)
-	clock.Advance(0)
-	sent(t, srv,
-		`{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`,
-		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settings":{"theme":"light"}}`,
-		// The first was for the drawings from before the second, so the server refused it whole. Its keys
-		// go again, as the page has them now. The symbol is as the second, which the server took, left it.
-		`{"layout":"4","active":1}`)
-	srv.Let(1)
-	same(t, "the server", srv.Stored(), view(s))
 	clock.Advance(60 * sec)
-	if got := srv.Patches(); len(got) != 3 || len(*said) != 0 {
-		t.Errorf("%d PATCHes, said %q", len(got), *said)
+	same(t, "the server", srv.Stored(), view(s))
+	same(t, "the server", srv.Stored(), strings.NewReplacer(`"layout":"1"`, `"layout":"4","active":1`, `"US:AAPL":[]`, `"US:AAPL":[{"id":"c"}]`, "dark", "light").Replace(base))
+	if got := srv.Patches(); len(got) != 2 || len(*said) != 0 || srv.Asks() != 0 {
+		t.Errorf("%d PATCHes, %d questions, said %q", len(got), srv.Asks(), *said)
 	}
 	if !s.Leave() {
 		t.Error("everything is saved")
 	}
 }
 
-// pair has a page with two PATCHes under way that both set layout, "2v" and then "4". The server takes
-// them in one order or the other, elsewhere happens, and then the page gets its two answers, both ok.
-func pair(t *testing.T, newestFirst bool, elsewhere func(*fakeServer)) (*Store, *fakeServer, *clock, *[]string) {
+// pair has a page with two PATCHes under way that both set layout, "2v" and then "4".
+func pair(t *testing.T) (*Store, *fakeServer, *clock, *[]string) {
 	t.Helper()
 	s, srv, clock, said := page(t, base)
 	set(s, `{"layout":"2v"}`)
@@ -858,146 +1021,125 @@ func pair(t *testing.T, newestFirst bool, elsewhere func(*fakeServer)) (*Store, 
 	if !s.Leave() {
 		t.Fatal("both are small")
 	}
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
-	if newestFirst {
-		srv.Set(`{"layout":"4"}`)
-		srv.Set(`{"layout":"2v"}`)
-	} else {
-		srv.Set(`{"layout":"2v"}`)
-		srv.Set(`{"layout":"4"}`)
-	}
-	if elsewhere != nil {
-		elsewhere(srv)
-	}
-	srv.Fail(2, nil) // the answers alone: the server has both
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4","after":{"1":{"layout":"4"}}}`)
 	return s, srv, clock, said
 }
 
-// After two PATCHes with the same key the page doesn't know which the server took last, but the server
-// does. The page asks, and sends its value again only when the server has the older one of the two. What
-// someone else has put there since is later than both, and is taken.
+// What someone else has put there after the two is later than both, and is taken: the page sends nothing
+// again, in whichever order its two came.
 func TestAChangeElsewhereAfterTwoPatches(t *testing.T) {
-	for _, newestFirst := range []bool{false, true} {
-		for _, when := range []string{"before the answers", "after the page has asked"} {
-			var s *Store
-			var srv *fakeServer
-			var clock *clock
-			desktop := func(srv *fakeServer) { srv.Set(`{"layout":"8"}`) }
-			if when == "before the answers" {
-				s, srv, clock, _ = pair(t, newestFirst, desktop)
-			} else if newestFirst {
-				continue // the page has sent its value again by then, as an edit that the desktop's change is under
-			} else {
-				s, srv, clock, _ = pair(t, newestFirst, nil)
-				view(s)
-				desktop(srv)
-			}
-			s.Remote("desktop", []string{"layout"})
-			clock.Advance(60 * sec)
-			same(t, when+": the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"8"`, 1))
-			same(t, when+": the page", view(s), srv.Stored())
-			sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
-			if !s.Leave() {
-				t.Error("nothing is unsent")
-			}
-		}
-	}
-}
-
-// The server took the newer one first: the page finds the older value there and sends the newer again.
-func TestTwoPatchesInTheOtherOrderAreAskedAbout(t *testing.T) {
-	s, srv, clock, _ := pair(t, true, nil)
-	askedIs(t, srv, []string{"layout"})
-	clock.Advance(0)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
-	srv.Let(1)
-	clock.Advance(60 * sec)
-	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"4"`, 1))
-	same(t, "the page", view(s), srv.Stored())
-	askedIs(t, srv, []string{"layout"})
-}
-
-// In the right order nothing is sent again, and the page has asked once.
-func TestTwoPatchesInTheirOrder(t *testing.T) {
-	s, srv, clock, _ := pair(t, false, nil)
-	clock.Advance(60 * sec)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
-	askedIs(t, srv, []string{"layout"})
-	same(t, "the page", view(s), srv.Stored())
-}
-
-// The question fails: it is asked again, and until then nothing is sent over what may be newer.
-func TestTheQuestionAfterTwoPatchesFails(t *testing.T) {
-	srv, clock := newFakeServer(base), newClock()
-	srv.stateErrAfterOpen = errors.New("no server")
-	s := open(t, srv, clock, Options{})
-	set(s, `{"layout":"2v"}`)
-	clock.Advance(400 * ms)
-	set(s, `{"layout":"4"}`)
-	s.Leave()
-	srv.LetNewest()
-	srv.Let(1) // the server has "2v"
-	clock.Advance(4 * sec)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
-	srv.mu.Lock()
-	srv.stateErr = nil
-	srv.mu.Unlock()
-	clock.Advance(sec)
-	clock.Advance(0)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
-	srv.Let(1)
-	same(t, "the page", view(s), srv.Stored())
-}
-
-// The user edits the key while the page asks: that edit is the latest, and is sent as any other.
-func TestAnEditWhileThePageAsksAfterTwoPatches(t *testing.T) {
-	srv, clock := newFakeServer(base), newClock()
-	s := open(t, srv, clock, Options{})
-	set(s, `{"layout":"2v"}`)
-	clock.Advance(400 * ms)
-	set(s, `{"layout":"4"}`)
-	s.Leave()
-	srv.Hold(false, true)
-	srv.LetNewest()
-	srv.Let(1) // the server has "2v", and the page asks
-	set(s, `{"layout":"6"}`)
-	srv.Set(`{"layout":"8"}`)
-	srv.AnswerState(nil) // "2v"
-	clock.Advance(400 * ms)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"6"}`)
-	srv.Hold(false, false)
-	srv.Let(1)
-	clock.Advance(60 * sec)
-	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"6"`, 1))
-	same(t, "the page", view(s), srv.Stored())
-	if got := srv.Patches(); len(got) != 3 {
-		t.Errorf("%d PATCHes", len(got))
-	}
-}
-
-// One of the two failed: nobody knows whether it arrives, and when. Then the page's value is sent again
-// whatever the server says, as after any failed PATCH.
-func TestTwoPatchesOfWhichOneFailed(t *testing.T) {
-	for _, failed := range []string{"the first", "the second"} {
-		s, srv, clock, _ := page(t, base)
-		set(s, `{"layout":"2v"}`)
-		clock.Advance(400 * ms)
-		set(s, `{"layout":"4"}`)
-		s.Leave()
-		if failed == "the first" {
-			srv.Lose(1, errors.New("no answer"))
-			srv.Let(1)
+	for _, both := range []bool{true, false} {
+		s, srv, clock, said := pair(t)
+		srv.Reach()
+		if both {
+			srv.Reach()
 		} else {
-			srv.Let(1)
-			srv.Lose(1, errors.New("no answer"))
+			srv.Fail(1, errors.New("no server")) // the first, which the server has
+			srv.Fail(1, errors.New("no server")) // the second, which never arrives
+			sent(t, srv, `{"layout":"2v"}`, `{"layout":"4","after":{"1":{"layout":"4"}}}`)
+			clock.Advance(60 * sec)
+			srv.Reach() // the page has asked, and sent "4" again
 		}
 		srv.Set(`{"layout":"8"}`)
 		s.Remote("desktop", []string{"layout"})
+		if both {
+			srv.Let(2)
+		} else {
+			srv.Let(1)
+		}
 		clock.Advance(60 * sec)
-		sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
-		srv.Let(1)
-		same(t, failed+" failed: the page", view(s), srv.Stored())
+		same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"8"`, 1))
+		same(t, "the page", view(s), srv.Stored())
+		if got := srv.Patches(); len(got) != map[bool]int{true: 2, false: 3}[both] || len(*said) != map[bool]int{true: 0, false: 1}[both] {
+			t.Errorf("%d PATCHes, said %q", len(got), *said)
+		}
+		if !s.Leave() {
+			t.Error("nothing is unsent")
+		}
 	}
+}
+
+// One of the two got no answer. The page asks which of them the server took, and sends again only what
+// the server doesn't have.
+func TestTwoPatchesOfWhichOneGotNoAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lose  func(srv *fakeServer)
+		again bool
+	}{
+		{"the first arrived", func(srv *fakeServer) { srv.Lose(1, errors.New("no answer")); srv.Let(1) }, false},
+		{"the second arrived", func(srv *fakeServer) { srv.Let(1); srv.Lose(1, errors.New("no answer")) }, false},
+		{"the first never arrived", func(srv *fakeServer) { srv.Fail(1, errors.New("no answer")); srv.Let(1) }, false},
+		{"the second never arrived", func(srv *fakeServer) { srv.Let(1); srv.Fail(1, errors.New("no answer")) }, true},
+	} {
+		s, srv, clock, _ := pair(t)
+		tc.lose(srv)
+		clock.Advance(60 * sec)
+		want := 2
+		if tc.again {
+			want = 3
+			srv.Let(1)
+		}
+		if got := srv.Patches(); len(got) != want {
+			t.Errorf("%s: the PATCHes are %q", tc.name, got)
+		}
+		same(t, tc.name+": the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"4"`, 1))
+		same(t, tc.name+": the page", view(s), srv.Stored())
+		if !s.Leave() {
+			t.Errorf("%s: nothing is unsent", tc.name)
+		}
+	}
+}
+
+// The user sets something, takes it back while the PATCH with it is under way, and leaves. Whether the
+// second PATCH has to take it back on the server depends on whether the first one arrived, which the page
+// doesn't know and the server does: the PATCH has a body for either case.
+func TestAnEditTakenBackWhileItsPatchIsUnderWay(t *testing.T) {
+	for _, first := range []string{"arrives", "never arrives", "arrives late"} {
+		s, srv, clock, said := page(t, base)
+		set(s, `{"settings":{"theme":"light"},"layout":"2v"}`)
+		clock.Advance(400 * ms)
+		set(s, `{"settings":{"theme":"dark"},"layout":"1"}`)
+		if !s.Leave() {
+			t.Fatal("both are small")
+		}
+		sent(t, srv, `{"layout":"2v","settingsChanged":{"theme":"light"}}`, `{"after":{"1":{"layout":"1","settingsChanged":{"theme":"dark"}}}}`)
+		switch first {
+		case "arrives":
+			srv.Let(2)
+		case "never arrives":
+			srv.Fail(1, errors.New("no answer"))
+			srv.Let(1)
+		default:
+			srv.LetNewest()
+			srv.Let(1)
+		}
+		clock.Advance(60 * sec)
+		same(t, "the first "+first+": the server", srv.Stored(), base)
+		same(t, "the first "+first+": the page", view(s), base)
+		if got := srv.Patches(); len(got) != 2 {
+			t.Errorf("the first %s: the PATCHes are %q, said %q", first, got, *said)
+		}
+		if !s.Leave() {
+			t.Errorf("the first %s: nothing is unsent", first)
+		}
+	}
+}
+
+// A server that was started again without the numbers it took can't say what became of a PATCH. The page
+// counts it as not taken and asks for the whole state, so it shows what the server has.
+func TestAServerThatForgotThePatches(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"layout":"1"}`) // taken back
+	srv.Restart()
+	clock.Advance(60 * sec)
+	sent(t, srv, `{"layout":"2v"}`)
+	askedIs(t, srv, nil)
+	same(t, "the page", view(s), strings.Replace(base, `"layout":"1"`, `"layout":"2v"`, 1))
+	same(t, "the server", srv.Stored(), view(s))
 }
 
 func TestLeavingWhileAsking(t *testing.T) {
@@ -1059,7 +1201,7 @@ func TestKeepaliveLimitIsShared(t *testing.T) {
 func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 	s, srv, clock, said := page(t, base)
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	srv.mu.Unlock()
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(400 * ms)
@@ -1072,7 +1214,7 @@ func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 		t.Fatalf("said: %q", *said)
 	}
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	srv.mu.Unlock()
 	clock.Advance(60 * sec)
 	sent(t, srv, `{"layout":"2v"}`)
@@ -1133,20 +1275,20 @@ func TestAskingDoesntSendBesideLeaving(t *testing.T) {
 }
 
 func TestWhichServersGetThisPagesChanges(t *testing.T) {
-	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	if err := checkServer(health, "d1"); err != nil {
 		t.Error(err)
 	}
-	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1"); err != nil {
+	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "d1"); err != nil {
 		t.Error(err)
 	}
 	for _, tc := range []struct {
 		h         Health
 		id, wants string
 	}{
-		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		// A paired browser isn't told the folder.
-		{Health{DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1", "TradeCraft now uses another data folder. Reload the page to see it"},
+		{Health{DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "d1", "TradeCraft now uses another data folder. Reload the page to see it"},
 		// An earlier version reports neither, also on the same folder.
 		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
@@ -1397,9 +1539,9 @@ func TestAnUndoElsewhereAfterALostAnswerStays(t *testing.T) {
 	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
 	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"}]}}`)
 	s.Remote("desktop", []string{"drawings"})
-	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"},{"id":"n"}]}}`)
 	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
 	s.Remote("desktop", []string{"drawings"})
+	// Until the page has asked what became of its PATCH, it takes nothing in for that symbol.
 	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
 	clock.Advance(5 * sec)
 	srv.Let(1)
@@ -1439,7 +1581,6 @@ func TestARemovalElsewhereAfterTheServerHadThePagesListStays(t *testing.T) {
 	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
 	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
 	s.Remote("desktop", []string{"drawings"})
-	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
 	clock.Advance(60 * sec)
 	for srv.Waiting() {
 		srv.Let(1)
@@ -1448,16 +1589,18 @@ func TestARemovalElsewhereAfterTheServerHadThePagesListStays(t *testing.T) {
 	same(t, "the page", view(s), srv.Stored())
 }
 
-// A PATCH times out before the server has written it, the retry reads the list the first PATCH was made
-// for and is sent for the same revision, and then the first PATCH lands. The user deletes m meanwhile:
-// the retry's 409 read finds the first PATCH's list, which is still the page's own, and m stays deleted.
+// A PATCH times out before the server has read it, the page asks and is told that the server didn't take
+// it, and then the PATCH arrives after all: the server refuses it, because the question had a later number.
+// The user deletes m meanwhile, and m stays deleted.
 func TestALostPatchThatLandsAfterItsRetryKeepsADeletion(t *testing.T) {
 	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
 	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
 	clock.Advance(400 * ms)
-	srv.Fail(1, errors.New("timeout"))
+	srv.Timeout()
 	clock.Advance(5 * sec)
-	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	if err := srv.Arrive(); !errors.Is(err, ErrLate) {
+		t.Fatalf("the server takes a PATCH that the page had asked about: %v", err)
+	}
 	set(s, `{"drawings":{"S":[{"id":"a"}]}}`)
 	clock.Advance(60 * sec)
 	for srv.Waiting() {

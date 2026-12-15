@@ -92,6 +92,7 @@ type yahooChart struct {
 		Result []struct {
 			Meta struct {
 				Gmtoffset            float64  `json:"gmtoffset"`
+				ExchangeTimezoneName string   `json:"exchangeTimezoneName"`
 				FirstTradeDate       *float64 `json:"firstTradeDate"`
 				RegularMarketTime    *float64 `json:"regularMarketTime"`
 				CurrentTradingPeriod struct {
@@ -270,6 +271,13 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 		q.Open, q.High, q.Low, q.Close, q.Volume = x.Open, x.High, x.Low, x.Close, x.Volume
 	}
 	off := int64(r.Meta.Gmtoffset)
+	// A daily bar's date is the exchange's own at the bar's stamp. gmtoffset is the zone's offset on the day
+	// of the request, so with it alone a bar of the other half of the year, stamped at local midnight, fell
+	// on the day before. A zone Go doesn't know keeps that offset.
+	var zone *time.Location
+	if n := r.Meta.ExchangeTimezoneName; n != "" {
+		zone, _ = time.LoadLocation(n)
+	}
 	daily := !series.IsIntraday(tf)
 	// Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
 	// on the grid of the session start (US hourly bars open at :30).
@@ -279,25 +287,72 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 		anchor = int64(*s)
 	}
 	out := make([]series.Candle, 0, len(r.Timestamp))
+	var lastStamp float64
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
 		if !c.ok || !o.ok {
 			continue
 		}
 		t := int64(ts)
-		var time int64
+		var at int64
 		if daily {
-			time = int64(math.Floor(float64(t+off)/86400)) * 86400
+			o := off
+			if zone != nil {
+				_, zo := time.Unix(t, 0).In(zone).Zone()
+				o = int64(zo)
+			}
+			at = int64(math.Floor(float64(t+o)/86400)) * 86400
 		} else {
-			time = t - (((t-anchor)%secs)+secs)%secs
+			at = t - (((t-anchor)%secs)+secs)%secs
 		}
 		vol := cell(q.Volume, i).v
 		if math.IsNaN(vol) {
 			vol = 0
 		}
-		out = append(out, series.Candle{Time: time, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
+		lastStamp = ts
+		out = append(out, series.Candle{Time: at, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
 	}
-	return dedupe(out), nil
+	out = dedupe(out)
+	if tf == "1W" || tf == "1M" {
+		if m := r.Meta.RegularMarketTime; m != nil && math.Abs(*m-lastStamp) <= 60 {
+			out = joinLiveBar(out, tf)
+		}
+	}
+	return out, nil
+}
+
+// joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its
+// last one: the period's bar, which has the trades up to the day before, and a bar stamped with the time of
+// the last trade, which has that day's. The period's bar's open, the highest high, the lowest low, the last
+// trade's close and the two volumes (they are different days' trades, as Yahoo's daily bars of 15 Dec 2026
+// show) make the bar at the period's stamp. A last trade that is the only bar of its period takes the
+// period's stamp alone. A futures week that opens on Sunday evening is the week stamped Monday.
+func joinLiveBar(bars []series.Candle, tf string) []series.Candle {
+	n := len(bars)
+	if n == 0 {
+		return bars
+	}
+	live := bars[n-1]
+	start := periodStart(live.Time, tf)
+	if n >= 2 && periodStart(bars[n-2].Time, tf) == periodStart(live.Time, tf) {
+		p := &bars[n-2]
+		p.High = math.Max(p.High, live.High)
+		p.Low = math.Min(p.Low, live.Low)
+		p.Close = live.Close
+		p.Volume += live.Volume
+		return bars[:n-1]
+	}
+	bars[n-1].Time = start
+	return bars
+}
+
+// periodStart is the stamp of the week or month that holds the day at UTC second t: Yahoo's Monday and first
+// of the month, and for a Sunday the Monday after.
+func periodStart(t int64, tf string) int64 {
+	if tf == "1W" && time.Unix(t, 0).UTC().Weekday() == time.Sunday {
+		t += 86400
+	}
+	return series.BucketStart(t, series.MustParseTf(tf))
 }
 
 // ---------- India: NSE large caps (Nifty 100) through Yahoo ----------

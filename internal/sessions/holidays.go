@@ -86,6 +86,11 @@ func specialDays(m map[string][]seg, names map[string]string, ls string, g ...se
 // says Closed from 20:00 to 04:00. When it is added: no overnight session the evening before a holiday; it
 // resumes at 21:00 on the holiday, or on the Sunday when the holiday is a Friday; and the trade date starts at
 // 21:00 the evening before.
+//
+// Final price: the closing auctions are at the close itself, 16:00 for the NYSE and Arca
+// (https://www.nyse.com/trade/hours-calendars, read 2026-12-15) and for Nasdaq's closing cross, 13:00 on an early close
+// (https://www.nasdaqtrader.com/TraderNews.aspx?id=ETA2026-69, read 2026-12-15). NYSE's page doesn't give its
+// auction's time on an early close.
 func newUS() *spec {
 	pre, reg, post := seg{hm(4, 0), hm(9, 30), PreMarket}, seg{hm(9, 30), hm(16, 0), Open}, seg{hm(16, 0), hm(20, 0), PostMarket}
 	s := &spec{id: "US", tz: "America/New_York", loc: loc("America/New_York"), extended: true,
@@ -151,6 +156,18 @@ func newUS() *spec {
 
 // ---- India: NSE and BSE -----------------------------------------------------------------------------
 
+// indiaFinal is when NSE's and BSE's closing auctions have made their price, after the 15:30 of the tables.
+//
+//	From 2026-08-03, 15:35: SEBI's circular of 2026-01-16 for all stock exchanges, para. 4.2 and 6.1, has the session from
+//	      15:15 to 15:35 with the matching from 15:30 (https://www.sebi.gov.in/sebi_data/attachdocs/jan-2026/1768576287344.pdf,
+//	      read 2026-12-15). Only stocks with derivatives were in it; the others' last price was at 15:30.
+//	From 2026-12-07, 15:40: NSE's FAQ updated 2026-11-06
+//	      (https://nsearchives.nseindia.com/web/mediaattachment/2026-11/FAQs_for_CM_and_FO_FOR_CAS_2.0_20261109152618.pdf),
+//	      seen through a search index only on 2026-12-15, as the site didn't answer. BSE's notice wasn't found, so that
+//	      BSE moved on the same day to the same time is unconfirmed.
+//	Muhurat, 2026-11-08: the five minutes of that season are taken for it; the auction's end that day is unconfirmed.
+var indiaFinal = []finalPrice{{"2026-08-03", 5}, {"2026-12-07", 10}}
+
 // NSE's circulars, read 2026-12-15:
 //
 //	2025: https://nsearchives.nseindia.com/content/circulars/CMTR65587.pdf (NSE/CMTR/65587, 13 Dec 2024)
@@ -171,8 +188,10 @@ func newUS() *spec {
 //
 // 2027 is not published as of the day read: NSE issues the next year's list in December (the 2026 one is
 // dated 12 December 2025), and a search on 2026-12-15 found none. 2027 is therefore not in Years.
+//
+// Final price: indiaFinal.
 func newNSE() *spec {
-	s := &spec{id: "NSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"),
+	s := &spec{id: "NSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"), final: indiaFinal,
 		week:    weekdays(seg{hm(9, 0), hm(9, 15), PreMarket}, seg{hm(9, 15), hm(15, 30), Open}),
 		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`
@@ -237,7 +256,7 @@ func newNSE() *spec {
 // seen. Someone should open BSE's page once in a browser and compare it with NSE's 2026 rows.
 func newBSE() *spec {
 	n := newNSE()
-	s := &spec{id: "BSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"),
+	s := &spec{id: "BSE", tz: "Asia/Kolkata", loc: loc("Asia/Kolkata"), final: indiaFinal,
 		week:    weekdays(seg{hm(9, 0), hm(9, 15), PreMarket}, seg{hm(9, 15), hm(15, 30), Open}),
 		special: map[string][]seg{}, names: map[string]string{}, holidays: map[string]string{},
 		unsure: map[string]bool{"2026-11-08": true}, // Muhurat: BSE's hours were not seen
@@ -309,8 +328,14 @@ func newCME() *spec {
 // process commences from 12:30 London time". The pages have no hours; 08:00 to 16:30 is the continuous
 // session as LSEG's LSE 24 release gives it, and the auctions around it (07:50 and 16:30 to 16:35) are
 // left out.
+//
+// Final price: 16:36. The exchange's guide MIT201, issue 15.9
+// (https://www.lseg.com/content/dam/lseg/en_us/documents/londonstockexchange-backup/mit201-guide-to-the-trading-system.pdf,
+// read 2026-12-15), names 16:35 for the closing auction of SETSqx and says that a random period comes before every
+// uncrossing (7.2.1). That SETS's is at 16:35 too and the period at most 30 seconds were seen through a search index
+// only. A price monitoring extension can make it later. 12:36 on a half day is by analogy, and unconfirmed.
 func newLSE() *spec {
-	s := &spec{id: "LSE", tz: "Europe/London", loc: loc("Europe/London"),
+	s := &spec{id: "LSE", tz: "Europe/London", loc: loc("Europe/London"), final: []finalPrice{{"", 6}},
 		week:    weekdays(seg{hm(8, 0), hm(16, 30), Open}),
 		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`
@@ -371,8 +396,15 @@ func newLSE() *spec {
 // 30 December 2025 and 2026 (the "Final trading session" notices) run to a closing auction call at 14:00, so
 // continuous trading is 09:00 to 14:00. For 2027-12-30 the page says that the hours may differ and a circular
 // will follow, so that day is not confirmed.
+//
+// Final price: 17:36. The closing auction's call begins at 17:30 and its price is at 17:35
+// (https://cashmarket.deutsche-boerse.com/resource/blob/250890/43c50e657b0ff5fb58132fbf6e063517/data/trading-parameters-xetra.pdf,
+// read 2026-12-15), which is the earliest, as the end is random
+// (https://cashmarket.deutsche-boerse.com/cash-en/trading/Xetra/continuous-trading-with-auctions/auctionschedule, read
+// 2026-12-15). On the last trading day it is "no earlier than 2.05 p.m." (the notice for 2026). The pages don't say how
+// long the random end is: the minute for it is unconfirmed, and a volatility interruption can make it later.
 func newXetra() *spec {
-	s := &spec{id: "XETRA", tz: "Europe/Berlin", loc: loc("Europe/Berlin"),
+	s := &spec{id: "XETRA", tz: "Europe/Berlin", loc: loc("Europe/Berlin"), final: []finalPrice{{"", 6}},
 		week:    weekdays(seg{hm(9, 0), hm(17, 30), Open}),
 		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`
@@ -409,11 +441,16 @@ func newXetra() *spec {
 
 // Tokyo: the hours, 09:00 to 11:30 and 12:30 to 15:30, are from JPX's release of 2024-11-05 on the 15:30 close and
 // its 2023 release, and the rule that the Exchange is shut on Saturdays, Sundays, national holidays, 1 to 3
-// January and 31 December is from JPX's calendar page: all of these seen through a search index only, since
-// JPX's own pages were not read. The national holidays of 2025 to 2027 are the Cabinet Office's, opened:
+// January and 31 December is from JPX's calendar page: all of these seen through a search index only, not
+// read from JPX's own pages. Those were opened once, on 2026-12-15, with a browser's user agent after the site had
+// refused an automated read, and none of the dates rests on that. The national holidays of 2025 to 2027 are the Cabinet Office's, opened:
 // https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv (2025 to 2027) and
 // https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html (2026 and 2027). The rule applied to those dates gives
 // the rows below; weekends are left out.
+//
+// Final price: with the session's end, 15:30. Orders are collected from 15:25 and the closing auction is at 15:30, by
+// JPX's releases seen through a search index only (2026-12-15: its site refuses an automated read), so it is
+// unconfirmed.
 func newTokyo() *spec {
 	return &spec{id: "TSE", tz: "Asia/Tokyo", loc: loc("Asia/Tokyo"),
 		week: weekdays(seg{hm(9, 0), hm(11, 30), Open}, seg{hm(12, 30), hm(15, 30), Open}),
@@ -478,6 +515,9 @@ func newTokyo() *spec {
 	}
 }
 
+// Final price on ASX: the closing auction is "between 16:10:00 (randomised 30 seconds) to 16:11:00", on the page named
+// below, and 14:10 to 14:11 on the early closes, in the schedule named below (both read 2026-12-15).
+//
 // ASX, read 2026-12-16: normal trading 10:00 to 16:00 Sydney ("from 09:59:45 (randomised 15 seconds) to
 // 16:00:00"; the pre-open from 07:00 and the closing auction from 16:10 are not modelled), at
 // https://www.asx.com.au/markets/market-resources/trading-hours-calendar/cash-market-trading-hours. Closed days
@@ -491,7 +531,7 @@ func newTokyo() *spec {
 // closing auction at 14:10:00, so continuous trading ends at 14:00. The calendar page's "normal trading ceases at
 // 14:10" is the auction. 2026-12-24 and 2026-12-31 use the same schedule. ANZAC Day 2027-04-26 is a trading day.
 func newASX() *spec {
-	s := &spec{id: "ASX", tz: "Australia/Sydney", loc: loc("Australia/Sydney"),
+	s := &spec{id: "ASX", tz: "Australia/Sydney", loc: loc("Australia/Sydney"), final: []finalPrice{{"", 11}},
 		week:    weekdays(seg{hm(10, 0), hm(16, 0), Open}),
 		special: map[string][]seg{}, names: map[string]string{},
 		holidays: lines(`

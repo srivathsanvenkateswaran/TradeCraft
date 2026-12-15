@@ -20,6 +20,9 @@ quant-terminal/custom/signal-*.js
 /internal/webapp/dist/wasm_exec.js
 /internal/webapp/dist/build.json
 
+# The Windows exe's resources: go tool go-winres make, in cmd/tradecraft-desktop
+/cmd/tradecraft-desktop/*.syso
+
 # Programs built in place by go build in a command's folder (build with -o to somewhere else)
 /cmd/tradecraft/tradecraft
 /cmd/tradecraft/tradecraft.exe
@@ -29,3 +32,6 @@ quant-terminal/custom/signal-*.js
 /cmd/tradecraft-desktop/tradecraft-desktop.exe
 /cmd/tradecraft-web/tradecraft-web
 /cmd/tradecraft-web/tradecraft-web.exe
+
+# The landing page as go run ./build/site writes it
+/_site/

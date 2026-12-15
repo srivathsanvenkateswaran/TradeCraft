@@ -74,7 +74,7 @@ func clientAndServer(t *testing.T, custom map[string]string) (*Client, *server.S
 			ta.Unregister("custom:" + strings.TrimSuffix(name, ".js"))
 		}
 	})
-	return &Client{Fetch: httpFetcher{srv.URL}}, s
+	return &Client{Fetch: httpFetcher{srv.URL, "testpage"}}, s
 }
 
 // The bottom bar hides the range tabs that a symbol's history doesn't fill by Chart.Reached.
@@ -112,7 +112,7 @@ func TestCustomIndicatorOnTheServer(t *testing.T) {
 	bars := testBars(4)
 	bars[1].Open, bars[1].High, bars[1].Low, bars[1].Close = math.NaN(), math.NaN(), math.NaN(), math.NaN()
 	for _, params := range []map[string]any{nil, {"by": 4.0}} {
-		got, err := c.computeOnServer(context.Background(), d.ID, bars, params, "1h")
+		got, err := c.computeOnServer(context.Background(), d.ID, bars, params, ta.On{Tf: "1h"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestCustomIndicatorOnTheServer(t *testing.T) {
 			t.Errorf("%v: %s, want %s", params, g, w)
 		}
 	}
-	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil, ""); err == nil || err.Error() != "Unknown custom indicator: custom:gone" {
+	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil, ta.On{}); err == nil || err.Error() != "Unknown custom indicator: custom:gone" {
 		t.Errorf("%v", err)
 	}
 }

@@ -1,0 +1,8 @@
+{
+  "Version": "0.1.0",
+  "Commit": "9969271c00000000000000000000000000000000",
+  "Go": "go1.27.5",
+  "PageSHA256": "abababababababababababababababababababababababababababababababab",
+  "MacSigned": true,
+  "WindowsSigning": "signpath"
+}

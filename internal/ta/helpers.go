@@ -782,7 +782,7 @@ func swma(src []float64) []float64 {
 
 // PeriodKey is the period a bar time (UTC seconds) falls in, as the JS writes it: "2024-0-15" for a
 // day (month counted from 0), "2024-0" for a month, "2024" for a year, and "w<n>" for an ISO week
-// (Monday start) for "week" or anything else. VWAP resets and pivot points use it.
+// (Monday start) for "week" or anything else. VWAP resets and pivot points use it on the trade date (barDays).
 func PeriodKey(t int64, period string) string {
 	d := time.Unix(t, 0).UTC()
 	y, m := strconv.Itoa(d.Year()), strconv.Itoa(int(d.Month())-1)

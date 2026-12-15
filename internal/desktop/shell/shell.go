@@ -375,6 +375,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.forEachSlot(func(sl *slot) {
 		if !s.hidden(sl) {
 			s.runStudies(gtx)
+			s.watchCloses(gtx)
 		}
 	})
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {

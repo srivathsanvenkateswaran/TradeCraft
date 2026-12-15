@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 )
 
 // The indicators' rows, the button that hides them and the notes, in dp. The rows and the button are
@@ -217,13 +218,13 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	switch {
 	case hovered && spec.compare:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
+		paint.FillShape(ops, th.Bg, kept.RRect(clip.RRect{Rect: title, NW: rad, SW: rad}))
 		l.fills = append(l.fills, legendFill{title, th.Bg})
 	case hovered:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
-		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
+		paint.FillShape(ops, th.LegendBorder, kept.RRect(clip.RRect{Rect: title, NW: rad, SW: rad}))
 		in := image.Rect(title.Min.X+line, title.Min.Y+line, title.Max.X, title.Max.Y-line)
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NW: rad - line, SW: rad - line}.Op(ops))
+		paint.FillShape(ops, th.Bg, kept.RRect(clip.RRect{Rect: in, NW: rad - line, SW: rad - line}))
 	default:
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(row).Op())
 	}
@@ -249,12 +250,12 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	}
 	switch {
 	case hovered && spec.compare:
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
+		paint.FillShape(ops, th.Bg, kept.RRect(clip.RRect{Rect: buttons, NE: rad, SE: rad}))
 		l.fills = append(l.fills, legendFill{buttons, th.Bg})
 	case hovered:
-		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
+		paint.FillShape(ops, th.LegendBorder, kept.RRect(clip.RRect{Rect: buttons, NE: rad, SE: rad}))
 		in := image.Rect(buttons.Min.X, buttons.Min.Y+line, buttons.Max.X-line, buttons.Max.Y-line)
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NE: rad - line, SE: rad - line}.Op(ops))
+		paint.FillShape(ops, th.Bg, kept.RRect(clip.RRect{Rect: in, NE: rad - line, SE: rad - line}))
 	}
 	for k, b := range acts {
 		r := image.Rect(titleEnd+f.px(legendButtonW*float64(k)), y, titleEnd+f.px(legendButtonW*float64(k+1)), y+h)
@@ -333,7 +334,7 @@ func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r ima
 		}
 		top := r.Min.Y + (r.Dy()-f.px(legendButtonH))/2
 		in := image.Rect(r.Min.X, top, r.Max.X, top+f.px(legendButtonH))
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(in, f.px(legendButtonR)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, fill, kept.RRect(clip.UniformRRect(in, f.px(legendButtonR))))
 		l.fills = append(l.fills, legendFill{in, fill})
 	}
 	if ic == nil {
@@ -371,15 +372,15 @@ func (c *Chart) toggleButton(gtx layout.Context, f *frame, t legendTarget, area 
 	}
 	r := image.Rect(x, top, x+w, top+h)
 	shape := clip.UniformRRect(r, f.px(toggleRadius))
-	paint.FillShape(ops, th.LegendToggle, shape.Op(ops))
+	paint.FillShape(ops, th.LegendToggle, kept.RRect(shape))
 	arrow := th.Legend
 	if l.hover == t {
-		paint.FillShape(ops, th.LegendToggleHover, shape.Op(ops))
+		paint.FillShape(ops, th.LegendToggleHover, kept.RRect(shape))
 		arrow = th.LegendToggleArrow
 	}
 	// The border is the half of a line twice its width that is inside the button.
-	in := shape.Push(ops)
-	paint.FillShape(ops, th.LegendBorder, clip.Stroke{Path: shape.Path(ops), Width: float32(2 * line)}.Op())
+	in := kept.RRect(shape).Push(ops)
+	paint.FillShape(ops, th.LegendBorder, clip.Stroke{Path: kept.RRectPath(shape), Width: float32(2 * line)}.Op())
 	in.Pop()
 
 	px := f.px(toggleIcon)
@@ -426,7 +427,7 @@ func (c *Chart) legendChip(gtx layout.Context, f *frame, t legendTarget, n int, 
 		}
 	}
 	in := image.Rect(r.Min.X, r.Min.Y+f.px(1), r.Max.X, r.Min.Y+f.px(1+legendButtonH))
-	paint.FillShape(ops, fill, clip.UniformRRect(in, f.px(legendButtonR)).Op(ops))
+	paint.FillShape(ops, fill, kept.RRect(clip.UniformRRect(in, f.px(legendButtonR))))
 	call, size := c.text(gtx, chipText(n), legendText, th.Legend, font.Normal)
 	at := image.Pt(x+f.px(legendPad), y+(r.Dy()-size.Y)/2)
 	l.drew(piece{call, size, chipText(n)}, at)

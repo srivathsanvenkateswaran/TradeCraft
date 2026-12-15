@@ -243,20 +243,22 @@ func TestResyncAfterTheStreamReopens(t *testing.T) {
 	srv.Drop("paper")
 	s.Resync()
 	askedIs(t, srv, nil)
-	want := `{"layout":"1","panes":[{"symbol":"US:AAPL","tf":"1h"}],"watchlists":{"Main":["US:AAPL"]},` +
+	// The page's list is made again beside the one from elsewhere: it sends the lists it changed.
+	want := `{"layout":"1","panes":[{"symbol":"US:AAPL","tf":"1h"}],"watchlists":{"Theirs":[],"Main":["US:AAPL"]},` +
 		`"drawings":{"BINANCE:BTCUSDT":[{"id":"a","type":"hline","points":[{"time":1,"price":2}]}],"US:AAPL":[]},` +
 		`"settings":{"theme":"light"},"new":[1]}`
 	same(t, "the page", view(s), want)
-	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"new", "panes", "paper", "settings"}})
+	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"new", "panes", "paper", "settings", "watchlists"}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"watchlists":{"Main":["US:AAPL"]}}`)
+	main := `{"listsChanged":{"watchlists":{"Main":{"to":["US:AAPL"]}}}}`
+	sent(t, srv, main)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), want)
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"watchlists":{"Main":["US:AAPL"]}}`)
+	sent(t, srv, main)
 	// A second one finds nothing new.
 	s.Resync()
-	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"new", "panes", "paper", "settings"}})
+	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"new", "panes", "paper", "settings", "watchlists"}})
 	same(t, "the page", view(s), want)
 }
 
@@ -416,15 +418,25 @@ func TestARemoteChangeDuringAPatch(t *testing.T) {
 				answer()
 				srv.AnswerState(nil) // layout "3", from before the PATCH
 				same(t, name+": the page", view(s), strings.Replace(base, `"layout":"1"`, `"layout":"2","active":1`, 1))
-				srv.AnswerState(nil) // the second GET, for layout alone
+				if patch == "arrives" {
+					srv.AnswerState(nil) // the second GET, for layout alone
+				}
+				srv.Hold(false, false)
 			}
 			heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"active"}})
-			askedIs(t, srv, []string{"active", "layout"}, []string{"layout"})
 			clock.Advance(60 * sec)
-			if patch == "arrives" {
-				sent(t, srv, `{"layout":"2"}`)
+			// After a PATCH without an answer the layout is asked for once more, when the page has asked
+			// what became of the PATCH.
+			switch {
+			case patch == "arrives" || order == "the answer to the PATCH first":
+				askedIs(t, srv, []string{"active", "layout"}, []string{"layout"})
+			default:
+				askedIs(t, srv, []string{"active", "layout"}, []string{"layout"}, []string{"layout"})
+			}
+			if patch != "fails" {
+				sent(t, srv, `{"layout":"2"}`) // also after a lost answer: the page asked, and the server had it
 			} else {
-				sent(t, srv, `{"layout":"2"}`, `{"layout":"2"}`) // nobody knows what the server has: again
+				sent(t, srv, `{"layout":"2"}`, `{"layout":"2"}`)
 				srv.Let(1)
 			}
 			same(t, name+": the page", view(s), strings.Replace(base, `"layout":"1"`, `"layout":"2","active":1`, 1))
@@ -444,12 +456,12 @@ func TestARemoteChangeAfterAPatchThatIsUnderWay(t *testing.T) {
 	set(s, `{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`)
 	clock.Advance(400 * ms)
 	heard.heard = nil
-	srv.Set(`{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`) // the server has the PATCH
+	srv.Reach() // the server has the PATCH
 	srv.Set(`{"layout":"3","drawings":{"US:AAPL":[{"id":"theirs"}],"FX:EURUSD":[]}}`)
 	s.Remote("desktop", []string{"layout", "drawings"})
 	same(t, "the page", view(s), strings.NewReplacer(`"layout":"1"`, `"layout":"2"`, `"US:AAPL":[]`, `"US:AAPL":[{"id":"mine"}],"FX:EURUSD":[]`).Replace(base))
 	heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"drawings"}})
-	srv.Fail(1, nil) // the answer: the server had it already
+	srv.Let(1) // the answer: the server had it already
 	same(t, "the page", view(s), srv.Stored())
 	heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"drawings"}}, state.Change{Origin: "desktop", Keys: []string{"drawings", "layout"}})
 	clock.Advance(60 * sec)
@@ -497,7 +509,7 @@ func TestResyncFindsWhatWasMissed(t *testing.T) {
 	set(s, `{"layout":"2"}`)
 	clock.Advance(400 * ms) // a PATCH is under way when the stream comes back
 	heard.heard = nil
-	srv.Set(`{"layout":"2"}`)
+	srv.Reach()
 	srv.Set(`{"layout":"3","active":4,"drawings":{"US:AAPL":[{"id":"x"}],"BINANCE:BTCUSDT":null}}`)
 	srv.Drop("paper")
 	s.Returned(StaleAfter - ms)
@@ -505,7 +517,7 @@ func TestResyncFindsWhatWasMissed(t *testing.T) {
 	s.Returned(StaleAfter)
 	askedIs(t, srv, nil)
 	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"active", "drawings", "paper"}})
-	srv.Fail(1, nil)
+	srv.Let(1)
 	askedIs(t, srv, nil, []string{"layout"})
 	same(t, "the page", view(s), srv.Stored())
 	heardIs(t, heard, state.Change{Origin: OriginResync, Keys: []string{"active", "drawings", "paper"}}, state.Change{Origin: OriginResync, Keys: []string{"layout"}})
@@ -522,7 +534,7 @@ func TestResyncWithAnotherServer(t *testing.T) {
 		health Health
 		says   string
 	}{
-		{Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		{Health{DataDir: "/d"}, "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 	} {
 		s, srv, clock, said := page(t, base)
@@ -545,7 +557,7 @@ func TestResyncWithAnotherServer(t *testing.T) {
 		askedIs(t, srv)
 		// The first one is back.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 		srv.mu.Unlock()
 		s.Resync()
 		askedIs(t, srv, nil)
@@ -669,9 +681,10 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 	for _, found := range []string{"by a Resync", "by a save"} {
 		s, srv, clock, said := page(t, base)
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+		srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 		srv.mu.Unlock()
-		want := `{"watchlists":{"Mine":["US:AAPL"]}}`
+		lists := `"listsChanged":{"watchlists":{"Mine":{"to":["US:AAPL"]},"Main":null}}`
+		want := `{` + lists + `}`
 		if found == "by a Resync" {
 			s.Resync()
 			view(s)
@@ -681,7 +694,7 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 		} else {
 			set(s, `{"layout":"2"}`)
 			clock.Advance(400 * ms)
-			want = `{"layout":"2","watchlists":{"Mine":["US:AAPL"]}}`
+			want = `{"layout":"2",` + lists + `}`
 		}
 		if len(*said) != 1 {
 			t.Fatalf("%s: said %q", found, *said)
@@ -698,7 +711,7 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 		sent(t, srv)
 		// The first folder is back.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 		srv.mu.Unlock()
 		s.Resync()
 		clock.Advance(60 * sec)
@@ -723,7 +736,7 @@ func TestAFetchIsTriedAgainOnAnotherServer(t *testing.T) {
 	view(s)
 	srv.Set(`{"watchlists":{"Other":["US:MSFT"]}}`)
 	srv.mu.Lock()
-	srv.stateErr, srv.health = nil, Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.stateErr, srv.health = nil, Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	srv.mu.Unlock()
 	clock.Advance(5 * sec)
 	same(t, "the page", view(s), base)
@@ -734,7 +747,7 @@ func TestAFetchIsTriedAgainOnAnotherServer(t *testing.T) {
 	}
 	// A try after a failure on the page's own server asks who is there, and then for the keys.
 	srv.mu.Lock()
-	srv.stateErr, srv.health = errors.New("no server"), Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.stateErr, srv.health = errors.New("no server"), Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	srv.mu.Unlock()
 	s.Resync()
 	view(s)
@@ -756,13 +769,13 @@ func TestAResyncWhileOnErrorRuns(t *testing.T) {
 	s = open(t, srv, clock, Options{OnError: func(error) {
 		said++
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 		srv.mu.Unlock()
 		s.Remote("desktop", []string{"layout"}) // of the stream that is going away: not asked for
 		s.Resync()                              // the stream to the page's own server opened
 	}})
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	srv.mu.Unlock()
 	srv.Set(`{"layout":"7"}`)
 	s.Resync()
@@ -785,7 +798,7 @@ func TestAnOddValueDoesntComeBack(t *testing.T) {
 		st.Watchlists.Set("Main", []string{"US:AAPL"})
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layout":"2","drawings":{"A":[{"id":"a"}]},"watchlists":{"Main":["US:AAPL"],"Other":[]}}`)
+	sent(t, srv, `{"layout":"2","drawings":{"A":[{"id":"a"}]},"listsChanged":{"watchlists":{"Main":{"from":7,"to":["US:AAPL"]}}}}`)
 	srv.Let(1)
 	s.Update("page", func(st *state.State) {
 		st.Layout = nil
@@ -793,7 +806,7 @@ func TestAnOddValueDoesntComeBack(t *testing.T) {
 		st.Watchlists.Delete("Main")
 	})
 	clock.Advance(400 * ms)
-	if got := srv.Patches(); len(got) != 2 || got[1] != `{"layout":null,"watchlists":{"Other":[]},"drawings":{"A":null}}` {
+	if got := srv.Patches(); len(got) != 2 || got[1] != `{"layout":null,"drawings":{"A":null},"listsChanged":{"watchlists":{"Main":null}}}` {
 		t.Fatalf("PATCHes %q", got)
 	}
 	srv.Let(1)
@@ -805,7 +818,7 @@ func TestAnOddValueDoesntComeBack(t *testing.T) {
 // again, also because the server is another one, and a Resync that found another server with nothing to
 // save.
 func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
-	other := Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	other := Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 	const says = "TradeCraft now uses another data folder, /e. Reload the page to see it"
 	for _, found := range []string{"by a Resync, with nothing to save", "by a save"} {
 		var got []error
@@ -829,7 +842,7 @@ func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
 		}
 		// The page's own server is back: the edit arrives.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}
 		srv.mu.Unlock()
 		clock.Advance(5 * sec)
 		sent(t, srv, `{"layout":"2v"}`)

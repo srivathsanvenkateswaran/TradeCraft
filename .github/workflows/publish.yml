@@ -1,14 +1,24 @@
 name: publish
 
-# Runs when the owner publishes a release from its draft. Later pull requests add the Docker image (pushed
-# from the release's own Linux server archives) and the landing page. Nothing here creates or edits a release.
+# Runs when the owner publishes a release from its draft, and deploys the landing page (site/, filled by
+# build/site from the latest stable release) to GitHub Pages: then, on a push to main that changes the page
+# or its generator, and by hand. A later pull request adds the Docker image, pushed from the release's own
+# Linux server archives. Nothing here creates or edits a release.
+#
+# The page is deployed only once Pages is switched on with "GitHub Actions" as its source, which is the
+# owner's to do in the repository's settings. Until then the page is still built, so a broken template
+# fails here, and the pages job says that nothing is deployed.
 
 on:
   release:
     types: [published]
+  push:
+    branches: [main]
+    paths: ["site/**", "build/site/**", ".github/workflows/publish.yml"]
+  workflow_dispatch:
 
 concurrency:
-  group: publish-${{ github.event.release.tag_name }}
+  group: publish-${{ github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -16,6 +26,7 @@ permissions:
 
 jobs:
   summary:
+    if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -31,3 +42,91 @@ jobs:
             echo
             echo "$URL"
           } >>"$GITHUB_STEP_SUMMARY"
+
+  # Builds the page for the latest stable release, whichever release or push started this run: a
+  # pre-release leaves the page on the stable one, and without any release the page says how to build
+  # TradeCraft from source. The page's own files come from main, not from the release's tag.
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the page from the latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Empty when nothing is published yet. A failure to ask fails the job, so that an outage doesn't
+          # put the page of a project without a release in place of the real one.
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName,isLatest --jq '[.[] | select(.isLatest)][0].tagName // ""')
+          if [ -n "$tag" ]; then
+            gh release view "$tag" --json tagName,isDraft,isPrerelease,assets >"$RUNNER_TEMP/release.json"
+            gh release download "$tag" --pattern build-info.json --dir "$RUNNER_TEMP"
+            go run ./build/site -release "$RUNNER_TEMP/release.json" -info "$RUNNER_TEMP/build-info.json" -out _site
+            echo "The page shows $tag." >>"$GITHUB_STEP_SUMMARY"
+          else
+            go run ./build/site -out _site
+            echo "No stable release is published: the page says how to build from source." >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  # Whether Pages is on, with GitHub Actions as its source. It is a job of its own because the deploy job
+  # names the github-pages environment, and a job that names an environment makes it and records a
+  # deployment even when it deploys nothing.
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      on: ${{ steps.pages.outputs.on }}
+    steps:
+      - name: See whether Pages is on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if source=$(gh api "repos/$GH_REPO/pages" --jq .build_type 2>"$RUNNER_TEMP/pages.err"); then
+            if [ "$source" = workflow ]; then
+              echo "on=true" >>"$GITHUB_OUTPUT"
+            else
+              echo "::notice::Pages builds from a branch, not from GitHub Actions: nothing is deployed."
+            fi
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/pages.err"; then
+            echo "::notice::Pages is not switched on for this repository: the page is built and nothing is deployed."
+          else
+            cat "$RUNNER_TEMP/pages.err" >&2
+            exit 1
+          fi
+
+  deploy:
+    needs: [site, pages]
+    if: needs.pages.outputs.on == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

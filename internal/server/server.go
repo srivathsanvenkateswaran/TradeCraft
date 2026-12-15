@@ -553,6 +553,12 @@ func (s *Server) routesCore() {
 			"drawingsRev": true,
 			// PATCH /api/state leaves the layouts whose ids it doesn't have.
 			"layoutsById": true,
+			// PATCH /api/state takes settingsChanged, panesChanged and layoutsFrom, which a server from
+			// before them would store as keys of the state.
+			"stateChanges": true,
+			// PATCH /api/state?n= takes a page's changes in the order of their numbers and answers which
+			// of them it took, and reads "after", "settingsKeysChanged" and "listsChanged".
+			"patchNumbers": true,
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)

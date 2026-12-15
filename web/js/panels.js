@@ -839,8 +839,8 @@ export function initPanels(app) {
         }
       }
       const step = parseTf(p.cfg.tf).seconds;
-      const r = backtest(bars, strat, { subBars, step });
-      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step };
+      const r = backtest(bars, strat, { subBars, step, days: p.days });
+      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days };
       p.extraMarkers = r.trades.flatMap((t) => [
         {
           time: t.entryTime,

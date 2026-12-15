@@ -423,12 +423,12 @@ func TestWorkflowKeepsTheSecretsInTheMacOSJob(t *testing.T) {
 	if !strings.Contains(mac, "sign.sh cleanup") || !strings.Contains(mac, "if: always()") {
 		t.Error("the job does not remove the keychain and secret files in an always() step")
 	}
-	for _, other := range []string{"version", "page", "server", "linux", "linux-test", "collect", "attest", "draft"} {
+	for _, other := range []string{"version", "page", "server", "windows", "msi-test", "msi-open-test", "msi-open-result", "linux", "linux-test", "collect", "attest", "draft"} {
 		if strings.Contains(body[other], "environment:") {
 			t.Errorf("job %s names an environment", other)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^  FAMILIES: server,cli,macos,linux$`).MatchString(wf) {
+	if !regexp.MustCompile(`(?m)^  FAMILIES: server,cli,macos,windows,linux$`).MatchString(wf) {
 		t.Error("FAMILIES does not hold macos")
 	}
 	if !regexp.MustCompile(`needs: \[[^\]]*\bmacos\b`).MatchString(body["collect"]) {
@@ -450,8 +450,14 @@ func TestWorkflowBundleIDIsTheLoginItemsID(t *testing.T) {
 	if id == nil {
 		t.Fatal("autostart.go has no ID")
 	}
-	if !strings.Contains(string(wf), "BUNDLE_ID: "+string(id[1])+"\n") {
-		t.Errorf("the workflow's BUNDLE_ID is not autostart.ID, %s", id[1])
+	ids := regexp.MustCompile(`BUNDLE_ID: (\S+)`).FindAllStringSubmatch(string(wf), -1)
+	if len(ids) != 5 { // macos, windows, msi-test, msi-open-test and linux
+		t.Errorf("the workflow sets BUNDLE_ID %d times, want 5", len(ids))
+	}
+	for _, m := range ids {
+		if m[1] != string(id[1]) {
+			t.Errorf("a BUNDLE_ID of the workflow is %s, not autostart.ID, %s", m[1], id[1])
+		}
 	}
 }
 
@@ -466,7 +472,7 @@ func TestStaplingRunsUnderTheUsualUmaskAndIsTriedAgain(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(m.dir, "staple-umask"))
 	masks := strings.Fields(string(b))
 	if len(masks) != 3 {
-		t.Fatalf("stapler ran %d times, want 3", len(masks))
+		t.Fatalf("stapler ran %d times, want 4", len(masks))
 	}
 	for _, mk := range masks {
 		if strings.TrimLeft(mk, "0") != "22" {

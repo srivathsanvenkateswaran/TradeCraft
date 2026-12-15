@@ -134,13 +134,16 @@ type Span struct {
 	To   int `json:"to"`
 }
 
-// ProfileSessions splits the bars into runs that share a period (PeriodKey).
-func ProfileSessions(bars []series.Candle, period string) []Span {
+// ProfileSessions splits the bars into runs that share a period  by the trading days of on's
+// symbol, as VWAP's anchor does. Bars before and after the regular session are in the day's: the help page on the
+// Session Volume Profile (support/solutions/43000703072) says so of "All", its default.
+func ProfileSessions(bars []series.Candle, period string, on On) []Span {
 	out := []Span{}
+	days := daysOf(bars, on)
 	var key int64
 	have := false
 	for i, b := range bars {
-		k := periodNum(b.Time, period)
+		k := days.period(b.Time, period)
 		if !have || k != key {
 			out = append(out, Span{i, i})
 			key, have = k, true
