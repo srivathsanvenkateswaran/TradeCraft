@@ -94,6 +94,17 @@ func AllowOSInTests() (restore func()) {
 	return func() { osInTests, available = was, wasAvailable }
 }
 
+// StoreInTests is AllowOSInTests with a store of the test's own, which may fail or hang. wait is how long its answers
+// are waited for, 0 for as long as the app does.
+func StoreInTests(s osStore, wait time.Duration) (restore func()) {
+	allowed, was, get, set := AllowOSInTests(), system, getWait, setWait
+	system = s
+	if wait > 0 {
+		getWait, setWait = wait, wait
+	}
+	return func() { system, getWait, setWait = was, get, set; allowed() }
+}
+
 // How long a call of the credential store is waited for. A Set may wait for the user to unlock the keychain; a
 // Get has a chart or a starting app behind it.
 var (

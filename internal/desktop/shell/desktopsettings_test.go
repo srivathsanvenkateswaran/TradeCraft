@@ -371,3 +371,16 @@ func TestTheDialogShowsNoPassword(t *testing.T) {
 		t.Errorf("the preferences have the password: %s", b)
 	}
 }
+
+// Until the host has moved it, the preferences have the password. The dialog doesn't show it.
+func TestTheDialogHidesAPasswordThatIsntMoved(t *testing.T) {
+	ts := desktopShell(t, "darwin", &fakeDesktop{}, &memPrefs{})
+	ts.cfg.Desktop.ProxySaved = func(u string) bool { return u == "socks5://me@host:1080" }
+	ts.SetDesktopPrefs(func(p *DesktopPrefs) { p.Proxy = "socks5://me:secret@host:1080" })
+	press(t, ts.w, "Main menu")
+	press(t, ts.w, "Proxy…")
+	ts.w.Frame()
+	if got := ts.desk.proxy.field.Text(); got != "socks5://me@host:1080" || ts.saw("secret") || !ts.saw("password is saved") {
+		t.Errorf("the field has %q", got)
+	}
+}

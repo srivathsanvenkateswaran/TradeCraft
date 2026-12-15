@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"net/url"
 	"strings"
 
 	"gioui.org/layout"
@@ -161,17 +162,32 @@ func (s *Shell) initDesktopSettings() {
 	s.noteFollowing(s.DesktopPrefs().Theme)
 }
 
-// openProxyDialog opens the dialog with the saved proxy in the field, selected, so that typing replaces it. The URL has no
-// password: a line under the field says when one is kept.
+// withoutPassword is a proxy's URL as the dialog may show it. The preferences have the password until the host has
+// moved it into the system's credential store, which may take the user's answer.
+func withoutPassword(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	if _, has := u.User.Password(); !has {
+		return raw
+	}
+	u.User = url.User(u.User.Username())
+	return u.String()
+}
+
+// openProxyDialog opens the dialog with the saved proxy in the field, selected, so that typing replaces it. The field
+// never has the password: a line under it says when one is kept.
 func (s *Shell) openProxyDialog() {
 	d := &s.desk.proxy
 	if d.dialog.IsOpen(&s.host) || s.host.Modal() {
 		return
 	}
-	d.field.SetText(s.DesktopPrefs().Proxy)
+	shown := withoutPassword(s.DesktopPrefs().Proxy)
+	d.field.SetText(shown)
 	d.problem, d.field.Invalid, d.focus = "", false, true
 	h := s.cfg.Desktop
-	d.saved = h != nil && h.ProxySaved != nil && h.ProxySaved(s.DesktopPrefs().Proxy)
+	d.saved = h != nil && h.ProxySaved != nil && h.ProxySaved(shown)
 	d.dialog.Open(&s.host, &s.header.menu.Button)
 }
 

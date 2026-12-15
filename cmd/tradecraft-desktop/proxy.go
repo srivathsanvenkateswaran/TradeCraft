@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -13,7 +12,6 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/httpx"
-	"tradecraft/internal/keys"
 )
 
 // The desktop's live sockets are dialled with the client of the data requests, so a proxy set with
@@ -105,27 +103,6 @@ func savedDesktopPrefs(dir string) shell.DesktopPrefs {
 		return shell.DesktopPrefs{}
 	}
 	return p.Desktop
-}
-
-// applySavedProxy sets the proxy that desktop.json has, with the password that k keeps for it, or the
-// environment's. What is wrong is returned for the window to say: a password that had to stay in desktop.json
-// or that can't be read, or a proxy that isn't a usable URL (the file was edited by hand), which is left out.
-func applySavedProxy(dir string, k *keys.Keys) (says string) {
-	if err := migrateProxy(dir, k); err != nil {
-		says = "The proxy's password stays in " + prefsName + ", as plain text: " + err.Error()
-		log.Print(says)
-	}
-	raw := savedDesktopPrefs(dir).Proxy
-	full := withPassword(k, raw)
-	if err := applyProxy(full); err != nil {
-		log.Printf("the proxy %s in %s isn't used: %v", redactProxy(raw), prefsName, err)
-		applyProxy("")
-		return "The proxy in " + prefsName + " isn't used: " + err.Error()
-	}
-	if says == "" && raw != "" && full == raw && k.Err() != nil {
-		says = "The proxy's password can't be read: " + k.Err().Error()
-	}
-	return says
 }
 
 // applyProxy sets the proxy of every request and socket of the process from raw, "" for the environment's;

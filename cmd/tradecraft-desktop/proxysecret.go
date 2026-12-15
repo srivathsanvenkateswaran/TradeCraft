@@ -9,18 +9,48 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/keys"
 )
 
 // The proxy's password is in the key store, beside the data keys: desktop.json has the proxy's URL without it.
-// It is the field "password" of "proxy", which isn't a provider, so /api/sources and `tradecraft keys` neither
-// show nor change it. "for" is the user and host it is for: it is sent to no other, also when somebody edits
-// the URL in desktop.json.
-const proxyKey = "proxy"
+// It is the field "login" of "proxy", which isn't a provider, so /api/sources and `tradecraft keys` neither show
+// nor change it. The field has the password together with the proxy it is for, in one item, so that no failure
+// between two writes gives one proxy the other's: it is sent to that proxy only, also when somebody edits the URL
+// in desktop.json.
+const (
+	proxyKey   = "proxy"
+	proxyField = "login"
+)
 
-// savePrefs replaces desktop.json; a test makes it fail.
-var savePrefs = func(dir string, b []byte) error { return prefsFile{dir: dir}.Save(b) }
+// proxyLogin is what the store has, as JSON.
+type proxyLogin struct {
+	For      string `json:"for"`
+	Password string `json:"password"`
+}
+
+// desktopProxy is the proxy of the process and its password. The credential store may ask the user to unlock it, so
+// the window never waits for it: a password that desktop.json has is used at once and moved later, and one that the
+// store doesn't give in a moment is used when it comes. Until then the proxy is asked without it.
+type desktopProxy struct {
+	dir  string
+	keys *keys.Keys
+	say  func(string) // tells the user what went wrong after the window opened
+
+	changing sync.Mutex // held while the stored password, or what desktop.json has of it, changes
+
+	mu    sync.Mutex // never held during a call of the store
+	raw   string     // the URL in use, with its password
+	prefs *shell.SharedPrefs
+	over  bool // the app is stopping
+}
+
+func openProxy(dir string, k *keys.Keys, say func(string)) *desktopProxy {
+	return &desktopProxy{dir: dir, keys: k, say: say}
+}
 
 // splitProxy takes the password out of a proxy's URL: what desktop.json keeps, and what the store does. A text
 // that is no URL is given back as it is.
@@ -38,73 +68,148 @@ func splitProxy(raw string) (keep, password string, has bool) {
 	return u.String(), password, password != ""
 }
 
-// proxyFor is whom a proxy's password is for, "" for a text that is no URL.
+// proxyFor is whom a proxy's password is for: how it is asked, the user and the host. It is "" for a text that is
+// no URL.
 func proxyFor(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	return u.User.Username() + "@" + strings.ToLower(u.Host)
+	return strings.ToLower(u.Scheme) + "://" + u.User.Username() + "@" + strings.ToLower(u.Host)
 }
 
-// storeProxyPassword keeps password for the proxy at keep. It is escaped, as it is in a URL, so that the store
-// keeps every character of it.
-func storeProxyPassword(k *keys.Keys, keep, password string) error {
-	return k.Set(proxyKey, map[string]string{"password": url.PathEscape(password), "for": proxyFor(keep)})
-}
-
-// proxyPassword is the password kept for the proxy at keep, "" for none.
-func proxyPassword(k *keys.Keys, keep string) string {
-	if whose, _, _ := k.Get(proxyKey, "for"); whose == "" || whose != proxyFor(keep) {
-		return ""
-	}
-	v, _, _ := k.Get(proxyKey, "password")
-	password, err := url.PathUnescape(v)
-	if err != nil {
-		return ""
-	}
-	return password
-}
-
-// proxySaved is whether a password is kept for the proxy at keep.
-func proxySaved(k *keys.Keys, keep string) bool { return proxyPassword(k, keep) != "" }
-
-// withPassword is keep with the password that is kept for it.
-func withPassword(k *keys.Keys, keep string) string {
-	password := proxyPassword(k, keep)
-	if password == "" {
-		return keep
-	}
+// withPassword is keep with password, or as it is for "".
+func withPassword(keep, password string) string {
 	u, err := url.Parse(strings.TrimSpace(keep))
-	if err != nil {
+	if err != nil || password == "" {
 		return keep
 	}
 	u.User = url.UserPassword(u.User.Username(), password)
 	return u.String()
 }
 
-// setProxy applies a proxy's URL, "" for none, keeps its password in the store and gives back the URL to save,
-// which has none. A URL without a password has the one that is kept for the same user and host; for another,
-// the old one is removed. On an error the proxy in use and what is kept stay as they were.
-func setProxy(k *keys.Keys, raw string) (keep string, err error) {
+// store keeps password for the proxy at keep. The two items of before go once the one is there.
+func (p *desktopProxy) store(keep, password string) error {
+	b, err := json.Marshal(proxyLogin{For: proxyFor(keep), Password: password})
+	if err != nil {
+		return err
+	}
+	if err := p.keys.Set(proxyKey, map[string]string{proxyField: string(b)}); err != nil {
+		return err
+	}
+	if err := p.dropOld(); err != nil {
+		log.Printf("the proxy's password of before couldn't be removed: %v", err) // the new one is used
+	}
+	return nil
+}
+
+// dropOld removes the items "password" and "for", which an earlier build had in place of the one.
+func (p *desktopProxy) dropOld() error {
+	return p.keys.Set(proxyKey, map[string]string{"password": "", "for": ""})
+}
+
+// stored is the password kept for the proxy at keep, "" for none. known is false when the store doesn't say.
+func (p *desktopProxy) stored(keep string) (password string, known bool) {
+	if v, _, ok := p.keys.Get(proxyKey, proxyField); ok {
+		var l proxyLogin
+		if json.Unmarshal([]byte(v), &l) != nil || l.For == "" || l.For != proxyFor(keep) {
+			return "", true
+		}
+		return l.Password, true
+	}
+	if whose, _, ok := p.keys.Get(proxyKey, "for"); ok {
+		if _, mine, _ := strings.Cut(proxyFor(keep), "://"); mine == "" || whose != mine {
+			return "", true
+		}
+		if v, _, ok := p.keys.Get(proxyKey, "password"); ok {
+			password, _ = url.PathUnescape(v)
+			return password, true
+		}
+	}
+	return "", p.keys.Err() == nil
+}
+
+// used is the password in use, when it is for the proxy at keep.
+func (p *desktopProxy) used(keep string) (password string, same bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.raw == "" || proxyFor(p.raw) != proxyFor(keep) {
+		return "", false
+	}
+	_, password, _ = splitProxy(p.raw)
+	return password, true
+}
+
+// apply puts raw, with its password, in use.
+func (p *desktopProxy) apply(raw string) error {
+	if err := applyProxy(raw); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.raw = raw
+	p.mu.Unlock()
+	return nil
+}
+
+// saved is whether a password is kept for the proxy at keep.
+func (p *desktopProxy) saved(keep string) bool {
+	if password, _ := p.used(keep); password != "" {
+		return true
+	}
+	password, _ := p.stored(keep)
+	return password != ""
+}
+
+// turn takes changing, for which a frame of the window waits: not long, since the one who has it may wait for the
+// user. It is false when it wasn't free.
+func (p *desktopProxy) turn() bool {
+	for end := time.Now().Add(500 * time.Millisecond); !p.changing.TryLock(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// set applies a proxy's URL, "" for none, keeps its password in the store and gives back the URL to save, which has
+// none. A URL without a password has the one that is kept for the same proxy; for another, the old one is removed.
+// On an error the proxy in use and what is kept stay as they were.
+func (p *desktopProxy) set(raw string) (keep string, err error) {
 	raw = strings.TrimSpace(raw)
 	if _, err := proxyFunc(raw); err != nil {
 		return "", err
 	}
+	if !p.turn() {
+		return "", errors.New("The proxy isn't changed yet, because its password is still on its way to the system's credential store. Unlock that if it asks, then try again")
+	}
+	defer p.changing.Unlock()
 	keep, password, has := splitProxy(raw)
-	if has {
-		if err := storeProxyPassword(k, keep, password); err != nil {
+	_, emptied := userOf(raw) // me:@host: the password is taken away
+	emptied = emptied && !has
+	kept, known := "", true
+	if !has && !emptied && keep != "" {
+		kept, known = p.stored(keep)
+		used, same := p.used(keep)
+		if password = kept; used != "" {
+			password = used
+		}
+		known = known || !same // the store doesn't open: what it has is for this proxy as far as anybody knows
+	}
+	switch {
+	case password != "" && password != kept:
+		// Also the one in use that the store has refused so far: desktop.json is about to lose it.
+		if err := p.store(keep, password); err != nil {
 			return "", fmt.Errorf("The proxy isn't changed, because its password couldn't be kept: %w", err)
 		}
-		return keep, applyProxy(raw)
-	}
-	_, emptied := userOf(raw) // me:@host: the password is taken away
-	if !proxySaved(k, keep) || emptied {
-		if err := k.Remove(proxyKey); err != nil {
-			log.Printf("the password of the proxy before couldn't be removed: %v", err) // it goes to no other host
+	case password == "" && known:
+		if err := p.keys.Remove(proxyKey); err != nil {
+			if emptied {
+				return "", fmt.Errorf("The proxy isn't changed, because its password couldn't be removed: %w", err)
+			}
+			log.Printf("the password of the proxy before couldn't be removed: %v", err) // it goes to no other proxy
 		}
 	}
-	return keep, applyProxy(withPassword(k, keep))
+	return keep, p.apply(withPassword(keep, password))
 }
 
 // userOf is the password part of raw's user, and whether there is one at all.
@@ -116,41 +221,122 @@ func userOf(raw string) (password string, given bool) {
 	return u.User.Password()
 }
 
-// migrateProxy moves the password that desktop.json has in its proxy's URL into the store, and then writes
-// desktop.json without it. The store has read it back before the file changes, so a crash between the two
-// leaves it in both, and the next launch finishes. When the store refuses, the file stays as it is and the
-// proxy keeps working. The caller holds the data folder's lock, and nobody has read desktop.json yet.
-func migrateProxy(dir string, k *keys.Keys) error {
-	b, err := prefsFile{dir: dir}.Load()
-	if err != nil || b == nil {
-		return nil // the shell says what is wrong with a file that can't be read
+// start sets the proxy that desktop.json has, or the environment's. Its password is the one in the file, or else the
+// store's, which is waited for a moment. What is wrong is returned for the window to say: a password that can't be
+// read, or a proxy that isn't a usable URL (the file was edited by hand), which is left out. The caller holds the data
+// folder's lock, and nobody writes desktop.json yet.
+func (p *desktopProxy) start() (says string) {
+	if b, err := (prefsFile{dir: p.dir}).Load(); err == nil && b != nil {
+		// A save that a crash cut off may have the password.
+		left, _ := filepath.Glob(filepath.Join(p.dir, prefsName+".tmp-*"))
+		for _, f := range left {
+			os.Remove(f)
+		}
 	}
-	var top, desktop map[string]json.RawMessage
+	raw := savedDesktopPrefs(p.dir).Proxy
+	full, known := raw, true
+	if _, _, has := splitProxy(raw); !has && raw != "" {
+		var password string
+		password, known = p.stored(raw)
+		full = withPassword(raw, password)
+	}
+	if err := p.apply(full); err != nil {
+		log.Printf("the proxy %s in %s isn't used: %v", redactProxy(raw), prefsName, err)
+		p.apply("")
+		says = "The proxy in " + prefsName + " isn't used: " + err.Error()
+	} else if !known {
+		says = "The proxy's password can't be read: " + p.keys.Err().Error()
+	}
+	p.keys.OnLate(func(provider string) {
+		if provider == proxyKey {
+			p.late()
+		}
+	})
+	return says
+}
+
+// late is called when the user has unlocked the store: a proxy that is asked without its password gets it.
+func (p *desktopProxy) late() {
+	p.changing.Lock()
+	p.mu.Lock()
+	raw, over := p.raw, p.over
+	p.mu.Unlock()
+	if _, _, has := splitProxy(raw); !has && raw != "" && !over {
+		if password, _ := p.stored(raw); password != "" {
+			p.apply(withPassword(raw, password))
+		}
+	}
+	p.changing.Unlock()
+	p.move()
+}
+
+// ready starts moving the password that desktop.json has, now that the window is there and prefs writes the file.
+func (p *desktopProxy) ready(prefs *shell.SharedPrefs) {
+	p.mu.Lock()
+	p.prefs = prefs
+	p.mu.Unlock()
+	go p.move()
+}
+
+// close ends what would reach the window. A password on its way to the store then stays in desktop.json too, and the
+// next launch finishes.
+func (p *desktopProxy) close() {
+	p.mu.Lock()
+	p.over = true
+	p.mu.Unlock()
+}
+
+// move takes the password that desktop.json has into the store, and then out of the file. The store has read it back
+// before the file changes, so a crash between the two leaves it in both, and the next launch finishes. When the store
+// refuses, the file stays as it is and the proxy keeps working. The two items of an earlier build become the one.
+func (p *desktopProxy) move() {
+	p.changing.Lock()
+	defer p.changing.Unlock()
+	p.mu.Lock()
+	prefs, over := p.prefs, p.over
+	p.mu.Unlock()
+	if prefs == nil || over {
+		return
+	}
 	var raw string
-	if json.Unmarshal(b, &top) != nil || json.Unmarshal(top["desktop"], &desktop) != nil || json.Unmarshal(desktop["proxy"], &raw) != nil {
-		return nil
-	}
+	prefs.View(func(q *shell.Prefs) { raw = q.Desktop.Proxy })
 	keep, password, has := splitProxy(raw)
 	if !has {
-		return nil
+		if _, _, old := p.keys.Get(proxyKey, "for"); !old {
+			return
+		}
+		var err error
+		if password, known := p.stored(keep); password != "" {
+			err = p.store(keep, password)
+		} else if known {
+			err = p.dropOld()
+		}
+		if err != nil {
+			log.Printf("the proxy's password stays in two items of the store: %v", err)
+		}
+		return
 	}
-	if err := storeProxyPassword(k, keep, password); err != nil {
-		return err
-	}
-	desktop["proxy"], _ = json.Marshal(keep)
-	if top["desktop"], err = json.Marshal(desktop); err == nil {
-		b, err = json.MarshalIndent(top, "", "  ")
-	}
+	err := p.store(keep, password)
 	if err == nil {
-		err = savePrefs(dir, b)
+		prefs.Change(func(q *shell.Prefs) bool {
+			same := q.Desktop.Proxy == raw
+			if same {
+				q.Desktop.Proxy = keep
+			}
+			return same
+		})
+		if prefs.Save() != nil {
+			err = errors.New(prefsName + " couldn't be written without it")
+		}
 	}
 	if err != nil {
-		return errors.New(prefsName + " couldn't be written without it")
+		text := "The proxy's password stays in " + prefsName + ", as plain text: " + err.Error()
+		log.Print(text)
+		p.mu.Lock()
+		over = p.over
+		p.mu.Unlock()
+		if !over {
+			p.say(text)
+		}
 	}
-	// A save that a crash cut off has it too.
-	left, _ := filepath.Glob(filepath.Join(dir, prefsName+".tmp-*"))
-	for _, f := range left {
-		os.Remove(f)
-	}
-	return nil
 }

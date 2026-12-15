@@ -116,6 +116,12 @@ func saidBy(t *testing.T, d *desktop) string {
 	return b.String()
 }
 
+// moved waits for the password to be out of desktop.json, which happens after the window is there.
+func moved(t *testing.T, home paths.Home) {
+	t.Helper()
+	soon(t, "desktop.json has no password", func() bool { return !strings.Contains(prefsText(t, home), "s3cr") })
+}
+
 func TestTheProxysPasswordMovesOnce(t *testing.T) {
 	mockStore(t)
 	home := tempHome(t)
@@ -124,6 +130,7 @@ func TestTheProxysPasswordMovesOnce(t *testing.T) {
 	if got := passInUse(t); got != proxyPass {
 		t.Errorf("the proxy in use has %q", got)
 	}
+	moved(t, home)
 	d.close()
 	if got := savedDesktopPrefs(home.DataDir).Proxy; got != "socks5://me@host.example:1080" {
 		t.Errorf("desktop.json has %q", got)
@@ -150,10 +157,9 @@ func TestNoCopyOfThePasswordIsLeft(t *testing.T) {
 	writePrefs(t, home.DataDir, `{"later":{"a":1.50},"desktop":{"proxy":"`+proxyWith(proxyPass)+`","theme":"system","new":[1,2]}}`)
 	// What a save that a crash cut off left.
 	os.WriteFile(filepath.Join(home.DataDir, prefsName+".tmp-123"), []byte(proxyWith(proxyPass)), 0o600)
-	k := openKeys(t, home)
-	if err := migrateProxy(home.DataDir, k); err != nil {
-		t.Fatal(err)
-	}
+	d := start(t, home)
+	moved(t, home)
+	d.close()
 	without(t, home, proxyPass)
 	for _, want := range []string{`"later"`, `1.50`, `"theme"`, `"new"`} {
 		if !strings.Contains(prefsText(t, home), want) {
@@ -171,6 +177,7 @@ func TestThePasswordWithoutAStore(t *testing.T) {
 	writePrefs(t, home.DataDir, `{"desktop":{"proxy":"`+proxyWith(proxyPass)+`"}}`)
 	d := start(t, home)
 	defer d.close()
+	moved(t, home)
 	if passInUse(t) != proxyPass || strings.Contains(prefsText(t, home), "s3cr") {
 		t.Errorf("in use %q, desktop.json %s", passInUse(t), prefsText(t, home))
 	}
@@ -186,8 +193,16 @@ func TestARefusedStoreKeepsTheFile(t *testing.T) {
 	if passInUse(t) != proxyPass {
 		t.Errorf("the proxy in use has %q", passInUse(t))
 	}
-	if s := saidBy(t, d); !strings.Contains(s, "proxy's password stays in desktop.json") || strings.Contains(s, "s3cr") {
-		t.Errorf("the window says:\n%s", s)
+	soon(t, "the window says that it stays", func() bool {
+		s := saidBy(t, d)
+		if strings.Contains(s, "s3cr") {
+			t.Fatalf("the window says:\n%s", s)
+		}
+		return strings.Contains(s, "proxy's password stays in desktop.json")
+	})
+	// Ok in the dialog, which shows the proxy without its password, doesn't drop the one that the file has.
+	if _, err := d.hooks().SetProxy("socks5://me@host.example:1080"); err == nil || passInUse(t) != proxyPass {
+		t.Errorf("Ok: %v, in use %q", err, passInUse(t))
 	}
 	d.close()
 	if got := savedDesktopPrefs(home.DataDir).Proxy; got != proxyWith(proxyPass) {
@@ -195,7 +210,9 @@ func TestARefusedStoreKeepsTheFile(t *testing.T) {
 	}
 	// The store open again, the next launch moves it.
 	keyring.MockInit()
-	start(t, home).close()
+	d = start(t, home)
+	moved(t, home)
+	d.close()
 	if passInUse(t) != proxyPass || strings.Contains(prefsText(t, home), "s3cr") {
 		t.Errorf("in use %q, desktop.json %s", passInUse(t), prefsText(t, home))
 	}
@@ -207,17 +224,13 @@ func TestACrashBeforeTheFileIsWritten(t *testing.T) {
 	home := tempHome(t)
 	writePrefs(t, home.DataDir, `{"desktop":{"proxy":"`+proxyWith(proxyPass)+`"}}`)
 	k := openKeys(t, home)
-	old := savePrefs
-	savePrefs = func(string, []byte) error { return errors.New("the power went") }
-	err := migrateProxy(home.DataDir, k)
-	savePrefs = old
-	if err == nil {
-		t.Fatal("no error")
+	if err := openProxy(home.DataDir, k, nil).store("socks5://me@host.example:1080", proxyPass); err != nil {
+		t.Fatal(err)
 	}
-	if savedDesktopPrefs(home.DataDir).Proxy != proxyWith(proxyPass) {
-		t.Fatal("the file changed")
-	}
-	start(t, home).close()
+	k.Close()
+	d := start(t, home)
+	moved(t, home)
+	d.close()
 	without(t, home, proxyPass)
 	if passInUse(t) != proxyPass {
 		t.Errorf("in use %q", passInUse(t))
@@ -230,7 +243,7 @@ func dialogHook(t *testing.T) (home paths.Home, k *keys.Keys, set func(string) (
 	mockStore(t)
 	home = tempHome(t)
 	k = openKeys(t, home)
-	return home, k, func(raw string) (string, error) { return setProxy(k, raw) }
+	return home, k, openProxy(home.DataDir, k, nil).set
 }
 
 func TestOkWithoutAPasswordKeepsIt(t *testing.T) {
@@ -239,7 +252,7 @@ func TestOkWithoutAPasswordKeepsIt(t *testing.T) {
 	if err != nil || keep != "socks5://me@host.example:1080" || passInUse(t) != proxyPass {
 		t.Fatalf("%q, %v, in use %q", keep, err, passInUse(t))
 	}
-	if !proxySaved(k, keep) {
+	if !openProxy("", k, nil).saved(keep) {
 		t.Error("no password counts as saved")
 	}
 	if keep, err = set(keep); err != nil || passInUse(t) != proxyPass {
@@ -259,7 +272,7 @@ func TestAnotherHostDropsThePassword(t *testing.T) {
 		if _, err := set(other); err != nil || passInUse(t) != "" {
 			t.Errorf("%s: %v, in use %q", other, err, passInUse(t))
 		}
-		if _, _, ok := k.Get(proxyKey, "password"); ok {
+		if len(k.Providers()) != 0 {
 			t.Errorf("%s: the old password is still stored", other)
 		}
 	}

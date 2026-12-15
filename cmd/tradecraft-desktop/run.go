@@ -29,7 +29,6 @@ import (
 	"tradecraft/internal/desktop/single"
 	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/instance"
-	"tradecraft/internal/keys"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
@@ -124,7 +123,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	state  *state.Store
-	keys   *keys.Keys // the user's data keys and the proxy's password (proxysecret.go)
+	proxy  *desktopProxy // the proxy and its password (proxysecret.go)
 	data   shell.Data
 	home   paths.Home
 	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
@@ -227,7 +226,8 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	}
 	// Before the server's alert checker and the shell's first load reach out.
 	k := server.OpenKeys()
-	badProxy := applySavedProxy(home.DataDir, k)
+	px := openProxy(home.DataDir, k, nil)
+	badProxy := px.start()
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
@@ -235,7 +235,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, keys: k, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
+	d := &desktop{writer: writer, state: st, proxy: px, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
@@ -268,6 +268,15 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	if badProxy != "" {
 		d.shell.Toast(badProxy, kit.Failure, 0)
 	}
+	px.say = func(text string) {
+		d.mu.Lock()
+		shells := d.shellsLocked()
+		d.mu.Unlock()
+		if len(shells) > 0 {
+			shells[0].Toast(text, kit.Failure, 0)
+		}
+	}
+	px.ready(d.prefs)
 	if d.shell.DesktopPrefs().Theme == themeSystem {
 		d.follow.startNow()
 	}
@@ -389,6 +398,7 @@ func (d *desktop) close() error {
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
+		d.proxy.close()
 		d.follow.close() // before the shells: the watch's goroutine calls them
 		d.stopState()
 		d.mu.Lock()
