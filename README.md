@@ -619,6 +619,7 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `build/webbench` | A server with 50,000 bars for measuring the page in a browser |
 | `internal/version` | The one version and commit every binary prints with `-version`, set by the release build with `-ldflags "-X tradecraft/internal/version.Version=… -X tradecraft/internal/version.Commit=…"` |
 | `build/release`, `.github/workflows/release.yml` | The release: asset names, the expected list, checksums and `build-info.json` (`build/release`), and the workflow that builds, checks and drafts it ([docs/releasing.md](docs/releasing.md)) |
+| `site/`, `build/site`, `.github/workflows/publish.yml` | The project's page: a template, one stylesheet, one script (`pick.js`, which puts the visitor's download first) and pictures of the app drawn from generated bars. `build/site` fills it from the latest stable release and `publish.yml` deploys it to GitHub Pages once that is switched on ([below](#the-projects-page)) |
 | `build/notices`, `internal/notices` | The generator of the third-party licences and the package that embeds what it writes |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
@@ -635,6 +636,29 @@ The page in a browser is the desktop app's interface compiled to WebAssembly and
 The desktop window's numbers are in [`docs/desktop-perf.md`](docs/desktop-perf.md), measured on an Apple M4: panning 1,280 candles takes a build p99 of 0.98 ms and a frame p99 of 5.30 ms at 60.0 fps, with a peak of 209 MB; with EMA 21, an RSI pane and a MACD pane, 1.71 ms, 7.26 ms and 243 MB; idle for 10 s, 0 frames and 0.71 ms of CPU at 83 MB.
 
 On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go against 302 ms in Node, and the quant checks on ten years of daily bars take 14 ms against about 130 ms. Custom JavaScript indicators are the exception: the embedded interpreter is slower than V8, so a custom indicator on 50,000 bars takes tens of milliseconds instead of a few. On the few hundred bars alerts use, it's under a millisecond.
+
+### The project's page
+
+`site/` is the project's page, which GitHub Pages will serve at `srivathsanvenkateswaran.github.io/TradeCraft/` once it is switched on for this repository; until then that address answers 404, so nothing here links it. It is plain HTML and CSS with the system's fonts, and it asks no other host for anything: no web fonts, no analytics, no trackers, and a content security policy that says so. Every download is a plain link in the page. `site/pick.js` only decides which one the top of the page shows first, from what the browser says of its system; a phone, a tablet or an unknown system gets the list.
+
+```bash
+go run ./build/site -out _site                 # the page before any release: how to build from source
+gh release view v0.1.0 --json tagName,isDraft,isPrerelease,assets >release.json
+gh release download v0.1.0 -p build-info.json
+go run ./build/site -release release.json -info build-info.json -out _site
+python3 -m http.server -d _site 8000           # then open http://localhost:8000
+```
+
+The page says only what the download does today: alerts, the strategy tester, the screener, the heatmap and paper trading are marked as being in the browser version the app serves, until the desktop window has them. It shows only what the release holds. A system whose desktop package isn't among the release's files gets no button and no rows, and a draft or a pre-release is refused. The notes on opening an unsigned app follow the release's `build-info.json`. The Docker and systemd steps appear once `build/release/docker/compose.yaml` and `build/release/server/tradecraft-server.service` are in the repository.
+
+The pictures in `site/img` are the app's own window on the generated bars, as the symbol `DEMO`, and `site/img/MANIFEST` lists each with its SHA-256 and the system it was drawn on. The deployed site holds the pictures the page names; the other `.jpg` copies are for the launcher request and stay in the repository. One command draws them again:
+
+```bash
+build/golden/run.sh -shots site/img          # in the golden image (Docker), as a release's pictures are
+build/golden/run.sh -shots site/img -here    # on this machine's own renderer, for a look
+```
+
+`.github/workflows/publish.yml` builds the page when a release is published, when a push to `main` changes `site/` or `build/site/`, and by hand, and deploys it once GitHub Pages is on with "GitHub Actions" as its source. Until then it builds the page and deploys nothing. The tests are `go test ./build/site/` and `node --test "site/test/*.test.mjs"`.
 
 ## Where it's going
 

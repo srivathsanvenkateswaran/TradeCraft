@@ -9,10 +9,14 @@
 #                                      and TestGolden, so a new test that draws needs no entry anywhere
 #   build/golden/run.sh -pkg "a b"     only for these packages, such as ./internal/desktop/kit. Without it, for
 #                                      those of chart, icons, kit and shell whose tests use goldentest
+#   build/golden/run.sh -shots dir     draw the landing page's pictures of the app into dir, a folder of the
+#                                      repository such as site/img, with their MANIFEST (TestSiteShots)
+#   build/golden/run.sh -shots dir -here   the same on this machine's own renderer, without Docker: for a look
+#                                      before a release, whose pictures come from the image
 set -eu
 
 usage() {
-	echo "usage: $0 [-update] [-run regexp | -rest] [-pkg packages]" >&2
+	echo "usage: $0 [-update] [-run regexp | -rest] [-pkg packages] [-shots dir [-here]]" >&2
 	exit 2
 }
 
@@ -20,6 +24,8 @@ run='^TestGolden$'
 skip=
 update=
 pkgs=
+shots=
+here=
 while [ $# -gt 0 ]; do
 	case $1 in
 	-update) update=-update ;;
@@ -37,12 +43,35 @@ while [ $# -gt 0 ]; do
 		pkgs=$2
 		shift
 		;;
+	-shots)
+		[ $# -ge 2 ] || usage
+		shots=$2
+		shift
+		;;
+	-here) here=1 ;;
 	*) usage ;;
 	esac
 	shift
 done
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
+if [ -n "$shots" ]; then
+	# The folder is given from the repository's root, which is all the image sees.
+	case $shots in
+	/* | ../* | */../*) echo "$0: -shots takes a folder inside the repository, from its root" >&2 && exit 2 ;;
+	esac
+	run='^TestSiteShots$'
+	skip=
+	update="-shots $shots"
+	pkgs=./internal/desktop/shell
+	if [ -n "$here" ]; then
+		cd "$root"
+		# shellcheck disable=SC2086
+		exec go test -tags golden $pkgs -count=1 -v -run "$run" $update
+	fi
+elif [ -n "$here" ]; then
+	usage
+fi
 if [ -z "$pkgs" ]; then
 	for pkg in ./internal/desktop/chart ./internal/desktop/icons ./internal/desktop/kit ./internal/desktop/shell ./internal/desktop/tabs; do
 		# The others don't exist yet, or have no tests that draw. Those don't know the flag -update.
