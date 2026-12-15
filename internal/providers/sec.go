@@ -81,6 +81,7 @@ type Fact struct {
 	Start, End, Filed string
 	Value             float64 `json:"val"`
 	Form              string
+	Accn              string // the filing's accession number
 	FY                int
 	FP                string
 	Unit              string `json:"-"`

@@ -28,6 +28,8 @@ import (
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/keys"
+	"tradecraft/internal/market"
+	"tradecraft/internal/marketinfo"
 	"tradecraft/internal/paper"
 	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/providers"
@@ -61,6 +63,9 @@ type Config struct {
 	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
 	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
+	// Market is every panel's data (routes_panels.go); nil is a marketinfo.Local of the server's own, which
+	// Server.Market gives the desktop's shells too.
+	Market market.Source
 	// Live is what the hub of the live streams asks the world outside with; nil dials real sockets and asks
 	// the providers. Tests give fakes.
 	Live *hub.Options
@@ -86,6 +91,7 @@ type Server struct {
 	pairing *Pairing // the browsers on other machines that may use the server
 
 	sources *Sources      // the keys and the providers that take them (sources.go)
+	market  market.Source // every panel's data (routes_panels.go)
 	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
@@ -154,6 +160,9 @@ func New(cfg Config) *Server {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 		s.paper = engine.New(s.state, s.hub, nil)
 		s.paper.OnExecution(func(x paper.Execution) { s.events.Broadcast("paper", x) })
+	}
+	if s.market = cfg.Market; s.market == nil {
+		s.market = marketinfo.NewLocal()
 	}
 	s.useKeys() // before the areas: the alert checker they start asks the sources
 	s.routesCore()

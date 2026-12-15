@@ -541,3 +541,34 @@ func TestThePagesPolicies(t *testing.T) {
 		}
 	}
 }
+
+// A screen with a custom condition is a scan, and waits for room as one; one without takes no slot.
+func TestACustomScreenWaitsForRoom(t *testing.T) {
+	s := accessServer(t)
+	tablet := pairedLaptop(t, s)
+	for range cap(heavy.paired) {
+		heavy.paired <- struct{}{}
+	}
+	plain := access{method: "POST", path: "/api/screen", body: `{"market":"crypto-pairs"}`}
+	if got := plain.ask(s, *tablet); got != 200 {
+		t.Errorf("a screen without a custom condition: %d", got)
+	}
+	custom := access{method: "POST", path: "/api/screen", body: `{"market":"crypto-pairs","filters":[{"rules":{"rules":[{"left":"close","op":">","right":1}]}}]}`}
+	done := make(chan int)
+	go func() { done <- custom.ask(s, *tablet) }()
+	waited := true
+	select {
+	case got := <-done:
+		t.Errorf("a custom screen had room: %d", got)
+		waited = false
+	case <-time.After(100 * time.Millisecond):
+	}
+	for range cap(heavy.paired) {
+		<-heavy.paired
+	}
+	if got := 200; waited {
+		if got = <-done; got != 200 {
+			t.Errorf("once there is room: %d", got)
+		}
+	}
+}

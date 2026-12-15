@@ -44,7 +44,7 @@ func TestSecIsNotAskedWithoutAContact(t *testing.T) {
 	if _, err := secTickers(context.Background()); err == nil || len(callList()) != 0 {
 		t.Errorf("%v, %d requests", err, len(callList()))
 	}
-	if got := ids(ChainFor(USStock, Fundamentals, true)); len(got) != 0 {
+	if got := ids(ChainFor(USStock, Fundamentals, true)); len(got) != 1 || got[0] != "nasdaq" { // keyless, last
 		t.Errorf("the chain is %v", got)
 	}
 }
