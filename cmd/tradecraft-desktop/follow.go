@@ -24,6 +24,10 @@ const themeSystem = "system"
 type follower struct {
 	sh themeShower // every tab's shell: the desktop
 
+	// showing is held while a theme is shown, with the check that it is still the one to show: so the first
+	// read can't show its answer after the watch's newer one, or after the stop. It is taken before mu.
+	showing sync.Mutex
+
 	mu     sync.Mutex
 	stop   func() // the watch, nil while not following
 	gen    int    // counts the starts and stops, so that a read that was overtaken drops its answer
@@ -54,11 +58,20 @@ func (f *follower) change(on, wait bool) {
 		f.stop = nil
 		f.mu.Unlock()
 		stop() // waits for a call that is under way, which doesn't take f.mu
-		f.sh.ShowTheme("")
+		f.showing.Lock()
+		defer f.showing.Unlock()
+		f.mu.Lock()
+		current := f.gen == gen
+		f.mu.Unlock()
+		if current {
+			f.sh.ShowTheme("")
+		}
 		return
 	}
 	f.pushed = false
 	f.stop = systemWatch(func(dark bool) {
+		f.showing.Lock()
+		defer f.showing.Unlock()
 		f.mu.Lock()
 		f.pushed = true
 		f.mu.Unlock()
@@ -67,6 +80,8 @@ func (f *follower) change(on, wait bool) {
 	f.mu.Unlock()
 	first := func() {
 		dark, ok := systemDark()
+		f.showing.Lock()
+		defer f.showing.Unlock()
 		f.mu.Lock()
 		current := ok && f.gen == gen && f.stop != nil && !f.pushed
 		f.mu.Unlock()
@@ -81,7 +96,7 @@ func (f *follower) change(on, wait bool) {
 	}
 }
 
-// show shows the dark or the light theme.
+// show shows the dark or the light theme. The caller holds showing.
 func (f *follower) show(dark bool) {
 	if dark {
 		f.sh.ShowTheme("dark")
