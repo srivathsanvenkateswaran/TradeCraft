@@ -135,6 +135,14 @@ func Late(bars []Candle, base, tf TF) int64 {
 	return late
 }
 
+// Exact is a copy of bars that takes no more room than they need. What is kept for long should be one:
+// Resample reserves room for half its source, and a few of a long slice's bars keep all of it.
+func Exact(bars []Candle) []Candle {
+	out := make([]Candle, len(bars))
+	copy(out, bars)
+	return out
+}
+
 // NativeBase picks the largest native timeframe that divides the requested one, or "".
 func NativeBase(tf string, natives []string) string {
 	want, err := ParseTf(tf)

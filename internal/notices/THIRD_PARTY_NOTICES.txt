@@ -17,14 +17,14 @@ github.com/segmentio/encoding v0.5.4 MIT
 github.com/yosida95/uritemplate/v3 v3.0.2 BSD-3-Clause
 github.com/zalando/go-keyring v0.2.9 MIT AND Apache-2.0
 golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0 BSD-3-Clause AND Apache-2.0
-golang.org/x/image v0.26.0 BSD-3-Clause
-golang.org/x/net v0.48.0 BSD-3-Clause
+golang.org/x/image v0.45.0 BSD-3-Clause
+golang.org/x/net v0.64.0 BSD-3-Clause
 golang.org/x/oauth2 v0.35.0 BSD-3-Clause
-golang.org/x/sync v0.24.0 BSD-3-Clause
-golang.org/x/sys v0.41.0 BSD-3-Clause
-golang.org/x/text v0.43.0 BSD-3-Clause
+golang.org/x/sync v0.25.0 BSD-3-Clause
+golang.org/x/sys v0.50.0 BSD-3-Clause
+golang.org/x/text v0.44.0 BSD-3-Clause
 golang.org/x/time v0.15.0 BSD-3-Clause
-go go1.27.1 BSD-3-Clause
+go go1.27.5 BSD-3-Clause
 inter 4.1 OFL-1.1
 lightweight-charts 5.2.1 Apache-2.0
 quant-terminal 1.0.0 MIT
@@ -1690,7 +1690,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 
 ================================================================================
-golang.org/x/image v0.26.0
+golang.org/x/image v0.45.0
 Licence: BSD-3-Clause
 Linked into: tradecraft, tradecraft-web
 ================================================================================
@@ -1751,7 +1751,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/net v0.48.0
+golang.org/x/net v0.64.0
 Licence: BSD-3-Clause
 Linked into: tradecraft, tradecraft-web
 ================================================================================
@@ -1848,7 +1848,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-golang.org/x/sync v0.24.0
+golang.org/x/sync v0.25.0
 Licence: BSD-3-Clause
 Linked into: tradecraft-cli
 ================================================================================
@@ -1909,7 +1909,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/sys v0.41.0
+golang.org/x/sys v0.50.0
 Licence: BSD-3-Clause
 Linked into: tradecraft, tradecraft-server, tradecraft-cli
 ================================================================================
@@ -1970,7 +1970,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/text v0.43.0
+golang.org/x/text v0.44.0
 Licence: BSD-3-Clause
 Linked into: tradecraft, tradecraft-server, tradecraft-cli, tradecraft-web
 ================================================================================
@@ -2092,7 +2092,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-go go1.27.1
+go go1.27.5
 Licence: BSD-3-Clause
 The Go standard library and runtime, in every binary, and wasm_exec.js, which loads tradecraft-web in the browser
 ================================================================================

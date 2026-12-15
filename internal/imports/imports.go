@@ -14,10 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,17 +93,92 @@ func summary(name string, p *Bars) Summary {
 	}
 }
 
-// parsed files, kept until the file changes, with the longer timeframes built from them.
+// cached is a parsed file, with the timeframes built from it.
 type cached struct {
 	mtime time.Time
+	size  int64
 	*Bars
-	byTf map[string][]series.Candle
+	byTf map[series.TF]*built
+	used int64 // the number of the last use, not before that of any of its timeframes
 }
+
+type built struct {
+	bars []series.Candle
+	used int64
+}
+
+// listed is what the list says of a file for as long as the file doesn't change. It stays when the file's
+// bars are forgotten.
+type listed struct {
+	mtime time.Time
+	size  int64
+	Summary
+}
+
+// maxCached is how many bars are kept in memory, of all files and timeframes together: 8 million take
+// about 400 MB. What is being used is kept whatever its size.
+var maxCached = 8_000_000
+
+// entryCost is what a file or a timeframe counts for besides its bars, so that many short ones end too.
+const entryCost = 64
 
 var (
 	mu     sync.Mutex
 	parsed = map[string]*cached{}
+	lists  = map[string]listed{}
+	uses   int64
 )
+
+// remember keeps a parsed file. The caller holds mu.
+func remember(name string, st os.FileInfo, p *Bars) *cached {
+	if n := len(p.Bars); cap(p.Bars) > n+n/8 { // a file with many lines that aren't bars
+		p.Bars = series.Exact(p.Bars)
+	}
+	c := &cached{mtime: st.ModTime(), size: st.Size(), Bars: p, byTf: map[series.TF]*built{}}
+	parsed[name] = c
+	lists[name] = listed{c.mtime, c.size, summary(name, p)}
+	trim(c, nil)
+	return c
+}
+
+// trim notes that c, and b of its timeframes, are in use, and forgets what was used the longest ago until
+// at most maxCached bars are left: a file's timeframes go before the file does. The caller holds mu.
+func trim(c *cached, b *built) {
+	uses++
+	c.used = uses
+	if b != nil {
+		b.used = uses
+	}
+	total := 0
+	for _, c := range parsed {
+		total += c.cost()
+		for _, b := range c.byTf {
+			total += b.cost()
+		}
+	}
+	for total > maxCached {
+		oldest, cost, forget := uses, 0, func() {}
+		for name, c := range parsed {
+			if c.used < oldest && len(c.byTf) == 0 {
+				oldest, cost, forget = c.used, c.cost(), func() { delete(parsed, name) }
+			}
+			for tf, b := range c.byTf {
+				if b.used < oldest {
+					oldest, cost, forget = b.used, b.cost(), func() { delete(c.byTf, tf) }
+				}
+			}
+		}
+		if cost == 0 {
+			return // only what is in use is left
+		}
+		forget()
+		total -= cost
+	}
+}
+
+// A cost is the room that is held, also where no bar is.
+func (c *cached) cost() int { return entryCost + cap(c.Bars.Bars) }
+func (b *built) cost() int  { return entryCost + cap(b.bars) }
 
 func notFound(name string) error {
 	return bad(404, "There's no imported file called %s. Import it from the strategy tester's \"Your own data\" row.", name)
@@ -116,7 +194,8 @@ func load(name string) (*cached, error) {
 	if err != nil {
 		return nil, notFound(name)
 	}
-	if hit := parsed[name]; hit != nil && hit.mtime.Equal(st.ModTime()) {
+	if hit := parsed[name]; hit != nil && hit.mtime.Equal(st.ModTime()) && hit.size == st.Size() {
+		trim(hit, nil)
 		return hit, nil
 	}
 	if st.IsDir() {
@@ -124,16 +203,14 @@ func load(name string) (*cached, error) {
 	}
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return nil, withoutPath(err)
 	}
 	defer f.Close()
 	p, err := parseBars(readerLines(f), estimateLines(f, st.Size()))
 	if err != nil {
-		return nil, err
+		return nil, withoutPath(err)
 	}
-	c := &cached{mtime: st.ModTime(), Bars: p, byTf: map[string][]series.Candle{}}
-	parsed[name] = c
-	return c, nil
+	return remember(name, st, p), nil
 }
 
 // estimateLines guesses a file's line count from the lines in its first 64 KB.
@@ -144,7 +221,7 @@ func estimateLines(f *os.File, size int64) int {
 		return 0
 	}
 	lines := int64(bytes.Count(buf[:n], []byte{'\n'})) + 1
-	return int(lines*size/int64(n)*11/10) + 1
+	return int(min(lines*size/int64(n)*11/10, size/minLine)) + 1
 }
 
 // ImportBars checks CSV text is a bar file, then saves it as data/imports/<NAME>.csv.
@@ -158,33 +235,91 @@ func ImportBars(rawName, text string) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	if err := os.MkdirAll(Dir(), 0o755); err != nil {
+	mu.Lock()
+	defer mu.Unlock()
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return Summary{}, withoutPath(err)
+	}
+	if err := hasRoom(name+".csv", int64(len(text))); err != nil {
 		return Summary{}, err
 	}
 	file := filepath.Join(Dir(), name+".csv")
 	if err := writeText(file, text); err != nil {
-		return Summary{}, err
+		return Summary{}, withoutPath(err)
 	}
-	mu.Lock()
 	delete(parsed, name)
 	if st, err := os.Stat(file); err == nil {
 		// The file holds exactly the text just parsed, so keep the result instead of reading it again.
-		parsed[name] = &cached{mtime: st.ModTime(), Bars: p, byTf: map[string][]series.Candle{}}
+		remember(name, st, p)
 	}
-	mu.Unlock()
 	return summary(name, p), nil
 }
 
+// The folder holds at most maxFiles files of maxBytes together. A file that is put there by hand isn't
+// refused, but counts.
+var (
+	maxBytes int64 = 2_000_000_000
+	maxFiles       = 500
+)
+
+// tempPrefix begins the name of a file that is being written.
+const tempPrefix = ".import-"
+
+// hasRoom reports whether the folder can take file with size bytes, in place of the one it may have. The
+// caller holds mu.
+func hasRoom(file string, size int64) error {
+	entries, err := os.ReadDir(Dir())
+	if err != nil {
+		return withoutPath(err)
+	}
+	files := 1
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), tempPrefix) {
+			os.Remove(filepath.Join(Dir(), e.Name())) // left by a crash: mu is held, so nobody writes it
+			continue
+		}
+		if info, err := e.Info(); err == nil && !e.IsDir() && e.Name() != file {
+			size += info.Size()
+			files++
+		}
+	}
+	if size > maxBytes || files > maxFiles {
+		return bad(413, "Your imported files would be over %d files or %s GB. Delete some from data/imports first", maxFiles, strconv.FormatFloat(float64(maxBytes)/1e9, 'f', -1, 64))
+	}
+	return nil
+}
+
+// writeText saves text as file, for its owner only. The file that was there stays until all of it is
+// written.
 func writeText(file, text string) error {
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.CreateTemp(filepath.Dir(file), tempPrefix+"*.tmp") // 0600
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(text); err != nil {
-		f.Close()
-		return err
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return f.Close()
+	if err == nil {
+		err = os.Rename(f.Name(), file)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
+// withoutPath is err without the folder it happened in, which a browser on another machine has no use for.
+func withoutPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
+	}
+	return err
 }
 
 // ListImports lists data/imports/*.csv. A file that can't be read is listed with its error.
@@ -196,12 +331,20 @@ func ListImports() []Summary {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	there := map[string]bool{}
 	for _, e := range entries {
 		f := e.Name()
 		if !strings.HasSuffix(f, ".csv") {
 			continue
 		}
 		name := strings.TrimSuffix(f, ".csv")
+		there[name] = true
+		if known, ok := lists[name]; ok {
+			if st, err := e.Info(); err == nil && known.mtime.Equal(st.ModTime()) && known.size == st.Size() {
+				out = append(out, known.Summary)
+				continue
+			}
+		}
 		p, err := load(name)
 		if err != nil {
 			out = append(out, Summary{Name: name, Symbol: "CSV:" + name, Error: err.Error()})
@@ -209,6 +352,8 @@ func ListImports() []Summary {
 		}
 		out = append(out, summary(name, p.Bars))
 	}
+	maps.DeleteFunc(lists, func(name string, _ listed) bool { return !there[name] })
+	maps.DeleteFunc(parsed, func(name string, _ *cached) bool { return !there[name] })
 	return out
 }
 
@@ -261,17 +406,18 @@ func csvChart(name, tf string) ([]series.Candle, series.Chart, error) {
 		base := TfLabel(p.BaseSeconds)
 		return nil, series.Chart{}, bad(400, "%s has %s bars, so it charts at %s and longer.", name, base, base)
 	}
-	bars, ok := p.byTf[tf]
-	if !ok {
-		bars = series.Resample(p.Bars.Bars, want)
-		p.byTf[tf] = bars
+	b := p.byTf[want]
+	if b == nil {
+		b = &built{bars: series.Exact(series.Resample(p.Bars.Bars, want))}
+		p.byTf[want] = b
 	}
+	trim(p, b)
 	note := fmt.Sprintf("Your own bars from %s.csv.", name)
 	if want.Seconds > p.BaseSeconds {
 		note = fmt.Sprintf("Your own bars from %s.csv, built from its %s bars.", name, TfLabel(p.BaseSeconds))
 	}
 	base := series.TF{N: p.BaseSeconds, Unit: "s", Seconds: p.BaseSeconds}
-	return bars, series.Chart{
+	return b.bars, series.Chart{
 		Late:     series.Late(p.Bars.Bars, base, want),
 		Symbol:   "CSV:" + name,
 		Tf:       tf,
@@ -284,13 +430,13 @@ func csvChart(name, tf string) ([]series.Candle, series.Chart, error) {
 
 // SignalIndicatorSource is the indicator file a signal becomes (custom/signal-<name>.js).
 // Each bar takes the last position set before the next bar starts, so on a longer timeframe
-// it's the position at the bar's close.
-func SignalIndicatorSource(name string, s *Signal, fileName string) string {
-	label := fileName
-	if label == "" {
-		label = name
+// it's the position at the bar's close. The file is a program, so of the name it has only what
+// CleanName leaves.
+func SignalIndicatorSource(name string, s *Signal) (string, error) {
+	name, err := CleanName(name)
+	if err != nil {
+		return "", err
 	}
-	label = strings.NewReplacer("\r", " ", "\n", " ").Replace(label)
 	ts := make([]byte, 0, len(s.Changes)*12)
 	ps := make([]byte, 0, len(s.Changes)*3)
 	ts, ps = append(ts, '['), append(ps, '[')
@@ -302,7 +448,7 @@ func SignalIndicatorSource(name string, s *Signal, fileName string) string {
 		ps = append(ps, jsonx.Num(c.Pos)...)
 	}
 	ts, ps = append(ts, ']'), append(ps, ']')
-	return "// Position signal imported from " + label + " on " + time.Now().UTC().Format("2006-01-02") + `.
+	return "// Position signal imported from " + name + " on " + time.Now().UTC().Format("2006-01-02") + `.
 // +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.
 const T = ` + string(ts) + `;
 const P = ` + string(ps) + `;
@@ -327,7 +473,7 @@ export default {
     return { position, colors };
   },
 };
-`
+`, nil
 }
 
 // jsonString is JSON.stringify for a string.

@@ -449,8 +449,12 @@ type Bars struct {
 // ParseBars reads bars from CSV text. It fails with the row number and what to change when
 // a row can't be read.
 func ParseBars(text string) (*Bars, error) {
-	return parseBars(stringLines(text), strings.Count(text, "\n")+1)
+	return parseBars(stringLines(text), min(strings.Count(text, "\n"), len(text)/minLine)+1)
 }
+
+// minLine is about the fewest bytes in a bar's line: a time and a price. A file with shorter lines has
+// empty ones, and no room is reserved for those.
+const minLine = 12
 
 // parseBars reads bars line by line. rowsHint is about how many rows there are, so a big
 // file's bars are allocated once instead of being regrown.

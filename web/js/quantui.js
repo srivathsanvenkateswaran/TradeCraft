@@ -49,7 +49,7 @@ function render(q) {
           })
         : "";
     html += `<h4>Walk-forward</h4><p class="hint-text">For each stretch, the settings that had done best up to then, then how they did on the stretch itself. ${wf.positiveFolds} of ${wf.folds.length} stretches made money.</p>
-      <table class="t"><thead><tr><th class="l">Stretch</th><th>Settings picked</th><th>Return</th><th>Sharpe</th></tr></thead><tbody>${wf.folds.map((f) => `<tr><td class="l">${day(f.from)} to ${day(f.to)}</td><td>${f.chosen.join(" / ") || "as set"}</td><td class="${f.testReturnPct >= 0 ? "up" : "down"}">${fmtPct(f.testReturnPct)}</td><td>${f.testSharpe.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
+      <table class="t"><thead><tr><th class="l">Stretch</th><th>Settings picked</th><th>Return</th><th>Sharpe</th></tr></thead><tbody>${wf.folds.map((f) => `<tr><td class="l">${day(f.from)} to ${day(f.to)}</td><td>${esc(f.chosen.join(" / ")) || "as set"}</td><td class="${f.testReturnPct >= 0 ? "up" : "down"}">${fmtPct(f.testReturnPct)}</td><td>${f.testSharpe.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
   }
 
   if (q.tunables.length === 2) {
@@ -57,10 +57,10 @@ function render(q) {
     const cell = (v) =>
       q.variants.find((x) => x.values[0] === v[0] && x.values[1] === v[1]);
     html += `<h4>Nearby settings</h4><p class="hint-text">Net return for each pair of settings. A real edge is a broad patch of green, not one lucky square. Outlined: yours.</p>
-      <table class="t heat"><thead><tr><th class="l">${esc(a.label)} \\ ${esc(b.label)}</th>${b.values.map((v) => `<th>${v}</th>`).join("")}</tr></thead><tbody>${a.values
+      <table class="t heat"><thead><tr><th class="l">${esc(a.label)} \\ ${esc(b.label)}</th>${b.values.map((v) => `<th>${esc(v)}</th>`).join("")}</tr></thead><tbody>${a.values
         .map(
           (va) =>
-            `<tr><td class="l"><b>${va}</b></td>${b.values
+            `<tr><td class="l"><b>${esc(va)}</b></td>${b.values
               .map((vb) => {
                 const v = cell([va, vb]);
                 const n = v?.netPct ?? 0,
@@ -76,7 +76,7 @@ function render(q) {
         .join("")}</tbody></table>`;
   } else if (q.tunables.length === 1) {
     const [a] = q.tunables;
-    html += `<h4>Nearby settings</h4><table class="t"><thead><tr><th class="l">${esc(a.label)}</th>${q.variants.map((v) => `<th>${v.values[0]}${v.isBase ? " (yours)" : ""}</th>`).join("")}</tr></thead><tbody><tr><td class="l">Net return</td>${q.variants.map((v) => `<td class="${v.netPct >= 0 ? "up" : "down"}">${fmtPct(v.netPct)}</td>`).join("")}</tr></tbody></table>`;
+    html += `<h4>Nearby settings</h4><table class="t"><thead><tr><th class="l">${esc(a.label)}</th>${q.variants.map((v) => `<th>${esc(v.values[0])}${v.isBase ? " (yours)" : ""}</th>`).join("")}</tr></thead><tbody><tr><td class="l">Net return</td>${q.variants.map((v) => `<td class="${v.netPct >= 0 ? "up" : "down"}">${fmtPct(v.netPct)}</td>`).join("")}</tr></tbody></table>`;
   }
 
   const mc = q.monteCarlo;

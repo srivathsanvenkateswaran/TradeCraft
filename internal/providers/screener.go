@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -218,6 +219,11 @@ func ProbeAll(ctx context.Context) map[string]ProbeResult {
 	}
 	for k, fn := range feedProbes(ctx) {
 		checks[k] = fn
+	}
+	if httpx.Offline {
+		for k := range checks {
+			checks[k] = func() error { return errors.New("not asked: QT_OFFLINE is set") }
+		}
 	}
 	out := make(map[string]ProbeResult, len(checks))
 	var mu sync.Mutex
