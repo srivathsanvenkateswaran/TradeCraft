@@ -15,6 +15,11 @@ func init() {
 			return imports.ListImports(), nil
 		})
 		s.api("POST /api/import/bars", func(r *http.Request) (any, error) {
+			done, err := oneImport()
+			if err != nil {
+				return nil, err
+			}
+			defer done()
 			text, err := ReadText(r, 300e6)
 			if err != nil {
 				return nil, err
@@ -27,4 +32,18 @@ func init() {
 			return imports.ImportBars(name, text)
 		})
 	})
+}
+
+// importing has room for the one import that runs. A file can be 300 MB, and takes several times that in
+// memory while it is read.
+var importing = make(chan struct{}, 1)
+
+// oneImport begins an import, or answers 429 while another runs. done is to be called at its end.
+func oneImport() (done func(), err error) {
+	select {
+	case importing <- struct{}{}:
+		return func() { <-importing }, nil
+	default:
+		return nil, Errorf(429, "Another file is being imported. Try again once it is done")
+	}
 }

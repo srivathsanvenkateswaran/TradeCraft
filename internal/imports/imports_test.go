@@ -379,8 +379,11 @@ func TestSignalIndicatorSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := SignalIndicatorSource("TEST", s, "test\r\n.csv")
-	head := fmt.Sprintf("// Position signal imported from test  .csv on %s.\n// +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.\nconst T = [%d,%d,%d,%d];\nconst P = [0,1,-1,0];\n\nexport default {\n  name: \"Signal: TEST\",\n",
+	src, err := SignalIndicatorSource("test.csv", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := fmt.Sprintf("// Position signal imported from TEST on %s.\n// +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.\nconst T = [%d,%d,%d,%d];\nconst P = [0,1,-1,0];\n\nexport default {\n  name: \"Signal: TEST\",\n",
 		time.Now().UTC().Format("2006-01-02"), minute[0].Time, minute[10].Time, minute[17].Time, minute[22].Time)
 	if !strings.HasPrefix(src, head) {
 		t.Fatalf("source starts\n%s", src[:300])
@@ -388,8 +391,8 @@ func TestSignalIndicatorSource(t *testing.T) {
 	if !strings.HasSuffix(src, "    return { position, colors };\n  },\n};\n") {
 		t.Fatal("source ending")
 	}
-	if !strings.Contains(SignalIndicatorSource("X", s, ""), "imported from X on") {
-		t.Fatal("falls back to the name")
+	if _, err := SignalIndicatorSource("...", s); err == nil {
+		t.Fatal("a name with no letter or digit")
 	}
 }
 

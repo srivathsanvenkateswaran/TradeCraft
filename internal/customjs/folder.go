@@ -109,13 +109,13 @@ func (f *Folder) Save(file, code string) error {
 	full := filepath.Join(f.Dir, file)
 	before, err := os.ReadFile(full)
 	existed := err == nil
-	if err := os.WriteFile(full, []byte(code), 0o644); err != nil {
+	if err := os.WriteFile(full, []byte(code), 0o600); err != nil {
 		return err
 	}
 	if err := f.load(file); err != nil {
 		// Refused: the refused code never registered, so the working version is still the one loaded.
 		if existed {
-			os.WriteFile(full, before, 0o644)
+			os.WriteFile(full, before, 0o600)
 		} else {
 			os.Remove(full)
 		}
