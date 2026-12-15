@@ -51,15 +51,7 @@ var (
 // compares each answer with what main gave before the registry (testdata/chains-main.txt, recorded at
 // a8492458 by the review's probe): the sources asked in order, or the source that served.
 func TestEveryChainIsMains(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("testdata", "chains-main.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		k, v, _ := strings.Cut(strings.TrimPrefix(line, "PROBE "), " => ")
-		want[k] = v
-	}
+	want := mainChains(t, time.Now())
 	ak := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]}
 	aks := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"], "feed": "sip"}
 	pk := map[string]string{"apiKey": feedKeys["apiKey"]}
@@ -101,6 +93,36 @@ func TestEveryChainIsMains(t *testing.T) {
 	}
 	if n != len(want) {
 		t.Fatalf("asked %d cases, main has %d", n, len(want))
+	}
+}
+
+// mainChains reads testdata/chains-main.txt: each case's answer on main. The file says {front NQ} where the
+// answer names the front contract, which is another one after each roll: now's is put in its place.
+func mainChains(t *testing.T, now time.Time) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "chains-main.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for root := range Futures {
+		text = strings.ReplaceAll(text, "{front "+root+"}", frontContract(root, now))
+	}
+	want := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		k, v, _ := strings.Cut(strings.TrimPrefix(line, "PROBE "), " => ")
+		want[k] = v
+	}
+	return want
+}
+
+// The recorded chains follow the front contract past its roll on 11 March 2027.
+func TestMainsChainsFollowTheRoll(t *testing.T) {
+	want := mainChains(t, time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC))
+	for root, contract := range map[string]string{"NQ": "NQM7", "ES": "ESM7"} {
+		if got := want["polygon CME:"+root+"1! 1D 0"]; got != "Polygon "+contract+",Yahoo (delayed)" {
+			t.Errorf("%s on 1 April 2027: %s, want %s", root, got, contract)
+		}
 	}
 }
 
