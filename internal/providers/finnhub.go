@@ -29,7 +29,8 @@ func init() {
 					{Class: USStock, Kind: Calendar},
 					{Class: USStock, Kind: Fundamentals},
 				},
-				Limits:      []Limit{{Per: time.Minute, N: 50, PerKey: true}, {Per: time.Second, N: 25, PerKey: true}}, // 60 and 30
+				// 60 a minute and 30 a second, a burst and what comes after it together.
+				Limits:      []Limit{{Per: time.Minute, N: 40, Burst: 20, PerKey: true}, {Per: time.Second, N: 15, Burst: 15, PerKey: true}},
 				Terms:       Terms{PersonalOnly: true, DeleteOnRemoval: true},
 				Interactive: true,
 				Rank:        15,

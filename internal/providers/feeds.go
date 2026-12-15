@@ -6,7 +6,7 @@ package providers
 // Keys are in the key store (internal/keys, which `tradecraft keys` and /api/sources write), set with SetKeys.
 // data/feeds.json, where they were before, is read after it: the app copies it into the store once, and one
 // written later keeps working. Each key is only ever sent to its own provider, in a request header, or in its
-// URL where the provider takes it nowhere else (FRED, FMP; redact.go). The file:
+// URL where the provider takes it nowhere else (FRED; redact.go). The file:
 //
 //	{
 //	  "alpaca":  { "keyId": "PK...", "secretKey": "...", "feed": "iex" },
@@ -398,11 +398,10 @@ var polygonTF = map[string]struct {
 var polygonOrder = []string{"1m", "5m", "15m", "30m", "1D"}
 
 // polygonPages follows Polygon's next_url (its own link to the next page; the key goes in the
-// header, never the URL). eachRow reports whether it kept the row.
+// header, never the URL, and ask sends it to Massive's own address only). eachRow reports whether it kept the row.
 func polygonPages(ctx context.Context, k *polygonKey, firstURL string, want int, eachRow func(json.RawMessage) bool) error {
 	headers := map[string]string{"Authorization": "Bearer " + k.APIKey}
 	u, n := firstURL, 0
-	pu, _ := url.Parse(polygonURL)
 	for page := 0; u != "" && page < 6 && n < want; page++ {
 		var j struct {
 			Results []json.RawMessage `json:"results"`
@@ -416,10 +415,9 @@ func polygonPages(ctx context.Context, k *polygonKey, firstURL string, want int,
 				n++
 			}
 		}
-		u = ""
-		if j.NextURL != "" {
-			if nu, err := url.Parse(j.NextURL); err == nil && nu.Host == pu.Host {
-				u = j.NextURL
+		if u = j.NextURL; u != "" {
+			if _, own := ownAddress("massive", u); !own {
+				u = "" // the pages there are
 			}
 		}
 	}

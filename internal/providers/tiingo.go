@@ -22,11 +22,12 @@ func init() {
 			return Declaration{
 				Name:   "Tiingo",
 				Serves: []Capability{{Class: USStock, Kind: Bars, Tf: "daily", Fresh: series.Freshness{Kind: series.EndOfDay}}},
+				// 50 an hour, a burst and what comes after it together.
 				Limits: []Limit{
-					{Per: time.Hour, N: 50, PerKey: true},
+					{Per: time.Hour, N: 40, Burst: 10, PerKey: true},
 					{Per: 24 * time.Hour, N: 1000, PerKey: true, Budget: true},
 					{Per: 30 * 24 * time.Hour, N: 500, PerKey: true, Budget: true, Symbols: true},
-					{Per: 30 * 24 * time.Hour, N: 1 << 30, PerKey: true, Budget: true, Bytes: true},
+					{Per: 30 * 24 * time.Hour, N: 1_000_000_000, PerKey: true, Budget: true, Bytes: true},
 				},
 				Terms:  Terms{PersonalOnly: true},
 				Rank:   60,
@@ -48,7 +49,8 @@ func tiingo(ctx context.Context, out any, path string) error {
 		headers: map[string]string{"Authorization": "Token " + keyOf("tiingo", "token")}}, out)
 }
 
-// tiingoDaily is ticker's daily bars between two days, adjusted for splits and not for dividends, with both.
+// tiingoDaily is ticker's daily bars between two days, adjusted for splits and not for dividends, with both. It asks
+// up to today whatever to is: a split after to changes the bars before it.
 func tiingoDaily(ctx context.Context, ticker string, from, to time.Time) ([]series.Candle, []Dividend, []Split, error) {
 	var rows []struct {
 		Date                           time.Time
@@ -56,7 +58,7 @@ func tiingoDaily(ctx context.Context, ticker string, from, to time.Time) ([]seri
 		DivCash, SplitFactor           float64
 	}
 	ticker = strings.ReplaceAll(strings.ToUpper(ticker), ".", "-") // BRK.B is BRK-B there
-	path := "/tiingo/daily/" + encodeURIComponent(ticker) + "/prices?" + queryOf("startDate", ymdOf(from), "endDate", ymdOf(to), "format", "json")
+	path := "/tiingo/daily/" + encodeURIComponent(ticker) + "/prices?" + queryOf("startDate", ymdOf(from), "format", "json")
 	if err := tiingo(withSymbol(ctx, ticker), &rows, path); err != nil {
 		return nil, nil, nil, err
 	}
@@ -76,6 +78,14 @@ func tiingoDaily(ctx context.Context, ticker string, from, to time.Time) ([]seri
 			splits = append(splits, Split{Time: t, Ratio: r.SplitFactor})
 			f *= r.SplitFactor
 		}
+	}
+	if !to.IsZero() {
+		after := func(t int64) bool { return t > dayOf(to.Unix()) }
+		for len(bars) > 0 && after(bars[len(bars)-1].Time) {
+			bars = bars[:len(bars)-1]
+		}
+		divs = slices.DeleteFunc(divs, func(d Dividend) bool { return after(d.Time) })
+		splits = slices.DeleteFunc(splits, func(s Split) bool { return after(s.Time) })
 	}
 	slices.Reverse(divs)
 	slices.Reverse(splits)

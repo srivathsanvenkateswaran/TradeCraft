@@ -121,7 +121,7 @@ func TestAKeyDoesNotFollowARedirect(t *testing.T) {
 		})
 		ProbeKey(context.Background(), c.id)
 		if c.id == "coingecko" {
-			httpx.Get(context.Background(), "https://api.coingecko.com/api/v3/x", CoinGeckoHeaders())
+			CoinGecko(context.Background(), "https://api.coingecko.com/api/v3/x", nil)
 		}
 		for _, call := range callList() {
 			if call.host != "elsewhere.example" {

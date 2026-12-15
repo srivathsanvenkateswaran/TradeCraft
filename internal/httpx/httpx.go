@@ -50,13 +50,13 @@ var Client = &http.Client{
 }
 
 // redirect follows at most ten redirects, as net/http does, and takes every header but the plain ones off a
-// request that goes to another host: net/http takes off Authorization and cookies, and a provider's key may
+// request that goes to another host, or on without TLS: net/http takes off Authorization and cookies, and a provider's key may
 // be in a header of its own. The Referer goes too, which is the URL before.
 func redirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if req.URL.Host != via[0].URL.Host {
+	if first := via[0].URL; req.URL.Host != first.Host || first.Scheme == "https" && req.URL.Scheme != "https" {
 		for k := range req.Header {
 			switch k {
 			case "User-Agent", "Accept", "Accept-Language":
@@ -169,6 +169,39 @@ var (
 	hostDownUntil = map[string]time.Time{}
 )
 
+// HostDown is whether host (a URL's, with its port) couldn't be reached within the last minute.
+func HostDown(host string) bool {
+	downMu.Lock()
+	defer downMu.Unlock()
+	return time.Now().Before(hostDownUntil[host])
+}
+
+// SetHostDown notes that host couldn't be reached, or that it answered, for a caller that sends with Client itself.
+func SetHostDown(host string, down bool) {
+	downMu.Lock()
+	defer downMu.Unlock()
+	if down {
+		hostDownUntil[host] = time.Now().Add(time.Minute)
+	} else {
+		delete(hostDownUntil, host)
+	}
+}
+
+type timeoutKey struct{}
+
+// WithTimeout is ctx for requests that may each take d instead of Timeout: files of many megabytes.
+func WithTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, timeoutKey{}, d)
+}
+
+// TimeoutOf is how long one request with ctx may take.
+func TimeoutOf(ctx context.Context) time.Duration {
+	if d, ok := ctx.Value(timeoutKey{}).(time.Duration); ok {
+		return d
+	}
+	return Timeout
+}
+
 // Headers is a set of request headers.
 type Headers map[string]string
 
@@ -193,10 +226,7 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 		return nil, err
 	}
 	host := u.Host
-	downMu.Lock()
-	until := hostDownUntil[host]
-	downMu.Unlock()
-	if time.Now().Before(until) {
+	if HostDown(host) {
 		return nil, Upstream(0, "%s isn't reachable from here (trying again in a minute)", host)
 	}
 	parent := ctx
@@ -209,7 +239,7 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	ctx, cancel := context.WithTimeout(ctx, TimeoutOf(ctx))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
@@ -227,9 +257,7 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 		return nil, fmt.Errorf("%s: %w", host, parent.Err())
 	}
 	if err != nil {
-		downMu.Lock()
-		hostDownUntil[host] = time.Now().Add(time.Minute)
-		downMu.Unlock()
+		SetHostDown(host, true)
 		why := err.Error()
 		if errors.Is(err, context.DeadlineExceeded) {
 			why = "timed out"
@@ -246,9 +274,7 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
-	downMu.Lock()
-	delete(hostDownUntil, host)
-	downMu.Unlock()
+	SetHostDown(host, false)
 	if After != nil {
 		After(parent, req, res, len(data))
 	}
@@ -377,12 +403,13 @@ func (c *Cache) Forget(key string) {
 	c.mu.Unlock()
 }
 
-// ForgetPrefix drops every settled entry whose key starts with prefix.
+// ForgetPrefix drops every entry whose key starts with prefix. One that is being fetched answers those who wait
+// for it, and isn't kept.
 func (c *Cache) ForgetPrefix(prefix string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, e := range c.items {
-		if !e.pending && strings.HasPrefix(k, prefix) {
+	for k := range c.items {
+		if strings.HasPrefix(k, prefix) {
 			delete(c.items, k)
 		}
 	}

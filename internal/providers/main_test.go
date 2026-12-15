@@ -110,6 +110,7 @@ func TestMain(m *testing.M) {
 
 // resetState gives a test file the fresh process the Node suite ran in.
 func resetState() {
+	httpx.SetProxy(nil) // which forgets the hosts that were down
 	httpx.Shared = httpx.NewCache(400)
 	binanceHostIdx.Store(0)
 	binanceKnownGood.Store(false)

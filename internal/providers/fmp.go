@@ -2,9 +2,6 @@ package providers
 
 // Financial Modeling Prep, with the user's free key: US companies' statements, five years back, where neither
 // the SEC's figures nor Finnhub's are there. 250 requests a day, so an answer is kept a day.
-//
-// The key goes in the URL, as FMP's documentation has it: every URL here passes Redact before anybody sees it,
-// and ask never repeats one (keyask.go).
 
 import (
 	"context"
@@ -43,8 +40,8 @@ func init() {
 }
 
 func fmp(ctx context.Context, out any, path string, kv ...string) error {
-	kv = append(kv, "apikey", keyOf("fmp", "apiKey"))
-	return askNew(ctx, keyAsk{id: "fmp", name: "FMP", url: fmpURL + path + "?" + queryOf(kv...)}, out)
+	return askNew(ctx, keyAsk{id: "fmp", name: "FMP", url: fmpURL + path + "?" + queryOf(kv...),
+		headers: map[string]string{"apikey": keyOf("fmp", "apiKey")}}, out)
 }
 
 // fmpLines are the lines of each statement that TradeCraft shows, by FMP's names.

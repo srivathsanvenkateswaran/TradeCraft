@@ -96,15 +96,18 @@ func usable(p Provider) bool {
 // KeyChanged is called after a provider's key was set or removed: what rested because of the old key is asked
 // again, and no answer it gave is shown from memory.
 func KeyChanged(id string) {
-	restFor(id, "", time.Time{}, "", 0)
 	keyOutcomeMu.Lock()
 	delete(keyOutcomes, id)
+	keyGens[id]++
 	keyOutcomeMu.Unlock()
+	restFor(id, "", time.Time{}, "", 0)
+	restFor(id, keyRest, time.Time{}, "", 0)
+	ActiveLimiter().recheck(id)
 	hostSources.Store(nil)
 	httpx.Shared.ForgetPrefix("candles:")
 	httpx.Shared.ForgetPrefix(id + ":")
 	if c := catalogues[id]; c != nil {
-		c.forgetMemory()
+		c.keyChanged()
 	}
 }
 
@@ -176,7 +179,14 @@ type keyOutcome struct {
 var (
 	keyOutcomeMu sync.Mutex
 	keyOutcomes  = map[string]keyOutcome{}
+	keyGens      = map[string]int{} // how many times each provider's key has changed
 )
+
+func keyGen(id string) int {
+	keyOutcomeMu.Lock()
+	defer keyOutcomeMu.Unlock()
+	return keyGens[id]
+}
 
 // noteKey keeps what an answer said of id's key.
 func noteKey(id, state, message string) {
@@ -199,7 +209,7 @@ func KeyStateOf(p Provider) KeyState {
 			return st
 		}
 	}
-	if r, ok := restOf(id, ""); ok {
+	if r, ok := restOf(id, keyRest); ok {
 		st.State, st.Message, st.Until = StateResting, r.why, r.until
 		if r.status == 401 || r.status == 403 {
 			st.State, st.Until = StateRefused, time.Time{}
@@ -224,10 +234,19 @@ func ProbeKey(ctx context.Context, id string) error {
 		return badInput("there is no source %q", id)
 	}
 	// A key that was refused rests a minute, which a test asked for by hand doesn't wait out.
-	if r, ok := restOf(id, ""); ok && (r.status == 401 || r.status == 403) {
-		restFor(id, "", time.Time{}, "", 0)
+	for _, at := range []string{"", keyRest} {
+		if r, ok := restOf(id, at); ok && (r.status == 401 || r.status == 403) {
+			restFor(id, at, time.Time{}, "", 0)
+		}
 	}
+	for _, h := range p.Declare(nil).Hosts {
+		httpx.SetHostDown(h, false)
+	}
+	gen := keyGen(id)
 	err := p.Probe(ctx)
+	if keyGen(id) != gen {
+		return err // another key was set meanwhile
+	}
 	switch st := errStatus(err); {
 	case err == nil:
 		noteKey(id, StateWorks, "")

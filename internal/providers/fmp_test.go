@@ -21,16 +21,9 @@ func withFMP(t *testing.T) {
 	})
 }
 
-func TestFMPKeyIsRedacted(t *testing.T) {
+func TestFMPsKeyIsSaidNowhere(t *testing.T) {
 	withFMP(t)
 	fmpStatements(context.Background(), "AAPL", "annual")
-	u := callList()[0].url
-	if !strings.Contains(u, "apikey="+madeUpKey) {
-		t.Fatalf("asked %s", u)
-	}
-	if r := Redact(u); strings.Contains(r, madeUpKey) || !strings.Contains(r, "apikey=REDACTED") || !strings.Contains(r, "symbol=AAPL") {
-		t.Errorf("redacted: %s", r)
-	}
 	for _, code := range []int{200, 401, 402, 429, 500} {
 		KeyChanged("fmp")
 		setHandler(func(r *http.Request) (*http.Response, error) { return status(r, code, r.URL.String()), nil })

@@ -77,10 +77,10 @@ func alpacaDeclare(p Plan) Declaration {
 	return Declaration{
 		Name:        "Alpaca",
 		Serves:      []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue}},
-		Limits:      []Limit{{Per: time.Minute, N: 180, PerKey: true}}, // 200 REST calls a minute
+		Limits:      []Limit{{Per: time.Minute, N: 150, Burst: 50, PerKey: true}}, // 200 REST calls a minute
 		Interactive: true,
 		Rank:        10,
-		Hosts:       []string{"data.alpaca.markets"},
+		Hosts:       []string{"data.alpaca.markets", "paper-api.alpaca.markets", "api.alpaca.markets"},
 		SignUp:      "https://app.alpaca.markets/signup",
 		Adds:        "Live US stock prices from the IEX exchange, and bars since 2016",
 	}
@@ -100,7 +100,7 @@ func massiveDeclare(p Plan) Declaration {
 	eod := series.Freshness{Kind: series.EndOfDay}
 	if p["plan"] == "stocks-basic" {
 		d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: eod}}
-		d.Limits = []Limit{{Per: time.Minute, N: 5, PerKey: true}}
+		d.Limits = []Limit{{Per: time.Minute, N: 3, Burst: 2, PerKey: true}}
 		return d
 	}
 	unknown := series.Freshness{Kind: series.UnknownDelay, Reason: "Massive's delay depends on your plan"}
@@ -141,7 +141,7 @@ func oandaDeclare(Plan) Declaration {
 		Serves: []Capability{{Class: Forex, Kind: Bars, Fresh: broker, Rank: 5}, {Class: Forex, Kind: Catalogue}},
 		// 100 requests a second on an open connection. The other published limit, 2 new connections a second,
 		// is for the price stream, which a later pull request opens.
-		Limits:      []Limit{{Per: time.Second, N: 90, PerKey: true}},
+		Limits:      []Limit{{Per: time.Second, N: 70, Burst: 30, PerKey: true}},
 		Interactive: true,
 		Rank:        5,
 		Hosts:       []string{"api-fxpractice.oanda.com", "api-fxtrade.oanda.com"},

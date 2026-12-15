@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"tradecraft/internal/httpx"
 	"tradecraft/internal/series"
 )
 
@@ -36,7 +35,7 @@ func init() {
 				Adds:        "Coin figures at a steadier, higher limit than without a key",
 			}
 			if p["plan"] == "demo" {
-				d.Limits = []Limit{{Per: time.Minute, N: 90, PerKey: true}, {Per: 30 * 24 * time.Hour, N: 10000, PerKey: true, Budget: true}}
+				d.Limits = []Limit{{Per: time.Minute, N: 70, Burst: 30, PerKey: true}, {Per: 30 * 24 * time.Hour, N: 10000, PerKey: true, Budget: true}}
 			}
 			return d
 		},
@@ -49,31 +48,39 @@ func init() {
 			return nil
 		},
 		probe: func(ctx context.Context) error {
-			return askNew(ctx, keyAsk{id: "coingecko", name: "CoinGecko", url: coingeckoURL + "/ping",
-				headers: map[string]string{coingeckoHeader: keyOf("coingecko", "key")}}, nil)
+			return coingeckoKeyed(ctx, nil, coingeckoURL+"/ping")
 		},
 	})
 }
 
-// coingeckoKey is the Demo key to send, "" when there is none or CoinGecko refused it: its data is there
-// without one too.
+// coingeckoKey is the Demo key to send, "" when there is none, CoinGecko refused it or it rests (its month is used
+// up): the data is there without one too.
 func coingeckoKey() string {
 	keyOutcomeMu.Lock()
 	refused := keyOutcomes["coingecko"].state == StateRefused
 	keyOutcomeMu.Unlock()
-	if refused {
+	if _, resting := restOf("coingecko", keyRest); refused || resting {
 		return ""
 	}
 	return keyOf("coingecko", "key")
 }
 
-// CoinGeckoHeaders are the headers of a request to CoinGecko, with the user's Demo key when there is one.
-func CoinGeckoHeaders() httpx.Headers {
-	h := httpx.Headers{}
-	if k := coingeckoKey(); k != "" {
-		h[coingeckoHeader] = k
+func coingeckoKeyed(ctx context.Context, out any, u string) error {
+	return askNew(ctx, keyAsk{id: "coingecko", name: "CoinGecko", url: u, keyOnly: true,
+		headers: map[string]string{coingeckoHeader: keyOf("coingecko", "key")}}, out)
+}
+
+// CoinGecko fetches u, one of CoinGecko's, into out: with the user's Demo key when there is one that works, and
+// without it when there isn't or CoinGecko turns the key away.
+func CoinGecko(ctx context.Context, u string, out any) error {
+	if coingeckoKey() != "" {
+		switch err := coingeckoKeyed(ctx, out, u); errStatus(err) {
+		case 401, 403, 429:
+		default:
+			return err
+		}
 	}
-	return h
+	return getJSON(ctx, u, nil, out)
 }
 
 // coingeckoMarkets is a page of 250 coins, the largest first; kept ten minutes, as the data design asks.
@@ -89,7 +96,7 @@ func coingeckoMarkets(ctx context.Context, page int) ([]CoinRow, error) {
 			Change           float64 `json:"price_change_percentage_24h"`
 			Supply           float64 `json:"circulating_supply"`
 		}
-		err := getJSON(ctx, coingeckoURL+"/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page="+n, CoinGeckoHeaders(), &rows)
+		err := CoinGecko(ctx, coingeckoURL+"/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page="+n, &rows)
 		if err != nil {
 			return nil, err
 		}

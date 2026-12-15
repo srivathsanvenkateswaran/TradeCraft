@@ -7,6 +7,7 @@ package providers
 // The limits are from forum posts, not from Angel One's documentation (the data design).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,7 +64,10 @@ func init() {
 			}
 			id := indiaID(a.s)
 			return []link{{name: "Angel One", fn: func() ([]series.Candle, error) {
-				in := catalogues["angelone"].find(a.ctx, id)
+				in, err := catalogues["angelone"].find(a.ctx, id, chartWait)
+				if err != nil {
+					return nil, err
+				}
 				if in == nil {
 					return nil, fmt.Errorf("Angel One doesn't list %s", id)
 				}
@@ -81,8 +85,15 @@ func angelHeaders() map[string]string {
 		"X-PrivateKey": keyOf("angelone", "apiKey")}
 }
 
-// angelSays reads a refusal out of a 200: SmartAPI answers {"status": false, "errorcode": "AG8001"}.
-func angelSays(body []byte) int {
+// angelSays reads a refusal out of a 200: SmartAPI answers {"status": false, "errorcode": "AG8001"}. Asked too
+// often it says AB1021 in the same way, or answers a 403 with a sentence about the access rate.
+func angelSays(status int, body []byte) int {
+	if status == 403 && bytes.Contains(bytes.ToLower(body), []byte("access rate")) {
+		return 429
+	}
+	if status < 200 || status > 299 {
+		return 0
+	}
 	var j struct {
 		Status    *bool
 		ErrorCode string
@@ -91,6 +102,8 @@ func angelSays(body []byte) int {
 		return 0
 	}
 	switch {
+	case j.ErrorCode == "AB1021":
+		return 429
 	case strings.HasPrefix(j.ErrorCode, "AG8"), j.ErrorCode == "AB1010", j.ErrorCode == "AB8050": // the session's, and the API key's
 		return 401
 	}
@@ -110,11 +123,11 @@ func AngelOneLogin(ctx context.Context, totp string) (expires time.Time, err err
 	}
 	err = askNew(ctx, keyAsk{id: "angelone", name: "Angel One", what: "login", method: "POST",
 		url: angelURL + "/rest/auth/angelbroking/user/v1/loginByPassword", headers: angelHeaders(), body: body, once: true,
-		says: func(b []byte) int {
-			if angelSays(b) != 0 {
-				return 401
+		says: func(status int, b []byte) int {
+			if s := angelSays(status, b); s == 0 || s == 429 {
+				return s
 			}
-			return 0
+			return 401
 		}}, &j)
 	if err != nil {
 		return time.Time{}, err

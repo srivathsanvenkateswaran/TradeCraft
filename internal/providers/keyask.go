@@ -1,7 +1,8 @@
 package providers
 
-// Requests that carry the user's key. A key goes to its own provider's host and nowhere else: these requests
-// follow no redirect, and their errors are our words, never the provider's, which may repeat the key.
+// Requests that carry the user's key, all of which pass ask. A key goes to its own provider's hosts over HTTPS and
+// nowhere else, whoever made the URL: these requests follow no redirect, and their errors are our words, never the
+// provider's, which may repeat the key.
 
 import (
 	"bytes"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,10 +31,12 @@ type keyAsk struct {
 	url      string
 	headers  map[string]string
 	body     []byte
-	// refused is whether an answer that isn't 2xx says that the key is wrong; nil takes a 401 for it.
-	refused func(status int, body []byte) bool
-	// says reads a 2xx answer that is a refusal all the same, as the status it stands for; 0 for a good one.
-	says func(body []byte) int
+	// says is the status an answer stands for when its own says something else (a refusal in a 200, a wrong key as
+	// a 400), and 0 when it doesn't.
+	says func(status int, body []byte) int
+	// keyOnly: the provider answers without the key too, so what it says of the key, or of its quota, rests the key
+	// (keyRest) and not the provider.
+	keyOnly bool
 	// once is a login's request: what it answers says nothing of the key's later ones, and it doesn't rest the
 	// provider.
 	once bool
@@ -46,25 +50,58 @@ func keyClient() *http.Client {
 	return &c
 }
 
+// keyRest is the "host" under which a key alone rests (restFor), while its provider answers without it.
+const keyRest = "key"
+
+// ownAddress is whether u is one of id's own addresses, over HTTPS: the only ones its key is sent to.
+func ownAddress(id, u string) (host string, ok bool) {
+	p := lookup(id)
+	at, err := url.Parse(u)
+	if p == nil || err != nil || at.Scheme != "https" || at.User != nil {
+		return "", false
+	}
+	return at.Host, slices.Contains(p.Declare(nil).Hosts, at.Host)
+}
+
 // ask sends a and decodes the JSON it is answered with into out.
 func ask(ctx context.Context, a keyAsk, out any) error {
 	if httpx.Offline {
 		return feedError(0, a.name+" isn't asked while QT_OFFLINE is set")
 	}
+	host, ok := ownAddress(a.id, a.url)
+	if !ok {
+		return feedError(0, "your "+a.name+" key is sent to "+a.name+"'s own address over HTTPS only")
+	}
+	restAt := ""
+	if a.keyOnly {
+		restAt = keyRest
+	}
 	if !a.once {
-		if r, ok := restOf(a.id, ""); ok {
+		if r, ok := restOf(a.id, restAt); ok {
 			return feedError(r.status, r.why)
 		}
+		if httpx.HostDown(host) {
+			return feedError(0, a.name+" isn't reachable from here (trying again in a minute)")
+		}
 	}
+	// What is answered to a key says nothing of the one that replaced it meanwhile.
+	gen := keyGen(a.id)
+	same := func() bool { return keyGen(a.id) == gen }
 	l := ActiveLimiter()
 	if err := l.Wait(ctx, a.id, 1); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("%s: %w", a.name, ctx.Err())
 		}
+		if _, resting := restOf(a.id, restAt); a.keyOnly && !resting && errStatus(err) == 429 {
+			// The month is used up: the key is needed again in the next one.
+			now := time.Now().UTC()
+			restFor(a.id, keyRest, time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC), err.Error(), 429)
+			l.recheck(a.id)
+		}
 		return err
 	}
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, httpx.TimeoutOf(ctx))
 	defer cancel()
 	method := a.method
 	if method == "" {
@@ -86,40 +123,47 @@ func ask(ctx context.Context, a keyAsk, out any) error {
 	}
 	res, err := keyClient().Do(req)
 	if err != nil {
+		if parent.Err() == nil {
+			httpx.SetHostDown(host, true)
+		}
 		return unreached()
 	}
+	httpx.SetHostDown(host, false)
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
-	l.Observe(a.id, res.Header, res.StatusCode)
-	l.Received(a.id, len(body))
 	status := res.StatusCode
-	if err == nil && status >= 200 && status <= 299 && a.says != nil {
-		if s := a.says(body); s != 0 {
-			status = s
-		}
+	if err == nil && a.says != nil {
+		status = cmp.Or(a.says(status, body), status)
 	}
+	if same() && !(a.keyOnly && status == 429) {
+		l.Observe(a.id, res.Header, res.StatusCode)
+	}
+	l.Received(a.id, len(body))
 	if status < 200 || status > 299 {
 		// Plain words for the chart; the provider's own message stays out of it.
-		refused := status == 401 || a.refused != nil && a.refused(status, body)
+		refused := status == 401
 		why := a.name + " returned an error"
 		switch {
 		case refused:
-			why, status = a.name+" refused your "+cmp.Or(a.what, "key"), 401
+			why = a.name + " refused your " + cmp.Or(a.what, "key")
 		case status == 402 || status == 403:
 			why, status = "your "+a.name+" plan doesn't include this", 403
 		case status == 429:
 			why = a.name + " is rate limiting your key"
 		}
-		if refused && !a.once {
+		if refused && !a.once && same() {
 			noteKey(a.id, StateRefused, why)
 		}
-		if (refused || status == 429) && !a.once {
+		if (refused || status == 429) && !a.once && same() {
 			// A minute, or longer when the provider says so.
 			d, ok := retryAfter(res.Header.Get("Retry-After"), time.Now())
 			if !ok || d < time.Minute {
 				d = time.Minute
 			}
-			restFor(a.id, "", time.Now().Add(d), why, status)
+			restFor(a.id, restAt, time.Now().Add(d), why, status)
+			if a.keyOnly {
+				l.recheck(a.id)
+			}
 		}
 		return feedError(status, why)
 	}
@@ -129,7 +173,7 @@ func ask(ctx context.Context, a keyAsk, out any) error {
 	if out != nil && json.Unmarshal(body, out) != nil {
 		return fmt.Errorf("%s sent a reply that isn't JSON", a.name)
 	}
-	if !a.once {
+	if !a.once && same() {
 		noteKey(a.id, StateWorks, "")
 	}
 	return nil

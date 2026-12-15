@@ -71,7 +71,10 @@ func init() {
 			}
 			id := indiaID(a.s)
 			return []link{{name: "Upstox", fn: func() ([]series.Candle, error) {
-				in := catalogues["upstox"].find(a.ctx, id)
+				in, err := catalogues["upstox"].find(a.ctx, id, chartWait)
+				if err != nil {
+					return nil, err
+				}
 				if in == nil {
 					return nil, fmt.Errorf("Upstox doesn't list %s", id)
 				}
@@ -175,17 +178,18 @@ func upstox(ctx context.Context, out any, path string) error {
 }
 
 // upstoxBases are the bars Upstox serves: its unit and interval, how many days one request may take, and where
-// they start.
+// they start. It allows "1 month" up to 15 minutes and "1 quarter" above, and doesn't say how it counts them, so
+// the days fit the shortest of each, with the first and the last day in them.
 var upstoxBases = map[string]struct {
 	path  string
 	days  int
 	floor time.Time
 }{
-	"1m":  {"minutes/1", 30, upstoxIntraday},
-	"5m":  {"minutes/5", 30, upstoxIntraday},
-	"15m": {"minutes/15", 30, upstoxIntraday},
-	"30m": {"minutes/30", 90, upstoxIntraday},
-	"1h":  {"hours/1", 90, upstoxIntraday},
+	"1m":  {"minutes/1", 27, upstoxIntraday},
+	"5m":  {"minutes/5", 27, upstoxIntraday},
+	"15m": {"minutes/15", 27, upstoxIntraday},
+	"30m": {"minutes/30", 88, upstoxIntraday},
+	"1h":  {"hours/1", 88, upstoxIntraday},
 	"1D":  {"days/1", 3650, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)},
 }
 
@@ -194,8 +198,8 @@ var (
 	upstoxOrder    = []string{"1m", "5m", "15m", "30m", "1h", "1D"}
 )
 
-// upstoxPages is the most requests one chart makes: four years of minutes are 48.
-const upstoxPages = 50
+// upstoxPages is the most requests one chart makes: four years of minutes are 53.
+const upstoxPages = 55
 
 // upstoxCandles is up to limit bars of an instrument on tf, the latest, or those that opened before end (UTC
 // seconds, 0 for none). It asks a window at a time, back from the newest.
@@ -327,7 +331,7 @@ func indiaBatch(id string, quotes func(ctx context.Context, keys []string) (map[
 			if _, done := out[s.ID]; done {
 				continue
 			}
-			if in := catalogues[id].find(ctx, indiaID(*s)); in != nil {
+			if in, _ := catalogues[id].find(ctx, indiaID(*s), quotesWait); in != nil {
 				if ids[in.Key] == nil {
 					keys = append(keys, in.Key)
 				}

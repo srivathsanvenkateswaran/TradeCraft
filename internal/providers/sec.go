@@ -23,7 +23,7 @@ func init() {
 			return Declaration{
 				Name:        "SEC EDGAR",
 				Serves:      []Capability{{Class: USStock, Kind: Fundamentals, Fresh: series.Freshness{Kind: series.Live, Reason: "as companies file"}}},
-				Limits:      []Limit{{Per: time.Second, N: 8}}, // 10 a second
+				Limits:      []Limit{{Per: time.Second, N: 5, Burst: 5}}, // 10 a second
 				Interactive: true,
 				Rank:        5,
 				Hosts:       []string{"data.sec.gov", "www.sec.gov"},
@@ -47,7 +47,12 @@ func sec(ctx context.Context, out any, u string) error {
 	}
 	return askNew(ctx, keyAsk{id: "sec", name: "SEC EDGAR", what: "contact", url: u,
 		headers: map[string]string{"User-Agent": version.UserAgent() + " " + contact},
-		refused: func(status int, _ []byte) bool { return status == 403 }}, out)
+		says: func(status int, _ []byte) int {
+			if status == 403 {
+				return 401
+			}
+			return 0
+		}}, out)
 }
 
 // secTickers is the CIK of every listed ticker, kept a day.

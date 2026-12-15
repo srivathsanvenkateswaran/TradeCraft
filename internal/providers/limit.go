@@ -116,21 +116,29 @@ func newLimiter(u *Usage, c clock) *Limiter {
 // Usage is the counts the limiter keeps.
 func (l *Limiter) Usage() *Usage { return l.usage }
 
-// state is source's state, made from its declaration on first use and again when the declared limits
-// change (a new plan); nil for a source nobody declared (caller holds mu).
-func (l *Limiter) state(source string, now time.Time) *sourceState {
+// refresh reads source's declaration, at most once a second (a key's plan is in the key store): its state is made
+// from it on first use and again when the declared limits change (a new plan). The caller doesn't hold mu, since the
+// key store may keep it waiting.
+func (l *Limiter) refresh(source string) {
 	p := lookup(source)
 	if p == nil {
-		return nil
+		return
 	}
+	l.mu.Lock()
+	now := l.clock.Now()
 	st := l.sources[source]
-	if st != nil && now.Sub(st.checked) < time.Second && !now.Before(st.checked) {
-		return st // the declaration is read again at most once a second (a key's plan reads data/feeds.json)
+	known := st != nil && now.Sub(st.checked) < time.Second && !now.Before(st.checked)
+	l.mu.Unlock()
+	if known {
+		return
 	}
 	d := declared(p)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st = l.sources[source]
 	if st != nil && slices.Equal(st.limits, d.Limits) {
 		st.checked = now
-		return st
+		return
 	}
 	next := &sourceState{id: source, name: d.Name, byHost: d.RestByHost, checked: now, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
 	for _, lim := range d.Limits {
@@ -148,7 +156,23 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 		st.wake()
 	}
 	l.sources[source] = next
-	return next
+}
+
+// recheck has the next request read source's declaration again.
+func (l *Limiter) recheck(source string) {
+	l.mu.Lock()
+	if st := l.sources[source]; st != nil {
+		st.checked = time.Time{}
+	}
+	l.mu.Unlock()
+}
+
+// state is source's state as refresh left it, nil for a source nobody declared (caller holds mu).
+func (l *Limiter) state(source string) *sourceState {
+	if lookup(source) == nil {
+		return nil
+	}
+	return l.sources[source]
 }
 
 // Wait blocks until a request of weight to source may go, or ctx ends. A source that is resting, or whose
@@ -166,9 +190,10 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		return restError(source, host, r)
 	}
 	p := PriorityOf(ctx)
+	l.refresh(source)
 	l.mu.Lock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		l.mu.Unlock()
 		return nil
@@ -185,7 +210,7 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 	st.wake() // a new first waiter sets its own timer
 	for {
 		now = l.clock.Now()
-		st = l.state(source, now)
+		st = l.sources[source]
 		// A chart that joined this request's shared fetch raises its priority (priorityBox).
 		if np := PriorityOf(ctx); np < w.p {
 			w.p, p = np, np
@@ -237,6 +262,7 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		case <-timer:
 		case <-kick:
 		}
+		l.refresh(source)
 		l.mu.Lock()
 	}
 }
@@ -329,9 +355,10 @@ func (l *Limiter) Observe(source string, h http.Header, status int) { l.observe(
 
 // observe is Observe for an answer from host: a source that rests by host rests that host only.
 func (l *Limiter) observe(source, host string, h http.Header, status int) {
+	l.refresh(source)
 	l.mu.Lock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		l.mu.Unlock()
 		return
@@ -410,10 +437,11 @@ func (l *Limiter) Rest(source string, until time.Time, why string) {
 
 // available is the fewest tokens any of source's buckets holds now.
 func (l *Limiter) available(source string) float64 {
+	l.refresh(source)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	st := l.state(source, now)
+	st := l.state(source)
 	if st == nil {
 		return math.Inf(1)
 	}
@@ -453,9 +481,6 @@ func init() {
 			l := ActiveLimiter()
 			l.observe(src, req.URL.Hostname(), res.Header, res.StatusCode)
 			l.Received(src, n)
-			if res.StatusCode == 401 && req.Header.Get(coingeckoHeader) != "" {
-				noteKey(src, StateRefused, "CoinGecko refused your key")
-			}
 		}
 	}
 }
@@ -476,7 +501,7 @@ func sourceFor(ctx context.Context, host string) string {
 	if m == nil {
 		built := map[string]string{}
 		for _, p := range All() {
-			for _, h := range declared(p).Hosts {
+			for _, h := range p.Declare(nil).Hosts {
 				built[h] = p.ID()
 			}
 		}
@@ -588,7 +613,7 @@ func restOf(source, host string) (rest, bool) {
 func restError(source, host string, r rest) error {
 	name := source
 	if p := lookup(source); p != nil {
-		name = declared(p).Name
+		name = p.Declare(nil).Name
 	}
 	if host != "" {
 		name += " (" + host + ")"

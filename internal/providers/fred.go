@@ -32,7 +32,7 @@ func init() {
 					{Class: Economic, Kind: Catalogue},
 					{Class: Economic, Kind: Calendar, Fresh: published},
 				},
-				Limits:      []Limit{{Per: time.Minute, N: 60, PerKey: true}}, // (P): FRED publishes none
+				Limits:      []Limit{{Per: time.Minute, N: 90, Burst: 30, PerKey: true}}, // 120
 				Terms:       Terms{Attribution: "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."},
 				Interactive: true,
 				Rank:        60, // after Forex Factory's calendar, which has forecasts
@@ -58,7 +58,12 @@ func fred(ctx context.Context, out any, path string, kv ...string) error {
 	kv = append(kv, "api_key", keyOf("fred", "key"), "file_type", "json")
 	return askNew(ctx, keyAsk{id: "fred", name: "FRED", url: fredURL + path + "?" + queryOf(kv...),
 		// A wrong key is a 400 that names the parameter.
-		refused: func(status int, body []byte) bool { return status == 400 && bytes.Contains(body, []byte("api_key")) }}, out)
+		says: func(status int, body []byte) int {
+			if status == 400 && bytes.Contains(body, []byte("api_key")) {
+				return 401
+			}
+			return 0
+		}}, out)
 }
 
 // fredCandles is a chart of a series: all of it, as FRED sends it at once.

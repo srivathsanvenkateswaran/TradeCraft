@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,12 +77,20 @@ func TestACatalogueIsRefreshedDaily(t *testing.T) {
 	SetRefCache(dir, true)
 	defer SetRefCache("", false)
 	c := catalogues["upstox"]
-	now := time.Now()
-	c.now = func() time.Time { return now }
+	start := time.Now()
+	var later atomic.Int64
+	c.now = func() time.Time { return start.Add(time.Duration(later.Load())) }
 	defer func() { c.now = time.Now }()
-	ctx := context.Background()
+	find := func() *Instrument {
+		in, err := c.find(context.Background(), "NSE:RELIANCE", chartWait)
+		if err != nil {
+			t.Error(err)
+		}
+		return in
+	}
+	settled := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.loading == nil }
 	for range 3 {
-		if c.find(ctx, "NSE:RELIANCE") == nil {
+		if find() == nil {
 			t.Fatal("not found")
 		}
 	}
@@ -89,21 +98,27 @@ func TestACatalogueIsRefreshedDaily(t *testing.T) {
 		t.Errorf("%d requests, want 2", n)
 	}
 	// Another start reads the file.
+	c.saving.Lock()
+	c.saving.Unlock()
 	c.forgetMemory()
-	if c.find(ctx, "NSE:RELIANCE") == nil || instrumentRequests() != 2 {
+	if find() == nil || instrumentRequests() != 2 {
 		t.Errorf("after a restart %d requests", instrumentRequests())
 	}
-	now = now.Add(25 * time.Hour)
-	c.find(ctx, "NSE:RELIANCE")
+	c.saving.Lock() // until the file is written
+	c.saving.Unlock()
+	later.Store(int64(25 * time.Hour))
+	find()
+	eventually(t, "the refresh", settled)
 	if instrumentRequests() != 4 {
 		t.Errorf("a day later %d requests, want 4", instrumentRequests())
 	}
 	// A refresh that fails keeps yesterday's list.
-	now = now.Add(25 * time.Hour)
+	later.Store(int64(50 * time.Hour))
 	setHandler(failEverything)
-	if c.find(ctx, "NSE:RELIANCE") == nil {
+	if find() == nil {
 		t.Error("the old list is gone")
 	}
+	eventually(t, "the failed refresh", settled)
 	// The file has nothing of the key, and goes with it.
 	b, err := os.ReadFile(filepath.Join(dir, "upstox.json"))
 	if err != nil || strings.Contains(string(b), madeUpToken) || strings.Contains(string(b), madeUpKey) {
@@ -123,7 +138,7 @@ func TestAReadOnlyProcessWritesNoCatalogue(t *testing.T) {
 	dir := t.TempDir()
 	SetRefCache(dir, false)
 	defer SetRefCache("", false)
-	if catalogues["upstox"].find(context.Background(), "NSE:RELIANCE") == nil {
+	if in, _ := catalogues["upstox"].find(context.Background(), "NSE:RELIANCE", chartWait); in == nil {
 		t.Fatal("not found")
 	}
 	if files, _ := os.ReadDir(dir); len(files) != 0 {
