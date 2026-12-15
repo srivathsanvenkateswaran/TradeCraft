@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/providers"
@@ -222,15 +223,21 @@ func Scan(ctx context.Context, body *backtest.Object) (any, error) {
 	return rows, nil
 }
 
+// scanCandles loads a scan's bars; a test gives its own.
+var scanCandles = providers.GetCandles
+
 func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules []any) (bool, []bool, float64, error) {
 	if err := ctx.Err(); err != nil {
 		return false, nil, 0, err
 	}
-	chart, err := providers.GetCandles(ctx, backtest.String(symbol), tf, 400)
+	needs := alerts.NeedsOf(indicators, rules, backtest.String(symbol), tf)
+	// Behind a chart on screen, live polls, the watchlist and the alerts: a scan can ask for many bars of many
+	// symbols.
+	chart, err := scanCandles(providers.WithPriority(ctx, providers.PriorityScreener), backtest.String(symbol), tf, needs.Load(time.Now()))
 	if err != nil {
 		return false, nil, 0, err
 	}
-	candles := chart.Candles
+	candles, needs := chart.Candles, needs.Of(chart.Symbol)
 	build := backtest.ConditionFn(candles, indicators, backtest.On(chart.Symbol, tf))
 	i := len(candles) - 1
 	passes := make([]bool, len(rules))
@@ -242,6 +249,9 @@ func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules [
 		test, err := build(rule)
 		if err != nil {
 			return false, nil, 0, err
+		}
+		if why := needs.Short(rule, candles, i, chart.Reached, tf); why != "" {
+			return false, nil, 0, errors.New(why)
 		}
 		ok, err := test(i)
 		if err != nil {
