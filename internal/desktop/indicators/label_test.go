@@ -146,3 +146,13 @@ func TestPrecision(t *testing.T) {
 		t.Errorf("a custom indicator's precision is %d, want the symbol's", got)
 	}
 }
+
+// What 365 becomes on weekly charts is in the settings, not in the legend.
+func TestTheLabelOfHistoricalVolatility(t *testing.T) {
+	for want, params := range map[string]map[string]any{"10 365": nil, "20 365": {"length": 20.0, "weekly": "365"}} {
+		sp := spec("h", "hv", params)
+		if got, args := ParamsLabel(Registry{}, sp, nil, "1W"), LegendArgs(Registry{}, sp, nil, "1W"); got != want || args != want {
+			t.Errorf("%q and %q, want %q", got, args, want)
+		}
+	}
+}

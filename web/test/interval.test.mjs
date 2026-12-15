@@ -99,3 +99,19 @@ test("a stock's 4h value is on the bar that has its last price, live and in a re
     }
   }
 });
+
+test("a newest bar at the time of its last trade isn't late, on a whole minute either", () => {
+  const H = 3600;
+  for (const [first, want] of [[0, 0], [14.5 * H, 1800]]) {
+    const bars = walk(7, monday + first, H);
+    const trade = { ...bars[0], time: monday + 24 * H + 15 * H + 42 * 60 };
+    assert.equal(lateness([...bars, trade], "1h", "4h"), want);
+    assert.equal(lateness([...bars, { ...trade, time: trade.time + 7 }], "1h", "4h"), want);
+  }
+});
+
+test("the legend leaves out what 365 becomes on weekly charts", () => {
+  const pane = paneOf("1W");
+  assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: {} }), "10 365");
+  assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: { length: 20, weekly: "365" } }), "20 365");
+});

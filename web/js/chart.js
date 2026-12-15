@@ -698,7 +698,8 @@ export class ChartPane {
     const def = BY_ID[ind.id];
     if (!def) return "";
     const nums = (def.inputs || [])
-      .filter((x) => x.type !== "source")
+      // What Historical Volatility's 365 becomes on weekly charts is in its settings only.
+      .filter((x) => x.type !== "source" && !(ind.id === "hv" && x.key === "weekly"))
       .map((x) => {
         const v = ind.params?.[x.key] ?? x.default;
         if (x.type !== "time") return v;
