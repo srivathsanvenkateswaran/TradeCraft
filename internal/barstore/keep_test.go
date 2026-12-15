@@ -851,7 +851,7 @@ func TestRandomAnswers(t *testing.T) {
 					allowed = allowed && c == nil && (known || !gap)
 				}
 				err := s.SetBegins(m.k, a, ticket(s, m.k))
-				allowed = allowed && m.known[a] != nil
+				allowed = allowed && m.known[a] != nil || a == m.begins // which it has already
 				if (err == nil) != allowed {
 					fail(fmt.Errorf("a begin at %d: %v, want it taken: %v", a, err, allowed))
 				}
