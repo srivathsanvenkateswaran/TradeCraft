@@ -157,7 +157,7 @@ func UpstoxExchange(ctx context.Context, codeOrURL string) (expires time.Time, e
 		return time.Time{}, feedError(0, "Upstox sent no token")
 	}
 	expires = next0330(loginNow())
-	if err := keepLogin("upstox", j.AccessToken, expires); err != nil {
+	if err := keepLogin("upstox", j.AccessToken, "", expires); err != nil {
 		return time.Time{}, fmt.Errorf("the login worked, but it couldn't be kept: %w", err)
 	}
 	return expires, nil

@@ -5,11 +5,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/store"
 )
 
 // upstoxServer is a server with an Upstox app's key, whose login listener takes a free port.
@@ -148,5 +152,44 @@ func TestUpstoxPaste(t *testing.T) {
 	}
 	if w := host.do(s, "POST", "/api/sources/finnhub/login", `{}`, "x-qt", "1"); w.Code != 400 {
 		t.Errorf("a source without a login: %d %s", w.Code, w.Body)
+	}
+}
+
+// Angel One's code of the day: taken on the host only, sent once, kept nowhere and in no answer.
+func TestAngelOneLoginIsHostOnly(t *testing.T) {
+	var bodies []string
+	s := sourcesServer(t, func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/loginByPassword") {
+			b, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(b))
+			return 200, `{"status":true,"data":{"jwtToken":"made-up-day-token","feedToken":"made-up-feed"}}`
+		}
+		return 200, `{"status":true,"data":{}}`
+	})
+	w := host.do(s, "PUT", "/api/sources/angelone", `{"fields":{"apiKey":"`+madeUp+`","clientCode":"A1234567","pin":"made-up-pin"}}`, "x-qt", "1")
+	if r := rowOf(t, w.Body.Bytes()); w.Code != 200 || r.Login == nil || r.Login.Kind != "code" || r.State != "expired" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	const code = "604182"
+	c := pairedLaptop(t, s)
+	if w := c.do(s, "POST", "/api/sources/angelone/login", `{"totp":"`+code+`"}`, "x-qt", "1"); w.Code != 403 || len(bodies) != 0 {
+		t.Errorf("from a paired page: %d, %d logins", w.Code, len(bodies))
+	}
+	if w := host.do(s, "POST", "/api/sources/angelone/login", `{}`, "x-qt", "1"); w.Code != 400 {
+		t.Errorf("without a code: %d", w.Code)
+	}
+	w = host.do(s, "POST", "/api/sources/angelone/login", `{"totp":"`+code+`"}`, "x-qt", "1")
+	var a loginAnswer
+	json.Unmarshal(w.Body.Bytes(), &a)
+	if w.Code != 200 || a.Row == nil || a.Row.Login.Expires == nil || len(bodies) != 1 {
+		t.Fatalf("%d %s, %d logins", w.Code, w.Body, len(bodies))
+	}
+	for _, secret := range []string{code, "made-up-day-token", "made-up-pin", "made-up-feed"} {
+		if strings.Contains(w.Body.String(), secret) {
+			t.Errorf("the answer has %s", secret)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(store.DataDir, keys.File)); strings.Contains(string(b), code) {
+		t.Error("the code is stored")
 	}
 }

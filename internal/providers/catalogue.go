@@ -59,7 +59,7 @@ var catalogues = map[string]*InstrumentList{}
 // Set in init, since the fetches reach the registry, which reaches the catalogues.
 func init() {
 	for id, fetch := range map[string]func(context.Context) ([]Instrument, error){
-		"upstox": upstoxInstruments, "oanda": oandaInstruments, "alpaca": alpacaAssets,
+		"upstox": upstoxInstruments, "angelone": angelInstruments, "oanda": oandaInstruments, "alpaca": alpacaAssets,
 	} {
 		catalogues[id] = &InstrumentList{id: id, fetch: fetch, now: time.Now}
 	}

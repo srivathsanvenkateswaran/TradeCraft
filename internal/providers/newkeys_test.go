@@ -73,6 +73,7 @@ var keyCases = []struct {
 	{"tiingo", testKeys{"tiingo/token": madeUpKey}},
 	{"coingecko", testKeys{"coingecko/key": madeUpKey}},
 	{"fred", testKeys{"fred/key": madeUpKey}},
+	{"fmp", testKeys{"fmp/apiKey": madeUpKey}},
 	{"sec", testKeys{"sec/contact": madeUpKey}},
 	{"alpaca", testKeys{"alpaca/keyId": madeUpKey, "alpaca/secretKey": madeUpKey}},
 	{"massive", testKeys{"massive/apiKey": madeUpKey}},

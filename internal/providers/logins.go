@@ -30,7 +30,7 @@ func next0330(now time.Time) time.Time {
 }
 
 // loginFields are what a login keeps.
-var loginFields = []string{"token", "token_expires"}
+var loginFields = []string{"token", "token_expires", "feed_token"}
 
 // DailyLogin is a provider's daily login, for its row.
 type DailyLogin struct {
@@ -78,8 +78,8 @@ type keyWriter interface {
 	Set(provider string, fields map[string]string) error
 }
 
-// keepLogin stores a login's token. The caller holds the data folder's lock.
-func keepLogin(provider, token string, until time.Time) error {
+// keepLogin stores a login's token, and the one its live prices' socket takes when that is another. The caller holds the data folder's lock.
+func keepLogin(provider, token, feedToken string, until time.Time) error {
 	var w keyWriter
 	if k := keySource.Load(); k != nil {
 		w, _ = (*k).(keyWriter)
@@ -87,7 +87,7 @@ func keepLogin(provider, token string, until time.Time) error {
 	if w == nil {
 		return errors.New("there is no key store to keep the login in")
 	}
-	if err := w.Set(provider, map[string]string{"token": token, "token_expires": until.UTC().Format(time.RFC3339)}); err != nil {
+	if err := w.Set(provider, map[string]string{"token": token, "token_expires": until.UTC().Format(time.RFC3339), "feed_token": feedToken}); err != nil {
 		return err
 	}
 	KeyChanged(provider)

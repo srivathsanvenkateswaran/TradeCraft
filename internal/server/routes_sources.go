@@ -137,7 +137,10 @@ func (s *Sources) Login(ctx context.Context, id, answer string) (SourceRow, erro
 	if err != nil {
 		return SourceRow{}, err
 	}
-	login := map[string]func(context.Context, string) (time.Time, error){"upstox": providers.UpstoxExchange}[id]
+	login := map[string]func(context.Context, string) (time.Time, error){
+		"upstox":   providers.UpstoxExchange,
+		"angelone": providers.AngelOneLogin,
+	}[id]
 	if login == nil {
 		return SourceRow{}, Errorf(400, "%s has no daily login", providers.Declared(p).Name)
 	}

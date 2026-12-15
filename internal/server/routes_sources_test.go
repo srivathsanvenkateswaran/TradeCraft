@@ -87,7 +87,7 @@ func TestSourcesListsEveryProvider(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"alpaca", "finnhub", "massive", "tiingo", "upstox", "oanda", "coingecko", "sec", "fred"}; !slices.Equal(ids, want) {
+	if want := []string{"alpaca", "finnhub", "massive", "tiingo", "upstox", "angelone", "oanda", "coingecko", "sec", "fmp", "fred"}; !slices.Equal(ids, want) {
 		t.Errorf("the rows are %v, want %v", ids, want)
 	}
 	if !a.Host || a.Backend != "file" {

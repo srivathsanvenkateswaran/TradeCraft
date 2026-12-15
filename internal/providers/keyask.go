@@ -31,6 +31,8 @@ type keyAsk struct {
 	body     []byte
 	// refused is whether an answer that isn't 2xx says that the key is wrong; nil takes a 401 for it.
 	refused func(status int, body []byte) bool
+	// says reads a 2xx answer that is a refusal all the same, as the status it stands for; 0 for a good one.
+	says func(body []byte) int
 	// once is a login's request: what it answers says nothing of the key's later ones, and it doesn't rest the
 	// provider.
 	once bool
@@ -90,9 +92,14 @@ func ask(ctx context.Context, a keyAsk, out any) error {
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
 	l.Observe(a.id, res.Header, res.StatusCode)
 	l.Received(a.id, len(body))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
+	status := res.StatusCode
+	if err == nil && status >= 200 && status <= 299 && a.says != nil {
+		if s := a.says(body); s != 0 {
+			status = s
+		}
+	}
+	if status < 200 || status > 299 {
 		// Plain words for the chart; the provider's own message stays out of it.
-		status := res.StatusCode
 		refused := status == 401 || a.refused != nil && a.refused(status, body)
 		why := a.name + " returned an error"
 		switch {
