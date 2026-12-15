@@ -138,7 +138,7 @@ func (s *Shell) followRange(t *rangeTab) {
 	tf := s.rangeTf(t)
 	need := s.needBars(t, tf, s.shown.Bars)
 	d := s.chart.Data()
-	loaded := d != nil && len(d.Bars) > 0 && s.loads.Pending() == "" && s.loadErr == nil
+	loaded := d != nil && len(d.Bars) > 0 && !s.loadComing() && s.loadErr == nil
 	if loaded && s.shown.TF == tf && s.asked.tf == tf && s.askedBars >= need {
 		s.applyFollowRange(t)
 		return
@@ -170,7 +170,7 @@ func (s *Shell) goToCharts(w goToWait) {
 
 // followTime is goToTime for a chart that isn't the active one: its wait for older bars is its slot's.
 func (s *Shell) followTime(w goToWait) {
-	if s.loads.Pending() != "" {
+	if s.loadComing() {
 		w.on, w.key, w.bars = true, s.asked, s.askedBars
 		s.follow.to = w
 		return

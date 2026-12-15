@@ -3,8 +3,10 @@ package server
 import (
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,8 +40,15 @@ func LocalURL(host string, port int) string {
 	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
-// OpenBrowser opens url in the system's browser. It doesn't wait for the browser.
+// OpenBrowser opens url in the system's browser. It doesn't wait for the browser, which isn't given the keys that
+// TradeCraft has from its environment.
 func OpenBrowser(url string) {
+	if cmd := browser(url); cmd.Start() == nil {
+		go cmd.Wait() // so that it doesn't stay a zombie
+	}
+}
+
+func browser(url string) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
@@ -49,7 +58,8 @@ func OpenBrowser(url string) {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
-	if cmd.Start() == nil {
-		go cmd.Wait() // so that it doesn't stay a zombie
-	}
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(strings.ToUpper(v), "TC_KEY_") // Windows' names have no case
+	})
+	return cmd
 }

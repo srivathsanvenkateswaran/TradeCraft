@@ -419,18 +419,15 @@ func TestPatentGrantsAreIncluded(t *testing.T) {
 
 // Modules only one system links are in: the release builds every system's binaries.
 func TestPlatformModulesAreIncluded(t *testing.T) {
-	s := sectionOf(t, notices.Text(), "github.com/godbus/dbus/v5") // Linux's desktop app only
-	if !strings.Contains(s, "Linked into: tradecraft\n") {
+	s := sectionOf(t, notices.Text(), "github.com/godbus/dbus/v5") // Linux only: the desktop's appearance, and every program's key store
+	if !strings.Contains(s, "Linked into: tradecraft, tradecraft-server, tradecraft-cli\n") {
 		t.Errorf("godbus:\n%.300s", s)
 	}
 	pkgs := linkedPackages(t)
 	if !slices.ContainsFunc(pkgs, func(p Package) bool { return p.Module == "github.com/godbus/dbus/v5" }) {
 		t.Error("go list found no godbus package")
 	}
-	// Stage 4's key store adds github.com/danieljoos/wincred for Windows; once it is in go.mod, it must be here.
-	if b, _ := os.ReadFile(filepath.Join(root(t), "go.mod")); strings.Contains(string(b), "github.com/danieljoos/wincred") {
-		sectionOf(t, notices.Text(), "github.com/danieljoos/wincred")
-	}
+	sectionOf(t, notices.Text(), "github.com/danieljoos/wincred") // the key store on Windows
 }
 
 // The parts that aren't Go modules are in, each file under its path in the repository.

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,6 +42,7 @@ type usageRow struct {
 	Month      string
 	MonthCount int64
 	MonthBytes int64
+	Symbols    []string // the distinct symbols of the month, for a source that limits them
 	other      map[string]json.RawMessage
 }
 
@@ -53,7 +55,17 @@ func (r *usageRow) MarshalJSON() ([]byte, error) {
 	if r.DayBytes > 0 || r.MonthBytes > 0 {
 		m["dayBytes"], m["monthBytes"] = r.DayBytes, r.MonthBytes
 	}
+	if len(r.Symbols) > 0 {
+		m["symbols"] = r.Symbols
+	}
 	return json.Marshal(m)
+}
+
+// month moves r on to month m.
+func (r *usageRow) month(m string) {
+	if r.Month != m {
+		r.Month, r.MonthCount, r.MonthBytes, r.Symbols = m, 0, 0, nil
+	}
 }
 
 func (r *usageRow) UnmarshalJSON(b []byte) error {
@@ -61,7 +73,7 @@ func (r *usageRow) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	for k, dst := range map[string]any{"day": &r.Day, "dayCount": &r.DayCount, "dayBytes": &r.DayBytes,
-		"month": &r.Month, "monthCount": &r.MonthCount, "monthBytes": &r.MonthBytes} {
+		"month": &r.Month, "monthCount": &r.MonthCount, "monthBytes": &r.MonthBytes, "symbols": &r.Symbols} {
 		if v, ok := r.other[k]; ok {
 			if err := json.Unmarshal(v, dst); err != nil {
 				return fmt.Errorf("%s: %w", k, err)
@@ -126,6 +138,7 @@ type usageDelta struct {
 	n      int
 	bytes  int64
 	at     time.Time
+	symbol string // a symbol of the month, with no request of its own
 }
 
 // SetReadOnly has Add leave the file to Flush, which then reads the file again and adds what this process
@@ -150,9 +163,7 @@ func (u *Usage) row(source string, now time.Time) *usageRow {
 	if d := dayOfT(now); r.Day != d {
 		r.Day, r.DayCount, r.DayBytes = d, 0, 0
 	}
-	if m := monthOfT(now); r.Month != m {
-		r.Month, r.MonthCount, r.MonthBytes = m, 0, 0
-	}
+	r.month(monthOfT(now))
 	return r
 }
 
@@ -179,7 +190,7 @@ func (u *Usage) count(source string, n int, bytes int64, now time.Time) (due boo
 	r.MonthBytes += bytes
 	u.dirty = true
 	if u.readOnly {
-		u.deltas = append(u.deltas, usageDelta{source, n, bytes, now})
+		u.deltas = append(u.deltas, usageDelta{source: source, n: n, bytes: bytes, at: now})
 		return false
 	}
 	if u.path == "" || u.closed || time.Since(u.flushed) < time.Second {
@@ -187,6 +198,35 @@ func (u *Usage) count(source string, n int, bytes int64, now time.Time) (due boo
 	}
 	u.flushed = time.Now()
 	return true
+}
+
+// addSymbol counts symbol among source's of the month. The file has it with the next write of a count.
+func (u *Usage) addSymbol(source, symbol string, now time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r := u.row(source, now)
+	if slices.Contains(r.Symbols, symbol) {
+		return
+	}
+	r.Symbols, u.dirty = append(r.Symbols, symbol), true
+	if u.readOnly {
+		u.deltas = append(u.deltas, usageDelta{source: source, at: now, symbol: symbol})
+	}
+}
+
+// symbols is how many distinct symbols besides symbol source was asked for in now's month.
+func (u *Usage) symbols(source, symbol string, now time.Time) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r := u.rows[source]
+	if r == nil || r.Month != monthOfT(now) {
+		return 0
+	}
+	n := len(r.Symbols)
+	if slices.Contains(r.Symbols, symbol) {
+		n--
+	}
+	return n
 }
 
 // setAtLeast raises source's count for the window of per to n, the provider's own count (a quota header).
@@ -319,8 +359,9 @@ func (u *Usage) snapshot(last bool) (b []byte, deltas []usageDelta, err error) {
 				r.DayBytes += d.bytes
 			}
 			if month := monthOfT(d.at); r.Month <= month {
-				if r.Month < month {
-					r.Month, r.MonthCount, r.MonthBytes = month, 0, 0
+				r.month(month)
+				if d.symbol != "" && !slices.Contains(r.Symbols, d.symbol) {
+					r.Symbols = append(r.Symbols, d.symbol)
 				}
 				r.MonthCount += int64(d.n)
 				r.MonthBytes += d.bytes

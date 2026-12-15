@@ -128,6 +128,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	state  *state.Store
+	proxy  *desktopProxy // the proxy and its password (proxysecret.go)
 	data   shell.Data
 	home   paths.Home
 	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
@@ -138,8 +139,10 @@ type desktop struct {
 	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
 
+	// saveMu is held while the windows are read and written to the preferences (saveWindows), taken before mu.
+	saveMu sync.Mutex
 	// mu guards the windows, each window's tabs for readers on other goroutines, the focused window, the
-	// first shell and the theme shown.
+	// first shell, the theme shown and customGen.
 	mu      sync.Mutex
 	wins    []*deskWindow
 	focus   *deskWindow
@@ -147,6 +150,7 @@ type desktop struct {
 	// shell is the first tab's shell: what a launch with one window and one tab shows.
 	shell      *shell.Shell
 	themeShown string
+	customGen  uint64 // counts customChanged, for a shell that was being made meanwhile (deskWindow.shell)
 	loops      sync.WaitGroup
 	closed     []closedTab // the tabs closed in this run, the last one last (tabactions.go)
 	// moving is the tabs on their way from one window to another: in neither's list, their shells still to
@@ -229,19 +233,22 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		return nil, err
 	}
 	// Before the server's alert checker and the shell's first load reach out.
-	badProxy := applySavedProxy(home.DataDir)
+	k := server.OpenKeys()
+	px := openProxy(home.DataDir, k, nil)
+	badProxy := px.start()
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
+		k.Close()
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
+	d := &desktop{writer: writer, state: st, proxy: px, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Raise: d.raiseOrOpen,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Keys: k, Raise: d.raiseOrOpen,
 		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
@@ -266,9 +273,18 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
-	if badProxy != nil {
-		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
+	if badProxy != "" {
+		d.shell.Toast(badProxy, kit.Failure, 0)
 	}
+	px.say = func(text string) {
+		d.mu.Lock()
+		shells := d.shellsLocked()
+		d.mu.Unlock()
+		if len(shells) > 0 {
+			shells[0].Toast(text, kit.Failure, 0)
+		}
+	}
+	px.ready(d.prefs)
 	if d.shell.DesktopPrefs().Theme == themeSystem {
 		d.follow.startNow()
 	}
@@ -276,10 +292,11 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 }
 
 // customChanged is the server's CustomChanged: a custom indicator saved or deleted from the browser version
-// or the CLI is in the window's list at its next run. Before the shell is made there is nothing to tell: it
-// asks for the list when it first needs it.
+// or the CLI is in the window's list at its next run. Before a shell is made there is nothing to tell: it
+// asks for the list when it first needs it. One that is being made is told when it is there (deskWindow.shell).
 func (d *desktop) customChanged() {
 	d.mu.Lock()
+	d.customGen++
 	shells := d.shellsLocked()
 	d.mu.Unlock()
 	for _, sh := range shells {
@@ -390,6 +407,7 @@ func (d *desktop) close() error {
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
+		d.proxy.close()
 		d.follow.close() // before the shells: the watch's goroutine calls them
 		d.stopState()
 		d.mu.Lock()

@@ -89,3 +89,18 @@ func TestPageURL(t *testing.T) {
 		}
 	}
 }
+
+// The record says where keys are sent to: it is for its owner only, also in place of one from an older version.
+func TestTheRecordIsItsOwners(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no file modes")
+	}
+	dir := t.TempDir()
+	os.WriteFile(Path(dir), []byte("{}"), 0o644)
+	if err := Write(dir, Info{PID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(Path(dir)); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("%v, %v", st.Mode(), err)
+	}
+}
