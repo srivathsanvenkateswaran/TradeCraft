@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Starts a built tradecraft-server on a free port with an empty home and checks what a release promises:
+#
+#   smoke.sh <binary> <version> <commit> <page-build.json>
+#
+#   -version prints the version and the first 12 characters of the commit;
+#   /app/build.json, which the server sends from the page inside it, has the page job's sha256;
+#   / answers with the classic page.
+#
+# It only reads, and stops the server it started.
+set -euo pipefail
+
+if [ "$#" -ne 4 ]; then
+  echo "usage: $0 <binary> <version> <commit> <page-build.json>" >&2
+  exit 2
+fi
+binary=$1 version=$2 commit=$3 page=$4
+
+want="$version (${commit:0:12})"
+got=$("$binary" -version)
+case $got in
+  *" $want") echo "ok: -version says $got" ;;
+  *) echo "-version says '$got', expected it to end with '$want'" >&2; exit 1 ;;
+esac
+
+home=$(mktemp -d)
+log=$home/server.log
+pid=
+cleanup() {
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  rm -rf "$home"
+}
+trap cleanup EXIT
+
+TRADECRAFT_ROOT=$home "$binary" -port 0 >"$log" 2>&1 &
+pid=$!
+url=
+for _ in $(seq 1 100); do
+  url=$(sed -n 's/^ *Open: *//p' "$log" | head -1)
+  if [ -n "$url" ]; then break; fi
+  if ! kill -0 "$pid" 2>/dev/null; then cat "$log" >&2; echo "the server stopped" >&2; exit 1; fi
+  sleep 0.2
+done
+if [ -z "$url" ]; then cat "$log" >&2; echo "the server printed no address" >&2; exit 1; fi
+url=${url%/}
+
+wantsha=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' "$page" | head -1)
+gotsha=$(curl -fsS --max-time 10 "$url/app/build.json" | sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' | head -1)
+if [ -z "$wantsha" ] || [ "$wantsha" != "$gotsha" ]; then
+  echo "the page's sha256 is '$gotsha' in the server and '$wantsha' in $page" >&2
+  exit 1
+fi
+echo "ok: /app/build.json has the page's sha256 $wantsha"
+
+curl -fsS --max-time 10 "$url/" | grep -qi '<title>' || { echo "/ did not answer with a page" >&2; exit 1; }
+echo "ok: / serves the classic page"
