@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"os"
 	"slices"
@@ -321,5 +322,103 @@ func TestKeepOlderOverANight(t *testing.T) {
 		if joined != c.joined || (why != "") != c.why || (!joined && len(got) != len(c.got)) {
 			t.Errorf("%s: %d bars of %d and %d, reason %q; want joined %v", c.name, len(got), len(c.old), len(c.got), why, c.joined)
 		}
+	}
+}
+
+// nightBars is n bars of step seconds around price, the first of which starts at first ("2006-01-02 15:04",
+// UTC) when forward, and the last of which starts there otherwise.
+func nightBars(t *testing.T, at string, forward bool, step int64, n int, price float64) []series.Candle {
+	t.Helper()
+	tm, err := time.Parse("2006-01-02 15:04", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]series.Candle, n)
+	for i := range out {
+		p := price + float64(i%3)*0.1
+		back := int64(n - 1 - i)
+		if forward {
+			back = -int64(i)
+		}
+		out[i] = series.Candle{Time: tm.Unix() - back*step, Open: p, High: p + 0.2, Low: p - 0.2, Close: p}
+	}
+	return out
+}
+
+// A bar of the chart's that starts before the answer's first and reaches into it goes when the two are
+// joined without a bar in both, as it does when they share bars: an hour's bar that began at half past
+// one, before the open, under an answer that starts on the hour, and a four-hour bar across the open.
+func TestKeepOlderOverANightCoversNoTimeTwice(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		step     int64
+		old, got []series.Candle
+		want     int
+	}{
+		{"an hour's bar that reaches into the answer's first", 3600,
+			nightBars(t, "2026-12-15 13:30", false, 3600, 7, 340), nightBars(t, "2026-12-15 14:00", true, 3600, 3, 342), 6 + 3},
+		{"a four-hour bar across the open", 4 * 3600,
+			nightBars(t, "2026-12-15 12:00", false, 4*3600, 7, 340), nightBars(t, "2026-12-15 14:30", true, 4*3600, 2, 342), 6 + 2},
+		{"a bar that ends where the answer starts", 300,
+			nightBars(t, "2026-12-15 14:30", false, 300, 400, 340), nightBars(t, "2026-12-15 14:35", true, 300, 5, 342), 400 + 5},
+	} {
+		bars, why := keepOlder("US:AAPL", c.step, c.old, c.got)
+		if len(bars) != c.want || why != "" {
+			t.Errorf("%s: %d bars of %d and %d, reason %q; want %d", c.name, len(bars), len(c.old), len(c.got), why, c.want)
+		}
+		for i := 1; i < len(bars); i++ {
+			if bars[i-1].Time+c.step > bars[i].Time {
+				t.Errorf("%s: the bar at %s reaches into the one at %s", c.name,
+					time.Unix(bars[i-1].Time, 0).UTC().Format("15:04"), time.Unix(bars[i].Time, 0).UTC().Format("15:04"))
+			}
+		}
+	}
+}
+
+// The night between two sessions is the exchange's calendar's: a holiday and an early close are nights
+// like any other, and a year the tables don't have joins nothing.
+func TestKeepOlderOverANightGoesByTheCalendar(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		last, first string
+		joined      bool
+	}{
+		// Thanksgiving is Thursday 26 November 2026, and the Friday after it closes at 13:00 (18:00 UTC).
+		{"a holiday between", "2026-11-25 20:55", "2026-11-27 14:30", true},
+		{"from an early close over the weekend", "2026-11-27 17:55", "2026-11-30 14:30", true},
+		{"a chart that ended at 13:00 on a whole day", "2026-11-24 17:55", "2026-11-25 14:30", false},
+		{"a holiday and the day after it between", "2026-11-25 20:55", "2026-11-30 14:30", false},
+		// New York is four hours behind UTC in summer.
+		{"a summer night", "2026-07-14 19:55", "2026-07-15 13:30", true},
+		{"a summer chart that stopped an hour early", "2026-07-14 18:55", "2026-07-15 13:30", false},
+		{"a year the tables don't have", "2031-12-15 20:55", "2031-12-16 14:30", false},
+	} {
+		old, got := nightBars(t, c.last, false, 300, 400, 340), nightBars(t, c.first, true, 300, 5, 342)
+		bars, why := keepOlder("US:AAPL", 300, old, got)
+		if joined := len(bars) == len(old)+len(got); joined != c.joined || why != "" || (!joined && len(bars) != len(got)) {
+			t.Errorf("%s: %d bars of %d and %d, reason %q; want joined %v", c.name, len(bars), len(old), len(got), why, c.joined)
+		}
+	}
+}
+
+// A chart that was joined yesterday says the second source, whose answer the next morning is short again
+// and shares no bar with it: it keeps its history. A jump as a split makes is said in the log.
+func TestAJoinedChartKeepsItsHistoryOverANight(t *testing.T) {
+	old := nightBars(t, "2026-12-14 20:55", false, 300, 400, 340)
+	if got, joined := keepOlderOf("US:AAPL", "5m", "Nasdaq", "Nasdaq", old, nightBars(t, "2026-12-15 14:30", true, 300, 5, 342)); !joined || len(got) != 405 {
+		t.Errorf("the next morning's answer left %d bars, joined %v; want 405", len(got), joined)
+	}
+	if got, joined := keepOlderOf("US:AAPL", "5m", "Yahoo", "Nasdaq", old, nightBars(t, "2026-12-15 14:30", true, 300, 5, 342)); !joined || len(got) != 405 {
+		t.Errorf("another source's answer the next morning left %d bars, joined %v; want 405", len(got), joined)
+	}
+	var said []string
+	was := logf
+	logf = func(format string, a ...any) { said = append(said, fmt.Sprintf(format, a...)) }
+	t.Cleanup(func() { logf = was })
+	if got, joined := keepOlderOf("US:AAPL", "5m", "Yahoo", "Nasdaq", old, nightBars(t, "2026-12-15 14:30", true, 300, 5, 170)); joined || len(got) != 5 {
+		t.Errorf("after a split overnight the chart has %d bars, joined %v; want the answer's 5", len(got), joined)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "50% from the last session's close") {
+		t.Errorf("the log says %q, want one line with the jump", said)
 	}
 }

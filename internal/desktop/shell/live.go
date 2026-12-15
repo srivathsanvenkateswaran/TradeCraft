@@ -510,7 +510,8 @@ func nothingTraded(ex sessions.Exchange, end, first int64) bool {
 // When the chart's last bar is before the answer's first, the two are joined if the interval is an intraday
 // one, no regular session of the exchange has time between them (internal/sessions), and the answer's first
 // close is within overnightWithin of the chart's last: a chart that ended with yesterday's session keeps its
-// history under today's first bars.
+// history under today's first bars. Its last bar stays as the chart had it: one that was still forming when
+// the chart stopped, in the session's last minutes, keeps the close it had then.
 //
 // step is the interval in seconds, 0 when it isn't known. A bar of the chart's that starts before the
 // answer's first and reaches into it goes too, so that no time is covered by two bars. On an hourly chart
@@ -532,7 +533,12 @@ func keepOlder(symbol string, step int64, old, got []series.Candle) (bars []seri
 		if d := math.Abs(got[0].Close/last.Close - 1); !(d <= overnightWithin) {
 			return got, fmt.Sprintf("the price is %.0f%% from the last session's close", d*100)
 		}
-		return slices.Concat(old, got), ""
+		// A bar that began before the open and reaches into the answer's first goes, as below.
+		k := len(old)
+		for k > 0 && old[k-1].Time+step > first {
+			k--
+		}
+		return slices.Concat(old[:k], got), ""
 	}
 	k := sort.Search(len(old), func(i int) bool { return old[i].Time >= first })
 	apart := func(a, b float64) float64 { return math.Abs(a/b - 1) }
