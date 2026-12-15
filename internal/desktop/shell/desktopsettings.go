@@ -26,8 +26,12 @@ type DesktopHooks struct {
 	LoginItem func() (bool, error)
 	// SetLoginItem turns it on or off.
 	SetLoginItem func(on bool) error
-	// SetProxy applies a proxy URL, "" for none, and says why when it isn't one that can be used.
-	SetProxy func(raw string) error
+	// SetProxy applies a proxy URL, "" for none, and gives back the URL to save: it has no password, which the
+	// host keeps in the system's credential store. The error says why a URL can't be used, or its password
+	// can't be kept; then nothing changed.
+	SetProxy func(raw string) (keep string, err error)
+	// ProxySaved is whether a password is kept for a saved proxy URL.
+	ProxySaved func(url string) bool
 }
 
 // The theme preference's value for following the system.
@@ -129,10 +133,14 @@ type proxyDialog struct {
 	cancel, ok kit.Button
 	focus      bool   // the field takes the keyboard at the next layout
 	problem    string // why the last Ok was refused, shown under the field until the field changes
+	saved      bool   // a password is kept for the URL the dialog opened with
 }
 
 // proxyHint is the field's placeholder.
 const proxyHint = "http://host:8080"
+
+// proxySavedHint is the line under the field while a password is kept for the proxy shown.
+const proxySavedHint = "Its password is saved. Leave it out to keep it."
 
 // proxyHintLine is the room for the line under the field, in dp: the 13 dp / 18 dp of a hint under a row
 // (measurements 23.4) with 8 above it.
@@ -153,7 +161,8 @@ func (s *Shell) initDesktopSettings() {
 	s.noteFollowing(s.DesktopPrefs().Theme)
 }
 
-// openProxyDialog opens the dialog with the saved proxy in the field, selected, so that typing replaces it.
+// openProxyDialog opens the dialog with the saved proxy in the field, selected, so that typing replaces it. The URL has no
+// password: a line under the field says when one is kept.
 func (s *Shell) openProxyDialog() {
 	d := &s.desk.proxy
 	if d.dialog.IsOpen(&s.host) || s.host.Modal() {
@@ -161,6 +170,8 @@ func (s *Shell) openProxyDialog() {
 	}
 	d.field.SetText(s.DesktopPrefs().Proxy)
 	d.problem, d.field.Invalid, d.focus = "", false, true
+	h := s.cfg.Desktop
+	d.saved = h != nil && h.ProxySaved != nil && h.ProxySaved(s.DesktopPrefs().Proxy)
 	d.dialog.Open(&s.host, &s.header.menu.Button)
 }
 
@@ -181,16 +192,16 @@ func (s *Shell) layoutProxyDialog(gtx layout.Context) layout.Dimensions {
 	case d.field.Escaped(gtx), d.cancel.Clicked(gtx):
 		d.dialog.Close(&s.host)
 	case d.ok.Clicked(gtx) || entered:
-		raw := strings.TrimSpace(d.field.Text())
+		keep := strings.TrimSpace(d.field.Text())
 		var err error
 		if h := s.cfg.Desktop; h != nil && h.SetProxy != nil {
-			err = h.SetProxy(raw)
+			keep, err = h.SetProxy(keep)
 		}
 		if err != nil {
 			d.problem, d.field.Invalid = err.Error(), true
 			break
 		}
-		s.SetDesktopPrefs(func(p *DesktopPrefs) { p.Proxy = raw })
+		s.SetDesktopPrefs(func(p *DesktopPrefs) { p.Proxy = keep })
 		d.dialog.Close(&s.host)
 	}
 	if !d.dialog.IsOpen(&s.host) {
@@ -198,14 +209,18 @@ func (s *Shell) layoutProxyDialog(gtx layout.Context) layout.Dimensions {
 	}
 	dp := gtx.Dp
 	field := d.field.Layout(gtx, th, &s.focus).Size
-	if d.problem == "" {
+	text, color := d.problem, th.Down
+	if text == "" && d.saved {
+		text, color = proxySavedHint, th.Muted
+	}
+	if text == "" {
 		return layout.Dimensions{Size: field}
 	}
 	y := field.Y + dp(proxyHintGap)
 	at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}
-	hint := th.Wrapped(lgtx, d.problem, kit.Small, th.Down)
+	hint := th.Wrapped(lgtx, text, kit.Small, color)
 	at.Pop()
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y+max(hint.Size.Y, dp(proxyHintLine)))}
 }

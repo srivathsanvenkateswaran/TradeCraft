@@ -336,3 +336,22 @@ func TestTheServerImportsFeedsOnce(t *testing.T) {
 		t.Errorf("health: %s", h.Body)
 	}
 }
+
+// The desktop app keeps its proxy's password beside the keys. It is no source: no route shows or changes it.
+func TestTheProxyIsNoSource(t *testing.T) {
+	s := sourcesServer(t, fine)
+	if err := s.sources.keys.Set("proxy", map[string]string{"password": madeUp, "for": "me@host:1080"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := host.do(s, "GET", "/api/sources", ""); strings.Contains(w.Body.String(), "proxy") || strings.Contains(w.Body.String(), madeUp) {
+		t.Errorf("%s", w.Body)
+	}
+	for _, a := range [][2]string{{"PUT", `{"fields":{"password":"x"}}`}, {"DELETE", ""}} {
+		if w := host.do(s, a[0], "/api/sources/proxy", a[1], "x-qt", "1"); w.Code != 404 {
+			t.Errorf("%s: %d", a[0], w.Code)
+		}
+	}
+	if v, _, _ := s.sources.keys.Get("proxy", "password"); v != madeUp {
+		t.Error("it changed")
+	}
+}

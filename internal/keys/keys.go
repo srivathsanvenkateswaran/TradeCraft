@@ -286,7 +286,7 @@ func (k *Keys) setOS(provider string, fields map[string]string) error {
 			if !ok {
 				var err error
 				if v, err = k.osGet(it); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-					return fmt.Errorf("the key wasn't stored: %s", describe(err))
+					return fmt.Errorf("nothing was stored: %s", describe(err))
 				} else if err != nil {
 					continue
 				}
@@ -323,7 +323,7 @@ func (k *Keys) setOS(provider string, fields map[string]string) error {
 		if noStore(err) && len(before.Store) == 0 && werr == nil {
 			return errNoStore
 		}
-		return fmt.Errorf("the key wasn't stored: %s", describe(err))
+		return fmt.Errorf("nothing was stored: %s", describe(err))
 	}
 	after := listed.clone()
 	for f, v := range fields {

@@ -29,6 +29,7 @@ import (
 	"tradecraft/internal/desktop/single"
 	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/instance"
+	"tradecraft/internal/keys"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
@@ -123,6 +124,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	state  *state.Store
+	keys   *keys.Keys // the user's data keys and the proxy's password (proxysecret.go)
 	data   shell.Data
 	home   paths.Home
 	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
@@ -224,19 +226,20 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		return nil, err
 	}
 	// Before the server's alert checker and the shell's first load reach out.
-	badProxy := applySavedProxy(home.DataDir)
+	k := server.OpenKeys(keys.Options{DataDir: home.DataDir, ID: instance.DirID(home.DataDir)})
+	badProxy := applySavedProxy(home.DataDir, k)
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
+	d := &desktop{writer: writer, state: st, keys: k, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raiseOrOpen,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Keys: k, Raise: d.raiseOrOpen,
 		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
@@ -261,8 +264,8 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
-	if badProxy != nil {
-		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
+	if badProxy != "" {
+		d.shell.Toast(badProxy, kit.Failure, 0)
 	}
 	if d.shell.DesktopPrefs().Theme == themeSystem {
 		d.follow.startNow()
