@@ -578,6 +578,9 @@ func (s *Server) routesCore() {
 			// machine has dataDirId, and no use for where they are.
 			delete(h, "root")
 			delete(h, "dataDir")
+			if b, ok := h["bars"].(map[string]any); ok {
+				delete(b, "fill") // it names the symbols the host charts
+			}
 			if ks, ok := h["keyStore"].(map[string]any); ok && ks["error"] != nil {
 				ks["error"] = "it can't be used: the host's TradeCraft says why"
 			}

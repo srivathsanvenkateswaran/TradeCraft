@@ -143,7 +143,8 @@ type keepJob struct {
 	a        barstore.Answer
 	begins   int64
 	hasBegin bool
-	forget   bool // forget k's symbol at k's source, before what comes after it
+	forget   bool   // forget k's symbol at k's source, before what comes after it
+	clear    string // clear where the symbols of this source begin
 }
 
 var storeNow atomic.Pointer[keeper]
@@ -185,9 +186,7 @@ func setStore(s *barstore.Store, held bool) {
 // reach further back.
 func keyChangedStore(id string) {
 	if k := storeNow.Load(); k != nil && !k.held {
-		if err := k.s.ClearBegins(id); err != nil && !quiet(err) {
-			log.Printf("couldn't clear where %s's bars begin: %v", id, err)
-		}
+		k.add(keepJob{clear: id}) // it looks through the whole store: not in the request that changed the key
 	}
 	if fn := fillKeys.Load(); fn != nil {
 		(*fn)(id)
@@ -354,6 +353,13 @@ func (k *keeper) run() {
 // do keeps one answer, and is whether it was kept. An answer of a source forgotten since, or one this
 // process may not write, is dropped without a word; anything else is logged, as the chart has its bars.
 func (k *keeper) do(j keepJob) bool {
+	if j.clear != "" {
+		err := k.s.ClearBegins(j.clear)
+		if err != nil && !quiet(err) {
+			log.Printf("couldn't clear where %s's bars begin: %v", j.clear, err)
+		}
+		return err == nil
+	}
 	if j.forget {
 		err := k.s.ForgetSymbol(j.k.Source, j.k.Symbol)
 		if err != nil && !quiet(err) {

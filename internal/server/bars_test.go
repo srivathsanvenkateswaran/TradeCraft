@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,8 +38,8 @@ func barsServer(t *testing.T) (*Server, *barstore.Store) {
 	if bars == nil {
 		t.Fatal("the bar store didn't open")
 	}
-	s2 := New(Config{Keys: s.cfg.Keys, Bars: bars, Host: "127.0.0.1", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}},
-		CustomDir: t.TempDir(), ShowCode: func(string, time.Time) {}})
+	s2 := New(Config{Keys: s.cfg.Keys, Bars: bars, Host: "0.0.0.0", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}},
+		CustomDir: t.TempDir(), HostNames: []string{"pi.local"}, ShowCode: func(string, time.Time) {}})
 	alerts.Default().Stop()
 	t.Cleanup(func() {
 		s2.stopBars()
@@ -192,3 +193,25 @@ func TestASlowKeychainAtStartKeepsTheBars(t *testing.T) {
 		t.Fatal("the bars of a key that is still set were deleted at start")
 	}
 }
+
+// What the fill is loading names a symbol the host charted: a paired browser doesn't see it.
+func TestThePairedPageDoesntSeeTheFill(t *testing.T) {
+	s, _ := barsServer(t)
+	bars := func(c *caller) map[string]any {
+		w := c.do(s, "GET", "/api/health", "")
+		var h map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		b, _ := h["bars"].(map[string]any)
+		return b
+	}
+	if b := bars(&host); b == nil || !hasKey(b, "fill") {
+		t.Fatalf("the host's health: bars %v", b)
+	}
+	if b := bars(pairedLaptop(t, s)); b == nil || hasKey(b, "fill") {
+		t.Fatalf("a paired page's health: bars %v", b)
+	}
+}
+
+func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }

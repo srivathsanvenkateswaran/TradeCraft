@@ -363,6 +363,7 @@ func TestAChangedKeyClearsItsBegins(t *testing.T) {
 		t.Fatal("no begin was kept")
 	}
 	KeyChanged("binance")
+	FlushStore()
 	if _, ok := st.Begins(k); ok {
 		t.Fatal("the begin stayed after the key changed")
 	}

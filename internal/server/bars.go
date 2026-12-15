@@ -65,7 +65,7 @@ func (s *Server) startBars() {
 		}
 	})
 	s.OnHealth(func(h map[string]any) {
-		bars := map[string]any{"size": b.Size()}
+		bars := map[string]any{"size": b.Size(), "fill": []barstore.FillProgress(nil)}
 		s.bars.mu.Lock()
 		if f := s.bars.filler; f != nil {
 			bars["fill"] = f.Progress()
