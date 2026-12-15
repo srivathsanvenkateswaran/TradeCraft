@@ -242,10 +242,58 @@ func TestADamagedVersionIsNoLaterOne(t *testing.T) {
 		name := monthFile(s, hour, "2026-12.bin")
 		b := readFile(t, name)
 		b[8+bit/8] ^= 1 << (bit % 8)
+		st, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(name, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// A disk that loses a bit doesn't tell the file's time, and Windows' clock can stand still between two
+		// writes: the size and the time are those that the store knows.
+		if err := os.Chtimes(name, st.ModTime(), st.ModTime()); err != nil {
+			t.Fatal(err)
+		}
 		check(t, s, hour, bars[0].Time, bars[8].Time+3600, nil, [2]int64{bars[0].Time, bars[8].Time + 3600})
+		put(t, s, hour, bars)
+		if found, _ := s.Read(hour, bars[0].Time, bars[8].Time+3600); !slices.Equal(found.Bars, bars) || found.Holes != nil {
+			now, err := os.Stat(name)
+			t.Fatalf("bit %d: %d bars, holes %v; the file had %d bytes at %v and has %v at %v (%v), among %v", bit, len(found.Bars), found.Holes,
+				st.Size(), st.ModTime(), now.Size(), now.ModTime(), err, files(t, s.dir))
+		}
+	}
+}
+
+// A store that runs on while its disk damages a file, without a new time on it, must not go by what it
+// remembers of the file: what Keep says is stored can be read, wherever the damage is.
+func TestDamageUnderARunningStore(t *testing.T) {
+	bars := walk(at("2026-12-01 00:00"), 9, 3600, 1)
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	s.disk = newTestDisk(t)
+	put(t, s, hour, bars[:3])
+	put(t, s, hour, bars[3:6])
+	name := monthFile(s, hour, "2026-12.bin")
+	whole := readFile(t, name)
+	for i := range whole {
+		if err := s.Forget(hour.Source); err != nil {
+			t.Fatal(err)
+		}
+		put(t, s, hour, bars[:3])
+		put(t, s, hour, bars[3:6])
+		st, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := slices.Clone(whole)
+		b[i] ^= 4
+		if err := errors.Join(os.WriteFile(name, b, 0o600), os.Chtimes(name, st.ModTime(), st.ModTime())); err != nil {
+			t.Fatal(err)
+		}
+		put(t, s, hour, bars[6:])
+		found, err := s.Read(hour, bars[6].Time, bars[8].Time+3600)
+		if err != nil || !slices.Equal(found.Bars, bars[6:]) || found.Holes != nil {
+			t.Fatalf("byte %d of %d damaged: %d of the 3 bars kept after it, holes %v, %v; files %v", i, len(b), len(found.Bars), found.Holes, err, files(t, s.dir))
+		}
 		put(t, s, hour, bars)
 		check(t, s, hour, bars[0].Time, bars[8].Time+3600, bars)
 	}

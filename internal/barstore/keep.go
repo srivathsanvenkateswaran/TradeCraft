@@ -565,7 +565,7 @@ func (s *Store) tail(p place, base string, x part) (*tail, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t := s.tails[base]; t != nil && t.raw == raw && t.gz == gz {
+	if t := s.tails[base]; t != nil && t.raw == raw && t.gz == gz && (raw == stamp{} || s.headed(p, base+rawExt, x)) {
 		return t, nil
 	}
 	t := &tail{raw: raw, gz: gz, good: recordLen, all: span{math.MaxInt64, math.MinInt64}}
@@ -613,6 +613,23 @@ func (s *Store) tail(p place, base string, x part) (*tail, error) {
 		s.tails[base] = t
 	}
 	return t, nil
+}
+
+// headed is whether a raw file starts as ours do. A disk that loses a bit doesn't change the file's time, and nor
+// does Windows for two changes in a row, so a file that looks like the one written last can be damaged. Damage
+// further on costs what is there; without its header all that is appended would be lost too.
+func (s *Store) headed(p place, name string, x part) bool {
+	f, err := s.disk.open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	row := make([]byte, recordLen)
+	if _, err := io.ReadFull(f, row); err != nil {
+		return false
+	}
+	_, err = checkHeader(row, p, x)
+	return err == nil
 }
 
 func (s *Store) scan(name string, zipped bool, d *stored, p place, x part, want scan) error {
