@@ -109,9 +109,9 @@ func TestThreePagesShareOneStream(t *testing.T) {
 		if st := h.Stats(); st.Streams != 16 || st.Subscribers != 48 || st.Polled != 0 || st.Sockets["binance"].Connections != 1 {
 			t.Errorf("the hub counts %+v", st)
 		}
-		// One per symbol, and one more for a symbol whose stream had opened before the last page joined it:
-		// the first answer may be from before that page's chart was loaded.
-		if n := c.Count(); n < 16 || n > 32 {
+		// One per symbol, and one more for each page that joined a symbol whose stream had opened already:
+		// an answer that was under way may be from before that page's chart was loaded.
+		if n := c.Count(); n < 16 || n > 48 {
 			t.Errorf("%d requests for the last bars of 16 symbols", n)
 		}
 		for sym := range 16 {

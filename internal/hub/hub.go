@@ -94,6 +94,12 @@ const (
 	// the subscribers are told Gap without them.
 	repairTries = 3
 	repairRetry = 2 * time.Second
+	// silentAfter is how long an open stream may say nothing before its last bars are asked for, to see
+	// whether the source traded meanwhile. A symbol that didn't is asked again after twice as long each
+	// time, up to silentMost. watchEvery is how often a stream's silence is looked at.
+	silentAfter = time.Minute
+	silentMost  = 32 * time.Minute
+	watchEvery  = 15 * time.Second
 )
 
 // Hub is the process's live streams. Its methods may be called from any goroutine.
@@ -129,6 +135,16 @@ type entry struct {
 	unstream  func() // ends the pool's subscription
 	poller    *poller
 	repairing bool // a request for the last bars is under way
+
+	// The watch for a stream that is open and says nothing (watch). heard is when it last spoke or started,
+	// looked when its last bars were last asked for because of its silence, and quiet how long it may be
+	// silent before they are. last is the newest bar its subscribers were given. silent is that the source
+	// showed trades the stream didn't report: the symbol is polled until the stream speaks twice within
+	// silentAfter.
+	heard, looked time.Time
+	quiet         time.Duration
+	last          series.Candle
+	silent        bool
 }
 
 // subscriber is one Subscribe. Everything but the mailbox is guarded by Hub.mu.
@@ -298,12 +314,73 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 	e.fresh = providers.BarsFreshness(id, class)
 	e.pool = h.poolLocked(id, e.plan.Hosts)
 	stream := e.plan.Stream
-	e.unstream = e.pool.subscribe(stream, func(data []byte) { h.message(e, data) }, func() { h.streamChanged(e) })
-	e.state, e.epoch = e.pool.state(stream)
+	e.unstream, e.state, e.epoch = e.pool.join(stream, func(data []byte) { h.message(e, data) }, func() { h.streamChanged(e) })
 	if e.state == live.Polling {
 		h.attachLocked(e)
 	}
+	e.heard, e.quiet = h.now(), silentAfter
+	if !h.tasks.Go(func() { h.watch(e) }) {
+		return e // the hub is closing
+	}
 	return e
+}
+
+// watch looks every watchEvery at how long e's stream has been silent. Binance sends a stream's bar only
+// when it traded, so silence alone says nothing: after e.quiet of it the last bars are asked for once, at
+// the lowest priority. When they show a trade the stream didn't report, the stream is taken for dead
+// though its connection lives, and the symbol is polled (message ends that). When they don't, the symbol
+// is a quiet one, and is asked about again after twice as long, up to silentMost.
+func (h *Hub) watch(e *entry) {
+	defer h.tasks.done()
+	for {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-time.After(watchEvery):
+		}
+		h.mu.Lock()
+		now := h.now()
+		since := e.heard
+		if e.looked.After(since) {
+			since = e.looked
+		}
+		due := !e.dead && e.state == live.Streaming && !e.silent && !e.repairing && e.last.Time != 0 && now.Sub(since) >= e.quiet
+		last, epoch := e.last, e.epoch
+		h.mu.Unlock()
+		if !due {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, providers.PriorityBackfill)), pingWait)
+		ch, err := h.opts.Candles(ctx, e.sub.Symbol, e.sub.TF, pollBars)
+		cancel()
+		h.mu.Lock()
+		if e.dead || e.state != live.Streaming || e.epoch != epoch || e.last != last {
+			h.mu.Unlock()
+			continue // it spoke or started again meanwhile
+		}
+		e.looked = h.now()
+		// Another source's bars, a stand-in's when this one doesn't answer, say nothing about the stream.
+		own := err == nil && (e.sub.Provider == "" || ch.Provider == e.sub.Provider)
+		if own && tradedSince(ch.Candles, last) {
+			e.silent = true
+			h.setStateLocked(e, live.Polling)
+		} else {
+			e.quiet = min(2*e.quiet, silentMost)
+		}
+		h.mu.Unlock()
+	}
+}
+
+// tradedSince is whether bars show a trade after last, the newest bar a stream reported: a later bar with
+// volume, or more volume in last's own. Bars without volume are what a source makes up for time without
+// trades.
+func tradedSince(bars []series.Candle, last series.Candle) bool {
+	for _, b := range bars {
+		if b.Time > last.Time && b.Volume > 0 || b.Time == last.Time && b.Volume > last.Volume {
+			return true
+		}
+	}
+	return false
 }
 
 // streamable is whether Binance takes a stream's name: its part before the "@" has letters, digits and "_"
@@ -362,6 +439,10 @@ func (h *Hub) streamChanged(e *entry) {
 	if st == e.state && epoch == e.epoch {
 		return
 	}
+	if e.silent && st == live.Streaming && epoch == e.epoch {
+		return // nothing changed: the stream is open, and polled for its silence
+	}
+	e.silent = false // a stream that starts again is trusted again
 	// A stream that dropped and opened again between two looks is told as both.
 	if st == live.Streaming && e.state == live.Streaming {
 		h.setStateLocked(e, live.Connecting)
@@ -396,6 +477,7 @@ func (h *Hub) setStateLocked(e *entry, st live.State) {
 	}
 	if st == live.Streaming {
 		e.lastE = 0
+		e.heard = h.now()
 		h.repairLocked(e)
 	}
 }
@@ -409,6 +491,19 @@ func (h *Hub) message(e *entry, data []byte) {
 	at := eventTime(data)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !e.dead {
+		now := h.now()
+		flows := now.Sub(e.heard) < silentAfter
+		e.heard = now
+		switch {
+		case e.silent && flows:
+			// Twice within a minute: the stream is back, and starts with its last bars as any start does.
+			e.silent, e.quiet = false, silentAfter
+			h.setStateLocked(e, live.Streaming)
+		case flows:
+			e.quiet = silentAfter
+		}
+	}
 	if e.dead || e.state != live.Streaming {
 		// Before the SUBSCRIBE's answer, or after the stream's end: the state says what the subscribers get.
 		return
@@ -419,6 +514,9 @@ func (h *Hub) message(e *entry, data []byte) {
 			return
 		}
 		e.lastE = at
+	}
+	if bar.Time >= e.last.Time {
+		e.last = bar
 	}
 	for _, sub := range e.subs {
 		if sub.repair != repairNone {
@@ -500,6 +598,9 @@ func (h *Hub) repair(e *entry, prio providers.Priority) {
 	e.repairing = false
 	if e.dead {
 		return
+	}
+	if n := len(ch.Candles); err == nil && n > 0 && ch.Candles[n-1].Time >= e.last.Time && e.state == live.Streaming {
+		e.last = ch.Candles[n-1]
 	}
 	for _, sub := range e.subs {
 		if sub.repair != repairAsked {

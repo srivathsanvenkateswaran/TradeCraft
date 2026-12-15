@@ -190,6 +190,13 @@ func combined(host string) string { return strings.TrimSuffix(host, "/ws/") + "/
 // any of the pool's goroutines and without its lock, whenever the stream's state may have changed: state
 // says what it is then. Neither is called for long after cancel returns; one under way may still finish.
 func (p *binancePool) subscribe(stream string, out func(data []byte), changed func()) (cancel func()) {
+	cancel, _, _ = p.join(stream, out, changed)
+	return cancel
+}
+
+// join is subscribe, with the stream's state and count of starts as they were when the subscriber was
+// added: changed is called for every change after that, so the caller misses none.
+func (p *binancePool) join(stream string, out func(data []byte), changed func()) (cancel func(), st live.State, epoch uint64) {
 	sub := &poolSub{out, changed}
 	p.mu.Lock()
 	ps := p.streams[stream]
@@ -205,6 +212,7 @@ func (p *binancePool) subscribe(stream string, out func(data []byte), changed fu
 		p.streams[stream] = ps
 	}
 	ps.subs = append(slices.Clone(ps.subs), sub)
+	st, epoch = ps.state, ps.epoch
 	p.startLocked()
 	p.mu.Unlock()
 	p.poke()
@@ -226,7 +234,7 @@ func (p *binancePool) subscribe(stream string, out func(data []byte), changed fu
 			p.mu.Unlock()
 			p.poke()
 		})
-	}
+	}, st, epoch
 }
 
 // state is stream's state and how many times it has started Streaming.
