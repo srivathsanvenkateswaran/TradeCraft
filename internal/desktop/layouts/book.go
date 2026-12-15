@@ -86,21 +86,18 @@ func Rename(st *state.State, id, name string, now time.Time) {
 }
 
 // Delete takes layout id out of the state. When it was the open one, the one opened most recently of the
-// others is opened. When it was the last one the state has no layouts and no layoutId: its charts stay in the
-// top-level keys, the mirror the store derived from it, and read as one Unnamed layout (P until [A]).
+// others is opened. When it was the last one, an Unnamed layout with everything it showed takes its place (P until
+// [A]): the charts stay with their drawings, splits and sync, which the top-level keys have no room for.
 func Delete(st *state.State, id string, now time.Time) {
 	if _, ok := st.Layouts.Get(id); !ok {
 		return
 	}
 	open := openID(st)
 	if st.Layouts.Len() == 1 {
-		state.DeriveMirror(st) // its charts, which stay
+		l, _ := WorkingCopy(st, id)
+		Create(st, l, "", now)
 	}
 	st.Layouts.Delete(id)
-	if !st.HasLayouts() {
-		st.Layouts, st.LayoutID = nil, nil
-		return
-	}
 	if open == id {
 		next := Recent(st, 1)[0].ID
 		SetOpen(st, next, now)

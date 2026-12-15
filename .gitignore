@@ -22,3 +22,13 @@ quant-terminal/custom/signal-*.js
 
 # The Windows exe's resources: go tool go-winres make, in cmd/tradecraft-desktop
 /cmd/tradecraft-desktop/*.syso
+
+# Programs built in place by go build in a command's folder (build with -o to somewhere else)
+/cmd/tradecraft/tradecraft
+/cmd/tradecraft/tradecraft.exe
+/cmd/tradecraft-cli/tradecraft-cli
+/cmd/tradecraft-cli/tradecraft-cli.exe
+/cmd/tradecraft-desktop/tradecraft-desktop
+/cmd/tradecraft-desktop/tradecraft-desktop.exe
+/cmd/tradecraft-web/tradecraft-web
+/cmd/tradecraft-web/tradecraft-web.exe

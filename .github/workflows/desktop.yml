@@ -103,6 +103,9 @@ jobs:
       - run: go test ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/... ./internal/webclient/... ./internal/webapp/...
       - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/... ./internal/keys/...
         if: ${{ !cancelled() }}
+      # Windows has no zone database: the binary carries New York's rules, and Nasdaq's bars follow them.
+      - run: go test -run 'TestNewYorkIsUTCMinus4InJuly|TestTheBinaryCarriesItsOwnZoneDatabase' ./internal/providers/
+        if: ${{ !cancelled() }}
       - run: go build -o "$env:RUNNER_TEMP/tradecraft-desktop.exe" ./cmd/tradecraft-desktop
         if: ${{ !cancelled() }}
       - run: go test ./internal/desktop/single/... ./internal/desktop/quit/...

@@ -74,3 +74,29 @@ func TestCreateNewLayoutAsksItsName(t *testing.T) {
 		t.Errorf("the window shows %+v", o)
 	}
 }
+
+// Rename is TradingView Desktop's: titled "Rename chart layout", 480 wide, with "New layout name" over the
+// field and Cancel and Rename under it (35.2).
+func TestTheRenameDialogLooksLikeTradingViews(t *testing.T) {
+	ts, _ := bookShell(t, twoLayouts)
+	ts.askLayoutName(nameRenameLayout)
+	ts.w.Frame()
+	ts.w.Frame()
+	d := &ts.book.name
+	if d.dialog.Title != "Rename chart layout" || d.ok.Label != "Rename" || d.cancel.Label != "Cancel" {
+		t.Errorf("the dialog is %q with %q and %q", d.dialog.Title, d.cancel.Label, d.ok.Label)
+	}
+	if _, ok := ts.w.Find("New layout name"); !ok {
+		t.Error("no label over the field")
+	}
+	if r := d.dialog.Rect(); r.Dx() != 480 {
+		t.Errorf("the card is %d wide", r.Dx())
+	}
+	// The first-save and Create new layout dialogs carry no label.
+	ts.askLayoutName(nameNewLayout)
+	ts.w.Frame()
+	ts.w.Frame()
+	if _, ok := ts.w.Find("New layout name"); ok {
+		t.Error("Create new layout has the rename's label")
+	}
+}

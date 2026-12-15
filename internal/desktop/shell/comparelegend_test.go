@@ -205,3 +205,20 @@ func TestTheComparePanesOwnerIsNotSaved(t *testing.T) {
 		t.Errorf("the panes are %q after %q", got, owners)
 	}
 }
+
+// A tab, a window or the app that closes with a compare's settings open keeps what they show, as it does with an
+// indicator's and the chart's.
+func TestClosingKeepsTheOpenCompareSettings(t *testing.T) {
+	ts := compareShell(t, threeCompares, nil, nil)
+	ts.legendEvent(chart.LegendEvent{Act: chart.ActSettings, Compare: "X:B"})
+	ts.w.Frame()
+	pressCompareSettings(t, ts, "2")
+	pressCompareSettings(t, ts, "3")
+	if optOf(t, ts.paneNow(0), "X:B").Width != nil {
+		t.Fatal("the width was written before the dialog closed")
+	}
+	ts.Close()
+	if o := optOf(t, ts.paneNow(0), "X:B"); o.Width == nil || *o.Width != 3 {
+		t.Errorf("the saved options are %+v", o)
+	}
+}
