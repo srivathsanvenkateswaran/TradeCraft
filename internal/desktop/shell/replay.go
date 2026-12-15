@@ -701,6 +701,13 @@ func (s *Shell) replayFrame(gtx layout.Context) {
 			rp.due = gtx.Now.Add(s.stepEvery())
 		}
 		if !gtx.Now.Before(rp.due) {
+			// The next step is due a step's time after this one was due, on the speed's clock, whenever this one
+			// shows: a step that waits for its studies delays only itself. One that is more than a step late
+			// starts the clock again from now, so that a wait for a page isn't made up in a burst of steps.
+			rp.due = rp.due.Add(s.stepEvery())
+			if rp.due.Before(gtx.Now) {
+				rp.due = gtx.Now
+			}
 			s.stepOnce()
 		}
 	}
@@ -1068,7 +1075,9 @@ func (s *Shell) tryApply() {
 		rp.shown++
 	}
 	rp.sess.At = rp.stepAt
-	rp.due = rp.now.Add(s.stepEvery())
+	if !rp.sess.Playing {
+		rp.due = time.Time{} // playing asks for its first step a step's time after it starts
+	}
 }
 
 // replayCutOf is the cut the studies of the chart the shell works on are computed on: the step's under way,

@@ -395,6 +395,17 @@ Where a step's time goes, from a CPU profile of `TestReplayOpBuildBudget` (16 ch
 
 That is far under the 13.4 ms the window measured. The window's run also timed the frames while the charts still waited for their windows of older bars, which load as the replay starts (87 steps shown of 100 says it waited), so `-replay` now starts timing at the first step after every chart has its bars and prints the time until then apart. Whether the rest of the gap is the window's own (its GPU submission is the 6 ms between build and frame p99) or the load the run had takes a run on the reference Mac with a low load.
 
+Measured on 2026-12-15 on an Apple M4 with macOS 26.6.2, at commit 5970dfe9, with the load average at 1.9 and `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Until every chart had its bars | Steps shown of expected | Body builds per chart and step | Build p99 | Frame p99 | Peak footprint, MB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 148.79 ms | 86 of 100 | 1.00 | 2.68 ms | 5.96 ms | 202 |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 133.50 ms | 75 of 100 | 1.00 | 2.69 ms | 6.45 ms | 207 |
+
+The frame bound holds: frame p99 5.96 and 6.45 ms, of at most 8 ms. The build is what the test measures in-process, so the first run's 13.4 ms was its load and the start it timed.
+
+The steps shown say the replay played slow: about 8.6 and 7.5 steps a second at 10. Each step was asked for a step's time after the one before had shown, so the frame that shows a step, and the run of the studies an EMA makes it wait for, were added to every step's time. The next step is now due a step's time after the one before was due, on the speed's clock, whenever that one shows; a step that waits for its studies delays only itself, and one more than a step late starts the clock again from now rather than catching up in a burst. `TestPlayingKeepsTheSpeed` plays 10 s at 10 with an EMA, each step shown a frame of 10 ms after it was asked for: 90 steps showed before, about 100 since. The measured run of that waits for the reference Mac.
+
 ## Generated fixture
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the
