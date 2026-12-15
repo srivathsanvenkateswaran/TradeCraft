@@ -28,6 +28,12 @@ type link struct {
 	standIn bool
 	// noEnd is a source that can't be asked for bars before a time: CandlesBefore leaves it out.
 	noEnd bool
+	// source is the id of the provider the link asks (registry.go).
+	source string
+	// instrument names the other instrument a stand-in serves ("BTC-USD", "PAXGUSDT"), so that the chart's
+	// freshness says so. Empty for a link of the symbol's own, and for the futures' continuous series, whose
+	// freshness is the futures' own.
+	instrument string
 }
 
 // depth is what a source says of how far back its bars go, through the context its request has.
@@ -56,6 +62,7 @@ type chainResult struct {
 	candles   []series.Candle
 	provider  string
 	fallbacks []string
+	served    link // the link that answered
 }
 
 // tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about the
@@ -72,12 +79,12 @@ func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 		noHistory = noHistory && errors.Is(err, ErrNoHistory)
 		if err == nil {
 			if len(candles) > 0 || emptyOK != nil && emptyOK(i) {
-				return chainResult{candles, l.name, errs}, nil
+				return chainResult{candles, l.name, errs, l}, nil
 			}
 			errs = append(errs, l.name+": no data")
 			continue
 		}
-		errs = append(errs, l.name+": "+err.Error())
+		errs = append(errs, l.name+": "+RedactText(err.Error()))
 	}
 	if noHistory {
 		return chainResult{}, ErrNoHistory
@@ -202,6 +209,11 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int, end int6
 		Candles:  last(kept, limit),
 		Notes:    []string{"Spread built from both symbols' bars at matching times."},
 	}
+	for _, r := range []spreadSide{ra, rb} {
+		if !r.isConst {
+			ch.Freshness = series.Worse(ch.Freshness, r.chart.Freshness)
+		}
+	}
 	if end > 0 {
 		ch.Reached = reached && len(ch.Candles) < limit
 	}
@@ -302,9 +314,14 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	}
 	key := "candles:" + s.ID + ":" + tf + ":" + strconv.Itoa(limit)
 	if end > 0 {
+		key += ":before:" + strconv.FormatInt(end, 10)
+	}
+	ctx, release := sharePriority(ctx, key)
+	defer release()
+	if end > 0 {
 		// A page before a time is seldom asked for twice: callers asking at once share it, and it isn't kept,
 		// where it would push the charts' loads out of the cache.
-		return httpx.Joined(httpx.Shared, key+":before:"+strconv.FormatInt(end, 10), func() (series.Chart, error) {
+		return httpx.Joined(httpx.Shared, key, func() (series.Chart, error) {
 			return loadCandles(ctx, s, tf, limit, end)
 		})
 	}
@@ -319,83 +336,13 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
-	var chain []link
-	add := func(name string, fn func() ([]series.Candle, error)) { chain = append(chain, link{name: name, fn: fn}) }
-	// standIn adds a source of another instrument (link.standIn).
-	standIn := func(name string, fn func() ([]series.Candle, error)) {
-		chain = append(chain, link{name: name, fn: fn, standIn: true})
-	}
-	// noEnd marks the source added last as one that can't take an end time (link.noEnd).
-	noEnd := func() { chain[len(chain)-1].noEnd = true }
 	m, isMetal := metals[t]
-	switch {
-	case s.Exchange == "BINANCE" && strings.HasSuffix(t, ".P"):
-		pair := strings.TrimSuffix(t, ".P")
-		add("Binance futures", func() ([]series.Candle, error) { return binanceCandles(ctx, pair, tf, limit, true, end) })
-		standIn("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit, end) })
-	case s.Exchange == "BYBIT" && strings.HasSuffix(t, ".P"):
-		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit, end) })
-	case s.Exchange == "BLOFIN" && strings.HasSuffix(t, ".P"):
-		add("BloFin", func() ([]series.Candle, error) { return blofinCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
-		noEnd()
-	case s.Exchange == "BINANCE":
-		base, quote := cryptoParts(t)
-		add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, t, tf, limit, false, end) })
-		if quote == "USDT" || quote == "USDC" || quote == "FDUSD" || quote == "USD" {
-			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit, end) })
-			standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, krakenAsset(base)+"USD", tf, limit) })
-			noEnd()
-		}
-	case s.Exchange == "COINBASE":
-		add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, t, tf, limit, end) })
-	case s.Exchange == "KRAKEN":
-		add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
-		noEnd()
-	case s.Exchange == "DERIV":
-		add("Deriv", func() ([]series.Candle, error) { return derivCandles(ctx, t, tf, limit) })
-		noEnd()
-	case s.Exchange == "FX" && isMetal:
-		chain = fxChain(ctx, t, tf, limit, end)
-		standIn("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true, end) })
-		if m.token != "" {
-			standIn("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false, end) })
-			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit, end) })
-		}
-	case s.Exchange == "FX":
-		chain = fxChain(ctx, t, tf, limit, end)
-		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t+"=X", tf, limit, false, end) })
-		standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
-		noEnd()
-	case s.Exchange == "OANDA":
-		if !hasOanda() {
-			return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
-		}
-		add("OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, t, tf, limit, end) })
-	case s.Exchange == "CME" && isFutureTicker(t):
-		root := strings.TrimSuffix(t, "1!")
-		// Polygon's front contract and Yahoo's continuous series aren't TradingView's back-adjusted 1!.
-		for _, l := range futuresChain(ctx, root, tf, limit) {
-			standIn(l.name, l.fn)
-			chain[len(chain)-1].noEnd = l.noEnd
-		}
-		standIn("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false, end) })
-	case s.Exchange == "US":
-		// Your own keys (data/feeds.json) go first; the public sources stay behind them.
-		chain = stockChain(ctx, t, tf, limit, end)
-		yahoo := func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) }
-		nasdaq := func() ([]series.Candle, error) { return nasdaqCandles(ctx, t, tf, limit) }
-		if series.IsIntraday(tf) {
-			add("Yahoo", yahoo)
-			add("Nasdaq", nasdaq)
-			noEnd()
-		} else {
-			add("Nasdaq", nasdaq)
-			noEnd()
-			add("Yahoo", yahoo)
-		}
-	default:
-		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) })
+	if s.Exchange == "OANDA" && !hasOanda() {
+		return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
 	}
+	// The chain is the class's providers in rank order (ChainFor), each adding its links for the symbol.
+	class := classOf(s)
+	chain := barsChain(barsAsk{ctx: ctx, s: s, class: class, tf: tf, limit: limit, end: end})
 	if end > 0 {
 		chain = historyChain(chain)
 		if len(chain) == 0 {
@@ -484,7 +431,8 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached}, nil
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached,
+		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
 
 // historyChain is the sources of chain that are asked for bars before a time: those that take an end time,

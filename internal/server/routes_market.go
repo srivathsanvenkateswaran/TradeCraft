@@ -20,6 +20,7 @@ func init() {
 		if s.cfg.Root != "" {
 			providers.FixtureDir = filepath.Join(s.cfg.Root, "quant-terminal", "test", "fixtures")
 		}
+		providers.SetLimiter(providers.NewLimiter(s.cfg.Usage))
 		s.OnHealth(func(h map[string]any) {
 			h["providers"] = providers.Health()
 			h["feeds"] = providers.FeedsConfigured()

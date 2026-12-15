@@ -10,11 +10,17 @@
 
 **Spec:** the owner's request (a page with TradeCraft's own name and logo, never TradingView's branding or assets, download buttons chosen by the visitor's system, how to run the local web version and self-host it); data design ("Terms and attribution": the landing page names Binance only as a data source, never in marketing); docs/BRAND.md; overview decision 18, Global Constraints ("TradeCraft's own name and logo only", "Data in marketing").
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e`. What changed:
+>
+> - `fixture.Synth(fixture.Hourly)` and the `DEMO` symbol exist (PR 0). The chart has 15 types, as the copy says.
+> - A golden image of the shell has no tab strip, so `app-dark.png` shows one tab's content. Showing the tabs means composing the strip above the shell in the test, as `internal/desktop/tabs`' own golden test draws it.
+> - The feature list has stage 3's charts, layouts, compare and tabs to choose from; it stays at six items.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-8-site`, cut from `main` once PRs 0, 2, 3 and 7 have merged. It is built and tested against a recorded release JSON; the deployed page shows the no-release variant until `v0.1.0` is published (R34).
+- Branch `app/stage-5-8-site`, cut from `main` once PRs 2, 3 and 7 have merged (PR 0 has). It is built and tested against a recorded release JSON; the deployed page shows the no-release variant until `v0.1.0` is published (R34).
 - **Nothing from TradingView:** no name in headings or copy, no logo, no screenshot of their product, no copied sentence. The footer carries NOTICE's sentences, quoted whole, the one place the name appears.
 - **No third-party requests:** no web fonts, analytics, trackers or CDNs; `<meta name="referrer" content="no-referrer">`, so the download links don't tell GitHub which page sent the visitor. The page uses the system font stack; Inter is the app's font, not the page's. The page doesn't claim "no tracking" without saying that GitHub Pages, which hosts it, keeps its own server logs.
 - **Works without the script:** with JavaScript off, every download is a plain link in a table.
@@ -32,9 +38,9 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/siteshots_test.go` (`//go:build golden`), `site/img/` (generated: `app-dark.png`, `app-light.png`, `layout-dark.png`, `web.png`, and `.jpg` copies for the launcher request), `site/img/MANIFEST` (each image, how it was made, its SHA-256)
-- Modify: `build/golden/run.sh` (`-shots <dir>` runs `TestSiteShots` and writes there)
+- Modify: `build/golden/run.sh` (`-shots <dir>` runs `TestSiteShots` and writes there; the script mounts only the repository, so the folder is inside it)
 
-The scenes, at 1,440 × 900 logical pixels and 2× scale, on `fixture.Synth(fixture.Hourly)` shown as symbol `DEMO`: the chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, the watchlist on the right holding `DEMO` only (dark and light); a four-chart layout (dark); and `web.png`, the same dark scene at 1,280 × 800, which the page shows inside a drawn browser frame. No exchange or provider name appears in any image.
+The scenes, at 1,440 × 900 logical pixels and 2× scale, on `fixture.Synth(fixture.Hourly)` shown as symbol `DEMO`: the chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, the watchlist on the right holding `DEMO` only (dark and light); a four-chart layout (dark); and `web.png`, the same dark scene at 1,280 × 800, which the page shows inside a drawn browser frame. No exchange or provider name appears in any image. The scenes are the shell's: the desktop's tab strip is drawn by `cmd/tradecraft-desktop` from `internal/desktop/tabs` and isn't in them. The four-chart scene takes its layout as `golden_grid_test.go`'s `grid-4` does.
 
 - [ ] **Step 1: Write the failing test** `TestSiteShots` (renders each scene; with `-shots`, writes PNG and JPEG (quality 85); without, checks the committed files' hashes against `MANIFEST`) and `TestNoProviderNameInTheShots` (the scenes' text runs, read from the shell's text ops, contain no name from `providers.All()` and no "TradingView").
 - [ ] **Step 2: Run** `build/golden/run.sh -run TestSiteShots`. Expected: FAIL.
@@ -48,7 +54,7 @@ The scenes, at 1,440 × 900 logical pixels and 2× scale, on `fixture.Synth(fixt
 
 **Files:**
 - Create: `site/index.html.tmpl`, `site/style.css`, `site/pick.js`, `site/favicon.svg` (BRAND.md's mark), `site/test/pick.test.mjs`, `build/site/main.go`, `main_test.go`, `build/site/testdata/release.json`, `release-prerelease.json`, `build-info-unsigned.json`, `build-info-signed.json`
-- Modify: `.github/workflows/desktop.yml` (the `core` job runs `node --test site/test/` and `go test ./build/site/`)
+- Modify: `.github/workflows/desktop.yml` (the `core` job runs `node --test site/test/` beside its `web/test` step, and `./build/site/...` joins its `PACKAGES`)
 
 **Interfaces:**
 - Produces: as the overview's "Names used across files". `build/site -release <gh release view --json tagName,isPrerelease,assets output> -info <build-info.json> -out _site`; with no `-release`, the no-release page.
@@ -63,7 +69,7 @@ The page, top to bottom:
 1. **Header:** the logo (BRAND.md's SVG inline, 28 px) and "TradeCraft"; links Download, Web version, Self-host, Source.
 2. **Hero:** "Charts, indicators, alerts and paper trading on your own computer." and "Free and open source. No account, no subscription." The main button ("Download for macOS", "Download for Windows", "Download for Linux") with the version, file kind and size under it; for an unsigned build, one line with the first-open steps (macOS: "Unsigned for now: after the first try, open System Settings › Privacy & Security and click Open Anyway."; Windows: "Unsigned for now: if Windows warns, click More info, then Run anyway."). "All downloads" below it.
 3. **Screenshot:** `app-dark.png` (with `app-light.png` under `prefers-color-scheme: light`).
-4. **What's in it:** six short items in our words, from the README's "What's in it" (charts with 15 chart types and many indicators, drawing tools, alerts with OS notifications and webhooks, a strategy tester, screener and heatmap, paper trading and replay), with `layout-dark.png`.
+4. **What's in it:** six short items in our words, from the README's "What's in it" (charts with 15 chart types and many indicators, drawing tools, alerts with OS notifications and webhooks, a strategy tester, screener and heatmap, paper trading and replay; since stage 3 also up to 16 charts in a window, named layouts, compare, and tabs and windows in the desktop app), with `layout-dark.png`.
 5. **Free data, and your own keys:** "TradeCraft works with no account and no keys. Crypto prices stream live from public exchange feeds. Stocks, indices, forex and futures come from free public sources: some are delayed by minutes, some are end-of-day, and every chart says how fresh its data is. Free keys from data providers add live US stock prices, deeper history, news and company fundamentals; you add them in Settings, they stay on your computer and go only to the provider they belong to." A link "Where the data comes from" to the README's section, which lists the providers.
 6. **Web version:** "The desktop app also serves the same interface to your browser, at http://localhost:3777/app while it runs." `web.png` in a drawn frame. "To use TradeCraft only in a browser, download `tradecraft-server` for your system, run it, and open http://localhost:3777/app."
 7. **Self-host:** the server archive on a Raspberry Pi or Linux server (`-host 0.0.0.0`, the pairing code, the systemd unit and its `useradd` line), and Docker with PR 3's `compose.yaml` inline and one sentence on the host code ("Open http://localhost:3777/pair and type the host code from `docker compose logs`, once."); a link to the README's section.
