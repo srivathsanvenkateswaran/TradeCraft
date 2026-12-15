@@ -16,6 +16,7 @@ import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
 import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
+import { placeOrder } from "./paperclient.js";
 import {
   backtest,
   tradesCsv,
@@ -1302,10 +1303,29 @@ export function initPanels(app) {
   // ======================= PAPER TRADING =======================
   // While the active chart is in bar replay, paper trading uses a separate practice account that
   // fills at the replayed bar's prices, so replay trades never mix with the live paper account.
+  // The live account is the server's (/api/paper): it places, changes and fills the orders with every
+  // window closed, and this page shows what the state has under "paper" and never writes it.
   const replayPane = () => (app.active?.replay ? app.active : null);
   const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
   const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
-  const livePaper = () => app.state.paper || app.stateDefault("paper", freshAccount());
+  // Until the server has written one, the account it starts: 100,000 and no commission.
+  const livePaper = () => app.state.paper || { initial: 100000, cash: 100000, feePct: 0, positions: {}, orders: [], history: [] };
+  // Takes the account a route answered with, as the server's: the saver doesn't send it back.
+  const tookPaper = (acct) => {
+    app.saver?.assume("paper", acct);
+    app.state.paper = acct;
+    if (bottomTab === "paper") renderPaper();
+  };
+  const paperRoute = async (call) => {
+    try {
+      tookPaper(await call());
+      refreshQuotes();
+      return true;
+    } catch (e) {
+      app.toast(e.message, "err");
+      return false;
+    }
+  };
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;
@@ -1317,6 +1337,7 @@ export function initPanels(app) {
       ? [...Object.keys(p.positions), ...knownOrders(p).map((o) => o.symbol)]
       : [];
   }
+  // fill is a fill in the replay account, at the replayed bar's time.
   function fill(sym, side, qty, px, note = "", acct = null) {
     const p = acct || paper();
     const rp = acct ? null : replayPane();
@@ -1357,36 +1378,7 @@ export function initPanels(app) {
       `Paper ${side} ${fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px)}`,
     );
   }
-  function checkOrders(sym, px) {
-    const p = app.state.paper;
-    if (!p?.orders.length) return;
-    let changed = false;
-    for (const o of knownOrders(p)) {
-      if (o.symbol !== sym || !p.orders.includes(o)) continue;
-      const hit =
-        o.type === "limit"
-          ? o.side === "buy"
-            ? px <= o.price
-            : px >= o.price
-          : o.side === "buy"
-            ? px >= o.price
-            : px <= o.price;
-      if (!hit) continue;
-      dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
-      fill(
-        sym,
-        o.side,
-        o.qty,
-        o.type === "limit" ? o.price : px,
-        o.note || `${o.type} order`,
-        p,
-      );
-      changed = true;
-    }
-    if (changed && bottomTab === "paper") renderPaper();
-  }
   app.priceListeners.add((sym, px) => {
-    checkOrders(sym, px);
     if (
       bottomTab === "paper" &&
       !bottomEl.classList.contains("collapsed") &&
@@ -1433,8 +1425,8 @@ export function initPanels(app) {
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
-      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${esc(p.initial)}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${esc(p.feePct)}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
-      <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price. No real money, no exchange connection."}</p>
+      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${esc(p.initial)}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${esc(p.feePct)}" style="width:80px"${replayPane() ? "" : ' disabled title="The app keeps the live account\'s commission"'}></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
+      <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price, made by the app as prices arrive, also with this page closed. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
       <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
@@ -1466,6 +1458,18 @@ export function initPanels(app) {
       const entry = type === "market" ? cur : Number($("#ppPrice").value);
       const exitSide = side === "buy" ? "sell" : "buy",
         dir = side === "buy" ? 1 : -1;
+      if (!replayPane()) {
+        // The live account: the server places it, and fills it as prices arrive.
+        const order = { symbol: sym, side, type, qty: type === "market" ? qty : amt / entry };
+        if (type !== "market") {
+          if (!(entry > 0)) return app.toast("Set a price for the order.", "err");
+          order.price = entry;
+        }
+        if (sl > 0) order.stopLoss = entry * (1 - (dir * sl) / 100);
+        if (tp > 0) order.takeProfit = entry * (1 + (dir * tp) / 100);
+        if ((await paperRoute(() => placeOrder(api.post, order))) && type !== "market") app.toast(`${type} ${side} order placed.`);
+        return;
+      }
       const addBracket = (parent = null) => {
         const oco = sl > 0 && tp > 0 ? `oco${Date.now()}` : null;
         if (sl > 0)
@@ -1525,7 +1529,8 @@ export function initPanels(app) {
         )
       )
         return;
-      app.state[replayPane() ? "replayPaper" : "paper"] = {
+      if (!replayPane()) return paperRoute(() => api.post("/api/paper/reset", { initial: Number($("#ppInit").value) || 100000 }));
+      app.state.replayPaper = {
         initial: Number($("#ppInit").value) || 100000,
         cash: Number($("#ppInit").value) || 100000,
         feePct: Number($("#ppFee").value) || 0,
@@ -1537,12 +1542,15 @@ export function initPanels(app) {
       renderPaper();
     };
     $("#ppFee").onchange = (e) => {
+      if (!replayPane()) return; // the live account's commission is the app's
       paper().feePct = Number(e.target.value) || 0;
       app.persist();
     };
     bottom.onclick = (e) => {
       const close = e.target.closest("[data-close]")?.dataset.close;
-      if (close) {
+      if (close && !replayPane()) {
+        paperRoute(() => api.post(`/api/paper/positions/${encodeURIComponent(close)}/close`, { qty: 0 }));
+      } else if (close) {
         const pos = paper().positions[close];
         const px2 = price(close) ?? pos.avg;
         fill(
@@ -1557,7 +1565,9 @@ export function initPanels(app) {
         renderPaper();
       }
       const cancel = e.target.closest("[data-cancel]")?.dataset.cancel;
-      if (cancel) {
+      if (cancel && !replayPane()) {
+        paperRoute(() => api.del(`/api/paper/orders/${encodeURIComponent(cancel)}`));
+      } else if (cancel) {
         dropOrders(paper(), (o) => o.id === cancel);
         app.persist();
         renderPaper();
@@ -1708,6 +1718,10 @@ export function initPanels(app) {
     }
     if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed"))
       renderPaper();
+  };
+  // The server changed the live account: draw it.
+  P.onPaper = () => {
+    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed") && !replayPane()) renderPaper();
   };
   P.onAlertFired = () => {
     if (sideTab === "alerts") renderAlerts();

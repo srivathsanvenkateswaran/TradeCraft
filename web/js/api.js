@@ -1,7 +1,8 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires, and the
 // `headers` they are given besides. With a timeout (ms) a request that has no answer by then fails. The
 // error of a refused request has the response's `status`, and `staleLayout` when the server said so
-// (PATCH /api/state, for charts that can't be put in a layout).
+// (PATCH /api/state, for charts that can't be put in a layout), and `paper` when it refused the page's copy
+// of the paper account, which only the server writes.
 async function req(method, url, body, { timeout, ...init } = {}) {
   if (timeout) {
     const ctl = new AbortController();
@@ -37,6 +38,7 @@ async function req(method, url, body, { timeout, ...init } = {}) {
     throw Object.assign(new Error(data?.error || data || `HTTP ${res.status}`), {
       status: res.status,
       staleLayout: data?.staleLayout === true,
+      paper: data?.paper === true,
     });
   return data;
 }

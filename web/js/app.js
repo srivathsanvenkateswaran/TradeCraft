@@ -1,4 +1,5 @@
-import { api, download, esc, ticker, exchange } from "./api.js";
+import { api, download, esc, ticker, exchange, fmtNum, fmtPrice } from "./api.js";
+import { onStateEvent, saveErrorText } from "./paperclient.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
 import { adoptInto } from "./drawings-merge.js";
@@ -134,7 +135,7 @@ class App {
       // The save merged another client's drawings into these symbols' lists: show them.
       onDrawings: (symbols) => this.showDrawings(symbols),
       onError: (e) =>
-        e.staleLayout ? this.toast(STALE_LAYOUT, "err", 3600000) : this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
+        e.staleLayout ? this.toast(STALE_LAYOUT, "err", 3600000) : this.toast(saveErrorText(e), "err", e.paper ? 3600000 : 8000),
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.saver.save();
@@ -884,6 +885,21 @@ class App {
       if ("Notification" in window && Notification.permission === "granted")
         new Notification("TradeCraft alert", { body: e.text });
       this.panels?.onAlertFired?.(e);
+    });
+    // The paper account is the server's: it fills orders as prices arrive. A change of it comes as a state
+    // event, and the page takes the account as the server has it, without sending it back.
+    es.addEventListener("state", (m) => {
+      let data;
+      try {
+        data = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      onStateEvent(this, data).catch(() => {});
+    });
+    es.addEventListener("paper", (m) => {
+      const x = JSON.parse(m.data);
+      this.toast(`Paper ${x.side} ${fmtNum(x.qty, 4)} ${ticker(x.symbol)} at ${fmtPrice(x.price)}${x.delayed ? " (delayed price)" : ""}`);
     });
   }
 
