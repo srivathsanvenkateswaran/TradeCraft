@@ -50,20 +50,8 @@ func MergeLayouts(bases []json.RawMessage, mine, theirs json.RawMessage) (merged
 	return merger{}.layouts(bases, mine, theirs)
 }
 
-// MergeLayoutsUnder is MergeLayouts for a writer whose layout the server has taken, twice at a time: two of
-// its PATCHes were under way together, the server may have taken the older one last, and theirs is what it
-// has after both. bases has what they were edits of and the layouts of those PATCHes, oldest first. A value
-// that is none of them was changed elsewhere after both, and stays: here it is the later edit. A value that
-// is one of them is the writer's own older one, and becomes mine. So with a drawing: one that theirs no
-// longer has was erased elsewhere and stays erased, unless a copy has it and a later copy doesn't, which is
-// the writer's own erasing that the server may have taken last.
-func MergeLayoutsUnder(bases []json.RawMessage, mine, theirs json.RawMessage) (merged json.RawMessage, ok bool) {
-	return merger{under: true}.layouts(bases, mine, theirs)
-}
-
-// A merger merges with one rule for a value that both sides changed: the writer's goes over theirs, or with
-// under theirs stays.
-type merger struct{ under bool }
+// A merger merges a writer's layout into theirs.
+type merger struct{}
 
 // keyDepth is how deep a value that TradeCraft doesn't know counts key by key. Below it the value counts
 // whole: nothing that the apps write is that deep, and every level costs a comparison of all that is under it.
@@ -145,19 +133,8 @@ func oneSided(bases []*node, mine, theirs *node) (*node, bool) {
 	return nil, false
 }
 
-// within is oneSided for a value with drawings in it: the charts, a chart's or a symbol's list, the lists
-// by symbol. With under, that theirs is as a copy has it doesn't make it the writer's own older value, to
-// be replaced whole: a drawing in it may have been erased elsewhere after both PATCHes, which only a look
-// at each drawing tells (list).
-func (g merger) within(bases []*node, mine, theirs *node) (*node, bool) {
-	if g.under && byMine(bases, mine) && !sameNode(mine, theirs) {
-		return nil, false
-	}
-	return oneSided(bases, mine, theirs)
-}
-
 // value is theirs with what the writer changed. Over a value that was changed elsewhere too the writer's
-// goes: its edit is the later one (with under, theirs is, and stays). A value that is an object on both
+// goes: its edit is the later one. A value that is an object on both
 // sides counts key by key, down to keyDepth, and a copy that doesn't have it counts as an empty one: the
 // sync switches, a chart's heights and its compare options are objects that a layout mostly doesn't have
 // until one side makes them.
@@ -169,12 +146,8 @@ func (g merger) valueAt(depth int, bases []*node, mine, theirs *node) json.RawMe
 	if v, ok := oneSided(bases, mine, theirs); ok {
 		return v.text()
 	}
-	both := mine
-	if g.under {
-		both = theirs
-	}
 	if depth >= keyDepth || !mine.object() || !theirs.object() || slices.ContainsFunc(bases, func(b *node) bool { return b != nil && !b.object() }) {
-		return both.text()
+		return mine.text()
 	}
 	return g.members(bases, mine, theirs, func(string) merge3 {
 		return func(bs []*node, m, t *node) json.RawMessage { return g.valueAt(depth+1, bs, m, t) }
@@ -289,7 +262,7 @@ func (g merger) draft(bs []*node, m, t *node, saved json.RawMessage) json.RawMes
 
 // symbols is value for a layout's drawings by symbol.
 func (g merger) symbols(bases []*node, mine, theirs *node) json.RawMessage {
-	if v, ok := g.within(bases, mine, theirs); ok {
+	if v, ok := oneSided(bases, mine, theirs); ok {
 		return v.text()
 	}
 	odd := func(n *node) bool { return n != nil && !n.object() }
@@ -312,7 +285,7 @@ func (g merger) symbols(bases []*node, mine, theirs *node) json.RawMessage {
 
 // panes is value for a layout's charts, by index (see MergeLayout).
 func (g merger) panes(bases []*node, mine, theirs *node) json.RawMessage {
-	if v, ok := g.within(bases, mine, theirs); ok {
+	if v, ok := oneSided(bases, mine, theirs); ok {
 		return v.text()
 	}
 	odd := func(n *node) bool { return n != nil && !n.list() }
@@ -428,14 +401,10 @@ func drawnOf(n *node) (d drawn, ok bool) {
 // doesn't, is back: the server can't tell a PATCH that added it and never arrived from one that arrived
 // before the drawing was erased elsewhere.
 //
-// With under (see MergeLayoutsUnder) a drawing that the writer has and theirs doesn't is back only when a
-// copy has it and a later copy doesn't. One that theirs has and the writer doesn't is gone when it is as a
-// copy has it, and stays when it was changed elsewhere since.
-//
 // The order is theirs, and a drawing that only the writer has goes before the one it is in front of in the
 // writer's list, or to the end.
 func (g merger) list(bases []*node, mine, theirs *node) json.RawMessage {
-	if v, ok := g.within(bases, mine, theirs); ok {
+	if v, ok := oneSided(bases, mine, theirs); ok {
 		return v.text()
 	}
 	m, okM := drawnOf(mine)
@@ -451,28 +420,24 @@ func (g merger) list(bases []*node, mine, theirs *node) json.RawMessage {
 		return g.fold(bases, mine, theirs)
 	}
 	in := make([]*node, len(bases))
-	// copies fills in with the drawing as each copy has it, and reports whether one has it and whether a
-	// copy has it that a later one doesn't.
-	copies := func(id string) (some, erased bool) {
+	// copies fills in with the drawing as each copy has it, and reports whether one has it.
+	copies := func(id string) (some bool) {
 		for i, b := range bs {
 			in[i] = b.at[id]
 			some = some || in[i] != nil
-			erased = erased || in[i] == nil && some
 		}
-		return some, erased
+		return some
 	}
 	kept := make(map[string][]byte, len(t.ids))
 	for _, id := range t.ids {
 		theirs := t.at[id]
 		mine := m.at[id]
-		some, _ := copies(id)
+		some := copies(id)
 		switch {
 		case mine == nil && !some:
 			kept[id] = theirs.raw // added elsewhere
-		case mine == nil && g.under && byTheirs(in, theirs):
-			kept[id] = theirs.raw // changed elsewhere after the writer erased it
 		case mine == nil:
-		case !some && !g.under:
+		case !some:
 			kept[id] = mine.raw
 		default:
 			kept[id] = g.value(in, mine, theirs)
@@ -490,11 +455,7 @@ func (g merger) list(bases []*node, mine, theirs *node) json.RawMessage {
 		if t.at[id] != nil {
 			continue // the writer has it, theirs has it, and the merged list doesn't: not reached
 		}
-		some, erased := copies(id)
-		switch {
-		case g.under && some && !erased:
-			continue // erased elsewhere after both PATCHes
-		case !g.under && some && !slices.Contains(in, nil) && !byMine(in, m.at[id]):
+		if copies(id) && !slices.Contains(in, nil) && !byMine(in, m.at[id]) {
 			continue // erased elsewhere, and the writer did nothing to it
 		}
 		if next == "" {
@@ -530,7 +491,7 @@ func (g merger) list(bases []*node, mine, theirs *node) json.RawMessage {
 }
 
 // fold is list for lists with drawings that have no id of their own: what the writer did to the list since
-// each copy is put over theirs, one copy after the other (MergeDrawings). It knows no under.
+// each copy is put over theirs, one copy after the other (MergeDrawings).
 func (g merger) fold(bases []*node, mine, theirs *node) json.RawMessage {
 	text := func(n *node) json.RawMessage {
 		if n == nil {

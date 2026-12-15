@@ -378,11 +378,8 @@ func TestAPackedLayoutMergesAsTheWholeOne(t *testing.T) {
 			modelEdit(r, &theirs, drafts, "t", &n)
 		}
 		layout, packed := PackLayout(mine.json(), copies)
-		for _, under := range []bool{false, true} {
+		{
 			merge := MergeLayouts
-			if under {
-				merge = MergeLayoutsUnder
-			}
 			want, ok := merge(copies, mine.json(), theirs.json())
 			if !ok {
 				t.Fatal("nothing was merged")
@@ -396,7 +393,7 @@ func TestAPackedLayoutMergesAsTheWholeOne(t *testing.T) {
 			}
 			got, ok := merge(whole, layout, theirs.json())
 			if same, err := SameJSON(got, want); !ok || err != nil || !same {
-				t.Fatalf("seed %d, under %v\n copies %s\n mine   %s\n theirs %s\n packed %s with %s\n is     %s\n want   %s", seed, under, copies, mine.json(), theirs.json(), layout, packed, got, want)
+				t.Fatalf("seed %d\n copies %s\n mine   %s\n theirs %s\n packed %s with %s\n is     %s\n want   %s", seed, copies, mine.json(), theirs.json(), layout, packed, got, want)
 			}
 		}
 	}

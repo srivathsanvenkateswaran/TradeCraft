@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,14 +54,15 @@ func TestTheStatesTransport(t *testing.T) {
 	ctx := context.Background()
 	var _ remote.Transport = c
 
+	n := numbers.Load()
 	h, err := c.Health(ctx)
-	if err != nil || h.DataDirID == "" || h.DataDir == "" || !h.DrawingsBySymbol {
+	if err != nil || h.DataDirID == "" || h.DataDir == "" || !h.DrawingsBySymbol || !h.PatchNumbers {
 		t.Fatalf("%+v, %v", h, err)
 	}
-	if err := c.Patch(ctx, []byte(`{"layout":"2","mine,yours":1,"a b&c":[1],"drawings":{"US:AAPL":[{"id":"a"}]}}`), false, ""); err != nil {
+	if err := send(c, ctx, []byte(`{"layout":"2","mine,yours":1,"a b&c":[1],"drawings":{"US:AAPL":[{"id":"a"}]}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Patch(ctx, []byte(`{"drawings":{"FX:EURUSD":[]}}`), true, ""); err != nil {
+	if err := send(c, ctx, []byte(`{"drawings":{"FX:EURUSD":[]}}`), true, ""); err != nil {
 		t.Fatal(err)
 	}
 	for want, keys := range map[string][]string{
@@ -75,14 +79,14 @@ func TestTheStatesTransport(t *testing.T) {
 		t.Errorf("the server has %s", got)
 	}
 	if got, want := rec.requests(), []string{
-		"GET /api/health", "PATCH /api/state", "PATCH /api/state keepalive",
+		"GET /api/health", fmt.Sprint("PATCH /api/state?n=", n+1), fmt.Sprint("PATCH /api/state?n=", n+2, " keepalive"),
 		"GET /api/state", "GET /api/state?keys=a+b%26c,nothing,layout", "GET /api/state?keys=",
 	}; !sameSet(got, want) {
 		t.Errorf("requests %q", got)
 	}
 
 	// What the server refuses is an error with its text.
-	if err := c.Patch(ctx, []byte(`[1]`), false, ""); err == nil || err.Error() == "" {
+	if err := send(c, ctx, []byte(`[1]`), false, ""); err == nil || err.Error() == "" {
 		t.Errorf("a patch that is no object: %v", err)
 	}
 }
@@ -107,12 +111,12 @@ func TestTheStatesErrors(t *testing.T) {
 	if _, err := c.State(ctx, nil, nil); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
-	if err := c.Patch(ctx, []byte(`{}`), false, ""); err == nil || err.Error() != "The state can't be read" {
+	if err := send(c, ctx, []byte(`{}`), false, ""); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
 	gone := errors.New("Failed to fetch")
 	c = &Client{Fetch: failing{gone}}
-	if err := c.Patch(ctx, []byte(`{}`), true, ""); err != gone {
+	if err := send(c, ctx, []byte(`{}`), true, ""); err != gone {
 		t.Errorf("%v", err)
 	}
 }
@@ -122,7 +126,7 @@ func TestTheStatesErrors(t *testing.T) {
 func TestAPagesStateOnTheServer(t *testing.T) {
 	c, srv := clientAndServer(t, nil)
 	ctx := context.Background()
-	if err := c.Patch(ctx, []byte(`{"layout":"1","watchlists":{"Main":["US:AAPL"]},"drawings":{"US:AAPL":[{"id":"a"}],"US:MSFT":[]}}`), false, ""); err != nil {
+	if err := send(c, ctx, []byte(`{"layout":"1","watchlists":{"Main":["US:AAPL"]},"drawings":{"US:AAPL":[{"id":"a"}],"US:MSFT":[]}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
 	onServer := make(chan state.Change, 8)
@@ -139,7 +143,9 @@ func TestAPagesStateOnTheServer(t *testing.T) {
 		}
 	}
 
-	page := remote.Open(ctx, remote.Options{Transport: c, After: func(time.Duration, func()) func() { return func() {} }})
+	own := *c
+	own.Fetch = httpFetcher{c.Fetch.(httpFetcher).base, "page"} // the page numbers its PATCHes from 1
+	page := remote.Open(ctx, remote.Options{Transport: &own, After: func(time.Duration, func()) func() { return func() {} }})
 	if err := page.LoadErr(); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +161,7 @@ func TestAPagesStateOnTheServer(t *testing.T) {
 	if !page.Leave() {
 		t.Fatal("a small PATCH with keepalive arrives")
 	}
-	wait(onServer, "http", "drawings", "layout")
+	wait(onServer, "http:page", "drawings", "layout")
 
 	srv.State().Update("desktop", func(st *state.State) {
 		st.Watchlists.Set("Main", []string{"US:AAPL", "US:MSFT"})
@@ -224,7 +230,7 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 	for _, late := range []string{"x", "y"} {
 		c, srv := clientAndServer(t, nil)
 		ctx := context.Background()
-		if err := c.Patch(ctx, []byte(`{"drawings":{"S":[{"id":"a"}],"T":[]}}`), false, ""); err != nil {
+		if err := send(c, ctx, []byte(`{"drawings":{"S":[{"id":"a"}],"T":[]}}`), false, ""); err != nil {
 			t.Fatal(err)
 		}
 		never := func(time.Duration, func()) func() { return func() {} } // a save is the test's Save
@@ -232,7 +238,7 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 		var said []string
 		var mu sync.Mutex
 		for _, id := range []string{"x", "y"} {
-			g := &gate{Fetcher: c.Fetch, open: make(chan struct{}), came: make(chan string, 8)}
+			g := &gate{Fetcher: httpFetcher{c.Fetch.(httpFetcher).base, "page" + id}, open: make(chan struct{}), came: make(chan string, 8)}
 			own := *c
 			own.Fetch = g
 			gates[id] = g
@@ -274,7 +280,7 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 		}
 		// The late page reads [a] and sends, and its PATCH is on its way while the other page saves.
 		pages[late].Save()
-		if path := came(late); !strings.HasPrefix(path, "/api/state?drawingsRev=") {
+		if path := came(late); !strings.HasPrefix(path, "/api/state?n=1&drawingsRev=") {
 			t.Fatalf("late %s: the PATCH went to %s", late, path)
 		}
 		close(gates[first].open)
@@ -331,10 +337,10 @@ func TestTheDrawingsRevisionOnTheServer(t *testing.T) {
 	if err != nil || rev == "" || string(drawings) != "{}" {
 		t.Fatalf("%q %s %v", rev, drawings, err)
 	}
-	if err := c.Patch(ctx, []byte(`{"drawings":{"S":[{"id":"a"}]}}`), false, rev); err != nil {
+	if err := send(c, ctx, []byte(`{"drawings":{"S":[{"id":"a"}]}}`), false, rev); err != nil {
 		t.Fatal(err)
 	}
-	err = c.Patch(ctx, []byte(`{"layout":"2","drawings":{"S":[]}}`), false, rev)
+	err = send(c, ctx, []byte(`{"layout":"2","drawings":{"S":[]}}`), false, rev)
 	if !errors.Is(err, remote.ErrDrawingsChanged) || err.Error() != "the drawings changed since this page read them" {
 		t.Fatalf("a PATCH for the revision before: %v", err)
 	}
@@ -343,7 +349,7 @@ func TestTheDrawingsRevisionOnTheServer(t *testing.T) {
 		t.Fatalf("%q after %q: %s %v", next, rev, drawings, err)
 	}
 	// Without a revision a 409 is an error like any other.
-	if err := c.Patch(ctx, []byte(`[1]`), false, ""); err == nil || errors.Is(err, remote.ErrDrawingsChanged) {
+	if err := send(c, ctx, []byte(`[1]`), false, ""); err == nil || errors.Is(err, remote.ErrDrawingsChanged) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -358,10 +364,10 @@ func TestTheStatesTransportWithLayouts(t *testing.T) {
 	if h, err := c.Health(ctx); err != nil || !h.LayoutsByID {
 		t.Fatalf("%+v, %v", h, err)
 	}
-	if err := c.Patch(ctx, []byte(`{"layoutId":"A","layouts":{"A":{"name":"a","panes":[{"symbol":"X"}]},"B":{"name":"b"},"é, ü&id=A":{"name":"odd"}}}`), false, ""); err != nil {
+	if err := send(c, ctx, []byte(`{"layoutId":"A","layouts":{"A":{"name":"a","panes":[{"symbol":"X"}]},"B":{"name":"b"},"é, ü&id=A":{"name":"odd"}}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Patch(ctx, []byte(`{"layouts":{"B":{"name":"changed"}}}`), false, ""); err != nil {
+	if err := send(c, ctx, []byte(`{"layouts":{"B":{"name":"changed"}}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
 	for want, ids := range map[string][]string{
@@ -381,16 +387,16 @@ func TestTheStatesTransportWithLayouts(t *testing.T) {
 
 	// A patch of the top-level charts is refused once the server has layouts.
 	before := string(srv.State().Raw())
-	err := c.Patch(ctx, []byte(`{"panes":[{"symbol":"Z"}]}`), false, "")
+	err := send(c, ctx, []byte(`{"panes":[{"symbol":"Z"}]}`), false, "")
 	if !errors.Is(err, remote.ErrStaleLayout) || errors.Is(err, remote.ErrDrawingsChanged) || !strings.Contains(err.Error(), "reload") {
 		t.Errorf("the refusal is %v", err)
 	}
-	if err := c.Patch(ctx, []byte(`{"drawings":{"S":[]}}`), false, "none"); !errors.Is(err, remote.ErrDrawingsChanged) || errors.Is(err, remote.ErrStaleLayout) {
+	if err := send(c, ctx, []byte(`{"drawings":{"S":[]}}`), false, "none"); !errors.Is(err, remote.ErrDrawingsChanged) || errors.Is(err, remote.ErrStaleLayout) {
 		t.Errorf("the refusal of other drawings is %v", err)
 	}
 	// A patch that the server can't read is refused, which is not "it may have arrived": the page adds no
 	// copy of a layout for it. A failure of the server's is no refusal.
-	err = c.Patch(ctx, []byte(`{"layouts":[]}`), false, "")
+	err = send(c, ctx, []byte(`{"layouts":[]}`), false, "")
 	if !errors.Is(err, remote.ErrRefused) || errors.Is(err, remote.ErrStaleLayout) || errors.Is(err, remote.ErrDrawingsChanged) {
 		t.Errorf("the refusal of a wrong shape is %v", err)
 	}
@@ -398,7 +404,55 @@ func TestTheStatesTransportWithLayouts(t *testing.T) {
 		t.Errorf("a refused patch changed the state: %s", got)
 	}
 	failing := serveFunc(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
-	if err := failing.Patch(ctx, []byte(`{}`), false, ""); err == nil || errors.Is(err, remote.ErrRefused) {
+	if err := send(failing, ctx, []byte(`{}`), false, ""); err == nil || errors.Is(err, remote.ErrRefused) {
 		t.Errorf("a 500 is %v", err)
+	}
+}
+
+// numbers has the number of the last PATCH that a test's page sent.
+var numbers atomic.Uint64
+
+// send is Patch with the next number.
+func send(c *Client, ctx context.Context, patch []byte, keepalive bool, rev string) error {
+	_, err := c.Patch(ctx, patch, keepalive, rev, numbers.Add(1))
+	return err
+}
+
+// A page numbers its PATCHes. The answer says which of them the server took, a number that comes after a
+// later one is refused as late, and an empty body asks.
+func TestPatchesAreNumbered(t *testing.T) {
+	c, srv := clientAndServer(t, nil)
+	rec := &recorder{Fetcher: c.Fetch}
+	c.Fetch = rec
+	ctx := context.Background()
+	const from = 1 << 40 // above the other tests' numbers: the page's id is the same
+	taken, err := c.Patch(ctx, []byte(`{"layout":"2"}`), false, "", from+1)
+	if took, known := taken.Took(from + 1); err != nil || !took || !known {
+		t.Fatalf("%+v, %v", taken, err)
+	}
+	taken, err = c.Patch(ctx, []byte(`{"layout":"4","after":{"`+strconv.Itoa(from+1)+`":{"layout":"8"}}}`), true, "", from+3)
+	if took, _ := taken.Took(from + 3); err != nil || !took {
+		t.Fatalf("%+v, %v", taken, err)
+	}
+	if got := string(srv.State().Get("layout")); got != `"8"` {
+		t.Errorf("the layout is %s", got)
+	}
+	if _, err := c.Patch(ctx, []byte(`{"layout":"late"}`), false, "", from+2); !errors.Is(err, remote.ErrLate) || errors.Is(err, remote.ErrRefused) {
+		t.Errorf("the late PATCH: %v", err)
+	}
+	taken, err = c.Patch(ctx, []byte(`{}`), false, "", from+4)
+	if err != nil || len(taken.Patches) != 2 || taken.Top != from+4 {
+		t.Errorf("the question: %+v, %v", taken, err)
+	}
+	if took, known := taken.Took(from + 2); took || !known {
+		t.Errorf("of the late one the server says taken %v, known %v", took, known)
+	}
+	if got := rec.requests(); len(got) != 4 || got[0] != "PATCH /api/state?n="+strconv.Itoa(from+1) || got[1] != "PATCH /api/state?n="+strconv.Itoa(from+3)+" keepalive" {
+		t.Errorf("requests %q", got)
+	}
+	// A server that doesn't say what it took is one from before the numbers: nothing counts as sent.
+	old := serveFunc(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"ok":true}`) })
+	if _, err := old.Patch(ctx, []byte(`{"layout":"2"}`), false, "", 1); err == nil {
+		t.Error("an answer without the taken numbers is no answer")
 	}
 }

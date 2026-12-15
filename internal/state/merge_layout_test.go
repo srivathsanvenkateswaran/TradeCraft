@@ -159,39 +159,3 @@ func TestMergeLayoutDraft(t *testing.T) {
 		`{"panes":[{"symbol":"D"}],"opened":1}`,
 		`{"panes":[{"symbol":"D"}],"opened":2}`)
 }
-
-// Two PATCHes of one writer were under way at a time, and the older arrived last: the server has the older
-// layout put over the newer one. The writer's layout is the newer one, and what was changed elsewhere after
-// both stays.
-func TestMergeLayoutsUnder(t *testing.T) {
-	raw := func(texts ...string) (out []json.RawMessage) {
-		for _, text := range texts {
-			out = append(out, json.RawMessage(text))
-		}
-		return out
-	}
-	const first = `{"name":"c","layout":"3s","panes":[{"symbol":"Z"}],"draft":{"layout":"s","panes":[{"symbol":"W"}]}}`
-	const second = `{"name":"b","layout":"2h","panes":[{"symbol":"X"},{"symbol":"Y"}],"active":1}`
-	// What the server has after the second and then the first, each put over what was there.
-	blend, ok := MergeLayouts(raw(`{}`), json.RawMessage(first), json.RawMessage(second))
-	if !ok {
-		t.Fatal("no blend")
-	}
-	got, ok := MergeLayoutsUnder(raw(`{}`, first, second), json.RawMessage(second), blend)
-	if same, _ := SameJSON(got, []byte(second)); !ok || !same {
-		t.Errorf("the writer's layout is %s; want its newer one, %s", got, second)
-	}
-	// Someone else renamed it and drew in it after both.
-	theirs := `{"name":"theirs","layout":"3s","panes":[{"symbol":"Z","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
-	got, _ = MergeLayoutsUnder(raw(`{}`, first, second), json.RawMessage(second), json.RawMessage(theirs))
-	want := `{"name":"theirs","layout":"2h","panes":[{"symbol":"X","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
-	if same, _ := SameJSON(got, []byte(want)); !same {
-		t.Errorf("the merged layout is %s; want %s", got, want)
-	}
-	// The same merge for an edit that isn't sent puts the writer's name over theirs.
-	got, _ = MergeLayouts(raw(`{}`, first, second), json.RawMessage(second), json.RawMessage(theirs))
-	want = `{"name":"b","layout":"2h","panes":[{"symbol":"X","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
-	if same, _ := SameJSON(got, []byte(want)); !same {
-		t.Errorf("the merged layout is %s; want %s", got, want)
-	}
-}

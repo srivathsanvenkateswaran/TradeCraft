@@ -92,9 +92,6 @@ func TestAFailedSettingsPatchSendsItsMembersAgain(t *testing.T) {
 	srv.Fail(1, errors.New("no server"))
 	srv.Set(desktopSettings)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"settings"}})
-	if got := view(s); !strings.Contains(got, `"autosave":false`) || !strings.Contains(got, `"theme":"light"`) {
-		t.Errorf("the page has %s", got)
-	}
 	settle(srv, c)
 	if got := srv.Stored(); !strings.Contains(got, `"autosave":false`) || !strings.Contains(got, `"drawingsSync":"layout"`) || !strings.Contains(got, `"theme":"light"`) {
 		t.Errorf("the server has %s", got)
@@ -104,8 +101,8 @@ func TestAFailedSettingsPatchSendsItsMembersAgain(t *testing.T) {
 
 // The page sets a member of the settings, and while that PATCH is under way sets it again and leaves, which
 // sends a second. The server takes the second first, so the older value stays there. Both were answered with
-// ok. For a key the page asks and puts its newer value back; the settings as a whole never equal an older
-// text of the page's once someone else has a member there, so the older member stayed. It counts by member.
+// The server takes the second first and refuses the first, so the newer value stays, with what someone else
+// did to the other members.
 func TestTwoSettingsPatchesInTheOtherOrder(t *testing.T) {
 	s, srv, c, said := page(t, withLayouts)
 	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(100) })
@@ -115,8 +112,9 @@ func TestTwoSettingsPatchesInTheOtherOrder(t *testing.T) {
 		t.Fatal("both are small")
 	}
 	srv.Set(`{"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":false,"autosave":false}}`)
+	s.Remote("desktop", []string{"settings"})
 	srv.LetNewest()
-	srv.Let(1)
+	srv.Let(1) // refused: the later one came first, and had the member too
 	settle(srv, c)
 	if got := srv.Stored(); !strings.Contains(got, `"bars":200`) || !strings.Contains(got, `"autosave":false`) {
 		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
@@ -127,35 +125,55 @@ func TestTwoSettingsPatchesInTheOtherOrder(t *testing.T) {
 	}
 }
 
-// The same, and before the page's question about the two is answered its user changes another setting. The
-// doubt ended with that edit, as it does for a key, whose new value goes anyway. The new PATCH has the
-// theme alone, and the older member stayed.
-func TestTwoSettingsPatchesInTheOtherOrderAndAnEdit(t *testing.T) {
-	for _, sent := range []bool{false, true} {
-		s, srv, c, _ := page(t, withLayouts)
-		s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(100) })
-		c.Advance(400 * ms)
-		s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(200) })
-		if !s.Leave() {
-			t.Fatal("both are small")
-		}
-		srv.Hold(false, true)
-		srv.LetNewest()
-		srv.Let(1)
-		s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
-		if sent {
-			srv.AnswerState(errors.New("no server"))
-			c.Advance(400 * ms)
-			srv.Let(1)
-		}
-		srv.Hold(false, false)
-		srv.AnswerState(nil)
-		settle(srv, c)
-		s.Resync()
-		settle(srv, c)
-		if got := srv.Stored(); !strings.Contains(got, `"bars":200`) || !strings.Contains(got, `"theme":"light"`) {
-			t.Errorf("the theme was sent first: %v: the server is %s\nthe PATCHes: %q", sent, got, srv.Patches())
-		}
-		same(t, "the page", view(s), srv.Stored())
+// A PATCH with the theme hangs, the page is hidden and a second PATCH takes 300 bars to the server, which
+// had 500. The user goes back to 500, and then the first PATCH times out: the page's settings are an edit
+// of what the second PATCH left there, not of what the first was made from, so 500 is sent.
+func TestASettingChangedAfterALaterPatchWasTaken(t *testing.T) {
+	s, srv, c, _ := page(t, withLayouts)
+	srv.Set(`{"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":false,"bars":500}}`)
+	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"settings"}})
+	c.Advance(sec)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	c.Advance(400 * ms)
+	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(300) })
+	if !s.Leave() {
+		t.Fatal("both are small")
+	}
+	srv.LetNewest()
+	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(500) })
+	srv.Fail(1, errors.New("timeout"))
+	settle(srv, c)
+	s.Resync()
+	settle(srv, c)
+	if got := srv.Stored(); !strings.Contains(got, `"bars":500`) || !strings.Contains(got, `"theme":"light"`) {
+		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
+	}
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// Three PATCHes at a time: the first sets a member, the second removes it, the third has another member.
+// The second comes first, the first is refused for that, and the third never arrives. The member stays
+// removed, and the third's member is sent again.
+func TestThreeSettingsPatchesAtATime(t *testing.T) {
+	s, srv, c, _ := page(t, withLayouts)
+	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(100) })
+	c.Advance(400 * ms)
+	s.Update("page", func(st *state.State) { st.Settings.Bars = nil })
+	s.Leave()
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	s.Leave()
+	if got := srv.Patches(); len(got) != 3 {
+		t.Fatalf("the PATCHes are %q", got)
+	}
+	srv.LetAt(1)
+	srv.Let(1)
+	srv.Fail(1, errors.New("no answer"))
+	settle(srv, c)
+	if got := srv.Stored(); strings.Contains(got, `"bars"`) || !strings.Contains(got, `"theme":"light"`) {
+		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
+	}
+	same(t, "the page", view(s), srv.Stored())
+	if !s.Leave() {
+		t.Error("the page isn't at rest")
 	}
 }

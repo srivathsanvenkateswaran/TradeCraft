@@ -214,24 +214,25 @@ func TestAnEditOfADeletedLayoutIsDropped(t *testing.T) {
 	isJSON(t, "N", []byte(layoutText(t, st, "N")), `{"name":"new"}`)
 }
 
-// After a PATCH that got no answer the sender doesn't know whether the server has it. It sends the layout
-// with both copies it may be an edit of, and what it took back since is taken back whichever arrived.
-func TestALayoutWithSeveralBases(t *testing.T) {
+// A layout comes with the one copy that it is an edit of. A sender that numbers its PATCHes knows which the
+// server took, so it knows that copy, and a PATCH with several is refused.
+func TestALayoutComesWithOneCopy(t *testing.T) {
 	const a = `{"name":"a","layout":"s","panes":[{"symbol":"A1"}],"active":0}`
 	const one = `{"name":"one","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"x"}]}],"active":0}`
-	for _, arrived := range []bool{false, true} {
-		st, _ := layoutsStore(t)
-		if arrived {
-			mustPatch(t, st, `{"layouts":{"A":`+one+`},"layoutsFrom":{"A":[`+a+`]}}`)
-		}
-		st.Update("desktop", func(s *State) {
-			l, _ := s.Layouts.Get("A")
-			l.Active = ptr(3)
-			s.Layouts.Set("A", l)
-		})
-		// The name is back, the drawing is gone again, and the chart has another interval.
-		mustPatch(t, st, `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","tf":"4h"}],"active":0}},"layoutsFrom":{"A":[`+a+`,`+one+`]}}`)
-		isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"s","panes":[{"symbol":"A1","tf":"4h"}],"active":3}`)
+	st, _ := layoutsStore(t)
+	mustPatch(t, st, `{"layouts":{"A":`+one+`},"layoutsFrom":{"A":[`+a+`]}}`)
+	st.Update("desktop", func(s *State) {
+		l, _ := s.Layouts.Get("A")
+		l.Active = ptr(3)
+		s.Layouts.Set("A", l)
+	})
+	// The name is back, the drawing is gone again, and the chart has another interval.
+	mustPatch(t, st, `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","tf":"4h"}],"active":0}},"layoutsFrom":{"A":[`+one+`]}}`)
+	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"s","panes":[{"symbol":"A1","tf":"4h"}],"active":3}`)
+	var p patch
+	json.Unmarshal([]byte(`{"layouts":{"A":{"name":"z"}},"layoutsFrom":{"A":[`+a+`,`+one+`]}}`), &p)
+	if err := st.Patch("http", p); !errors.Is(err, ErrBadPatch) {
+		t.Errorf("two copies: %v", err)
 	}
 }
 

@@ -324,8 +324,10 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) (Taken, error
 		patch = caseOf(patch, sender)
 	}
 	dropped, err := s.patchNow(by, patch)
-	if err == nil && sender != nil && len(patch) > 0 {
-		sender.took(dropped)
+	if sender != nil {
+		if err == nil && len(patch) > 0 {
+			sender.took(dropped)
+		}
 		s.taken.write(filepath.Join(filepath.Dir(s.file), TakenFile))
 	}
 	return sender.clone(), err
@@ -394,6 +396,7 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 		}
 		s.mu.Unlock()
 		values, written, err = resolve(from, by, patch)
+		madeAgain()
 		s.mu.Lock()
 		if err != nil {
 			return nil, s.unwrite(err) // the sender's layout is gone since
@@ -412,6 +415,9 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 	s.changed(origin, old)
 	return dropped, nil
 }
+
+// madeAgain is called when a patch has been made again without the store's lock, for a test.
+var madeAgain = func() {}
 
 // patchRounds is how often a patch is made again without the store's lock when the keys it was made from
 // changed meanwhile.

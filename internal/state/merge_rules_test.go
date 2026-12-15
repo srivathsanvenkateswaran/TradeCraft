@@ -16,14 +16,11 @@ func raws(texts ...string) (out []json.RawMessage) {
 	return out
 }
 
-// mergedFrom is MergeLayouts, or with under MergeLayoutsUnder, checked against want as JSON values.
-func mergedFrom(t *testing.T, under bool, bases []string, mine, theirs, want string) {
+// mergedFrom is MergeLayouts, checked against want as JSON values.
+func mergedFrom(t *testing.T, bases []string, mine, theirs, want string) {
 	t.Helper()
-	merge, name := MergeLayouts, "MergeLayouts"
-	if under {
-		merge, name = MergeLayoutsUnder, "MergeLayoutsUnder"
-	}
-	got, ok := merge(raws(bases...), json.RawMessage(mine), json.RawMessage(theirs))
+	const name = "MergeLayouts"
+	got, ok := MergeLayouts(raws(bases...), json.RawMessage(mine), json.RawMessage(theirs))
 	if !ok {
 		t.Fatalf("%s(%s, %s, %s) merged nothing", name, bases, mine, theirs)
 	}
@@ -52,7 +49,7 @@ func TestAnObjectThatNeitherHadCountsKeyByKey(t *testing.T) {
 	merged(t, `{}`, `{"sync":{"symbol":true}}`, `{"sync":{"symbol":false,"time":true}}`, `{"sync":{"symbol":true,"time":true}}`)
 	merged(t, `{}`, `{"sync":{"symbol":true}}`, `{"sync":7}`, `{"sync":{"symbol":true}}`)
 	// With several copies, one that has the object counts with what it has.
-	mergedFrom(t, false, []string{`{}`, `{"sync":{"symbol":true}}`},
+	mergedFrom(t, []string{`{}`, `{"sync":{"symbol":true}}`},
 		`{"sync":{"symbol":true,"time":true}}`,
 		`{"sync":{"interval":true}}`,
 		`{"sync":{"interval":true,"symbol":true,"time":true}}`)
@@ -72,27 +69,6 @@ func TestAnUndoHeldInADraftStays(t *testing.T) {
 	merged(t, base, `{"name":"a","panes":[{"symbol":"A","tf":"4h"}]}`,
 		`{"name":"a","panes":[{"symbol":"A"}],"draft":{"panes":[{"symbol":"A","tf":"4h"}]}}`,
 		`{"name":"a","panes":[{"symbol":"A","tf":"4h"}]}`)
-}
-
-// After two PATCHes at a time, what was changed elsewhere after both stays: also a drawing.
-func TestUnderADrawingChangedElsewhereStays(t *testing.T) {
-	bases := []string{`{"drawings":{"X":[]}}`, `{"drawings":{"X":[{"id":"d","color":"red"}]}}`, `{"drawings":{"X":[{"id":"d","color":"blue"}]}}`}
-	const mine = `{"drawings":{"X":[{"id":"d","color":"blue"}]}}`
-	// The server took the older PATCH last: the page's newer colour goes over its own older one.
-	mergedFrom(t, true, bases, mine, `{"drawings":{"X":[{"id":"d","color":"red"}]}}`, mine)
-	// Recoloured elsewhere after both.
-	mergedFrom(t, true, bases, mine, `{"drawings":{"X":[{"id":"d","color":"green"}]}}`, `{"drawings":{"X":[{"id":"d","color":"green"}]}}`)
-	// Deleted elsewhere after both: neither PATCH removed it, so no order of the two leaves the server without it.
-	mergedFrom(t, true, bases, mine, `{"drawings":{"X":[]}}`, `{"drawings":{"X":[]}}`)
-	// Another one added elsewhere.
-	mergedFrom(t, true, bases, mine, `{"drawings":{"X":[{"id":"d","color":"blue"},{"id":"e"}]}}`, `{"drawings":{"X":[{"id":"d","color":"blue"},{"id":"e"}]}}`)
-	// The older PATCH erased the drawing and the newer one put it back: the server may have taken them in
-	// the other order, and the page's list goes again.
-	back := []string{`{"drawings":{"X":[{"id":"d"}]}}`, `{"drawings":{"X":[]}}`, `{"drawings":{"X":[{"id":"d"}]}}`}
-	mergedFrom(t, true, back, `{"drawings":{"X":[{"id":"d"}]}}`, `{"drawings":{"X":[]}}`, `{"drawings":{"X":[{"id":"d"}]}}`)
-	// The newer PATCH erased it, the server has it from the older one: erased.
-	gone := []string{`{"panes":[{"drawings":[]}]}`, `{"panes":[{"drawings":[{"id":"d"}]}]}`, `{"panes":[{"drawings":[]}]}`}
-	mergedFrom(t, true, gone, `{"panes":[{"drawings":[]}]}`, `{"panes":[{"drawings":[{"id":"d"}]}]}`, `{"panes":[{"drawings":[]}]}`)
 }
 
 // A layout's time of opening never goes back: an edit that waited, with an older time, leaves the later one.

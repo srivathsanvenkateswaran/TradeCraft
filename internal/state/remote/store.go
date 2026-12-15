@@ -461,6 +461,7 @@ type fetcher struct {
 	want     map[part]string
 	wantAll  bool            // and the whole state
 	held     map[part]string // what to ask for once no PATCH with it is under way
+	heldAll  bool            // and the whole state
 	fetching bool
 	// foreign: the server that answered the last Resync isn't the one the page was loaded from. Its events
 	// are about another state.
@@ -740,6 +741,13 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 	}()
 	// The charts of a state without layouts, as the server had them and as the page has them: see keepCharts.
 	first := !s.state.HasLayouts()
+	if first && len(got.layouts) > 0 && slices.ContainsFunc(state.MirrorKeys(), func(k string) bool { return s.isOpen(part{name: k}) }) {
+		// The state got its first layouts elsewhere while nobody knows whether the server took the page's
+		// last edit of the charts, which decides what is left of it to put into a layout. Everything is
+		// asked for again when that is known.
+		s.heldAll = true
+		return
+	}
 	chartsSent, chartsNow := maps.Clone(s.sent.keys), s.now.keys
 	for id := range ids {
 		theirs, has := got.of(id)[id.name]
@@ -987,6 +995,7 @@ func (s *Store) patchEnded(ids []part) {
 		}
 	}
 	clear(s.held)
+	s.wantAll, s.heldAll = s.wantAll || s.heldAll, false
 	s.fetch()
 }
 

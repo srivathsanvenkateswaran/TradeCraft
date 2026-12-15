@@ -31,7 +31,7 @@ import (
 //
 // The numbers are kept beside the state, in TakenFile, so that a store that is started again still knows
 // them. Only a process that ends between writing the state and writing them leaves a patch that was taken
-// and isn't known to be; a page that asks is then told that nothing is known of it (Taken.From).
+// and isn't known to be; a page that asks is then told that nothing is known of it (Taken.Unknown).
 
 // TakenFile is the file with the numbers of the patches that the store took, by sender.
 const TakenFile = "state.taken.json"
@@ -49,6 +49,10 @@ type Taken struct {
 	// Patches wasn't taken and won't be.
 	Top     uint64       `json:"top"`
 	Patches []TakenPatch `json:"patches"` // the ones that were taken, from From on, lowest first
+	// Unknown is a pair of numbers between which the store doesn't know either: the first is the last
+	// number that a store before this one noted, and the second the first that this one saw. A patch in
+	// between may have been taken by a process that ended before it noted that.
+	Unknown [2]uint64 `json:"unknown"`
 }
 
 // A TakenPatch is one patch that the store took.
@@ -61,7 +65,7 @@ type TakenPatch struct {
 
 // Took reports whether the store took the patch with this number, and whether it knows.
 func (t Taken) Took(n uint64) (took, known bool) {
-	if n < t.From || n > t.Top {
+	if n < t.From || n > t.Top || n > t.Unknown[0] && n < t.Unknown[1] {
 		return false, false
 	}
 	return slices.ContainsFunc(t.Patches, func(p TakenPatch) bool { return p.N == n }), true
@@ -78,10 +82,13 @@ const (
 type ledger struct {
 	by     map[string]*Taken
 	recent []string // oldest first
+	// old has the senders that were read from the file and haven't sent since. The numbers between such a
+	// sender's last and its next are Taken.Unknown.
+	old map[string]bool
 }
 
 func readLedger(file string) *ledger {
-	l := &ledger{by: map[string]*Taken{}}
+	l := &ledger{by: map[string]*Taken{}, old: map[string]bool{}}
 	var stored struct {
 		Senders []struct {
 			ID string `json:"id"`
@@ -93,6 +100,7 @@ func readLedger(file string) *ledger {
 			t := s.Taken
 			l.by[s.ID] = &t
 			l.recent = append(l.recent, s.ID)
+			l.old[s.ID] = true
 		}
 	}
 	return l
@@ -130,12 +138,22 @@ func (l *ledger) seen(sender string, n uint64) (*Taken, error) {
 		l.by[sender] = t
 		if len(l.recent) > sendersKept {
 			delete(l.by, l.recent[0])
+			delete(l.old, l.recent[0])
 			l.recent = l.recent[1:]
 		}
 		return t, nil
 	}
 	if n <= t.Top {
 		return t, ErrLate
+	}
+	if l.old[sender] {
+		delete(l.old, sender)
+		if n > t.Top+1 {
+			if t.Unknown[1] <= t.From {
+				t.Unknown[0] = t.Top
+			}
+			t.Unknown[1] = n
+		}
 	}
 	t.Top = n
 	return t, nil
@@ -154,7 +172,7 @@ func (t *Taken) clone() Taken {
 	if t == nil {
 		return Taken{}
 	}
-	return Taken{t.From, t.Top, slices.Clone(t.Patches)}
+	return Taken{t.From, t.Top, slices.Clone(t.Patches), t.Unknown}
 }
 
 // TakenOf is what the store knows of a sender's patches.

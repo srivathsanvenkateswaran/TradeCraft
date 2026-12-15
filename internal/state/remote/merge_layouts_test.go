@@ -49,8 +49,7 @@ func TestEditsThatWaitedForTheServerAreMergedWhenItIsBack(t *testing.T) {
 		drawn := strings.Replace(layoutB, `{"symbol":"B1"}`, `{"symbol":"B1","drawings":[{"id":"own1"}]}`, 1)
 		srv.Set(`{"layoutId":"B","layouts":{"A":null,"B":` + drawn + `}}`)
 		if first == "the resync" {
-			s.Resync()
-			same(t, first+": the page's B", layoutOn(s, "B"), strings.Replace(drawn, `"name":"b"`, `"name":"mine too"`, 1))
+			s.Resync() // nothing of A and B is taken in before the page has asked what became of its PATCH
 		}
 		clock.Advance(5 * sec)
 		srv.Let(1)
@@ -117,7 +116,7 @@ func TestANewLayoutIsMadeOnTheServer(t *testing.T) {
 	srv.Fail(1, errors.New("no server"))
 	retitle(s, "C", "see")
 	clock.Advance(5 * sec)
-	if got := srv.Patches(); len(got) != 2 || got[1] != `{"layouts":{"C":{"name":"see"}},"layoutsFrom":{"C":[null,{"name":"c"}]}}` {
+	if got := srv.Patches(); len(got) != 2 || got[1] != `{"layouts":{"C":{"name":"see"}},"layoutsFrom":{"C":[null]}}` {
 		t.Errorf("the PATCHes are %q", got)
 	}
 	srv.Let(1)

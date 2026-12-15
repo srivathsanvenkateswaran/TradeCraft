@@ -74,7 +74,7 @@ func clientAndServer(t *testing.T, custom map[string]string) (*Client, *server.S
 			ta.Unregister("custom:" + strings.TrimSuffix(name, ".js"))
 		}
 	})
-	return &Client{Fetch: httpFetcher{srv.URL}}, s
+	return &Client{Fetch: httpFetcher{srv.URL, "testpage"}}, s
 }
 
 // The bottom bar hides the range tabs that a symbol's history doesn't fill by Chart.Reached.

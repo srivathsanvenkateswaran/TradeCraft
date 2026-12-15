@@ -93,8 +93,8 @@ func TestADeletedLayoutIsSentAsNull(t *testing.T) {
 	}
 }
 
-// As a symbol's drawings after a PATCH that failed: nobody knows what the server has of the layout, so it
-// is sent again, whatever it is by then.
+// After a PATCH without an answer the page asks whether the server took it, and its layout is then an edit
+// of the one that the server has.
 func TestAFailedLayoutPatchIsSentAgain(t *testing.T) {
 	s, srv, clock, said := page(t, withLayouts)
 	retitle(s, "A", "one")
@@ -102,10 +102,9 @@ func TestAFailedLayoutPatchIsSentAgain(t *testing.T) {
 	srv.Lose(1, errors.New("no answer")) // it arrived
 	retitle(s, "A", "a")                 // and the page's user takes the edit back
 	clock.Advance(5 * sec)
-	// The second time with both copies that the layout may be an edit of: the server's from before the
-	// PATCH that failed, and that PATCH's.
+	// The second time as an edit of the first PATCH's layout, which the server said it took.
 	one := strings.Replace(layoutA, `"name":"a"`, `"name":"one"`, 1)
-	sent(t, srv, `{`+packed("A", one, layoutA)+`}`, `{`+packed("A", layoutA, layoutA, one)+`}`)
+	sent(t, srv, `{`+packed("A", one, layoutA)+`}`, `{`+packed("A", layoutA, one)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), withLayouts)
 	same(t, "the page", view(s), withLayouts)
@@ -334,7 +333,7 @@ func TestAPageThatHasntHeardOfLayoutsAsksWhenItsPatchIsRefused(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("the PATCHes are %q", got)
 	}
-	same(t, "the PATCH", untimed(got[1]), `{"watchlists":{"Main":["X","Y"]},`+packed("A", `{"name":"a","layout":"s","panes":[{"symbol":"mine"}],"active":0}`, layoutA)+`}`)
+	same(t, "the PATCH", untimed(got[1]), `{"listsChanged":{"watchlists":{"Main":{"from":["X"],"to":["X","Y"]}}},`+packed("A", `{"name":"a","layout":"s","panes":[{"symbol":"mine"}],"active":0}`, layoutA)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() {

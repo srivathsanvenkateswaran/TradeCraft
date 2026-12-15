@@ -15,7 +15,10 @@ import (
 
 // httpFetcher is the browser's fetch for a test: it asks the server at base and sends the header that
 // writes need.
-type httpFetcher struct{ base string }
+type httpFetcher struct {
+	base string
+	page string // the page's id for the server, or "" for a request without one
+}
 
 func (f httpFetcher) Do(ctx context.Context, r Request) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, r.Method, f.base+r.Path, bytes.NewReader(r.Body))
@@ -23,6 +26,9 @@ func (f httpFetcher) Do(ctx context.Context, r Request) (int, []byte, error) {
 		return 0, nil, err
 	}
 	req.Header.Set("x-qt", "1")
+	if f.page != "" {
+		req.Header.Set("x-tc-client", f.page)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -37,7 +43,7 @@ func serveFunc(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &Client{Fetch: httpFetcher{srv.URL}}
+	return &Client{Fetch: httpFetcher{srv.URL, "testpage"}}
 }
 
 // serve answers a GET of each path with the JSON of a Go value, marshalled as the server marshals it, so

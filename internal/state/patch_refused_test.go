@@ -130,7 +130,7 @@ func TestAMergedLayoutDoesntHoldUpUpdate(t *testing.T) {
 	base := drawnList("a", 5000)
 	body := patch{
 		"layouts":     json.RawMessage(`{"A":` + layout(base+","+drawnList("m", 1)) + `}`),
-		"layoutsFrom": json.RawMessage(`{"A":[` + layout(base) + `,` + layout(base+","+drawnList("q", 1)) + `,` + layout(base+","+drawnList("z", 1)) + `]}`),
+		"layoutsFrom": json.RawMessage(`{"A":[` + layout(base+","+drawnList("q", 1)) + `]}`),
 	}
 	// wait is the longest that an Update waited while the store took a PATCH.
 	wait := func(body patch) time.Duration {

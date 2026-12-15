@@ -139,7 +139,7 @@ func TestAChartEditThatArrivedBeforeTheLayoutsWereMade(t *testing.T) {
 	srv.Lose(1, errors.New("no answer"))
 	srv.Set(`{"layoutId":"new","layouts":{"old":{"layout":"s","panes":[{"symbol":"P1","tf":"4h"}],"active":0,"opened":7},` +
 		`"new":{"layout":"s","panes":[{"symbol":"GOLD"}],"active":0,"opened":9}}}`)
-	s.RemoteChange(layoutsMade())
+	s.RemoteChange(layoutsMade("old", "new"))
 	settle(srv, c)
 	if got := srv.Stored(); !strings.Contains(got, `"layoutId":"new"`) || !strings.Contains(got, `[{"symbol":"P1","tf":"4h"}]`) {
 		t.Errorf("the server is %s", got)
@@ -200,11 +200,9 @@ func TestADrawingErasedElsewhereAfterTwoPatchesStaysErased(t *testing.T) {
 	}
 }
 
-// The same two PATCHes, taken in their order, and the page's question about them fails. The desktop app
-// erases d2, which only the second PATCH had, and the page's user renames the layout before the page has
-// heard of anything. That PATCH goes with the layouts of both as the copies it is an edit of, and the first
-// one's never had d2: the server read d2 as added since, and put it back. Both were taken, so the server
-// has had every drawing of the second, and the copies say so.
+// The same two PATCHes, taken in their order. The desktop app erases d2, which only the second PATCH had,
+// and the page's user renames the layout before the page has heard of anything. That PATCH is an edit of
+// the second one's layout, which the server said it took and which has d2: d2 stays erased.
 func TestADrawingOfTheSecondOfTwoPatchesErasedElsewhere(t *testing.T) {
 	s, srv, c, _ := page(t, withLayouts)
 	draw := func(id string) {
@@ -220,10 +218,7 @@ func TestADrawingOfTheSecondOfTwoPatchesErasedElsewhere(t *testing.T) {
 	if !s.Leave() {
 		t.Fatal("both are small")
 	}
-	srv.Hold(false, true)
 	srv.Let(2)
-	srv.AnswerState(errors.New("no server"))
-	srv.Hold(false, false)
 	srv.Set(`{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d1"}]}],"active":0}}}`)
 	retitle(s, "A", "renamed")
 	c.Advance(400 * ms)
