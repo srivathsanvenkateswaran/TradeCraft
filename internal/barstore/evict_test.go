@@ -19,6 +19,10 @@ func fill(t testing.TB, s *Store, clock *time.Time, n int) (keys []Key, bars []s
 		k := Key{"binance", fmt.Sprintf("BINANCE:S%d", i), "1h"}
 		*clock = clock.Add(time.Minute)
 		put(t, s, k, bars)
+		// As if the disk went by the test's clock: the files keep when they were last used.
+		if err := os.Chtimes(monthFile(s, k, "2026-11.bin.gz"), *clock, *clock); err != nil {
+			t.Fatal(err)
+		}
 		keys = append(keys, k)
 	}
 	return keys, bars
