@@ -46,9 +46,12 @@ type cmpItem struct {
 	sym      string
 	key      cmpKey
 	bars     []series.Candle // its own, on the chart's interval, ascending
-	provider string          // where the load's bars came from, which its feed and its pages go by
-	err      error           // why its latest load failed
-	loaded   bool            // its bars came
+	provider string          // where the load's bars came from, which its feed goes by
+	// older is where its oldest bars came from, which its pages go by: provider, or the source before it
+	// when that one's older bars were kept in front of a shorter answer (keepOlder).
+	older  string
+	err    error // why its latest load failed
+	loaded bool  // its bars came
 	// exhausted is whether the source has no bars older than the first.
 	exhausted bool
 	// given is the copy of bars the chart holds: a change of the bars makes it nil, and the next showCompares
@@ -61,6 +64,9 @@ type cmpItem struct {
 	// missing is what came after bars were found missing, and during what was put on the bars since the
 	// refresh under way was asked for: both go on the bars it brings (liveChart has the same two).
 	missing, during []live.Update
+	// moved is whether a poll came from another source than the compare's bars, or its feed said Gap without
+	// bars: it is loaded again, and its feed starts again when that load has landed.
+	moved bool
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
 	load     loader.Loader[*loaded]
@@ -151,7 +157,7 @@ func (s *Shell) resetCompare(it *cmpItem) {
 		cs.older.stop()
 		cs.paging = nil
 	}
-	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider, it.refreshing = nil, nil, nil, false, false, "", false
+	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider, it.older, it.refreshing = nil, nil, nil, false, false, "", "", false
 }
 
 // startCompareLoad asks the queue for the item's bars on its key's interval, as many as the chart asked for.
@@ -293,6 +299,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 	}
 	changed := false
 	var landed []*cmpItem // the compares that a refresh has just brought bars for
+	var again []*cmpItem  // those of them whose feed starts again, as the chart's does (applyLive)
 	for _, it := range cs.items {
 		r, ok := it.load.Take()
 		if !ok || r.Label != it.sym+" "+it.key.tf {
@@ -327,7 +334,25 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if refresh {
 			landed = append(landed, it)
 		}
-		it.bars, it.given, it.provider, it.err, it.loaded = l.data.Bars, nil, l.data.Provider, nil, true
+		other := it.provider != l.data.Provider && it.feed != nil
+		if it.moved && !other && it.feed != nil {
+			again = append(again, it)
+		}
+		older := l.data.Provider
+		if refresh {
+			var joined bool
+			if l.data.Bars, joined = keepOlderOf(it.sym, it.key.tf, it.provider, l.data.Provider, it.bars, l.data.Bars); joined {
+				older = it.older
+			}
+		}
+		it.older = older
+		it.bars, it.given, it.provider, it.err, it.loaded, it.moved = l.data.Bars, nil, l.data.Provider, nil, true, false
+		if other {
+			// Another source answered than the one whose bars the compare had: its feed starts again for
+			// that one, and what the old one brought has no place on these bars (applyLive).
+			s.startCompareFeed(it)
+			refresh = false
+		}
 		it.exhausted = l.reached || len(l.data.Bars) == 0
 		if l.dropped > 0 {
 			logf("%s on %s: %d bars without a price were left out", it.sym, it.key.tf, l.dropped)
@@ -339,6 +364,13 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 	for _, it := range cs.items {
 		if s.mergeCompareLive(gtx, it, slices.Contains(landed, it)) {
 			changed = true
+		}
+	}
+	for _, it := range again {
+		if len(it.missing) == 0 {
+			s.startCompareFeed(it)
+		} else {
+			it.moved = true // after the refresh that the missing bars ask for
 		}
 	}
 	if s.pageCompares(gtx) {
@@ -366,13 +398,24 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 		queue = slices.Concat(it.during, it.missing, queue)
 		it.during, it.missing = nil, nil
 	}
-	if !it.loaded || len(it.bars) == 0 || len(queue) == 0 && len(it.missing) == 0 {
+	if !it.loaded || len(it.bars) == 0 || len(queue) == 0 && len(it.missing) == 0 && !it.moved {
 		return false
 	}
 	from := settledBefore(it.bars, landed)
 	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
 	for _, u := range queue {
+		if u.Gap && len(u.Bars) == 0 {
+			it.moved = true // the feed was down and its last bars didn't come
+			continue
+		}
+		if u.Poll && u.Source != "" && u.Source != it.provider {
+			if !it.moved {
+				logf("compare %s on %s: %s answers now, where %s served it; loading the compare again", it.sym, it.key.tf, u.Source, it.provider)
+			}
+			it.moved = true
+			continue
+		}
 		kept, _ := cleanBars(slices.Clone(u.Bars))
 		if len(kept) == 0 {
 			continue
@@ -416,7 +459,7 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 			}
 		}
 	}
-	if len(it.missing) > 0 && !it.refreshing {
+	if (len(it.missing) > 0 || it.moved) && !it.refreshing {
 		if due := it.reloadAt.Add(reloadEvery); !it.reloadAt.IsZero() && gtx.Now.Before(due) {
 			gtx.Execute(op.InvalidateCmd{At: due})
 		} else {
@@ -449,7 +492,7 @@ func (s *Shell) pageCompares(gtx layout.Context) bool {
 				// It doesn't end where the bars start now: joined, it would leave a hole. It is asked again below,
 				// also when its source had nothing older than what is dropped here.
 				delete(cs.older.ranOut, p.series)
-			case it.provider != "" && p.provider != "" && p.provider != it.provider:
+			case it.older != "" && p.provider != "" && p.provider != it.older:
 				it.exhausted = true // another source's bars aren't a continuation
 			default:
 				page, _ := cleanBars(slices.Clone(p.bars))

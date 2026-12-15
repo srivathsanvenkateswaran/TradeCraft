@@ -121,7 +121,7 @@ func TestRequestsGoThroughTheProxy(t *testing.T) {
 	// A provider's request: the proxy is asked to tunnel to the provider's host, and refuses.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := (providerData{}).Candles(ctx, "BINANCE:BTCUSDT", "1h", 10); err == nil {
+	if _, err := (&providerData{}).Candles(ctx, "BINANCE:BTCUSDT", "1h", 10); err == nil {
 		t.Error("the proxy refused every tunnel and the candles loaded")
 	}
 	var tunnels []string

@@ -3,8 +3,11 @@ package shell
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 )
 
 const (
@@ -53,7 +57,11 @@ type liveChart struct {
 	// during is what the chart has shown since the reload under way was asked for: its answer may be from
 	// before them, so they are applied again over it (applyLive). It is kept as missing is, and empty
 	// while no reload is under way.
-	during   []live.Update
+	during []live.Update
+	// moved is whether a poll came from another source than the chart's bars (live.Update.Source), whose bars
+	// aren't shown, or the feed said Gap without bars: the chart is loaded again, and its feed starts again
+	// when that load has landed.
+	moved    bool
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
 	// quiet is whether the chart is hidden under another that is maximized: its updates ask for no frame.
@@ -134,7 +142,7 @@ func (s *Shell) stopFeed() {
 	l.gen++
 	l.queue, l.saidIt = nil, false
 	l.mu.Unlock()
-	l.held, l.missing, l.during, l.reloaded = time.Time{}, nil, nil, time.Time{}
+	l.held, l.missing, l.during, l.reloaded, l.moved = time.Time{}, nil, nil, time.Time{}, false
 	l.reloads.Stop()
 	s.queue.dropReload(s.slot)
 }
@@ -150,10 +158,31 @@ func (s *Shell) applyLive(gtx layout.Context) {
 	var updates []live.Update
 	landed := false
 	if r, ok := l.reloads.Take(); ok {
-		if landed = s.applyReload(r); landed {
+		was, moved := "", l.moved
+		if d := s.chart.Data(); d != nil {
+			was = d.Provider
+		}
+		switch landed = s.applyReload(r); {
+		case landed && s.chart.Data().Provider != was:
+			// Another source answered than the one whose bars the chart had: what the feed brought is the
+			// old source's, a stream's or a stand-in's, and has no place on these bars. The feed starts again
+			// for the source that answered. The time of the reload stays, so that two sources that take
+			// turns don't load the chart more often than bars found missing do.
+			at := l.reloaded
+			s.startFeed(s.chart.Data())
+			l.reloaded = at
+		case landed:
 			// What came while it was under way, and after the gap, goes on the reloaded bars, as if it had just
 			// arrived.
 			updates, l.missing = slices.Concat(l.during, l.missing), nil
+			if moved {
+				// The chart's own source answered after all. The other source's polls weren't shown, a Gap
+				// brought no bars, and the hub doesn't hand the same bars out twice: a new subscription gets
+				// the last bars whatever they are.
+				at := l.reloaded
+				s.startFeed(s.chart.Data())
+				l.reloaded = at
+			}
 		}
 		l.during = nil
 	}
@@ -184,7 +213,9 @@ func (s *Shell) applyLive(gtx layout.Context) {
 // Renko, line break, range bars, Kagi and point & figure.
 func rebuiltOnUpdate(t chart.Type) bool { return t.PriceOnly() || t == chart.RangeBars }
 
-// liveBars applies updates in the order they came. A socket bar more than a timeframe after the chart's
+// liveBars applies updates in the order they came. A poll that another source answered than the one that
+// served the chart's bars isn't applied at all, and the chart is loaded again (applyLive starts its feed again
+// for the source that answers then): the bars of a source that stands in are another instrument's. A socket bar more than a timeframe after the chart's
 // last bar (two below a minute, where a second without trades has no bar), or a poll (the feed's polls,
 // and the one after a socket opens) whose oldest bar is after it, means bars are missing: that update and those after it wait in missing, and the chart is
 // loaded again (reload). The rest are given to the chart, the last bar for each time, oldest first,
@@ -217,6 +248,22 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
 		// oldest time still says how far back it reaches. A poll's bars may be Data's cache, which
 		// cleanBars would write over.
+		if u.Gap && len(u.Bars) == 0 {
+			// The feed was down and couldn't get the last bars: a bar may have closed unseen.
+			if !l.moved {
+				logf("%s on %s: the stream was down and its last bars didn't come, loading the chart again", d.Symbol, d.Tf)
+			}
+			l.moved = true
+			continue
+		}
+		if u.Poll && u.Source != "" && u.Source != d.Provider {
+			// A poll that another source answered: its bars may be another instrument's.
+			if !l.moved {
+				logf("%s on %s: %s answers now, where %s served the chart; loading the chart again", d.Symbol, d.Tf, u.Source, d.Provider)
+			}
+			l.moved = true
+			continue
+		}
 		kept, _ := cleanBars(slices.Clone(u.Bars))
 		if len(kept) == 0 {
 			continue
@@ -240,7 +287,7 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 			}
 		}
 	}
-	if len(l.missing) > 0 {
+	if len(l.missing) > 0 || l.moved {
 		s.reload(gtx)
 	}
 	// The last bar for each time, oldest first.
@@ -363,7 +410,11 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	}
 	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
 	d.Shift = s.zoneShift(d)
+	if old := s.chart.Data(); old != nil && old.Symbol == d.Symbol && old.Tf == d.Tf {
+		d.Bars, _ = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
+	}
 	s.chart.ReplaceSeries(d)
+	s.live.moved = false
 	s.live.mu.Lock()
 	s.live.saidIt = false // the socket's last bar isn't on the chart any more
 	s.live.mu.Unlock()
@@ -401,3 +452,156 @@ func (s *Shell) forgetPrice(symbol string) { delete(s.prices, symbol) }
 // onBars has fn called in each frame that applied new bars to the chart, live or reloaded: the watchlist
 // draws the chart's symbol's new price from it, and the indicators are computed again (onLiveBars).
 func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }
+
+// sameWithin is how far apart two sources' prices of the same bars may be, as a share of the price, to be
+// the same stock at the same adjustment. Yahoo and Nasdaq are within a percent on a bar, also on its first
+// minute; the smallest ordinary split, three for two, is a third.
+const sameWithin = 0.05
+
+// overnightWithin is how far a session's first bars may close from the close before it and still be joined
+// to it without a bar in both. A stock seldom opens a quarter away, and the common splits are beyond it:
+// two for one is a half down, three for two a third. Smaller ones exist and are joined: five for four is a
+// fifth down, and a stock dividend of a tenth is a tenth. The chart then has a step of that size at the
+// seam which the stock never made, until the first source answers again and replaces the chart with its
+// adjusted prices.
+const overnightWithin = 0.25
+
+// nothingTraded reports whether the exchange's regular sessions have no time between end, where the chart's
+// last bar ends, and first, where the answer's first begins: the chart then missed no bar. It is false for
+// an exchange without hours and for days its tables don't cover.
+//
+// An answer whose first bar is inside a session that opened after end counts from that session's open. The
+// answer is the day's bars from its start, so a first bar minutes or an hour into the day is a thinly traded
+// stock's first trade, not bars the answer left out. TradingView keeps such a chart's history as well.
+func nothingTraded(ex sessions.Exchange, end, first int64) bool {
+	if end >= first {
+		return true
+	}
+	from, to := time.Unix(end, 0), time.Unix(first, 0)
+	if d, ok := ex.DayAt(to); ok && d.Known && !to.Before(d.Open) && to.Before(d.Close) && !from.After(d.Open) {
+		to = d.Open
+	}
+	at := to
+	for range 10 {
+		d, ok := ex.DayAt(at)
+		if !ok || !d.Known {
+			return false
+		}
+		open, shut := d.Open, d.Close
+		if open.Before(from) {
+			open = from
+		}
+		if shut.After(to) {
+			shut = to
+		}
+		if open.Before(shut) {
+			return false
+		}
+		if !d.Open.After(from) {
+			return true
+		}
+		at = d.Start.Add(-time.Nanosecond)
+	}
+	return false
+}
+
+// keepOlder is got, a reload's answer, with the chart's bars from before its first in front, when got is a
+// shorter answer for the same US stock; otherwise got. Nasdaq, which answers while Yahoo rests, has
+// today's intraday bars only, and without this a chart of 1,500 bars became one of a few.
+//
+// Only symbols of "US:" are joined: their sources all serve the stock itself, where another exchange's
+// symbol may be answered by a stand-in whose bars are another instrument's. And only when the two agree:
+// the median difference of the bars both have is within sameWithin, by their closes, and for the chart's
+// last bar, which was still forming, by the nearer of its open and its close. When no bar is at the same
+// time in both (an hour's bars start at half past at Yahoo and on the hour at Nasdaq), the two last closes
+// are compared. A split or adjusted prices on one side fail that, and the answer replaces the chart as
+// before; why then says so.
+//
+// When the chart's last bar is before the answer's first, the two are joined if the interval is an intraday
+// one, no regular session of the exchange has time between them (internal/sessions), and the answer's first
+// close is within overnightWithin of the chart's last: a chart that ended with yesterday's session keeps its
+// history under today's first bars. Otherwise the answer replaces the chart, and why says which of the two. Its last bar stays as the chart had it: one that was still forming when
+// the chart stopped, in the session's last minutes, keeps the close it had then.
+//
+// step is the interval in seconds, 0 when it isn't known. A bar of the chart's that starts before the
+// answer's first and reaches into it goes too, so that no time is covered by two bars. On an hourly chart
+// the bars before the seam then start at half past and those after it on the hour.
+func keepOlder(symbol string, step int64, old, got []series.Candle) (bars []series.Candle, why string) {
+	if !strings.HasPrefix(symbol, "US:") || len(old) == 0 || len(got) == 0 {
+		return got, ""
+	}
+	first := got[0].Time
+	if old[0].Time >= first {
+		return got, ""
+	}
+	if last := old[len(old)-1]; last.Time < first {
+		// No bar is in both. The answer may still be what comes next: today's first bars after a chart
+		// that ends with the session before.
+		if step <= 0 || step >= 86400 {
+			return got, ""
+		}
+		if !nothingTraded(sessions.For(symbol), last.Time+step, first) {
+			return got, "trading hours, or a day the calendar doesn't have, lie between the chart's last bar and its first"
+		}
+		if d := math.Abs(got[0].Close/last.Close - 1); !(d <= overnightWithin) {
+			return got, fmt.Sprintf("the price is %.0f%% from the last session's close", d*100)
+		}
+		// A bar that began before the open and reaches into the answer's first goes, as below.
+		k := len(old)
+		for k > 0 && old[k-1].Time+step > first {
+			k--
+		}
+		return slices.Concat(old[:k], got), ""
+	}
+	k := sort.Search(len(old), func(i int) bool { return old[i].Time >= first })
+	apart := func(a, b float64) float64 { return math.Abs(a/b - 1) }
+	var off []float64
+	for i, j := k, 0; i < len(old) && j < len(got); {
+		a, b := old[i], got[j]
+		switch {
+		case a.Time < b.Time:
+			i++
+		case a.Time > b.Time:
+			j++
+		default:
+			d := apart(a.Close, b.Close)
+			if i == len(old)-1 { // it was still forming
+				d = min(d, apart(a.Open, b.Open))
+			}
+			off = append(off, d)
+			i, j = i+1, j+1
+		}
+	}
+	if len(off) == 0 {
+		off = []float64{apart(old[len(old)-1].Close, got[len(got)-1].Close)}
+	}
+	slices.Sort(off)
+	if m := off[len(off)/2]; !(m <= sameWithin) {
+		return got, fmt.Sprintf("their prices are %.1f%% apart", m*100)
+	}
+	if step > 0 && step < 86400 {
+		for k > 0 && old[k-1].Time+step > first {
+			k--
+		}
+	}
+	return slices.Concat(old[:k], got), ""
+}
+
+// keepOlderOf is keepOlder for a reload of a chart whose bars were from the source was and are now from
+// now, with a line in the log when the two didn't agree. The same source's answer replaces the chart when
+// it is no shorter: a chart that was joined says the second source, whose next answer is short again.
+// joined is whether the older bars were kept.
+func keepOlderOf(symbol, tf, was, now string, old, got []series.Candle) (bars []series.Candle, joined bool) {
+	if was == now && len(got) >= len(old) {
+		return got, false
+	}
+	var step int64
+	if t, err := series.ParseTf(tf); err == nil {
+		step = t.Seconds
+	}
+	bars, why := keepOlder(symbol, step, old, got)
+	if why != "" {
+		logf("%s on %s: %s answers with %d bars where %s gave %d, and %s: the older bars go", symbol, tf, now, len(got), was, len(old), why)
+	}
+	return bars, len(bars) > len(got)
+}

@@ -403,6 +403,17 @@ func (c *Cache) Forget(key string) {
 	c.mu.Unlock()
 }
 
+// ForgetSettled drops key's answer from the cache, and leaves a fetch of it that is under way for those who
+// wait for it and for whoever asks next.
+func (c *Cache) ForgetSettled(key string) {
+	key = cacheKey(key)
+	c.mu.Lock()
+	if e, ok := c.items[key]; ok && !e.pending {
+		delete(c.items, key)
+	}
+	c.mu.Unlock()
+}
+
 // ForgetPrefix drops every entry whose key starts with prefix. One that is being fetched answers those who wait
 // for it, and isn't kept.
 func (c *Cache) ForgetPrefix(prefix string) {

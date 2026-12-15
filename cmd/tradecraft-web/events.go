@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"sync"
 	"syscall/js"
 	"time"
 
@@ -20,6 +21,66 @@ type events struct {
 	state      func(state.Change) // a "state" event of somebody else's: who changed which keys, and which layouts
 	indicators func()             // an "indicators" event
 	opened     func()             // the stream is open: at the start, and after every time it broke
+
+	// client is the page's id, which the stream is opened with so that the server can send it the live
+	// prices its charts subscribed to. live takes what happens to them, one at a time and in order.
+	client string
+	live   liveSink
+}
+
+// liveSink is the page's client of the hub's live prices (webclient.Client).
+type liveSink interface {
+	LiveOpened()
+	LiveClosed()
+	LiveEvent(data []byte)
+}
+
+// liveQueue hands the stream's "open", "error" and "live" events to a liveSink in the order they came, on
+// a goroutine of its own: a callback of the browser's may not wait, and a goroutine for each event would
+// lose their order.
+type liveQueue struct {
+	mu    sync.Mutex
+	items []liveItem
+	wake  chan struct{}
+}
+
+type liveItem struct {
+	kind byte // 'o' open, 'c' closed, 'e' an event
+	data []byte
+}
+
+func newLiveQueue(sink liveSink) *liveQueue {
+	q := &liveQueue{wake: make(chan struct{}, 1)}
+	go func() {
+		for range q.wake {
+			q.mu.Lock()
+			items := q.items
+			q.items = nil
+			q.mu.Unlock()
+			for _, it := range items {
+				switch it.kind {
+				case 'o':
+					sink.LiveOpened()
+				case 'c':
+					sink.LiveClosed()
+				default:
+					sink.LiveEvent(it.data)
+				}
+			}
+		}
+	}()
+	return q
+}
+
+// put never waits for the sink: the lock is held only to add to or take the list.
+func (q *liveQueue) put(kind byte, data []byte) {
+	q.mu.Lock()
+	q.items = append(q.items, liveItem{kind, data})
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
 }
 
 // listen opens the stream and keeps it open for as long as the page lives. Its callbacks only start
@@ -29,7 +90,19 @@ type events struct {
 // started again or the machine wakes. It gives up for good when the server answers with something that
 // isn't a stream; then the page opens a new one.
 func (e events) listen() {
-	src := js.Global().Get("EventSource").New("/api/events")
+	var q *liveQueue
+	if e.live != nil {
+		q = newLiveQueue(e.live)
+	}
+	e.listenWith(q)
+}
+
+func (e events) listenWith(q *liveQueue) {
+	path := "/api/events"
+	if e.client != "" {
+		path += "?client=" + e.client
+	}
+	src := js.Global().Get("EventSource").New(path)
 	// The stream's callbacks, which live as long as it does: until the page goes, or until the browser
 	// gives the stream up and the page opens the next one.
 	var funcs []js.Func
@@ -41,7 +114,17 @@ func (e events) listen() {
 		funcs = append(funcs, f)
 		src.Call("addEventListener", name, f)
 	}
-	on("open", func(js.Value) { go e.opened() })
+	on("open", func(js.Value) {
+		if q != nil {
+			q.put('o', nil)
+		}
+		go e.opened()
+	})
+	on("live", func(ev js.Value) {
+		if q != nil {
+			q.put('e', []byte(ev.Get("data").String()))
+		}
+	})
 	on("state", func(ev js.Value) {
 		var c struct {
 			Origin string              `json:"origin"`
@@ -55,6 +138,11 @@ func (e events) listen() {
 	})
 	on("indicators", func(js.Value) { go e.indicators() })
 	on("error", func(js.Value) {
+		// The stream broke, whether the browser tries again or not: the server has ended the page's
+		// subscriptions with it, and the charts say so until the next stream is open.
+		if q != nil {
+			q.put('c', nil)
+		}
 		const closed = 2 // EventSource.CLOSED: the browser won't try again
 		if src.Get("readyState").Int() != closed {
 			return
@@ -66,7 +154,7 @@ func (e events) listen() {
 				f.Release()
 			}
 			time.Sleep(eventsRetry)
-			e.listen()
+			e.listenWith(q)
 		}()
 	})
 }

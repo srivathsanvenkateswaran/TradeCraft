@@ -37,6 +37,7 @@ func init() {
 				Hosts:       []string{"finnhub.io"},
 				SignUp:      "https://finnhub.io/register",
 				Adds:        "Live US quotes, company news, the earnings calendar with estimates, and fundamentals",
+				Sockets:     50, // the free plan's symbols on its trades socket
 			}
 		},
 		fields: []KeyField{{Name: "key", Label: "API key", Secret: true}},
