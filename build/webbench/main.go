@@ -101,6 +101,9 @@ func open(dir string, app fs.FS, fresh bool) (*server.Server, http.Handler, erro
 	return srv, &handler{srv: srv, bars: bars, fresh: fresh}, nil
 }
 
+// gridBars is how many bars each chart of the page's grid measurements loads (cmd/tradecraft-web's gridState).
+const gridBars = 3000
+
 // handler answers what the page asks of the market itself, and leaves to the server what needs no network.
 type handler struct {
 	srv   http.Handler
@@ -130,11 +133,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		limit := providers.ParseLimit(q.Get("limit"))
 		// A grid's charts each have their own bars, as in the desktop's measured shell (fixtureData): a
-		// symbol with "~k" after it ends k quarters of the limit before the fixture's end.
+		// symbol with "~k" after it ends k quarters of a grid chart's 3,000 bars before the fixture's end.
+		// That doesn't go by the request's limit, so that a live poll of the last few bars stays in the slice.
 		end := len(h.bars)
 		if _, k, ok := strings.Cut(q.Get("symbol"), "~"); ok {
 			if i, err := strconv.Atoi(k); err == nil && i > 0 {
-				end = max(min(limit, end), end-i*limit/4)
+				end = max(min(gridBars, end), end-i*gridBars/4)
 			}
 		}
 		n := min(limit, end)
