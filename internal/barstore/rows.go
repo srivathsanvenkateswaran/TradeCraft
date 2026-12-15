@@ -50,9 +50,10 @@ func appendPacked(b []byte, cs []series.Candle) []byte {
 	return b
 }
 
-func fromPacked(cs []series.Candle, b []byte) {
+// fromPacked needs room for six numbers a bar in bits.
+func fromPacked(cs []series.Candle, b []byte, bits []uint64) {
 	n := len(cs)
-	var cols [6][blockBars]uint64
+	var cols [6][]uint64
 	column := func(col int, out []uint64) {
 		p := b[col*8*n:][:8*n]
 		p0, p1, p2, p3 := p[:n], p[n:][:n], p[2*n:][:n], p[3*n:][:n]
@@ -63,7 +64,8 @@ func fromPacked(cs []series.Candle, b []byte) {
 		}
 	}
 	for col := range cols {
-		column(col, cols[col][:n])
+		cols[col] = bits[col*n:][:n]
+		column(col, cols[col])
 	}
 	var time, last uint64
 	for i := range cs {

@@ -155,7 +155,6 @@ type stored struct {
 	bars  []series.Candle
 	spans []span
 	fresh series.Freshness
-	room  int   // at most how many bars a raw file has, by its size: only a .bin.gz's header says how many
 	n     int   // bars read, doubled ones counted each time
 	good  int64 // the end of the last whole block of the last file read
 	mixed bool  // bars isn't in order, or has a time twice
@@ -197,17 +196,26 @@ var (
 
 // read adds a month's file to d. A block that isn't whole is left out, and what comes after it is still looked
 // at. The errors are errForeign and the disk's own; a file that is damaged further on has fewer blocks.
-func (d *stored) read(f io.Reader, zipped bool, p place, m month, want scan) error {
+func (d *stored) read(f io.ReadSeeker, zipped bool, p place, m month, want scan) error {
+	size, err := f.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		return err
+	}
+	// Daily bars are many small files: the buffers are no bigger than they need to be.
+	buffer := func(most int64) int { return int(min(max(size, 1<<10), most)) }
 	disk := &failing{r: f}
 	var in io.Reader = disk
 	if zipped {
-		z, err := gzip.NewReader(bufio.NewReaderSize(disk, 256<<10))
+		z, err := gzip.NewReader(bufio.NewReaderSize(disk, buffer(256<<10)))
 		if err != nil {
 			return disk.or(errForeign)
 		}
 		in = z
 	}
-	r := bufio.NewReaderSize(in, 64<<10)
+	r := bufio.NewReaderSize(in, buffer(64<<10))
 	row := make([]byte, recordLen)
 	if _, err := io.ReadFull(r, row); err != nil {
 		return disk.or(errForeign)
@@ -216,13 +224,18 @@ func (d *stored) read(f io.Reader, zipped bool, p place, m month, want scan) err
 	if !bytes.Equal(row, header(p, m, zipped, hint)) {
 		return errForeign
 	}
+	most := int64(hint)
+	if !zipped {
+		most = size / recordLen
+	}
 	if span := min(want.to, (m+1).start()) - max(want.from, m.start()); d.bars == nil && span > 0 {
-		d.bars = make([]series.Candle, 0, min(int64(max(hint, d.room)), span/p.sec+1))
+		d.bars = make([]series.Candle, 0, min(most, span/p.sec+1))
 	}
 	seed, at := blockSeed(p, m, zipped), int64(recordLen)
 	d.good = at
 	var rest []byte
-	cs := make([]series.Candle, 0, blockBars)
+	var cs []series.Candle
+	var bits []uint64
 	for {
 		if _, err := io.ReadFull(r, row); err != nil {
 			return disk.err
@@ -265,9 +278,10 @@ func (d *stored) read(f io.Reader, zipped bool, p place, m month, want scan) err
 		if want.firstOnly {
 			return nil
 		}
-		cs = cs[:n]
+		cs = slices.Grow(cs[:0], n)[:n]
 		if zipped {
-			fromPacked(cs, rest[fresh:])
+			bits = slices.Grow(bits[:0], 6*n)[:6*n]
+			fromPacked(cs, rest[fresh:], bits)
 		} else {
 			fromRows(cs, rest[fresh:])
 		}
@@ -375,14 +389,6 @@ func readMonth(dk disk, base string, p place, m month, want scan) (d stored, bad
 	}{{gz, base + gzExt, true}, {raw, base + rawExt, false}} {
 		if x.f == nil {
 			continue
-		}
-		if !x.gz {
-			if size, err := x.f.Seek(0, io.SeekEnd); err == nil {
-				d.room = int(size / recordLen)
-			}
-			if _, err := x.f.Seek(0, io.SeekStart); err != nil {
-				return d, bad, err
-			}
 		}
 		// The freshness is in the last block of the raw file that has one.
 		w := want

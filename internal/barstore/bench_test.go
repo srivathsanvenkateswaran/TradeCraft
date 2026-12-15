@@ -37,6 +37,18 @@ func BenchmarkReadADayOfMinutes(b *testing.B) {
 	}
 }
 
+// All of a symbol's daily bars, as a chart reads them: 360 files.
+func BenchmarkReadThirtyYearsOfDays(b *testing.B) {
+	s, _ := openAt(b, b.TempDir(), 0, "2026-12-15 00:00")
+	k, from := Key{"tiingo", "US:AAPL", "1D"}, at("1996-12-15 00:00")
+	put(b, s, k, walk(from, 30*365, 86400, 1))
+	for b.Loop() {
+		if bars, _, _ := s.Read(k, from, at("2026-12-15 00:00")); len(bars) != 30*365 {
+			b.Fatal(len(bars))
+		}
+	}
+}
+
 // One closed minute, with the wait for the disk that a write is.
 func BenchmarkAppendAMinute(b *testing.B) {
 	s, _ := openAt(b, b.TempDir(), 0, "2026-12-15 00:00")

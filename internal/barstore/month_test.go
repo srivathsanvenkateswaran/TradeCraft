@@ -62,7 +62,10 @@ func TestPackedBarsAreTheSame(t *testing.T) {
 	bars[3].Open, bars[4].Close, bars[5].Volume = math.Copysign(0, -1), -37.63, math.SmallestNonzeroFloat64
 	bars[0].Time, bars[9].High = -5364662400, math.MaxFloat64
 	for _, n := range []int{0, 1, 2, 7, blockBars} {
-		for packed, fn := range map[bool]func([]series.Candle, []byte){true: fromPacked, false: fromRows} {
+		for packed, fn := range map[bool]func([]series.Candle, []byte){
+			true:  func(cs []series.Candle, b []byte) { fromPacked(cs, b, make([]uint64, 6*len(cs))) },
+			false: fromRows,
+		} {
 			b := appendRows([]byte("x"), bars[:n])
 			if packed {
 				b = appendPacked([]byte("x"), bars[:n])
