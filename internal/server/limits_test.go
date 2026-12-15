@@ -135,7 +135,11 @@ func TestFoldersAreTheHosts(t *testing.T) {
 		r.RemoteAddr = c.addr
 		w := httptest.NewRecorder()
 		s.writeErr(w, r, failed)
-		if told := strings.Contains(w.Body.String(), store.DataDir); told != (c == &host) {
+		var answer struct{ Error string } // decoded: JSON writes a Windows path's backslashes twice
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.Error == "" {
+			t.Fatalf("%v: %s", err, w.Body)
+		}
+		if told := strings.Contains(answer.Error, store.DataDir); told != (c == &host) {
 			t.Errorf("%s: %s", c.addr, w.Body)
 		}
 	}
