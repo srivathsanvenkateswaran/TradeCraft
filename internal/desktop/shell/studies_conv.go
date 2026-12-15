@@ -47,7 +47,7 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 			case l.Dots:
 				sr.Kind = chart.DotsSeries
 			default:
-				sr.Kind, sr.Breaks = chart.LineSeries, r.Breaks
+				sr.Kind, sr.Breaks, sr.Through = chart.LineSeries, r.Breaks, r.Through
 				switch l.Dash {
 				case "dashed":
 					sr.Dash = dash.Dashed(float64(l.Width))

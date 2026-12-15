@@ -83,13 +83,43 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 		start = len(b.line)
 	}
 	lo, hi := f.studyDrawn(len(s.Values))
-	for i := lo; i <= hi; i++ {
+	from, to := lo, hi
+	if len(s.Through) > 0 && lo <= hi {
+		// The line may come from a value far before the view and go to one far after it: it is cut where the
+		// values drawn begin and end.
+		if i, ok := s.beside(lo, -1, f.values(len(s.Values))); ok {
+			from = i
+		}
+		if i, ok := s.beside(hi, 1, f.values(len(s.Values))); ok {
+			to = i
+		}
+	}
+	// cut is the point at value i of the line from a to b.
+	cut := func(a, b f32.Point, i int) f32.Point {
+		x := float32(f.view.X(float64(i)) * f.ratio)
+		return f32.Pt(x, a.Y+(b.Y-a.Y)*(x-a.X)/(b.X-a.X))
+	}
+	prev := 0 // the value of b.line's last point
+	for i := from; i <= to; i++ {
 		v := s.Values[i]
+		if !finite(v) && s.throughAt(i) {
+			continue
+		}
 		if !finite(v) || s.breakAt(i) {
 			end()
 		}
 		if finite(v) {
-			b.line = append(b.line, f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(v)*f.ratio)))
+			p := f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(v)*f.ratio))
+			if n := len(b.line); n > start {
+				last := b.line[n-1]
+				if prev < lo && i > lo {
+					b.line[n-1] = cut(last, p, lo)
+				}
+				if i > hi {
+					p = cut(last, p, hi)
+				}
+			}
+			b.line, prev = append(b.line, p), i
 		}
 	}
 	end()

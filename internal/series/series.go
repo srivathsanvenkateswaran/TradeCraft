@@ -6,6 +6,7 @@ package series
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,6 +111,38 @@ func Resample(bars []Candle, tf TF) []Candle {
 	return out
 }
 
+// Late is how many seconds past the end of its interval a bar that Resample makes of bars, of the interval
+// base, may have prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half
+// past, so the 4h bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. The newest
+// bar isn't asked when none before it opens as far into base: a source may stamp it at its last trade, 15:42.
+func Late(bars []Candle, base, tf TF) int64 {
+	if base.Seconds >= 86400 || base.Seconds >= tf.Seconds {
+		return 0
+	}
+	late := int64(0)
+	if n := len(bars) - 1; n > 0 {
+		phase := bars[n].Time % base.Seconds
+		if !slices.ContainsFunc(bars[:n], func(b Candle) bool { return b.Time%base.Seconds == phase }) {
+			bars = bars[:n]
+		}
+	}
+	for _, b := range bars {
+		// The last moment of the bar is in the next bucket when the bar goes past the end of its own.
+		if next := BucketStart(b.Time+base.Seconds-1, tf); next > BucketStart(b.Time, tf) {
+			late = max(late, b.Time+base.Seconds-next)
+		}
+	}
+	return late
+}
+
+// Exact is a copy of bars that takes no more room than they need. What is kept for long should be one:
+// Resample reserves room for half its source, and a few of a long slice's bars keep all of it.
+func Exact(bars []Candle) []Candle {
+	out := make([]Candle, len(bars))
+	copy(out, bars)
+	return out
+}
+
 // NativeBase picks the largest native timeframe that divides the requested one, or "".
 func NativeBase(tf string, natives []string) string {
 	want, err := ParseTf(tf)
@@ -179,6 +212,8 @@ type Chart struct {
 	// had as many as were asked for. False says nothing: a source that sends a fixed number of bars at
 	// most, or doesn't say where it ends, leaves it so.
 	Reached bool `json:"reached,omitempty"`
+	// Late is how many seconds past the end of their interval the bars may have prices from (Late).
+	Late int64 `json:"late,omitempty"`
 	// Freshness is how current the bars are, from the serving source's declaration. Left out when zero, so a
 	// chart nobody said anything about reads as it did before.
 	Freshness Freshness `json:"freshness,omitzero"`

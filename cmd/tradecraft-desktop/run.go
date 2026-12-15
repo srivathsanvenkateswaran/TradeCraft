@@ -266,7 +266,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	if u, ok := data.(interface{ useHub(*hub.Hub) }); ok {
 		u.useHub(d.srv.Hub())
 	}
-	d.hs = &http.Server{Handler: d.srv, ReadHeaderTimeout: 10 * time.Second}
+	d.hs = d.srv.HTTPServer()
 	go func() {
 		if err := d.hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("the server for the browser stopped: %v", err)

@@ -197,7 +197,8 @@ func TestEveryBuiltinRunsOnRealData(t *testing.T) {
 					n++
 				}
 			}
-			if n == 0 {
+			// The Zig Zag's projected leg is there only when the newest bars make one.
+			if n == 0 && d.ID+"."+o.Key != "zigzag.projected" {
 				t.Errorf("%s.%s has no values", d.ID, o.Key)
 			}
 		}

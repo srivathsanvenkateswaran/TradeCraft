@@ -15,8 +15,10 @@ type Spec struct {
 	UID, ID string
 	Params  map[string]any // as JSON decodes them: numbers as float64, text as strings
 	TF      string         // "" is the chart's
-	Hidden  bool
-	Colors  map[string]string // output key to #rrggbb
+	// Live is whether bars of TF that haven't closed show: TradingView's "Wait for timeframe closes" off.
+	Live   bool
+	Hidden bool
+	Colors map[string]string // output key to #rrggbb
 	// Styles is an output's line width and style by output key (state.Indicator.Styles); an output that isn't
 	// in it keeps its own.
 	Styles map[string]LineStyle
@@ -48,6 +50,7 @@ func SpecsOf(inds []state.Indicator) []Spec {
 		if in.TF != nil {
 			sp.TF = *in.TF
 		}
+		sp.Live = in.TFWait != nil && !*in.TFWait
 		if in.Hidden != nil {
 			sp.Hidden = *in.Hidden
 		}

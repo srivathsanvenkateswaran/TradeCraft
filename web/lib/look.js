@@ -20,6 +20,13 @@ const MAX_MARGIN = 50;
 const HEX = /^#[0-9a-f]{6}$/i;
 const GRIDS = ["both", "vert", "horz", "none"];
 
+// outputColour is the colour of ind's output o: the one the user chose, when it is one, else the
+// indicator's own.
+export const outputColour = (ind, o) => {
+  const own = ind.colors?.[o.key];
+  return typeof own === "string" && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(own) ? own : String(o.color);
+};
+
 export function chartLook(look = {}, theme = {}) {
   const l = { ...LOOK_DEFAULTS, ...look };
   const colour = (v, fallback) => (HEX.test(v || "") ? v : fallback);

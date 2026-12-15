@@ -19,7 +19,7 @@ import (
 // only the server runs:
 //
 //	GET  /api/indicators/custom   [ta.Def]: their whole definitions, without calc
-//	POST /api/indicators/compute  { id, params, bars: [[time, open, high, low, close, volume]] }: the
+//	POST /api/indicators/compute  { id, params, tf, bars: [[time, open, high, low, close, volume]] }: the
 //	                              result as calc returns it, with null for a value there isn't
 //
 // A price or volume that is null is a missing value (NaN), as in the bars an indicator gets when it is
@@ -38,6 +38,7 @@ func init() {
 			var body struct {
 				ID     string         `json:"id"`
 				Params map[string]any `json:"params"`
+				Tf     string         `json:"tf"` // the bars' interval
 				Bars   [][]*float64   `json:"bars"`
 			}
 			// The longest chart, series.MaxBars bars of at most about 137 bytes each, is under 7 MB.
@@ -56,7 +57,7 @@ func init() {
 			if err := r.Context().Err(); err != nil {
 				return nil, err // the page has left, or started a newer run: nobody reads this
 			}
-			res, err := ta.Compute(body.ID, bars, body.Params)
+			res, err := ta.ComputeOn(body.ID, bars, body.Params, body.Tf)
 			if err != nil {
 				return nil, err
 			}

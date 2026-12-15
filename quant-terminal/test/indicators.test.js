@@ -83,6 +83,8 @@ test('every built-in indicator runs on real data and returns full-length series'
       assert.ok(Array.isArray(out[o.key]), `${def.id}.${o.key} missing`);
       assert.ok(out[o.key].length >= bars.length, `${def.id}.${o.key} too short`);
       const last = out[o.key].slice(0, bars.length).filter((v) => Number.isFinite(v));
+      // The Zig Zag's projected leg is there only when the newest bars make one.
+      if (o.key === 'projected') continue;
       assert.ok(last.length > 0, `${def.id}.${o.key} has no values`);
     }
   }

@@ -45,6 +45,9 @@ func col(bars []series.Candle, f func(series.Candle) float64) []float64 {
 // near is the JS tests' near(a, b, tol): |a - b| <= tol * max(1, |b|).
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol*math.Max(1, math.Abs(b)) }
 
+// same is near for series with holes: nothing is the same as nothing.
+func same(a, b, tol float64) bool { return math.IsNaN(a) && math.IsNaN(b) || near(a, b, tol) }
+
 func ok(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func mustCompute(t testing.TB, id string, bars []series.Candle, params map[string]any) *Result {
@@ -101,6 +104,21 @@ func closesToBars(cs []float64) []series.Candle {
 	out := make([]series.Candle, len(cs))
 	for i, c := range cs {
 		out[i] = series.Candle{Time: 1700000000 + int64(i)*86400, Open: c, High: c, Low: c, Close: c, Volume: 1}
+	}
+	return out
+}
+
+// fallBars is a price that falls from ten million to 3 from one bar to the next, as one adjusted for heavy reverse
+// splits does.
+func fallBars() []series.Candle {
+	out := synthBars(400, 1767571200, 86400, 5, 0, 0)
+	for i := range out {
+		k := 0.03
+		if i < 150 {
+			k = 1e5
+		}
+		b := &out[i]
+		b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k
 	}
 	return out
 }
