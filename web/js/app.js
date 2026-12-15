@@ -11,7 +11,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver, snapshot } from "./persist.js";
 import { GRIDS, chartCount, gridFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
@@ -106,6 +106,8 @@ class App {
   // ---------- persistence ----------
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
   startSaving(dataDirId) {
+    // Before the list of charts becomes the shown ones: the file may have more, beyond the grid.
+    const loaded = snapshot(this.state);
     this.collectPanes();
     const timeout = 30000;
     // The layout that this page shows, by its id, for as long as the page lives: the server puts the
@@ -113,6 +115,7 @@ class App {
     const headers = layoutHeaders(this.state);
     this.saver = new Saver({
       state: this.state,
+      loaded,
       ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.

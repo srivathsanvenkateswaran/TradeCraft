@@ -7,9 +7,10 @@
 // drawings, its pane heights, its compare options. This page doesn't take in what others change, so its
 // copy of both is as old as its tab, and sending either whole would take all of that back for one changed
 // field. So it sends the members of `settings` that its user changed, as `settingsChanged`, and by a
-// chart's index the fields that changed in it, as `panesChanged`, with null for one that is gone. The
-// server puts them into what it has (internal/state, keySettingsChanged). A server from before those keys
-// would store them as keys it doesn't know, so the page asks first (checkServer, stateChanges).
+// chart's index the fields that changed in it, as `panesChanged`, with null for one that is gone, and
+// never one of the fields that it doesn't edit (NOT_THIS_PAGES). The server puts them into what it has
+// (internal/state, keySettingsChanged). A server from before those keys would store them as keys it
+// doesn't know, so the page asks first (checkServer, stateChanges).
 //
 // The desktop app and the page at /app keep their charts in named layouts, `layouts` by id, and the
 // `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
@@ -103,6 +104,15 @@ function changes(sent, now, obj) {
   return Object.keys(out).length ? out : null;
 }
 
+// changes for a chart's fields, without those that this page never edits. Its chart has them only as the
+// tab found them, and a chart that it makes for a larger grid has none (paneLike): that says nothing about
+// the chart the server has in that place, whose own drawings, heights and compare options stay.
+function paneChanges(sent, now, pane) {
+  const out = changes(sent, now, pane);
+  for (const k of NOT_THIS_PAGES) delete out?.[k];
+  return out && Object.keys(out).length ? out : null;
+}
+
 /**
  * patch is the request's body, or null when state is as it was in the snapshot `sent`. next is state's
  * snapshot, with the charts that state no longer has as they were sent: a smaller grid shows fewer charts,
@@ -117,7 +127,7 @@ export function changedKeys(sent, state) {
   if (next.panes) {
     const was = sent.panes || [];
     next.panes.forEach((now, i) => {
-      const fields = changes(was[i] || {}, now, state.panes[i]);
+      const fields = paneChanges(was[i] || {}, now, state.panes[i]);
       if (fields) (panesChanged ||= {})[i] = fields;
     });
     next.panes = [...next.panes, ...was.slice(next.panes.length)];
@@ -192,12 +202,17 @@ const KEEPALIVE_BYTES = 60000;
  *                           this page can't delete another client's drawings
  *   onDrawings(symbols)     a save put the server's list of these symbols into state.drawings,
  *                           because it differs from what the page had: draw them again
+ *   loaded                  the snapshot of the state as it was loaded, when the page has since cut
+ *                           `panes` down to the charts it shows. The charts beyond those are still
+ *                           the server's, and one that a larger grid puts in such a place is
+ *                           compared with what the server has there
  */
 export class Saver {
-  constructor({ state, ready, patch, onError, fetchDrawings = null, onDrawings = null, delay = 400, retry = 5000, maxRetry = 60000 }) {
+  constructor({ state, ready, patch, onError, fetchDrawings = null, onDrawings = null, loaded = null, delay = 400, retry = 5000, maxRetry = 60000 }) {
     Object.assign(this, { state, ready, patch, onError, fetchDrawings, onDrawings, delay, retry, maxRetry });
     this.wait = retry; // before the next try, if one fails
     this.sent = snapshot(state); // what the server has once the PATCHes under way are done
+    if (this.sent.panes && loaded?.panes) this.sent.panes.push(...loaded.panes.slice(this.sent.panes.length));
     // Per symbol, the list the server had at this page's last save of it, or at load. The page shows
     // all of it (see adopt), so what is missing from the page's list was deleted here.
     this.drawingsBaseline = structuredClone(state?.drawings || {});

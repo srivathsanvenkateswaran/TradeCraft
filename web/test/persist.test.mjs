@@ -701,6 +701,53 @@ test("a smaller grid sends no charts, and a chart that comes back sends what dif
   assert.deepEqual(changedKeys(next, s).patch, { panesChanged: { 2: { symbol: "C", tf: "1W" } } });
 });
 
+test("a chart that comes back in a larger grid keeps what this page never edits", () => {
+  // The second chart has drawings of its own, pane heights, compare options and a sync tag, from the
+  // desktop app. The grid goes to one chart and back to two in one tab, and the new second chart is made
+  // from the first. The page sent null for all four, which deleted them.
+  const s = { ...base(), layout: "2v", panes: [
+    { symbol: "A", tf: "1h", indicators: [] },
+    { symbol: "B", tf: "1D", indicators: [{ id: "rsi", uid: "u" }], drawings: [{ id: "own1", type: "hline" }], heights: { u: 120 }, compareOpts: { X: {} }, syncGroup: "g" },
+  ] };
+  let sent = snapshot(s);
+  s.layout = "1";
+  s.panes = [s.panes[0]];
+  let { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, { layout: "1" });
+  sent = next;
+  s.layout = "2v";
+  s.panes = [s.panes[0], paneLike(s.panes[0], "4h")];
+  ({ patch, next } = changedKeys(sent, s));
+  assert.deepEqual(patch, { layout: "2v", panesChanged: { 1: { symbol: "A", tf: "4h", indicators: [] } } });
+  // And a second time nothing is left to send.
+  assert.equal(changedKeys(next, s).patch, null);
+});
+
+test("a chart beyond the grid at load is compared with what the server has of it", async (t) => {
+  // The file has a second chart, which the grid of one doesn't show. The page's list has the shown chart
+  // alone by the time it starts saving, so the stored chart wasn't in the snapshot: a larger grid sent the
+  // new chart's fields only, and the stored chart's compare and log scale stayed under them.
+  const server = { ...base(), layout: "1", panes: [
+    { symbol: "A", tf: "1h", indicators: [] },
+    { symbol: "B", tf: "1D", indicators: [], compare: ["X"], log: true, drawings: [{ id: "own1" }], heights: { u: 120 } },
+  ] };
+  const loaded = snapshot(server);
+  const state = structuredClone(server);
+  state.panes = [state.panes[0]]; // what the page shows
+  const patches = [];
+  const saver = new Saver({ state, loaded, ready: async () => {}, patch: async (patch) => { patches.push(structuredClone(patch)); }, onError: () => {} });
+  saver.changed();
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(patches, [], "showing fewer charts is no edit");
+  state.layout = "2v";
+  state.panes = [state.panes[0], paneLike(state.panes[0], "4h")];
+  saver.changed();
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(patches, [{ layout: "2v", panesChanged: { 1: { symbol: "A", tf: "4h", compare: null, log: null } } }]);
+});
+
 test("settings or panes that are no object and no list go whole, as a key", () => {
   const s = { layout: "1", settings: null, panes: null };
   const sent = snapshot(s);
