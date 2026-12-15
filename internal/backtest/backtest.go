@@ -245,9 +245,6 @@ func compute(id string, bars []series.Candle, params any) (*ta.Result, error) {
 	return ta.Compute(id, bars, p)
 }
 
-// notLengths are the built-in indicators' whole numbers that don't count bars.
-var notLengths = map[string]bool{"annual": true, "divisor": true, "rows": true, "width": true, "valueArea": true}
-
 // capLengths makes the lengths in a built-in indicator's params at most one more than there are bars. An
 // indicator has no value on any of them then, as with every greater length, and some take time or memory
 // that grows with the length. A custom indicator's numbers can mean anything and stay: its run has a limit
@@ -259,7 +256,7 @@ func capLengths(id string, bars int, p map[string]any) {
 	}
 	most := float64(bars + 1)
 	for _, in := range def.Inputs {
-		if in.Type != "int" || notLengths[in.Key] {
+		if !in.CountsBars() {
 			continue
 		}
 		v := math.NaN()

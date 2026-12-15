@@ -83,6 +83,7 @@ type Manager struct {
 
 	flightMu sync.Mutex
 	flight   *flight
+	kept     map[string]*kept // by symbol and timeframe; only a check, one at a time, uses it
 
 	loopMu sync.Mutex
 	cancel context.CancelFunc
@@ -666,14 +667,16 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 	return f.err
 }
 
-func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error) {
+// candles loads the newest limit bars, and says whether the source has none before them.
+func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
 	// Behind a chart on screen, live polls and the watchlist when a source is short.
 	ctx = providers.WithPriority(ctx, providers.PriorityAlerts)
 	if m.Candles != nil {
-		return m.Candles(ctx, symbol, tf, limit)
+		c, err := m.Candles(ctx, symbol, tf, limit)
+		return c, false, err
 	}
 	c, err := providers.GetCandles(ctx, symbol, tf, limit)
-	return c.Candles, err
+	return c.Candles, c.Reached, err
 }
 
 // UseState says which state has the watchlists. Without one, or with nil, an alert on a watchlist checks
@@ -699,14 +702,33 @@ func (m *Manager) watchlists() any {
 	return v
 }
 
+// group is the alerts that check one symbol on one timeframe, which share its bars.
+type group struct {
+	key, symbol, tf string
+	alerts          []*backtest.Object
+	needs           []Needs // by alert
+	want            int     // the bars to load: what the alert that needs the most needs
+	ask             int     // what this check asks for
+	poll            bool    // ask is the newest bars, to add to those kept
+}
+
+// settled is whether bars give every alert of g the values that a chart with a long history has on the bar it
+// goes by and the one before.
+func (g *group) settled(k *kept) bool {
+	i := len(k.bars) - 1
+	for _, n := range g.needs {
+		if !n.settled(k.bars, i, k.first) || !n.settled(k.bars, i-1, k.first) {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Manager) evaluateOnce(ctx context.Context) error {
 	lists := m.watchlists()
-	type group struct {
-		key    string
-		alerts []*backtest.Object
-	}
 	var groups []*group
 	byKey := map[string]*group{}
+	now := m.now()
 	m.mu.Lock()
 	for _, a := range m.alerts {
 		if !backtest.Truthy(backtest.Prop(a, "active")) {
@@ -731,53 +753,117 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 			symbols = []any{backtest.Prop(a, "symbol")}
 		}
 		for _, s := range symbols {
-			k := backtest.String(s) + "|" + backtest.String(backtest.Prop(a, "tf"))
+			symbol, tf := backtest.String(s), backtest.String(backtest.Prop(a, "tf"))
+			k := symbol + "|" + tf
 			g := byKey[k]
 			if g == nil {
-				g = &group{key: k}
+				g = &group{key: k, symbol: symbol, tf: tf, want: MinBars}
 				byKey[k] = g
 				groups = append(groups, g)
 			}
-			g.alerts = append(g.alerts, a)
+			n := NeedsOf(backtest.Prop(a, "indicators"), ConditionsOf(a), symbol, tf)
+			g.alerts, g.needs = append(g.alerts, a), append(g.needs, n)
+			g.want = max(g.want, n.Load(now))
 		}
 	}
 	m.mu.Unlock()
+	if m.kept == nil {
+		m.kept = map[string]*kept{}
+	}
+	for k := range m.kept {
+		if byKey[k] == nil {
+			delete(m.kept, k) // no alert checks it any more
+		}
+	}
+	// The checks that ask for few bars go first, so that a long load holds back no other alert.
+	for _, g := range groups {
+		t, _ := series.ParseTf(g.tf)
+		g.ask = m.kept[g.key].poll(t.Seconds, now, g.want)
+		if g.poll = g.ask > 0; !g.poll {
+			g.ask = g.want
+		}
+	}
+	slices.SortStableFunc(groups, func(a, b *group) int { return a.ask - b.ask })
 
+	failed := map[*backtest.Object]string{}
+	checked := map[*backtest.Object]bool{}
 	for _, g := range groups {
 		if ctx.Err() != nil {
 			break
 		}
-		parts := strings.Split(g.key, "|")
-		symbol, tf := parts[0], parts[1]
-		if tf == "" {
+		if g.tf == "" {
 			continue // JS getCandles refuses an empty timeframe; Go's would default it to 1D
 		}
-		bars, err := m.candles(ctx, symbol, tf, 400)
-		if err != nil || len(bars) < 3 {
+		k := m.bars(ctx, g)
+		if k == nil {
 			continue
 		}
 		m.mu.Lock()
-		for _, a := range g.alerts {
-			if err := m.check(a, bars, symbol); err != nil {
-				a.Set("error", err.Error())
+		for i, a := range g.alerts {
+			checked[a] = true
+			if err := m.check(a, k, g.needs[i], g.symbol); err != nil && failed[a] == "" {
+				failed[a] = err.Error()
 			}
 		}
 		m.mu.Unlock()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for a := range checked {
+		if msg := failed[a]; msg != "" {
+			a.Set("error", msg)
+		} else {
+			a.Delete("error")
+		}
+	}
 	return m.save()
 }
 
-// check evaluates one alert on one symbol's bars. Call with m.mu held.
-func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol string) error {
+// bars are g's bars for this check: those kept from the last one with the newest added, or a full load when
+// there are none, they don't join on, or they are too few for an alert and the source may have more. nil when
+// the source gave none.
+func (m *Manager) bars(ctx context.Context, g *group) *kept {
+	var k *kept
+	if g.poll {
+		k = m.kept[g.key]
+		newer, _, err := m.candles(ctx, g.symbol, g.tf, g.ask)
+		if err != nil {
+			return nil // the next check tries again, and the bars stay
+		}
+		if !k.join(newer) {
+			k = nil
+		}
+	}
+	now := m.now()
+	if k != nil && !k.first && len(k.bars) < g.want && !(k.short && now.Sub(k.loaded) < retryShort) && !g.settled(k) {
+		k = nil
+	}
+	if k == nil {
+		bars, first, err := m.candles(ctx, g.symbol, g.tf, g.want)
+		if err != nil || len(bars) < 3 {
+			delete(m.kept, g.key)
+			return nil
+		}
+		k = &kept{bars: bars, first: first, short: !first && len(bars) < g.want, loaded: now}
+	}
+	k.trim(g.want)
+	m.kept[g.key] = k
+	return k
+}
+
+// check evaluates one alert on one symbol's bars. A condition whose indicators the bars give no value on its
+// bar is neither true nor false: with match "all" the alert doesn't fire, with "any" the others may fire it, and
+// the error says why. Call with m.mu held.
+func (m *Manager) check(a *backtest.Object, k *kept, needs Needs, symbol string) error {
+	bars := k.bars
 	var inds any
 	if v := backtest.Prop(a, "indicators"); !backtest.IsNullish(v) {
 		inds = v
 	}
 	build := backtest.ConditionFn(bars, inds, nil)
+	conds := ConditionsOf(a)
 	var tests []backtest.Test
-	for _, c := range ConditionsOf(a) {
+	for _, c := range conds {
 		t, err := build(c)
 		if err != nil {
 			return err
@@ -785,21 +871,42 @@ func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol string)
 		tests = append(tests, t)
 	}
 	anyMatch := backtest.Prop(a, "match") == "any"
-	test := func(k int) (bool, error) {
-		for _, t := range tests {
-			ok, err := t(k)
+	tf := backtest.String(backtest.Prop(a, "tf"))
+	var short error
+	test := func(i int) (bool, error) {
+		some, all := false, true
+		for j, t := range tests {
+			if why := needs.Short(conds[j], bars, i, k.first, tf); why != "" {
+				if short == nil {
+					short = errors.New(why)
+				}
+				all = false
+				continue
+			}
+			ok, err := t(i)
 			if err != nil {
 				return false, err
 			}
-			if anyMatch && ok {
-				return true, nil
-			}
-			if !anyMatch && !ok {
-				return false, nil
-			}
+			some, all = some || ok, all && ok
 		}
-		return !anyMatch, nil
+		if anyMatch {
+			return some, nil
+		}
+		return all, nil
 	}
+	fired, err := m.decide(a, bars, symbol, test)
+	if err == nil && fired != nil {
+		err = fired
+	}
+	if err == nil {
+		err = short
+	}
+	return err
+}
+
+// decide fires a on its bar if test holds there and its trigger lets it. fired is the error of firing. Call with
+// m.mu held.
+func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string, test func(int) (bool, error)) (fired, err error) {
 	trigger := backtest.Prop(a, "trigger")
 	i := len(bars) - 1
 	if trigger == "oncePerBarClose" {
@@ -815,29 +922,29 @@ func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol string)
 		}
 		if trigger == "once" {
 			if last.Has(symbol) {
-				return nil
+				return nil, nil
 			}
 		} else if backtest.StrictEqual(backtest.Prop(last, symbol), barTime) {
-			return nil
+			return nil, nil
 		}
 		if ok, err := test(i); err != nil || !ok {
-			return err
+			return nil, err
 		}
 		last.Set(symbol, barTime)
-		return m.fire(a, bar, symbol)
+		return m.fire(a, bar, symbol), nil
 	}
 	if !backtest.Truthy(backtest.Prop(a, "active")) {
-		return nil
+		return nil, nil
 	}
 	if trigger != "once" && backtest.StrictEqual(backtest.Prop(a, "lastBar"), barTime) {
-		return nil
+		return nil, nil
 	}
 	ok, err := test(i)
 	if err != nil || !ok {
-		return err
+		return nil, err
 	}
 	a.Set("lastBar", barTime)
-	return m.fire(a, bar, backtest.Prop(a, "symbol"))
+	return m.fire(a, bar, backtest.Prop(a, "symbol")), nil
 }
 
 // Start runs Evaluate every interval (15 s in the app), the first time 2 s from now. A second Start

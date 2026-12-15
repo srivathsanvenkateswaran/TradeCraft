@@ -21,7 +21,7 @@ func TestALengthEndsAtTheBars(t *testing.T) {
 			}
 			capped := map[string]any{in.Key: 5000.0}
 			capLengths(def.ID, len(bars), capped)
-			if notLengths[in.Key] {
+			if !in.CountsBars() {
 				if capped[in.Key] != 5000.0 {
 					t.Errorf("%s.%s isn't a length and became %v", def.ID, in.Key, capped[in.Key])
 				}
