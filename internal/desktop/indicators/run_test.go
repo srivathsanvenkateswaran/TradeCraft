@@ -128,7 +128,7 @@ func (f *fakeLib) Get(id string) (ta.Def, bool) {
 	return d, ok
 }
 
-func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any, _ string) (*ta.Result, error) {
 	f.asked = append(f.asked, "compute "+id)
 	return f.calc[id](bars, params)
 }
@@ -375,7 +375,7 @@ func TestHigherTimeframe(t *testing.T) {
 	sp := spec("r", "rsi", map[string]any{"length": 14.0, "source": "close", "maLength": 14.0})
 	sp.TF = "4h"
 	now := func(string) int64 { return hour[len(hour)-1].Time + 3600 }
-	results, err := RunAsOf(context.Background(), Registry{}, []Spec{sp}, hour, "1h", mtf, now, nil)
+	results, err := RunAsOf(context.Background(), Registry{}, []Spec{sp}, hour, "1h", mtf, Times{AsOf: now}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

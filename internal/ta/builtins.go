@@ -458,7 +458,8 @@ func builtins() []Def {
 		},
 		{
 			ID: "hv", Name: "Historical Volatility", Group: "Volatility",
-			Inputs:  []Input{lenIn(10, ""), intIn("annual", "Periods per year (365: from the interval)", 365)},
+			Inputs: []Input{lenIn(10, ""), intIn("annual", "Periods per year", 365),
+				selIn("weekly", "Weekly and slower: 365 is", []string{"52.14", "365"}, "52.14")},
 			Outputs: []Output{line("value", "HV", "#2962ff")},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				lr := barsf(bars, func(i int, b series.Candle) float64 {
@@ -468,9 +469,10 @@ func builtins() []Def {
 					return math.Log(b.Close / bars[i-1].Close)
 				})
 				// The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
-				// TradingView's. Another number is the periods of a year as it was written.
+				// TradingView's. Another number is the periods of a year as it was written, and so is 365 for who
+				// says that it is to stay: layouts have it from before it was scaled, so it can't say so itself.
 				annual := p.Float("annual")
-				if annual == 365 && barStep(bars) > 36*3600 {
+				if annual == 365 && p.String("weekly") != "365" && stepOf(bars, p) > 36*3600 {
 					annual /= 7
 				}
 				k := math.Sqrt(annual)
@@ -1120,7 +1122,7 @@ func builtins() []Def {
 				lineW("s4", "S4", "#26a69a", 1), lineW("s5", "S5", "#26a69a", 1),
 			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				return pivotsOf(bars, p.String("type"), p.String("period")), nil
+				return pivotsOf(bars, p.String("type"), p.String("period"), stepOf(bars, p)), nil
 			},
 		},
 		{

@@ -224,7 +224,8 @@ func (rt *jsRuntime) newTA() *goja.Object {
 	return o
 }
 
-// compute(id, bars, params = {}): any indicator, built-in or custom, as its JS result object.
+// compute(id, bars, params = {}, interval): any indicator, built-in or custom, as its JS result object. interval
+// is the bars' in seconds; left out, it is the chart's when there are as many bars as calc was given.
 func (rt *jsRuntime) compute(c goja.FunctionCall) goja.Value {
 	id := c.Argument(0).String()
 	bars := rt.candles(c.Argument(1))
@@ -234,7 +235,15 @@ func (rt *jsRuntime) compute(c goja.FunctionCall) goja.Value {
 			params = m
 		}
 	}
-	res, err := ta.Compute(id, bars, params)
+	step := int64(0)
+	if v := c.Argument(3); !isNullish(v) {
+		if f := v.ToFloat(); f > 0 && f < 1<<40 {
+			step = int64(f)
+		}
+	} else if len(bars) == rt.bars {
+		step = rt.step
+	}
+	res, err := ta.ComputeStep(id, bars, params, step)
 	if err != nil {
 		panic(rt.vm.NewGoError(err))
 	}

@@ -1,6 +1,7 @@
 package ta
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -16,12 +17,24 @@ import (
 )
 
 // TestParityWithJS runs the JS engine (quant-terminal/public/lib/indicators.js) under node and the Go one
-// on the same bars and params, and compares every key of every result: series to 1e-9 relative, and
+// on the same bars, params and interval, and compares every key of every result: series to 1e-9 relative, and
 // markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on eight
 // bar sets (the generated daily bars, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars, a price
 // that falls from ten million to 3, one that stands still for a while) with defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
 // levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
+//
+// The page has a copy of that file, and of the others the two apps share. They are one text: a formula changed in
+// either copy alone fails here too.
 func TestParityWithJS(t *testing.T) {
+	for _, name := range []string{"indicators.js", "series.js", "backtest.js"} {
+		page, err := os.ReadFile(filepath.Join(refDir, "..", "web", "lib", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if old, err := os.ReadFile(filepath.Join(refDir, "public", "lib", name)); err != nil || !bytes.Equal(page, old) {
+			t.Errorf("web/lib/%s and quant-terminal/public/lib/%s aren't the same (%v): the second is compared with Go, the first is what the page runs", name, name, err)
+		}
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
@@ -47,12 +60,13 @@ func TestParityWithJS(t *testing.T) {
 		ID     string         `json:"id"`
 		Set    string         `json:"set"`
 		Params map[string]any `json:"params"`
+		Step   int64          `json:"step,omitempty"`
 	}
 	var cases []tcase
 	builtinDefs := All()[:builtinCount]
 	for _, d := range builtinDefs {
 		for _, s := range []string{"btc", "m15", "h1", "w1", "flat", "trial", "fall", "halt"} {
-			cases = append(cases, tcase{d.ID, s, map[string]any{}})
+			cases = append(cases, tcase{ID: d.ID, Set: s, Params: map[string]any{}})
 		}
 		for _, s := range []string{"btc", "m15", "flat"} {
 			bars := sets[s]
@@ -76,8 +90,18 @@ func TestParityWithJS(t *testing.T) {
 					vals = []any{mid, mid + 1, 1, bars[len(bars)-1].Time + 86400}
 				}
 				for _, v := range vals {
-					cases = append(cases, tcase{d.ID, s, map[string]any{in.Key: v}})
+					cases = append(cases, tcase{ID: d.ID, Set: s, Params: map[string]any{in.Key: v}})
 				}
+			}
+		}
+	}
+
+	// Those that go by the interval, told one that isn't the bars' own, and on Renko bars.
+	sets["renko"], _ = series.Renko(sets["h1"], 0)
+	for _, id := range []string{"hv", "pivots"} {
+		for _, s := range []string{"h1", "w1", "renko"} {
+			for _, step := range []int64{0, 60, 900, 3600, 86400, 604800} {
+				cases = append(cases, tcase{ID: id, Set: s, Params: map[string]any{}, Step: step})
 			}
 		}
 	}
@@ -128,7 +152,7 @@ func TestParityWithJS(t *testing.T) {
 	for k, c := range cases {
 		want := js.Results[k]
 		name := fmt.Sprintf("%s/%s%v", c.ID, c.Set, c.Params)
-		got, err := Compute(c.ID, sets[c.Set], c.Params)
+		got, err := ComputeStep(c.ID, sets[c.Set], c.Params, c.Step)
 		if msg, threw := want["error"]; threw {
 			if err == nil {
 				t.Errorf("%s: JS throws %q, Go doesn't", name, msg)

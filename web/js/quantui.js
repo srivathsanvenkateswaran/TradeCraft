@@ -16,7 +16,7 @@ export function mountQuantChecks(el, result) {
     btn.textContent = "Checking…";
     setTimeout(() => {
       try {
-        out.innerHTML = render(quantChecks(result.bars, result.strat, { subBars: result.subBars }));
+        out.innerHTML = render(quantChecks(result.bars, result.strat, { subBars: result.subBars, step: result.step }));
       } catch (err) {
         out.innerHTML = `<p class="down">${esc(err.message)}</p>`;
       }

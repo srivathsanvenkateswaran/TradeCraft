@@ -371,6 +371,7 @@ export class ChartPane {
       this.provider = r.provider;
       this.notes = r.notes || [];
       this.bars = r.candles;
+      this.late = r.late || 0;
       this.mtf = {};
       this.replay = null;
       this.el.querySelector(".replay-bar")?.remove();
@@ -549,7 +550,7 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
-    const src = String(ind.params?.source || "");
+    const src = String(ind.params?.source || ""), step = parseTf(this.cfg.tf).seconds;
     if (ind.tf && ind.tf !== this.cfg.tf) {
       const h = this.mtf[ind.tf];
       if (!h) { this.loadMtf(ind.tf); return { pending: true }; }
@@ -558,20 +559,22 @@ export class ChartPane {
       if (this.replay && bars.length) {
         // replay: only higher-timeframe bars that had finished by the replayed bar
         asOf = barEnd(bars.at(-1).time, this.cfg.tf);
-        hb = hb.filter((x) => barEnd(x.time, ind.tf) <= asOf);
+        // A whole bar has whatever prices came after its interval, so what had closed by the last of them shows.
+        asOf += this.late || 0;
+        hb = hb.filter((x) => barEnd(x.time, ind.tf) + (h.late || 0) <= asOf);
       }
       if (!hb.length) return {};
-      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, { wait: ind.tfWait !== false, asOf });
+      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params, parseTf(ind.tf).seconds);
+      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, { wait: ind.tfWait !== false, asOf, late: h.late, chartLate: this.late });
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
       const from = this.indResults[uid], vals = (from?.known || from)?.[key];
       if (!Array.isArray(vals)) return { error: "Its source indicator is missing" };
       const synth = bars.map((x, i) => { const v = vals[i]; return { ...x, open: v, high: v, low: v, close: v }; });
-      return compute(ind.id, synth, { ...ind.params, source: "close" });
+      return compute(ind.id, synth, { ...ind.params, source: "close" }, step);
     }
-    return compute(ind.id, bars, ind.params);
+    return compute(ind.id, bars, ind.params, step);
   }
 
   async loadMtf(tf) {
@@ -582,7 +585,7 @@ export class ChartPane {
       if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
       const asked = Date.now();
       const r = await api.candles(this.cfg.symbol, tf, 2000);
-      this.mtf[tf] = { bars: r.candles, at: Date.now(), asked };
+      this.mtf[tf] = { bars: r.candles, late: r.late || 0, at: Date.now(), asked };
     } catch (e) {
       this.mtf[tf] = { error: e.message, at: Date.now() };
     }

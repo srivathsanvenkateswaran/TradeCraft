@@ -181,3 +181,61 @@ func TestPivotPointsByTypeAndInterval(t *testing.T) {
 		}
 	}
 }
+
+// A layout that has 365 from before it was scaled can't say that it is to stay; the other input does.
+func TestHistoricalVolatilityKeepsA365ThatWasChosen(t *testing.T) {
+	bars := synthBars(200, time.Date(2020, 1, 6, 0, 0, 0, 0, time.UTC).Unix(), 7*86400, 4, 0, 0)
+	last := func(params map[string]any) float64 {
+		v := mustCompute(t, "hv", bars, params).Get("value")
+		return v[len(v)-1]
+	}
+	scaled, kept := last(map[string]any{"annual": 365.0}), last(map[string]any{"annual": 365.0, "weekly": "365"})
+	if !same(last(nil), scaled, 1e-12) || !same(kept, scaled*math.Sqrt(7), 1e-12) {
+		t.Errorf("left alone %v, 365 saved %v, 365 chosen %v", last(nil), scaled, kept)
+	}
+	if v := last(map[string]any{"annual": 52.0, "weekly": "365"}); !same(v, kept*math.Sqrt(52.0/365), 1e-12) {
+		t.Errorf("52 gives %v", v)
+	}
+}
+
+// Without an interval the gaps under a minute don't count, and with one the bars' times don't at all.
+func TestTheIntervalOfBarsASecondApart(t *testing.T) {
+	var at []int64
+	for d := range int64(60) {
+		for k := range 1 + d%4 {
+			at = append(at, 1_700_006_400+d*3600+k)
+		}
+	}
+	bars := synthBars(len(at), 0, 1, 3, 0, 0)
+	for i := range bars {
+		bars[i].Time = at[i]
+	}
+	if s := barStep(bars); s <= 3500 || s > 3600 {
+		t.Errorf("an hour's bricks are %d s apart", s)
+	}
+	if s := barStep(bars[2:3]); s != 86400 {
+		t.Errorf("one bar: %d", s)
+	}
+	if s := barStep(synthBars(50, 1_700_006_400, 5, 3, 0, 0)); s != 60 {
+		t.Errorf("bars of 5 seconds: %d", s)
+	}
+	var told []int64
+	calc := func(b []series.Candle, p Params) (*Result, error) {
+		told = append(told, p.Step())
+		if in := p.Inputs(); len(in) != 0 {
+			t.Errorf("the inputs have %v", in)
+		}
+		return value(nans(len(b)))
+	}
+	if _, err := RegisterSpec(map[string]any{"id": "custom:step", "name": "Step", "outputs": []any{map[string]any{"key": "value"}}, "calc": CalcFunc(calc)}); err != nil {
+		t.Fatal(err)
+	}
+	defer Unregister("custom:step")
+	told = nil // the check's own run
+	Compute("custom:step", bars, nil)
+	ComputeOn("custom:step", bars, nil, "4h")
+	ComputeOn("custom:step", bars, nil, "nonsense")
+	if fmt.Sprint(told) != "[0 14400 0]" {
+		t.Errorf("told %v", told)
+	}
+}

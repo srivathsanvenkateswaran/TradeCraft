@@ -395,11 +395,11 @@ func pivotLevelsOf(typ string, o, h, l, c, open float64) [len(pivotKeys)]float64
 
 // pivotsOf is Pivot Points Standard: each period's levels come from the period before it. The automatic period
 // is the one TradingView's help page gives for the chart's interval. The first period counts only when the first
-// bar opens it: the bars before the history may have had its high or low.
-func pivotsOf(bars []series.Candle, typ, period string) *Result {
+// bar opens it: the bars before the history may have had its high or low. step is the chart's interval in seconds.
+func pivotsOf(bars []series.Candle, typ, period string, step int64) *Result {
 	per := period
 	if per == "auto" {
-		switch step := barStep(bars); {
+		switch {
 		case step <= 900:
 			per = "day"
 		case step < 20*3600: // a day in which the clocks change may have 23 hours

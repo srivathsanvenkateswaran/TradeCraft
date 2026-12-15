@@ -797,14 +797,17 @@ func PeriodKey(t int64, period string) string {
 	return "w" + strconv.FormatInt(floorDiv64(floorDiv64(t, 86400)+3, 7), 10)
 }
 
-// barStep is the seconds between bars, the second smallest gap there is: nights and weekends, holes and the start
-// of the history make gaps longer, and only one may be shorter, a newest bar a provider puts under the time of its
-// last trade. A day when there are no two bars.
+// barStep is the seconds between bars for a calc that wasn't told their interval: the second smallest gap there
+// is. Nights and weekends, holes and the start of the history make gaps longer, and only one may be shorter, a
+// newest bar a provider puts under the time of its last trade. Gaps under a minute don't count: Renko and range
+// bars made from one bar are a second apart. A day when there are no two bars, a minute when all are closer.
 func barStep(bars []series.Candle) int64 {
-	low, next := int64(math.MaxInt64), int64(math.MaxInt64)
+	low, next, close := int64(math.MaxInt64), int64(math.MaxInt64), false
 	for i := 1; i < len(bars); i++ {
 		switch d := bars[i].Time - bars[i-1].Time; {
 		case d <= 0:
+		case d < 60:
+			close = true
 		case d < low:
 			low, next = d, low
 		case d < next:
@@ -812,12 +815,22 @@ func barStep(bars []series.Candle) int64 {
 		}
 	}
 	switch {
+	case low == math.MaxInt64 && close:
+		return 60
 	case low == math.MaxInt64:
 		return 86400
 	case next == math.MaxInt64 || len(bars) < 4:
 		return low
 	}
 	return next
+}
+
+// stepOf is the interval of bars in seconds: what the calc was told, or what the bars look like.
+func stepOf(bars []series.Candle, p Params) int64 {
+	if s := p.Step(); s > 0 {
+		return s
+	}
+	return barStep(bars)
 }
 
 // periodNum is PeriodKey as a number, for comparing keys in loops without building strings. Keys of

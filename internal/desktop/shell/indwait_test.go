@@ -133,3 +133,84 @@ func TestTheWaitBoxInTheSettings(t *testing.T) {
 		t.Errorf("waiting again, the EMA is %v", in)
 	}
 }
+
+// A stock's 4h bars are built from 1h bars that open at half past. Each 4h close is on the chart bar that had that
+// price, on the live chart and in a replay, and on no bar before it.
+func TestABuiltTimeframeClosesWithItsLastHour(t *testing.T) {
+	four := series.Resample(openBars, series.MustParseTf("4h"))
+	// Each hour in quarters, of which only the last has its close.
+	var quarters []series.Candle
+	for _, b := range openBars {
+		for q := range int64(4) {
+			c := b
+			if c.Time += q * 900; q < 3 {
+				c.Close = b.Open
+			}
+			quarters = append(quarters, c)
+		}
+	}
+	for _, chart := range []string{"15m", "1h", "2h"} {
+		shown := openBars
+		// The 4h bar that has the hour or quarter that opens at t.
+		bucket := func(t int64) int64 { return ((t-1800)/3600*3600 + 1800) / 14400 }
+		late := map[string]int64{"4h": 1800}
+		switch chart {
+		case "15m":
+			shown = quarters
+		case "2h":
+			shown, late[chart] = series.Resample(openBars, series.MustParseTf(chart)), 1800
+			bucket = func(t int64) int64 { return t / 14400 }
+		}
+		setup := func(f *fakeData) {
+			f.tfBars, f.late = map[string][]series.Candle{"1h": openBars, chart: shown, "4h": four}, late
+		}
+		ts := replayShell(t, `{"panes":[{"symbol":"A:ONE","tf":"`+chart+`","indicators":[{"uid":"c1","id":"sma","params":{"length":1},"tf":"4h"},{"uid":"c2","id":"sma","params":{"length":1},"tf":"4h","tfWait":false}]}]}`, setup)
+		check := func(how string, n int) {
+			t.Helper()
+			for deadline := time.Now().Add(5 * time.Second); studyByID(t, ts.slots[0].chart, "c1").Pending && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+				waitReplay(t, ts)
+			}
+			v, seen := studyByID(t, ts.slots[0].chart, "c1").Series[0].Values, 0
+			for i, b := range shown[:n] {
+				// The bar that has the last hour of its 4h bar, which closes it.
+				end := i+1 < len(shown) && bucket(b.Time) != bucket(shown[i+1].Time)
+				if end {
+					seen++
+				}
+				if finiteAt(v, i) != end || end && v[i] != b.Close {
+					t.Fatalf("%s, %s: bar %d of %v has %v, its close is %v", chart, how, i, time.Unix(b.Time, 0).UTC(), v[i], b.Close)
+				}
+			}
+			if seen < 10 {
+				t.Errorf("%s, %s: %d values", chart, how, seen)
+			}
+			// Without the wait, a bar in a replay shows the last 4h close there was, and none to come.
+			last := math.NaN()
+			for i := range n {
+				if finiteAt(v, i) {
+					last = v[i]
+				}
+			}
+			if w := studyByID(t, ts.slots[0].chart, "c2").Series[0].Values; how == "replay" && w[n-1] != last {
+				t.Fatalf("%s: without the wait, bar %d of %v has %v, the last close is %v", chart, n-1, time.Unix(shown[n-1].Time, 0).UTC(), w[n-1], last)
+			}
+		}
+		waitReplay(t, ts)
+		check("live", len(shown)-1)
+		ts.startAt(0, 200)
+		waitReplay(t, ts)
+		for range 20 {
+			cut, ok := ts.cutOf(0)
+			if !ok {
+				t.Fatal("the chart left the replay")
+			}
+			n := 0
+			for n < len(shown) && shown[n].Time <= cut {
+				n++
+			}
+			check("replay", n)
+			ts.forward(t)
+		}
+	}
+}

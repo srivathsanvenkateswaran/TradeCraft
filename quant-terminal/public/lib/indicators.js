@@ -1148,20 +1148,31 @@ export const INDICATORS = [
       len(10),
       {
         key: "annual",
-        label: "Periods per year (365: from the interval)",
+        label: "Periods per year",
         type: "int",
         default: 365,
       },
+      {
+        key: "weekly",
+        label: "Weekly and slower: 365 is",
+        type: "select",
+        options: ["52.14", "365"],
+        default: "52.14",
+      },
     ],
     outputs: [line("value", "HV", "#2962ff")],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step) => {
       const lr = bars.map((b, i) =>
         i ? Math.log(b.close / bars[i - 1].close) : N,
       );
       // The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
-      // TradingView's. Another number is the periods of a year as it was written.
-      const annual =
-        p.annual === 365 && barStep(bars) > 36 * 3600 ? 365 / 7 : p.annual;
+      // TradingView's. Another number is the periods of a year as it was written, and so is 365 for who says
+      // that it is to stay: layouts have it from before it was scaled, so it can't say so itself.
+      const scaled =
+        p.annual === 365 &&
+        p.weekly !== "365" &&
+        (step || barStep(bars)) > 36 * 3600;
+      const annual = scaled ? 365 / 7 : p.annual;
       return {
         value: stdev(lr, p.length).map((v) => 100 * v * Math.sqrt(annual)),
       };
@@ -2174,7 +2185,8 @@ export const INDICATORS = [
       line("s4", "S4", "#26a69a", { lineWidth: 1 }),
       line("s5", "S5", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p) => pivotsOf(bars, p.type, p.period),
+    calc: (bars, p, _, step) =>
+      pivotsOf(bars, p.type, p.period, step || barStep(bars)),
   },
   {
     id: "pdhl",
@@ -2896,21 +2908,24 @@ function zigzagOf(bars, deviation, depth, project) {
   return { value, projected };
 }
 
-// The seconds between bars, the second smallest gap there is: nights and weekends, holes and the start of the
-// history make gaps longer, and only one may be shorter, a newest bar a provider puts under the time of its last
-// trade. A day when there are no two bars.
+// The seconds between bars for a calc that wasn't told their interval: the second smallest gap there is. Nights
+// and weekends, holes and the start of the history make gaps longer, and only one may be shorter, a newest bar a
+// provider puts under the time of its last trade. Gaps under a minute don't count: Renko and range bars made from
+// one bar are a second apart. A day when there are no two bars, a minute when all are closer.
 function barStep(bars) {
   let low = Infinity,
-    next = Infinity;
+    next = Infinity,
+    close = false;
   for (let i = 1; i < bars.length; i++) {
     const d = bars[i].time - bars[i - 1].time;
     if (!(d > 0)) continue;
-    if (d < low) {
+    if (d < 60) close = true;
+    else if (d < low) {
       next = low;
       low = d;
     } else if (d < next) next = d;
   }
-  if (low === Infinity) return 86400;
+  if (low === Infinity) return close ? 60 : 86400;
   return next === Infinity || bars.length < 4 ? low : next;
 }
 
@@ -2994,11 +3009,10 @@ function pivotLevelsOf(type, { o, h, l, c }, open) {
 
 // Pivot Points Standard: each period's levels come from the period before it. The automatic period is the one
 // TradingView's help page gives for the chart's interval. The first period counts only when the first bar opens
-// it: the bars before the history may have had its high or low.
-function pivotsOf(bars, type, period) {
+// it: the bars before the history may have had its high or low. step is the chart's interval in seconds.
+function pivotsOf(bars, type, period, step) {
   let per = period;
   if (per === "auto") {
-    const step = barStep(bars);
     // A day in which the clocks change may have 23 hours.
     per = step <= 900 ? "day" : step < 20 * 3600 ? "week" : "month";
   }
@@ -3044,11 +3058,13 @@ export function defaults(id) {
 }
 
 // Compute an indicator. Unknown params fall back to defaults; returns { outputKey: number[] , markers?, barColors? }.
-export function compute(id, bars, params = {}) {
+// step is the interval of the bars in seconds, the chart's also where it draws Renko or another type made from its
+// bars. Without it the few indicators that go by it infer it, and the times of Renko and range bars don't tell.
+export function compute(id, bars, params = {}, step = undefined) {
   const def = BY_ID[id];
   if (!def) throw new Error(`Unknown indicator: ${id}`);
   const p = { ...defaults(id), ...params };
-  const out = def.calc(bars, p, ta);
+  const out = def.calc(bars, p, step > 0 ? taOn(bars, step) : ta, step);
   // A built-in that divides by nothing has no value there: an infinity would count as a number in an alert or a
   // rule, and stretch the scale.
   if (!id.startsWith("custom:"))
@@ -3058,6 +3074,15 @@ export function compute(id, bars, params = {}) {
           if (v[i] === Infinity || v[i] === -Infinity) v[i] = N;
   return out;
 }
+
+// `ta` for a calc on bars of a known interval: its `compute` takes the interval for granted when it is given as many
+// bars as calc was.
+const taOn = (bars, step) => ({
+  ...ta,
+  interval: step,
+  compute: (id, b, params, s) =>
+    compute(id, b, params, s ?? (b.length === bars.length ? step : undefined)),
+});
 
 // The custom indicator format (docs/custom-indicators.md), checked before an indicator loads, so a
 // malformed file is refused with every problem named instead of breaking a chart later.

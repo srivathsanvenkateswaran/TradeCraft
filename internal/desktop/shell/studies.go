@@ -157,6 +157,7 @@ type mtfKey struct{ symbol, tf string }
 // in flight.
 type mtfBarsOf struct {
 	bars    []series.Candle
+	late    int64 // series.Chart.Late of bars
 	err     error
 	at      time.Time
 	asked   time.Time // when the load that brought bars started
@@ -315,8 +316,9 @@ func (s *Shell) startRun() {
 	}
 	symbol, tf := s.shown.Symbol, s.shown.TF
 	var raw []series.Candle
+	when := indicators.Times{}
 	if d := s.chart.Data(); d != nil {
-		raw = slices.Clone(d.Bars)
+		raw, when.ChartLate = slices.Clone(d.Bars), d.Late
 		if d.Symbol != "" {
 			symbol = d.Symbol
 		}
@@ -332,15 +334,13 @@ func (s *Shell) startRun() {
 		each = yieldToPage
 	}
 	mtf := s.mtfFor(symbol)
-	asOf := s.mtfAsOf(symbol)
-	raw, mtf, cut := s.replayRun(raw, mtf) // in replay: the cut bars, and other intervals' finished by the cut
-	if _, at, ok := s.replayCutOf(); ok {
-		asOf = func(string) int64 { return at }
-	}
+	when.AsOf, when.Late = s.mtfAsOf(symbol), s.mtfLate(symbol)
+	// In replay: the cut bars, and other intervals' finished by the cut.
+	raw, mtf, when, cut := s.replayRun(raw, tf, mtf, when)
 	st.runs.Start("indicators", func(ctx context.Context) (*studyRun, error) {
 		lib := &dataLib{ctx: ctx, data: data, defs: s.indicatorDefs(ctx, true)}
 		bars := chart.DisplayBars(typ, raw)
-		res, err := indicators.RunAsOf(ctx, lib, specs, bars, tf, mtf, asOf, each)
+		res, err := indicators.RunAsOf(ctx, lib, specs, bars, tf, mtf, when, each)
 		if err != nil {
 			return nil, err
 		}
@@ -365,8 +365,8 @@ func (l *dataLib) Get(id string) (ta.Def, bool) {
 	return d, ok
 }
 
-func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
-	return l.data.Compute(l.ctx, id, bars, params)
+func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
+	return l.data.Compute(l.ctx, id, bars, params, tf)
 }
 
 // indicatorDefs is the list of indicators by id, asked of Data when the shell has none or was told that
@@ -552,13 +552,26 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 }
 
 // mtfAsOf is when the bars mtfFor has were asked for, which tells whether the newest of them had closed.
-func (s *Shell) mtfAsOf(symbol string) indicators.AsOf {
+func (s *Shell) mtfAsOf(symbol string) func(tf string) int64 {
 	st := &s.studies
 	return func(tf string) int64 {
 		st.mtfMu.Lock()
 		defer st.mtfMu.Unlock()
 		if e := st.mtf[mtfKey{symbol, tf}]; e != nil && !e.at.IsZero() {
 			return e.asked.Unix()
+		}
+		return 0
+	}
+}
+
+// mtfLate is how late the bars mtfFor has are (series.Chart.Late).
+func (s *Shell) mtfLate(symbol string) func(tf string) int64 {
+	st := &s.studies
+	return func(tf string) int64 {
+		st.mtfMu.Lock()
+		defer st.mtfMu.Unlock()
+		if e := st.mtf[mtfKey{symbol, tf}]; e != nil {
+			return e.late
 		}
 		return 0
 	}
@@ -581,6 +594,7 @@ func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf) {
 		st.mtfMu.Lock()
 		current := st.mtf[k] == e
 		if current {
+			e.late = ch.Late
 			e.bars, e.err, e.at, e.asked, e.loading = bars, err, now(), asked, false
 		}
 		st.mtfMu.Unlock()

@@ -27,9 +27,9 @@ const encode = (res) => {
   return out;
 };
 
-const results = input.cases.map(({ id, set, params }) => {
+const results = input.cases.map(({ id, set, params, step }) => {
   try {
-    return encode(I.compute(id, input.barSets[set], params));
+    return encode(I.compute(id, input.barSets[set], params, step));
   } catch (e) {
     return { error: String(e.message) };
   }

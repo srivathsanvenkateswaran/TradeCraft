@@ -18,33 +18,42 @@ type OnChart struct {
 	Known *ta.Result
 }
 
-// MapToChart puts values computed on higher-timeframe bars hb onto the chart's bars cb, as TradingView's
+// Bars are the bars of an interval. Late is how many seconds past the end of it they may have prices from
+// (series.Chart.Late): half an hour for a US stock's 4h bars, which are built from 1h bars that open at half past.
+type Bars struct {
+	List []series.Candle
+	Tf   string
+	Late int64
+}
+
+// MapToChart puts values computed on higher-timeframe bars higher onto the chart's bars, as TradingView's
 // "Wait for timeframe closes" says (support/solutions/43000591555). A higher bar's value arrives on the chart
-// bar that closes it, and no bar before that one ever has it.
+// bar that closes it, and no bar before that one ever has it: a bar closes when the last of its prices is in.
 //
 // With wait a value is on that bar alone, and a line joins them. Without it the bars up to the next one have it
 // too, and the newest chart bar has the value of the higher bar that is still forming.
 //
-// asOf is the moment, in Unix seconds, hb is from: the last of hb has closed only when it ended by then. Every
+// asOf is the moment, in Unix seconds, the higher bars are from: the last of them has closed only when it ended by then. Every
 // other one has, as another follows it.
 //
-// Every per-bar array at least as long as hb is mapped, missing values becoming NaN, "" or false; shorter ones
+// Every per-bar array at least as long as the higher bars is mapped, missing values becoming NaN, "" or false; shorter ones
 // and the settings that aren't per bar are kept as they are. A break in a line is on the bar a value arrives on.
 // Markers are dropped. res isn't changed.
-func MapToChart(res *ta.Result, hb []series.Candle, htf string, cb []series.Candle, ctf string, wait bool, asOf int64) OnChart {
+func MapToChart(res *ta.Result, higher, shown Bars, wait bool, asOf int64) OnChart {
+	hb, cb := higher.List, shown.List
 	if res == nil {
 		return OnChart{}
 	}
 	closed := len(hb)
-	if closed > 0 && barEnd(hb, closed-1, htf) > asOf {
+	if closed > 0 && barEnd(higher, closed-1) > asOf {
 		closed--
 	}
 	// arrives is the higher bar whose value arrives on each chart bar, and on those whose close falls on it.
 	arrives, on := fill(len(cb), -1), fill(len(cb), -1)
 	next := 0 // the first chart bar from the higher bar's end on
 	for j := range closed {
-		end := barEnd(hb, j, htf)
-		for next < len(cb) && cb[next].Time < end {
+		end := barEnd(higher, j)
+		for next < len(cb) && cb[next].Time+shown.Late < end {
 			next++
 		}
 		switch i := next - 1; {
@@ -71,29 +80,29 @@ func MapToChart(res *ta.Result, hb []series.Candle, htf string, cb []series.Cand
 		}
 		return OnChart{Shown: spread(res, len(hb), on, on), Through: through, Known: spread(res, len(hb), known, arrives)}
 	}
-	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < replay.End(cb[n-1].Time, ctf) {
+	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < replay.End(cb[n-1].Time, shown.Tf) {
 		known[n-1], arrives[n-1] = closed, closed
 	}
 	out := spread(res, len(hb), known, arrives)
 	return OnChart{Shown: out, Known: out}
 }
 
-// barEnd is when bar j of hb ends: its interval after its start, a month by the calendar, or where the next one
+// barEnd is when bar j of b ends: its interval after its start, a month by the calendar, or where the next one
 // starts when that is sooner, or an hour later at most on a daily or slower one, the day the clocks go back. A
-// longer gap is a night, a weekend or a holiday.
-func barEnd(hb []series.Candle, j int, tf string) int64 {
-	end := replay.End(hb[j].Time, tf)
-	if j+1 == len(hb) {
-		return end
+// longer gap is a night, a weekend or a holiday. Bars with later prices than their interval's end that much later.
+func barEnd(b Bars, j int) int64 {
+	end := replay.End(b.List[j].Time, b.Tf)
+	if j+1 == len(b.List) {
+		return end + b.Late
 	}
 	slack := int64(0)
-	if tfSeconds(tf) >= 86400 {
+	if tfSeconds(b.Tf) >= 86400 {
 		slack = 3600
 	}
-	if next := hb[j+1].Time; next <= end+slack {
-		return next
+	if next := b.List[j+1].Time; next <= end+slack {
+		end = next
 	}
-	return end
+	return end + b.Late
 }
 
 func fill(n, v int) []int {

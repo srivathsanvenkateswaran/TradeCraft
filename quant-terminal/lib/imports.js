@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./store.js";
-import { parseTf, resample } from "../public/lib/series.js";
+import { lateness, parseTf, resample } from "../public/lib/series.js";
 
 export const IMPORTS_DIR = path.join(DATA_DIR, "imports");
 const bad = (message, status = 400) =>
@@ -280,11 +280,13 @@ export function csvCandles(name, tf, limit) {
     );
   if (!p.byTf.has(tf)) p.byTf.set(tf, resample(p.bars, tf));
   const built = want > p.baseSeconds;
+  const late = lateness(p.bars, p.baseSeconds, tf);
   return {
     symbol: `CSV:${name}`,
     tf,
     provider: `Your file ${name}.csv`,
     candles: p.byTf.get(tf).slice(-limit),
+    ...(late ? { late } : {}),
     notes: [
       built
         ? `Your own bars from ${name}.csv, built from its ${tfLabel(p.baseSeconds)} bars.`

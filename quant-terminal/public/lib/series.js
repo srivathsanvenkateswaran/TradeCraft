@@ -64,6 +64,30 @@ export function resample(bars, tf) {
   return out;
 }
 
+// How many seconds past the end of its interval a bar that resample makes of bars, of the interval base, may have
+// prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half past, so the 4h
+// bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. A bar that doesn't open on a whole
+// minute is a source's newest one, at the time of its last trade, and isn't asked. base is an interval or seconds.
+export function lateness(bars, base, tf) {
+  const sec = typeof base === "number" ? base : parseTf(base).seconds;
+  if (sec >= 86400 || sec >= parseTf(tf).seconds) return 0;
+  let late = 0;
+  for (const b of bars) {
+    if (b.time % 60) continue;
+    // The last moment of the bar is in the next bucket when the bar goes past the end of its own.
+    const next = bucketStart(b.time + sec - 1, tf);
+    if (next > bucketStart(b.time, tf)) late = Math.max(late, b.time + sec - next);
+  }
+  return late;
+}
+
+// The last limit bars of tf out of a source's bars of the interval base, with how late they are as `late`.
+export function barsFor(bars, base, tf, limit) {
+  const out = (base === tf ? bars : resample(bars, tf)).slice(-limit);
+  out.late = lateness(bars, base, tf);
+  return out;
+}
+
 // Pick the largest native timeframe that divides the requested one.
 export function nativeBase(tf, natives) {
   const want = parseTf(tf);
@@ -379,14 +403,16 @@ export function barEnd(t, tf) {
 // moment hb is from; every other one has, as another follows it.
 // With wait a value is on that bar alone, and `through` marks the bars a line goes through to the next one.
 // Without it the bars up to the next one have it too, and the newest chart bar has the value that is still forming.
+// late is how many seconds past the end of their interval the higher bars may have prices from (lateness), and
+// chartLate the chart's: a bar closes when the last of its prices is in.
 // `known` has the last value there was on each bar, which an indicator built on this one reads.
 // This is internal/desktop/indicators' MapToChart, and the two are tested on the same numbers.
-export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf } = {}) {
+export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf, late = 0, chartLate = 0 } = {}) {
   const slack = parseTf(htf).seconds >= 86400 ? 3600 : 0; // the day the clocks go back has 25 hours
   const end = (j) => {
     const e = barEnd(hb[j].time, htf),
       next = hb[j + 1]?.time;
-    return next <= e + slack ? next : e; // a longer gap is a night, a weekend or a holiday
+    return (next <= e + slack ? next : e) + late; // a longer gap is a night, a weekend or a holiday
   };
   let closed = hb.length;
   if (closed && end(closed - 1) > asOf) closed--;
@@ -395,7 +421,7 @@ export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf } = {}) {
     on = new Array(n).fill(-1); // and on those its close falls on
   for (let j = 0, next = 0; j < closed; j++) {
     const e = end(j);
-    while (next < n && cb[next].time < e) next++;
+    while (next < n && cb[next].time + chartLate < e) next++;
     const i = next - 1;
     if (i >= 0 && cb[i].time >= hb[j].time) arrives[i] = on[i] = j;
     else if (next < n) {

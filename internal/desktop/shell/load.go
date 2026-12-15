@@ -119,7 +119,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	}
 	intraday := t.Seconds < 86400
 	d := &chart.Data{
-		Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: kept,
+		Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: kept, Late: ch.Late,
 		Time: scale.TimeFormat{TimeVisible: intraday, SecondsVisible: t.Seconds < 60},
 	}
 	if !utc {

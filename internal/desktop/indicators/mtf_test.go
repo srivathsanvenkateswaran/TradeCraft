@@ -35,7 +35,7 @@ func TestMapToChart(t *testing.T) {
 	}
 	// It is 10:30: the 4h bar from 8 is forming, and so is the hour from 10.
 	const now = 10*h + h/2
-	on := MapToChart(res, hb, "4h", cb, "1h", true, now)
+	on := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, true, now)
 	// Hour 3 closes the first 4h bar and hour 7 the second. The line goes through the others.
 	if want := []float64{none, none, none, 10, none, none, none, 20, none, none, none}; !sameFloats(on.Shown.Series["value"], want) {
 		t.Errorf("waiting: %v, want %v", on.Shown.Series["value"], want)
@@ -50,7 +50,7 @@ func TestMapToChart(t *testing.T) {
 		t.Errorf("waiting, breaks %v", on.Shown.Breaks)
 	}
 
-	live := MapToChart(res, hb, "4h", cb, "1h", false, now)
+	live := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, false, now)
 	got := live.Shown
 	// Without waiting the hours hold the last closed value, and the newest alone has the forming one.
 	if want := []float64{none, none, none, 10, 10, 10, 10, 20, 20, 20, 30}; !sameFloats(got.Series["value"], want) {
@@ -91,7 +91,7 @@ func TestMapToChart(t *testing.T) {
 	// The last 4h bar has closed only when its bars came after its end.
 	cb = append(cb, series.Candle{Time: 11 * h})
 	for at, want := range map[int64]float64{12*h - 1: none, 12 * h: 30} {
-		if v := MapToChart(res, hb, "4h", cb, "1h", true, at).Shown.Series["value"][11]; !sameFloats([]float64{v}, []float64{want}) {
+		if v := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, true, at).Shown.Series["value"][11]; !sameFloats([]float64{v}, []float64{want}) {
 			t.Errorf("as of %d the hour that closes the 4h bar has %v, want %v", at, v, want)
 		}
 	}
@@ -115,29 +115,29 @@ func TestMapToChartWithGaps(t *testing.T) {
 		wait bool
 		want []float64
 	}{{true, []float64{none, none, 1, none, none, 2, none, none}}, {false, []float64{none, none, 1, 1, 1, 2, 2, 3}}} {
-		if got := MapToChart(day, hb, "1D", cb, "1h", c.wait, at(1, 8, 15)+60).Shown.Series["value"]; !sameFloats(got, c.want) {
+		if got := MapToChart(day, Bars{List: hb, Tf: "1D"}, Bars{List: cb, Tf: "1h"}, c.wait, at(1, 8, 15)+60).Shown.Series["value"]; !sameFloats(got, c.want) {
 			t.Errorf("days, wait %v: %v, want %v", c.wait, got, c.want)
 		}
 	}
 	// January has 31 days and February 29.
 	hb = bars(at(1, 1, 0), at(2, 1, 0), at(3, 1, 0))
 	cb = bars(at(1, 30, 0), at(1, 31, 0), at(2, 1, 0), at(2, 28, 0), at(2, 29, 0), at(3, 1, 0))
-	if got, want := MapToChart(day, hb, "1M", cb, "1D", true, at(3, 1, 12)).Shown.Series["value"], []float64{none, 1, none, none, 2, none}; !sameFloats(got, want) {
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1M"}, Bars{List: cb, Tf: "1D"}, true, at(3, 1, 12)).Shown.Series["value"], []float64{none, 1, none, none, 2, none}; !sameFloats(got, want) {
 		t.Errorf("months: %v, want %v", got, want)
 	}
-	if got, want := MapToChart(day, hb[:2], "1M", cb[:5], "1D", true, at(2, 29, 23)).Shown.Series["value"], []float64{none, 1, none, none, none}; !sameFloats(got, want) {
+	if got, want := MapToChart(day, Bars{List: hb[:2], Tf: "1M"}, Bars{List: cb[:5], Tf: "1D"}, true, at(2, 29, 23)).Shown.Series["value"], []float64{none, 1, none, none, none}; !sameFloats(got, want) {
 		t.Errorf("the last day of February isn't over: %v, want %v", got, want)
 	}
 	// The day the clocks go back has 25 hours: its value isn't known in the 24th.
 	hb = bars(at(11, 2, 4), at(11, 3, 4), at(11, 4, 5))
 	cb = bars(at(11, 4, 2), at(11, 4, 3), at(11, 4, 4), at(11, 4, 5))
-	if got, want := MapToChart(day, hb, "1D", cb, "1h", true, at(11, 4, 6)).Shown.Series["value"], []float64{none, none, 2, none}; !sameFloats(got, want) {
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1D"}, Bars{List: cb, Tf: "1h"}, true, at(11, 4, 6)).Shown.Series["value"], []float64{none, none, 2, none}; !sameFloats(got, want) {
 		t.Errorf("a day of 25 hours: %v, want %v", got, want)
 	}
 	// A chart without a bar inside the higher one has the value on its next.
 	hb = bars(0, 3600, 7200)
 	cb = bars(0, 1800, 7200)
-	if got, want := MapToChart(day, hb, "1h", cb, "30m", false, 7300).Shown.Series["value"], []float64{none, 1, 3}; !sameFloats(got, want) {
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1h"}, Bars{List: cb, Tf: "30m"}, false, 7300).Shown.Series["value"], []float64{none, 1, 3}; !sameFloats(got, want) {
 		t.Errorf("a hole: %v, want %v", got, want)
 	}
 }
@@ -170,7 +170,7 @@ func TestAHigherTimeframeNeverLooksAhead(t *testing.T) {
 		at := func(n int) []Result {
 			now := start + int64(n)*3600
 			res, err := RunAsOf(context.Background(), Registry{}, []Spec{rsi, st, child}, bars[:n], "1h",
-				func(string) ([]series.Candle, error, bool) { return grouped(bars[:n], 4), nil, true }, func(string) int64 { return now }, nil)
+				func(string) ([]series.Candle, error, bool) { return grouped(bars[:n], 4), nil, true }, Times{AsOf: func(string) int64 { return now }}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

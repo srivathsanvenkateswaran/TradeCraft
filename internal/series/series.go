@@ -110,6 +110,26 @@ func Resample(bars []Candle, tf TF) []Candle {
 	return out
 }
 
+// Late is how many seconds past the end of its interval a bar that Resample makes of bars, of the interval
+// base, may have prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half
+// past, so the 4h bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. A bar that doesn't
+// open on a whole minute is a source's newest one, at the time of its last trade, and isn't asked.
+func Late(bars []Candle, base, tf TF) int64 {
+	if base.Seconds >= 86400 || base.Seconds >= tf.Seconds {
+		return 0
+	}
+	late := int64(0)
+	for _, b := range bars {
+		if b.Time%60 == 0 {
+			// The last moment of the bar is in the next bucket when the bar goes past the end of its own.
+			if next := BucketStart(b.Time+base.Seconds-1, tf); next > BucketStart(b.Time, tf) {
+				late = max(late, b.Time+base.Seconds-next)
+			}
+		}
+	}
+	return late
+}
+
 // NativeBase picks the largest native timeframe that divides the requested one, or "".
 func NativeBase(tf string, natives []string) string {
 	want, err := ParseTf(tf)
@@ -179,6 +199,8 @@ type Chart struct {
 	// had as many as were asked for. False says nothing: a source that sends a fixed number of bars at
 	// most, or doesn't say where it ends, leaves it so.
 	Reached bool `json:"reached,omitempty"`
+	// Late is how many seconds past the end of their interval the bars may have prices from (Late).
+	Late int64 `json:"late,omitempty"`
 	// Freshness is how current the bars are, from the serving source's declaration. Left out when zero, so a
 	// chart nobody said anything about reads as it did before.
 	Freshness Freshness `json:"freshness,omitzero"`
