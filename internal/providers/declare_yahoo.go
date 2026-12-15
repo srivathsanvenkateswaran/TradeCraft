@@ -57,17 +57,19 @@ func yahooBars(a barsAsk) []link {
 			return nil
 		}
 		if m, ok := metals[t]; ok {
-			return []link{{name: "Yahoo", standIn: true, instrument: m.yahoo, fn: ask(m.yahoo, true)}}
+			return []link{{name: "Yahoo", standIn: true, instrument: m.yahoo, fn: ask(m.yahoo, true), store: yahooStore(m.yahoo)}}
 		}
-		return []link{{name: "Yahoo", fn: ask(t+"=X", false)}}
+		return []link{{name: "Yahoo", fn: ask(t+"=X", false), store: yahooStore(t + "=X")}}
 	case CMEFutures:
 		// Yahoo's continuous series isn't TradingView's back-adjusted 1!, so it is a stand-in for history; its
 		// freshness is the futures' own (delayed), not a stand-in's.
-		return []link{{name: "Yahoo (delayed)", standIn: true, fn: ask(Futures[strings.TrimSuffix(t, "1!")].Yahoo, false)}}
+		y := Futures[strings.TrimSuffix(t, "1!")].Yahoo
+		return []link{{name: "Yahoo (delayed)", standIn: true, fn: ask(y, false), store: yahooStore(y)}}
 	case INStock:
-		return []link{{name: "Yahoo", fn: ask(yahooIndia(a.s), false)}}
+		y := yahooIndia(a.s)
+		return []link{{name: "Yahoo", fn: ask(y, false), store: yahooStore(y)}}
 	case USStock, Global:
-		return []link{{name: "Yahoo", fn: ask(t, false)}}
+		return []link{{name: "Yahoo", fn: ask(t, false), store: yahooStore(t)}}
 	}
 	return nil
 }

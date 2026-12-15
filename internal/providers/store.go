@@ -38,8 +38,17 @@ type storeLink struct {
 	natives []string
 	// want is how many bars of base the source asks for a chart of limit bars on tf.
 	want func(base, tf string, limit int) int
-	// since, when set, is the oldest time a chart without an end has from the source at now: Yahoo's range.
-	since func(base string, now time.Time) int64
+	// bases, when set, are the only intervals of the source that are kept (Yahoo's days).
+	bases []string
+	// since, when set, is the oldest time that the source's answer for want bars before end (0: none) has at
+	// now: Yahoo's range, or its window.
+	since func(base string, end int64, want int, now time.Time) int64
+	// ranged: asked without an end, the source sends a range whatever the limit (Yahoo's range=), so the
+	// newest bars are asked for with an end after now.
+	ranged bool
+	// shape, when set, is what of bars, the source's own before end (0: none), it would send for want bars:
+	// those of the windows that Coinbase asks until it has them.
+	shape func(base string, bars []series.Candle, end int64, want int, now time.Time) []series.Candle
 }
 
 // wantPlus is the want of a source that asks for limit bars of tf and one bar of tf more (Binance).
@@ -260,7 +269,7 @@ func throughStore(a barsAsk, l link, i int, bars func(a barsAsk) []link) link {
 		return l
 	}
 	base := series.NativeBase(a.tf, l.store.natives)
-	if _, ok := keptIntervals[base]; !ok {
+	if _, ok := keptIntervals[base]; !ok || l.store.bases != nil && !slices.Contains(l.store.bases, base) {
 		return l // 4h and weekly bars stay the source's own
 	}
 	r := &storeRead{k: k, a: a, l: l, i: i, bars: bars, base: base}
@@ -361,6 +370,9 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 	}
 	a := r.a
 	a.tf, a.limit = r.base, n
+	if r.l.store.ranged && a.end <= 0 {
+		a.end = upTo
+	}
 	d, _ := r.a.ctx.Value(depthKey{}).(*depth)
 	newest, answers, err := r.ask(a)
 	if d != nil {
@@ -412,8 +424,11 @@ func (r *storeRead) cut(bars []series.Candle, end int64, now time.Time) []series
 	if end > 0 {
 		bars = slices.DeleteFunc(slices.Clone(bars), func(c series.Candle) bool { return c.Time >= end })
 	}
-	if r.l.store.since != nil && end <= 0 {
-		from := r.l.store.since(r.base, now)
+	if r.l.store.shape != nil {
+		bars = r.l.store.shape(r.base, bars, end, r.l.store.want(r.base, r.a.tf, r.a.limit), now)
+	}
+	if r.l.store.since != nil {
+		from := r.l.store.since(r.base, end, r.l.store.want(r.base, r.a.tf, r.a.limit), now)
 		i, _ := slices.BinarySearchFunc(bars, from, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
 		bars = bars[i:]
 	}

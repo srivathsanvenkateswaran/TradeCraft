@@ -316,6 +316,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 	if end > 0 {
 		endMs = strconv.FormatInt(end*1000-1, 10) // Bybit's end takes a bar that opens at it
 	}
+	short := false
 	for got < want {
 		n := min(1000, want-got)
 		u := "https://api.bybit.com/v5/market/kline?category=linear&symbol=" + encodeURIComponent(ticker) +
@@ -338,6 +339,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 		}
 		if len(j.Result.List) == 0 {
 			ranOut(ctx)
+			short = true
 			break
 		}
 		var lastTime float64
@@ -351,6 +353,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 		}
 		if len(rows) == 0 {
 			ranOut(ctx)
+			short = true
 			break
 		}
 		pages = append(pages, reverse(rows))
@@ -358,10 +361,13 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 		endMs = jsNumString(lastTime - 1)
 		if len(rows) < n {
 			ranOut(ctx)
+			short = true
 			break
 		}
 	}
-	return finishFor(ctx, dedupe(joinPages(pages)), base, tf, limit), nil
+	out := dedupe(joinPages(pages))
+	tapAnswer(ctx, newestBefore(base, out, end, short))
+	return finishFor(ctx, out, base, tf, limit), nil
 }
 
 // ---------- BloFin ----------
@@ -456,8 +462,10 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int, before 
 	}
 	var pages [][]series.Candle
 	got, quiet := 0, 0
+	asked := span{from: end, to: end} // the windows asked for
 	for got < want {
 		start := end - 300*g
+		asked.from = start
 		u := "https://api.exchange.coinbase.com/products/" + encodeURIComponent(product) + "/candles?granularity=" +
 			strconv.FormatInt(g, 10) + "&start=" + isoTime(time.Unix(start, 0)) + "&end=" + isoTime(time.Unix(end, 0))
 		raw, err := getRaw(ctx, u, nil)
@@ -501,7 +509,59 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int, before 
 		end = start
 	}
 	mark("coinbase", true, nil)
-	return finishFor(ctx, dedupe(joinPages(pages)), base, tf, limit), nil
+	out = dedupe(joinPages(pages))
+	// The windows hold all bars there are in them: Coinbase leaves out only the periods without a trade.
+	tapAnswer(ctx, rawAnswer{base: base, bars: out, from: asked.from, to: asked.to})
+	return finishFor(ctx, out, base, tf, limit), nil
+}
+
+// span is the time from from to to.
+type span struct{ from, to int64 }
+
+// coinbaseStore is how Coinbase's bars of product are kept.
+func coinbaseStore(product string) *storeLink {
+	return &storeLink{source: "coinbase", symbol: product, natives: coinbaseOrder,
+		want: func(base, tf string, limit int) int {
+			r := max(1, int(float64(series.MustParseTf(tf).Seconds)/float64(coinbaseNative[base])+0.5))
+			return min(limit*r, 1500)
+		},
+		shape: coinbaseShape}
+}
+
+// coinbaseShape is the bars that coinbaseCandles would have sent of bars, all there are before before (0:
+// now) back to as far as want bars take: it asks window after window back until it has them, and stops at a
+// window without a trade.
+func coinbaseShape(base string, bars []series.Candle, before int64, want int, now time.Time) []series.Candle {
+	g := coinbaseNative[base]
+	end := now.Unix()
+	if before > 0 {
+		end = before
+	}
+	count := func(from, to int64) int {
+		i, _ := slices.BinarySearchFunc(bars, from, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+		j, _ := slices.BinarySearchFunc(bars, to+1, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+		return j - i
+	}
+	oldest := end
+	for got, quiet := 0, 0; got < want; {
+		start := end - 300*g
+		hi := end
+		if before > 0 {
+			hi = min(hi, before-1)
+		}
+		n := count(start, hi)
+		if n == 0 {
+			if g != 86400 && before > 0 && quiet < coinbaseQuietWindows {
+				quiet++
+				end = start
+				continue
+			}
+			break
+		}
+		quiet, got, oldest, end = 0, got+n, start, start
+	}
+	i, _ := slices.BinarySearchFunc(bars, oldest, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+	return bars[i:]
 }
 
 // ---------- Kraken ----------

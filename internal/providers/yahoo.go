@@ -140,11 +140,16 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 		mark("yahoo", false, err)
 		return nil, err
 	}
-	out, err := parseYahooChart(&j, base)
+	out, noPrice, err := parseYahooRows(&j, base)
 	if err != nil {
 		return nil, err
 	}
 	mark("yahoo", true, nil)
+	if base == "1D" {
+		x := yahooKept(&j, base, out, noPrice)
+		x.noStart, x.cutOld, x.noEnd = true, true, true // range=: older bars than it sent are there
+		tapAnswer(ctx, x)
+	}
 	// On US Thanksgiving 2026 Yahoo's GC=F bars stopped at 04:58 UTC while its last trade kept
 	// moving, so gold sat 9 hours behind. A closed market has its last trade inside its last bar.
 	r := j.Chart.Result[0]
@@ -197,11 +202,17 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 			mark("yahoo", false, err)
 			return nil, err
 		}
-		bars, err := parseYahooChart(&j, base)
+		bars, noPrice, err := parseYahooRows(&j, base)
 		if err != nil {
 			return nil, err
 		}
 		mark("yahoo", true, nil)
+		if base == "1D" {
+			// All of the window's days, which are inside the depth Yahoo keeps them for.
+			x := yahooKept(&j, base, bars, noPrice)
+			x.from, x.to = period1, period2
+			tapAnswer(ctx, x)
+		}
 		pages = append(pages, bars)
 		got += len(bars)
 		// The window starts before the first trade, which is then among the bars.
@@ -222,6 +233,47 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 	// a bar Yahoo sent before period2: left out before the last limit are taken.
 	out := slices.DeleteFunc(dedupe(joinPages(pages)), func(c series.Candle) bool { return c.Time >= end })
 	return finishFor(ctx, out, base, tf, limit), nil
+}
+
+// yahooAnswer is Yahoo's answer for the store: the bars with a price, the times of those without, and the
+// symbol's first trading day when Yahoo says it and it is among the bars.
+func yahooKept(j *yahooChart, base string, bars []series.Candle, noPrice []int64) rawAnswer {
+	x := rawAnswer{base: base, bars: bars, noPrice: noPrice}
+	if len(noPrice) > 0 {
+		x.bars = slices.DeleteFunc(slices.Clone(bars), func(c series.Candle) bool { return slices.Contains(noPrice, c.Time) })
+	}
+	r := &j.Chart.Result[0]
+	if f := r.Meta.FirstTradeDate; f != nil && len(x.bars) > 0 {
+		first := yahooDay(r.Meta.Gmtoffset, r.Meta.ExchangeTimezoneName, int64(*f))
+		if x.bars[0].Time == first {
+			x.begins, x.hasBegin = first, true
+		}
+	}
+	return x
+}
+
+// yahooDay is the trading date of Yahoo's stamp t as parseYahooChart dates a day: midnight, UTC, of the date
+// in the exchange's zone on that day.
+func yahooDay(gmtoffset float64, zoneName string, t int64) int64 {
+	o := int64(gmtoffset)
+	if zone, err := time.LoadLocation(zoneName); zoneName != "" && err == nil {
+		_, zo := time.Unix(t, 0).In(zone).Zone()
+		o = int64(zo)
+	}
+	return int64(math.Floor(float64(t+o)/86400)) * 86400
+}
+
+// yahooStore is how Yahoo's daily bars of symbol are kept; its bars within the day aren't, as Yahoo keeps
+// those only for weeks and a chart from the store would reach further back than one from Yahoo.
+func yahooStore(symbol string) *storeLink {
+	return &storeLink{source: "yahoo", symbol: symbol, natives: yahooOrder, bases: []string{"1D"}, ranged: true,
+		want: func(base, tf string, limit int) int { r := ratioFor(tf, base); return limit*r + r },
+		since: func(base string, end int64, want int, now time.Time) int64 {
+			if end > 0 {
+				return end - int64(spanDays(base, want))*86400
+			}
+			return now.AddDate(-20, 0, 0).Unix()
+		}}
 }
 
 // yahooNoData is whether err is Yahoo's 400 "Data doesn't exist for startDate = …, endDate = …", which it
@@ -258,11 +310,18 @@ func parseYahoo(raw []byte, tf string) ([]series.Candle, error) {
 }
 
 func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
+	bars, _, err := parseYahooRows(j, tf)
+	return bars, err
+}
+
+// parseYahooRows is parseYahooChart, and the times of the rows that came without a price: those it leaves
+// out, without an open or a close, and those it keeps without a high or a low.
+func parseYahooRows(j *yahooChart, tf string) ([]series.Candle, []int64, error) {
 	if len(j.Chart.Result) == 0 {
 		if j.Chart.Error != nil && j.Chart.Error.Description != "" {
-			return nil, errors.New(j.Chart.Error.Description)
+			return nil, nil, errors.New(j.Chart.Error.Description)
 		}
-		return nil, errors.New("Yahoo returned no data for that symbol")
+		return nil, nil, errors.New("Yahoo returned no data for that symbol")
 	}
 	r := &j.Chart.Result[0]
 	var q struct{ Open, High, Low, Close, Volume []optNum }
@@ -288,11 +347,9 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 	}
 	out := make([]series.Candle, 0, len(r.Timestamp))
 	var lastStamp float64
+	var noPrice []int64
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
-		if !c.ok || !o.ok {
-			continue
-		}
 		t := int64(ts)
 		var at int64
 		if daily {
@@ -304,6 +361,12 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 			at = int64(math.Floor(float64(t+o)/86400)) * 86400
 		} else {
 			at = t - (((t-anchor)%secs)+secs)%secs
+		}
+		if !c.ok || !o.ok || !cell(q.High, i).ok || !cell(q.Low, i).ok {
+			noPrice = append(noPrice, at)
+		}
+		if !c.ok || !o.ok {
+			continue
 		}
 		vol := cell(q.Volume, i).v
 		if math.IsNaN(vol) {
@@ -318,7 +381,7 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 			out = joinLiveBar(out, tf)
 		}
 	}
-	return out, nil
+	return out, noPrice, nil
 }
 
 // joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its
