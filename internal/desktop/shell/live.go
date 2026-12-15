@@ -53,7 +53,10 @@ type liveChart struct {
 	// during is what the chart has shown since the reload under way was asked for: its answer may be from
 	// before them, so they are applied again over it (applyLive). It is kept as missing is, and empty
 	// while no reload is under way.
-	during   []live.Update
+	during []live.Update
+	// moved is whether a poll came from another source than the chart's bars (live.Update.Source): its bars
+	// aren't shown, and the chart is loaded again.
+	moved    bool
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
 	// quiet is whether the chart is hidden under another that is maximized: its updates ask for no frame.
@@ -134,7 +137,7 @@ func (s *Shell) stopFeed() {
 	l.gen++
 	l.queue, l.saidIt = nil, false
 	l.mu.Unlock()
-	l.held, l.missing, l.during, l.reloaded = time.Time{}, nil, nil, time.Time{}
+	l.held, l.missing, l.during, l.reloaded, l.moved = time.Time{}, nil, nil, time.Time{}, false
 	l.reloads.Stop()
 }
 
@@ -149,7 +152,20 @@ func (s *Shell) applyLive(gtx layout.Context) {
 	var updates []live.Update
 	landed := false
 	if r, ok := l.reloads.Take(); ok {
-		if landed = s.applyReload(r); landed {
+		was := ""
+		if d := s.chart.Data(); d != nil {
+			was = d.Provider
+		}
+		switch landed = s.applyReload(r); {
+		case landed && s.chart.Data().Provider != was:
+			// Another source answered than the one whose bars the chart had: what the feed brought is the
+			// old source's, a stream's or a stand-in's, and has no place on these bars. The feed starts again
+			// for the source that answered. The time of the reload stays, so that two sources that take
+			// turns don't load the chart more often than bars found missing do.
+			at := l.reloaded
+			s.startFeed(s.chart.Data())
+			l.reloaded = at
+		case landed:
 			// What came while it was under way, and after the gap, goes on the reloaded bars, as if it had just
 			// arrived.
 			updates, l.missing = slices.Concat(l.during, l.missing), nil
@@ -183,7 +199,9 @@ func (s *Shell) applyLive(gtx layout.Context) {
 // Renko, line break, range bars, Kagi and point & figure.
 func rebuiltOnUpdate(t chart.Type) bool { return t.PriceOnly() || t == chart.RangeBars }
 
-// liveBars applies updates in the order they came. A socket bar more than a timeframe after the chart's
+// liveBars applies updates in the order they came. A poll that another source answered than the one that
+// served the chart's bars isn't applied at all, and the chart is loaded again (applyLive starts its feed again
+// for the source that answers then): the bars of a source that stands in are another instrument's. A socket bar more than a timeframe after the chart's
 // last bar (two below a minute, where a second without trades has no bar), or a poll (the feed's polls,
 // and the one after a socket opens) whose oldest bar is after it, means bars are missing: that update and those after it wait in missing, and the chart is
 // loaded again (reload). The rest are given to the chart, the last bar for each time, oldest first,
@@ -214,6 +232,14 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
 		// oldest time still says how far back it reaches. A poll's bars may be Data's cache, which
 		// cleanBars would write over.
+		if u.Poll && u.Source != "" && u.Source != d.Provider {
+			// A poll that another source answered: its bars may be another instrument's.
+			if !l.moved {
+				logf("%s on %s: %s answers now, where %s served the chart; loading the chart again", d.Symbol, d.Tf, u.Source, d.Provider)
+			}
+			l.moved = true
+			continue
+		}
 		kept, _ := cleanBars(slices.Clone(u.Bars))
 		if len(kept) == 0 {
 			continue
@@ -237,7 +263,7 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 			}
 		}
 	}
-	if len(l.missing) > 0 {
+	if len(l.missing) > 0 || l.moved {
 		s.reload(gtx)
 	}
 	// The last bar for each time, oldest first.
@@ -354,6 +380,7 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
 	d.Shift = s.zoneShift(d)
 	s.chart.ReplaceSeries(d)
+	s.live.moved = false
 	s.live.mu.Lock()
 	s.live.saidIt = false // the socket's last bar isn't on the chart any more
 	s.live.mu.Unlock()

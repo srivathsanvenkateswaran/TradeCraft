@@ -57,6 +57,10 @@ type Update struct {
 	// Poll is whether Bars are the last bars Candles returned rather than a socket's message: the bars of
 	// a poll while Polling, and of the poll made each time a socket opens, before it is read.
 	Poll bool
+	// Source is the provider that answered a poll (series.Chart.Provider), "" when the feed doesn't say. Bars
+	// of another provider than the chart's own are never put on the chart: it is loaded again, and its feed
+	// then follows the provider that answered that load.
+	Source string
 }
 
 const (

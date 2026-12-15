@@ -34,7 +34,9 @@ const (
 	sendEvery  = 250 * time.Millisecond // 4 messages a second of the 5 allowed, pings counted: one is left for the pongs
 	// connLife is how long a connection carries streams before the next takes them over: Binance cuts one
 	// after 24 hours.
-	connLife  = 23*time.Hour + 50*time.Minute
+	connLife = 23*time.Hour + 50*time.Minute
+	// idleFor is how long a connection without a stream is kept before it is closed.
+	idleFor   = 5 * time.Second
 	rollAgain = time.Minute      // after a replacement that didn't open or was lost
 	rollWait  = 60 * time.Second // how long a replacement gets to confirm every stream before it takes over anyway
 	// dialsPerWindow of dialWindow is a third of the 300 connection attempts per 5 minutes that Binance allows
@@ -113,7 +115,7 @@ func (b *dialBudget) take(now time.Time) (wait time.Duration) {
 // combined-stream connection, another only past maxStreams, each replaced connLife after it opened.
 //
 // Its manager goroutine dials and replaces; each connection has a goroutine that writes and one that reads.
-// All of them end when the last stream is dropped or the hub's context is done. mu guards everything
+// All of them end idleFor after the last stream was dropped, or when the hub's context is done. mu guards everything
 // below it and every binanceConn's fields; it is never held while dialling, reading, writing, or calling a
 // subscriber's out or changed.
 type binancePool struct {
@@ -279,8 +281,28 @@ func tell(subs []*poolSub) {
 // connection, gives them to the connections that have room, and replaces a connection before its day ends.
 func (p *binancePool) manage() {
 	defer p.tasks.done()
+	var idleSince time.Time // when the last stream went, while a connection is kept for the next
 	for {
 		p.mu.Lock()
+		if len(p.streams) > 0 {
+			idleSince = time.Time{}
+		} else if len(p.conns) > 0 && p.ctx.Err() == nil {
+			// A tab that is hidden drops its streams a moment before the tab shown in its place asks for its
+			// own, and a chart drops its stream before its next symbol has loaded: the connection waits idleFor
+			// for them, where closing and dialling at each would use up the attempts Binance allows.
+			if idleSince.IsZero() {
+				idleSince = time.Now()
+			}
+			if left := idleFor - time.Since(idleSince); left > 0 {
+				p.mu.Unlock()
+				select {
+				case <-p.ctx.Done():
+				case <-p.wake:
+				case <-time.After(left):
+				}
+				continue
+			}
+		}
 		if len(p.streams) == 0 || p.ctx.Err() != nil {
 			conns := p.conns
 			p.conns, p.running, p.down = nil, false, false
@@ -294,11 +316,10 @@ func (p *binancePool) manage() {
 			}
 			return
 		}
-		p.assignLocked()
+		told := p.assignLocked()
 		now := p.now()
 		// An heir that hasn't confirmed every stream in time takes over all the same: its streams that
 		// aren't confirmed are Connecting until they are.
-		var told []*poolSub
 		var takeIn time.Duration
 		for _, c := range p.conns {
 			if old := c.heirOf; old != nil {
@@ -356,8 +377,10 @@ func (p *binancePool) manage() {
 	}
 }
 
-// assignLocked gives each stream that no connection carries to one that has room.
-func (p *binancePool) assignLocked() {
+// assignLocked gives each stream that no connection carries to one that has room, and returns who to tell: a
+// stream that the connection still carries from a moment ago, its UNSUBSCRIBE not sent yet, is Streaming at
+// once.
+func (p *binancePool) assignLocked() (told []*poolSub) {
 	for _, name := range p.sortedLocked() {
 		ps := p.streams[name]
 		if ps.conn != nil || ps.refused {
@@ -369,10 +392,14 @@ func (p *binancePool) assignLocked() {
 			}
 			c.want[name] = struct{}{}
 			ps.conn = c
+			if _, ok := c.acked[name]; ok {
+				told = p.setLocked(ps, live.Streaming, told)
+			}
 			c.poke()
 			break
 		}
 	}
+	return told
 }
 
 // sortedLocked is the streams' names in order, so that what a connection is asked for doesn't depend on a

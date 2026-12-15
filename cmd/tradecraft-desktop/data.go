@@ -3,29 +3,33 @@ package main
 import (
 	"context"
 	"errors"
-	"time"
+	"sync"
+	"sync/atomic"
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/hub"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
 )
 
 // providerData is the desktop's shell.Data: direct calls into internal/providers, in this process, and
-// live bars from Binance's sockets or by polling them.
+// live bars from the process's hub, which the pages and the alerts share (internal/hub).
 type providerData struct {
-	dial func(ctx context.Context, url string) (live.Conn, error) // live.Dial when nil; tests record the URL
-	// candles is what a live poll asks: providers.LoadCandles when nil; tests answer it.
-	candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
+	// hub is the server's, set by open before the first shell is made. Without one there are no live bars.
+	hub atomic.Pointer[hub.Hub]
 }
 
-func (providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+// useHub gives the data the hub its feeds subscribe to.
+func (p *providerData) useHub(h *hub.Hub) { p.hub.Store(h) }
+
+func (*providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	return providers.LoadCandles(ctx, symbol, tf, limit)
 }
 
 // CandlesBefore is providers.CandlesBefore, with its ErrNoHistory as the shell's.
-func (providerData) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+func (*providerData) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
 	ch, err := providers.CandlesBefore(ctx, symbol, tf, end, limit)
 	if errors.Is(err, providers.ErrNoHistory) {
 		return series.Chart{}, shell.ErrNoHistory
@@ -33,54 +37,70 @@ func (providerData) CandlesBefore(ctx context.Context, symbol, tf string, end in
 	return ch, err
 }
 
-func (providerData) Search(ctx context.Context, q string) ([]shell.Symbol, error) {
+func (*providerData) Search(ctx context.Context, q string) ([]shell.Symbol, error) {
 	return symbolsOf(providers.Search(ctx, q)), nil
 }
 
-func (providerData) Resolve(ctx context.Context, raw string) (string, error) {
+func (*providerData) Resolve(ctx context.Context, raw string) (string, error) {
 	s, err := providers.Resolve(ctx, raw)
 	return s.ID, err
 }
 
-func (providerData) Quotes(ctx context.Context, symbols []string) (map[string]shell.Quote, error) {
+func (*providerData) Quotes(ctx context.Context, symbols []string) (map[string]shell.Quote, error) {
 	return quotesOf(providers.GetQuotes(ctx, symbols)), nil
 }
 
-func (providerData) Sources(context.Context) (map[string]shell.Source, error) {
+func (*providerData) Sources(context.Context) (map[string]shell.Source, error) {
 	return sourcesOf(providers.Health()), nil
 }
 
 // Indicators is ta's registry, built-in ones first. The server in this process has registered the custom
 // indicators in it by the time the window opens, and registers or removes one when it is saved or deleted.
-func (providerData) Indicators(context.Context) ([]ta.Def, error) {
+func (*providerData) Indicators(context.Context) ([]ta.Def, error) {
 	return ta.All(), nil
 }
 
 // Compute is ta.Compute, which runs a custom indicator's JavaScript through the calc the server registered.
 // ta.Compute takes no context: a run that a newer one cancelled still finishes its custom indicator, for up
 // to customjs.Timeout, and holds a JavaScript runtime meanwhile. Its result is dropped.
-func (providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (*providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
 	return ta.Compute(id, bars, params)
 }
 
-// Live starts a feed that follows live.PlanFor: a Binance kline socket for a symbol Binance served, on an
-// interval it streams, and polls of providers.LoadCandles for the rest.
-func (p providerData) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
-	dial := p.dial
-	if dial == nil {
-		dial = live.Dial
+// Live subscribes to the hub for symbol on tf, as the source that served the chart's load has it
+// (hub.Sub.Provider): a Binance kline stream for a symbol Binance served, on an interval it streams, and
+// polls of providers.LoadCandles for the rest, each held once for every tab, window and page. The updates
+// are a chart's own feed's (live.Start): the states, the last five bars as a poll each time the stream
+// opens, and the bars.
+func (p *providerData) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	h := p.hub.Load()
+	if h == nil {
+		return nil
 	}
-	load := p.candles
-	if load == nil {
-		load = providers.LoadCandles
-	}
-	// A poll waits behind a chart that is loading when its source is short (providers.PriorityLive).
-	poll := func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
-		return load(providers.WithPriority(ctx, providers.PriorityLive), symbol, tf, limit)
-	}
-	deps := live.Deps{Dial: dial, Candles: poll, After: time.After}
-	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
+	sub := h.Subscribe(hub.Sub{Symbol: symbol, TF: tf, Provider: provider}, providers.PriorityLive, func(u hub.Update) {
+		out(live.Update{Bars: u.Bars, State: u.State, Poll: u.Poll, Source: u.Source})
+	})
+	return &hubFeed{sub: sub, done: make(chan struct{})}
 }
+
+// hubFeed is a chart's subscription as the shell's Feed.
+type hubFeed struct {
+	sub  *hub.Subscription
+	once sync.Once
+	done chan struct{}
+}
+
+// Stop ends the subscription and returns at once. An update that is being handed out may still arrive: the
+// shell drops what a stopped feed brings (liveChart.gen).
+func (f *hubFeed) Stop() {
+	f.once.Do(func() {
+		f.sub.Cancel()
+		close(f.done)
+	})
+}
+
+// Done is closed once the feed was stopped: it has no goroutine of its own to wait for.
+func (f *hubFeed) Done() <-chan struct{} { return f.done }
 
 func symbolsOf(rs []providers.SearchResult) []shell.Symbol {
 	out := make([]shell.Symbol, len(rs))

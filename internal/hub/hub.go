@@ -7,7 +7,7 @@
 //
 // Each is counted in Hub.tasks, and all of them end after Close, or earlier when what they serve is gone:
 //
-//   - a pool's manager (binancePool.manage): from the pool's first stream to its last. It dials.
+//   - a pool's manager (binancePool.manage): from the pool's first stream until idleFor after its last. It dials.
 //   - a connection's writer (binanceConn.run) and reader (binanceConn.read): while the connection is open.
 //     The reader hands messages to the hub; the writer sends SUBSCRIBE, UNSUBSCRIBE and pings, paced.
 //   - a poller (poller.run): while a subscription of its symbol and interval is Polling.
@@ -209,7 +209,7 @@ func (h *Hub) Subscribe(s Sub, p providers.Priority, fn func(Update)) *Subscript
 
 // Cancel ends the subscription and returns at once. A call of the subscriber's function that is under way
 // may still finish; none is started later. With the last subscriber of a stream its upstream goes too: the
-// stream is unsubscribed, the poller stops, and a connection that carries nothing is closed.
+// stream is unsubscribed, the poller stops, and a connection that has carried nothing for idleFor is closed.
 func (s *Subscription) Cancel() {
 	s.once.Do(func() {
 		sub := s.s

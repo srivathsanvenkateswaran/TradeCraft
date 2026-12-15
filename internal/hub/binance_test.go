@@ -345,26 +345,50 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 		if msgs := c.Sent(); len(msgs) != 2 || msgs[1].Method != "UNSUBSCRIBE" {
 			t.Errorf("the messages: %+v", msgs)
 		}
-		// The last stream of all: the connection closes, and nothing of the pool runs.
+		// The last stream of all: the connection waits idleFor for another, takes it, and after the next
+		// last stream it closes, and nothing of the pool runs.
 		cancelB()
+		time.Sleep(idleFor - time.Second)
+		if c.IsClosed() || len(c.Streams()) != 0 {
+			t.Errorf("a second before idleFor the connection is closed: %v, and carries %v", c.IsClosed(), c.Streams())
+		}
+		_, cancelC := listen(p, "c@kline_1m")
+		time.Sleep(idleFor + time.Second)
+		if got := c.Streams(); c.IsClosed() || len(f.All()) != 1 || !slices.Equal(got, []string{"c@kline_1m"}) {
+			t.Fatalf("a stream asked for within idleFor: %d connections, the first carries %v", len(f.All()), got)
+		}
+		// A stream dropped and asked for again before its UNSUBSCRIBE went out is Streaming at once, without a
+		// message.
+		before := len(c.Sent())
+		cancelC()
+		again, cancelC := listen(p, "c@kline_1m")
+		time.Sleep(time.Second)
+		if st, _ := p.state("c@kline_1m"); st != live.Streaming || len(c.Sent()) != before {
+			t.Errorf("dropped and asked for again at once: %v after %d messages, states %v", st, len(c.Sent())-before, again.states())
+		}
+		// A stream asked for and dropped before its SUBSCRIBE went out costs no message.
+		before = len(c.Sent())
+		_, cancelD := listen(p, "d@kline_1m")
+		cancelD()
+		time.Sleep(time.Second)
+		if n := len(c.Sent()); n != before {
+			t.Errorf("%d messages for a stream that was dropped at once", n-before)
+		}
+		cancelC()
+		time.Sleep(idleFor - time.Millisecond)
+		synctest.Wait()
+		if c.IsClosed() {
+			t.Error("the connection closed before idleFor had passed")
+		}
+		time.Sleep(time.Millisecond)
 		synctest.Wait()
 		if !c.IsClosed() {
-			t.Error("the connection is open with no stream left")
+			t.Error("the connection is open idleFor after its last stream went")
 		}
 		if n := h.Tasks(); n != 0 {
 			t.Errorf("%d goroutines are left with no stream", n)
 		}
-		// A stream asked for and dropped before its SUBSCRIBE went out costs no message.
-		_, keep := listen(p, "c@kline_1m")
-		time.Sleep(time.Second)
-		c2 := f.Open()[0]
-		_, cancelD := listen(p, "d@kline_1m")
-		cancelD()
-		time.Sleep(time.Second)
-		if n := len(c2.Sent()); n != 1 {
-			t.Errorf("%d messages, want only c's SUBSCRIBE", n)
-		}
-		keep()
+		f.CheckLimits(t)
 	})
 }
 

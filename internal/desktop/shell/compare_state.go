@@ -61,6 +61,8 @@ type cmpItem struct {
 	// missing is what came after bars were found missing, and during what was put on the bars since the
 	// refresh under way was asked for: both go on the bars it brings (liveChart has the same two).
 	missing, during []live.Update
+	// moved is whether a poll came from another source than the compare's bars: it is loaded again.
+	moved bool
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
 	load     loader.Loader[*loaded]
@@ -327,7 +329,14 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if refresh {
 			landed = append(landed, it)
 		}
-		it.bars, it.given, it.provider, it.err, it.loaded = l.data.Bars, nil, l.data.Provider, nil, true
+		other := it.provider != l.data.Provider && it.feed != nil
+		it.bars, it.given, it.provider, it.err, it.loaded, it.moved = l.data.Bars, nil, l.data.Provider, nil, true, false
+		if other {
+			// Another source answered than the one whose bars the compare had: its feed starts again for
+			// that one, and what the old one brought has no place on these bars (applyLive).
+			s.startCompareFeed(it)
+			refresh = false
+		}
 		it.exhausted = l.reached || len(l.data.Bars) == 0
 		if l.dropped > 0 {
 			logf("%s on %s: %d bars without a price were left out", it.sym, it.key.tf, l.dropped)
@@ -366,13 +375,20 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 		queue = slices.Concat(it.during, it.missing, queue)
 		it.during, it.missing = nil, nil
 	}
-	if !it.loaded || len(it.bars) == 0 || len(queue) == 0 && len(it.missing) == 0 {
+	if !it.loaded || len(it.bars) == 0 || len(queue) == 0 && len(it.missing) == 0 && !it.moved {
 		return false
 	}
 	from := settledBefore(it.bars, landed)
 	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
 	for _, u := range queue {
+		if u.Poll && u.Source != "" && u.Source != it.provider {
+			if !it.moved {
+				logf("compare %s on %s: %s answers now, where %s served it; loading the compare again", it.sym, it.key.tf, u.Source, it.provider)
+			}
+			it.moved = true
+			continue
+		}
 		kept, _ := cleanBars(slices.Clone(u.Bars))
 		if len(kept) == 0 {
 			continue
@@ -416,7 +432,7 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 			}
 		}
 	}
-	if len(it.missing) > 0 && !it.refreshing {
+	if (len(it.missing) > 0 || it.moved) && !it.refreshing {
 		if due := it.reloadAt.Add(reloadEvery); !it.reloadAt.IsZero() && gtx.Now.Before(due) {
 			gtx.Execute(op.InvalidateCmd{At: due})
 		} else {

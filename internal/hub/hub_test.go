@@ -152,6 +152,7 @@ func TestTheLastUnsubscribeDropsTheUpstream(t *testing.T) {
 			t.Error("a cancelled subscriber got a bar")
 		}
 		subB.Cancel()
+		time.Sleep(idleFor)
 		synctest.Wait()
 		if n := len(f.Open()); n != 0 {
 			t.Errorf("%d connections with no subscriber of a stream left", n)
