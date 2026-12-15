@@ -76,7 +76,7 @@ func release(t *testing.T, version string, families []string) string {
 	for _, a := range Expected(version, families) {
 		writeFiles(t, dir, map[string]string{a.Name(): "content of " + a.Name()})
 	}
-	if err := WriteBuildInfo(filepath.Join(dir, InfoFile), BuildInfo{Version: version, Commit: "abc", Go: "go1.27.1", PageSHA256: "ff", WindowsSigning: "none"}); err != nil {
+	if err := WriteBuildInfo(filepath.Join(dir, InfoFile), BuildInfo{Version: version, Commit: testCommit, Go: "go1.27.1", PageSHA256: testPage, WindowsSigning: "none"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteSums(dir); err != nil {
@@ -155,9 +155,19 @@ func TestCheckFindsAnotherVersion(t *testing.T) {
 		t.Error("files of 0.1.0 pass as 0.2.0")
 	}
 	other := release(t, "0.1.0", []string{"server"})
-	WriteBuildInfo(filepath.Join(other, InfoFile), BuildInfo{Version: "0.9.9", Go: "g", WindowsSigning: "none"})
+	WriteBuildInfo(filepath.Join(other, InfoFile), BuildInfo{Version: "0.9.9", Commit: testCommit, Go: "g", PageSHA256: testPage, WindowsSigning: "none"})
 	WriteSums(other)
 	if err := Check(other, "0.1.0", []string{"server"}); err == nil || !strings.Contains(err.Error(), "0.9.9") {
 		t.Errorf("a build-info.json of another version: %v", err)
+	}
+}
+
+func TestCheckRefusesAnEmptyFile(t *testing.T) {
+	dir := release(t, "0.1.0", []string{"server"})
+	writeFiles(t, dir, map[string]string{"tradecraft-server-0.1.0-linux-armv7.tar.gz": ""})
+	WriteSums(dir)
+	err := Check(dir, "0.1.0", []string{"server"})
+	if err == nil || !strings.Contains(err.Error(), "tradecraft-server-0.1.0-linux-armv7.tar.gz is empty") {
+		t.Errorf("an empty archive: %v", err)
 	}
 }

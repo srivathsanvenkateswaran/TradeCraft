@@ -130,6 +130,9 @@ func Check(dir, version string, families []string) error {
 				if n == SumsFile {
 					continue
 				}
+				if st, err := os.Stat(filepath.Join(dir, n)); err == nil && st.Size() == 0 {
+					errs = append(errs, fmt.Errorf("%s is empty", n))
+				}
 				got, ok := sums[n]
 				if !ok {
 					errs = append(errs, fmt.Errorf("%s has no line for %s", SumsFile, n))

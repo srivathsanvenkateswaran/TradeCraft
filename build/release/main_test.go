@@ -48,11 +48,11 @@ func TestInfoSumsCheckCommands(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, a.Name()), []byte(a.Name()), 0o644)
 	}
 	page := filepath.Join(t.TempDir(), "build.json")
-	os.WriteFile(page, []byte(`{"sha256":"cafe"}`), 0o644)
+	os.WriteFile(page, []byte(`{"sha256":"`+testPage+`"}`), 0o644)
 	if _, err := runCmd("check", "-version", "0.1.0-rc.1", "-families", "server,cli", dir); err == nil {
 		t.Fatal("check passes before the sums and build info exist")
 	}
-	if _, err := runCmd("info", "-out", filepath.Join(dir, InfoFile), "-version", "0.1.0-rc.1", "-commit", "abc", "-page", page); err != nil {
+	if _, err := runCmd("info", "-out", filepath.Join(dir, InfoFile), "-version", "0.1.0-rc.1", "-commit", testCommit, "-page", page); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runCmd("sums", dir); err != nil {
@@ -62,7 +62,7 @@ func TestInfoSumsCheckCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := ReadBuildInfo(filepath.Join(dir, InfoFile))
-	if b.PageSHA256 != "cafe" || b.Commit != "abc" || b.WindowsSigning != "none" || b.MacSigned || b.Go == "" {
+	if b.PageSHA256 != testPage || b.Commit != testCommit || b.WindowsSigning != "none" || b.MacSigned || b.Go == "" {
 		t.Errorf("%+v", b)
 	}
 }
@@ -73,5 +73,44 @@ func TestUnknownCommand(t *testing.T) {
 	}
 	if _, err := runCmd(); err == nil {
 		t.Error("no command is accepted")
+	}
+}
+
+func TestStrayArgumentsAreRefused(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "build.json")
+	os.WriteFile(page, []byte(`{"sha256":"`+testPage+`"}`), 0o644)
+	for _, args := range [][]string{
+		// A flag that needs no value, followed by one: Go's parser stops there, and the rest would be ignored.
+		{"info", "-out", filepath.Join(dir, "i.json"), "-version", "0.1.0", "-commit", testCommit, "-page", page, "-mac-signed", "true", "-windows-signing", "azure"},
+		{"name", "-app", "tradecraft-server", "-os", "linux", "-arch", "armv7", "-version", "0.1.0", "extra"},
+		{"expected", "-version", "0.1.0", "extra"},
+		{"sums", dir, "extra"},
+		{"check", "-version", "0.1.0", dir, "extra"},
+	} {
+		if _, err := runCmd(args...); err == nil {
+			t.Errorf("%v is accepted", args)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "i.json")); err == nil {
+		t.Error("info wrote a file with arguments it ignored")
+	}
+}
+
+func TestNameRefusesWhatNoReleaseHolds(t *testing.T) {
+	for _, args := range [][]string{
+		{"-app", "nope", "-os", "linux", "-arch", "x86_64"},
+		{"-app", "tradecraft-server", "-os", "darwin", "-arch", "arm64"},
+		{"-app", "tradecraft-server", "-os", "linux", "-arch", "amd64"},
+		{"-app", "tradecraft-server", "-os", "macos", "-arch", "armv7"},
+		{"-app", "tradecraft-server", "-os", "linux", "-arch", "x86_64", "-kind", "zip"},
+		{"-app", "tradecraft", "-os", "linux", "-arch", "x86_64", "-kind", "exe"},
+	} {
+		if got, err := runCmd(append([]string{"name", "-version", "0.1.0"}, args...)...); err == nil {
+			t.Errorf("%v gives %q", args, got)
+		}
+	}
+	if got, err := runCmd("name", "-app", "tradecraft", "-os", "linux", "-arch", "aarch64", "-kind", "deb", "-version", "0.1.0"); err != nil || got != "tradecraft-0.1.0-linux-aarch64.deb\n" {
+		t.Errorf("%q, %v", got, err)
 	}
 }

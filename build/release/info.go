@@ -27,6 +27,10 @@ func (b BuildInfo) validate() error {
 		return errors.New("build info has no version")
 	case b.Go == "":
 		return errors.New("build info has no Go version")
+	case !isHex(b.Commit, 40):
+		return fmt.Errorf("commit %q is not 40 lower-case hex characters", b.Commit)
+	case !isHex(b.PageSHA256, 64):
+		return fmt.Errorf("page hash %q is not 64 lower-case hex characters", b.PageSHA256)
 	case !contains(signingStates, b.WindowsSigning):
 		return fmt.Errorf("windows signing %q is not one of %v", b.WindowsSigning, signingStates)
 	}
@@ -78,4 +82,16 @@ func PageHash(buildJSON string) (string, error) {
 		return "", fmt.Errorf("%s has no sha256", buildJSON)
 	}
 	return v.SHA256, nil
+}
+
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }

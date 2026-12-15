@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -46,13 +47,20 @@ func run(args []string, out io.Writer) error {
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
+		if err := noArgs(fs); err != nil {
+			return err
+		}
 		if *app == "" || *os == "" || *arch == "" || *version == "" {
 			return errors.New("name needs -app, -os, -arch and -version")
 		}
 		if *kind == "" {
 			*kind = DefaultKind(*os)
 		}
-		name := Asset{App: *app, Version: *version, OS: *os, Arch: *arch, Kind: *kind}.Name()
+		a := Asset{App: *app, Version: *version, OS: *os, Arch: *arch, Kind: *kind}
+		if !slices.Contains(Expected(*version, AllFamilies), a) {
+			return fmt.Errorf("no release holds %s: that is not a program, system, architecture and kind of a release", a.Name())
+		}
+		name := a.Name()
 		if !validName(name) {
 			return fmt.Errorf("%q has a character the launcher refuses", name)
 		}
@@ -61,6 +69,9 @@ func run(args []string, out io.Writer) error {
 		version := fs.String("version", "", "the version, without a v")
 		families := fs.String("families", strings.Join(AllFamilies, ","), "comma-separated families")
 		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if err := noArgs(fs); err != nil {
 			return err
 		}
 		fam, err := parseFamilies(*families)
@@ -81,6 +92,9 @@ func run(args []string, out io.Writer) error {
 		mac := fs.Bool("mac-signed", false, "the macOS app is Developer ID signed and notarised")
 		win := fs.String("windows-signing", "none", "none, signpath, azure or certificate")
 		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if err := noArgs(fs); err != nil {
 			return err
 		}
 		if *path == "" || *page == "" {
@@ -134,4 +148,13 @@ func parseFamilies(s string) ([]string, error) {
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// noArgs refuses what the flags did not take. Go's parser stops at the first argument that is not a flag, so
+// "-mac-signed true -windows-signing azure" would otherwise set the first flag and ignore the rest.
+func noArgs(fs *flag.FlagSet) error {
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%s takes no arguments besides its flags, but got %q (a boolean flag takes no value: -mac-signed, or -mac-signed=false)", fs.Name(), fs.Args())
+	}
+	return nil
 }
