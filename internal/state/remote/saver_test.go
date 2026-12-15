@@ -611,7 +611,7 @@ func TestNextIsTheNewBaseline(t *testing.T) {
 	s, srv, clock, _ := page(t, base)
 	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"settings":{"theme":"light"}}`)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`)
 	srv.Let(1)
 	// What was sent isn't sent again with the next edit.
 	s.Update("page", func(st *state.State) {
@@ -619,7 +619,7 @@ func TestNextIsTheNewBaseline(t *testing.T) {
 		st.Layout = ptr("2v")
 	})
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"settings":{"theme":"light"}}`, `{"layout":"2v"}`)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`, `{"layout":"2v"}`)
 }
 
 // Go has no undefined: a key that the state doesn't have isn't sent.
@@ -660,11 +660,11 @@ func TestASaveWaitsForMoreEdits(t *testing.T) {
 	clock.Advance(300 * ms)
 	sent(t, srv)
 	clock.Advance(100 * ms)
-	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
 	srv.Let(1)
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`) // nothing changed, nothing is sent
+	sent(t, srv, `{"layout":"2v","settingsChanged":{"theme":"light"}}`) // nothing changed, nothing is sent
 }
 
 func TestTwoPagesKeepEachOthersEdits(t *testing.T) {
@@ -759,7 +759,7 @@ func TestAnEditAfterAFailedPatch(t *testing.T) {
 	srv.Fail(1, errors.New("no server"))
 	set(s, `{"settings":{"theme":"light"}}`)
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layout":"2v"}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
 	srv.Fail(1, errors.New("no server"))
 	if len(*said) != 2 {
 		t.Errorf("the new edit isn't saved either, so it is said again: %q", *said)
@@ -809,11 +809,11 @@ func TestLeavingDuringAPatch(t *testing.T) {
 	if !s.Leave() {
 		t.Fatal("both are small")
 	}
-	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v"}`, `{"settingsChanged":{"theme":"light"}}`)
 	// The page stays after all, and both fail.
 	srv.Fail(2, errors.New("no server"))
 	clock.Advance(10 * sec)
-	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+	sent(t, srv, `{"layout":"2v"}`, `{"settingsChanged":{"theme":"light"}}`, `{"layout":"2v","settingsChanged":{"theme":"light"}}`)
 }
 
 // Leave sends beside a PATCH that is under way, and the server may take the two in the other order. Both
@@ -832,7 +832,7 @@ func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
 	clock.Advance(0)
 	sent(t, srv,
 		`{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`,
-		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settings":{"theme":"light"}}`,
+		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settingsChanged":{"theme":"light"}}`,
 		// The first was for the drawings from before the second, so the server refused it whole. Its keys
 		// go again, as the page has them now. The symbol is as the second, which the server took, left it.
 		`{"layout":"4","active":1}`)

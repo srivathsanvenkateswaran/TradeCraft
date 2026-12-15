@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -23,8 +24,14 @@ import (
 // layout it has, field by field (state.MergeLayout): opening a layout, which writes its time, takes back
 // nothing that was drawn in it elsewhere. The page does the same when it takes in the server's layout over
 // an edit of its own that isn't sent (take). Nothing is read first and no revision is asked for, as for the
-// drawings: the server merges under its own lock against what it has at that moment. A layout that the
-// server no longer has was deleted elsewhere, and its edit is dropped there and here.
+// drawings: the server merges against what it has when it takes the PATCH. A layout that the server no
+// longer has was deleted elsewhere, and its edit is dropped there and here. The layout and its copies go
+// without most of what they have in common (state.PackLayout), so that a copy costs a few hundred bytes and
+// not what the layout does.
+//
+// The settings hold what this page shows and what it doesn't know, and another writer may have changed a
+// member since the page last heard: so of the settings the page sends the members that it changed
+// ("settingsChanged"), and takes the server's in member by member under an edit that isn't sent (take).
 //
 // A symbol's drawings go as its whole list, and the page's copy of the server's list may be older than
 // the server's: the event of a change elsewhere is still on its way, or its answer is. So a save with
@@ -79,12 +86,24 @@ type saver struct {
 	// server may have taken the older one last, and has then put it over the newer one. Until the page has
 	// asked, or a later PATCH with the layout has gone through alone, the layout is an edit of all of them.
 	doubtFrom map[string][]json.RawMessage
-	// refused has the top-level charts and the settings as the server had them before a PATCH with them
-	// that it refused because it keeps its charts in layouts now (ErrStaleLayout): it changed nothing, so
-	// it made its first layouts of those. keepCharts looks for the layout made of them.
-	refused map[string]json.RawMessage
-	dirty   bool // there may be changes that no PATCH has
-	saving  bool
+	// chartsTried has the top-level charts and the settings that the server may have, after a PATCH with
+	// top-level charts that failed: what it had before that PATCH and, when the PATCH may have arrived, what
+	// the PATCH had. When the server turns out to keep its charts in layouts by now, it made the first of
+	// them from one of these, and keepCharts looks for that layout.
+	chartsTried []map[string]json.RawMessage
+	// settingsWas is the server's settings from before the first PATCH with settings that failed, while
+	// nobody knows what the server has, and settingsTried the members that the failed PATCHes which may
+	// have arrived all the same had. The page's settings are an edit of settingsWas, and the members in
+	// settingsTried go again whatever they are by then.
+	settingsWas   json.RawMessage
+	settingsTried []string
+	// edited has the layouts of which the server took an edit of the page's a moment ago, by id, with the
+	// layout's name and the number of the PATCH. When the next answer says that the server doesn't have the
+	// layout, it was deleted elsewhere before the PATCH arrived and the server dropped the edit, which the
+	// page says (take).
+	edited map[string]editedLayout
+	dirty  bool // there may be changes that no PATCH has
+	saving bool
 	// reading: a save is asking for the server's drawings. No fetch starts meanwhile, and no save reads
 	// while a fetch is under way but waits for its end (deferred): of two answers that cross, the older
 	// one would be taken in last.
@@ -106,6 +125,34 @@ type saver struct {
 	twice   map[part]bool
 	doubt   map[part][]json.RawMessage
 }
+
+// An editedLayout is a layout whose edit a PATCH of the page's had.
+type editedLayout struct {
+	name string
+	n    uint64 // the PATCH
+}
+
+// editedFor is how long the page takes a layout that is gone from the server for one whose edit the server
+// dropped, after the PATCH with that edit.
+const editedFor = 5 * time.Second
+
+// copiesKept is how many copies a layout is sent with at most: the oldest, which is what the server had
+// when the page last knew, and the newest. With a copy left out, an edit that the page took back after the
+// PATCH that had it can come back, when that PATCH arrived and no later one did. Without the oldest, an
+// edit that never arrived would not be sent.
+const copiesKept = 4
+
+func capCopies(list []json.RawMessage) []json.RawMessage {
+	if len(list) <= copiesKept {
+		return list
+	}
+	return append(slices.Clone(list[:1]), list[len(list)-copiesKept+1:]...)
+}
+
+// maxBody is the largest PATCH that the page sends with all the copies it keeps of a layout. A larger one
+// goes with the oldest copy of each alone, so that a run of failed saves can't leave the page with a PATCH
+// that the server won't read.
+const maxBody = state.MaxPatchBytes * 3 / 4
 
 // goneText is what the server has for a part after a PATCH that removed it: a top-level key is null,
 // and a symbol's drawings or a layout aren't there, which nil stands for.
@@ -233,8 +280,15 @@ type flight struct {
 	from    map[string][]json.RawMessage
 	layouts map[string]json.RawMessage
 	// charts is the top-level charts and the settings that the server had when the PATCH was made, for a
-	// PATCH with top-level charts (see saver.refused).
-	charts map[string]json.RawMessage
+	// PATCH with top-level charts, nil when the page didn't know them, and chartsNow what the page had (see
+	// saver.chartsTried).
+	charts, chartsNow map[string]json.RawMessage
+	// settingsFrom is what the settings of the PATCH are an edit of, and settingsMembers the members that
+	// it has under "settingsChanged".
+	settingsFrom    json.RawMessage
+	settingsMembers []string
+	// real has the names of the layouts that the body has with more of an edit than the time of opening.
+	real map[string]string
 }
 
 var null = json.RawMessage("null")
@@ -355,24 +409,50 @@ func (s *Store) begin() *flight {
 	s.mirrorIsSent() // also after a PATCH with them, from before the state had layouts, has failed
 	keys, drawings := changes(s.sent.keys, s.now.keys), changes(s.sent.drawings, s.now.drawings)
 	layouts := changes(s.sent.layouts, s.now.layouts)
-	if len(keys)+len(drawings)+len(layouts) == 0 {
+	f := &flight{was: map[string]json.RawMessage{}, from: map[string][]json.RawMessage{}, layouts: map[string]json.RawMessage{}, real: map[string]string{}}
+	// Of the settings, the members that the page changed.
+	settings, whole := keys["settings"]
+	if whole {
+		f.settingsFrom = s.settingsBase()
+		if changed, members, ok := s.settingsEdit(settings); ok {
+			delete(keys, "settings")
+			whole = false
+			f.settingsMembers = members
+			if changed == nil {
+				// Nothing of the page's is left in them: the server has what the page has.
+				s.sent.keys["settings"] = settings
+				s.settingsWas, s.settingsTried = nil, nil
+			}
+			settings = changed
+		}
+	}
+	if len(keys)+len(drawings)+len(layouts) == 0 && settings == nil {
 		return nil
 	}
-	var charts map[string]json.RawMessage
-	for _, k := range state.MirrorKeys() {
-		if _, ok := keys[k]; ok && charts == nil {
-			charts = map[string]json.RawMessage{}
-			for _, c := range append(state.MirrorKeys(), "settings") {
-				if v, ok := s.sent.keys[c]; ok {
-					charts[c] = v
-				}
+	if slices.ContainsFunc(state.MirrorKeys(), func(k string) bool { _, ok := keys[k]; return ok }) {
+		known := true
+		f.charts, f.chartsNow = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+		for _, c := range append(state.MirrorKeys(), "settings") {
+			if v, ok := s.now.keys[c]; ok {
+				f.chartsNow[c] = v
 			}
+			if v, ok := s.sent.keys[c]; ok && len(v) > 0 {
+				f.charts[c] = v
+			} else if ok && c != "settings" {
+				known = false // nobody knows what the server has of them
+			}
+		}
+		if !known {
+			f.charts = nil
 		}
 	}
 	s.flights++
-	f := &flight{charts: charts, was: map[string]json.RawMessage{}, n: s.flights, from: map[string][]json.RawMessage{}, layouts: map[string]json.RawMessage{}}
+	f.n = s.flights
 	for k := range keys {
 		f.parts = append(f.parts, part{name: k})
+	}
+	if settings != nil && !whole {
+		f.parts = append(f.parts, part{name: "settings"})
 	}
 	for sym := range drawings {
 		f.parts = append(f.parts, part{drawing: true, name: sym})
@@ -384,30 +464,140 @@ func (s *Store) begin() *flight {
 			f.was[sym] = was
 		}
 	}
-	from := map[string]json.RawMessage{}
 	for id, text := range layouts {
 		f.parts = append(f.parts, part{layout: true, name: id})
-		bases := s.basesOf(id)
+		bases := capCopies(s.basesOf(id))
 		f.from[id], f.layouts[id] = bases, text
-		s.inFlight[id] = addBase(slices.Clone(bases), text)
-		if len(bases) > 0 && !isNull(text) {
-			from[id], _ = json.Marshal(bases) // no error: they are JSON
+		s.inFlight[id] = capCopies(addBase(slices.Clone(bases), text))
+		if name, real := s.realEdit(id, text, bases); real {
+			f.real[id] = name
+		} else {
+			delete(s.edited, id)
 		}
+	}
+	if settings != nil && !whole {
+		keys[state.SettingsChangedKey] = settings
 	}
 	if len(drawings) > 0 {
 		keys["drawings"] = state.Join(drawings)
 	}
-	if len(layouts) > 0 {
-		keys["layouts"] = state.Join(layouts)
+	// The layouts with the copies they are edits of, packed. With all the copies that are kept, or when
+	// that is more than the server reads, with the oldest alone.
+	for _, kept := range []int{copiesKept, 1} {
+		sent, from := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+		for id, text := range layouts {
+			sent[id] = text
+			if bases := f.from[id]; len(bases) > 0 && !isNull(text) {
+				var copies []json.RawMessage
+				sent[id], copies = state.PackLayout(text, bases[:min(kept, len(bases))])
+				from[id], _ = json.Marshal(copies) // no error: they are JSON
+			}
+		}
+		if len(sent) > 0 {
+			keys["layouts"] = state.Join(sent)
+		}
+		if len(from) > 0 {
+			keys[state.LayoutsFromKey] = state.Join(from)
+		}
+		if f.body = state.Join(keys); len(f.body) <= maxBody {
+			break
+		}
 	}
-	if len(from) > 0 {
-		keys[state.LayoutsFromKey] = state.Join(from)
-	}
-	f.body = state.Join(keys)
 	f.keepalive = s.underway.keepaliveBytes+len(f.body) <= keepaliveBytes
 	s.sent = s.now.clone()
 	s.count(f, 1)
 	return f
+}
+
+// settingsBase is the settings that the page's are an edit of: what the server has, or after a PATCH that
+// failed what it had before. nil when it had none. The caller holds mu.
+func (s *Store) settingsBase() json.RawMessage {
+	if was := s.sent.keys["settings"]; len(was) > 0 {
+		return was
+	}
+	return s.settingsWas
+}
+
+// settingsEdit is what the page did to the settings, as "settingsChanged" has it, for the page's settings
+// now: the members that differ from settingsBase and those of settingsTried, with null for one that is
+// gone, and their names. changed is nil when there are none. ok is false for settings that aren't an
+// object, which go whole. On a state with layouts the two sync switches are left out: they are the open
+// layout's, and the server derives them. The caller holds mu.
+func (s *Store) settingsEdit(now json.RawMessage) (changed json.RawMessage, members []string, ok bool) {
+	var have, edit map[string]json.RawMessage
+	if len(now) == 0 || now[0] != '{' || json.Unmarshal(now, &have) != nil {
+		return nil, nil, false
+	}
+	json.Unmarshal(state.DiffMembers(s.settingsBase(), now), &edit) // nil, which leaves edit empty, for no difference
+	if edit == nil {
+		edit = map[string]json.RawMessage{}
+	}
+	for _, m := range s.settingsTried {
+		if _, ok := edit[m]; ok {
+			continue
+		}
+		if v, ok := have[m]; ok {
+			edit[m] = v
+		} else {
+			edit[m] = null
+		}
+	}
+	if s.state.HasLayouts() {
+		for _, m := range state.SyncMembers {
+			delete(edit, m)
+		}
+	}
+	if len(edit) == 0 {
+		return nil, nil, true
+	}
+	members = slices.Sorted(maps.Keys(edit))
+	text, _ := json.Marshal(edit) // no error: the values are JSON
+	return text, members, true
+}
+
+// settingsOver is the server's settings with what the page did to its own, member by member, for the
+// page's settings mine. nil when either isn't an object. The caller holds mu.
+func (s *Store) settingsOver(theirs, mine json.RawMessage) json.RawMessage {
+	if len(theirs) == 0 || theirs[0] != '{' {
+		return nil
+	}
+	changed, _, ok := s.settingsEdit(mine)
+	if !ok {
+		return nil
+	}
+	if changed == nil {
+		return theirs
+	}
+	return state.ChangeMembers(theirs, changed)
+}
+
+// realEdit reports whether the page's layout, text, is more of an edit of the copies it comes with than
+// another time of opening, and the layout's name. Not a layout that the page removes or made. The caller
+// holds mu.
+func (s *Store) realEdit(id string, text json.RawMessage, bases []json.RawMessage) (name string, real bool) {
+	if isNull(text) || len(bases) == 0 || slices.ContainsFunc(bases, isNull) {
+		return "", false
+	}
+	return layoutName(text), !sameButOpened(bases[0], text)
+}
+
+// layoutName is the name of a layout, "" when it has none.
+func layoutName(text json.RawMessage) string {
+	var l struct{ Name string }
+	json.Unmarshal(text, &l)
+	return l.Name
+}
+
+// sameButOpened reports whether two layouts differ in no more than the time they were last opened.
+func sameButOpened(a, b json.RawMessage) bool {
+	var x, y map[string]json.RawMessage
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	delete(x, "opened")
+	delete(y, "opened")
+	same, err := state.SameJSON(state.Join(x), state.Join(y))
+	return err == nil && same
 }
 
 // changes is the values of now whose text isn't in sent, and null for those that are gone.
@@ -450,7 +640,6 @@ func (s *Store) count(f *flight, n int) {
 			continue
 		}
 		texts, twice := s.carried[id], s.twice[id]
-		from := s.inFlight[id.name]
 		if id.layout {
 			delete(s.inFlight, id.name)
 			if !twice {
@@ -465,7 +654,17 @@ func (s *Store) count(f *flight, n int) {
 		// knows which it has, and is asked.
 		if was, known := s.sent.of(id)[id.name]; twice && !(known && len(was) == 0) {
 			if id.layout {
-				s.doubtFrom[id.name] = from
+				// Both were taken, in one order or the other: the server has had the layouts of both, and
+				// no longer what they were edits of. With that among the copies, a drawing that those
+				// PATCHes added and that was erased elsewhere since would be the page's to put back.
+				var both []json.RawMessage
+				for _, text := range texts {
+					if text == nil {
+						text = null
+					}
+					both = addBase(both, text)
+				}
+				s.doubtFrom[id.name] = both
 			}
 			s.doubt[id] = texts
 			if _, wanted := s.want[id.ask()]; !wanted {
@@ -482,25 +681,40 @@ func (s *Store) fly(f *flight) error {
 	err := s.o.Transport.Patch(context.Background(), f.body, f.keepalive, f.rev)
 	s.mu.Lock()
 	if err != nil {
-		refused := errors.Is(err, ErrDrawingsChanged) || errors.Is(err, ErrStaleLayout)
+		// A PATCH that the server answered with a refusal hasn't arrived. After any other failure, a
+		// timeout or a 500, it may have.
+		refused := errors.Is(err, ErrDrawingsChanged) || errors.Is(err, ErrStaleLayout) || errors.Is(err, ErrRefused)
 		s.forget(f, !refused)
 		s.dirty = true
 		if errors.Is(err, ErrStaleLayout) {
 			// The server has layouts that the page hasn't heard of. With them the page sends its charts
 			// in a layout, so it asks for everything now and doesn't wait for the event.
 			s.wantAll = true
-			if s.refused == nil {
-				s.refused = f.charts
-			}
 		}
 	} else {
+		if f.chartsNow != nil && !slices.ContainsFunc(state.MirrorKeys(), func(k string) bool { v, ok := s.sent.keys[k]; return ok && len(v) == 0 }) {
+			s.chartsTried = nil
+		}
+		if was, known := s.sent.keys["settings"]; slices.Contains(f.parts, part{name: "settings"}) && !(known && len(was) == 0) {
+			s.settingsWas, s.settingsTried = nil, nil
+		}
+		for id, name := range f.real {
+			s.edited[id] = editedLayout{name, f.n}
+		}
+		if len(f.real) > 0 {
+			s.o.After(editedFor, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				maps.DeleteFunc(s.edited, func(_ string, e editedLayout) bool { return e.n == f.n })
+			})
+		}
 		// The server has the page's list, unless another PATCH with it failed meanwhile: then it has
 		// this list or that one's.
 		for _, id := range f.parts {
 			if id.layout {
 				if was, known := s.sent.layouts[id.name]; known && len(was) == 0 {
 					// Another PATCH with the layout failed meanwhile: the server has this one's or that one's.
-					s.layoutFrom[id.name] = addBase(s.layoutFrom[id.name], f.layouts[id.name])
+					s.layoutFrom[id.name] = capCopies(addBase(s.layoutFrom[id.name], f.layouts[id.name]))
 				} else {
 					delete(s.layoutFrom, id.name)
 				}
@@ -531,6 +745,32 @@ func (s *Store) fly(f *flight) error {
 // A PATCH that the server refused hasn't arrived (arrived is false). A symbol that a later PATCH had as
 // well is then as that one leaves it, but for its base.
 func (s *Store) forget(f *flight, arrived bool) {
+	if f.chartsNow != nil {
+		// The charts that the server may have, for when it turns out to keep them in layouts by now.
+		tried := s.chartsTried
+		if f.charts != nil {
+			tried = append(tried, f.charts)
+		}
+		if arrived {
+			tried = append(tried, f.chartsNow)
+		}
+		if len(tried) > copiesKept {
+			tried = append(slices.Clone(tried[:1]), tried[len(tried)-copiesKept+1:]...)
+		}
+		s.chartsTried = tried
+	}
+	if slices.Contains(f.parts, part{name: "settings"}) {
+		if s.settingsWas == nil {
+			if s.settingsWas = f.settingsFrom; s.settingsWas == nil {
+				s.settingsWas = json.RawMessage("{}")
+			}
+		}
+		for _, m := range f.settingsMembers {
+			if arrived && !slices.Contains(s.settingsTried, m) {
+				s.settingsTried = append(s.settingsTried, m)
+			}
+		}
+	}
 	for _, id := range f.parts {
 		if id.layout {
 			// What the page's layout is an edit of from here on: what it was before this PATCH, and when the
@@ -548,7 +788,7 @@ func (s *Store) forget(f *flight, arrived bool) {
 					bases = addBase(bases, b)
 				}
 			}
-			s.layoutFrom[id.name] = bases
+			s.layoutFrom[id.name] = capCopies(bases)
 		}
 		if !id.drawing {
 			s.sent.of(id)[id.name] = json.RawMessage{}

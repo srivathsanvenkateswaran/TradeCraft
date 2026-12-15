@@ -192,14 +192,15 @@ func open(client *webclient.Client, goos, path, query string, onTitle func(title
 	return sh, st
 }
 
-// saveErrText is what the page says of an error the store reports. An edit that was dropped because its
-// layout was deleted elsewhere is said as the shell says it, and isn't tried again. A save that failed is, in
+// saveErrText is what the page says of an error the store reports. An edit that was dropped, because its
+// layout was deleted elsewhere or its charts were moved into layouts, is said in the store's words, which
+// name the layout, and isn't tried again. A save that failed is, in
 // today's page's words, also when it failed because the server isn't the page's any more. Such a server
 // found with nothing to save is no failed save, and the error says what to do, so it is shown as it is,
 // with a capital letter.
 func saveErrText(err error) string {
-	if errors.Is(err, remote.ErrLayoutDeleted) {
-		return err.Error() // the shell's own words for an edit of a layout that was deleted elsewhere
+	if errors.Is(err, remote.ErrLayoutDeleted) || errors.Is(err, remote.ErrChartsDropped) {
+		return err.Error() // an edit that was dropped, in words for the user
 	}
 	if remote.OtherServer(err) {
 		text := err.Error()

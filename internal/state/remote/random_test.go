@@ -552,8 +552,18 @@ func (w *world) pageUpdate(i int, fn func(*state.State)) {
 		switch was := before.keys[k]; {
 		case !ok || bytes.Equal(now, was):
 		case k == "settings":
-			if unsynced(now) != unsynced(was) {
-				choose("k:settings", unsynced(now))
+			var had, has map[string]json.RawMessage
+			json.Unmarshal(was, &had)
+			json.Unmarshal(now, &has)
+			for m, to := range has {
+				if !sameText(to, had[m]) {
+					choose("m:"+m, string(to))
+				}
+			}
+			for m := range had {
+				if _, ok := has[m]; !ok {
+					choose("m:"+m, "null")
+				}
 			}
 		case k == "layoutId" || len(after.layouts) == 0:
 			choose("k:"+k, string(now))
@@ -916,8 +926,21 @@ func (w *world) arrive(f *flown, drop bool) {
 			continue
 		}
 		if w.layouts && k == "settings" {
-			if !v.chose["k:settings"][unsynced(val)] {
-				w.fail("page %d sends the settings %s, which its user never chose", f.page, val)
+			w.fail("page %d sends its settings whole, with what it never changed: %s", f.page, val)
+		}
+		if k == state.SettingsChangedKey {
+			// Of the settings a page sends the members that its user changed, as the user left them.
+			var members map[string]json.RawMessage
+			if err := json.Unmarshal(val, &members); err != nil {
+				w.fail("changed settings that are no object: %s", val)
+			}
+			for m, to := range members {
+				if !v.chose["m:"+m][string(to)] {
+					w.fail("page %d sends %s for the setting %s, which its user never chose: %s", f.page, to, m, f.body)
+				}
+				if _, has := w.layoutsOf()["LK"]; has && slices.Contains(state.SyncMembers, m) && v.s.state.HasLayouts() {
+					w.fail("page %d sends the sync switch %s, which is the open layout's: %s", f.page, m, f.body)
+				}
 			}
 			continue
 		}
@@ -937,9 +960,14 @@ func (w *world) arrive(f *flown, drop bool) {
 		if k == state.LayoutsFromKey {
 			continue
 		}
-		if k == "layoutId" && w.late {
+		if k == "layoutId" && w.late && !v.chose["k:layoutId"][string(val)] {
 			// A page that showed the top-level charts when the state got its first layouts elsewhere opens
-			// the layout that was made of them (keepCharts), which its user didn't choose by name.
+			// the layout that was made of them (keepCharts), which its user didn't choose by name. It does
+			// that only with an edit of those charts that it hadn't sent, which goes into that layout in
+			// the same PATCH: a page without one writes nothing.
+			if !withLayouts {
+				w.fail("page %d opens %s, which its user didn't choose, without an edit: %s", f.page, val, f.body)
+			}
 			continue
 		}
 		if k != "drawings" {

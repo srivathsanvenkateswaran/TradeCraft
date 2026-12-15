@@ -38,7 +38,7 @@ func TestOpeningALayoutKeepsWhatWasDrawnInItElsewhere(t *testing.T) {
 
 // The same with no time limit: the page's edits of A and B wait while its saves fail. Meanwhile the
 // desktop app draws on B and deletes A. When the server is back, B has the drawing and the page's edit, A
-// stays deleted, and the page says that its edit of A wasn't saved.
+// stays deleted, and the page says that its edit of A wasn't saved, by A's name: A isn't the layout it shows.
 func TestEditsThatWaitedForTheServerAreMergedWhenItIsBack(t *testing.T) {
 	for _, first := range []string{"the save", "the resync"} {
 		s, srv, clock, said := page(t, withLayouts)
@@ -66,7 +66,9 @@ func TestEditsThatWaitedForTheServerAreMergedWhenItIsBack(t *testing.T) {
 		if !s.Leave() {
 			t.Errorf("%s first: the page isn't at rest", first)
 		}
-		if first == "the resync" && !(len(*said) == 2 && (*said)[1] == ErrLayoutDeleted.Error()) {
+		// Whichever came first: the page dropped the edit when it heard of the deletion, or the server did
+		// when the PATCH arrived after it, and the page learnt that from the next answer.
+		if !(len(*said) == 2 && (*said)[1] == `The layout "mine" was deleted in another window, so the change to it wasn't saved.`) {
 			t.Errorf("%s first: said %q", first, *said)
 		}
 	}
@@ -97,7 +99,7 @@ func TestAnUnsentLayoutEditIsMergedWithTheServers(t *testing.T) {
 	same(t, "the page's A", layoutOn(s, "A"), want)
 	heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"layouts", "panes"}, IDs: map[string][]string{"layouts": {"A"}}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+want+`},"layoutsFrom":{"A":[`+theirs+`]}}`)
+	sent(t, srv, `{`+packed("A", want, theirs)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() {

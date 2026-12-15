@@ -22,9 +22,19 @@ const (
 	layoutB = `{"name":"b","layout":"2h","panes":[{"symbol":"B1"},{"symbol":"B2"}],"active":1,"sync":{"symbol":true}}`
 )
 
-// from is the "layoutsFrom" of a PATCH with one layout: the copies that the page's layout is an edit of.
-func from(id string, bases ...string) string {
-	return `,"layoutsFrom":{"` + id + `":[` + strings.Join(bases, ",") + `]}}`
+// packed is the "layouts" and "layoutsFrom" of a PATCH with one layout and the copies that it is an edit
+// of, as the page sends them: without most of what they have in common (state.PackLayout).
+func packed(id, layout string, copies ...string) string {
+	var cs []json.RawMessage
+	for _, c := range copies {
+		cs = append(cs, json.RawMessage(c))
+	}
+	l, cs := state.PackLayout(json.RawMessage(layout), cs)
+	texts := make([]string, len(cs))
+	for i, c := range cs {
+		texts[i] = string(c)
+	}
+	return `"layouts":{"` + id + `":` + string(l) + `},"layoutsFrom":{"` + id + `":[` + strings.Join(texts, ",") + `]}`
 }
 
 // retitle gives a layout of the page another name, as an edit of that layout alone.
@@ -50,7 +60,8 @@ func TestTheSaverSendsOnlyTheChangedLayout(t *testing.T) {
 	retitle(s, "B", "mine")
 	heardIs(t, heard, state.Change{Origin: "page", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"B"}}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"B":`+strings.Replace(layoutB, `"name":"b"`, `"name":"mine"`, 1)+`}`+from("B", layoutB))
+	// Of the layout and the copy it is an edit of, what differs: the rest is the same in both, and stays.
+	sent(t, srv, `{"layouts":{"B":{"name":"mine"}},"layoutsFrom":{"B":[{"name":"b"}]}}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// A new layout goes alone too, with the id of the open one when the page opens it.
@@ -94,7 +105,7 @@ func TestAFailedLayoutPatchIsSentAgain(t *testing.T) {
 	// The second time with both copies that the layout may be an edit of: the server's from before the
 	// PATCH that failed, and that PATCH's.
 	one := strings.Replace(layoutA, `"name":"a"`, `"name":"one"`, 1)
-	sent(t, srv, `{"layouts":{"A":`+one+`}`+from("A", layoutA), `{"layouts":{"A":`+layoutA+`}`+from("A", layoutA, one))
+	sent(t, srv, `{`+packed("A", one, layoutA)+`}`, `{`+packed("A", layoutA, layoutA, one)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), withLayouts)
 	same(t, "the page", view(s), withLayouts)
@@ -129,7 +140,7 @@ func TestThePageSendsNoMirrorKeys(t *testing.T) {
 		}
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}}`+from("A", layoutA))
+	sent(t, srv, `{`+packed("A", `{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}`, layoutA)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// Opening another layout sends its id alone: the sync switches that today's browser reads are the
@@ -169,7 +180,7 @@ func TestThePagesEditAfterASwitchElsewhereStaysInItsLayout(t *testing.T) {
 		st.Layouts.Set("A", a)
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A9"}],"active":0}}`+from("A", layoutA))
+	sent(t, srv, `{`+packed("A", `{"name":"a","layout":"s","panes":[{"symbol":"A9"}],"active":0}`, layoutA)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if got := srv.Stored(); !strings.Contains(got, `"B":`+layoutB) || !strings.Contains(got, `"panes":[{"symbol":"B1"},{"symbol":"B2"}],"active":1,"watchlists"`) {
@@ -182,7 +193,7 @@ func TestThePagesEditAfterASwitchElsewhereStaysInItsLayout(t *testing.T) {
 	srv.Set(`{"layoutId":"B"}`)
 	retitle(s, "A", "still a")
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"still a"`, 1)+`}`+from("A", layoutA))
+	sent(t, srv, `{`+packed("A", strings.Replace(layoutA, `"name":"a"`, `"name":"still a"`, 1), layoutA)+`}`)
 	srv.Let(1)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"active", "layout", "layoutId", "panes", "settings"}})
 	same(t, "the server", srv.Stored(), view(s))
@@ -225,7 +236,7 @@ func TestARemoteEditOfBKeepsThePagesUnsentA(t *testing.T) {
 		}
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+mine+`}`+from("A", layoutA))
+	sent(t, srv, `{`+packed("A", mine, layoutA)+`}`)
 	srv.Let(1)
 	// The server has put the page's name over its A, and A's event brings the page the rest.
 	merged := `"A":{"name":"mine","layout":"s","panes":[{"symbol":"A1"}],"active":2}`
@@ -242,7 +253,7 @@ func TestARemoteEditOfBKeepsThePagesUnsentA(t *testing.T) {
 	srv.Set(`{"layouts":{"B":{"name":"theirs"},"A":` + theirs + `}}`)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"A", "B"}}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{`+merged+`}`+from("A", theirs))
+	sent(t, srv, `{`+packed("A", strings.TrimPrefix(merged, `"A":`), theirs)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !strings.Contains(srv.Stored(), `"B":{"name":"theirs"}`) || !strings.Contains(srv.Stored(), merged) {
@@ -323,7 +334,7 @@ func TestAPageThatHasntHeardOfLayoutsAsksWhenItsPatchIsRefused(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("the PATCHes are %q", got)
 	}
-	same(t, "the PATCH", untimed(got[1]), `{"watchlists":{"Main":["X","Y"]},"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"mine"}],"active":0}}`+from("A", layoutA))
+	same(t, "the PATCH", untimed(got[1]), `{"watchlists":{"Main":["X","Y"]},`+packed("A", `{"name":"a","layout":"s","panes":[{"symbol":"mine"}],"active":0}`, layoutA)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() {
@@ -384,24 +395,23 @@ func TestThePagesChartEditGoesIntoTheOpenLayout(t *testing.T) {
 		t.Fatalf("the PATCHes are %q", got)
 	}
 	const shown = `{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0}`
-	same(t, "the PATCH", untimed(got[0]), `{"layouts":{"A":`+shown+`}`+from("A", layoutA))
+	same(t, "the PATCH", untimed(got[0]), `{`+packed("A", shown, layoutA)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
-	// A sync switch and the grid, with a setting that isn't the layout's: the settings go for the theme.
+	// A sync switch and the grid, with a setting that isn't the layout's: of the settings, the theme goes.
 	s.Update("page", func(st *state.State) {
 		st.Settings.SyncCrosshair, st.Settings.Theme = ptr(false), ptr("light")
 		st.Layout = ptr("16")
 	})
 	clock.Advance(400 * ms)
 	const wide = `{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"crosshair":false}}`
-	same(t, "the PATCH", untimed(srv.Patches()[1]), `{"settings":{"theme":"light","syncCrosshair":false,"syncSymbol":false},`+
-		`"layouts":{"A":`+wide+`}`+from("A", shown))
+	same(t, "the PATCH", untimed(srv.Patches()[1]), `{"settingsChanged":{"theme":"light"},`+packed("A", wide, shown)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// A sync switch alone is the layout's alone.
 	s.Update("page", func(st *state.State) { st.Settings.SyncSymbol = ptr(true) })
 	clock.Advance(400 * ms)
-	same(t, "the PATCH", untimed(srv.Patches()[2]), `{"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"symbol":true,"crosshair":false}}}`+from("A", wide))
+	same(t, "the PATCH", untimed(srv.Patches()[2]), `{`+packed("A", `{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"symbol":true,"crosshair":false}}`, wide)+`}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() || len(*said) != 0 {

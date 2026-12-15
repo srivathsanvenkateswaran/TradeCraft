@@ -1,0 +1,103 @@
+package remote
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"tradecraft/internal/state"
+)
+
+// settle answers every PATCH that waits and lets the retries run, until the page has nothing left to send.
+func settle(srv *fakeServer, c *clock) {
+	for range 6 {
+		for srv.Waiting() {
+			srv.Let(1)
+		}
+		c.Advance(60 * sec)
+	}
+}
+
+const desktopSettings = `{"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":false,"autosave":false,"drawingsSync":"layout"}}`
+
+// Finding 1 of the state audit, by the page at /app. Its user picks the light theme. Before that is sent
+// the desktop app turns autosave off and has new drawings synced in the layout. The page's settings, sent
+// whole, turned autosave on again, and the desktop's next edit then wrote its draft over the saved copy.
+func TestThePageSendsTheSettingsItChanged(t *testing.T) {
+	for _, heard := range []bool{false, true} {
+		s, srv, c, _ := page(t, withLayouts)
+		s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+		srv.Set(desktopSettings)
+		if heard {
+			s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"settings"}})
+		}
+		c.Advance(400 * ms)
+		sent(t, srv, `{"settingsChanged":{"theme":"light"}}`)
+		settle(srv, c)
+		const want = `{"theme":"light","syncCrosshair":true,"syncSymbol":false,"autosave":false,"drawingsSync":"layout"}`
+		same(t, "the server", srv.Stored(), strings.Replace(withLayouts, `{"theme":"dark","syncCrosshair":true,"syncSymbol":false}`, want, 1))
+		if heard {
+			same(t, "the page", view(s), srv.Stored())
+		}
+		if !s.Leave() {
+			t.Errorf("heard %v: the page isn't at rest", heard)
+		}
+	}
+}
+
+// A member that the page removed goes as null, and a member that another writer set meanwhile stays.
+func TestTheSettingsAPageRemovedAndAdded(t *testing.T) {
+	s, srv, c, _ := page(t, `{"settings":{"theme":"dark","bars":500,"utc":true}}`)
+	s.Update("page", func(st *state.State) {
+		st.Settings.Bars = nil
+		st.Settings.Autosave = ptr(false)
+	})
+	srv.Set(`{"settings":{"theme":"light","bars":500,"utc":true}}`)
+	c.Advance(400 * ms)
+	sent(t, srv, `{"settingsChanged":{"autosave":false,"bars":null}}`)
+	srv.Let(1)
+	same(t, "the server's settings", srv.Stored(), `{"settings":{"theme":"light","utc":true,"autosave":false}}`)
+}
+
+// While saves fail the page's settings are as old as its last answer. When the server is back, the members
+// that the failed PATCH had go again, whatever they are by then, and no others.
+func TestAFailedSettingsPatchSendsItsMembersAgain(t *testing.T) {
+	s, srv, c, _ := page(t, withLayouts)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	c.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer")) // it arrived
+	srv.Set(desktopSettings[:len(desktopSettings)-2] + `,"theme":"light"}}`)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("dark") }) // and the page's user takes it back
+	c.Advance(5 * sec)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`, `{"settingsChanged":{"theme":"dark"}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), strings.Replace(withLayouts, `{"theme":"dark","syncCrosshair":true,"syncSymbol":false}`, desktopSettings[len(`{"settings":`):len(desktopSettings)-1], 1))
+
+	// A PATCH that the server refused hasn't arrived: its members go again only while they still differ.
+	s, srv, c, _ = page(t, withLayouts)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	c.Advance(400 * ms)
+	srv.Fail(1, refusal(400))
+	s.Update("page", func(st *state.State) { st.Settings.Theme, st.Settings.Bars = ptr("dark"), ptr(300) })
+	c.Advance(5 * sec)
+	sent(t, srv, `{"settingsChanged":{"theme":"light"}}`, `{"settingsChanged":{"bars":300}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+
+	// The server's settings come while the page's are still unsent after a failure: the other members are
+	// taken in, and the page's member is sent.
+	s, srv, c, _ = page(t, withLayouts)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	c.Advance(400 * ms)
+	srv.Fail(1, errors.New("no server"))
+	srv.Set(desktopSettings)
+	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"settings"}})
+	if got := view(s); !strings.Contains(got, `"autosave":false`) || !strings.Contains(got, `"theme":"light"`) {
+		t.Errorf("the page has %s", got)
+	}
+	settle(srv, c)
+	if got := srv.Stored(); !strings.Contains(got, `"autosave":false`) || !strings.Contains(got, `"drawingsSync":"layout"`) || !strings.Contains(got, `"theme":"light"`) {
+		t.Errorf("the server has %s", got)
+	}
+	same(t, "the server", srv.Stored(), view(s))
+}

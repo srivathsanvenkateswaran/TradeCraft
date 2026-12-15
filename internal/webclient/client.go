@@ -127,6 +127,7 @@ func (c *Client) Drawings(ctx context.Context) (rev string, drawings []byte, err
 // small enough: remote.Store counts them. With drawingsRev the server takes the patch only while its
 // drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged. The 409 of a
 // server that keeps its charts in layouts, for a patch of the top-level charts, wraps remote.ErrStaleLayout.
+// Any other answer from 400 to 499 wraps remote.ErrRefused: the server changed nothing.
 func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error {
 	path := "/api/state"
 	if drawingsRev != "" {
@@ -141,6 +142,8 @@ func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawin
 		return refusedError{err.Error(), remote.ErrStaleLayout}
 	case drawingsRev != "" && errors.As(err, &refused) && refused.status == 409:
 		return refusedError{err.Error(), remote.ErrDrawingsChanged}
+	case errors.As(err, &refused) && refused.status >= 400 && refused.status < 500:
+		return refusedError{err.Error(), remote.ErrRefused}
 	}
 	return err
 }

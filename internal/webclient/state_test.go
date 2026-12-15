@@ -388,7 +388,17 @@ func TestTheStatesTransportWithLayouts(t *testing.T) {
 	if err := c.Patch(ctx, []byte(`{"drawings":{"S":[]}}`), false, "none"); !errors.Is(err, remote.ErrDrawingsChanged) || errors.Is(err, remote.ErrStaleLayout) {
 		t.Errorf("the refusal of other drawings is %v", err)
 	}
+	// A patch that the server can't read is refused, which is not "it may have arrived": the page adds no
+	// copy of a layout for it. A failure of the server's is no refusal.
+	err = c.Patch(ctx, []byte(`{"layouts":[]}`), false, "")
+	if !errors.Is(err, remote.ErrRefused) || errors.Is(err, remote.ErrStaleLayout) || errors.Is(err, remote.ErrDrawingsChanged) {
+		t.Errorf("the refusal of a wrong shape is %v", err)
+	}
 	if got := string(srv.State().Raw()); got != before {
 		t.Errorf("a refused patch changed the state: %s", got)
+	}
+	failing := serveFunc(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	if err := failing.Patch(ctx, []byte(`{}`), false, ""); err == nil || errors.Is(err, remote.ErrRefused) {
+		t.Errorf("a 500 is %v", err)
 	}
 }
