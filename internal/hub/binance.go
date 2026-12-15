@@ -723,7 +723,10 @@ func (c *binanceConn) run() {
 				wait = sendEvery - time.Since(sent)
 			}
 			switch {
-			case wait > 0 && (wantPing || c.pending()):
+			case !wantPing && !c.pending():
+				// Nothing to send. A stream asked for from here on wakes the loop (c.work), which then
+				// looks at the pace again: frame is never reached with a wait left.
+			case wait > 0:
 				pace = time.After(wait)
 			case wantPing:
 				wantPing = false

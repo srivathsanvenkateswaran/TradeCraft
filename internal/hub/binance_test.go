@@ -358,12 +358,12 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 			t.Fatalf("a stream asked for within idleFor: %d connections, the first carries %v", len(f.All()), got)
 		}
 		// A stream dropped and asked for again before its UNSUBSCRIBE went out is Streaming at once, without a
-		// message.
+		// message. When the connection's goroutine was quicker, the UNSUBSCRIBE and a SUBSCRIBE went out.
 		before := len(c.Sent())
 		cancelC()
 		again, cancelC := listen(p, "c@kline_1m")
 		time.Sleep(time.Second)
-		if st, _ := p.state("c@kline_1m"); st != live.Streaming || len(c.Sent()) != before {
+		if st, _ := p.state("c@kline_1m"); st != live.Streaming || len(c.Sent()) != before && len(c.Sent()) != before+2 {
 			t.Errorf("dropped and asked for again at once: %v after %d messages, states %v", st, len(c.Sent())-before, again.states())
 		}
 		// A stream asked for and dropped before its SUBSCRIBE went out costs no message.
