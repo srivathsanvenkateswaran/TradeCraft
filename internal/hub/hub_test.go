@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -561,4 +562,133 @@ func TestNoGoroutineIsLeftInTheProcess(t *testing.T) {
 	if n := runtime.NumGoroutine(); n > before {
 		t.Errorf("%d goroutines after Close, %d before the hub was made", n, before)
 	}
+}
+
+// A symbol whose stream name Binance would refuse is polled and never reaches the connection, where one
+// such name fails a whole SUBSCRIBE and gets the connection closed. Binance's own odd names stream.
+func TestANameBinanceWouldRefuseIsPolled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, c := hubtest.NewBinance(), hubtest.NewCandles()
+		f.Refuse["bad stream!@kline_1m"], f.Refuse["a/b@kline_1m"], f.Refuse["@kline_1m"] = true, true, true
+		h := testHub(f, c)
+		defer shut(t, h)
+		good, _ := listenTo(h, btc("1m"))
+		time.Sleep(2 * time.Second)
+		var bad []*got
+		for _, sym := range []string{"BINANCE:bad stream!", "BINANCE:A/B", "BINANCE:", "BINANCE:BTC%USDT", "BINANCE:BTC&USDT", "BINANCE:$BTC"} {
+			g, _ := listenTo(h, Sub{Symbol: sym, TF: "1m", Provider: "Binance"})
+			bad = append(bad, g)
+		}
+		odd := []string{"BINANCE:币安人生USDT", "BINANCE:BTCUSDT_261225", "BINANCE:1000SATSUSDT"}
+		var odds []*got
+		for _, sym := range odd {
+			g, _ := listenTo(h, Sub{Symbol: sym, TF: "1m", Provider: "Binance"})
+			odds = append(odds, g)
+		}
+		time.Sleep(time.Minute)
+		for i, g := range bad {
+			if got := g.states(); !slices.Equal(got, []string{"Polling"}) {
+				t.Errorf("bad name %d: states %v, want Polling from the start", i, got)
+			}
+		}
+		for i, g := range odds {
+			if got := g.states(); !slices.Equal(got, []string{"Connecting", "Streaming"}) {
+				t.Errorf("%s: states %v", odd[i], got)
+			}
+		}
+		if got := good.states(); !slices.Equal(got, []string{"Connecting", "Streaming"}) {
+			t.Errorf("the good stream beside them: states %v", got)
+		}
+		if n := f.DialCount(); n != 1 {
+			t.Errorf("%d dials", n)
+		}
+		want := []string{"1000satsusdt@kline_1m", "btcusdt@kline_1m", "btcusdt_261225@kline_1m", "币安人生usdt@kline_1m"}
+		if got := f.Open()[0].Streams(); !slices.Equal(got, want) {
+			t.Errorf("the connection carries %v", got)
+		}
+		if st := h.Stats(); st.Polled != len(bad) {
+			t.Errorf("%d symbols are polled, want the %d bad names", st.Polled, len(bad))
+		}
+	})
+}
+
+// failing answers the hub's requests for bars with an error the first fail times, then with bars, and
+// keeps whether each request asked past the cache.
+type failing struct {
+	mu    sync.Mutex
+	fail  int
+	calls int
+	fresh []bool
+	at    []time.Time
+}
+
+func (f *failing) load(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.fresh = append(f.fresh, providers.IsFresh(ctx))
+	f.at = append(f.at, time.Now())
+	if f.calls <= f.fail {
+		return series.Chart{}, errors.New("no answer")
+	}
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Binance", Candles: []series.Candle{hubtest.Bar(0, 1), hubtest.Bar(60, 2)}}, nil
+}
+
+// The request for a stream's last bars is tried again when it fails: after a drop over a bar's close, that
+// bar would keep a wrong close. It asks past the providers' cache, whose answer may be from before the
+// drop. When every try fails, the subscriber is told Gap without bars, and loads its chart again.
+func TestAFailedRepairIsAskedForAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, c := hubtest.NewBinance(), &failing{fail: 1}
+		h := New(Options{Dial: dialOf(f), Candles: c.load})
+		defer shut(t, h)
+		g, _ := listenTo(h, btc("1m"))
+		time.Sleep(time.Second)
+		f.Push("btcusdt@kline_1m", 60, 2.5, 1)
+		time.Sleep(repairRetry + time.Second)
+		us := g.all()
+		if len(us) != 4 || !us[2].Poll || len(us[2].Bars) != 2 || us[3].Bars[0].Close != 2.5 {
+			t.Fatalf("after one failed request: %+v, want the states, the last bars as a poll, then the stream's bar", us)
+		}
+		c.mu.Lock()
+		if c.calls != 2 || !c.fresh[0] || !c.fresh[1] || c.at[1].Sub(c.at[0]) != repairRetry {
+			t.Errorf("%d requests, past the cache %v, at %v", c.calls, c.fresh, c.at)
+		}
+		// Every try fails after the next drop.
+		c.fail = 100
+		c.mu.Unlock()
+		f.Open()[0].Close()
+		time.Sleep(time.Minute)
+		us = g.all()[4:]
+		gaps := 0
+		for _, u := range us {
+			if u.Gap {
+				gaps++
+				if len(u.Bars) != 0 || u.State != live.Streaming {
+					t.Errorf("Gap is on %+v, want on a Streaming update without bars", u)
+				}
+			}
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if gaps != 1 || c.calls != 2+repairTries {
+			t.Errorf("%d updates say Gap after %d more requests, want 1 after %d; %+v", gaps, c.calls-2, repairTries, us)
+		}
+	})
+}
+
+// A poll of a symbol that isn't streamed may take the cache's answer.
+func TestOrdinaryPollsTakeTheCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &failing{}
+		h := New(Options{Candles: c.load})
+		defer shut(t, h)
+		listenTo(h, Sub{Symbol: "US:AAPL", TF: "1D", Provider: "Yahoo"})
+		time.Sleep(25 * time.Second)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.calls < 2 || slices.Contains(c.fresh, true) {
+			t.Errorf("%d polls, past the cache %v", c.calls, c.fresh)
+		}
+	})
 }

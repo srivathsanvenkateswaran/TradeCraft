@@ -27,11 +27,14 @@ type Binance struct {
 	Dials  []DialRec
 	Down   map[string]bool // hosts that refuse; "*" is all of them
 	Hang   bool            // dials wait for their context
-	Refuse map[string]bool // streams whose SUBSCRIBE is answered with an error
+	Refuse map[string]bool // streams that make a SUBSCRIBE naming them fail as a whole, and the connection close 5 s later
 	Mute   bool            // SUBSCRIBEs get no answer
 	NoPing bool            // connections can't ping
 	Deaf   bool            // pings get no pong
 }
+
+// RefusedCloses is how long after a refused SUBSCRIBE the fake closes the connection.
+const RefusedCloses = 5 * time.Second
 
 type DialRec struct {
 	URL string
@@ -135,11 +138,14 @@ func (c *Conn) Write(ctx context.Context, msg []byte) error {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	c.Msgs = append(c.Msgs, Msg{time.Now(), m.Method, m.Params})
+	// One name it refuses, and Binance refuses the whole SUBSCRIBE: none of its streams start.
 	refused := false
 	for _, s := range m.Params {
+		refused = refused || m.Method == "SUBSCRIBE" && f.Refuse[s]
+	}
+	for _, s := range m.Params {
 		switch {
-		case m.Method == "SUBSCRIBE" && f.Refuse[s]:
-			refused = true
+		case refused:
 		case m.Method == "SUBSCRIBE":
 			c.Subs[s] = true
 		default:
@@ -149,7 +155,10 @@ func (c *Conn) Write(ctx context.Context, msg []byte) error {
 	switch {
 	case f.Mute:
 	case refused:
-		c.sendLocked([]byte(fmt.Sprintf(`{"error":{"code":2,"msg":"Invalid request"},"id":%d}`, m.ID)))
+		c.sendLocked([]byte(fmt.Sprintf(`{"error":{"code":2,"msg":"Invalid request: invalid stream"},"id":%d}`, m.ID)))
+		// And about 5 s later it closes the connection (1008, "Invalid request"), as measured on spot and
+		// futures on 2026-12-15.
+		time.AfterFunc(RefusedCloses, c.Close)
 	default:
 		c.sendLocked([]byte(fmt.Sprintf(`{"result":null,"id":%d}`, m.ID)))
 	}

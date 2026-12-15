@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/providers"
@@ -89,6 +90,10 @@ const (
 	// heldBars is how many bar times of a stream are kept for a subscriber while the request for the last
 	// bars, which goes out before them, is under way.
 	heldBars = 8
+	// repairTries is how often the last bars are asked for after a stream opened, repairRetry apart, before
+	// the subscribers are told Gap without them.
+	repairTries = 3
+	repairRetry = 2 * time.Second
 )
 
 // Hub is the process's live streams. Its methods may be called from any goroutine.
@@ -273,7 +278,7 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 		e.state = live.Connecting
 		return e
 	}
-	if e.plan.Kind != live.Socket || h.opts.Dial == nil {
+	if e.plan.Kind != live.Socket || h.opts.Dial == nil || !streamable(e.plan.Stream) {
 		e.state = live.Polling
 		h.attachLocked(e)
 		return e
@@ -291,6 +296,23 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 		h.attachLocked(e)
 	}
 	return e
+}
+
+// streamable is whether Binance takes a stream's name: its part before the "@" has letters, digits and "_"
+// only, and isn't empty. Binance's own symbols with Chinese names or a date ("btcusdt_261225") are such.
+// Any other name makes Binance refuse the whole SUBSCRIBE it is in and close the connection 5 s later, so
+// a symbol that a page or a script made up is polled, and never reaches the connection the charts share.
+func streamable(stream string) bool {
+	name, _, ok := strings.Cut(stream, "@")
+	if !ok || name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // poolLocked is the pool for hosts, made at its first stream.
@@ -438,14 +460,33 @@ func (h *Hub) repairLocked(e *entry) {
 	}
 }
 
-// repair asks for the last bars once and hands them to the subscribers that waited, before the stream's bars
+// repair asks for the last bars and hands them to the subscribers that waited, before the stream's bars
 // that came meanwhile: the bar that was forming when the stream dropped gets its close, and bars missed
-// meanwhile show as a gap. An answer that fails or has no bars hands out nothing.
+// meanwhile show as a gap. The request goes past the providers' cache, whose answer may be from before
+// the drop. One that fails or has no bars is tried again, repairTries times in all; then the subscribers
+// that missed something are told Gap without bars, and load their charts again.
 func (h *Hub) repair(e *entry, prio providers.Priority) {
 	defer h.tasks.done()
-	ctx, cancel := context.WithTimeout(providers.WithPriority(e.ctx, prio), pingWait)
-	ch, err := h.opts.Candles(ctx, e.sub.Symbol, e.sub.TF, pollBars)
-	cancel()
+	var ch series.Chart
+	var err error
+	for try := 1; ; try++ {
+		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, prio)), pingWait)
+		ch, err = h.opts.Candles(ctx, e.sub.Symbol, e.sub.TF, pollBars)
+		cancel()
+		if err == nil && len(ch.Candles) > 0 || try >= repairTries {
+			break
+		}
+		select {
+		case <-e.ctx.Done():
+		case <-time.After(repairRetry):
+		}
+		h.mu.Lock()
+		over := e.dead || e.state != live.Streaming
+		h.mu.Unlock()
+		if over {
+			break // the stream dropped meanwhile: its next start asks again
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e.repairing = false

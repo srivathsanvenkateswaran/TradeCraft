@@ -325,6 +325,10 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 			return loadCandles(ctx, s, tf, limit, end)
 		})
 	}
+	if IsFresh(ctx) {
+		// What the cache has may be older than the caller can use. A fetch that is under way stays shared.
+		httpx.Shared.ForgetSettled(key)
+	}
 	return cached(key, ttlFor(tf), func() (series.Chart, error) {
 		return loadCandles(ctx, s, tf, limit, end)
 	})

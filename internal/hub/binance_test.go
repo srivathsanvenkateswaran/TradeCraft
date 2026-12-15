@@ -392,20 +392,22 @@ func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 	})
 }
 
-// However often a connection opens and drops, the hub stays under Binance's 300 attempts in five minutes;
-// and when no host opens, the streams are Polling and the hosts are tried again 3, 6, 12 … 60 s apart.
+// However often the hosts are dialled, the hub stays under Binance's 300 attempts in five minutes: a chart
+// that starts while no host opens dials at once, and here one starts every 100 ms for 20 minutes. And when
+// no host opens, the streams are Polling and the hosts are tried again 3, 6, 12 … 60 s apart.
 func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := hubtest.NewBinance()
+		f.Down["*"] = true
 		p, h := testPool(t, f)
 		defer shut(t, h)
-		s, _ := listen(p, "a@kline_1m")
-		// A server that takes every connection and drops it at once.
 		start := time.Now()
-		for time.Since(start) < 20*time.Minute {
+		for i := 0; time.Since(start) < 20*time.Minute; i++ {
 			time.Sleep(100 * time.Millisecond)
-			for _, c := range f.Open() {
-				c.Close()
+			_, cancel := listen(p, fmt.Sprintf("s%d@kline_1m", i%50))
+			defer cancel()
+			if i%50 == 49 {
+				time.Sleep(10 * time.Millisecond)
 			}
 		}
 		f.CheckLimits(t)
@@ -423,9 +425,6 @@ func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 		f.Mu.Unlock()
 		if most > dialsPerWindow || most < 50 {
 			t.Errorf("at most %d dials in five minutes, want many and no more than the budget's %d", most, dialsPerWindow)
-		}
-		if got := s.states(); len(got) < 100 {
-			t.Errorf("the stream changed state %d times in 20 minutes of drops", len(got))
 		}
 	})
 	// The budget itself: the 101st attempt in five minutes waits for the first to be five minutes old.
@@ -477,6 +476,175 @@ func TestConnectionsPerFiveMinutesAreLimited(t *testing.T) {
 		}
 		if !p.reachable() {
 			t.Error("the pool says Binance isn't reachable with a connection open")
+		}
+	})
+}
+
+// A name that Binance refuses takes the whole SUBSCRIBE down with it, and five seconds later the
+// connection. The pool asks for the batch again in smaller parts until only that name is out: the others
+// stream, the name is Polling and never asked for again, and a connection that Binance closed for it is
+// dialled again while anyone wants its streams.
+func TestARefusedNameLeavesTheOthersStreaming(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := hubtest.NewBinance()
+		f.Refuse["bad@kline_1m"] = true
+		p, h := testPool(t, f)
+		defer shut(t, h)
+		var good []*sink
+		for i := range 150 {
+			s, _ := listen(p, fmt.Sprintf("s%03d@kline_1m", i))
+			good = append(good, s)
+		}
+		time.Sleep(2 * time.Second)
+		bad, cancelBad := listen(p, "bad@kline_1m")
+		for i := 150; i < 300; i++ { // in the bad name's message
+			s, _ := listen(p, fmt.Sprintf("s%03d@kline_1m", i))
+			good = append(good, s)
+		}
+		time.Sleep(10 * time.Minute)
+		streaming := func(when string) {
+			t.Helper()
+			n := 0
+			for _, s := range good {
+				if st, _ := p.state(s.name); st != live.Streaming {
+					if n++; n == 1 {
+						t.Errorf("%s %s is %v", when, s.name, st)
+					}
+				}
+			}
+			if n > 1 {
+				t.Errorf("%s %d of the %d good streams aren't Streaming", when, n, len(good))
+			}
+			if open := f.Open(); len(open) != 1 || len(open[0].Streams()) != len(good) {
+				t.Errorf("%s %d connections are open, the first with %d streams", when, len(open), len(open[0].Streams()))
+			}
+		}
+		streaming("ten minutes after the bad name came")
+		if st, _ := p.state("bad@kline_1m"); st != live.Polling {
+			t.Errorf("the refused stream is %v, want Polling", st)
+		}
+		if got := bad.states(); got[len(got)-1] != live.Polling {
+			t.Errorf("its subscriber saw %v", got)
+		}
+		// The parts: a refused message of n names costs at most 2 log2(n) more, and the name alone once.
+		asked := 0
+		for _, c := range f.All() {
+			for _, m := range c.Sent() {
+				if m.Method == "SUBSCRIBE" && slices.Contains(m.Params, "bad@kline_1m") {
+					asked++
+				}
+			}
+		}
+		if asked < 2 || asked > 9 {
+			t.Errorf("the bad name was in %d SUBSCRIBEs, want it halved down from 200 names to itself", asked)
+		}
+		dials := f.DialCount()
+		if dials > 12 {
+			t.Errorf("%d dials to get one bad name out", dials)
+		}
+		// From here on nothing changes: the name isn't asked for on a later connection either.
+		f.Open()[0].Close()
+		time.Sleep(10 * time.Minute)
+		streaming("after a drop")
+		last := f.Open()[0]
+		for _, m := range last.Sent() {
+			if slices.Contains(m.Params, "bad@kline_1m") {
+				t.Error("the refused name was asked for again on a new connection")
+			}
+		}
+		if n := f.DialCount(); n != dials+1 {
+			t.Errorf("%d dials for one drop", n-dials)
+		}
+		cancelBad()
+		time.Sleep(time.Minute)
+		streaming("after the bad name's subscriber left")
+		f.CheckLimits(t)
+	})
+}
+
+// A connection that opens, confirms its streams and drops, again and again, is dialled later each time,
+// 3 s, 6 s, 12 s and so on up to a minute, and its streams are polled while the wait is longer than the
+// 3 s of one drop. Each start costs every stream a request for its last bars, so ten minutes of that with
+// 300 streams were 150 dials and 45,000 requests.
+func TestAConnectionThatLivesSecondsBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := hubtest.NewBinance()
+		p, h := testPool(t, f)
+		defer shut(t, h)
+		s, _ := listen(p, "a@kline_1m")
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() { // Binance, or the network, drops each connection a second after it opened
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+				for _, c := range f.Open() {
+					if time.Since(c.At) >= time.Second {
+						c.Close()
+					}
+				}
+			}
+		}()
+		time.Sleep(10 * time.Minute)
+		if n := f.DialCount(); n > 16 {
+			t.Errorf("%d dials in ten minutes of a connection that drops after a second, want them a minute apart in the end", n)
+		}
+		if got := s.states(); !slices.Contains(got, live.Polling) {
+			t.Errorf("the stream was never Polling while its connection was waited for: %v", got)
+		}
+		// One that stays is trusted again: the next drop is dialled 3 s later, and the stream is Connecting.
+		close(stop)
+		<-done
+		time.Sleep(3 * time.Minute)
+		if st, _ := p.state("a@kline_1m"); st != live.Streaming {
+			t.Fatalf("with a connection that stays the stream is %v", st)
+		}
+		n := f.DialCount()
+		f.Open()[0].Close()
+		synctest.Wait()
+		if st, _ := p.state("a@kline_1m"); st != live.Connecting {
+			t.Errorf("after a drop of a connection that had stayed the stream is %v, want Connecting", st)
+		}
+		time.Sleep(reconnectAfter + time.Second)
+		if st, _ := p.state("a@kline_1m"); st != live.Streaming || f.DialCount() != n+1 {
+			t.Errorf("3 s after that drop the stream is %v after %d dials", st, f.DialCount()-n)
+		}
+		f.CheckLimits(t)
+	})
+}
+
+// A SUBSCRIBE that gets no answer within 10 s closes its connection. After the second such try the
+// streams are polled, where they stood on Connecting for good.
+func TestAnUnansweredSubscribeLeadsToPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := hubtest.NewBinance()
+		f.Mute = true
+		p, h := testPool(t, f)
+		defer shut(t, h)
+		s, _ := listen(p, "a@kline_1m")
+		time.Sleep(pingWait - time.Second)
+		if c := f.All()[0]; c.IsClosed() {
+			t.Fatal("the connection was closed before its SUBSCRIBE had waited 10 s")
+		}
+		time.Sleep(wakeTick + 2*time.Second)
+		if c := f.All()[0]; !c.IsClosed() {
+			t.Fatal("a connection whose SUBSCRIBE got no answer in 10 s stays open")
+		}
+		time.Sleep(time.Minute)
+		if st, _ := p.state("a@kline_1m"); st != live.Polling {
+			t.Errorf("a minute into SUBSCRIBEs without an answer the stream is %v, want Polling; it saw %v", st, s.states())
+		}
+		if n := f.DialCount(); n < 2 || n > 6 {
+			t.Errorf("%d dials in that minute", n)
+		}
+		f.Do(func() { f.Mute = false })
+		time.Sleep(2 * time.Minute)
+		if st, _ := p.state("a@kline_1m"); st != live.Streaming {
+			t.Errorf("once Binance answers the stream is %v", st)
 		}
 	})
 }

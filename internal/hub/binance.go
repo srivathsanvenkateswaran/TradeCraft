@@ -55,6 +55,10 @@ const (
 	pingWait       = 10 * time.Second // and taken for dead if the pong, or a SUBSCRIBE's answer, doesn't come within this
 	wakeTick       = 5 * time.Second  // how often a connection's goroutine reads the wall clock,
 	wakeGap        = 4 * wakeTick     // and the wall-clock gap between two reads that means the machine slept
+	// shortLife is how long a connection has to carry its streams to be trusted: one that is lost sooner, a
+	// second time running, is dialled 6 s later, then 12 s and so on up to retryMost, and its streams are
+	// polled meanwhile. Each new connection costs every stream a request for its last bars.
+	shortLife = 30 * time.Second
 )
 
 // unwrap takes a combined stream's {"stream":"btcusdt@kline_1m","data":{…}} apart, for live.ParseKline. A
@@ -139,6 +143,11 @@ type binancePool struct {
 	notBefore time.Time
 	backoff   time.Duration
 	attempts  int // dials tried since the pool was made, for Stats
+	// flap counts the connections in a row that were lost before shortLife, and holding is whether the
+	// streams are polled while the next dial waits for longer than one drop's reconnectAfter.
+	flap    int
+	holding bool
+	groups  int // the last group number given to a part of a refused SUBSCRIBE
 }
 
 // poolStream is one stream the pool is asked for.
@@ -151,8 +160,15 @@ type poolStream struct {
 	state live.State
 	// epoch counts the times the stream started Streaming. A subscriber that sees a new one knows the stream
 	// was down in between, and that what it has may be old.
-	epoch   uint64
-	refused bool // the server refused its SUBSCRIBE: it isn't asked for again on this connection
+	epoch uint64
+	// refused is that the server refused a SUBSCRIBE that named only this stream: it is polled, and isn't
+	// asked for again on any connection, since what Binance refuses is the name. Binance closes a
+	// connection about 5 s after it refused something on it.
+	refused bool
+	// group is not 0 for a stream of a SUBSCRIBE that was refused as a whole, which Binance does when one
+	// of its names is bad: the message's streams are asked for again in two halves, each a group that goes
+	// out in a message of its own, until the bad name is alone. A confirmed stream has group 0 again.
+	group int
 }
 
 type poolSub struct {
@@ -183,6 +199,8 @@ func (p *binancePool) subscribe(stream string, out func(data []byte), changed fu
 			ps.state = live.Polling
 			// A chart that starts while Binance couldn't be reached dials at once, as its own feed did.
 			p.notBefore, p.backoff = time.Time{}, retryFirst
+		} else if p.holding {
+			ps.state = live.Polling // until the connection that keeps dropping is dialled again
 		}
 		p.streams[stream] = ps
 	}
@@ -307,6 +325,7 @@ func (p *binancePool) manage() {
 			conns := p.conns
 			p.conns, p.running, p.down = nil, false, false
 			p.notBefore, p.backoff = time.Time{}, retryFirst
+			p.flap, p.holding = 0, false
 			for _, c := range conns {
 				c.closed = true
 			}
@@ -486,10 +505,7 @@ func (p *binancePool) connect() {
 		tell(told)
 		return
 	}
-	p.down, p.backoff, p.notBefore = false, retryFirst, time.Time{}
-	for _, ps := range p.streams {
-		ps.refused = false // a new connection asks again
-	}
+	p.down, p.holding, p.backoff, p.notBefore = false, false, retryFirst, time.Time{}
 	bc := p.adoptLocked(c, url)
 	p.mu.Unlock()
 	if bc == nil {
@@ -643,6 +659,24 @@ func (c *binanceConn) frame() []byte {
 		if _, ok := c.want[s]; !ok {
 			drop = append(drop, s)
 		}
+	}
+	// The parts of a refused SUBSCRIBE go out one part to a message, after the streams nothing is known
+	// against: a bad name among them takes down only its own part.
+	if len(add) > 0 {
+		group := -1
+		for _, s := range add {
+			g := 0
+			if ps := p.streams[s]; ps != nil {
+				g = ps.group
+			}
+			if group < 0 || g < group {
+				group = g
+			}
+		}
+		add = slices.DeleteFunc(add, func(s string) bool {
+			ps := p.streams[s]
+			return ps != nil && ps.group != group || ps == nil && group != 0
+		})
 	}
 	method, params := "SUBSCRIBE", add
 	if len(add) == 0 {
@@ -860,8 +894,9 @@ func (c *binanceConn) read(ctx context.Context) {
 	}
 }
 
-// answered takes the server's answer to the SUBSCRIBE with id: its streams are Streaming, or, refused,
-// Polling until another connection asks for them.
+// answered takes the server's answer to the SUBSCRIBE with id. Confirmed, its streams are Streaming. A
+// refused SUBSCRIBE of one stream makes that stream Polling for good; one of several is asked for again in
+// two halves (poolStream.group), since Binance refuses a whole message for one bad name in it.
 func (c *binanceConn) answered(id int64, refused string) {
 	p := c.p
 	p.mu.Lock()
@@ -872,24 +907,46 @@ func (c *binanceConn) answered(id int64, refused string) {
 	}
 	delete(c.await, id)
 	var told []*poolSub
+	var again []*poolStream // the streams of a refused message that are still wanted
 	for _, s := range a.streams {
 		if _, ok := c.on[s]; !ok {
 			continue // dropped since
 		}
 		ps := p.streams[s]
-		if refused != "" {
-			delete(c.on, s)
-			delete(c.want, s)
-			if ps != nil && ps.conn == c {
-				ps.conn, ps.refused = nil, true
-				told = p.setLocked(ps, live.Polling, told)
+		if refused == "" {
+			c.acked[s] = struct{}{}
+			if ps != nil {
+				ps.group = 0
+				if ps.conn == c {
+					told = p.setLocked(ps, live.Streaming, told)
+				}
 			}
 			continue
 		}
-		c.acked[s] = struct{}{}
-		if ps != nil && ps.conn == c {
-			told = p.setLocked(ps, live.Streaming, told)
+		delete(c.on, s) // the server has none of the message's streams
+		switch {
+		case len(a.streams) > 1 && ps != nil:
+			again = append(again, ps)
+		default:
+			delete(c.want, s)
+			if ps != nil {
+				ps.refused, ps.group = true, 0
+				if ps.conn == c {
+					ps.conn = nil
+				}
+				told = p.setLocked(ps, live.Polling, told)
+			}
 		}
+	}
+	if n := len(again); n > 0 {
+		p.groups += 2
+		for i, ps := range again {
+			ps.group = p.groups - 1
+			if i >= (n+1)/2 {
+				ps.group = p.groups
+			}
+		}
+		c.poke()
 	}
 	// An heir that has confirmed everything takes over.
 	if old := c.heirOf; old != nil && c.confirmedLocked() {
@@ -930,14 +987,35 @@ func (c *binanceConn) gone() {
 	for _, ps := range p.streams {
 		if ps.conn == c {
 			ps.conn, lost = nil, true
-			told = p.setLocked(ps, live.Connecting, told)
 		}
 	}
 	if lost {
-		if c.woke {
+		wait := reconnectAfter
+		switch {
+		case c.woke:
+			wait = 0
+		case p.now().Sub(c.opened) >= shortLife:
+			p.flap = 0
+		default:
+			// It was lost within seconds of opening: Binance closed it for a name it refused, never answered
+			// a SUBSCRIBE on it, or the network keeps cutting it. The next is dialled later each time.
+			p.flap++
+			wait = min(reconnectAfter<<min(p.flap-1, 8), retryMost)
+		}
+		if at := p.now().Add(wait); wait == 0 {
 			p.notBefore = time.Time{}
-		} else if at := p.now().Add(reconnectAfter); at.After(p.notBefore) {
+		} else if at.After(p.notBefore) {
 			p.notBefore = at
+		}
+		// For the 3 s after one drop the streams wait, as a chart's own feed did; for longer they are polled.
+		st := live.Connecting
+		if p.holding = wait > reconnectAfter; p.holding {
+			st = live.Polling
+		}
+		for _, ps := range p.streams {
+			if ps.conn == nil && !ps.refused {
+				told = p.setLocked(ps, st, told)
+			}
 		}
 	}
 	p.mu.Unlock()
