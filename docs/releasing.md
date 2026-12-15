@@ -65,9 +65,10 @@ Before tagging, check that the `desktop` workflow is green on the commit you tag
 **The MSI with TradeCraft open, by hand.** The runners test this too, but that job can die for a reason of GitHub's own and then proves nothing. On a Windows 11 PC with an older MSI of TradeCraft installed:
 
 1. Open TradeCraft with two windows, and change a layout in one of them without saving it (autosave off).
-2. Open the newer `.msi` over it. TradeCraft closes without asking about the layout.
+2. Double-click the newer `.msi` in File Explorer, as the README tells users to, and go through its dialog. TradeCraft closes without asking about the layout.
 3. Start TradeCraft. Both windows come back, the layout's unsaved changes are there, and it is the new version.
-4. With it open, uninstall it under Settings › Apps › Installed apps. It closes without asking, and its Start menu entry and `%LocalAppData%\Programs\TradeCraft` are gone. `%AppData%\TradeCraft` is still there.
+4. Change a layout again without saving it, and sign out of Windows (Start › your account › Sign out). TradeCraft asks nothing; note it if Windows shows it in its list of apps that are stopping the sign-out. Sign in and start TradeCraft: both windows and the unsaved changes are there. The runners send the app a session's end only through the Restart Manager, never through a real sign-out.
+5. With it open, uninstall it under Settings › Apps › Installed apps, which offers Uninstall and no Modify. It closes without asking, and its Start menu entry and `%LocalAppData%\Programs\TradeCraft` are gone. `%AppData%\TradeCraft` is still there.
 
 The owner publishes the draft with the Publish release button. An agent that pushed the tag stops at "draft ready" and says so.
 
@@ -116,7 +117,7 @@ Until the owner has an Apple Developer account the ad-hoc path is the one that r
 - **`msi-test`, with TradeCraft closed**, which a release needs: installs a candidate, upgrades to the final release with `/passive` (as the ArtCraft launcher does), refuses an older version and uninstalls, and looks at the version, the shortcut, the uninstall entry and the data folder on the way. Then it installs and removes the release's own MSI, on the arm64 runner also as a standard user. The x64 runner is a Windows Server, whose default policy lets only administrators install an MSI, so that part is skipped there.
 - **`msi-open-test`, with TradeCraft open** (`-AppOpen`), which nothing waits for: an upgrade with `/qn`, one with `/passive` and an uninstall, each with two windows and an unsaved layout open. TradeCraft has to stop by itself with the draft kept.
 
-The second one is apart because it can kill GitHub's runner. The runner has a monitor, `provjobd.exe`, that now and then reads a started program for a second or two. The Restart Manager closes every program that uses the files, most likely the monitor too, and the job then hangs until its time limit with no log. Before each `msiexec` both tests wait until nothing but TradeCraft has used the installed files for 20 seconds, which makes this rare and can't rule it out. The summary of `msi-open-result` says which it was: that job fails for a failed check of the installer, and passes with "no result" for a dead runner. A run from `workflow_dispatch` has both tests too.
+The second one is apart because it can kill GitHub's runner. The runner has a monitor, `provjobd.exe`, that now and then reads a started program for a second or two. The Restart Manager closes every program that uses the files, most likely the monitor too, and the job then hangs until its time limit with no log. Before each `msiexec` both tests wait until nothing but TradeCraft has used the installed files for 20 seconds, which makes this rare and can't rule it out. The summary of `msi-open-result` says which it was: that job fails for a failed check of the installer and for a test that hung on a runner that was alive, and passes with "no result" for a dead runner. A run from `workflow_dispatch` has both tests too.
 
 The logs are the `msi-logs-*` and `msi-open-logs-*` artifacts. The messages of a session's end have a test of their own in the `desktop` workflow.
 

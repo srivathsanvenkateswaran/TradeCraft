@@ -42,7 +42,7 @@ TradeCraft runs on Windows 10 and 11. Take the `x64` files for a PC with an Inte
 
 **Windows warns before the first run.** The Windows files are not signed, and `build-info.json` says so: `"WindowsSigning": "none"`. No signing service has been chosen yet. SmartScreen stops a downloaded file that it doesn't know, with a notice such as "Windows protected your PC". Choose More info, then Run anyway. This is Windows' documented wording; it hasn't been checked on a download of this app. [Verify a download](#verify-a-download) shows how to check that a file is the one GitHub built.
 
-**Your data** is in `%AppData%\TradeCraft`, and the bar cache in `%LocalAppData%\TradeCraft`. To uninstall, switch Launch at login off first if you switched it on, then use Settings › Apps › Installed apps › TradeCraft › Uninstall. The data folder stays; deleting it is yours to do.
+**Your data** is in `%AppData%\TradeCraft`. To uninstall, switch Launch at login off first if you switched it on, then use Settings › Apps › Installed apps › TradeCraft › Uninstall. The data folder stays; deleting it is yours to do.
 
 ### Verify a download
 
