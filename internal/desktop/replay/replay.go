@@ -11,7 +11,6 @@ import (
 	"cmp"
 	"math/rand/v2"
 	"slices"
-	"time"
 
 	"tradecraft/internal/series"
 )
@@ -158,10 +157,7 @@ func End(open int64, tf string) int64 {
 	if !ok {
 		return open + 60
 	}
-	if t.Unit == "M" {
-		return time.Unix(open, 0).UTC().AddDate(0, int(t.N), 0).Unix()
-	}
-	return open + t.Seconds
+	return series.BarEnd(open, t)
 }
 
 // Duration is how long a bar of tf lasts, a month as 30 days: for how far ahead a page reaches.

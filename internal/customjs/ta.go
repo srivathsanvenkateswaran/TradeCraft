@@ -235,15 +235,16 @@ func (rt *jsRuntime) compute(c goja.FunctionCall) goja.Value {
 			params = m
 		}
 	}
-	step := int64(0)
+	// The symbol is the chart's also for a part of its bars, or longer ones made from them.
+	on := ta.On{Symbol: rt.on.Symbol}
 	if v := c.Argument(3); !isNullish(v) {
 		if f := v.ToFloat(); f > 0 && f < 1<<40 {
-			step = int64(f)
+			on.Step = int64(f)
 		}
 	} else if len(bars) == rt.bars {
-		step = rt.step
+		on = rt.on
 	}
-	res, err := ta.ComputeStep(id, bars, params, step)
+	res, err := ta.ComputeOn(id, bars, params, on)
 	if err != nil {
 		panic(rt.vm.NewGoError(err))
 	}

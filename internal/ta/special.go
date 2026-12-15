@@ -396,7 +396,9 @@ func pivotLevelsOf(typ string, o, h, l, c, open float64) [len(pivotKeys)]float64
 // pivotsOf is Pivot Points Standard: each period's levels come from the period before it. The automatic period
 // is the one TradingView's help page gives for the chart's interval. The first period counts only when the first
 // bar opens it: the bars before the history may have had its high or low. step is the chart's interval in seconds.
-func pivotsOf(bars []series.Candle, typ, period string, step int64) *Result {
+// A period has its regular sessions' prices alone: the help page's "Use daily-based values", which is on unless a
+// person turns it off, leaves pre- and post-market prices out.
+func pivotsOf(bars []series.Candle, typ, period string, step int64, on On) *Result {
 	per := period
 	if per == "auto" {
 		switch {
@@ -419,19 +421,20 @@ func pivotsOf(bars []series.Candle, typ, period string, step int64) *Result {
 		any, whole bool
 	}
 	var cur, prev ohlc
+	days := daysOf(bars, on)
 	var key int64
 	var levels [len(pivotKeys)]float64
 	for i, b := range bars {
-		k := periodNum(b.Time, per)
+		k := days.period(b.Time, per)
 		fresh := i == 0 || k != key
 		if fresh {
 			if cur.any {
 				prev = cur
 			}
-			key, cur = k, ohlc{whole: i > 0 || periodNum(b.Time-1, per) != k}
+			key, cur = k, ohlc{whole: i > 0 || days.opens(b.Time, per)}
 			breaks[i] = true
 		}
-		if priced(b) {
+		if priced(b) && days.regular(b.Time) {
 			if !cur.any {
 				cur.o, cur.h, cur.l, cur.any, fresh = b.Open, b.High, b.Low, true, true
 			}

@@ -1,6 +1,6 @@
 // Runs the JS indicator engine for TestParityWithJS.
 //   node jsdump.mjs <path to indicators.js> <input.json> <output.json>
-// input:  { barSets: { name: [bars] }, cases: [{ id, set, params }], meta: true }
+// input:  { barSets: { name: [bars] }, cases: [{ id, set, params, step, days }], meta: true }
 // output: { meta: [defs without calc], api: GET /api/indicators body for the built-ins,
 //          results: [{ error } | { keys... }] }
 // Numbers that JSON can't hold are written as strings: "NaN", "Infinity", "-Infinity", and
@@ -27,9 +27,9 @@ const encode = (res) => {
   return out;
 };
 
-const results = input.cases.map(({ id, set, params, step }) => {
+const results = input.cases.map(({ id, set, params, step, days }) => {
   try {
-    return encode(I.compute(id, input.barSets[set], params, step));
+    return encode(I.compute(id, input.barSets[set], params, step, days ?? undefined));
   } catch (e) {
     return { error: String(e.message) };
   }

@@ -128,3 +128,40 @@ func TestANeedHasALimit(t *testing.T) {
 		t.Error("an unknown indicator has a need")
 	}
 }
+
+// Whether bars reach back to a day's start goes by the exchange's trading day: a stock's begins with its
+// regular session when there are no bars before it, and a future's the evening before.
+func TestANeedGoesByTheExchangesDay(t *testing.T) {
+	at := func(s string) int64 {
+		v, err := time.Parse("2006-01-02 15:04", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Unix()
+	}
+	bars := func(from, to string, step int64) []series.Candle {
+		var out []series.Candle
+		for x := at(from); x <= at(to); x += step {
+			out = append(out, series.Candle{Time: x, Open: 1, High: 1, Low: 1, Close: 1})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, symbol, from, to string
+		step                   int64
+		want                   bool
+	}{
+		{"a stock from its regular session's open", "US:AAPL", "2026-12-15 14:30", "2026-12-15 20:30", 1800, true},
+		{"a stock from its morning", "US:AAPL", "2026-12-15 16:00", "2026-12-15 20:30", 1800, false},
+		{"a future from its evening open", "CME:NQ1!", "2026-12-14 23:00", "2026-12-15 10:00", 3600, true},
+		{"a future from midnight UTC", "CME:NQ1!", "2026-12-15 00:00", "2026-12-15 10:00", 3600, false},
+		{"crypto from midnight UTC", "BINANCE:BTCUSDT", "2026-12-15 00:00", "2026-12-15 10:00", 3600, true},
+	} {
+		n, _ := NeedOf("vwap", nil, c.step)
+		n.Symbol = c.symbol
+		b := bars(c.from, c.to, c.step)
+		if got := n.Covers(b, len(b)-1, false); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}

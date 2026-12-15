@@ -187,12 +187,9 @@ func (n Need) Covers(bars []series.Candle, i int, first bool) bool {
 	}
 }
 
-// periods is how Covers asks where a period of n's bars begins: the number of the one a bar at t is in, which
-// is what the indicators themselves go by, and whether a bar at t is the first that its period can have. Its
-// days are UTC's, as the indicators' are; when they go by the exchange's trading day, so does this, with
-// n.Symbol and n.step.
-func (n Need) periods(_ []series.Candle) (period func(t int64) int64, opens func(t int64) bool) {
-	per := n.Period
-	period = func(t int64) int64 { return periodNum(t, per) }
-	return period, func(t int64) bool { return period(t-1) != period(t) }
+// periods is how Covers asks where a period of n's bars begins: the number of the one a bar at t is in, by the
+// exchange's trading day as the indicators have it, and whether a bar at t is the first that its period can have.
+func (n Need) periods(bars []series.Candle) (period func(t int64) int64, opens func(t int64) bool) {
+	d, per := daysOf(bars, On{Symbol: n.Symbol, Step: n.step}), n.Period
+	return func(t int64) int64 { return d.period(t, per) }, func(t int64) bool { return d.opens(t, per) }
 }

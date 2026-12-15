@@ -238,7 +238,7 @@ func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules [
 		return false, nil, 0, err
 	}
 	candles, needs := chart.Candles, needs.Of(chart.Symbol)
-	build := backtest.ConditionFn(candles, indicators, backtest.On(tf))
+	build := backtest.ConditionFn(candles, indicators, backtest.On(chart.Symbol, tf))
 	i := len(candles) - 1
 	passes := make([]bool, len(rules))
 	all := true
@@ -338,7 +338,7 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 			}
 		}
 	}
-	res, err := backtest.Backtest(candles, strategy, backtest.Options{SubBars: sub, Tf: tf, Ctx: ctx})
+	res, err := backtest.Backtest(candles, strategy, backtest.Options{SubBars: sub, Symbol: chart.Symbol, Tf: tf, Ctx: ctx})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -353,7 +353,7 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 		reply.Equity = res.Equity
 	}
 	if backtest.Truthy(backtest.Prop(body, "quantChecks")) {
-		q, err := quant.QuantChecks(candles, strategy, quant.Options{SubBars: sub, Tf: tf, Ctx: ctx})
+		q, err := quant.QuantChecks(candles, strategy, quant.Options{SubBars: sub, Symbol: chart.Symbol, Tf: tf, Ctx: ctx})
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

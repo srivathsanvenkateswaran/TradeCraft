@@ -1196,7 +1196,7 @@ func TestSessionVolumeProfile(t *testing.T) {
 	bars := btc(t)
 	// Daily bars grouped by month: every session is one calendar month and they tile the bars with no gaps
 	// or overlaps.
-	sessions := ProfileSessions(bars, "month")
+	sessions := ProfileSessions(bars, "month", On{})
 	if len(sessions) <= 12 {
 		t.Errorf("only %d monthly sessions", len(sessions))
 	}

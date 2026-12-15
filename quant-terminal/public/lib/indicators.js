@@ -440,6 +440,49 @@ export function periodKey(t, period) {
   return `w${Math.floor((day + 3) / 7)}`;
 }
 
+// The trade date each bar is in, for what begins anew with one. days is /api/candles' list with days=1: [{ from, date,
+// open, close }], a date from its first bar on. The exchanges' hours and holidays are the server's alone
+// (internal/ta's TradeDays); without a list the days are UTC's, and a daily or longer bar has its date as UTC
+// midnight already. Bars are asked in their order. step is their interval in seconds.
+export function barDays(days, step) {
+  let at = 0,
+    last = null,
+    key;
+  const entry = (t) => {
+    if (!days?.length || t < days[0].from || (step >= 86400 && t % 86400 === 0)) return null;
+    if (t < days[at].from) at = 0;
+    while (at + 1 < days.length && days[at + 1].from <= t) at++;
+    return days[at];
+  };
+  const keyOf = (e, period) => periodKey(Date.parse(e.date) / 1000, period);
+  return {
+    period(t, period) {
+      const e = entry(t);
+      if (!e) return periodKey(t, period);
+      if (last?.e !== e || last.period !== period) {
+        last = { e, period };
+        key = keyOf(e, period);
+      }
+      return key;
+    },
+    // Whether a bar at t is the first its period has. The list has the date before only when the first bar opens its own.
+    opens(t, period) {
+      const e = entry(t);
+      if (!e) return periodKey(t - 1, period) !== periodKey(t, period);
+      return at > 0 && e.from >= t && keyOf(days[at - 1], period) !== keyOf(e, period);
+    },
+    // Whether a bar at t has prices of the regular session: all but those before and after it.
+    regular(t) {
+      const e = entry(t);
+      return !e?.open || (t + step > e.open && t < e.close);
+    },
+  };
+}
+
+// barDays for calc's bars.
+const daysFor = (bars, step, days) =>
+  barDays(days, step || (days?.length ? barStep(bars) : undefined));
+
 // Break the line at a new period only when the last one had more than one bar. On a daily or
 // longer chart with a daily anchor every bar is its own period, and breaking each one hid the line.
 function sessionBreak(key, start, i) {
@@ -819,7 +862,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [line("value", "VWAP", "#2962ff", { lineWidth: 2 })],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
+      const dates = daysFor(bars, step, days);
       const s = source(bars, p.source);
       let key = null,
         start = 0,
@@ -827,7 +871,7 @@ export const INDICATORS = [
         v = 0;
       const breaks = new Array(bars.length).fill(false);
       const value = bars.map((b, i) => {
-        const k = periodKey(b.time, p.anchor || "day");
+        const k = dates.period(b.time, p.anchor || "day");
         if (k !== key) {
           breaks[i] = sessionBreak(key, start, i); // new session: don't join it to yesterday's line
           key = k;
@@ -924,7 +968,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [line("value", "TWAP", "#ff6d00", { lineWidth: 2 })],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
+      const dates = daysFor(bars, step, days);
       // Plain average of ohlc4 since the period began, volume ignored. Starts over at each new period.
       const s = source(bars, "ohlc4");
       let key = null,
@@ -933,7 +978,7 @@ export const INDICATORS = [
         count = 0;
       const breaks = new Array(bars.length).fill(false);
       const value = bars.map((b, i) => {
-        const k = periodKey(b.time, p.anchor);
+        const k = dates.period(b.time, p.anchor);
         if (k !== key) {
           breaks[i] = sessionBreak(key, start, i);
           key = k;
@@ -2185,8 +2230,8 @@ export const INDICATORS = [
       line("s4", "S4", "#26a69a", { lineWidth: 1 }),
       line("s5", "S5", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p, _, step) =>
-      pivotsOf(bars, p.type, p.period, step || barStep(bars)),
+    calc: (bars, p, _, step, days) =>
+      pivotsOf(bars, p.type, p.period, step || barStep(bars), days),
   },
   {
     id: "pdhl",
@@ -2207,8 +2252,9 @@ export const INDICATORS = [
       line("high", "Prev high", "#ef5350", { lineWidth: 1 }),
       line("low", "Prev low", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
       // Each bar shows the high and low of the whole period before the one it's in.
+      const dates = daysFor(bars, step, days);
       const high = new Array(bars.length).fill(N),
         low = new Array(bars.length).fill(N),
         breaks = new Array(bars.length).fill(false);
@@ -2216,7 +2262,7 @@ export const INDICATORS = [
         cur = null,
         prev = null;
       bars.forEach((b, i) => {
-        const k = periodKey(b.time, p.period);
+        const k = dates.period(b.time, p.period);
         if (k !== key) {
           prev = cur;
           cur = { h: b.high, l: b.low };
@@ -3010,7 +3056,10 @@ function pivotLevelsOf(type, { o, h, l, c }, open) {
 // Pivot Points Standard: each period's levels come from the period before it. The automatic period is the one
 // TradingView's help page gives for the chart's interval. The first period counts only when the first bar opens
 // it: the bars before the history may have had its high or low. step is the chart's interval in seconds.
-function pivotsOf(bars, type, period, step) {
+// A period has its regular sessions' prices alone: the help page's "Use daily-based values", which is on unless a
+// person turns it off, leaves pre- and post-market prices out.
+function pivotsOf(bars, type, period, step, days) {
+  const dates = barDays(days, step);
   let per = period;
   if (per === "auto") {
     // A day in which the clocks change may have 23 hours.
@@ -3026,15 +3075,15 @@ function pivotsOf(bars, type, period, step) {
     prev = null,
     levels = {};
   bars.forEach((b, i) => {
-    const k = periodKey(b.time, per);
+    const k = dates.period(b.time, per);
     let fresh = k !== key;
     if (fresh) {
       if (cur.any) prev = cur;
       key = k;
-      cur = { any: false, whole: i > 0 || periodKey(b.time - 1, per) !== k };
+      cur = { any: false, whole: i > 0 || dates.opens(b.time, per) };
       breaks[i] = true;
     }
-    if (priced(b)) {
+    if (priced(b) && dates.regular(b.time)) {
       if (!cur.any) {
         Object.assign(cur, { o: b.open, h: b.high, l: b.low, any: true });
         fresh = true;
@@ -3060,11 +3109,12 @@ export function defaults(id) {
 // Compute an indicator. Unknown params fall back to defaults; returns { outputKey: number[] , markers?, barColors? }.
 // step is the interval of the bars in seconds, the chart's also where it draws Renko or another type made from its
 // bars. Without it the few indicators that go by it infer it, and the times of Renko and range bars don't tell.
-export function compute(id, bars, params = {}, step = undefined) {
+// days is the trading days the bars came with (barDays). Without them days are UTC's.
+export function compute(id, bars, params = {}, step = undefined, days = undefined) {
   const def = BY_ID[id];
   if (!def) throw new Error(`Unknown indicator: ${id}`);
   const p = { ...defaults(id), ...params };
-  const out = def.calc(bars, p, step > 0 ? taOn(bars, step) : ta, step);
+  const out = def.calc(bars, p, step > 0 || days ? taOn(bars, step, days) : ta, step, days);
   // A built-in that divides by nothing has no value there: an infinity would count as a number in an alert or a
   // rule, and stretch the scale.
   if (!id.startsWith("custom:"))
@@ -3076,12 +3126,12 @@ export function compute(id, bars, params = {}, step = undefined) {
 }
 
 // `ta` for a calc on bars of a known interval: its `compute` takes the interval for granted when it is given as many
-// bars as calc was.
-const taOn = (bars, step) => ({
+// bars as calc was, and the days always.
+const taOn = (bars, step, days) => ({
   ...ta,
   interval: step,
   compute: (id, b, params, s) =>
-    compute(id, b, params, s ?? (b.length === bars.length ? step : undefined)),
+    compute(id, b, params, s ?? (b.length === bars.length ? step : undefined), days),
 });
 
 // The custom indicator format (docs/custom-indicators.md), checked before an indicator loads, so a

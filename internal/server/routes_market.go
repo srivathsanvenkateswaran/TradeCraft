@@ -12,6 +12,7 @@ import (
 
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 // Market data: symbol lookup, charts, quotes, spreads, screeners and the economic calendar.
@@ -56,6 +57,10 @@ func init() {
 				return nil, Errorf(502, "%d bars had no price", len(ch.Candles)) // as the desktop's chart says
 			}
 			ch.Candles = sent
+			if lastQuery(r, "days") == "1" {
+				on := ta.On{Symbol: ch.Symbol, Tf: ch.Tf}
+				return datedChart{ch, ta.TradeDays(sent, on), ta.Closes(sent, on)}, nil
+			}
 			return ch, nil
 		})
 		s.api("GET /api/quotes", func(r *http.Request) (any, error) {
@@ -108,6 +113,14 @@ func sendableBars(bars []series.Candle) []series.Candle {
 		out = append(out, b)
 	}
 	return out
+}
+
+// datedChart is a chart with its exchange's days, which the classic page's JavaScript computes VWAP and the rest
+// with: the tables of hours and holidays are Go's alone. /api/candles sends it when asked with days=1.
+type datedChart struct {
+	series.Chart
+	Days   []ta.TradeDay `json:"days,omitempty"`
+	Closes []int64       `json:"closes,omitempty"`
 }
 
 // candles answers /api/candles: the latest bars, or with end= (UTC seconds) the bars that opened before it.
