@@ -84,11 +84,15 @@ func TestMergeLayoutWithAGridChangeOnOneSide(t *testing.T) {
 		`{"layout":"2v","panes":[{"symbol":"A1","tf":"1h"},{"symbol":"THEIRS","tf":"1D"}]}`,
 		`{"layout":"2h","panes":[{"symbol":"A1","tf":"1h"},{"symbol":"MINE","tf":"1D"}]}`)
 	const two = `{"layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"},{"symbol":"A3"}]}`
-	// The writer's list is shorter. Their charts beyond it stay.
+	// The writer's list is shorter. Their charts beyond it stay up to the last one that they changed.
 	merged(t, two,
 		`{"layout":"s","panes":[{"symbol":"A1"}]}`,
 		`{"layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2","tf":"1D"},{"symbol":"A3"}]}`,
-		`{"layout":"s","panes":[{"symbol":"A1"},{"symbol":"A2","tf":"1D"},{"symbol":"A3"}]}`)
+		`{"layout":"s","panes":[{"symbol":"A1"},{"symbol":"A2","tf":"1D"}]}`)
+	merged(t, two,
+		`{"layout":"s","panes":[{"symbol":"A1"}]}`,
+		`{"layout":"2h","panes":[{"symbol":"A1","log":true},{"symbol":"A2"},{"symbol":"A3"}],"active":1}`,
+		`{"layout":"s","panes":[{"symbol":"A1","log":true}],"active":1}`)
 	// Theirs is shorter. A chart beyond it that the writer edited is back with the ones before it, at its
 	// index; without such an edit their list stays as it is.
 	merged(t, two,
@@ -99,6 +103,9 @@ func TestMergeLayoutWithAGridChangeOnOneSide(t *testing.T) {
 		`{"layout":"2h","panes":[{"symbol":"M1"},{"symbol":"A2"},{"symbol":"A3"}]}`,
 		`{"layout":"s","panes":[{"symbol":"A1","log":true}]}`,
 		`{"layout":"s","panes":[{"symbol":"M1","log":true}]}`)
+	// A layout that goes whole over the one it was made from is that layout.
+	merged(t, two, `{"name":"n","panes":[{"symbol":"Z"}]}`, two, `{"name":"n","panes":[{"symbol":"Z"}]}`)
+	merged(t, two, `{"name":"n"}`, two, `{"name":"n"}`)
 }
 
 func TestMergeLayoutDrawingsBySymbol(t *testing.T) {
@@ -126,9 +133,65 @@ func TestMergeLayoutDraft(t *testing.T) {
 		`{"layout":"s","panes":[{"symbol":"S","tf":"1h"}],"draft":{"layout":"s","panes":[{"symbol":"S","tf":"4h"}]}}`,
 		`{"layout":"s","panes":[{"symbol":"S","tf":"1h"}],"draft":{"layout":"s","panes":[{"symbol":"S","tf":"1h","log":true}]}}`,
 		`{"layout":"s","panes":[{"symbol":"S","tf":"1h"}],"draft":{"layout":"s","panes":[{"symbol":"S","tf":"4h","log":true}]}}`)
+	// They started a draft while the writer drew in the layout, which had none: the drawing is in the
+	// draft too, and saving the draft keeps it. The same the other way round.
+	merged(t, `{"panes":[{"symbol":"S"}]}`,
+		`{"panes":[{"symbol":"S"}],"drawings":{"X":[{"id":"mine"}]}}`,
+		`{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"S","tf":"4h"}]}}`,
+		`{"panes":[{"symbol":"S"}],"drawings":{"X":[{"id":"mine"}]},"draft":{"panes":[{"symbol":"S","tf":"4h"}],"drawings":{"X":[{"id":"mine"}]}}}`)
+	merged(t, `{"panes":[{"symbol":"S"}]}`,
+		`{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"S","tf":"4h"}]}}`,
+		`{"panes":[{"symbol":"S"}],"drawings":{"X":[{"id":"theirs"}]}}`,
+		`{"panes":[{"symbol":"S"}],"drawings":{"X":[{"id":"theirs"}]},"draft":{"panes":[{"symbol":"S","tf":"4h"}],"drawings":{"X":[{"id":"theirs"}]}}}`)
+	// The writer saved the draft while they drew in it: their drawing stays, as a draft of the saved copy.
+	// And the writer's edit of a draft that they saved meanwhile is one of what they saved.
+	merged(t, `{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D"}]}}`,
+		`{"panes":[{"symbol":"D"}]}`,
+		`{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D","drawings":[{"id":"theirs"}]}]}}`,
+		`{"panes":[{"symbol":"D"}],"draft":{"panes":[{"symbol":"D","drawings":[{"id":"theirs"}]}]}}`)
+	merged(t, `{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D"}]}}`,
+		`{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D","tf":"4h"}]}}`,
+		`{"panes":[{"symbol":"D"}]}`,
+		`{"panes":[{"symbol":"D"}],"draft":{"panes":[{"symbol":"D","tf":"4h"}]}}`)
 	// They saved the draft, and the writer did nothing to it: it is gone.
 	merged(t, `{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D"}]},"opened":1}`,
 		`{"panes":[{"symbol":"S"}],"draft":{"panes":[{"symbol":"D"}]},"opened":2}`,
 		`{"panes":[{"symbol":"D"}],"opened":1}`,
 		`{"panes":[{"symbol":"D"}],"opened":2}`)
+}
+
+// Two PATCHes of one writer were under way at a time, and the older arrived last: the server has the older
+// layout put over the newer one. The writer's layout is the newer one, and what was changed elsewhere after
+// both stays.
+func TestMergeLayoutsUnder(t *testing.T) {
+	raw := func(texts ...string) (out []json.RawMessage) {
+		for _, text := range texts {
+			out = append(out, json.RawMessage(text))
+		}
+		return out
+	}
+	const first = `{"name":"c","layout":"3s","panes":[{"symbol":"Z"}],"draft":{"layout":"s","panes":[{"symbol":"W"}]}}`
+	const second = `{"name":"b","layout":"2h","panes":[{"symbol":"X"},{"symbol":"Y"}],"active":1}`
+	// What the server has after the second and then the first, each put over what was there.
+	blend, ok := MergeLayouts(raw(`{}`), json.RawMessage(first), json.RawMessage(second))
+	if !ok {
+		t.Fatal("no blend")
+	}
+	got, ok := MergeLayoutsUnder(raw(`{}`, first, second), json.RawMessage(second), blend)
+	if same, _ := SameJSON(got, []byte(second)); !ok || !same {
+		t.Errorf("the writer's layout is %s; want its newer one, %s", got, second)
+	}
+	// Someone else renamed it and drew in it after both.
+	theirs := `{"name":"theirs","layout":"3s","panes":[{"symbol":"Z","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
+	got, _ = MergeLayoutsUnder(raw(`{}`, first, second), json.RawMessage(second), json.RawMessage(theirs))
+	want := `{"name":"theirs","layout":"2h","panes":[{"symbol":"X","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
+	if same, _ := SameJSON(got, []byte(want)); !same {
+		t.Errorf("the merged layout is %s; want %s", got, want)
+	}
+	// The same merge for an edit that isn't sent puts the writer's name over theirs.
+	got, _ = MergeLayouts(raw(`{}`, first, second), json.RawMessage(second), json.RawMessage(theirs))
+	want = `{"name":"b","layout":"2h","panes":[{"symbol":"X","drawings":[{"id":"d"}]},{"symbol":"Y"}],"active":1}`
+	if same, _ := SameJSON(got, []byte(want)); !same {
+		t.Errorf("the merged layout is %s; want %s", got, want)
+	}
 }

@@ -217,6 +217,50 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave, oldCopy
 	return true
 }
 
+// MadeFrom is the id of the layout of s that was made of the charts that was, a state without layouts, has
+// in its top-level keys: the only layout when there is one, else one whose working copy has that grid,
+// those charts and that active chart, the open one before another. ok is false when no layout is like that.
+//
+// A page that showed the top-level charts uses it when the state gets its first layouts elsewhere, to go on
+// showing the layout that those charts became.
+func MadeFrom(s, was *State) (id string, ok bool) {
+	if !s.HasLayouts() {
+		return "", false
+	}
+	ids := s.Layouts.Keys()
+	if len(ids) == 1 {
+		return ids[0], true
+	}
+	charts, ok := ChartsLayout(was, 0)
+	if !ok {
+		return "", false
+	}
+	only := func(l *Layout) Layout { return Layout{Grid: l.Grid, Panes: l.Panes, Active: l.Active} }
+	if open, ok := s.OpenLayoutID(); ok {
+		ids = append([]string{open}, ids...)
+	}
+	for _, id := range ids {
+		if l, ok := s.Layouts.Get(id); ok && sameLayout(only(l.Working()), only(&charts)) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// EditCharts puts an edit of the charts into the working copy of layout id, as a patch of today's browser
+// version that loaded that layout is put there (PatchFrom): the patch has "layout", the browser's grid id,
+// "active", "panesChanged" and, under "settings", syncSymbol and syncCrosshair. It reports whether the
+// layout changed. The caller derives the mirror.
+func EditCharts(s *State, id string, patch map[string]json.RawMessage) bool {
+	l, ok := s.Layouts.Get(id)
+	autosave := s.Settings == nil || s.Settings.Autosave == nil || *s.Settings.Autosave
+	if !ok || !applyBrowser(&l, patch, autosave, false) {
+		return false
+	}
+	s.Layouts.Set(id, l)
+	return true
+}
+
 // SameLayout reports whether a and b are written as the same JSON.
 func SameLayout(a, b Layout) bool { return sameLayout(a, b) }
 

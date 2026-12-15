@@ -210,8 +210,7 @@ func keepPaneFields(sent, stored json.RawMessage) json.RawMessage {
 
 // withBases is the layouts of a patch, sent, with each one that comes with the copies it is an edit of
 // (from, keyLayoutsFrom) merged into the stored layout of its id: what the sender did to the layout since
-// those copies is put over the stored one, field by field (MergeLayout), once for each copy and in their
-// order. So an edit of one field takes back nothing that another writer did to the layout since the sender
+// those copies is put over the stored one, field by field (MergeLayouts). So an edit of one field takes back nothing that another writer did to the layout since the sender
 // last heard of it, however long ago that is. A sender has more than one copy after a PATCH that got no
 // answer: the layout is then an edit of the one before that PATCH or of the one it sent, and with both, what
 // the sender took back since is taken back whichever the server has.
@@ -245,39 +244,21 @@ func withBases(stored, sent, from json.RawMessage) json.RawMessage {
 			keys = slices.DeleteFunc(keys, func(k string) bool { return k == id })
 			continue
 		}
-		list = slices.DeleteFunc(list, func(b json.RawMessage) bool { return string(b) == "null" })
-		if len(list) == 0 {
-			list = []json.RawMessage{json.RawMessage("{}")} // made on both sides
-		}
-		for _, base := range list {
-			if m, ok := MergeLayout(base, mine, cur); ok {
-				cur = m
-			} else {
-				cur = mine
+		// A layout that its sender made is an edit of nothing: what it has goes over the stored one, which
+		// someone else made under the same id, or which is the sender's own from a PATCH that it thinks failed.
+		for i, b := range list {
+			if string(b) == "null" {
+				list[i] = json.RawMessage("{}")
 			}
+		}
+		if m, ok := MergeLayouts(list, mine, cur); ok {
+			cur = m
+		} else {
+			cur = mine
 		}
 		vals[id] = cur
 	}
 	return joinKeys(keys, vals)
-}
-
-// MergeLayouts is MergeLayout over several copies that mine may be an edit of, as a patch's "layoutsFrom"
-// has them: theirs, with what the writer did since each. ok is false when mine or theirs isn't a layout. A
-// copy that isn't one is skipped.
-func MergeLayouts(bases []json.RawMessage, mine, theirs json.RawMessage) (merged json.RawMessage, ok bool) {
-	if _, ok := members(mine); !ok {
-		return nil, false
-	}
-	if _, ok := members(theirs); !ok {
-		return nil, false
-	}
-	merged = theirs
-	for _, base := range bases {
-		if m, ok := MergeLayout(base, mine, merged); ok {
-			merged = m
-		}
-	}
-	return merged, true
 }
 
 // DiffMembers is what a patch's "settingsChanged" has for settings that were sent and are now: the members
