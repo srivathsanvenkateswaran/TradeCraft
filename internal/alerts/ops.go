@@ -113,7 +113,7 @@ func operandFn(bars []series.Candle, get func(any) (func(int) float64, error), e
 			id, period := backtest.String(backtest.Prop(v, "financial")), backtest.String(backtest.Prop(v, "period"))
 			asked := id
 			if slices.Contains(derived, id) {
-				asked = epsMetric
+				asked, period = epsMetric, "TTM" // P/E and earnings yield are on the trailing year, as TradingView's are
 			}
 			points, err := e.metric(asked, period)
 			if err != nil {

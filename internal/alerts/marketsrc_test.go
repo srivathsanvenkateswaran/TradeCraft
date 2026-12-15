@@ -134,3 +134,20 @@ func TestAnUnservedFigureIsRefused(t *testing.T) {
 		t.Errorf("an edit to P/B: %v", err)
 	}
 }
+
+// P/E and earnings yield are from the trailing EPS, whatever period the operand shows: a quarter's EPS alone
+// would make P/E four times too high.
+func TestPEIsAlwaysFromTrailingEPS(t *testing.T) {
+	m := setup(t)
+	src := newSource()
+	m.UseMarket(alerts.FromMarket(src))
+	bars := daily(100, 120, 130)
+	on(m, bars)
+	src.series["US:AAPL|earnings_per_share_diluted|TTM"] = market.MetricSeries{Period: "TTM", Points: []market.MetricPoint{{Time: bars[0].Time - 86400, Value: 5}}}
+	src.series["US:AAPL|earnings_per_share_diluted|FQ"] = market.MetricSeries{Period: "FQ", Points: []market.MetricPoint{{Time: bars[0].Time - 86400, Value: 1.25}}}
+	a := add(t, m, `{"symbol":"US:AAPL","tf":"1D","left":{"financial":"price_earnings","period":"FQ"},"op":"<","right":30}`)
+	evaluate(t, m)
+	if n := len(firedFor(m, a)); n != 1 {
+		t.Errorf("P/E 26 under 30 with period FQ fired %d times; error %v", n, get(m, "error"))
+	}
+}
