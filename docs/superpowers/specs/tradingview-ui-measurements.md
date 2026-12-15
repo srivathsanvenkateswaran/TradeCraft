@@ -1842,6 +1842,19 @@ What a live pass of [D] still has to settle: where the proxy form opens from, it
 | Crosshair | "Sync crosshair across windows", a checkbox in the app's settings window beside "Auto-fill broker credentials" | a switch of that name in the main menu's desktop rows (P for its place) |
 | Keys | New tab `⌘T`, New window `⌘N`, Undo «closed tab» `⇧⌘T` (section 22); Close `⌘W`, Duplicate tab `⌘U`; `Ctrl` for `⌘` off the Mac (`CtrlOrCmd`) | the same |
 
+What TradeCraft does differently, knowingly:
+
+| Part | Difference | Reason |
+|---|---|---|
+| Tab linking | the nine tags are rows of the tab menu with a disc of their colour, and the four switches are rows under them | the bundle has a row of colour buttons; its sizes and the switches' look weren't read |
+| Closing a tab with unsaved changes | no question | the bundle has "Close tab?", "Close anyway" and "Close without saving"; TradeCraft keeps an unsaved layout's working copy as its draft in `state.json`, so closing loses nothing and the reopened tab shows it |
+| A tab's title | the layout's name and the active chart's symbol, 13 sp | (P): the bundle's title for a chart tab comes from the page |
+| Close button | on the shown tab and the tab under the pointer | the bundle shows it on every tab over a fade of the tab's fill |
+| A double click on the empty strip | nothing on a Mac | Gio v0.10.3 hands a press on the strip's empty part to AppKit's window drag and doesn't report the click; on Windows the system maximises |
+| The Dock's icon with no window open | nothing; New window (`⌘N`) or a second launch opens one | Gio's application delegate has no reopen handler |
+| Sync crosshair across windows | a switch in the main menu, on at first | (P): its place in TradingView Desktop is the settings window, and its default wasn't seen |
+| Reopen closed tab | also brings back the tabs of a closed window, one by one | the bundle has a separate "Reopen closed window" |
+
 What a live pass of [D] still has to settle: every colour of the strip in both themes and with the window inactive; the tab's title (what it shows for a chart, its size and weight, the layout icon left of it); the close button's and the + button's icons and hover fills; how the active tab's shadow and its bottom corners ("extenders") look; what a drag of a tab looks like while it moves and when it leaves the strip; what ⌘T opens (TradingView opens a "New tab" page, TradeCraft a new layout: decision 14); whether closing the last tab closes the window; what is restored at launch; the tags' colour values and the switches' look.
 
 ---

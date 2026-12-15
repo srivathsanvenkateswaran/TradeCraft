@@ -215,7 +215,9 @@ func (w *deskWindow) layout(gtx layout.Context) {
 		sh.SetWindow(size, w.mode) // the last window laid out, for a build that knows one window only
 	}
 	if !w.placed && w.mode == modeWindowed && (w.frame.W != size.X || w.frame.H != size.Y) {
+		w.d.mu.Lock()
 		w.frame.W, w.frame.H = size.X, size.Y
+		w.d.mu.Unlock()
 		w.d.saveWindows()
 	}
 	cgtx := gtx
@@ -400,7 +402,7 @@ func (d *desktop) saveWindows() {
 // layout. A saved window whose frame is on no display opens on the main one at its size (nativewin.Place);
 // without displays (Linux) a window comes back at its size and mode only. A layout the state has open that
 // no saved tab shows gets a tab in the first window, shown: it was opened elsewhere since. Each window's
-// shown tab gets its shell now, so that its charts load while the window opens.
+// shown tab gets its shell now, at the launch, so that its charts load while the window opens.
 func (d *desktop) restoreWindows() {
 	var saved []shell.WindowPrefs
 	var one image.Point
@@ -444,7 +446,13 @@ func (d *desktop) restoreWindows() {
 		w.tabs = append(w.tabs, t)
 		w.active = len(w.tabs) - 1
 	}
-	for _, w := range d.wins {
+	d.mu.Lock()
+	started, wins := d.started, slices.Clone(d.wins)
+	d.mu.Unlock()
+	if started {
+		return // the windows' own goroutines make their shells, at their first frame
+	}
+	for _, w := range wins {
 		w.shell()
 	}
 }
