@@ -175,7 +175,7 @@ func shadow(ops *op.Ops, f *frame, r image.Rectangle, radius int, alpha float64,
 			continue
 		}
 		rad := max(0, radius+k)
-		spec := clip.UniformRRect(ring, rad).Path(ops)
+		spec := kept.RRectPath(clip.UniformRRect(ring, rad))
 		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(0, 0, 0, a), bg), clip.Stroke{Path: spec, Width: 1}.Op())
 	}
 }

@@ -546,7 +546,7 @@ func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, lk look, tabs []Tab, 
 				dot := gtx.Dp(unsavedDot)
 				x := left + min(width, room) + gtx.Dp(linkGap)
 				c := image.Rect(x, (r.Dy()-dot)/2, x+dot, (r.Dy()+dot)/2)
-				paint.FillShape(gtx.Ops, col, clip.Ellipse(c).Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, col, kept.Ellipse(c))
 			}
 		}
 		// The colour tag, in the tab's bottom row.

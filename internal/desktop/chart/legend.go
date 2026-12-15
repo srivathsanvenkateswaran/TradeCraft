@@ -332,7 +332,7 @@ func (c *Chart) loadingDots(gtx layout.Context, f *frame, x, y int) {
 		col.A = uint8(math.Round(255 * loadingAlpha(since, delay)))
 		x0 := x + f.px(loadingPitch*float64(i))
 		r := image.Rect(x0, y-d/2, x0+d, y-d/2+d)
-		paint.FillShape(gtx.Ops, c.Theme.onBg(col), clip.Ellipse(r).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, c.Theme.onBg(col), kept.Ellipse(r))
 	}
 	c.askFrame(gtx, gtx.Now.Add(LoadingFrame))
 }

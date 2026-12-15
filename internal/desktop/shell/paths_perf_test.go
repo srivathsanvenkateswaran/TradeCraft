@@ -3,6 +3,7 @@ package shell
 import (
 	"image"
 	"testing"
+	"time"
 
 	"tradecraft/internal/desktop/kit/kittest"
 )
@@ -24,7 +25,7 @@ func TestAMovingPointerMakesFewNewPaths(t *testing.T) {
 	ts := sixteenShellOn(t, image.Pt(2560, 1600), 2, fixtureSlicesApart(t, 1<<30))
 	var paths kittest.Paths
 	move := func(i int) (moved, still int) {
-		ts.w.Move(ts.inSlot(5, 0.05+float32(i)*0.015, 0.7))
+		ts.w.Move(ts.inSlot(5, 0.2+float32(i)*0.012, 0.85))
 		moved = paths.Frame(t, ts.w.Ops())
 		ts.w.Frame() // the frame that shows the others' crosshairs
 		moved = max(moved, paths.Frame(t, ts.w.Ops()))
@@ -33,6 +34,7 @@ func TestAMovingPointerMakesFewNewPaths(t *testing.T) {
 	}
 	for i := range 5 { // the first frames make what stays
 		move(i)
+		ts.w.Advance(time.Second / 4) // and the navigation buttons fade in under the pointer
 	}
 	most, total := 0, 0
 	const moves = 40

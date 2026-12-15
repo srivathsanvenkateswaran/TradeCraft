@@ -11,6 +11,7 @@
 package kept
 
 import (
+	"image"
 	"sync"
 
 	"gioui.org/op"
@@ -71,3 +72,11 @@ func RRect(rr clip.RRect) clip.Op {
 
 // RRectPath is rr.Path(ops) kept: the outline of rr, as for a stroke along it.
 func RRectPath(rr clip.RRect) clip.PathSpec { return rrects.Path(rr, rr.Path) }
+
+// ellipses are the kept ellipses of the whole app: the loading dots and the tabs' colour marks.
+var ellipses = New[image.Rectangle](256)
+
+// Ellipse is clip.Ellipse(r).Op(ops) with its path kept.
+func Ellipse(r image.Rectangle) clip.Op {
+	return clip.Outline{Path: ellipses.Path(r, clip.Ellipse(r).Path)}.Op()
+}

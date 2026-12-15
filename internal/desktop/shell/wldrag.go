@@ -15,6 +15,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/state"
@@ -320,8 +321,8 @@ func (s *Shell) layoutDrag(gtx layout.Context, size, origin image.Point) {
 	paint.FillShape(gtx.Ops, th.Accent, clip.Rect{Min: image.Pt(0, top), Max: image.Pt(size.X, top+line)}.Op())
 	ring := gtx.Dp(wlMarkRing)
 	box := image.Rectangle{Max: image.Pt(ring, ring)}.Add(image.Pt(0, top+line/2-ring/2))
-	paint.FillShape(gtx.Ops, th.Accent, clip.Ellipse(box).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.DropRing, clip.Ellipse(box.Inset(line)).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Accent, kept.Ellipse(box))
+	paint.FillShape(gtx.Ops, th.DropRing, kept.Ellipse(box.Inset(line)))
 }
 
 // layoutDragGhost draws the picture of the dragged row under the pointer, over the window's content.
