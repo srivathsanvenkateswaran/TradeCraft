@@ -252,6 +252,7 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	}
 	nowMs := e.now().UnixMilli()
 	wait := since >= 0 && nowMs < s.retryAt // the source failed a moment ago: it isn't asked with every update
+	s.gapNext = s.gapNext || u.Gap          // a Stop during the load below still knows the gap is unchecked
 	e.mu.Unlock()
 	var loaded []series.Candle
 	var failed error
@@ -340,7 +341,18 @@ func (e *Engine) write(work *paper.Account) error {
 	if work.Extra == nil {
 		work.Extra = map[string]json.RawMessage{}
 	}
-	work.Extra[checkedKey] = json.RawMessage(fmt.Sprint(e.now().UnixMilli()))
+	// The bars up to now were seen, but for a symbol whose missed bars are still to be checked: its own
+	// time counts, so that the next start checks them.
+	checked := e.now().UnixMilli()
+	for _, s := range e.subs {
+		switch {
+		case s.missed > 0:
+			checked = min(checked, s.missed)
+		case (s.gapNext || s.failing > 0) && s.last.Time != 0:
+			checked = min(checked, s.last.Time*1000)
+		}
+	}
+	work.Extra[checkedKey] = json.RawMessage(fmt.Sprint(checked))
 	b, err := json.Marshal(work)
 	if err != nil {
 		return err

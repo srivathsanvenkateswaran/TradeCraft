@@ -77,11 +77,15 @@ type source struct {
 	mu    sync.Mutex
 	bars  map[string][]series.Candle
 	asked atomic.Int64
-	fail  atomic.Bool // the source answers nothing
+	fail  atomic.Bool                   // the source answers nothing
+	hold  atomic.Pointer[chan struct{}] // when set, a request waits for it to close
 }
 
 func (s *source) candles(_ context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	s.asked.Add(1)
+	if c := s.hold.Load(); c != nil {
+		<-*c
+	}
 	if s.fail.Load() {
 		return series.Chart{}, errors.New("the source is down")
 	}
@@ -489,5 +493,68 @@ func TestARestartLogCountsFromTheLastBarSeen(t *testing.T) {
 	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(last+3600, 100)}})
 	if bytes.Contains(buf.Bytes(), []byte("weren't checked")) {
 		t.Errorf("an hour's stop logged as more than a day: %q", buf.String())
+	}
+}
+
+// A stop while a symbol's missed bars couldn't be had yet: the next start still checks them.
+func TestAStopWhileMissedBarsAreOutstandingKeepsThem(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	r.src.set("Y", flat(t0, 50))
+	r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(95), Qty: 1})
+	r.e.Place(paper.Order{Symbol: "Y", Side: paper.Buy, Type: paper.Limit, Price: ptr(10), Qty: 1})
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
+	r.feed.send("Y", hub.Update{Bars: []series.Candle{flat(t0, 50)}})
+	r.e.Stop()
+	r.st.Close()
+	// Down from t0 to t0+600; X dipped to 94 at t0+120.
+	r.now.Store((t0 + 600) * 1000)
+	r.src.fail.Store(true)
+	r.open(t)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+600, 100)}}) // its load fails: it waits
+	r.src.fail.Store(false)
+	r.src.set("Y", flat(t0+600, 50))
+	r.feed.send("Y", hub.Update{Bars: []series.Candle{flat(t0+600, 50)}}) // Y's loads: it was seen
+	r.now.Store((t0 + 630) * 1000)
+	r.e.Stop() // quit within the five minutes
+	r.st.Close()
+	r.now.Store((t0 + 700) * 1000)
+	r.src.set("X", flat(t0, 100), flat(t0+60, 100), bar(t0+120, 100, 100, 94, 100), flat(t0+600, 100), flat(t0+660, 100))
+	r.open(t)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+660, 100)}})
+	if len(r.executions()) == 0 {
+		t.Errorf("the dip to 94 at t0+120 was never checked: %d orders working", len(r.e.Account().Orders))
+	}
+}
+
+// A stop while a gap's missed bars are being loaded: the next start checks them.
+func TestAStopDuringAGapsLoadKeepsIt(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(95), Qty: 1})
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
+	r.now.Store((t0 + 300) * 1000)
+	hold := make(chan struct{})
+	r.src.hold.Store(&hold)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+300, 100)}, Gap: true})
+	}()
+	for r.src.asked.Load() == 0 || len(r.e.Account().Orders) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // the load is under way
+	r.e.Stop()
+	r.st.Close()
+	close(hold)
+	<-done
+	r.src.hold.Store(nil)
+	r.now.Store((t0 + 400) * 1000)
+	r.src.set("X", flat(t0, 100), bar(t0+120, 100, 100, 94, 100), flat(t0+300, 100), flat(t0+360, 100))
+	r.open(t)
+	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0+360, 100)}})
+	if len(r.executions()) == 0 {
+		t.Error("the dip to 94 in the gap was never checked after the restart")
 	}
 }
