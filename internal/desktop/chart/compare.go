@@ -106,6 +106,22 @@ func (c *Chart) SetCompares(cs []CompareSeries, ver uint64) {
 // Compares is the chart's compare series, for reading only.
 func (c *Chart) Compares() []CompareSeries { return c.compares }
 
+// CompareValue is the value of the compare of symbol sym at display bar bar, in its own prices, as the last
+// frame aligned it: none when it has no bar there, and for a symbol that isn't compared. In replay the display
+// bars end at the cut, and so do these.
+func (c *Chart) CompareValue(sym string, bar int) (float64, bool) {
+	for k := range c.compares {
+		if c.compares[k].Symbol != sym {
+			continue
+		}
+		c.alignCompares()
+		if vs := c.cmp[k].vals; bar >= 0 && bar < len(vs) && finite(vs[bar]) {
+			return vs[bar], true
+		}
+	}
+	return 0, false
+}
+
 // alignCompares makes each compare's values at the display bars, when the bars or the compares changed.
 func (c *Chart) alignCompares() {
 	at := compareAt{data: c.dataVer, ver: c.cmpVer, ok: true}
@@ -114,6 +130,17 @@ func (c *Chart) alignCompares() {
 	}
 	c.cmpAt = at
 	bars := c.disp.bars
+	// In replay nothing may show a price from after the moment. With a forming bar the moment is somewhere in the
+	// bar at End, so a compare bar that reaches past End has only its open; with whole bars the moment is the
+	// close of the bar at End, and a compare bar that reaches past it, one of a coarser interval than the
+	// chart's, has only its open too.
+	inReplay, until := c.replay != nil, int64(0)
+	if inReplay {
+		until = c.replay.End
+		if c.replay.Forming == nil {
+			until += c.tf.Seconds
+		}
+	}
 	for k := range c.compares {
 		cb := c.compares[k].Bars
 		st := &c.cmp[k]
@@ -136,6 +163,9 @@ func (c *Chart) alignCompares() {
 			v := nan
 			if j >= 0 && (step <= 0 || t-cb[j].Time < step) {
 				v = cb[j].Close
+				if inReplay && cb[j].Time+step > until {
+					v = cb[j].Open
+				}
 			}
 			st.vals[i] = v
 		}

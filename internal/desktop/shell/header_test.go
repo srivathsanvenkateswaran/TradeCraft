@@ -190,8 +190,8 @@ func TestFavouritesFromTheState(t *testing.T) {
 		t.Error("with nothing starred there is a button with only a chevron")
 	}
 	// It is 37 dp wide at least, as tradingview.com's: "D" with its 10 dp at each side is less.
-	if r := button(t, ts.w, "D"); r.Dx() != 37 || r.Min.X != 197 {
-		t.Errorf("the lone interval button is at %v, want 37 wide from 197", r)
+	if r := button(t, ts.w, "D"); r.Dx() != 37 || r.Min.X != 235 {
+		t.Errorf("the lone interval button is at %v, want 37 wide from 235", r)
 	}
 	press(t, ts.w, "D")
 	button(t, ts.w, "45 minutes")
@@ -377,13 +377,13 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if ts.header.most == 0 {
 		t.Fatal("at 300 the header doesn't scroll")
 	}
-	// The menu's button, the symbol, seven intervals, the interval menu's button, the chart type.
-	for range 11 {
+	// The menu's button, the symbol, Compare, seven intervals, the interval menu's button, the chart type.
+	for range 12 {
 		ts.w.Press(key.NameTab, 0)
 	}
 	ts.w.Frame()
 	if !ts.header.kind.Focused() {
-		t.Fatal("the eleventh Tab didn't reach the chart-type button")
+		t.Fatal("the twelfth Tab didn't reach the chart-type button")
 	}
 	if r := button(t, ts.w, "Candles"); r.Min.X < 52 || r.Max.X > 300 || ts.header.scroll == 0 {
 		t.Errorf("the focused chart-type button is at %v with the header at %d", r, ts.header.scroll)
@@ -475,8 +475,8 @@ func TestTabRevealsClearOfTheArrows(t *testing.T) {
 	ts.w.Move(150, 19)
 	ts.w.Frame()
 	checked := 0
-	// The menu's button, the symbol, seven intervals, the interval menu's button, the chart type.
-	for range 11 {
+	// The menu's button, the symbol, Compare, seven intervals, the interval menu's button, the chart type.
+	for range 12 {
 		ts.w.Press(key.NameTab, 0)
 		ts.w.Frame()
 		h := &ts.header
@@ -525,10 +525,10 @@ func TestHeaderSizes(t *testing.T) {
 		if r := button(t, ts.w, "BTCUSDT"); r != rect(56, 5, 184, 33) {
 			t.Errorf("%d×: the symbol button is at %v", scale, r)
 		}
-		// After the symbol's 4 dp and a separator of 9: buttons of their text and 6 dp at each side, with
+		// After the symbol's 4 dp, Compare's 38, and a separator of 9: buttons of their text and 6 dp at each side, with
 		// nothing between them, as high as the header.
 		gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: float32(scale), PxPerSp: float32(scale)}}
-		x := px(197)
+		x := px(235)
 		for _, name := range []string{"1m", "5m", "15m", "1h", "4h", "D", "W"} {
 			r := button(t, ts.w, name)
 			want := image.Rect(x, 0, x+ts.th.Measure(gtx, name, kit.Roomy).X+px(12), px(38))

@@ -29,7 +29,11 @@ func openPicker(t *testing.T, size image.Point, scale float32, defs func() []ta.
 	ts := openTestShellWith(t, noIndicators, &memPrefs{}, size.Mul(int(scale)), scale, func(f *fakeData, _ *Config) { f.defs = defs })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.awaitDefs(t, 1)
-	press(t, ts.w, "Indicators")
+	if size.X < 700 {
+		ts.openPicker() // the header of a narrow window scrolls: the button isn't in reach
+	} else {
+		press(t, ts.w, "Indicators")
+	}
 	ts.w.Frame() // the field has the keyboard
 	if !ts.pickerOpen() {
 		t.Fatal("the Indicators button didn't open the dialog")

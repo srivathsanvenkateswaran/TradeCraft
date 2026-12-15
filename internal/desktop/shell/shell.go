@@ -125,9 +125,15 @@ type Shell struct {
 	book     book
 	// queue runs the charts' loads, four at a time (loadqueue.go); maximized is the chart that fills the grid's
 	// place, nil for none (splitter.go).
-	queue     loadQueue
-	maximized *slot
-	split     splitter // splitter.go
+	queue loadQueue
+	// compareButton is the header's Compare button (comparedialog.go).
+	compareButton kit.Area
+	// cmpSettings is a compare's settings dialog (comparesettings.go).
+	cmpSettings cmpSettings
+	// recentCompares are the symbols compared last, newest first, for the Compare dialog's empty field.
+	recentCompares []string
+	maximized      *slot
+	split          splitter // splitter.go
 	// defs is the list of indicators that every chart's studies share (studies.go).
 	defs studyDefs
 	// prices is the last close a feed or a quote delivered for each symbol (live.go's price), and barHooks
@@ -259,6 +265,7 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initCompare()
 	s.initSide()
 	s.initWatchlist()
 	s.initPicker()
@@ -316,10 +323,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.showToasts()
 	s.forEachSlot(func(sl *slot) {
 		s.resumeFeed(gtx) // of a tab that was hidden (hidden.go)
+		s.resumeCompares()
 		if s.hidden(sl) {
 			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
 		}
 		s.applyLive(gtx)
+		s.applyCompares(gtx)
 		s.takeStudies()
 		s.giveHeights()
 		s.chart.Loading = s.loading

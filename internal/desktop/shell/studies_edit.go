@@ -34,31 +34,41 @@ func sameIndicators(a, b []state.Indicator) bool {
 // settings (Task 42). The volume's row has the buttons of an indicator's.
 func (s *Shell) legendEvents() {
 	for _, e := range s.chart.LegendEvents() {
-		switch e.Act {
-		case chart.ActTitle:
-			if s.header.onSymbol != nil {
-				s.header.onSymbol()
-			}
-		case chart.ActCollapse:
-			s.setLegendCollapsed(!s.chart.LegendCollapsed)
-		case chart.ActSync:
-			s.syncEvent()
-		case chart.ActHide:
-			if e.Study == chart.LegendVolume {
-				s.toggleVolume()
-			} else {
-				s.toggleIndicator(e.Study)
-			}
-		case chart.ActRemove:
-			if e.Study == chart.LegendVolume {
-				s.removeVolume()
-			} else {
-				s.removeIndicator(e.Study)
-			}
-		case chart.ActSettings:
-			if e.Study != chart.LegendVolume && s.openIndicatorSettings != nil {
-				s.openIndicatorSettings(e.Study)
-			}
+		s.legendEvent(e)
+	}
+}
+
+// legendEvent does what one click in the legend asks. A button of a compare's row has the compare's symbol:
+// Hide shows or hides it, Remove takes it away, Settings opens its dialog; More has no menu yet.
+func (s *Shell) legendEvent(e chart.LegendEvent) {
+	if e.Compare != "" {
+		s.compareEvent(e)
+		return
+	}
+	switch e.Act {
+	case chart.ActTitle:
+		if s.header.onSymbol != nil {
+			s.header.onSymbol()
+		}
+	case chart.ActCollapse:
+		s.setLegendCollapsed(!s.chart.LegendCollapsed)
+	case chart.ActSync:
+		s.syncEvent()
+	case chart.ActHide:
+		if e.Study == chart.LegendVolume {
+			s.toggleVolume()
+		} else {
+			s.toggleIndicator(e.Study)
+		}
+	case chart.ActRemove:
+		if e.Study == chart.LegendVolume {
+			s.removeVolume()
+		} else {
+			s.removeIndicator(e.Study)
+		}
+	case chart.ActSettings:
+		if e.Study != chart.LegendVolume && s.openIndicatorSettings != nil {
+			s.openIndicatorSettings(e.Study)
 		}
 	}
 }

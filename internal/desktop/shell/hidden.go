@@ -40,6 +40,7 @@ func (s *Shell) SetHidden(hidden bool) {
 			s.stopFeed()
 			sl.resume = true
 		}
+		s.pauseCompareFeeds()
 		s.chart.HideSyncedCrosshair()
 		sl.cross = crossShown{}
 	})

@@ -61,6 +61,9 @@ type view struct {
 	Scale      string
 	Inverted   bool
 	Indicators []state.Indicator
+	// Compares are the pane's compare symbols in the order added, and CompareOpts how each is shown.
+	Compares    []string
+	CompareOpts map[string]state.CompareOpt
 	// Heights and HeightsList are the pane's heights (slotView's).
 	Heights     map[string]float64
 	HeightsList []float64
@@ -74,6 +77,7 @@ type view struct {
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int
 	LegendVolume            bool // the volume's value in the legend's line of prices
+	SymbolLabels            bool // the price scale's labels carry the series' symbol name (settings.look.symbolLabels)
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -160,6 +164,7 @@ func (v *view) setPane(p slotView) {
 	v.Pane, v.Symbol, v.TF, v.TypeID, v.Type = p.Pane, p.Symbol, p.TF, p.TypeID, p.Type
 	v.Log, v.Scale, v.Inverted, v.Indicators = p.Log, p.Scale, p.Inverted, p.Indicators
 	v.Heights, v.HeightsList = p.Heights, p.HeightsList
+	v.Compares, v.CompareOpts = p.Compares, p.CompareOpts
 	v.SyncGroup = p.SyncGroup
 }
 
@@ -214,6 +219,7 @@ func viewOf(s *state.State, id string) view {
 				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
 			}
 			v.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
+			v.SymbolLabels = look.SymbolLabels != nil && *look.SymbolLabels
 			if look.MarginTop != nil {
 				v.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
 			}
@@ -333,6 +339,7 @@ func (s *Shell) editPane(st *state.State, p int, fn func(pane *state.Pane)) {
 			l.Panes = append(l.Panes, state.Pane{})
 		}
 		fn(&l.Panes[p])
+		pruneCompareOpts(&l.Panes[p])
 	})
 	s.boundOrDropped(id)
 }
@@ -428,6 +435,7 @@ func (s *Shell) takeReconnected() {
 		if s.loadErr != nil {
 			s.retry()
 		}
+		s.retryCompares()
 	})
 	s.checkSources()
 }
@@ -571,6 +579,7 @@ func (s *Shell) syncSlot(v view) {
 	case v.UTC != old.UTC:
 		s.showZone()
 	}
+	s.syncCompares(old, first)
 }
 
 // showZone shows the chart in the time zone the view has now. The bars on screen get their times moved
