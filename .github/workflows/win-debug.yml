@@ -1,0 +1,61 @@
+name: win-debug
+on:
+  push:
+    branches: [app/stage-5-6-windows]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build
+        shell: bash
+        run: |
+          (cd cmd/tradecraft-desktop && go tool go-winres make --arch amd64 --product-version 0.1.0 --file-version 0.1.0.0)
+          CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui" -o bin/tradecraft.exe ./cmd/tradecraft-desktop
+          CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/console.exe ./cmd/tradecraft-desktop
+      - name: adapters
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, CurrentHorizontalResolution
+          (Get-CimInstance Win32_ComputerSystem) | Format-List TotalPhysicalMemory, NumberOfLogicalProcessors
+      - name: one window, 10 s
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          mkdir h1 | Out-Null
+          $p = Start-Process bin/tradecraft.exe -PassThru -ArgumentList '-home h1 -port 0' -RedirectStandardError e1.log -RedirectStandardOutput o1.log
+          1..10 | % { Start-Sleep 1; $p.Refresh(); $os = Get-CimInstance Win32_OperatingSystem; "$_ exited=$($p.HasExited) cpu=$($p.CPU) ws=$([int]($p.WorkingSet64/1MB))MB private=$([int]($p.PrivateMemorySize64/1MB))MB free=$([int]($os.FreePhysicalMemory/1KB))MB" }
+          if (-not $p.HasExited) { $p.Kill() }
+          Get-Content e1.log
+      - name: after the first window
+        if: always()
+        run: echo alive
+      - name: two windows with a draft, 10 s
+        if: always()
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          mkdir h2/data | Out-Null
+          [IO.File]::WriteAllText("$PWD/h2/data/state.json", '{"settings":{"autosave":false},"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"opened":9},"B":{"name":"Beta","layout":"s","panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}],"active":0,"opened":5,"draft":{"layout":"s","panes":[{"symbol":"BINANCE:SOLUSDT","tf":"1h"}],"active":0}}}}')
+          [IO.File]::WriteAllText("$PWD/h2/data/desktop.json", '{"windows":[{"frame":[40,40,700,500],"mode":"windowed","tabs":[{"layout":"A"}],"active":0},{"frame":[120,120,700,500],"mode":"windowed","tabs":[{"layout":"B"}],"active":0}]}')
+          $p = Start-Process bin/tradecraft.exe -PassThru -ArgumentList '-home h2 -port 0' -RedirectStandardError e2.log -RedirectStandardOutput o2.log
+          1..10 | % { Start-Sleep 1; $p.Refresh(); $os = Get-CimInstance Win32_OperatingSystem; "$_ exited=$($p.HasExited) cpu=$($p.CPU) private=$([int]($p.PrivateMemorySize64/1MB))MB free=$([int]($os.FreePhysicalMemory/1KB))MB" }
+          if (-not $p.HasExited) { $p.Kill() }
+          Get-Content e2.log
+      - name: after the two windows
+        if: always()
+        run: echo alive

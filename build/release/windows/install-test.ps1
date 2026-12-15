@@ -174,7 +174,7 @@ Write-Host '--- A first install, of the release candidate'
 Assert ((Invoke-Msi 'install-rc' "/i `"$Msi`" /qn") -eq 0) 'the install succeeds'
 Assert-Installed '0.1.0-rc.1'
 New-Item -ItemType Directory -Force $dataFolder | Out-Null
-Set-Content -NoNewline $marker 'keep me'
+[IO.File]::WriteAllText($marker, 'keep me')
 
 Write-Host '--- The final release over the candidate, silently, while TradeCraft runs'
 $app = Start-App 'upgrade-silent'
@@ -202,7 +202,7 @@ function Assert-Gone {
     Assert (-not (Test-Path $shortcut)) 'the shortcut is gone'
     Assert (@(Get-Entries).Count -eq 0) 'the uninstall entry is gone'
     Assert (-not (Test-Path 'HKCU:\Software\TradeCraft')) 'the registry key is gone'
-    Assert ((Get-Content -Raw $marker) -eq 'keep me') 'the data folder is as it was'
+    Assert ((Test-Path $marker) -and (Get-Content -Raw $marker) -eq 'keep me') 'the data folder is as it was'
 }
 Assert-Gone
 
