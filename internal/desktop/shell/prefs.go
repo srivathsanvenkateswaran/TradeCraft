@@ -402,6 +402,7 @@ func writeObject(known []member, extra map[string]json.RawMessage) ([]byte, erro
 type prefsKeeper struct {
 	store   PrefsStore // nil keeps nothing
 	loadErr error      // why Load failed: nothing is saved then
+	badErr  error      // why what Load brought couldn't be parsed: the preferences started empty
 
 	saving sync.Mutex // held while the store saves, taken before mu
 
@@ -431,7 +432,7 @@ func openPrefs(store PrefsStore) *prefsKeeper {
 		err = json.Unmarshal(b, &k.prefs)
 	}
 	if err != nil {
-		k.prefs, k.bad = Prefs{}, b
+		k.prefs, k.bad, k.badErr = Prefs{}, b, err
 		logf("shell: the preferences can't be read and start empty: %v", err)
 	}
 	return k

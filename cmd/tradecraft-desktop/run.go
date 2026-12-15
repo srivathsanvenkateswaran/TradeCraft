@@ -268,6 +268,12 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
+	switch unread, unparsed := d.prefs.Unread(); {
+	case unread != nil:
+		d.shell.Toast(prefsName+" can't be read, so changes to windows and settings won't be kept after you quit.", kit.Failure, 0)
+	case unparsed != nil:
+		d.shell.Toast(prefsName+" couldn't be read and starts empty. The old file is kept beside it as "+prefsName+".bad-…", kit.Failure, 0)
+	}
 	if badProxy != "" {
 		d.shell.Toast(badProxy, kit.Failure, 0)
 	}
