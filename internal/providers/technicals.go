@@ -86,26 +86,13 @@ func Technicals(bars []series.Candle) map[string]float64 {
 	if n >= 9 {
 		vote(last(ta.HMA(closes, 9)))
 	}
-	if r, err := ta.Compute("ichimoku", bars, nil); err == nil {
-		c, ok1 := last(r.Get("conversion"))
-		b, ok2 := last(r.Get("base"))
-		at := func(k string) (float64, bool) { // the leading spans are drawn ahead: the bar's own is at its index
-			v := r.Get(k)
-			if len(v) < n || math.IsNaN(v[n-1]) {
-				return 0, false
-			}
-			return v[n-1], true
-		}
-		a, ok3 := at("spanA")
-		bb, ok4 := at("spanB")
-		if ok1 && ok2 && ok3 && ok4 {
-			maN++
-			switch ichimokuVote(price, c, b, a, bb) {
-			case 1:
-				maBuy++
-			case -1:
-				maSell++
-			}
+	if c, b, a, bb, ok := ichimokuNow(bars); ok {
+		maN++
+		switch ichimokuVote(price, c, b, a, bb) {
+		case 1:
+			maBuy++
+		case -1:
+			maSell++
 		}
 	}
 
@@ -226,4 +213,19 @@ func aoVote(v []float64) int {
 func ichimokuVote(price, conversion, base, spanA, spanB float64) int {
 	return pick(spanA > spanB && base > spanA && conversion > base && price > conversion,
 		spanA < spanB && base < spanA && conversion < base && price < conversion)
+}
+
+// ichimokuNow is the Ichimoku Cloud's lines (9, 26, 52) as worked out from the last bar: the conversion and base
+// lines, and the leading spans before they are drawn 26 bars ahead, which is what TradingView's rating compares.
+func ichimokuNow(bars []series.Candle) (conversion, base, spanA, spanB float64, ok bool) {
+	n := len(bars)
+	if n < 52 {
+		return 0, 0, 0, 0, false
+	}
+	hi, lo := ta.Source(bars, "high"), ta.Source(bars, "low")
+	mid := func(k int) float64 { return (ta.Highest(hi, k)[n-1] + ta.Lowest(lo, k)[n-1]) / 2 }
+	conversion, base, spanB = mid(9), mid(26), mid(52)
+	spanA = (conversion + base) / 2
+	ok = !math.IsNaN(conversion) && !math.IsNaN(base) && !math.IsNaN(spanB)
+	return conversion, base, spanA, spanB, ok
 }

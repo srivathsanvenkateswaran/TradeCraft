@@ -698,3 +698,17 @@ func TestFundamentalsDefaults(t *testing.T) {
 		t.Errorf("%+v, %v", f.Missing, err)
 	}
 }
+
+// The price is in the instrument's steps too, and a change across a step's edge (under a dollar to over) is in
+// the finer of the two.
+func TestAChangeInTheFinerSteps(t *testing.T) {
+	l, net := localWith(t, nil)
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/quote/PENNY/historical", file: "nasdaq_historical_penny.json"})
+	d, err := l.Details(context.Background(), "US:PENNY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Price != 1.02 || d.Change != 0.0358 {
+		t.Errorf("price %v, change %v", d.Price, d.Change)
+	}
+}

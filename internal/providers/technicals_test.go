@@ -33,3 +33,12 @@ func TestTheRatingsVotesAreTradingViews(t *testing.T) {
 		t.Error("Ichimoku")
 	}
 }
+
+// Ichimoku votes on today's spans as worked out from today's bars, as TradingView's script compares them, not on
+// the cloud drawn under today's bar, which is 26 bars old.
+func TestIchimokuVotesOnTodaysSpans(t *testing.T) {
+	c, b, a, bb, ok := ichimokuNow(trend(100, 100, 1))
+	if !ok || c != 194.75 || b != 186.25 || a != 190.5 || bb != 173.25 {
+		t.Errorf("%v %v %v %v %v", c, b, a, bb, ok)
+	}
+}

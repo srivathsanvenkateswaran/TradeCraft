@@ -50,13 +50,13 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		c := chart.Candles
 		last := c[len(c)-1]
 		d.Price, d.Volume, d.Fresh = last.Close, last.Volume, chart.Freshness
+		// In the instrument's own steps (a share's cents, a pair's pips), which the sources' floats don't keep.
+		n := decimalsOf(sym.ID, last.Close, c)
+		d.Price = roundTo(last.Close, n)
 		if len(c) > 1 && c[len(c)-2].Close != 0 {
 			prev := c[len(c)-2].Close
-			// In the instrument's own steps: a share's cents, a pair's pips.
-			n, ok := series.MarketDecimals(sym.ID, last.Close)
-			if !ok {
-				n, _ = series.Decimals(sym.ID, c)
-			}
+			// A change across a step's edge (a share from under a dollar to over) is in the finer of the two.
+			n = max(n, decimalsOf(sym.ID, prev, c))
 			d.Change, d.ChangePct = roundTo(last.Close-prev, n), roundTo((last.Close-prev)/prev*100, 2)
 		}
 		// The average of the last 30 whole days: today's bar is still forming.
@@ -81,6 +81,17 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 		d.Missing = lacking("Key stats for Indian stocks", "No free official source has fundamentals for Indian stocks yet.", "")
 	}
 	return d, nil
+}
+
+// decimalsOf is how many decimals a price of symbol has: its market's rule at that price, else what its bars show.
+func decimalsOf(symbol string, price float64, bars []series.Candle) int {
+	if n, ok := series.MarketDecimals(symbol, price); ok {
+		return n
+	}
+	if n, ok := series.Decimals(symbol, bars); ok {
+		return n
+	}
+	return 8
 }
 
 // roundTo is v to n decimals.
