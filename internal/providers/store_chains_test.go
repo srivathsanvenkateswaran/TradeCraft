@@ -142,9 +142,12 @@ func market(r *http.Request) (*http.Response, error) {
 		step := stepOf[q.Get("interval")]
 		p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
 		p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
-		if rg := q.Get("range"); rg != "" {
+		if rg := q.Get("range"); strings.HasSuffix(rg, "y") {
 			years, _ := strconv.Atoi(strings.TrimSuffix(rg, "y"))
 			p1, p2 = time.Now().AddDate(-years, 0, 0).Unix(), now+1
+		} else if strings.HasSuffix(rg, "d") {
+			days, _ := strconv.Atoi(strings.TrimSuffix(rg, "d"))
+			p1, p2 = now-int64(days)*day, now+1
 		}
 		born := marketBorn(symbol, step)
 		if p2 < born {
