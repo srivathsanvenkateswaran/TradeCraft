@@ -1,0 +1,123 @@
+package nativewin
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	"gioui.org/app"
+	"gioui.org/io/system"
+	"gioui.org/op"
+	"gioui.org/unit"
+)
+
+// The tests below open a real window, so they run only when asked to: TRADECRAFT_WINDOW_TESTS=1, under
+// caffeinate -di. TestMain then gives the main thread to AppKit and runs the tests beside it.
+func TestMain(m *testing.M) {
+	if os.Getenv("TRADECRAFT_WINDOW_TESTS") == "" {
+		os.Exit(m.Run())
+	}
+	if displayAsleep() {
+		// Gio v0.10.3 can't make a window then: its display link fails, and the release of its view panics.
+		println("the display sleeps: the window tests are skipped")
+		os.Unsetenv("TRADECRAFT_WINDOW_TESTS")
+		os.Exit(m.Run())
+	}
+	Displays() // the first read, on the main thread
+	go func() { os.Exit(m.Run()) }()
+	app.Main()
+}
+
+// openWindow opens a Gio window as the desktop makes it and returns its view once it has one.
+func openWindow(t *testing.T) (*app.Window, app.ViewEvent) {
+	t.Helper()
+	if os.Getenv("TRADECRAFT_WINDOW_TESTS") == "" {
+		t.Skip("opens a window: set TRADECRAFT_WINDOW_TESTS=1")
+	}
+	w := new(app.Window)
+	w.Option(append(Options(), app.Title("nativewin test"), app.Size(unit.Dp(800), unit.Dp(600)))...)
+	views := make(chan app.ViewEvent, 4)
+	go func() {
+		var ops op.Ops
+		for {
+			switch e := w.Event().(type) {
+			case app.DestroyEvent:
+				return
+			case app.ViewEvent:
+				if v, ok := e.(app.AppKitViewEvent); ok && v.View != 0 {
+					views <- e
+				}
+			case app.ConfigEvent:
+			case app.FrameEvent:
+				ops.Reset()
+				e.Frame(&ops)
+			}
+		}
+	}()
+	t.Cleanup(func() { go w.Perform(system.ActionClose) }) // from another goroutine: Perform waits for the main thread
+	select {
+	case v := <-views:
+		return w, v
+	case <-time.After(10 * time.Second):
+		t.Fatal("the window got no view")
+		return nil, nil
+	}
+}
+
+// until waits for ok, at most 5 s.
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestInsetsOnEachOS(t *testing.T) {
+	_, v := openWindow(t)
+	in := Install(v)
+	if in.Left != LightsWidth || in.Right != 0 || in.SystemBar || in.Captions {
+		t.Errorf("the Mac's insets are %+v, want the traffic lights' %d dp on the left", in, LightsWidth)
+	}
+	until(t, "the traffic lights", func() bool { return lightsShown(v) == 3 })
+}
+
+// Gio hides the lights whenever it configures the window; installing again shows them.
+func TestTheLightsComeBackAfterGioConfigures(t *testing.T) {
+	w, v := openWindow(t)
+	Install(v)
+	until(t, "the traffic lights", func() bool { return lightsShown(v) == 3 })
+	w.Option(app.Title("another title"))
+	time.Sleep(200 * time.Millisecond)
+	Install(v)
+	time.Sleep(200 * time.Millisecond)
+	until(t, "the traffic lights after an option", func() bool { return lightsShown(v) == 3 })
+}
+
+func TestFrameRoundTrip(t *testing.T) {
+	_, v := openWindow(t)
+	Install(v)
+	until(t, "the first frame", func() bool { _, ok := Frame(v); return ok })
+	main := Displays()[0]
+	want := Rect{main.X + 140, main.Y + 120, 900, 640}
+	if !SetFrame(v, want) {
+		t.Fatal("SetFrame answers false")
+	}
+	until(t, "the frame that was set", func() bool { got, _ := Frame(v); return got == want })
+	Forget(v)
+	if _, ok := Frame(v); ok {
+		t.Error("a forgotten window still has a frame")
+	}
+}
+
+func TestDisplaysHasTheMain(t *testing.T) {
+	if os.Getenv("TRADECRAFT_WINDOW_TESTS") == "" {
+		t.Skip("reads the displays on the main thread: set TRADECRAFT_WINDOW_TESTS=1")
+	}
+	d := Displays()
+	if len(d) == 0 || d[0].X != 0 || d[0].Y != 0 || d[0].Empty() {
+		t.Fatalf("Displays is %v, want the main display first at 0, 0", d)
+	}
+}

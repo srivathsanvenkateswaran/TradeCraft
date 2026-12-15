@@ -1824,6 +1824,26 @@ The design's earlier table for this menu (an app menu with About TradeCraft, Set
 
 What a live pass of [D] still has to settle: where the proxy form opens from, its size and layout, whether TradingView Desktop's Color theme has a checked System by default, and what it does with a failed test.
 
+### 22.2 Tabs and windows: [D] from the bundle (stage 3, PR 11)
+
+2026-12-15. Section [D] (LM3, TradingView Desktop measured live) was never taken, so this too is the app's bundle, read as sections 22 and 22.1 were: strings and style sheets in `Contents/Resources/app.asar`, read-only; the app wasn't launched. Nothing here was seen on screen. Colours are CSS variables in the bundle whose values weren't followed, so every colour of the strip is (P).
+
+| What | In the bundle | TradeCraft |
+|---|---|---|
+| Window | `frame: false`, `titleBarStyle: "hidden"`, `trafficLightPosition: {x: 11, y: 10}`; a new window is 1024 × 768; one opened from another is 34 px right and below it | the same place for the lights; a new window is 1024 × 768 (the first launch keeps 1280 × 800), 34 dp right and below the focused one |
+| Strip | `--window-header-height` 34 px; `--darwin-controls-width` 76 px, none in full screen; the strip is the drag region | 34 dp, 76 dp left of the tabs on a Mac |
+| A tab | `--tab-default-width` 250 px, shrinking, `min-width` 25 px; padding 0 8px 0 12px; top corners 4 px; a divider 1 × 16 px between tabs that are neither active nor hovered; the active tab has a fill of its own, an inactive one is transparent and filled on hover | 250 dp at most, 25 dp at least (48 dp (P) while its close button shows), the same padding, corners and divider |
+| Link indicator | `.tab-link-indicator`: 3 px high in the tab's bottom row, radius 3 px, in the tag's colour | the same |
+| Close button | on every tab, over a fade of the tab's fill 36 px wide (24 and 16 on narrower tabs); hidden on an inactive tab of the narrowest size | on the active tab and the tab under the pointer (P): a fade needs the fills, which weren't read |
+| New tab | `--create-new-tab-button-width` 34 px, after the last tab, title "New tab" | the same |
+| Windows' buttons | `.action-button` 50 px wide, the strip's height | three of 50 dp at the right on Windows |
+| Tab menu | Duplicate tab `⌘U` · Reload tab `⌘R` · Copy link · Pin tab / Unpin tab · Detach tab · — · Customize tab title… · — · Move tab ▸ (tab groups) · Close `⌘W` · Close other tabs · Close tabs to the right · a "Tab linking" section | Duplicate tab `⌘U` · Detach tab · — · Close `⌘W` · Close other tabs · Close tabs to the right · Tab linking. No Reload, Copy link, Pin, Customize tab title or tab groups: unbuilt tools aren't shown |
+| Tab linking | a row of nine colour tags (Red, Green, Blue, Yellow, Orange, Sky Blue, Grapes Purple, Rose, Purple); a click on the tab's own colour unlinks it; with a colour, four switches: Symbol, Interval, Time, Date range (Interval, Time and Date range only on chart tabs). A newly linked colour starts with Symbol on and the rest off | the same nine names and four switches, Symbol on at first; the tags' colour values are (P) |
+| Crosshair | "Sync crosshair across windows", a checkbox in the app's settings window beside "Auto-fill broker credentials" | a switch of that name in the main menu's desktop rows (P for its place) |
+| Keys | New tab `⌘T`, New window `⌘N`, Undo «closed tab» `⇧⌘T` (section 22); Close `⌘W`, Duplicate tab `⌘U`; `Ctrl` for `⌘` off the Mac (`CtrlOrCmd`) | the same |
+
+What a live pass of [D] still has to settle: every colour of the strip in both themes and with the window inactive; the tab's title (what it shows for a chart, its size and weight, the layout icon left of it); the close button's and the + button's icons and hover fills; how the active tab's shadow and its bottom corners ("extenders") look; what a drag of a tab looks like while it moves and when it leaves the strip; what ⌘T opens (TradingView opens a "New tab" page, TradeCraft a new layout: decision 14); whether closing the last tab closes the window; what is restored at launch; the tags' colour values and the switches' look.
+
 ---
 
 ## 23. The chart's Settings dialog (2026-12-08, 1280 × 800, CSS unless marked)

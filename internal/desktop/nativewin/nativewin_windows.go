@@ -1,0 +1,106 @@
+package nativewin
+
+import (
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"gioui.org/app"
+	"golang.org/x/sys/windows"
+)
+
+var (
+	user32                  = windows.NewLazySystemDLL("user32.dll")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
+	procSetWindowPos        = user32.NewProc("SetWindowPos")
+	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+)
+
+type rect struct{ Left, Top, Right, Bottom int32 }
+
+type monitorInfo struct {
+	Size    uint32
+	Monitor rect
+	Work    rect
+	Flags   uint32
+}
+
+const (
+	monitorPrimary = 1
+	swpNoZOrder    = 0x0004
+	swpNoActivate  = 0x0010
+)
+
+func options() []app.Option { return []app.Option{app.Decorated(false)} }
+
+func hwndOf(v app.ViewEvent) uintptr {
+	if e, ok := v.(app.Win32ViewEvent); ok {
+		return e.HWND
+	}
+	return 0
+}
+
+// Install gives the room of the strip's own minimise, maximise and close buttons. The window has no system
+// frame (Options); Gio answers the system's hit test with the title bar wherever the strip asks for a
+// window move, which gives Aero snap and the double click that maximises.
+func Install(v app.ViewEvent) Insets {
+	if hwndOf(v) == 0 {
+		return Insets{}
+	}
+	return Insets{Right: 3 * CaptionWidth, Captions: true}
+}
+
+// Frame is the window's frame on the virtual screen, in its pixels.
+func Frame(v app.ViewEvent) (Rect, bool) {
+	h := hwndOf(v)
+	if h == 0 {
+		return Rect{}, false
+	}
+	var r rect
+	if ok, _, _ := procGetWindowRect.Call(h, uintptr(unsafe.Pointer(&r))); ok == 0 {
+		return Rect{}, false
+	}
+	out := Rect{int(r.Left), int(r.Top), int(r.Right - r.Left), int(r.Bottom - r.Top)}
+	return out, !out.Empty()
+}
+
+// SetFrame puts the window at r.
+func SetFrame(v app.ViewEvent, r Rect) bool {
+	h := hwndOf(v)
+	if h == 0 || r.Empty() {
+		return false
+	}
+	ok, _, _ := procSetWindowPos.Call(h, 0, uintptr(int32(r.X)), uintptr(int32(r.Y)), uintptr(int32(r.W)), uintptr(int32(r.H)), swpNoZOrder|swpNoActivate)
+	return ok != 0
+}
+
+var (
+	enumMu   sync.Mutex
+	enumOut  []Rect
+	enumProc = syscall.NewCallback(func(monitor, _, _, _ uintptr) uintptr {
+		mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+		if ok, _, _ := procGetMonitorInfoW.Call(monitor, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+			m := mi.Monitor
+			d := Rect{int(m.Left), int(m.Top), int(m.Right - m.Left), int(m.Bottom - m.Top)}
+			if mi.Flags&monitorPrimary != 0 {
+				enumOut = append([]Rect{d}, enumOut...)
+			} else {
+				enumOut = append(enumOut, d)
+			}
+		}
+		return 1
+	})
+)
+
+// Displays is the monitors' frames on the virtual screen, the primary one first.
+func Displays() []Rect {
+	enumMu.Lock()
+	defer enumMu.Unlock()
+	enumOut = nil
+	procEnumDisplayMonitors.Call(0, 0, enumProc, 0)
+	return append([]Rect(nil), enumOut...)
+}
+
+// Forget does nothing: nothing is kept of a window here.
+func Forget(app.ViewEvent) {}
