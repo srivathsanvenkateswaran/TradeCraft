@@ -3,8 +3,10 @@ package providers
 // Your own market data keys, optional. The free public sources stay the default; a key you add
 // takes over the charts it covers, and the public sources stay behind it as the fallback.
 //
-// Keys live in data/feeds.json on this computer (the data folder is never in git and an update
-// keeps it). Each key is only ever sent to its own provider, in a request header:
+// Keys are in the key store (internal/keys, which `tradecraft keys` and /api/sources write), set with SetKeys.
+// data/feeds.json, where they were before, is read after it: the app copies it into the store once, and one
+// written later keeps working. Each key is only ever sent to its own provider, in a request header, or in its
+// URL where the provider takes it nowhere else (FRED; redact.go). The file:
 //
 //	{
 //	  "alpaca":  { "keyId": "PK...", "secretKey": "...", "feed": "iex" },
@@ -26,10 +28,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -90,8 +90,27 @@ var (
 	}
 )
 
-// feedConfig re-reads data/feeds.json when it changes, so a key you add works without a restart.
+// feedConfig is the keys of Alpaca, Massive and OANDA: the key store's, and data/feeds.json's for a provider
+// the store has none of. A provider's key and its settings are taken from one of the two, never mixed.
 func feedConfig() feedCfg {
+	c := fileFeeds()
+	if keySource.Load() == nil {
+		return c
+	}
+	if id, secret := storeKey("alpaca", "keyId"), storeKey("alpaca", "secretKey"); id != "" && secret != "" {
+		c.alpaca = &alpacaKey{KeyID: id, SecretKey: secret, Feed: storeKey("alpaca", "feed")}
+	}
+	if v := storeKey("massive", "apiKey"); v != "" {
+		c.polygon = &polygonKey{APIKey: v, Plan: storeKey("massive", "plan")}
+	}
+	if v := storeKey("oanda", "token"); v != "" {
+		c.oanda = &oandaKey{Token: v, Account: storeKey("oanda", "account")}
+	}
+	return c
+}
+
+// fileFeeds re-reads data/feeds.json when it changes, so a key you add works without a restart.
+func fileFeeds() feedCfg {
 	file := FeedsFile()
 	st, err := os.Stat(file)
 	if err != nil {
@@ -105,9 +124,8 @@ func feedConfig() feedCfg {
 	var value feedCfg
 	b, err := os.ReadFile(file)
 	if err == nil && !json.Valid(b) {
-		var probe any
-		perr := json.Unmarshal(b, &probe)
-		log.Printf("data/feeds.json isn't valid JSON, so your own keys are off: %v", perr)
+		// Without the decoder's words, which quote a character of the file.
+		log.Print("data/feeds.json isn't valid JSON, so the keys in it are off")
 	} else if err == nil {
 		var top map[string]json.RawMessage
 		if json.Unmarshal(b, &top) == nil {
@@ -155,6 +173,15 @@ func FeedsConfigured() []string {
 	if c.oanda != nil {
 		out = append(out, "oanda")
 	}
+	for _, p := range All() {
+		switch p.ID() {
+		case "alpaca", "massive", "oanda":
+		default:
+			if keyPresent(p) {
+				out = append(out, p.ID())
+			}
+		}
+	}
 	return out
 }
 
@@ -166,7 +193,7 @@ func alpacaName(k *alpacaKey) string {
 	return "Alpaca (" + strings.ToUpper(feed) + ")"
 }
 
-var keyProviderRe = regexp.MustCompile(`^(Alpaca|Polygon|OANDA)\b`)
+var keyProviderRe = regexp.MustCompile(`^(Alpaca|Polygon|OANDA|Upstox|Angel One|FRED)\b`)
 
 // isKeyProvider: every name a key provider can show on a chart, so fallback notes can say "your key".
 func isKeyProvider(name string) bool { return keyProviderRe.MatchString(name) }
@@ -194,71 +221,9 @@ func feedError(status int, msg string) error {
 	return &httpx.Error{Msg: RedactText(msg), Status: status, Upstream: true}
 }
 
-// getFeed asks a key provider. Keys only ever travel in headers.
+// getFeed asks one of the first key providers. Keys only ever travel in headers here.
 func getFeed(ctx context.Context, name, rawURL string, headers map[string]string, out any) error {
-	id := feedIDs[name]
-	if r, ok := restOf(id, ""); ok {
-		return feedError(r.status, r.why)
-	}
-	l := ActiveLimiter()
-	if err := l.Wait(ctx, id, 1); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("%s: %w", name, ctx.Err())
-		}
-		return err
-	}
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	req.Header.Set("Accept", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	res, err := httpx.Client.Do(req)
-	if err != nil && parent.Err() != nil {
-		return fmt.Errorf("%s: %w", name, parent.Err()) // the caller cancelled
-	}
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
-	l.Observe(id, res.Header, res.StatusCode)
-	l.Received(id, len(body))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		// Plain words for the chart; the provider's own message stays out of it.
-		var why string
-		switch res.StatusCode {
-		case 401:
-			why = name + " refused your key"
-		case 403:
-			why = "your " + name + " plan doesn't include this"
-		case 429:
-			why = name + " is rate limiting your key"
-		default:
-			why = name + " returned an error"
-		}
-		if res.StatusCode == 401 || res.StatusCode == 429 {
-			// A minute, or longer when the provider says so.
-			d, ok := retryAfter(res.Header.Get("Retry-After"), time.Now())
-			if !ok || d < time.Minute {
-				d = time.Minute
-			}
-			restFor(id, "", time.Now().Add(d), why, res.StatusCode)
-		}
-		return feedError(res.StatusCode, why)
-	}
-	if err != nil {
-		return feedError(0, name+" couldn't be reached")
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("%s sent a reply that isn't JSON", name)
-	}
-	return nil
+	return ask(ctx, keyAsk{id: feedIDs[name], name: name, url: rawURL, headers: headers}, out)
 }
 
 // ---------- shared ----------
@@ -349,7 +314,7 @@ var alpacaOrder = []string{"1m", "5m", "15m", "30m", "1D"}
 // before it.
 func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit int, end int64) ([]series.Candle, error) {
 	if k == nil {
-		return nil, errors.New("No Alpaca key in data/feeds.json")
+		return nil, errors.New("No Alpaca key is set")
 	}
 	base := series.NativeBase(tf, alpacaOrder)
 	if base == "" {
@@ -433,11 +398,10 @@ var polygonTF = map[string]struct {
 var polygonOrder = []string{"1m", "5m", "15m", "30m", "1D"}
 
 // polygonPages follows Polygon's next_url (its own link to the next page; the key goes in the
-// header, never the URL). eachRow reports whether it kept the row.
+// header, never the URL, and ask sends it to Massive's own address only). eachRow reports whether it kept the row.
 func polygonPages(ctx context.Context, k *polygonKey, firstURL string, want int, eachRow func(json.RawMessage) bool) error {
 	headers := map[string]string{"Authorization": "Bearer " + k.APIKey}
 	u, n := firstURL, 0
-	pu, _ := url.Parse(polygonURL)
 	for page := 0; u != "" && page < 6 && n < want; page++ {
 		var j struct {
 			Results []json.RawMessage `json:"results"`
@@ -451,10 +415,9 @@ func polygonPages(ctx context.Context, k *polygonKey, firstURL string, want int,
 				n++
 			}
 		}
-		u = ""
-		if j.NextURL != "" {
-			if nu, err := url.Parse(j.NextURL); err == nil && nu.Host == pu.Host {
-				u = j.NextURL
+		if u = j.NextURL; u != "" {
+			if _, own := ownAddress("massive", u); !own {
+				u = "" // the pages there are
 			}
 		}
 	}
@@ -463,7 +426,7 @@ func polygonPages(ctx context.Context, k *polygonKey, firstURL string, want int,
 
 func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit int) ([]series.Candle, error) {
 	if k == nil {
-		return nil, errors.New("No Polygon key in data/feeds.json")
+		return nil, errors.New("No Polygon key is set")
 	}
 	base := series.NativeBase(tf, polygonOrder)
 	if base == "" {
@@ -544,7 +507,7 @@ var futResOrder = []string{"1m", "5m", "15m", "30m", "1h", "1D"}
 
 func polygonFuturesCandles(ctx context.Context, k *polygonKey, contract, tf string, limit int) ([]series.Candle, error) {
 	if k == nil {
-		return nil, errors.New("No Polygon key in data/feeds.json")
+		return nil, errors.New("No Polygon key is set")
 	}
 	base := series.NativeBase(tf, futResOrder)
 	if base == "" {
@@ -633,7 +596,7 @@ const oandaFloor = 1104537600
 func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int64) ([]series.Candle, error) {
 	k := feedConfig().oanda
 	if k == nil {
-		return nil, errors.New("No OANDA token in data/feeds.json")
+		return nil, errors.New("No OANDA token is set")
 	}
 	base := series.NativeBase(tf, oandaOrder)
 	if base == "" {

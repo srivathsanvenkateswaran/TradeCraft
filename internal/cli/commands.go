@@ -92,6 +92,7 @@ func init() {
 			help: "  pairing                  the code and the paired browsers\n  pairing revoke <id>      unpair one browser; it sees nothing more, open pages included\n  pairing revoke all       unpair every browser\n  pairing resume           lift the pauses after wrong codes\n\n" +
 				"It asks the TradeCraft running on this data folder, or with --connect the one at that address, which\nanswers only on its own machine. With none running it reads and changes the data folder's pairing.json.",
 			run: runPairing},
+		{name: "keys", args: "list|set|remove|test|login [source]", summary: "Your own data keys: which are set, adding, removing and trying one", help: keysHelp, run: runKeys},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
 			fmt.Fprintln(e.out, version.Line("tradecraft-cli"))
@@ -159,6 +160,10 @@ func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	a, err := parseArgs(rest, spec)
+	if err != nil && cmd != nil && cmd.name == "keys" {
+		fmt.Fprintln(stderr, "tradecraft-cli keys: "+noKeyArgs)
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tradecraft-cli: %v\n", err)
 		return 2
@@ -501,7 +506,7 @@ func runCandles(e *env, a args) error {
 			return err
 		}
 		if limit < 10 { // the API's minimum is 10 bars
-			c, err := loadCandles(e.ctx, e.b, a.pos[0], tf, limit)
+			c, err := LoadCandles(e.ctx, e.b, a.pos[0], tf, limit)
 			if err != nil {
 				return err
 			}
@@ -509,7 +514,7 @@ func runCandles(e *env, a args) error {
 		}
 		return e.printJSON(raw)
 	}
-	c, err := loadCandles(e.ctx, e.b, a.pos[0], tf, limit)
+	c, err := LoadCandles(e.ctx, e.b, a.pos[0], tf, limit)
 	if err != nil {
 		return err
 	}
@@ -536,7 +541,7 @@ func runCandles(e *env, a args) error {
 	return nil
 }
 
-type indicatorSummary struct {
+type IndicatorSummary struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Inputs []struct {
@@ -548,8 +553,8 @@ type indicatorSummary struct {
 	Outputs []string `json:"outputs"`
 }
 
-func filterIndicators(raw json.RawMessage, query string) ([]indicatorSummary, error) {
-	var all []indicatorSummary
+func FilterIndicators(raw json.RawMessage, query string) ([]IndicatorSummary, error) {
+	var all []IndicatorSummary
 	if err := json.Unmarshal(raw, &all); err != nil {
 		return nil, err
 	}
@@ -557,7 +562,7 @@ func filterIndicators(raw json.RawMessage, query string) ([]indicatorSummary, er
 	if q == "" {
 		return all, nil
 	}
-	var out []indicatorSummary
+	var out []IndicatorSummary
 	for _, s := range all {
 		if strings.Contains(strings.ToLower(s.ID+" "+s.Name), q) {
 			out = append(out, s)
@@ -571,7 +576,7 @@ func runIndicators(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	list, err := filterIndicators(raw, strings.Join(a.pos, " "))
+	list, err := FilterIndicators(raw, strings.Join(a.pos, " "))
 	if err != nil {
 		return err
 	}
@@ -610,7 +615,7 @@ func runCompute(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	c, err := compute(e.ctx, e.b, e.paths, a.pos[0], a.pos[1], a.str("tf", "1D"), params, bars, last)
+	c, err := Compute(e.ctx, e.b, e.paths, a.pos[0], a.pos[1], a.str("tf", "1D"), params, bars, last)
 	var pe paramError
 	if errors.As(err, &pe) {
 		return usageError{pe.msg}
@@ -699,7 +704,7 @@ func runBacktest(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	strategy, err := normalizeStrategy(b)
+	strategy, err := NormalizeStrategy(b)
 	if err != nil {
 		return err
 	}
@@ -711,7 +716,7 @@ func runBacktest(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	body := objJSON("symbol", a.pos[0], "tf", a.str("tf", "1D"), "limit", limit, "strategy", strategy, "quantChecks", a.on("quant-checks"))
+	body := ObjJSON("symbol", a.pos[0], "tf", a.str("tf", "1D"), "limit", limit, "strategy", strategy, "quantChecks", a.on("quant-checks"))
 	raw, err := e.b.Backtest(e.ctx, body)
 	if err != nil {
 		return err
@@ -719,7 +724,7 @@ func runBacktest(e *env, a args) error {
 	if e.json {
 		return e.printJSON(raw)
 	}
-	s, err := summarizeBacktest(raw, nTrades)
+	s, err := SummarizeBacktest(raw, nTrades)
 	if err != nil {
 		return err
 	}
@@ -831,10 +836,10 @@ func scanBody(e *env, a args, symbols []string) ([]byte, error) {
 	if len(rules) == 0 || string(rules) == "null" || string(rules) == "[]" {
 		return nil, usageError{"give the rules with --rule 'rsi < 30' or --file"}
 	}
-	return objJSON("symbols", symbols, "tf", a.str("tf", "1D"), "indicators", indicators, "rules", rules), nil
+	return ObjJSON("symbols", symbols, "tf", a.str("tf", "1D"), "indicators", indicators, "rules", rules), nil
 }
 
-type scanRow struct {
+type ScanRow struct {
 	Symbol string   `json:"symbol"`
 	Pass   bool     `json:"pass"`
 	Passes []bool   `json:"passes"`
@@ -858,7 +863,7 @@ func runScan(e *env, a args) error {
 	if e.json {
 		return e.printJSON(raw)
 	}
-	var rows []scanRow
+	var rows []ScanRow
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return err
 	}
@@ -916,7 +921,7 @@ func runScreener(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	rows, total, err := screenerRows(raw, a.str("sort", ""), a.on("asc"), a.str("filter", ""), limit)
+	rows, total, err := ScreenerRows(raw, a.str("sort", ""), a.on("asc"), a.str("filter", ""), limit)
 	if err != nil {
 		return err
 	}
@@ -1084,8 +1089,8 @@ func runFinancials(e *env, a args) error {
 	return nil
 }
 
-// calendarRows fetches one of the calendars as rows of plain values.
-func calendarRows(ctx context.Context, b Backend, kind string, days int, impact string) ([]map[string]any, error) {
+// CalendarRows fetches one of the calendars as rows of plain values.
+func CalendarRows(ctx context.Context, b Backend, kind string, days int, impact string) ([]map[string]any, error) {
 	var raw json.RawMessage
 	var err error
 	switch kind {
@@ -1126,7 +1131,7 @@ func runCalendar(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	rows, err := calendarRows(e.ctx, e.b, kind, days, a.str("impact", ""))
+	rows, err := CalendarRows(e.ctx, e.b, kind, days, a.str("impact", ""))
 	if err != nil {
 		return err
 	}
@@ -1225,11 +1230,11 @@ func runAlerts(e *env, a args) error {
 		if err != nil {
 			return err
 		}
-		raw, where, err := addAlert(e.ctx, e.b, body)
+		raw, where, err := AddAlert(e.ctx, e.b, body)
 		if err != nil {
 			return err
 		}
-		if note := where.note("Added"); note != "" {
+		if note := where.Note("Added"); note != "" {
 			fmt.Fprintln(e.errOut, note)
 		}
 		if e.json {
@@ -1250,14 +1255,14 @@ func runAlerts(e *env, a args) error {
 		var where WriteResult
 		for _, id := range a.pos[1:] {
 			var err error
-			if _, where, err = removeAlert(e.ctx, e.b, id); err != nil {
+			if _, where, err = RemoveAlert(e.ctx, e.b, id); err != nil {
 				return err
 			}
 			if !e.json {
 				fmt.Fprintf(e.out, "Removed alert %s\n", id)
 			}
 		}
-		if note := where.note("Removed"); note != "" {
+		if note := where.Note("Removed"); note != "" {
 			fmt.Fprintln(e.errOut, note)
 		}
 		if e.json {
@@ -1268,8 +1273,8 @@ func runAlerts(e *env, a args) error {
 	return usageError{fmt.Sprintf("unknown alerts command %q: list, log, add or rm", sub)}
 }
 
-// addAlert adds an alert and says where it went (headless only; connected, it's the app).
-func addAlert(ctx context.Context, b Backend, body []byte) (json.RawMessage, WriteResult, error) {
+// AddAlert adds an alert and says where it went (headless only; connected, it's the app).
+func AddAlert(ctx context.Context, b Backend, body []byte) (json.RawMessage, WriteResult, error) {
 	if l, ok := b.(*Local); ok {
 		return l.AddAlertTo(ctx, body)
 	}
@@ -1277,8 +1282,8 @@ func addAlert(ctx context.Context, b Backend, body []byte) (json.RawMessage, Wri
 	return raw, WriteResult{}, err
 }
 
-// removeAlert deletes an alert and says where.
-func removeAlert(ctx context.Context, b Backend, id string) (json.RawMessage, WriteResult, error) {
+// RemoveAlert deletes an alert and says where.
+func RemoveAlert(ctx context.Context, b Backend, id string) (json.RawMessage, WriteResult, error) {
 	if l, ok := b.(*Local); ok {
 		return l.RemoveAlertFrom(ctx, id)
 	}
@@ -1286,8 +1291,8 @@ func removeAlert(ctx context.Context, b Backend, id string) (json.RawMessage, Wr
 	return raw, WriteResult{}, err
 }
 
-// note tells a headless user where an alert change went: "" when connected (it's obvious).
-func (w WriteResult) note(did string) string {
+// Note tells a headless user where an alert change went: "" when connected (it's obvious).
+func (w WriteResult) Note(did string) string {
 	switch {
 	case w.URL != "":
 		return fmt.Sprintf("%s through the TradeCraft app running at %s, which uses this data folder.", did, w.URL)
@@ -1338,10 +1343,17 @@ func alertAddBody(e *env, a args) ([]byte, error) {
 	return alertBody(symbol, watchlist, a.str("tf", ""), conds, a.str("match", ""), inds, a.str("trigger", ""), a.str("message", ""), a.str("webhook", "")), nil
 }
 
+// ServeMCP runs the MCP server on in and out until the client disconnects. Package mcpserver sets it: the server
+// program takes its keys command from this package, and the MCP SDK isn't to come with it.
+var ServeMCP func(ctx context.Context, b Backend, paths Paths, in io.Reader, out io.Writer) error
+
 // runMCP serves MCP on e.in and e.out. Nothing else may write to the protocol stream: custom
 // indicators' console output goes to stderr, and when e.out is the process's stdout, os.Stdout
 // points at stderr while the server runs, so a stray print can't corrupt a JSON-RPC frame.
 func runMCP(e *env, a args) error {
+	if ServeMCP == nil {
+		return errors.New("this program has no MCP server: tradecraft-cli has it")
+	}
 	customjs.SetConsole(e.errOut, e.errOut)
 	defer customjs.SetConsole(os.Stdout, os.Stderr)
 	if f, ok := e.out.(*os.File); ok && f == os.Stdout {

@@ -1,0 +1,5 @@
+[{"token":"2885","symbol":"RELIANCE-EQ","name":"RELIANCE","expiry":"","strike":"-1.000000","lotsize":"1","instrumenttype":"","exch_seg":"NSE","tick_size":"10.000000"},
+{"token":"99926000","symbol":"Nifty 50","name":"NIFTY","expiry":"","strike":"0.000000","lotsize":"1","instrumenttype":"AMXIDX","exch_seg":"NSE","tick_size":"0.000000"},
+{"token":"500325","symbol":"RELIANCE","name":"RELIANCE","expiry":"","strike":"-1.000000","lotsize":"1","instrumenttype":"","exch_seg":"BSE","tick_size":"5.000000"},
+{"token":"1","symbol":"RELIANCE30DEC25FUT","name":"RELIANCE","expiry":"30DEC2025","instrumenttype":"FUTSTK","exch_seg":"NFO"},
+{"token":"2","symbol":"712GS2030-GS","name":"712GS2030","expiry":"","instrumenttype":"","exch_seg":"NSE"}]
