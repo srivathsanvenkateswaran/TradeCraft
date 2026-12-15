@@ -380,9 +380,9 @@ func (d *refData) refs() map[string]func() refSet {
 				return my + (num/den)*(19-mx)
 			})}
 		},
-		"macross": func() refSet { return refSet{"fast": rEMA(C, 9), "slow": rEMA(C, 21)} },
+		"macross": func() refSet { return refSet{"fast": rSMA(C, 9), "slow": rSMA(C, 21)} },
 		"ribbon": func() refSet {
-			return refSet{"m20": rEMA(C, 20), "m50": rEMA(C, 50), "m100": rEMA(C, 100), "m200": rEMA(C, 200)}
+			return refSet{"m20": rSMA(C, 20), "m50": rSMA(C, 50), "m100": rSMA(C, 100), "m200": rSMA(C, 200)}
 		},
 		"vwap": func() refSet { return refSet{"value": HLC3} }, // daily bars: every bar is its own session
 		"bb": func() refSet {
@@ -1686,5 +1686,25 @@ func TestChandeKrollStopStartsWhenBothWindowsAreFull(t *testing.T) {
 	}
 	if got := slices.IndexFunc(r.Get("stopLong"), ok); got != 17 {
 		t.Errorf("stopLong starts at %d", got)
+	}
+}
+
+// Each line of the ribbon has the kind of average its own input says.
+func TestRibbonTypes(t *testing.T) {
+	bars := btc(t)
+	d := newRefData(bars)
+	pv := rmap(d.C, func(i int, c float64) float64 { return c * d.V[i] })
+	vol := rSMA(d.V, 200)
+	r := mustCompute(t, "ribbon", bars, map[string]any{"type1": "EMA", "type2": "SMMA (RMA)", "type3": "WMA", "type4": "VWMA"})
+	want := refSet{
+		"m20": rEMA(d.C, 20), "m50": rRMA(d.C, 50), "m100": rWMA(d.C, 100),
+		"m200": rmap(rSMA(pv, 200), func(i int, x float64) float64 { return x / vol[i] }),
+	}
+	for key, want := range want {
+		for i := 300; i < d.n; i++ {
+			if got := r.Get(key)[i]; !near(got, want[i], 1e-9) {
+				t.Fatalf("%s at bar %d: %v, want %v", key, i, got, want[i])
+			}
+		}
 	}
 }

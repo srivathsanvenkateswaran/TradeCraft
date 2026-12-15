@@ -195,12 +195,12 @@ const REF = {
       return my + slope * (19 - mx);
     }),
   }),
-  macross: () => ({ fast: EMA(C, 9), slow: EMA(C, 21) }),
+  macross: () => ({ fast: SMA(C, 9), slow: SMA(C, 21) }),
   ribbon: () => ({
-    m20: EMA(C, 20),
-    m50: EMA(C, 50),
-    m100: EMA(C, 100),
-    m200: EMA(C, 200),
+    m20: SMA(C, 20),
+    m50: SMA(C, 50),
+    m100: SMA(C, 100),
+    m200: SMA(C, 200),
   }),
   vwap: () => ({ value: HLC3 }), // daily bars: every bar is its own session
   bb: () => {

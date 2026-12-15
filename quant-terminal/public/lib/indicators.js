@@ -638,6 +638,18 @@ const GUPPY = [
   [60, "#b71c1c"],
 ];
 
+// The averages TradingView's ribbon offers for each of its lines.
+const MA_TYPES = ["SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"];
+
+function maOf(bars, src, type, n) {
+  const s = source(bars, src);
+  if (type === "EMA") return ema(s, n);
+  if (type === "SMMA (RMA)") return rma(s, n);
+  if (type === "WMA") return wma(s, n);
+  if (type === "VWMA") return vwma(s, source(bars, "volume"), n);
+  return sma(s, n);
+}
+
 function maDef(id, name, fn, extraInputs = []) {
   return {
     id,
@@ -709,15 +721,15 @@ export const INDICATORS = [
         key: "type",
         label: "Type",
         type: "select",
-        options: ["EMA", "SMA"],
-        default: "EMA",
+        options: ["SMA", "EMA"],
+        default: "SMA",
       },
       src,
     ],
     outputs: [line("fast", "Fast", "#2962ff"), line("slow", "Slow", "#ff6d00")],
     calc: (bars, p) => {
       const s = source(bars, p.source),
-        f = p.type === "SMA" ? sma : ema;
+        f = p.type === "EMA" ? ema : sma;
       const fast = f(s, p.fast),
         slow = f(s, p.slow);
       const up = crossover(fast, slow),
@@ -749,7 +761,16 @@ export const INDICATORS = [
     name: "Moving Average Ribbon",
     group: "Moving averages",
     overlay: true,
-    inputs: [src],
+    inputs: [
+      src,
+      ...[20, 50, 100, 200].map((n, i) => ({
+        key: `type${i + 1}`,
+        label: `MA ${n} type`,
+        type: "select",
+        options: MA_TYPES,
+        default: "SMA",
+      })),
+    ],
     outputs: [
       line("m20", "MA 20", "#f6c309"),
       line("m50", "MA 50", "#fb9800"),
@@ -757,12 +778,11 @@ export const INDICATORS = [
       line("m200", "MA 200", "#f60c0c"),
     ],
     calc: (bars, p) => {
-      const s = source(bars, p.source);
       return {
-        m20: ema(s, 20),
-        m50: ema(s, 50),
-        m100: ema(s, 100),
-        m200: ema(s, 200),
+        m20: maOf(bars, p.source, p.type1, 20),
+        m50: maOf(bars, p.source, p.type2, 50),
+        m100: maOf(bars, p.source, p.type3, 100),
+        m200: maOf(bars, p.source, p.type4, 200),
       };
     },
   },

@@ -103,6 +103,25 @@ func maDef(id, name string, fn func(s []float64, n int, p Params, bars []series.
 	}
 }
 
+// maTypes are the averages TradingView's ribbon offers for each of its lines.
+var maTypes = []string{"SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"}
+
+// maOf is the average typ, one of maTypes, of the source src over n bars; SMA for anything else.
+func maOf(bars []series.Candle, src, typ string, n int) []float64 {
+	s := Source(bars, src)
+	switch typ {
+	case "EMA":
+		return EMA(s, n)
+	case "SMMA (RMA)":
+		return RMA(s, n)
+	case "WMA":
+		return WMA(s, n)
+	case "VWMA":
+		return VWMA(s, Source(bars, "volume"), n)
+	}
+	return SMA(s, n)
+}
+
 // adOf is the Accumulation/Distribution line.
 func adOf(bars []series.Candle) []float64 {
 	return cum(barsf(bars, func(_ int, b series.Candle) float64 { return closeLocation(b) }))
@@ -160,15 +179,15 @@ func builtins() []Def {
 			Inputs: []Input{
 				intMin("fast", "Fast length", 9, 1),
 				intMin("slow", "Slow length", 21, 1),
-				selIn("type", "Type", []string{"EMA", "SMA"}, "EMA"),
+				selIn("type", "Type", []string{"SMA", "EMA"}, "SMA"),
 				srcIn("close"),
 			},
 			Outputs: []Output{line("fast", "Fast", "#2962ff"), line("slow", "Slow", "#ff6d00")},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				s := Source(bars, p.String("source"))
-				f := EMA
-				if p.String("type") == "SMA" {
-					f = SMA
+				f := SMA
+				if p.String("type") == "EMA" {
+					f = EMA
 				}
 				fast, slow := f(s, p.Int("fast")), f(s, p.Int("slow"))
 				up, dn := Crossover(fast, slow), Crossunder(fast, slow)
@@ -187,14 +206,19 @@ func builtins() []Def {
 		},
 		{
 			ID: "ribbon", Name: "Moving Average Ribbon", Group: "Moving averages", Overlay: true,
-			Inputs: []Input{srcIn("close")},
+			Inputs: []Input{
+				srcIn("close"),
+				selIn("type1", "MA 20 type", maTypes, "SMA"), selIn("type2", "MA 50 type", maTypes, "SMA"),
+				selIn("type3", "MA 100 type", maTypes, "SMA"), selIn("type4", "MA 200 type", maTypes, "SMA"),
+			},
 			Outputs: []Output{
 				line("m20", "MA 20", "#f6c309"), line("m50", "MA 50", "#fb9800"),
 				line("m100", "MA 100", "#fb6500"), line("m200", "MA 200", "#f60c0c"),
 			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				s := Source(bars, p.String("source"))
-				return NewResult().Set("m20", EMA(s, 20)).Set("m50", EMA(s, 50)).Set("m100", EMA(s, 100)).Set("m200", EMA(s, 200)), nil
+				ma := func(typ string, n int) []float64 { return maOf(bars, p.String("source"), p.String(typ), n) }
+				return NewResult().Set("m20", ma("type1", 20)).Set("m50", ma("type2", 50)).
+					Set("m100", ma("type3", 100)).Set("m200", ma("type4", 200)), nil
 			},
 		},
 		guppyDef(),
