@@ -254,6 +254,9 @@ type APIFunc func(r *http.Request) (any, error)
 // api registers fn under a ServeMux pattern such as "GET /api/candles".
 func (s *Server) api(pattern string, fn APIFunc) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if fromHost(r) {
+			r = r.WithContext(providers.ForHost(r.Context())) // what the background fill may work for
+		}
 		v, err := fn(r)
 		if err != nil {
 			s.writeErr(w, r, err)

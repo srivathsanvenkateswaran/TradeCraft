@@ -152,3 +152,27 @@ func TestVisionIsAskedGently(t *testing.T) {
 		t.Fatalf("%d months queued, past the cap of %d", queued, visionQueued)
 	}
 }
+
+// A month whose download was turned away for more urgent requests is asked again later.
+func TestABusyVisionMonthIsAskedAgain(t *testing.T) {
+	freshLimiter(t)
+	resetState()
+	withStore(t, nil)
+	born := int64(1546300800)
+	setHandler(visionFiles(t, born, binanceKlines(born, hour)))
+	for ActiveLimiter().available("binance-vision") >= 1 { // a chart's requests have the limit's tokens
+		if err := ActiveLimiter().Wait(t.Context(), "binance-vision", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k := storeNow.Load()
+	from, to := time.Date(2021, 3, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2021, 3, 20, 0, 0, 0, 0, time.UTC).Unix()
+	k.vision("XUSDT", "1h", from, to)
+	FlushStore()
+	k.mu.Lock()
+	seen := len(k.visionSeen)
+	k.mu.Unlock()
+	if seen != 0 {
+		t.Fatalf("%d months turned away are marked as asked, and won't be asked again", seen)
+	}
+}

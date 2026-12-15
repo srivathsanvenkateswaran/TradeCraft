@@ -235,13 +235,22 @@ func SetFiller(w Wanter) {
 	fillNow.Store(&wanterBox{w})
 }
 
+type hostKey struct{}
+
+// ForHost is ctx of a request of the computer TradeCraft runs on, which Want works for.
+func ForHost(ctx context.Context) context.Context { return context.WithValue(ctx, hostKey{}, true) }
+
 // Want asks the background fill for the daily history of rawSymbol, which the user wants for reason
 // ("chart", "watchlist", "screener" or "backtest"). The fill's sources, Tiingo and Massive, have US stocks
-// and ETFs only, so other symbols are no work for it. It doesn't wait.
+// and ETFs only, so other symbols are no work for it, and only the host's requests (ForHost) are. It doesn't
+// wait.
 func Want(ctx context.Context, rawSymbol, reason string) {
 	b := fillNow.Load()
 	if b == nil {
 		return
+	}
+	if host, _ := ctx.Value(hostKey{}).(bool); !host {
+		return // a paired browser's charts would spend the host's budgets (Tiingo's 500 symbols a month)
 	}
 	s, err := Resolve(ctx, rawSymbol)
 	if err != nil || classOf(s) != USStock {
@@ -799,7 +808,14 @@ func (k *keeper) visionRun() {
 		k.mu.Unlock()
 		ctx := WithPriority(k.visionStop, PriorityBackfill)
 		get := func(ctx context.Context, u string) ([]byte, error) { return httpx.Get(ctx, u, nil) }
-		if err := barstore.Vision(ctx, k.s, get, j.symbol, j.interval, j.month); err != nil && !quiet(err) {
+		err := barstore.Vision(ctx, k.s, get, j.symbol, j.interval, j.month)
+		if errors.Is(err, ErrBusy) {
+			// Turned away for more urgent requests: a page asked later asks for it again.
+			k.mu.Lock()
+			delete(k.visionSeen, j)
+			k.mu.Unlock()
+		}
+		if err != nil && !quiet(err) {
 			storeDebug("Binance Vision's %s %s of %s: %v", j.symbol, j.interval, j.month.Format("2006-01"), err)
 		}
 		select {

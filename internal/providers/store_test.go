@@ -342,7 +342,8 @@ func TestOnlyUSStocksAreWantedForTheFill(t *testing.T) {
 	SetFiller(w)
 	defer SetFiller(nil)
 	for _, s := range []string{"US:AAPL", "BINANCE:BTCUSDT", "FX:EURUSD", "US:MSFT"} {
-		Want(t.Context(), s, "chart")
+		Want(ForHost(t.Context()), s, "chart")
+		Want(t.Context(), s+"X", "chart") // not the host's
 	}
 	if want := []string{"AAPL chart", "MSFT chart"}; !slices.Equal(w.list, want) {
 		t.Fatalf("wanted %v, want %v", w.list, want)

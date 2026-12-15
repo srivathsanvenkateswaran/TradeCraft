@@ -125,6 +125,10 @@ func TestAChartIsWantedForTheFill(t *testing.T) {
 	w := &wantList{}
 	providers.SetFiller(w)
 	defer providers.SetFiller(nil)
+	// A paired page's charts are no work for the fill: they would spend the host's Tiingo symbols.
+	if r := pairedLaptop(t, s).do(s, "GET", "/api/candles?symbol=US:MSFT&tf=1D", ""); r.Code != 200 {
+		t.Fatalf("%d %s", r.Code, r.Body)
+	}
 	if r := host.do(s, "GET", "/api/candles?symbol=US:AAPL&tf=1D", ""); r.Code != 200 {
 		t.Fatalf("%d %s", r.Code, r.Body)
 	}
