@@ -742,8 +742,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		default:
 			r.height = rowHeight
 			if it.Detail != "" {
-				r.height = gtx.Dp(menuDetailRow)
-				width = max(width, labelX+th.Measure(gtx, it.Detail, menuKeysStyle).X+right)
+				r.height = gtx.Dp(menuDetailRow) // the second line is cut to the label's width, it doesn't widen the menu
 			}
 			w := labelX + th.Measure(gtx, it.Label, style).X + right
 			if r.keys != "" {

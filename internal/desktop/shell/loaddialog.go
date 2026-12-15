@@ -13,7 +13,6 @@ import (
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/layouts"
-	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -28,8 +27,9 @@ const (
 	loadFieldGap    = 12 // between the field and the header row (P)
 	loadHeaderHigh  = 38 // the column title's row
 	loadRowHigh     = 48
-	loadRowPad      = 12 // before a row's text and after its trash (P)
-	loadSortBox     = 28 // the sort button
+	loadRowPad      = dialogPadding + 34 // from the dialog's side to a row's text and to its trash: 34 inside the fill (P)
+	loadTrashGap    = 12                 // between a row's text and its trash
+	loadSortBox     = 28                 // the sort button
 	loadDeleteSize  = 24
 	loadDeleteIcon  = 18
 	loadDeleteR     = 4
@@ -75,7 +75,7 @@ type loadDialog struct {
 func (d *loadDialog) init(s *Shell) {
 	d.dialog = kit.Dialog{Title: "Layouts", Width: loadDialogWidth, Height: loadDialogHigh, Fitted: true, Body: s.layoutLoadDialog}
 	d.field.Placeholder = "Search"
-	d.list = kit.List{RowHeight: loadRowHigh, Pad: loadRowPad, Inset: 12, Selected: -1}
+	d.list = kit.List{RowHeight: loadRowHigh, Pad: loadRowPad, Inset: dialogPadding, Selected: -1}
 	d.sort.Label, d.sort.Tip = "Sort", kit.Tip{Name: loadSortTip}
 	d.sortMn.Items = []kit.MenuItem{{Label: "Layout name"}, {Label: "Date changed"}}
 	d.sortMn.Gap = 2
@@ -238,7 +238,7 @@ func (s *Shell) layoutLoadDialog(gtx layout.Context) layout.Dimensions {
 	sort := gtx.Dp(loadSortBox)
 	title := strings.ToUpper("Layout name")
 	ts := s.th.Measure(gtx, title, kit.Tiny)
-	t = op.Offset(image.Pt(pad+gtx.Dp(loadRowPad), y+(hh-ts.Y)/2)).Push(gtx.Ops)
+	t = op.Offset(image.Pt(gtx.Dp(loadRowPad), y+(hh-ts.Y)/2)).Push(gtx.Ops)
 	tg := gtx
 	tg.Constraints = layout.Constraints{Max: ts}
 	s.th.Label(tg, title, kit.Tiny, s.th.Muted)
@@ -269,7 +269,7 @@ func (s *Shell) layoutLoadDialog(gtx layout.Context) layout.Dimensions {
 }
 
 // dialogPadding is the kit dialog's padding at the sides, which a Fitted body keeps for its field itself.
-const dialogPadding = 20
+const dialogPadding = 20 // dp
 
 // loadRow draws a row of the list: the name over the symbols, the interval and the time saved, and, under the
 // pointer, the trash at the right. The open layout's row has the inverted colours (35.3).
@@ -279,14 +279,14 @@ func (s *Shell) loadRow(gtx layout.Context, row int, st kit.RowState) layout.Dim
 	name, sub := th.Text, th.Muted
 	if st.Selected {
 		name = th.ToggleOnText
-		sub = theme.ForLinearBlend(theme.RGBA(name.R, name.G, name.B, 0.7), th.ToggleOnBg)
+		sub = name
 	}
 	second := r.detail
 	if t := s.modifiedText(r.updated); t != "" {
 		second += " (" + t + ")"
 	}
 	size := gtx.Dp(loadDeleteSize)
-	room := gtx.Constraints.Max.X - size - gtx.Dp(loadRowPad)
+	room := gtx.Constraints.Max.X - size - gtx.Dp(loadTrashGap)
 	tg := gtx
 	tg.Constraints = layout.Constraints{Max: image.Pt(max(0, room), gtx.Constraints.Max.Y)}
 	h1, h2 := th.Measure(gtx, "", kit.Roomy).Y, th.Measure(gtx, "", kit.Small).Y
@@ -303,7 +303,7 @@ func (s *Shell) loadRow(gtx layout.Context, row int, st kit.RowState) layout.Dim
 		d.delOf = r.id
 		x, y := gtx.Constraints.Max.X-size, (gtx.Constraints.Max.Y-size)/2
 		m = op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		if b.Hovered() {
+		if b.Hovered() && !st.Selected { // on the open row the inverted icon is on the fill, which a hover would hide it in
 			kit.Fill(gtx, image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(loadDeleteR), th.Hover)
 		}
 		in := (size - gtx.Dp(loadDeleteIcon)) / 2

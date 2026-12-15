@@ -2,7 +2,9 @@ package shell
 
 import (
 	"image"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -182,11 +184,19 @@ func (s *Shell) layoutsMenuItems() ([]kit.MenuItem, []func(), int) {
 	// time each was opened.
 	items = append(items, kit.MenuItem{Header: menuRecent})
 	acts = append(acts, nil)
-	listed := 0
-	for _, r := range s.recentLayouts(0) {
-		if listed == recentRows {
-			break
+	// The open layout is always listed: when five others were opened since, it takes the last row.
+	recent := s.recentLayouts(0)
+	if len(recent) > recentRows {
+		keep := recent[:recentRows]
+		if !slices.ContainsFunc(keep, func(r layouts.Open) bool { return r.ID == o.ID }) {
+			if i := slices.IndexFunc(recent, func(r layouts.Open) bool { return r.ID == o.ID }); i >= 0 {
+				keep[recentRows-1] = recent[i]
+			}
 		}
+		recent = keep
+	}
+	listed := 0
+	for _, r := range recent {
 		listed++
 		id := r.ID
 		items = append(items, kit.MenuItem{Label: r.Name, Detail: layoutDetail(r, false), Picked: id == o.ID})
@@ -214,7 +224,31 @@ func layoutDetail(o layouts.Open, long bool) string {
 	} else if len(short) == 1 && strings.Contains("DWM", short) {
 		tf = "1" + short
 	}
-	return chartsOf(o) + ", " + tf
+	return shortSymbols(chartsOf(o)) + ", " + tf
+}
+
+// detailSymbolsMax is how long the symbols of a row's second line may be, so that the interval and the time
+// after them keep their place in the menu and in the Layouts dialog.
+const detailSymbolsMax = 24
+
+// shortSymbols cuts a list of symbols ("A, B, C") after the last whole symbol that fits detailSymbolsMax,
+// with "…" for the rest. The first symbol is always kept, cut itself if it must.
+func shortSymbols(list string) string {
+	if utf8.RuneCountInString(list) <= detailSymbolsMax {
+		return list
+	}
+	parts := strings.Split(list, ", ")
+	out := parts[0]
+	for _, p := range parts[1:] {
+		if utf8.RuneCountInString(out)+2+utf8.RuneCountInString(p)+1 > detailSymbolsMax {
+			break
+		}
+		out += ", " + p
+	}
+	if r := []rune(out); len(r) > detailSymbolsMax-1 {
+		out = string(r[:detailSymbolsMax-1])
+	}
+	return out + "…"
 }
 
 // toggleLayoutsMenu opens the Manage layouts menu under its chevron, or closes it.

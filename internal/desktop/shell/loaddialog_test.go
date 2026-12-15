@@ -197,3 +197,24 @@ func TestTheLayoutsDialogLooksLikeTradingViews(t *testing.T) {
 		t.Errorf("a click on the open layout left the dialog open %v on %q", d.dialog.IsOpen(&ts.host), ts.layoutID)
 	}
 }
+
+// The rows' text is 34 dp inside the fill of the open row, which is 440 wide and level with the search field,
+// and the column's title is at the same x (35.3).
+func TestTheLayoutsRowsAreInsideTheirFill(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"utc":true},`+threeLayouts[1:])
+	ts.openLoad(t)
+	d := &ts.book.load
+	card := d.dialog.Rect()
+	if d.list.Inset != dialogPadding {
+		t.Errorf("the fill is %v dp in from the card's sides, want the field's %d", d.list.Inset, dialogPadding)
+	}
+	a, _ := findIn(ts.w, card, "Alpha")
+	title, _ := findIn(ts.w, card, "LAYOUT NAME")
+	want := card.Min.X + dialogPadding + 34
+	if a.Min.X < want-2 || a.Min.X > want+2 {
+		t.Errorf("the name starts at %d, want near %d (34 in from the fill)", a.Min.X, want)
+	}
+	if dx := title.Min.X - a.Min.X; dx < -2 || dx > 2 {
+		t.Errorf("the title is at %d and the name at %d", title.Min.X, a.Min.X)
+	}
+}

@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
@@ -248,5 +250,55 @@ func TestTheOpenLayoutIsASelectedRow(t *testing.T) {
 	}
 	if picked != 1 || rows != 2 {
 		t.Errorf("%d selected rows of %d", picked, rows)
+	}
+}
+
+// With more layouts than rows, the open layout is listed all the same, even when it was opened longest ago
+// (35.2).
+func TestRecentlyUsedAlwaysHasTheOpenLayout(t *testing.T) {
+	var js strings.Builder
+	js.WriteString(`{"layoutId":"A","layouts":{"A":{"name":"Alpha","opened":1}`)
+	for i := range 8 {
+		fmt.Fprintf(&js, `,"L%d":{"name":"Other %d","opened":%d}`, i, i, 10+i)
+	}
+	js.WriteString(`}}`)
+	ts, _ := bookShell(t, js.String())
+	ts.clickItem(t, "layouts")
+	rows := ts.layoutsMenuRows()
+	if !slices.Contains(rows, "Alpha") {
+		t.Fatalf("the open layout isn't in %q", rows)
+	}
+	n := 0
+	for _, it := range ts.book.button.menu.Items {
+		if it.Detail != "" {
+			n++
+		}
+	}
+	if n != recentRows {
+		t.Errorf("%d rows listed, want %d", n, recentRows)
+	}
+}
+
+// A layout of many charts gives a row whose second line is cut short, so that the menu isn't as wide as the
+// window and the dialog's row keeps its interval and time (35.2, 35.3).
+func TestALayoutOfManyChartsHasAShortSecondLine(t *testing.T) {
+	syms := []string{"RELIANCE", "HDFCBANK", "TATAMOTORS", "BAJFINANCE", "ASIANPAINT", "ICICIBANK", "ULTRACEMCO", "NIFTY"}
+	var panes []string
+	for _, s := range syms {
+		panes = append(panes, `{"symbol":"X:`+s+`","tf":"1h"}`)
+	}
+	js := `{"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"8c","panes":[` + strings.Join(panes, ",") + `],"opened":9}}}`
+	ts, _ := bookShell(t, js)
+	o := ts.shownLayout()
+	short, long := layoutDetail(o, false), layoutDetail(o, true)
+	if !strings.HasSuffix(short, ", 1h") || !strings.HasSuffix(long, ", 1h") || len(long) > 40 || !strings.Contains(long, "…") {
+		t.Errorf("the second lines are %q and %q", short, long)
+	}
+	if !strings.HasPrefix(short, "RELIANCE, HDFCBANK") {
+		t.Errorf("the first symbols stay: %q", short)
+	}
+	ts.clickItem(t, "layouts")
+	if w := ts.book.button.menu.Rect().Dx(); w > 360 {
+		t.Errorf("the menu is %d wide", w)
 	}
 }
