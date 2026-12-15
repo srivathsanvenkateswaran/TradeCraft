@@ -69,6 +69,9 @@ var accessTable = []access{
 	{pattern: "/api/alerts/", method: del, path: "/api/alerts/none", paired: shared},
 	{pattern: "POST /api/webhook-test", method: post, path: "/api/webhook-test", body: `{}`, paired: hostsOnly},
 
+	// Live prices
+	{pattern: "POST /api/live/subscribe", method: post, path: "/api/live/subscribe", body: "{}", paired: shared},
+
 	// Indicators, tests and files
 	{pattern: "GET /api/indicators", method: get, path: "/api/indicators", paired: shared},
 	{pattern: "GET /api/indicators/custom", method: get, path: "/api/indicators/custom", paired: shared},

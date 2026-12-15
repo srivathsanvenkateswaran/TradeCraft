@@ -19,10 +19,14 @@ type event = struct{ Type, Data string }
 // events reads the server's /api/events stream until the test ends and returns what arrived. The stream
 // is in the hub when events returns, so nothing that happens after it is missed. The channel is closed
 // when the stream ends.
-func events(t *testing.T, srv *httptest.Server) <-chan event {
+func events(t *testing.T, srv *httptest.Server, client ...string) <-chan event {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/events", nil)
+	path := "/api/events"
+	if len(client) > 0 { // the stream of the page with this id
+		path += "?client=" + client[0]
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+path, nil)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		cancel()
@@ -85,7 +89,7 @@ func next(t *testing.T, ev <-chan event) event {
 // A client that doesn't read for so long that it would miss an event gets what was in line for it, and
 // then the end of its stream: it connects again and asks for what it shows, which it wouldn't after a gap.
 func TestAStreamHasNoGaps(t *testing.T) {
-	h := server.NewHub()
+	h := server.NewEvents()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	res, err := (&http.Client{Timeout: 20 * time.Second}).Get(srv.URL)
@@ -115,8 +119,8 @@ func TestAStreamHasNoGaps(t *testing.T) {
 	}
 }
 
-func TestHubClose(t *testing.T) {
-	h := server.NewHub()
+func TestEventsClose(t *testing.T) {
+	h := server.NewEvents()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	client := &http.Client{Timeout: 5 * time.Second}

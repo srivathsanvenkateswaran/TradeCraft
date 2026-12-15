@@ -124,12 +124,17 @@ func TestStateOfTheProcess(t *testing.T) {
 	}
 }
 
+// A change says the id of the page that made it on that page's own stream only, where the page skips it.
+// Every other stream hears "http": an id that all heard could be used by any of them.
 func TestAStateChangeIsAnEvent(t *testing.T) {
 	srv, st := newTestServer(t)
-	ev := events(t, srv)
+	ev, other := events(t, srv, "k3j9x2"), events(t, srv)
 	patch(t, srv, `{"layout":"2"}`, "x-tc-client", "k3j9x2")
 	if e := next(t, ev); e.Type != "state" || e.Data != `{"origin":"http:k3j9x2","keys":["layout"]}` {
 		t.Fatalf("%+v", e)
+	}
+	if e := next(t, other); e.Type != "state" || e.Data != `{"origin":"http","keys":["layout"]}` {
+		t.Fatalf("another stream heard %+v", e)
 	}
 	st.Update("desktop", func(s *state.State) { active := 1; s.Active = &active })
 	if e := next(t, ev); e.Type != "state" || e.Data != `{"origin":"desktop","keys":["active"]}` {
@@ -140,14 +145,14 @@ func TestAStateChangeIsAnEvent(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	ask(t, srv, "PUT", "/api/state", `{"layout":"4"}`, 200, "x-tc-client", "A-z_9")
-	if e := next(t, ev); e.Data != `{"origin":"http:A-z_9","keys":["layout"]}` {
-		t.Fatalf("%+v", e)
+	if e := next(t, ev); e.Data != `{"origin":"http","keys":["layout"]}` {
+		t.Fatalf("another page's change came as %+v", e)
 	}
 }
 
 func TestABadClientIdIsNoId(t *testing.T) {
 	srv, _ := newTestServer(t)
-	ev := events(t, srv)
+	ev := events(t, srv, strings.Repeat("x", 32))
 	for i, c := range []struct{ id, origin string }{
 		{"a b", "http"},
 		{"", "http"},
