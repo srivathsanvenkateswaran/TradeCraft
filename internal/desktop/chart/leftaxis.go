@@ -11,6 +11,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 )
 
 // The left axis is the price scale of the compares on New price scale (compare.go). With it the rest of the
@@ -121,7 +122,7 @@ func (c *Chart) drawLeftAxis(gtx layout.Context, f *frame, ok bool) {
 		box := image.Rect(edge-f.px(textInset+tw+tagPadRight), top, edge-f.px(axisBorder), top+h)
 		rad := f.px(2)
 		bg := c.Theme.onBg(t.col)
-		paint.FillShape(ops, bg, clip.RRect{Rect: box, NW: rad, SW: rad}.Op(ops))
+		paint.FillShape(ops, bg, kept.RRect(clip.RRect{Rect: box, NW: rad, SW: rad}))
 		base := float64(box.Min.Y+box.Max.Y)/2 + c.inkMiddle(gtx, t.label, c.Theme.SmallWeight)
 		c.axisValue(gtx, t.label, contrast(bg), c.Theme.SmallWeight, right-scale.Round(tw*f.ratio), scale.Round(base))
 		b.leftLabels = append(b.leftLabels, t.label)

@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -22,41 +23,44 @@ func (ic *Icon) DrawFilled(gtx layout.Context, size unit.Dp, col color.NRGBA) la
 	if px <= 0 {
 		return layout.Dimensions{}
 	}
-	var buf [192]f32.Point
-	pts, _, _ := ic.fit(buf[:0], px)
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	i, filled := 0, false
-	for v := 0; v < len(ic.verbs); v++ {
-		switch ic.verbs[v] {
-		case 'M':
-			// Only a subpath that closes before the next one starts has an inside.
-			rest := ic.verbs[v+1:]
-			if end := strings.IndexByte(rest, 'M'); end >= 0 {
-				rest = rest[:end]
+	fill := fills.Path(iconAt{ic, px}, func(o *op.Ops) clip.PathSpec {
+		var buf [192]f32.Point
+		pts, _, _ := ic.fit(buf[:0], px)
+		var p clip.Path
+		p.Begin(o)
+		i, filled := 0, false
+		for v := 0; v < len(ic.verbs); v++ {
+			switch ic.verbs[v] {
+			case 'M':
+				// Only a subpath that closes before the next one starts has an inside.
+				rest := ic.verbs[v+1:]
+				if end := strings.IndexByte(rest, 'M'); end >= 0 {
+					rest = rest[:end]
+				}
+				if filled = strings.IndexByte(rest, 'Z') >= 0; filled {
+					p.MoveTo(pts[i])
+				}
+				i++
+			case 'L':
+				if filled {
+					p.LineTo(pts[i])
+				}
+				i++
+			case 'C':
+				if filled {
+					p.CubeTo(pts[i], pts[i+1], pts[i+2])
+				}
+				i += 3
+			case 'Z':
+				if filled {
+					p.Close()
+				}
+				filled = false
 			}
-			if filled = strings.IndexByte(rest, 'Z') >= 0; filled {
-				p.MoveTo(pts[i])
-			}
-			i++
-		case 'L':
-			if filled {
-				p.LineTo(pts[i])
-			}
-			i++
-		case 'C':
-			if filled {
-				p.CubeTo(pts[i], pts[i+1], pts[i+2])
-			}
-			i += 3
-		case 'Z':
-			if filled {
-				p.Close()
-			}
-			filled = false
 		}
-	}
-	paint.FillShape(gtx.Ops, col, clip.Outline{Path: p.End()}.Op())
+		return p.End()
+	})
+	paint.FillShape(gtx.Ops, col, clip.Outline{Path: fill}.Op())
 	ic.Draw(gtx, size, col)
 	return layout.Dimensions{Size: image.Pt(px, px)}
 }
