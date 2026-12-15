@@ -765,6 +765,35 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			}
 			s.dirty = true
 			resend = true
+		case id == (part{name: "settings"}) && doubted && has && have && known && bytes.Equal(mine, was) && isObject(theirs) && isObject(mine):
+			// Two PATCHes of the page had members of the settings at the same time. Where the server has
+			// the value of the older one, it took the two in the other order: that member goes again, as
+			// the page has it. Every other member is the server's, the page's own or changed elsewhere
+			// after both.
+			older := olderMembers(s.doubt[id], theirs)
+			delete(s.doubt, id)
+			if len(older) == 0 {
+				s.sent.keys["settings"] = theirs
+				if !bytes.Equal(theirs, mine) {
+					patch["settings"] = theirs
+					taken = append(taken, id)
+				}
+				break
+			}
+			for _, m := range older {
+				if !slices.Contains(s.settingsTried, m) {
+					s.settingsTried = append(s.settingsTried, m)
+				}
+			}
+			// The server's settings with those members as the page has them, which are sent.
+			list := s.settingsOver(theirs, mine)
+			s.sent.keys["settings"] = theirs
+			if list != nil && !bytes.Equal(list, mine) {
+				patch["settings"] = list
+				merged = true
+			}
+			s.dirty = true
+			resend = true
 		case s.olderOfTwo(id, theirs, has):
 			// Two PATCHes of the page had this part at the same time, and the server took the older one
 			// last. The page's value, which the user hasn't changed since, is the later one: it is sent again.
@@ -1117,6 +1146,47 @@ func (s *Store) olderOfTwo(id part, theirs json.RawMessage, has bool) bool {
 	same := func(text json.RawMessage) bool { return (text == nil) == (theirs == nil) && bytes.Equal(text, theirs) }
 	newest := texts[len(texts)-1]
 	return !same(newest) && slices.ContainsFunc(texts[:len(texts)-1], same)
+}
+
+// isObject reports whether a JSON text is an object.
+func isObject(text json.RawMessage) bool {
+	text = bytes.TrimSpace(text)
+	return len(text) > 0 && text[0] == '{'
+}
+
+// olderMembers is olderOfTwo for the settings, member by member: the members for which the server's
+// settings, theirs, have the value that an older one of the page's settings had, in texts, and not the
+// value of the newest.
+func olderMembers(texts []json.RawMessage, theirs json.RawMessage) (older []string) {
+	var server map[string]json.RawMessage
+	if json.Unmarshal(theirs, &server) != nil || len(texts) < 2 {
+		return nil
+	}
+	had := make([]map[string]json.RawMessage, len(texts))
+	names := map[string]bool{}
+	for i, text := range texts {
+		json.Unmarshal(text, &had[i]) // nil, with no members, for settings that were no object
+		for m := range had[i] {
+			names[m] = true
+		}
+	}
+	same := func(a, b json.RawMessage) bool {
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		ok, err := state.SameJSON(a, b)
+		return err == nil && ok
+	}
+	newest := had[len(had)-1]
+	for _, m := range slices.Sorted(maps.Keys(names)) {
+		if same(newest[m], server[m]) {
+			continue
+		}
+		if slices.ContainsFunc(had[:len(had)-1], func(h map[string]json.RawMessage) bool { return same(h[m], server[m]) }) {
+			older = append(older, m)
+		}
+	}
+	return older
 }
 
 // patchEnded is called when a PATCH with these parts has its answer. The caller holds mu.

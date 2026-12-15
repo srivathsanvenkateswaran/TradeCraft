@@ -657,10 +657,19 @@ func (s *Store) count(f *flight, n int) {
 				// Both were taken, in one order or the other: the server has had the layouts of both, and
 				// no longer what they were edits of. With that among the copies, a drawing that those
 				// PATCHes added and that was erased elsewhere since would be the page's to put back.
+				//
+				// A field may be the older one's on the server, so the older layouts stay among the
+				// copies. A drawing that the newest added is there in either order, so the older ones
+				// go with the newest one's drawings too, and a drawing that only the newest had isn't
+				// one that the page added since (withDrawingsOf).
 				var both []json.RawMessage
-				for _, text := range texts {
-					if text == nil {
+				newest := texts[len(texts)-1]
+				for i, text := range texts {
+					switch {
+					case text == nil:
 						text = null
+					case i < len(texts)-1 && newest != nil:
+						text = withDrawingsOf(text, newest)
 					}
 					both = addBase(both, text)
 				}
@@ -672,6 +681,85 @@ func (s *Store) count(f *flight, n int) {
 			}
 		}
 	}
+}
+
+// withDrawingsOf is a layout, text, that also has the drawings of another one of the page's, which the
+// server took: in each list those of the other's list in the same place that it lacks, by id. The lists are
+// those synced in the layout, by symbol, each chart's own by the chart's index, and the same in the draft,
+// or between the working copies when only one of the two has a draft.
+//
+// It is for the copies that a layout goes with after the server took a PATCH with it while nobody knows
+// whether another one arrived, or in which order two did. The server has had every drawing of the PATCH it
+// took, whatever else arrived, so a drawing of that one which is missing there was erased elsewhere, and
+// the other copies mustn't make it look like one that the page added since. What a copy has beyond those
+// stays: that is how the page's own erasing is told from a drawing added elsewhere.
+func withDrawingsOf(text, other json.RawMessage) json.RawMessage {
+	st := &state.State{}
+	if st.Merge(map[string]json.RawMessage{"layouts": state.Join(map[string]json.RawMessage{"to": text, "of": other})}) != nil {
+		return text
+	}
+	to, ok := st.Layouts.Get("to")
+	of, has := st.Layouts.Get("of")
+	if !ok || !has {
+		return text
+	}
+	changed := false
+	add := func(to, of []state.Drawing) []state.Drawing {
+		for _, d := range of {
+			if d.ID != nil && !slices.ContainsFunc(to, func(t state.Drawing) bool { return t.ID != nil && *t.ID == *d.ID }) {
+				to = append(slices.Clip(to), d)
+				changed = true
+			}
+		}
+		return to
+	}
+	put := func(to, of *state.Layout) {
+		if of.Drawings != nil {
+			by := state.NewOrdered[[]state.Drawing]()
+			if to.Drawings != nil {
+				for _, sym := range to.Drawings.Keys() {
+					list, _ := to.Drawings.Get(sym)
+					by.Set(sym, list)
+				}
+			}
+			for _, sym := range of.Drawings.Keys() {
+				list, _ := by.Get(sym)
+				theirs, _ := of.Drawings.Get(sym)
+				if all := add(list, theirs); len(all) > len(list) {
+					by.Set(sym, all)
+				}
+			}
+			to.Drawings = by
+		}
+		to.Panes = slices.Clone(to.Panes)
+		for i := range to.Panes {
+			if i < len(of.Panes) {
+				to.Panes[i].Drawings = add(to.Panes[i].Drawings, of.Panes[i].Drawings)
+			}
+		}
+	}
+	put(&to, &of)
+	switch {
+	case to.Draft != nil && of.Draft != nil:
+		draft := *to.Draft
+		put(&draft, of.Draft)
+		to.Draft = &draft
+	case to.Draft != nil:
+		draft := *to.Draft
+		put(&draft, &of)
+		to.Draft = &draft
+	case of.Draft != nil:
+		put(&to, of.Draft)
+	}
+	if !changed {
+		return text
+	}
+	st.Layouts.Set("to", to)
+	p, err := partsOf(st)
+	if err != nil || p.layouts["to"] == nil {
+		return text
+	}
+	return p.layouts["to"]
 }
 
 // fly sends a PATCH that begin made and waits for the answer. The caller holds mu, which fly lets go of
@@ -714,7 +802,16 @@ func (s *Store) fly(f *flight) error {
 			if id.layout {
 				if was, known := s.sent.layouts[id.name]; known && len(was) == 0 {
 					// Another PATCH with the layout failed meanwhile: the server has this one's or that one's.
-					s.layoutFrom[id.name] = capCopies(addBase(s.layoutFrom[id.name], f.layouts[id.name]))
+					// It has had this one's drawings either way (withDrawingsOf).
+					took := f.layouts[id.name]
+					var kept []json.RawMessage
+					for _, b := range s.layoutFrom[id.name] {
+						if !isNull(b) && !isNull(took) {
+							b = withDrawingsOf(b, took)
+						}
+						kept = addBase(kept, b)
+					}
+					s.layoutFrom[id.name] = capCopies(addBase(kept, took))
 				} else {
 					delete(s.layoutFrom, id.name)
 				}

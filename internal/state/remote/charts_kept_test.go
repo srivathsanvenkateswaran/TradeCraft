@@ -156,7 +156,57 @@ func TestAChartEditThatArrivedBeforeTheLayoutsWereMade(t *testing.T) {
 // of, read "the server has no d1" as "I added d1", and sent d1 back. Both were taken, so the server has had
 // d1: that it is gone is someone else's doing.
 func TestADrawingErasedElsewhereAfterTwoPatchesStaysErased(t *testing.T) {
-	s, srv, c, said := page(t, withLayouts)
+	// The second case is the drawing that only the second PATCH had: the layout of the first, which is
+	// among the copies, never had it, and that must not make it one that the page added since.
+	for erased, left := range map[string]string{"d1": "d2", "d2": "d1"} {
+		s, srv, c, said := page(t, withLayouts)
+		draw := func(id string) {
+			s.Update("page", func(st *state.State) {
+				a, _ := st.Layouts.Get("A")
+				a.Panes[0].Drawings = append(a.Panes[0].Drawings, state.Drawing{ID: ptr(id)})
+				st.Layouts.Set("A", a)
+			})
+		}
+		draw("d1")
+		c.Advance(400 * ms)
+		draw("d2")
+		if !s.Leave() {
+			t.Fatal("both are small")
+		}
+		srv.Let(1)
+		// The second arrives, and the desktop app erases a drawing before it is answered.
+		srv.mu.Lock()
+		for _, r := range srv.patches {
+			if r.answered {
+				continue
+			}
+			if err := srv.take(r); err != nil {
+				t.Fatal(err)
+			}
+			srv.merge(`{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"` + left + `"}]}],"active":0}}}`)
+			srv.release(r, nil)
+		}
+		srv.mu.Unlock()
+		srv.tr.settle()
+		s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts", "panes"}, IDs: map[string][]string{"layouts": {"A"}}})
+		settle(srv, c)
+		if got := srv.Stored(); strings.Contains(got, `"`+erased+`"`) || !strings.Contains(got, `"`+left+`"`) {
+			t.Errorf("%s erased: the server is %s\nthe PATCHes: %q", erased, got, srv.Patches())
+		}
+		same(t, "the page", view(s), srv.Stored())
+		if len(*said) != 0 {
+			t.Errorf("said %q", *said)
+		}
+	}
+}
+
+// The same two PATCHes, taken in their order, and the page's question about them fails. The desktop app
+// erases d2, which only the second PATCH had, and the page's user renames the layout before the page has
+// heard of anything. That PATCH goes with the layouts of both as the copies it is an edit of, and the first
+// one's never had d2: the server read d2 as added since, and put it back. Both were taken, so the server
+// has had every drawing of the second, and the copies say so.
+func TestADrawingOfTheSecondOfTwoPatchesErasedElsewhere(t *testing.T) {
+	s, srv, c, _ := page(t, withLayouts)
 	draw := func(id string) {
 		s.Update("page", func(st *state.State) {
 			a, _ := st.Layouts.Get("A")
@@ -170,29 +220,61 @@ func TestADrawingErasedElsewhereAfterTwoPatchesStaysErased(t *testing.T) {
 	if !s.Leave() {
 		t.Fatal("both are small")
 	}
-	srv.Let(1)
-	// The second arrives, and the desktop app erases d1 before it is answered.
-	srv.mu.Lock()
-	for _, r := range srv.patches {
-		if r.answered {
-			continue
-		}
-		if err := srv.take(r); err != nil {
-			t.Fatal(err)
-		}
-		srv.merge(`{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d2"}]}],"active":0}}}`)
-		srv.release(r, nil)
-	}
-	srv.mu.Unlock()
-	srv.tr.settle()
-	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts", "panes"}, IDs: map[string][]string{"layouts": {"A"}}})
+	srv.Hold(false, true)
+	srv.Let(2)
+	srv.AnswerState(errors.New("no server"))
+	srv.Hold(false, false)
+	srv.Set(`{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d1"}]}],"active":0}}}`)
+	retitle(s, "A", "renamed")
+	c.Advance(400 * ms)
 	settle(srv, c)
-	if got := srv.Stored(); strings.Contains(got, `"d1"`) || !strings.Contains(got, `"d2"`) {
+	if got := srv.Stored(); strings.Contains(got, `"d2"`) || !strings.Contains(got, `"name":"renamed","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d1"}]}]`) {
 		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
 	}
+	s.Resync()
+	settle(srv, c)
 	same(t, "the page", view(s), srv.Stored())
-	if len(*said) != 0 {
-		t.Errorf("said %q", *said)
+}
+
+// A PATCH with d1 fails, and nobody knows whether it arrived. The next one, with d1 and d2, is taken. The
+// desktop app erases d2, and the page's user renames the layout before the page has heard of that. The
+// layout went with the copies from before the first PATCH and of the first, neither of which had d2, so
+// the server read d2 as added since and put it back. The server took the PATCH with d2: it has had d2.
+func TestADrawingThatTheServerTookAfterAFailedPatchErasedElsewhere(t *testing.T) {
+	for _, arrived := range []bool{false, true} {
+		s, srv, c, _ := page(t, withLayouts)
+		draw := func(id string) {
+			s.Update("page", func(st *state.State) {
+				a, _ := st.Layouts.Get("A")
+				a.Panes[0].Drawings = append(a.Panes[0].Drawings, state.Drawing{ID: ptr(id)})
+				st.Layouts.Set("A", a)
+			})
+		}
+		draw("d1")
+		c.Advance(400 * ms)
+		draw("d2")
+		if !s.Leave() {
+			t.Fatal("both are small")
+		}
+		// The first fails while the second is under way, and the second is taken.
+		if arrived {
+			srv.Lose(1, errors.New("no answer"))
+		} else {
+			srv.Fail(1, errors.New("no answer"))
+		}
+		srv.Let(1)
+		if got := srv.Stored(); !strings.Contains(got, `[{"id":"d1"},{"id":"d2"}]`) {
+			t.Fatalf("the server took %s", got)
+		}
+		srv.Set(`{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d1"}]}],"active":0}}}`)
+		retitle(s, "A", "renamed")
+		settle(srv, c)
+		if got := srv.Stored(); strings.Contains(got, `"d2"`) || !strings.Contains(got, `"name":"renamed","layout":"s","panes":[{"symbol":"A1","drawings":[{"id":"d1"}]}]`) {
+			t.Errorf("the first arrived: %v: the server is %s\nthe PATCHes: %q", arrived, got, srv.Patches())
+		}
+		s.Resync()
+		settle(srv, c)
+		same(t, "the page", view(s), srv.Stored())
 	}
 }
 

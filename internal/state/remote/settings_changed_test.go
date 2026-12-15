@@ -101,3 +101,28 @@ func TestAFailedSettingsPatchSendsItsMembersAgain(t *testing.T) {
 	}
 	same(t, "the server", srv.Stored(), view(s))
 }
+
+// The page sets a member of the settings, and while that PATCH is under way sets it again and leaves, which
+// sends a second. The server takes the second first, so the older value stays there. Both were answered with
+// ok. For a key the page asks and puts its newer value back; the settings as a whole never equal an older
+// text of the page's once someone else has a member there, so the older member stayed. It counts by member.
+func TestTwoSettingsPatchesInTheOtherOrder(t *testing.T) {
+	s, srv, c, said := page(t, withLayouts)
+	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(100) })
+	c.Advance(400 * ms)
+	s.Update("page", func(st *state.State) { st.Settings.Bars = ptr(200) })
+	if !s.Leave() {
+		t.Fatal("both are small")
+	}
+	srv.Set(`{"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":false,"autosave":false}}`)
+	srv.LetNewest()
+	srv.Let(1)
+	settle(srv, c)
+	if got := srv.Stored(); !strings.Contains(got, `"bars":200`) || !strings.Contains(got, `"autosave":false`) {
+		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
+	}
+	same(t, "the page", view(s), srv.Stored())
+	if len(*said) != 0 || !s.Leave() {
+		t.Errorf("said %q, or the page isn't at rest", *said)
+	}
+}

@@ -57,6 +57,29 @@ type world struct {
 	drawn   map[string]string
 	erased  map[string]bool
 	deleted map[string]bool
+	// fields is for TestChartFieldsConverge, on a state with layouts: everyone also gives the settings a
+	// member of its own, gives the first chart of LK fields of its own, and saves or discards the draft of a
+	// layout (see fieldsStep). ownSetting and ownField have what the desktop app left there, as the pages'
+	// visitors have it in last, and drafted the layouts of which someone saved or discarded a draft.
+	fields     bool
+	ownSetting string
+	ownField   map[string]string
+	drafted    map[string]bool
+	// unanswered has the drawings that a PATCH had which reached the server and whose page was told
+	// nothing, or an error: that page can't tell it from a PATCH that never arrived, and sends the drawing
+	// again when it was erased elsewhere since (see drawnAreKept). And those of a PATCH that was made while
+	// an earlier one with the drawing was under way, which is the same doubt for as long as that lasts.
+	unanswered map[string]bool
+	// oldTab has the layouts into which the browser tab saved its charts whole, as a tab from before this
+	// version does: of such a chart the server keeps what the browser never edits, and no more.
+	oldTab map[string]bool
+	// erasedOne has the drawings that someone erased one by one, as opposed to those that went with a
+	// layout which someone replaced whole: of those a chart, with its drawings, stays when someone else
+	// changed that chart meanwhile.
+	erasedOne map[string]bool
+	// replaced has the layouts that someone gave a whole new value or deleted. A chart that goes that way
+	// stays, with all its drawings, when someone else changed the chart meanwhile.
+	replaced map[string]bool
 	// late: the state starts without layouts, with its charts in the top-level keys, and gets its first
 	// layouts from whoever edits one first.
 	late bool
@@ -68,6 +91,7 @@ type world struct {
 	gets       []*asked
 	// sortedPatches and sortedGets are how many of them pending has put in an order of its own.
 	sortedPatches, sortedGets int
+	open                      [2][]*flown // each page's PATCHes without an answer
 }
 
 // visitor is one page, its event stream and what its user did.
@@ -101,8 +125,9 @@ type flown struct {
 	rev                        string // of the drawings it is for, or empty
 	answer                     chan error
 	arrived, dropped, answered bool
-	refused                    bool // it arrived when the drawings had another revision
-	stale                      bool // it arrived with top-level charts when the server kept its charts in layouts
+	refused                    bool     // it arrived when the drawings had another revision
+	stale                      bool     // it arrived with top-level charts when the server kept its charts in layouts
+	with                       []*flown // the page's PATCHes that had no answer yet when this one was made
 }
 
 // asked is a GET with the answer that the server gave when it came.
@@ -168,6 +193,8 @@ func (l link) Drawings(context.Context) (string, []byte, error) {
 func (l link) Patch(_ context.Context, body []byte, _ bool, rev string) error {
 	f := &flown{page: l.page, body: slices.Clone(body), rev: rev, answer: make(chan error, 1)}
 	l.w.mu.Lock()
+	f.with = slices.Clone(l.w.open[l.page])
+	l.w.open[l.page] = append(l.w.open[l.page], f)
 	l.w.patches = append(l.w.patches, f)
 	l.w.mu.Unlock()
 	l.w.tr.add(0, 1)
@@ -245,7 +272,7 @@ func tallies(text []byte, keys []string) map[string]string {
 func newWorld(t *testing.T, seed uint64, mode string) *world {
 	dir := t.TempDir()
 	start := randomStart
-	if mode == "layouts" {
+	if mode == "layouts" || mode == "fields" {
 		// Every other seed with autosave off, so that the browser tab's charts go into a draft.
 		start = fmt.Sprintf(layoutsStart, []string{"", `,"autosave":false`}[seed%2])
 		if seed%3 == 0 {
@@ -261,7 +288,10 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	}
 	t.Cleanup(func() { store.Close() })
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
-	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts", "LS"
+	w.fields = mode == "fields"
+	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts" || w.fields, "LS"
+	w.ownField, w.drafted, w.unanswered, w.oldTab = map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	w.erasedOne, w.replaced = map[string]bool{}, map[string]bool{}
 	w.drawn, w.erased, w.deleted = map[string]string{}, map[string]bool{}, map[string]bool{}
 	w.late = w.layouts && seed%3 == 0
 	w.clock.tr = w.tr
@@ -676,6 +706,9 @@ func (w *world) browser() {
 	case err != nil:
 		w.fail("the browser tab's charts for %s were refused: %v", w.loaded, err)
 	default:
+		if old {
+			w.oldTab[w.loaded] = true
+		}
 		w.othersKept("the browser tab's save for "+w.loaded, layouts, w.loaded)
 		if !strings.Contains(w.layoutsOf()[w.loaded], symbol) {
 			w.fail("the layout %s doesn't have the browser tab's chart %s: %s", w.loaded, symbol, w.layoutsOf()[w.loaded])
@@ -728,6 +761,7 @@ func (w *world) replaces(actor int, chosen map[string]string) {
 		if value == "null" {
 			w.deleted[id] = true
 		}
+		w.replaced[id] = true
 		has := w.copyOf(actor, id)
 		for d, in := range w.drawn {
 			if in == id && strings.Contains(has, `"`+d+`"`) {
@@ -762,7 +796,7 @@ func (w *world) draws(actor int) {
 	var what string
 	if remove && len(seen) > 0 {
 		gone := seen[w.rng.IntN(len(seen))]
-		w.erased[gone] = true
+		w.erased[gone], w.erasedOne[gone] = true, true
 		what = "removes the drawing " + gone
 		without := func(list []state.Drawing) []state.Drawing {
 			return slices.DeleteFunc(list, func(d state.Drawing) bool { return d.ID != nil && *d.ID == gone })
@@ -817,6 +851,196 @@ func (w *world) draws(actor int) {
 	w.pageUpdate(actor, fn)
 }
 
+// fieldsStep is one of the edits of TestChartFieldsConverge by an actor.
+//
+//   - A member of the settings that is the actor's own gets a new value or is removed. Nobody else writes
+//     it, so in the end it is as the actor left it: no writer's settings, sent from an older copy or put
+//     over the server's, took it back.
+//   - The first chart of LK, the layout that nobody replaces, gets a field that is the actor's own: an
+//     entry of its own in "compareOpts" and one in "heights", which all three write, and a field that the
+//     actor alone writes (the interval, the scale or the sync tag). Each is in the end as its writer left it.
+//   - The draft of the shared layout or of the actor's own is saved or discarded, as the app does it.
+func (w *world) fieldsStep(actor int) {
+	who, name := []string{"p0", "p1", "D"}[actor], []string{"0", "1", "D"}[actor]
+	w.edits++
+	n := w.edits
+	value := fmt.Sprintf("%s-%d", who, n)
+	var fn func(*state.State)
+	var what string
+	switch kind := w.rng.IntN(6); {
+	case kind < 2:
+		gone := w.rng.IntN(4) == 0
+		what = fmt.Sprintf("sets its own setting to %s", value)
+		if gone {
+			what = "removes its own setting"
+		}
+		fn = func(st *state.State) {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			st.Settings.Extra = maps.Clone(st.Settings.Extra)
+			if st.Settings.Extra == nil {
+				st.Settings.Extra = map[string]json.RawMessage{}
+			}
+			if gone {
+				delete(st.Settings.Extra, "mine"+name)
+			} else {
+				st.Settings.Extra["mine"+name] = json.RawMessage(`"` + value + `"`)
+			}
+		}
+		if actor == 2 {
+			if w.ownSetting = `"` + value + `"`; gone {
+				w.ownSetting = "null"
+			}
+		}
+	case kind < 5:
+		which := w.rng.IntN(3)
+		what = fmt.Sprintf("gives LK's first chart its %s %s", []string{"compare options", "pane height", "own field"}[which], value)
+		done := false
+		fn = func(st *state.State) {
+			l, ok := st.Layouts.Get("LK")
+			if !ok || len(l.Working().Panes) == 0 {
+				return
+			}
+			done = true
+			c := l.Working()
+			c.Panes = slices.Clone(c.Panes)
+			p := &c.Panes[0]
+			switch which {
+			case 0:
+				opts := state.NewOrdered[state.CompareOpt]()
+				if p.CompareOpts != nil {
+					for _, k := range p.CompareOpts.Keys() {
+						o, _ := p.CompareOpts.Get(k)
+						opts.Set(k, o)
+					}
+				}
+				opts.Set("C"+name, state.CompareOpt{Color: &value})
+				p.CompareOpts = opts
+			case 1:
+				by := state.NewOrdered[float64]()
+				if p.Heights != nil && p.Heights.ByOwner != nil {
+					for _, k := range p.Heights.ByOwner.Keys() {
+						h, _ := p.Heights.ByOwner.Get(k)
+						by.Set(k, h)
+					}
+				}
+				by.Set("h"+name, float64(n))
+				p.Heights = &state.PaneHeights{ByOwner: by}
+			default:
+				switch actor {
+				case 0:
+					p.TF = &value
+				case 1:
+					p.Scale = &value
+				default:
+					p.SyncGroup = &value
+				}
+			}
+			st.Layouts.Set("LK", l)
+		}
+		defer func() {
+			if done {
+				w.ownField[fmt.Sprintf("%d:%d", actor, which)] = value
+			}
+		}()
+	default:
+		id := []string{"LS", "L" + name}[w.rng.IntN(2)]
+		save := w.rng.IntN(2) == 0
+		what = fmt.Sprintf("discards the draft of %s", id)
+		if save {
+			what = fmt.Sprintf("saves the draft of %s", id)
+		}
+		fn = func(st *state.State) {
+			l, ok := st.Layouts.Get(id)
+			if !ok || l.Draft == nil {
+				return
+			}
+			w.drafted[id] = true
+			if save {
+				l.SaveDraft()
+			} else {
+				l.Draft = nil
+			}
+			st.Layouts.Set(id, l)
+		}
+	}
+	if actor == 2 {
+		w.note("the desktop app %s", what)
+		layouts := w.layoutsOf()
+		w.store.Update("desktop", fn)
+		w.othersKept("the desktop app's edit", layouts, "LK", "LS", "LD")
+		w.mirrorIsTheOpenLayouts()
+		return
+	}
+	w.note("page %d %s", actor, what)
+	w.pageUpdate(actor, fn)
+}
+
+// fieldsAreKept is the end of a run of TestChartFieldsConverge: every writer's own member of the settings
+// and its own fields of LK's first chart are on the server as that writer left them.
+func (w *world) fieldsAreKept() {
+	st, err := state.Parse(w.store.Raw())
+	if err != nil {
+		w.fail("the server's state can't be read: %v", err)
+	}
+	for actor, name := range []string{"0", "1", "D"} {
+		want := w.ownSetting
+		if actor < 2 {
+			want = w.pages[actor].last["m:mine"+name]
+		}
+		got := "null"
+		if st.Settings != nil && st.Settings.Extra["mine"+name] != nil {
+			got = string(st.Settings.Extra["mine"+name])
+		}
+		if want == "" {
+			want = "null"
+		}
+		if got != want {
+			w.fail("the setting of %s alone is %s on the server, and it was left as %s", name, got, want)
+		}
+		l, ok := st.Layouts.Get("LK")
+		if !ok || len(l.Working().Panes) == 0 {
+			if len(w.ownField) > 0 {
+				w.fail("LK, which nobody replaces, has no chart")
+			}
+			continue // a state that began without layouts
+		}
+		p := l.Working().Panes[0]
+		for which, want := range w.ownField {
+			field, mine := strings.CutPrefix(which, strconv.Itoa(actor)+":")
+			if !mine {
+				continue
+			}
+			got := ""
+			switch field {
+			case "0":
+				if p.CompareOpts != nil {
+					if o, ok := p.CompareOpts.Get("C" + name); ok && o.Color != nil {
+						got = *o.Color
+					}
+				}
+			case "1":
+				if p.Heights != nil && p.Heights.ByOwner != nil {
+					if h, ok := p.Heights.ByOwner.Get("h" + name); ok {
+						got = fmt.Sprintf("%s-%d", []string{"p0", "p1", "D"}[actor], int(h))
+					}
+				}
+			default:
+				if actor < 2 && w.oldTab["LK"] {
+					continue // the interval and the scale of a chart that an old tab sent whole are that tab's
+				}
+				if v := []*string{p.TF, p.Scale, p.SyncGroup}[actor]; v != nil {
+					got = *v
+				}
+			}
+			if got != want {
+				w.fail("field %s of LK's first chart, which only %s writes, is %q, and was left as %q: %s", field, name, got, want, w.layoutsOf()["LK"])
+			}
+		}
+	}
+}
+
 // drawnAreKept is the end of a run for the drawings in the layouts. Whatever came between the writers, a
 // drawing that one of them made and that nobody removed is still in its layout, unless that layout was
 // deleted, and no drawing is in another of the layouts that the writers name.
@@ -831,7 +1055,23 @@ func (w *world) drawnAreKept() {
 				w.fail("the drawing %s is in the layout %s: %s", d, id, text)
 			}
 		}
-		if w.erased[d] || w.deleted[in] {
+		// A layout of which a draft was saved or discarded while others drew in it is left out: a drawing
+		// that was only in the draft goes with it, and one that was erased from a draft which another
+		// window saved meanwhile is in the saved copy.
+		if w.drafted[in] {
+			continue
+		}
+		if w.erased[d] {
+			// What someone erased by itself stays erased, whatever was on its way with it, in a layout that
+			// nobody replaced whole: there a chart that one writer removes and another changes meanwhile
+			// stays as the second has it, with the drawings of that writer's copy. And but for a drawing
+			// in a PATCH that arrived and whose page never learnt so: the page sends it again.
+			if text, ok := layouts[in]; ok && w.erasedOne[d] && !w.replaced[in] && strings.Contains(text, `"`+d+`"`) && !w.unanswered[d] {
+				w.fail("the drawing %s is back, and it was erased: %s has %s", d, in, text)
+			}
+			continue
+		}
+		if w.deleted[in] {
 			continue
 		}
 		if text, ok := layouts[in]; !ok {
@@ -938,9 +1178,6 @@ func (w *world) arrive(f *flown, drop bool) {
 				if !v.chose["m:"+m][string(to)] {
 					w.fail("page %d sends %s for the setting %s, which its user never chose: %s", f.page, to, m, f.body)
 				}
-				if _, has := w.layoutsOf()["LK"]; has && slices.Contains(state.SyncMembers, m) && v.s.state.HasLayouts() {
-					w.fail("page %d sends the sync switch %s, which is the open layout's: %s", f.page, m, f.body)
-				}
 			}
 			continue
 		}
@@ -1014,6 +1251,15 @@ func (w *world) arrive(f *flown, drop bool) {
 	}
 	if w.many && f.rev != "" {
 		w.noneBack(f, lists["S:many"])
+	}
+	// A PATCH that was made while an earlier one with the same drawing had no answer yet says of that
+	// drawing "new, unless the earlier one arrived", and the server can't tell which.
+	for _, g := range f.with {
+		for d := range w.drawn {
+			if q := []byte(`"` + d + `"`); bytes.Contains(f.body, q) && bytes.Contains(g.body, q) {
+				w.unanswered[d] = true
+			}
+		}
 	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
@@ -1091,6 +1337,16 @@ func (w *world) answerPatch(f *flown, lost bool) {
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
 	v := w.pages[f.page]
+	w.mu.Lock()
+	w.open[f.page] = slices.DeleteFunc(w.open[f.page], func(g *flown) bool { return g == f })
+	w.mu.Unlock()
+	if lost && f.arrived && !f.refused && !f.stale {
+		for d := range w.drawn {
+			if bytes.Contains(f.body, []byte(`"`+d+`"`)) {
+				w.unanswered[d] = true
+			}
+		}
+	}
 	for id, value := range tallies(f.body, nil) {
 		switch {
 		case value == "":
@@ -1162,6 +1418,10 @@ func (w *world) pending() (patches []*flown, gets []*asked) {
 // step is one thing that happens.
 func (w *world) step() {
 	patches, gets := w.pending()
+	if w.fields && w.rng.IntN(5) == 0 {
+		w.fieldsStep(w.rng.IntN(3))
+		return
+	}
 	switch n := w.rng.IntN(100); {
 	case n < 6 && w.layouts:
 		w.browser()
@@ -1407,6 +1667,9 @@ func (w *world) check() {
 		w.mirrorIsTheOpenLayouts()
 		w.drawnAreKept()
 	}
+	if w.fields {
+		w.fieldsAreKept()
+	}
 	var many []struct{ ID string }
 	json.Unmarshal(symbols["S:many"], &many)
 	seen := map[string]bool{}
@@ -1540,6 +1803,11 @@ func TestManyDrawingsConverge(t *testing.T) {
 //   - a drawing that anyone made in a layout and that nobody removed is in that layout at the end, unless the
 //     layout was deleted, and in none of the others: whatever was delayed, failed or sent whole by an old
 //     tab, nothing that one writer added was lost to another's edit of the same layout (drawnAreKept);
+//   - a drawing that anyone erased by itself, in a layout that nobody replaced whole, is in no layout at the
+//     end, unless a PATCH with it arrived and its page was never told, which that page can't tell from a
+//     PATCH that never arrived (drawnAreKept);
+//   - a page writes "layoutId" only when its user opened a layout, or with an edit of the charts that it
+//     puts into the layout made of them; a page whose user did nothing writes nothing (arrive);
 //   - no PATCH of a page, no edit of the desktop app and no save of the browser tab changes, makes or removes
 //     a layout it wasn't for: what another writer saved in another layout is never lost (othersKept);
 //   - the browser tab's charts land in its own layout, whichever is open, and are refused whole when that
@@ -1571,6 +1839,24 @@ func TestLayoutsConverge(t *testing.T) {
 	seeds = append(seeds, 219, 484, 1158, 1281, 1660)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "layouts")
+	}
+}
+
+// TestChartFieldsConverge is TestLayoutsConverge with three more kinds of edit (fieldsStep): everyone gives
+// the settings a member of its own, gives the first chart of the layout that nobody replaces compare
+// options, a pane height and one more field of its own, and saves or discards drafts. In the end, besides
+// everything that TestLayoutsConverge checks, each of those members and fields is on the server as its only
+// writer left it (fieldsAreKept): no settings sent from an older copy and no chart merged from one took
+// them back.
+//
+// It runs seeds 1 to 40, or those of TRADECRAFT_SEEDS=from-to.
+func TestChartFieldsConverge(t *testing.T) {
+	var seeds []uint64
+	for seed := uint64(1); seed <= 40; seed++ {
+		seeds = append(seeds, seed)
+	}
+	for _, seed := range seedsOr(t, seeds) {
+		runWith(t, seed, "fields")
 	}
 }
 
