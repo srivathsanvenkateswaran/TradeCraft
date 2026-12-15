@@ -40,3 +40,17 @@ export function gridFor(id) {
   const count = chartCount(id);
   return ["1", "2v", "3", "4", "6", "8", "16"].find((g) => GRIDS[g] >= count);
 }
+
+// The intervals of the charts that a grid gets beyond those the state has.
+const TFS = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
+
+/** The settings of the charts that the grid with this id shows: the state's, as many as the grid has charts,
+ * and for a chart the state has none for, the first one's symbol on another interval. A grid whose count this
+ * page doesn't know shows one chart, so the page's next save of its charts has the first alone. */
+export function panesFor(id, panes) {
+  const cfgs = Array.isArray(panes) ? panes : [];
+  const out = [];
+  for (let i = 0; i < chartCount(id); i++)
+    out.push(cfgs[i] || { ...structuredClone(cfgs[0] || {}), tf: TFS[i % TFS.length], indicators: [] });
+  return out;
+}

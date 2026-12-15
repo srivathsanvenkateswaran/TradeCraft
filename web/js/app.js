@@ -12,7 +12,7 @@ import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, outputColour } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
-import { GRIDS, chartCount, gridFor } from "./layouts.js";
+import { GRIDS, chartCount, gridFor, panesFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -236,22 +236,14 @@ class App {
     }[cells];
     grid.style.gridTemplateColumns = cols;
     grid.style.gridTemplateRows = rows;
-    const cfgs = this.panes.length
-      ? this.panes.map((p) => p.cfg)
-      : this.state.panes;
+    const cfgs = panesFor(layout, this.panes.length ? this.panes.map((p) => p.cfg) : this.state.panes);
     while (this.panes.length > count) this.panes.pop().destroy();
-    const tfs = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
     for (let i = 0; i < count; i++) {
       if (this.panes[i]) continue;
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
-      const base = cfgs[i] || {
-        ...structuredClone(cfgs[0] || {}),
-        tf: tfs[i % tfs.length],
-        indicators: [],
-      };
-      const pane = new ChartPane(this, el, base);
+      const pane = new ChartPane(this, el, cfgs[i]);
       this.panes.push(pane);
       pane.load();
     }
