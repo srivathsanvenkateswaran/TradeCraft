@@ -29,6 +29,13 @@ static int tcAddQuitHook(Class cls) {
 	return class_addMethod(cls, @selector(applicationShouldTerminate:), (IMP)tcShouldTerminate, "Q@:@") ? 1 : 0;
 }
 
+// tcCancelQuit answers a held quit with no: the app goes on.
+static void tcCancelQuit(void) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[NSApp replyToApplicationShouldTerminate:NO];
+	});
+}
+
 // tcHookApp hooks the application's delegate once the run loop runs, by which time Gio has set it. The
 // delegate is set again, since NSApplication may have looked at what it answers to when it was set.
 static void tcHookApp(void) {
@@ -136,3 +143,7 @@ func ownsMethod(cls, sel string) int {
 	defer C.free(unsafe.Pointer(s))
 	return int(C.tcOwnsMethod(c, s))
 }
+
+// Cancel answers the quit that the hook holds with no, so that the app goes on: the user was asked and
+// chose to stay. Call it only after the hook's function was called and instead of stopping.
+func Cancel() { C.tcCancelQuit() }

@@ -58,6 +58,8 @@ The display was awake for the fix round, and the window tests ran (`TRADECRAFT_W
 - Ten windows opened and closed beside one that stayed, each with a configure on its way out, without a crash. The hook's blocks hold the view themselves, and a window forgets its view when Gio lets it go.
 - A click on the Dock's icon with no window open: Gio's application delegate takes an `applicationShouldHandleReopen:hasVisibleWindows:` added to its class before `app.Main` (`nativewin.OnReopen`), as `quit.Hook` adds its handler. That the class takes it is tested; the click itself wasn't made.
 
+- A window's title is set natively (`NSWindow.title`, `SetWindowTextW`), not through Gio's `Window.Option`, which configures the whole window again. On a Mac a new title makes AppKit put the title bar's container back, so the lights are placed again right after it; the test reads them at (11, 10), all three shown, after three title changes without installing anything in between, and two windows given different titles keep their frames.
+
 Not seen, because nothing here looks at the screen: how the strip looks under the lights, a drag on the empty strip, a tab dragged out, full screen, a second display, and everything on Windows and Linux.
 
 The overview's decision 15 stands as written: no fallback was taken for either system.

@@ -79,9 +79,11 @@ func runShell(o *options) error {
 
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
-	quit.Hook(d.askToQuit)
+	quit.Hook(d.quitByUser)
 	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
-	nativewin.OnReopen(d.reopenWindow)
+	if !nativewin.OnReopen(d.reopenWindow) && runtime.GOOS == "darwin" {
+		log.Print("a click on the Dock's icon won't open a window while none is open: Gio's application delegate didn't take the reopen handler")
+	}
 	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
 	installMenu(d)
 	// -idle and -timing: an idle measurement stops the app as a quit does.
@@ -417,6 +419,12 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop, done func()) error {
 		case app.DestroyEvent:
 			d.windowClosed(w)
 			return e.Err
+		case *app.ClosingEvent:
+			// The red light, the task bar's Close, Alt+F4: tabs with unsaved changes ask first.
+			if w.asksBeforeClosing() {
+				e.Abort()
+				w.askCloseWindow()
+			}
 		case app.ViewEvent:
 			pinch.Watch(view, nil)
 			view = viewHandle(e)

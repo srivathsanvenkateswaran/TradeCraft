@@ -29,3 +29,6 @@ func PxPerDp() float32 { return 1 }
 
 // DisplayAsleep is false: only a Mac's sleeping display is known to keep Gio from making a window.
 func DisplayAsleep() bool { return false }
+
+// SetTitle answers false: the caller sets the title through Gio.
+func SetTitle(app.ViewEvent, string) bool { return false }

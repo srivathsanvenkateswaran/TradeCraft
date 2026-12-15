@@ -5,6 +5,7 @@ package nativewin
 #cgo LDFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <stdlib.h>
 
 extern void tcFrameChanged(uintptr_t view, double x, double y, double w, double h, int lights, double lx, double ly);
 extern void tcDisplaysChanged(double *rects, int n);
@@ -156,7 +157,7 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 		__weak NSWindow *weak = w;
 		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
 		for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidMoveNotification,
-				NSWindowDidBecomeKeyNotification, NSWindowDidExitFullScreenNotification,
+				NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowDidExitFullScreenNotification,
 				NSWindowDidEnterFullScreenNotification, NSWindowDidEndLiveResizeNotification]) {
 			[nc addObserverForName:name object:w queue:nil usingBlock:^(NSNotification *n) {
 				NSWindow *s = weak;
@@ -165,6 +166,46 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 				}
 			}];
 		}
+	});
+}
+
+// tcPeek tells the window's state as it is, changing nothing: how many lights show and where, for the tests.
+static void tcPeek(uintptr_t viewRef) {
+	NSView *v = (__bridge NSView *)(void *)viewRef;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSWindow *w = v.window;
+		if (w == nil) {
+			return;
+		}
+		int shown = 0;
+		for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+			NSButton *b = [w standardWindowButton:kind.unsignedIntegerValue];
+			if (b != nil && !b.hidden) {
+				shown++;
+			}
+		}
+		tcTell(viewRef, w, shown);
+	});
+}
+
+// tcSetTitle gives the window its title.
+// A new title makes AppKit lay the title bar out again, which puts its container back, so the lights are
+// placed again once that layout is done: at once after a forced layout, and in the main thread's next turn
+// for a layout AppKit put off. No style, size or button visibility changes.
+static void tcSetTitle(uintptr_t viewRef, const char *title, double lx, double ly) {
+	NSView *v = (__bridge NSView *)(void *)viewRef;
+	NSString *t = [NSString stringWithUTF8String:title];
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSWindow *win = v.window;
+		if (win == nil || t == nil || [win.title isEqualToString:t]) {
+			return;
+		}
+		win.title = t;
+		[win layoutIfNeeded];
+		tcLights(win, lx, ly);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			tcLights(win, lx, ly);
+		});
 	});
 }
 
@@ -336,4 +377,26 @@ func lightsAt(v app.ViewEvent) (x, y float64) {
 	defer mu.Unlock()
 	s := windows[viewOf(v)]
 	return s.lightsX, s.lightsY
+}
+
+// SetTitle gives the window of v its title, on the main thread, without waiting for it. Gio's own
+// Window.Option(app.Title) isn't used for it: it configures the whole window again, which resizes a window
+// on a second display by the key window's scale and hides the traffic lights for a moment. Call it on the
+// window's goroutine, while Gio keeps the view. It reports whether the title is set here.
+func SetTitle(v app.ViewEvent, title string) bool {
+	view := viewOf(v)
+	if view == 0 {
+		return false
+	}
+	c := C.CString(title)
+	defer C.free(unsafe.Pointer(c))
+	C.tcSetTitle(C.uintptr_t(view), c, LightsX, LightsY)
+	return true
+}
+
+// peek has the main thread tell the window's state as it is, without installing anything.
+func peek(v app.ViewEvent) {
+	if view := viewOf(v); view != 0 {
+		C.tcPeek(C.uintptr_t(view))
+	}
 }

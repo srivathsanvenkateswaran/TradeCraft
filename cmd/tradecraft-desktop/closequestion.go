@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"slices"
+	"strconv"
 	"time"
 
 	"gioui.org/layout"
@@ -11,20 +12,40 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/layouts"
+	"tradecraft/internal/desktop/quit"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/state"
 )
 
-// closeQuestion is TradingView Desktop's "Close tab?": what closing a tab asks when its layout has changes
-// that aren't saved. Its title and its buttons, "Save and close" and "Close without saving", are the
-// bundle's (measurements file, section 22.2); the sentence is ours. Esc and a click beside it close nothing.
+// closeQuestion is what closing asks when a layout has changes that aren't saved, as TradingView Desktop
+// asks (measurements file, section 22.2). Its titles and buttons are the bundle's; the sentences are ours.
+//
+//   - A tab: "Close tab?" with "Save and close" and "Close without saving". Enter saves; a layout without a
+//     name can't be saved from here, and then the question has no default button.
+//   - A window with such tabs (the red light, the close button of the strip on Windows, Alt+F4): "Close
+//     tab?" with Cancel and "Close all".
+//   - Quitting with such tabs: Cancel and "Quit anyway".
+//
+// Closing a window and quitting drop nothing: an unsaved layout's working copy stays in state.json as its
+// draft and shows again when the layout is opened. Cancel is the default of both. Esc and a click beside
+// the question close nothing.
 type closeQuestion struct {
-	dialog        kit.Dialog
-	save, discard kit.Button
-	tab           *deskTab // the tab it asks about
-	th            *kit.Theme
-	answer        closeAnswer // what was clicked, for the window's next frame
+	dialog                     kit.Dialog
+	cancel, save, discard, all kit.Button
+	kind                       closeKind
+	tab                        *deskTab // the tab it asks about, for closeOneTab
+	text                       string
+	th                         *kit.Theme
+	answer                     closeAnswer // what was clicked, for the window's next frame
 }
+
+type closeKind uint8
+
+const (
+	closeOneTab closeKind = iota
+	closeWholeWindow
+	closeApp
+)
 
 type closeAnswer uint8
 
@@ -32,10 +53,22 @@ const (
 	closeUnanswered closeAnswer = iota
 	closeSaved
 	closeDiscarded
+	closeAll
+	closeCancelled
 )
 
-// closeSentence is the question's body.
-const closeSentence = "This tab's layout has changes that aren't saved. Closing the tab without saving drops them."
+// The questions' sentences.
+const (
+	closeTabSentence = "This tab's layout has changes that aren't saved. Closing the tab without saving drops them."
+	closeManySuffix  = " They are kept as drafts and show again when the layouts are opened."
+)
+
+func manySentence(n int) string {
+	if n == 1 {
+		return "A tab's layout has changes that aren't saved." + closeManySuffix
+	}
+	return strconv.Itoa(n) + " tabs' layouts have changes that aren't saved." + closeManySuffix
+}
 
 // unsavedAlone is whether closing t would lose something: its layout has unsaved changes and no other tab
 // of the app shows that layout.
@@ -55,39 +88,142 @@ func (d *desktop) unsavedAlone(t *deskTab) bool {
 	return true
 }
 
+// unsavedIn is how many of the tabs have unsaved changes: a window's, or with nil every window's. It reads
+// the state for each, so it is for a window's goroutine or the quit's.
+func (d *desktop) unsavedIn(w *deskWindow) int {
+	d.mu.Lock()
+	var ts []*deskTab
+	for _, x := range d.wins {
+		if w == nil || x == w {
+			ts = append(ts, x.tabs...)
+		}
+	}
+	d.mu.Unlock()
+	seen := map[string]bool{}
+	n := 0
+	for _, t := range ts {
+		unsaved := false
+		d.state.View(func(st *state.State) {
+			o := layouts.OpenOf(st, t.layout)
+			unsaved = o.Unsaved && !o.Autosave
+		})
+		if unsaved && !seen[t.layout] {
+			seen[t.layout] = true
+			n++
+		}
+	}
+	return n
+}
+
+func (w *deskWindow) openQuestion(kind closeKind, title, text string, foot []*kit.Button, def *kit.Button) {
+	q := &w.ask
+	if q.dialog.Body == nil {
+		q.cancel = kit.Button{Label: "Cancel"}
+		q.save = kit.Button{Label: "Save and close", Kind: kit.Primary}
+		q.discard = kit.Button{Label: "Close without saving"}
+		q.dialog = kit.Dialog{Body: w.layoutCloseQuestion}
+	}
+	if q.dialog.IsOpen(&w.host) {
+		w.endQuestion(closeCancelled) // another question takes its place
+	}
+	q.dialog.Title, q.dialog.Foot, q.dialog.Default = title, foot, def
+	q.kind, q.text, q.answer = kind, text, closeUnanswered
+	q.dialog.Closed(layout.Context{}) // forget a dismissal of the last one
+	q.dialog.Open(&w.host, nil)
+	w.h.Invalidate()
+}
+
 // askClose opens the question for tab t.
 func (w *deskWindow) askClose(t *deskTab) {
 	q := &w.ask
-	if q.dialog.Body == nil {
-		q.save = kit.Button{Label: "Save and close"}
-		q.discard = kit.Button{Label: "Close without saving", Kind: kit.Primary}
-		q.dialog = kit.Dialog{Title: "Close tab?", Body: w.layoutCloseQuestion, Default: &q.discard}
-	}
 	// A layout without a name can't be saved without asking for one: TradingView Desktop leaves "Save and
-	// close" out when it can't save.
+	// close" out when it can't save. Enter then presses nothing: the one button left drops the changes.
 	named := false
 	w.d.state.View(func(st *state.State) { named = layouts.OpenOf(st, t.layout).Named })
-	q.dialog.Foot = []*kit.Button{&q.discard}
+	foot, def := []*kit.Button{&q.discard}, (*kit.Button)(nil)
 	if named {
-		q.dialog.Foot = []*kit.Button{&q.save, &q.discard}
+		foot, def = []*kit.Button{&q.discard, &q.save}, &q.save
 	}
-	q.tab, q.answer = t, closeUnanswered
-	q.dialog.Open(&w.host, nil)
+	w.openQuestion(closeOneTab, "Close tab?", closeTabSentence, foot, def)
+	q.tab = t
+}
+
+// asksBeforeClosing is whether closing the window asks first: it has tabs with unsaved changes, and it
+// isn't closing by an answer already.
+func (w *deskWindow) asksBeforeClosing() bool {
+	return !w.gone && !w.d.quitting() && w.d.unsavedIn(w) > 0
+}
+
+// requestClose closes the window, after its question when it has tabs with unsaved changes.
+func (w *deskWindow) requestClose() {
+	if w.asksBeforeClosing() {
+		w.askCloseWindow()
+		return
+	}
+	w.closeWindow()
+}
+
+// askCloseWindow opens the question for the whole window.
+func (w *deskWindow) askCloseWindow() {
+	q := &w.ask
+	q.all.Label, q.all.Kind = "Close all", kit.Plain
+	w.openQuestion(closeWholeWindow, "Close tab?", manySentence(w.d.unsavedIn(w)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
+}
+
+// askQuit opens the question for a quit.
+func (w *deskWindow) askQuit() {
+	q := &w.ask
+	q.all.Label, q.all.Kind = "Quit anyway", kit.Plain
+	w.openQuestion(closeApp, "Quit TradeCraft?", manySentence(w.d.unsavedIn(nil)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
+}
+
+// quitByUser is the quit hook's: ⌘Q, the Dock's Quit, a logout. With tabs that have unsaved changes the
+// window that has the keyboard asks first, and the quit is held until it is answered; else the app stops. It
+// runs on the main thread and doesn't block.
+func (d *desktop) quitByUser() {
+	w := d.focused()
+	if w == nil || d.quitting() {
+		d.askToQuit()
+		return
+	}
+	w.post(func() {
+		if w.gone || d.unsavedIn(nil) == 0 {
+			d.askToQuit()
+			return
+		}
+		w.askQuit()
+	})
+}
+
+// endQuestion closes the question with an answer.
+func (w *deskWindow) endQuestion(a closeAnswer) {
+	q := &w.ask
+	q.answer = a
+	if q.dialog.IsOpen(&w.host) {
+		q.dialog.Close(&w.host)
+	}
+	if a == closeCancelled && q.kind == closeApp {
+		quit.Cancel() // the system is waiting for the quit it was told would come later
+	}
+	if a == closeCancelled {
+		q.answer, q.tab = closeUnanswered, nil
+	}
+	w.h.Invalidate()
 }
 
 // layoutCloseQuestion is the question's body: the sentence. It notes a click on a button for the window's
-// next frame, which closes the tab.
+// next frame, which does it.
 func (w *deskWindow) layoutCloseQuestion(gtx layout.Context) layout.Dimensions {
 	q := &w.ask
 	switch {
 	case q.save.Clicked(gtx):
-		q.answer = closeSaved
+		w.endQuestion(closeSaved)
 	case q.discard.Clicked(gtx):
-		q.answer = closeDiscarded
-	}
-	if q.answer != closeUnanswered {
-		q.dialog.Close(&w.host)
-		w.h.Invalidate()
+		w.endQuestion(closeDiscarded)
+	case q.all.Clicked(gtx):
+		w.endQuestion(closeAll)
+	case q.cancel.Clicked(gtx):
+		w.endQuestion(closeCancelled)
 	}
 	if q.th == nil {
 		return layout.Dimensions{}
@@ -97,30 +233,43 @@ func (w *deskWindow) layoutCloseQuestion(gtx layout.Context) layout.Dimensions {
 	tgtx.Constraints.Min = image.Point{}
 	tgtx.Constraints.Max.X = max(gtx.Constraints.Max.X-2*pad, 0)
 	defer op.Offset(image.Pt(pad, 0)).Push(gtx.Ops).Pop()
-	d := q.th.Wrapped(tgtx, closeSentence, kit.Roomy, q.th.Text)
+	d := q.th.Wrapped(tgtx, q.text, kit.Roomy, q.th.Text)
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, d.Size.Y+pad)}
 }
 
-// closeQuestionEvents does what the question was answered with: saves the layout's working copy or drops
-// it, in one update, and closes the tab.
+// closeQuestionEvents does what the question was answered with. A question that was dismissed (Esc, its
+// close button, a click beside it) is a Cancel.
 func (w *deskWindow) closeQuestionEvents() {
 	q := &w.ask
+	if q.dialog.Body != nil && q.dialog.Closed(layout.Context{}) && q.answer == closeUnanswered {
+		w.endQuestion(closeCancelled)
+		return
+	}
 	if q.answer == closeUnanswered {
 		return
 	}
 	answer, t := q.answer, q.tab
 	q.answer, q.tab = closeUnanswered, nil
-	i := slices.Index(w.tabs, t)
-	if i < 0 {
-		return // the tab went another way meanwhile
-	}
-	id, now := t.layout, time.Now()
-	w.d.state.Update(shell.Origin, func(st *state.State) {
-		if answer == closeSaved {
-			layouts.Save(st, id, now)
+	switch answer {
+	case closeAll:
+		if q.kind == closeApp {
+			w.d.askToQuit()
 		} else {
-			layouts.Discard(st, id)
+			w.closeWindow()
 		}
-	})
-	w.closeTabNow(i)
+	case closeSaved, closeDiscarded:
+		i := slices.Index(w.tabs, t)
+		if i < 0 {
+			return // the tab went another way meanwhile
+		}
+		id, now := t.layout, time.Now()
+		w.d.state.Update(shell.Origin, func(st *state.State) {
+			if answer == closeSaved {
+				layouts.Save(st, id, now)
+			} else {
+				layouts.Discard(st, id)
+			}
+		})
+		w.closeTabNow(i)
+	}
 }

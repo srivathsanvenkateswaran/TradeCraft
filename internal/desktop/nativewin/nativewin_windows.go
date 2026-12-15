@@ -16,6 +16,7 @@ var (
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
+	procSetWindowTextW      = user32.NewProc("SetWindowTextW")
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
@@ -127,3 +128,20 @@ func PxPerDp() float32 {
 
 // DisplayAsleep is false: only a Mac's sleeping display is known to keep Gio from making a window.
 func DisplayAsleep() bool { return false }
+
+// SetTitle gives the window its title with SetWindowTextW, which sends the window's thread a message and
+// waits for it. So it is sent from a goroutine of its own: the window's thread waits for the window's
+// goroutine while that handles a frame. Gio's Window.Option(app.Title) isn't used: it configures the whole
+// window, shows it again and takes the focus.
+func SetTitle(v app.ViewEvent, title string) bool {
+	h := hwndOf(v)
+	if h == 0 {
+		return false
+	}
+	p, err := windows.UTF16PtrFromString(title)
+	if err != nil {
+		return false
+	}
+	go procSetWindowTextW.Call(h, uintptr(unsafe.Pointer(p)))
+	return true
+}

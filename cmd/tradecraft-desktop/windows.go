@@ -534,6 +534,19 @@ func (d *desktop) reopenWindow() {
 func (d *desktop) noteSeenLayout() {
 	var open string
 	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	// Only a layout that some tab shows counts as seen: one opened in the browser while the desktop runs has
+	// no tab, and gets one at the next launch.
+	shown := false
+	d.mu.Lock()
+	for _, w := range d.wins {
+		for _, t := range w.tabs {
+			shown = shown || t.layout == open
+		}
+	}
+	d.mu.Unlock()
+	if !shown {
+		return
+	}
 	d.prefs.Change(func(p *shell.Prefs) bool {
 		if p.SeenLayout == open {
 			return false
@@ -631,7 +644,8 @@ type gioWindow struct {
 	opts   windowOpts
 	mu     sync.Mutex
 	view   app.ViewEvent
-	viewed bool // it had a view once: the saved frame was set
+	viewed bool   // it had a view once: the saved frame was set
+	title  string // the title it was last given, "" for the one it was made with
 }
 
 func (gioMaker) New(o windowOpts) windowHandle {
@@ -661,15 +675,20 @@ func (g *gioWindow) Perform(a system.Action) { go g.w.Perform(a) }
 
 func (g *gioWindow) Close() { g.Perform(system.ActionClose) }
 
-// SetTitle gives the window another title, from another goroutine as Perform does. Gio configures the
-// window for it, which hides a Mac's traffic lights, so the title bar is installed again after.
+// SetTitle gives the window another title. It is for the window's goroutine. On a Mac and on Windows the
+// title is set natively and nothing else of the window changes (nativewin.SetTitle); elsewhere Gio sets it,
+// asked from another goroutine as Perform is. A window without a view yet gets the title when it has one.
 func (g *gioWindow) SetTitle(title string) {
-	go func() {
-		g.w.Option(app.Title(title))
-		if v := g.native(); v != nil {
-			nativewin.Install(v)
-		}
-	}()
+	g.mu.Lock()
+	g.title = title
+	v := g.view
+	g.mu.Unlock()
+	if v == nil {
+		return
+	}
+	if !nativewin.SetTitle(v, title) {
+		go g.w.Option(app.Title(title))
+	}
 }
 
 // clearView forgets the native view: Gio has let it go.
@@ -713,7 +732,11 @@ func (g *gioWindow) setView(v app.ViewEvent) {
 		nativewin.Forget(old)
 	}
 	g.view = v
+	title := g.title
 	g.mu.Unlock()
+	if title != "" {
+		g.SetTitle(title)
+	}
 	if first && g.opts.Placed && g.opts.Mode == modeWindowed {
 		nativewin.SetFrame(v, g.opts.Frame)
 	}

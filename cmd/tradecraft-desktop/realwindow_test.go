@@ -125,8 +125,10 @@ func TestRealWindowsOpenAndClose(t *testing.T) {
 		if g := w.h.(*gioWindow); g.native() == nil {
 			t.Fatalf("window %d has no view", i)
 		}
-		w.h.SetTitle("closing") // a configure on the way out, which installs the title bar again
-		w.post(w.closeWindow)
+		w.post(func() {
+			w.h.SetTitle("closing") // a title on the way out
+			w.closeWindow()
+		})
 		waitFor(t, "the window to close", 10*time.Second, func() bool { return len(d.windows()) == 1 })
 	}
 	time.Sleep(300 * time.Millisecond) // what was dispatched to the main thread for the closed windows runs
@@ -139,4 +141,35 @@ func TestRealWindowsOpenAndClose(t *testing.T) {
 	d.askToQuit()
 	d.loops.Wait()
 	first.h.Close()
+}
+
+// Two windows with different titles keep the sizes they were given: a title is set natively, and Gio doesn't
+// configure the window for it.
+func TestRealWindowsKeepTheirSizesWhenTitled(t *testing.T) {
+	d := realDesk(t, 2)
+	ws := d.windows()
+	frames := func() (out [2]nativewin.Rect) {
+		for i, w := range ws {
+			out[i], _ = w.h.Frame()
+		}
+		return
+	}
+	waitFor(t, "the windows' frames", 5*time.Second, func() bool { f := frames(); return f[0].W == 700 && f[1].W == 700 })
+	before := frames()
+	for i := range 6 {
+		for k, w := range ws {
+			title := "Layout " + string(rune('A'+k)) + string(rune('0'+i))
+			w.post(func() { w.h.SetTitle(title) })
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if after := frames(); after != before {
+		t.Errorf("the windows' frames went from %v to %v on a title change", before, after)
+	}
+	d.askToQuit()
+	d.loops.Wait()
+	for _, w := range ws {
+		w.h.Close()
+	}
 }

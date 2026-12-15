@@ -80,6 +80,9 @@ func (w *deskWindow) layoutStrip(gtx layout.Context, th *kit.Theme) int {
 		in.Left = 0 // the traffic lights are gone
 	}
 	w.strip.Maximized = w.mode == modeMaximized
+	if w.host.Modal() {
+		sgtx = sgtx.Disabled() // under the window's question the strip takes no click, as the shell takes none
+	}
 	for _, e := range w.strip.Layout(sgtx, th, w.stripTabs(), w.active, in) {
 		w.stripEvent(gtx, e)
 	}
@@ -110,7 +113,7 @@ func (w *deskWindow) stripEvent(gtx layout.Context, e tabs.StripEvent) {
 			w.h.Perform(system.ActionMaximize)
 		}
 	case tabs.CloseWindow:
-		w.closeWindow()
+		w.requestClose()
 	}
 }
 

@@ -149,3 +149,23 @@ func TestTheLightsArePlaced(t *testing.T) {
 		}
 	}
 }
+
+// A title set natively leaves the traffic lights shown and where they are, and the frame as it is.
+func TestATitleChangeLeavesTheLights(t *testing.T) {
+	_, v := openWindow(t)
+	Install(v)
+	until(t, "the lights at (11, 10)", func() bool { x, y := lightsAt(v); return x == LightsX && y == LightsY })
+	frame, _ := Frame(v)
+	for _, title := range []string{"Alpha", "Beta", "Alpha · BTCUSDT"} {
+		if !SetTitle(v, title) {
+			t.Fatal("SetTitle answers false")
+		}
+		time.Sleep(150 * time.Millisecond)
+		peek(v) // the state as it is: nothing is installed again
+		time.Sleep(150 * time.Millisecond)
+		x, y := lightsAt(v)
+		if got, _ := Frame(v); lightsShown(v) != 3 || x != LightsX || y != LightsY || got != frame {
+			t.Errorf("after the title %q: %d lights at (%v, %v), frame %v; want 3 at (11, 10), frame %v", title, lightsShown(v), x, y, got, frame)
+		}
+	}
+}

@@ -3,11 +3,15 @@ package main
 import (
 	"image"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/state"
 )
@@ -259,4 +263,144 @@ func TestTheFocusedWindowWritesItsSizeAndTitles(t *testing.T) {
 		t.Errorf("after showing Alpha the window is titled %q", got)
 	}
 	_ = nativewin.Rect{}
+}
+
+// Three layouts, for the probe of a layout opened elsewhere while the desktop runs.
+const threeDeskLayouts = `{"layoutId":"A","layouts":{` +
+	`"A":{"name":"Alpha","layout":"s","panes":[{"symbol":"A:ONE","tf":"1h"}],"active":0,"opened":9},` +
+	`"B":{"name":"Beta","layout":"s","panes":[{"symbol":"B:ONE","tf":"1h"}],"active":0,"opened":5},` +
+	`"C":{"name":"Gamma","layout":"s","panes":[{"symbol":"C:ONE","tf":"1h"}],"active":0,"opened":3}}}`
+
+// A layout opened in the browser while the desktop runs has no tab, so it isn't the layout the desktop saw:
+// it gets its tab at the next launch.
+func TestALayoutOpenedElsewhereWhileRunningGetsItsTab(t *testing.T) {
+	d, _, home := deskOn(t, threeDeskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	d.state.Update("browser", func(st *state.State) { layouts.SetOpen(st, "C", time.Now()) })
+	s.Frame()
+	w.moveTab(0, 1) // any tab action that saves the windows
+	if got := savedPrefs(t, d).SeenLayout; got != "A" {
+		t.Errorf("desktop.json saw %q, want A: no tab shows C", got)
+	}
+	d2, _ := relaunch(t, d, home)
+	if l, _ := tabsOf(d2.wins[0]); !slices.Contains(l, "C") {
+		t.Errorf("C, opened elsewhere since, has no tab: %v", l)
+	}
+}
+
+// Enter on "Close tab?" saves: the default is never the button that drops the changes. A layout without a
+// name has only that button, and then Enter does nothing.
+func TestCloseTabsDefaultIsNotDestructive(t *testing.T) {
+	d, _, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	w.closeTab(1)
+	s.Frame()
+	s.Press(key.NameReturn, 0)
+	s.Frame()
+	s.Frame()
+	if sym, draft := layoutB(d); len(w.tabs) != 1 || draft || sym != "B:NEW" {
+		t.Errorf("Enter left %d tabs, layout B on %s, draft %v; want it saved and closed", len(w.tabs), sym, draft)
+	}
+
+	unnamed := strings.Replace(draftLayouts, `"name":"Beta",`, "", 1)
+	d, _, _ = deskOn(t, unnamed, oneWindowAB, offlineData{}, mainScreen)
+	w = d.wins[0]
+	s = screenOf(t, w)
+	s.Frame()
+	w.closeTab(1)
+	s.Frame()
+	if _, ok := s.Find("Save and close"); ok {
+		t.Error("a layout without a name can be saved from the question")
+	}
+	s.Press(key.NameReturn, 0)
+	s.Frame()
+	s.Frame()
+	if _, draft := layoutB(d); len(w.tabs) != 2 || !draft {
+		t.Errorf("Enter on the unnamed layout's question left %d tabs, draft %v", len(w.tabs), draft)
+	}
+	// The strip takes no click under the question: a click there is a click beside the question, which
+	// dismisses it and does nothing else.
+	x, y := mid(w.strip.TabRect(0))
+	s.Click(x-30, y)
+	s.Frame()
+	if _, draft := layoutB(d); w.active != 1 || len(w.tabs) != 2 || !draft {
+		t.Errorf("a click on the strip under the question showed tab %d of %d (draft %v)", w.active, len(w.tabs), draft)
+	}
+}
+
+// Closing a whole window with unsaved tabs asks with Cancel and "Close all"; quitting asks with Cancel and
+// "Quit anyway". Cancel, the default, keeps everything; neither drops a draft.
+func TestClosingAWindowAndQuittingAsk(t *testing.T) {
+	d, m, _ := deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.goos = "darwin"
+	w := d.wins[0]
+	s := screenOf(t, w)
+	s.Frame()
+	if !w.asksBeforeClosing() {
+		t.Fatal("a window with an unsaved tab closes without asking")
+	}
+	w.requestClose()
+	s.Frame()
+	for _, label := range []string{"Close tab?", "Cancel", "Close all"} {
+		if _, ok := s.Find(label); !ok {
+			t.Errorf("the window's question has no %q", label)
+		}
+	}
+	s.Press(key.NameReturn, 0) // Cancel is the default
+	s.Frame()
+	s.Frame()
+	if w.gone || m.made()[0].closed || w.ask.dialog.IsOpen(&w.host) {
+		t.Fatalf("Enter closed the window (gone %v)", w.gone)
+	}
+
+	d.quitByUser()
+	s.Frame()
+	s.Frame()
+	if _, ok := s.Find("Quit anyway"); !ok || d.quitting() {
+		t.Fatalf("the quit didn't ask (quitting %v)", d.quitting())
+	}
+	click(t, s, "Cancel")
+	s.Frame()
+	s.Frame()
+	if d.quitting() {
+		t.Fatal("Cancel quit the app")
+	}
+	d.quitByUser()
+	s.Frame()
+	s.Frame()
+	click(t, s, "Quit anyway")
+	s.Frame()
+	s.Frame()
+	if _, draft := layoutB(d); !d.quitting() || !draft {
+		t.Errorf("Quit anyway: quitting %v, the draft kept %v", d.quitting(), draft)
+	}
+
+	// Close all closes the window and keeps the draft.
+	d, m, _ = deskOn(t, draftLayouts, oneWindowAB, offlineData{}, mainScreen)
+	d.goos = "darwin"
+	w = d.wins[0]
+	s = screenOf(t, w)
+	s.Frame()
+	w.requestClose()
+	s.Frame()
+	click(t, s, "Close all")
+	s.Frame()
+	s.Frame()
+	if _, draft := layoutB(d); !w.gone || !m.made()[0].closed || !draft {
+		t.Errorf("Close all: gone %v, the draft kept %v", w.gone, draft)
+	}
+	// Without unsaved changes nothing is asked.
+	d, _, _ = deskOn(t, deskLayouts, oneWindowAB, offlineData{}, mainScreen)
+	if d.wins[0].asksBeforeClosing() {
+		t.Error("a window without unsaved changes asks")
+	}
+	d.quitByUser()
+	screenOf(t, d.wins[0]).Frame()
+	if !d.quitting() {
+		t.Error("a quit without unsaved changes waits")
+	}
 }
