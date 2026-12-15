@@ -1,0 +1,553 @@
+package main
+
+import (
+	"encoding/json"
+	"image"
+	"reflect"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gioui.org/app"
+	"gioui.org/io/system"
+	"gioui.org/layout"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/nativewin"
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/desktop/visible"
+	"tradecraft/internal/server"
+	"tradecraft/internal/state"
+)
+
+// The desktop's windows (stage 3, PR 11). A window is a Gio app.Window with its own goroutine and its tabs;
+// a tab is one shell bound to one layout, made when the tab is first shown. Only the shown tab's shell is
+// laid out: the others are hidden and stop their feeds (shell.SetHidden). Every shell of the process shares
+// one state.Store, one Data and one desktop.json, which also keeps the windows, their frames and their tabs.
+//
+// A window's goroutine calls only its own tabs' shells. What crosses windows (a tab moved to another
+// window, a menu command, a quit) is posted to the window it concerns, which runs it at its next event.
+// desktop.mu guards the list of windows and each window's list of tabs for those who read them from
+// another goroutine; only a window's own goroutine changes its list.
+
+// Window modes, as desktop.json has them.
+const (
+	modeWindowed   = "windowed"
+	modeMaximized  = "maximized"
+	modeFullscreen = "fullscreen"
+)
+
+// A new window's size in dp: the first launch's, and TradingView Desktop's for the windows opened after it
+// (measurements file, section 22.2).
+var (
+	firstSize = image.Pt(1280, 800)
+	newSize   = image.Pt(1024, 768)
+)
+
+// windowOpts is what a window is made with.
+type windowOpts struct {
+	// Frame is where the window opens when Placed; else only its W and H count, in dp, and the system
+	// chooses the place.
+	Frame  nativewin.Rect
+	Placed bool
+	Mode   string
+	Title  string
+}
+
+// windowHandle is a window as the desktop uses it. Its methods may be called on any goroutine and don't
+// wait for the window.
+type windowHandle interface {
+	Invalidate()
+	Perform(system.Action)
+	Frame() (nativewin.Rect, bool)
+	SetFrame(nativewin.Rect) bool
+	Close()
+}
+
+// windowMaker makes the app's windows; the real one wraps app.Window and nativewin, the tests' records what
+// was asked and lets them send frames and focus.
+type windowMaker interface {
+	New(o windowOpts) windowHandle
+}
+
+// displaysOf is the displays' frames, the main one first; tests replace it.
+var displaysOf = nativewin.Displays
+
+// deskTab is one tab: a layout, its colour tag and, once it was shown, its shell.
+type deskTab struct {
+	layout, color string
+	sh            *shell.Shell
+	win           atomic.Pointer[deskWindow] // the window it is in, for its shell's Wake and Visible
+	extra         map[string]json.RawMessage // its keys in desktop.json that this build doesn't know
+}
+
+// deskWindow is one window with its tabs.
+type deskWindow struct {
+	d      *desktop
+	h      windowHandle
+	tabs   []*deskTab
+	active int
+	insets nativewin.Insets
+
+	frame  nativewin.Rect // as last read; with placed false only its size counts, in dp
+	placed bool
+	mode   string
+	extra  map[string]json.RawMessage
+
+	view    atomic.Uintptr              // the native view, for visible.Visible
+	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread
+
+	postMu sync.Mutex
+	posted []func()
+	gone   bool // closed: nothing more is laid out
+}
+
+// post leaves fn for the window's goroutine, which runs it at its next event, and wakes it.
+func (w *deskWindow) post(fn func()) {
+	w.postMu.Lock()
+	w.posted = append(w.posted, fn)
+	w.postMu.Unlock()
+	w.h.Invalidate()
+}
+
+// pump runs what was posted. It is for the window's goroutine.
+func (w *deskWindow) pump() {
+	for {
+		w.postMu.Lock()
+		fns := w.posted
+		w.posted = nil
+		w.postMu.Unlock()
+		if len(fns) == 0 {
+			return
+		}
+		for _, fn := range fns {
+			fn()
+		}
+	}
+}
+
+// shown is the shown tab, nil for a window without tabs.
+func (w *deskWindow) shown() *deskTab {
+	if w.active < 0 || w.active >= len(w.tabs) {
+		return nil
+	}
+	return w.tabs[w.active]
+}
+
+// shell is the shown tab's shell, made now if the tab wasn't shown before.
+func (w *deskWindow) shell() *shell.Shell {
+	t := w.shown()
+	if t == nil {
+		return nil
+	}
+	if t.sh == nil {
+		sh := w.d.newShell(t)
+		w.d.mu.Lock()
+		t.sh = sh
+		if w.d.shell == nil {
+			w.d.shell = sh
+		}
+		w.d.mu.Unlock()
+	}
+	if w.shownSh.Load() != t.sh {
+		w.shownSh.Store(t.sh)
+	}
+	return t.sh
+}
+
+// show makes tab i the shown one: the tab shown before is hidden, and stops its feeds.
+func (w *deskWindow) show(i int) {
+	if i < 0 || i >= len(w.tabs) {
+		return
+	}
+	if old := w.shown(); old != nil && old != w.tabs[i] && old.sh != nil {
+		old.sh.SetHidden(true)
+	}
+	w.d.mu.Lock()
+	w.active = i
+	w.d.mu.Unlock()
+	if sh := w.shell(); sh != nil {
+		sh.SetHidden(false)
+	}
+	w.d.saveWindows()
+	w.h.Invalidate()
+}
+
+// layout lays the window out: what was posted, then the shown tab's shell. size is the window's in dp.
+func (w *deskWindow) layout(gtx layout.Context) {
+	w.pump()
+	sh := w.shell()
+	if w.gone || sh == nil {
+		return
+	}
+	px := gtx.Metric.PxPerDp
+	size := dpSize(gtx.Constraints.Max, px)
+	if w.mode != "" {
+		sh.SetWindow(size, w.mode) // the last window laid out, for a build that knows one window only
+	}
+	if !w.placed && w.mode == modeWindowed && (w.frame.W != size.X || w.frame.H != size.Y) {
+		w.frame.W, w.frame.H = size.X, size.Y
+		w.d.saveWindows()
+	}
+	sh.Layout(gtx)
+	t := w.shown()
+	if id := sh.LayoutID(); id != t.layout {
+		// The tab opened, made or copied another layout, or its own was deleted elsewhere.
+		w.d.mu.Lock()
+		t.layout = id
+		w.d.mu.Unlock()
+		w.d.saveWindows()
+	}
+}
+
+// config is the window's mode ("" for one that isn't remembered: minimised) and whether it has the keyboard.
+func (w *deskWindow) config(mode string, focused bool) {
+	if focused {
+		w.d.setFocus(w)
+	} else if t := w.shown(); t != nil && t.sh != nil {
+		// The release of a key that is down now goes to another window.
+		t.sh.Blur()
+	}
+	if mode != "" && mode != w.mode {
+		w.d.mu.Lock()
+		w.mode = mode
+		w.d.mu.Unlock()
+		w.d.saveWindows()
+	}
+}
+
+// noteFrame reads the window's frame, and remembers it when the window moved or was resized. A maximised
+// or full-screen window keeps the frame it had before, to go back to.
+func (w *deskWindow) noteFrame() {
+	r, ok := w.h.Frame()
+	if !ok || w.mode != modeWindowed || (w.placed && r == w.frame) {
+		return
+	}
+	w.d.mu.Lock()
+	w.frame, w.placed = r, true
+	w.d.mu.Unlock()
+	w.d.saveWindows()
+}
+
+// afterEvent is what the window's loop does after every event: what was posted, the frame if it moved, and
+// a second launch's raise, which the window that last had the keyboard takes.
+func (w *deskWindow) afterEvent() {
+	w.pump()
+	w.noteFrame()
+	if w.d.focused() == w && w.d.raise.Pending() {
+		w.h.Perform(system.ActionRaise)
+	}
+}
+
+// prefs is the window as desktop.json keeps it. The caller holds d.mu.
+func (w *deskWindow) prefs() shell.WindowPrefs {
+	p := shell.WindowPrefs{
+		Frame: [4]int{w.frame.X, w.frame.Y, w.frame.W, w.frame.H}, Mode: w.mode, Active: w.active, Extra: w.extra,
+	}
+	for _, t := range w.tabs {
+		p.Tabs = append(p.Tabs, shell.TabPrefs{Layout: t.layout, Color: t.color, Extra: t.extra})
+	}
+	return p
+}
+
+// newShell makes a tab's shell on the process's state, data and preferences, bound to the tab's layout.
+func (d *desktop) newShell(t *deskTab) *shell.Shell {
+	sh := shell.New(shell.Config{
+		State: d.state, Data: d.data, SharedPrefs: d.prefs,
+		GOOS: runtime.GOOS, Now: time.Now, OpenURL: server.OpenBrowser,
+		Wake: func() {
+			if w := t.win.Load(); w != nil {
+				w.h.Invalidate()
+			}
+		},
+		Visible: func() bool {
+			w := t.win.Load()
+			return w != nil && visible.Visible(w.view.Load())
+		},
+		DataDir:  d.home.DataDir,
+		Desktop:  d.hooks(),
+		LayoutID: t.layout,
+	})
+	d.mu.Lock()
+	shown := d.themeShown
+	d.mu.Unlock()
+	if shown != "" {
+		sh.ShowTheme(shown) // the system's appearance, which the windows follow
+	}
+	return sh
+}
+
+// ShowTheme shows the theme called name in every tab, and in those made later; "" goes back to the state's.
+// It is the follower's, and may be called on any goroutine.
+func (d *desktop) ShowTheme(name string) {
+	d.mu.Lock()
+	d.themeShown = name
+	shells := d.shellsLocked()
+	d.mu.Unlock()
+	for _, sh := range shells {
+		sh.ShowTheme(name)
+	}
+}
+
+// shellsLocked is every shell made so far. The caller holds d.mu.
+func (d *desktop) shellsLocked() []*shell.Shell {
+	var out []*shell.Shell
+	for _, w := range d.wins {
+		for _, t := range w.tabs {
+			if t.sh != nil {
+				out = append(out, t.sh)
+			}
+		}
+	}
+	return out
+}
+
+// windows is the open windows.
+func (d *desktop) windows() []*deskWindow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.wins)
+}
+
+// setFocus notes the window that has the keyboard. It writes nothing: focus moves no layout (decision 1).
+func (d *desktop) setFocus(w *deskWindow) {
+	d.mu.Lock()
+	d.focus = w
+	d.mu.Unlock()
+}
+
+// focused is the window that last had the keyboard, or the first one; nil without windows.
+func (d *desktop) focused() *deskWindow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.focus != nil && slices.Contains(d.wins, d.focus) {
+		return d.focus
+	}
+	if len(d.wins) > 0 {
+		return d.wins[0]
+	}
+	return nil
+}
+
+// focusedShell is the shown tab's shell of the focused window, which the menu bar's commands go to. It may
+// be called on any goroutine.
+func (d *desktop) focusedShell() *shell.Shell {
+	if w := d.focused(); w != nil {
+		return w.shownSh.Load()
+	}
+	return nil
+}
+
+// saveWindows writes the windows and their tabs to desktop.json when they differ from what it has. With no
+// window left it writes nothing: the last window that closed comes back at the next launch.
+func (d *desktop) saveWindows() {
+	d.mu.Lock()
+	var ws []shell.WindowPrefs
+	for _, w := range d.wins {
+		if len(w.tabs) > 0 {
+			ws = append(ws, w.prefs())
+		}
+	}
+	d.mu.Unlock()
+	if len(ws) == 0 {
+		return
+	}
+	d.prefs.Change(func(p *shell.Prefs) bool {
+		if reflect.DeepEqual(p.Windows, ws) {
+			return false
+		}
+		p.Windows = ws
+		return true
+	})
+}
+
+// restoreWindows opens the windows desktop.json has, each with its tabs, or one window with the state's open
+// layout. A saved window whose frame is on no display opens on the main one at its size (nativewin.Place);
+// without displays (Linux) a window comes back at its size and mode only. A layout the state has open that
+// no saved tab shows gets a tab in the first window, shown: it was opened elsewhere since. Each window's
+// shown tab gets its shell now, so that its charts load while the window opens.
+func (d *desktop) restoreWindows() {
+	var saved []shell.WindowPrefs
+	var one image.Point
+	var oneMode string
+	d.prefs.View(func(p *shell.Prefs) {
+		saved = slices.Clone(p.Windows)
+		one, oneMode = image.Pt(p.Window.W, p.Window.H), p.Window.Mode
+	})
+	var open string
+	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	displays := displaysOf()
+	shown := false
+	for _, s := range saved {
+		if len(s.Tabs) == 0 {
+			continue
+		}
+		var tabs []*deskTab
+		for _, t := range s.Tabs {
+			tabs = append(tabs, &deskTab{layout: t.Layout, color: t.Color, extra: t.Extra})
+			shown = shown || t.Layout == open
+		}
+		o := windowOpts{Frame: nativewin.Rect{X: s.Frame[0], Y: s.Frame[1], W: s.Frame[2], H: s.Frame[3]}, Mode: s.Mode}
+		if o.Frame.Empty() {
+			o.Frame.W, o.Frame.H = newSize.X, newSize.Y
+		} else {
+			o.Frame, o.Placed = nativewin.Place(o.Frame, displays)
+		}
+		w := d.addWindow(o, tabs, min(max(s.Active, 0), len(tabs)-1))
+		w.extra = s.Extra
+	}
+	if len(d.wins) == 0 {
+		// The first launch, or a desktop.json from before tabs: one window at the size it had.
+		if one.X <= 0 || one.Y <= 0 {
+			one = firstSize
+		}
+		d.addWindow(windowOpts{Frame: nativewin.Rect{W: one.X, H: one.Y}, Mode: oneMode}, []*deskTab{{layout: open}}, 0)
+	} else if !shown && open != "" {
+		w := d.wins[0]
+		t := &deskTab{layout: open}
+		t.win.Store(w)
+		w.tabs = append(w.tabs, t)
+		w.active = len(w.tabs) - 1
+	}
+	for _, w := range d.wins {
+		w.shell()
+	}
+}
+
+// addWindow makes a window with tabs, the shown one at active, and starts its loop when the others run.
+func (d *desktop) addWindow(o windowOpts, tabs []*deskTab, active int) *deskWindow {
+	switch o.Mode {
+	case modeMaximized, modeFullscreen:
+	default:
+		o.Mode = modeWindowed
+	}
+	if o.Title == "" {
+		o.Title = "TradeCraft"
+	}
+	w := &deskWindow{d: d, tabs: tabs, active: active, frame: o.Frame, placed: o.Placed, mode: o.Mode}
+	for _, t := range tabs {
+		t.win.Store(w)
+	}
+	w.h = d.maker.New(o)
+	d.mu.Lock()
+	d.wins = append(d.wins, w)
+	started := d.started
+	d.mu.Unlock()
+	if started {
+		d.startLoop(w)
+	}
+	return w
+}
+
+// windowClosed is what follows a window that the user closed: its tabs' shells are closed, and the window is
+// forgotten. The last window closing quits the app, except on a Mac, where it stays in the Dock as
+// TradingView Desktop does; desktop.json keeps that window for the next launch. It is for the window's
+// goroutine.
+func (d *desktop) windowClosed(w *deskWindow) {
+	if w.gone || d.quitting() {
+		return
+	}
+	w.gone = true
+	d.mu.Lock()
+	d.wins = slices.DeleteFunc(d.wins, func(x *deskWindow) bool { return x == w })
+	left := len(d.wins)
+	tabs := slices.Clone(w.tabs)
+	d.mu.Unlock()
+	if left == 0 && d.goos != "darwin" {
+		// The quit closes the shells with everything else, in order (close).
+		d.mu.Lock()
+		d.wins = append(d.wins, w)
+		d.mu.Unlock()
+		d.askToQuit()
+		return
+	}
+	for _, t := range tabs {
+		d.closeTabShell(t)
+	}
+	w.shownSh.Store(nil)
+	d.saveWindows()
+}
+
+// closeTabShell closes a tab's shell, once.
+func (d *desktop) closeTabShell(t *deskTab) {
+	d.mu.Lock()
+	sh := t.sh
+	t.sh = nil
+	if sh != nil && d.shell == sh {
+		d.shell = nil
+	}
+	d.mu.Unlock()
+	if sh != nil {
+		sh.Close()
+	}
+}
+
+// gioMaker makes real windows.
+type gioMaker struct{}
+
+// gioWindow is a Gio window and the native view it has now.
+type gioWindow struct {
+	w    *app.Window
+	opts windowOpts
+	mu   sync.Mutex
+	view app.ViewEvent
+}
+
+func (gioMaker) New(o windowOpts) windowHandle {
+	w := new(app.Window)
+	opts := []app.Option{app.Title(o.Title), app.MinSize(unit.Dp(480), unit.Dp(320)), app.Size(unit.Dp(o.Frame.W), unit.Dp(o.Frame.H))}
+	switch o.Mode {
+	case modeMaximized:
+		opts = append(opts, app.Maximized.Option())
+	case modeFullscreen:
+		opts = append(opts, app.Fullscreen.Option())
+	}
+	w.Option(opts...)
+	return &gioWindow{w: w, opts: o}
+}
+
+func (g *gioWindow) Invalidate() { g.w.Invalidate() }
+
+// Perform asks Gio from another goroutine: Gio runs an action on the main thread and waits for it, and
+// outside a frame, view or stage event that may deadlock with the window's goroutine. On Wayland a raise
+// does nothing.
+func (g *gioWindow) Perform(a system.Action) { go g.w.Perform(a) }
+
+func (g *gioWindow) Close() { g.Perform(system.ActionClose) }
+
+func (g *gioWindow) native() app.ViewEvent {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.view
+}
+
+func (g *gioWindow) Frame() (nativewin.Rect, bool) {
+	if v := g.native(); v != nil {
+		return nativewin.Frame(v)
+	}
+	return nativewin.Rect{}, false
+}
+
+func (g *gioWindow) SetFrame(r nativewin.Rect) bool {
+	if v := g.native(); v != nil {
+		return nativewin.SetFrame(v, r)
+	}
+	return false
+}
+
+// setView takes the window's new native view, and puts a window that was saved with a place there the first
+// time it has one.
+func (g *gioWindow) setView(v app.ViewEvent) {
+	g.mu.Lock()
+	first := g.view == nil
+	if old := g.view; old != nil {
+		nativewin.Forget(old)
+	}
+	g.view = v
+	g.mu.Unlock()
+	if first && g.opts.Placed && g.opts.Mode == modeWindowed {
+		nativewin.SetFrame(v, g.opts.Frame)
+	}
+}

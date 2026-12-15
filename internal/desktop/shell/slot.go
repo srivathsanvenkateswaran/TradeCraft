@@ -72,6 +72,8 @@ type slot struct {
 	loadedAll bool
 	// cross is the synced crosshair this chart was told to show (syncCrosshair).
 	cross crossShown
+	// resume is whether the chart's feed was stopped because its tab was hidden (hidden.go).
+	resume bool
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

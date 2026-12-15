@@ -20,23 +20,30 @@ var menuCommands = map[macmenu.Command]shell.Command{
 	macmenu.SelectAll:   shell.CmdSelectAll,
 }
 
-// installMenu gives the app the macOS menu bar, whose items go to sh. The functions run on AppKit's main
-// thread: Do only queues the command for the window's next frame, and Enabled and Checked read what the
-// shell noted, so none of them waits for the window's goroutine. Elsewhere it does nothing.
-func installMenu(sh *shell.Shell) {
-	macmenu.Install(
-		func(c macmenu.Command) {
-			if sc, ok := menuCommands[c]; ok {
-				sh.Do(sc)
-			}
-		},
-		func(c macmenu.Command) bool {
-			sc, ok := menuCommands[c]
-			return ok && sh.Enabled(sc)
-		},
-		func(c macmenu.Command) bool {
-			sc, ok := menuCommands[c]
-			return ok && sh.Checked(sc)
-		},
-	)
+// installMenu gives the app the macOS menu bar, whose items go to the shown tab of the window that last had
+// the keyboard. The functions run on AppKit's main thread: Do only queues the command for that window's next
+// frame, and Enabled and Checked read what the shell noted, so none of them waits for a window's goroutine.
+// Elsewhere it does nothing.
+func installMenu(d *desktop) {
+	macmenu.Install(d.menuDo, d.menuEnabled, d.menuChecked)
+}
+
+func (d *desktop) menuDo(c macmenu.Command) {
+	if sc, ok := menuCommands[c]; ok {
+		if sh := d.focusedShell(); sh != nil {
+			sh.Do(sc)
+		}
+	}
+}
+
+func (d *desktop) menuEnabled(c macmenu.Command) bool {
+	sc, ok := menuCommands[c]
+	sh := d.focusedShell()
+	return ok && sh != nil && sh.Enabled(sc)
+}
+
+func (d *desktop) menuChecked(c macmenu.Command) bool {
+	sc, ok := menuCommands[c]
+	sh := d.focusedShell()
+	return ok && sh != nil && sh.Checked(sc)
 }

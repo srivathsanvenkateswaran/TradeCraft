@@ -23,6 +23,7 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/op"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/bench"
 	"tradecraft/internal/desktop/chart/fixture"
@@ -269,4 +270,21 @@ func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 			return nil
 		}
 	}
+}
+
+// windowOptions are the measured window's title, size and mode, as the shell's preferences remember them.
+func windowOptions(sh *shell.Shell) []app.Option {
+	opts := []app.Option{app.Title("TradeCraft"), app.MinSize(unit.Dp(480), unit.Dp(320))}
+	size, mode, ok := sh.WindowSize()
+	if !ok {
+		return append(opts, app.Size(unit.Dp(1280), unit.Dp(800)))
+	}
+	opts = append(opts, app.Size(unit.Dp(size.X), unit.Dp(size.Y)))
+	switch mode {
+	case "maximized":
+		opts = append(opts, app.Maximized.Option())
+	case "fullscreen":
+		opts = append(opts, app.Fullscreen.Option())
+	}
+	return opts
 }

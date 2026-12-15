@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -19,9 +20,9 @@ import (
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/op"
-	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/pinch"
 	"tradecraft/internal/desktop/quit"
 	"tradecraft/internal/desktop/shell"
@@ -61,8 +62,8 @@ func runShell(o *options) error {
 	if err := home.Ensure(); err != nil {
 		return err
 	}
-	w := new(app.Window)
-	d, err := launch(home, o.port, providerData{}, w.Invalidate)
+	nativewin.Displays() // the first read, on the main thread (nativewin_darwin.go)
+	d, err := launchWith(home, o.port, providerData{}, gioMaker{})
 	var held *instance.Held
 	switch {
 	case errors.Is(err, single.ErrRaised):
@@ -80,10 +81,10 @@ func runShell(o *options) error {
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
 	quit.Hook(d.askToQuit)
 	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
-	installMenu(d.shell)
+	installMenu(d)
 	// -idle and -timing: an idle measurement stops the app as a quit does.
 	d.diag = o.diag.start()
-	d.diag.attach(w.Invalidate, d.askToQuit)
+	d.diag.attach(d.wake, d.askToQuit)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -93,41 +94,52 @@ func runShell(o *options) error {
 	}()
 
 	collectSooner()
+	d.startLoops()
 	go func() {
-		defer d.closeOnPanic()
-		w.Option(windowOptions(d.shell)...)
-		err := runWindow(w, d)
-		if cerr := d.close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
+		// A quit ends every window's loop; then the app stops in order and the process ends. Closing the
+		// last window asks for the quit itself, except on a Mac.
+		<-d.quitAsked
+		d.loops.Wait()
+		if err := d.close(); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
 	}()
-	app.Main() // doesn't return: the window's goroutine ends the process
+	app.Main() // doesn't return: the goroutine above ends the process
 	return nil
 }
 
-// desktop is what runs besides the window: the right to write the data folder, the state, the server and the
-// shell.
+// desktop is what runs besides the windows: the right to write the data folder, the state, the server, the
+// preferences, and the windows with their tabs' shells (windows.go).
 type desktop struct {
 	writer *instance.Writer
 	srv    *server.Server
 	hs     *http.Server
-	shell  *shell.Shell
+	state  *state.Store
+	data   shell.Data
+	home   paths.Home
+	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
+	maker  windowMaker
+	goos   string        // runtime.GOOS; tests set another
 	follow *follower     // the system's appearance, while the theme is "System" (follow.go)
 	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
-	// shown is shell once it is made: the server may call CustomChanged before, from a request.
-	shown atomic.Pointer[shell.Shell]
 
-	raise raiser
-	quit  atomic.Bool
-	wake  func()
-	// view is the window's native view (viewHandle), 0 before it has one: visible.Visible asks about it on
-	// the quotes' goroutine.
-	view atomic.Uintptr
+	// mu guards the windows, each window's tabs for readers on other goroutines, the focused window, the
+	// first shell and the theme shown.
+	mu      sync.Mutex
+	wins    []*deskWindow
+	focus   *deskWindow
+	started bool // the windows' loops run (startLoops)
+	// shell is the first tab's shell: what a launch with one window and one tab shows.
+	shell      *shell.Shell
+	themeShown string
+	loops      sync.WaitGroup
+
+	raise     raiser
+	quit      atomic.Bool
+	quitOnce  sync.Once
+	quitAsked chan struct{} // closed by the first askToQuit
 
 	watchdog sync.Once
 	stopOnce sync.Once
@@ -149,16 +161,35 @@ const rewake = 100 * time.Millisecond
 // came forward, an *instance.Held when it has none. Nothing in the folder is read or written before this
 // process holds its lock. wake is the window's Invalidate.
 func launch(home paths.Home, port int, data shell.Data, wake func()) (*desktop, error) {
+	return launchWith(home, port, data, wakeMaker(wake))
+}
+
+// launchWith is launch with the maker of the app's windows.
+func launchWith(home paths.Home, port int, data shell.Data, maker windowMaker) (*desktop, error) {
 	writer, err := lockFolder(home.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	return open(home, writer, port, data, wake)
+	return open(home, writer, port, data, maker)
 }
+
+// wakeMaker makes windows that are nothing but a wake: what the measurements and the tests that need no
+// window give launch.
+type wakeMaker func()
+
+func (m wakeMaker) New(windowOpts) windowHandle { return wakeWindow(m) }
+
+type wakeWindow func()
+
+func (w wakeWindow) Invalidate()                 { w() }
+func (wakeWindow) Perform(system.Action)         {}
+func (wakeWindow) Frame() (nativewin.Rect, bool) { return nativewin.Rect{}, false }
+func (wakeWindow) SetFrame(nativewin.Rect) bool  { return false }
+func (wakeWindow) Close()                        {}
 
 // open starts the state, the server and the shell on a folder that writer holds. On an error the folder is
 // free again.
-func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, wake func()) (*desktop, error) {
+func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, maker windowMaker) (*desktop, error) {
 	store.DataDir = home.DataDir
 	st, err := state.Open(home.DataDir)
 	if err != nil {
@@ -173,11 +204,12 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, wake: wake, stopped: make(chan struct{}), exit: os.Exit}
-	d.raise.wake, d.raise.quitting = wake, d.quitting
+	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS,
+		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
+	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raiseOrOpen,
 		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
@@ -194,21 +226,15 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	if err := writer.Announce(d.info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}
-	d.shell = shell.New(shell.Config{
-		State: st, Data: data, Prefs: prefsFile{dir: home.DataDir},
-		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
-		Visible: func() bool { return visible.Visible(d.view.Load()) },
-		DataDir: home.DataDir,
-		Desktop: d.hooks(),
-	})
+	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
+	d.follow = &follower{sh: d}
+	d.restoreWindows()
 	if badProxy != nil {
 		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
 	}
-	d.follow = &follower{sh: d.shell}
 	if d.shell.DesktopPrefs().Theme == themeSystem {
 		d.follow.startNow()
 	}
-	d.shown.Store(d.shell)
 	return d, nil
 }
 
@@ -216,9 +242,37 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 // or the CLI is in the window's list at its next run. Before the shell is made there is nothing to tell: it
 // asks for the list when it first needs it.
 func (d *desktop) customChanged() {
-	if sh := d.shown.Load(); sh != nil {
+	d.mu.Lock()
+	shells := d.shellsLocked()
+	d.mu.Unlock()
+	for _, sh := range shells {
 		sh.IndicatorsChanged()
 	}
+}
+
+// wake wakes every window. It may be called on any goroutine.
+func (d *desktop) wake() {
+	for _, w := range d.windows() {
+		w.h.Invalidate()
+	}
+}
+
+// raiseOrOpen is the server's Raise, for a second launch: the window that last had the keyboard comes
+// forward. On a Mac that has no window left, the last one opens again.
+func (d *desktop) raiseOrOpen() bool {
+	if d.quitting() {
+		return false
+	}
+	if len(d.windows()) == 0 {
+		d.reopenWindow()
+		return true
+	}
+	return d.raise.Raise()
+}
+
+// reopenWindow opens the window that closed last, as desktop.json has it.
+func (d *desktop) reopenWindow() {
+	d.restoreWindows()
 }
 
 // closeOnPanic is deferred by the window's goroutine: a panic in a frame still stops the app in order, so
@@ -239,6 +293,7 @@ func (d *desktop) closeOnPanic() {
 func (d *desktop) askToQuit() {
 	d.startWatchdog()
 	d.quit.Store(true)
+	d.quitOnce.Do(func() { close(d.quitAsked) })
 	d.wake()
 }
 
@@ -271,8 +326,9 @@ func (d *desktop) startWatchdog() {
 // quitting is whether askToQuit was called.
 func (d *desktop) quitting() bool { return d.quit.Load() }
 
-// close stops the app: first the shell, the last thing besides the server that changes the state, then the
-// server, which saves the state and frees the folder (Server.Stop's order).
+// close stops the app: first every tab's shell, each once, the last things besides the server that change
+// the state, then the preferences, then the server, which saves the state and frees the folder (Server.Stop's
+// order). The windows' loops have ended by then, or a panic ends the process.
 //
 // Only the first call stops anything; a later one returns the first one's error. A call while the first is
 // still under way returns once that one is done. A panic in the first one goes on, and later calls return
@@ -283,80 +339,98 @@ func (d *desktop) close() error {
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
-		d.follow.close() // before the shell: the watch's goroutine calls it
-		d.shell.Close()
+		d.follow.close() // before the shells: the watch's goroutine calls them
+		d.mu.Lock()
+		shells := d.shellsLocked()
+		d.mu.Unlock()
+		for _, sh := range shells {
+			sh.Close()
+		}
+		d.prefs.Close()
 		d.stopErr = d.srv.Stop(d.hs, d.writer)
 	})
 	return d.stopErr
 }
 
-// windowOptions are the window's title, size and mode, as the shell's preferences remember them.
-func windowOptions(sh *shell.Shell) []app.Option {
-	opts := []app.Option{app.Title("TradeCraft"), app.MinSize(unit.Dp(480), unit.Dp(320))}
-	size, mode, ok := sh.WindowSize()
-	if !ok {
-		return append(opts, app.Size(unit.Dp(1280), unit.Dp(800)))
+// startLoops starts the loop of every window there is, and of each made later.
+func (d *desktop) startLoops() {
+	d.mu.Lock()
+	d.started = true
+	wins := slices.Clone(d.wins)
+	d.mu.Unlock()
+	for _, w := range wins {
+		d.startLoop(w)
 	}
-	opts = append(opts, app.Size(unit.Dp(size.X), unit.Dp(size.Y)))
-	switch mode {
-	case "maximized":
-		opts = append(opts, app.Maximized.Option())
-	case "fullscreen":
-		opts = append(opts, app.Fullscreen.Option())
-	}
-	return opts
 }
 
-// runWindow is the window's event loop. It returns when the window is closed or when askToQuit was called.
-// Pinches go to the shell from the hook's own thread.
+// startLoop runs a real window's loop on its own goroutine.
+func (d *desktop) startLoop(w *deskWindow) {
+	g, ok := w.h.(*gioWindow)
+	if !ok {
+		return
+	}
+	d.loops.Add(1)
+	go func() {
+		defer d.loops.Done()
+		defer d.closeOnPanic()
+		if err := runWindow(g, w, d); err != nil {
+			log.Printf("a window closed with an error: %v", err)
+		}
+	}()
+}
+
+// runWindow is a window's event loop. It returns when the window is closed or when askToQuit was called.
+// Pinches go to the shown tab's shell from the hook's own thread.
 //
 // The requests of the server and of the quit hook are looked at after every event, not only after a frame: a
 // minimized window draws none. In Gio v0.10.3 Window.Invalidate delivers an event of its own, also to a
 // minimized window, unless it thinks one is on its way. A wake that comes just as the loop has read the last
 // event can be dropped that way, so a request wakes the window again every rewake until the loop has read it.
-func runWindow(w *app.Window, d *desktop) error {
+func runWindow(g *gioWindow, w *deskWindow, d *desktop) error {
 	var ops op.Ops
 	var view uintptr
 	var left garbage
-	mode := app.Windowed
 	defer func() { pinch.Watch(view, nil) }()
 	for {
-		e := w.Event()
+		e := g.w.Event()
 		switch e := e.(type) {
 		case app.DestroyEvent:
+			d.windowClosed(w)
 			return e.Err
 		case app.ViewEvent:
 			pinch.Watch(view, nil)
 			view = viewHandle(e)
-			pinch.Watch(view, func(p pinch.Event) { d.shell.Pinch(p.Factor, p.X, p.Y) })
-			visible.Watch(view)
-			d.view.Store(view)
+			w.view.Store(view)
+			if view != 0 {
+				g.setView(e)
+				w.insets = nativewin.Install(e)
+				pinch.Watch(view, func(p pinch.Event) {
+					if sh := w.shownSh.Load(); sh != nil {
+						sh.Pinch(p.Factor, p.X, p.Y)
+					}
+				})
+				visible.Watch(view)
+			}
 		case app.ConfigEvent:
-			mode = e.Config.Mode
-			if !e.Config.Focused {
-				// The release of a key that is down now goes to another window.
-				d.shell.Blur()
+			name, _ := modeName(e.Config.Mode)
+			w.config(name, e.Config.Focused)
+			if v := g.native(); v != nil {
+				w.insets = nativewin.Install(v) // Gio hides the traffic lights whenever it configures the window
 			}
 		case app.FrameEvent:
 			t0 := time.Now()
-			if name, ok := modeName(mode); ok {
-				d.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
-			}
 			gtx := app.NewContext(&ops, e)
-			d.shell.Layout(gtx)
+			w.layout(gtx)
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
-			d.diag.frameDone(d.shell, build, time.Since(t0), false)
-			left.giveBack(d.shell)
+			if sh := w.shownSh.Load(); sh != nil {
+				d.diag.frameDone(sh, build, time.Since(t0), false)
+				left.giveBack(sh)
+			}
 		}
+		w.afterEvent()
 		if d.quitting() {
 			return nil
-		}
-		if d.raise.Pending() {
-			// Gio runs an action on the main thread and waits for it. Outside a frame, view or stage event
-			// that may deadlock with this goroutine, so it is asked from another one. On Wayland it does
-			// nothing.
-			go w.Perform(system.ActionRaise)
 		}
 	}
 }

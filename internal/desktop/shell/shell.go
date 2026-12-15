@@ -52,6 +52,9 @@ type Config struct {
 	State   State
 	Data    Data
 	Prefs   PrefsStore       // nil keeps nothing
+	// SharedPrefs is the preferences of every shell of a desktop process, used instead of Prefs when set
+	// (sharedprefs.go). The page has none.
+	SharedPrefs *SharedPrefs
 	GOOS    string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
 	Web     bool             // in a browser page: the main menu has the classic version
 	Now     func() time.Time // time.Now when nil
@@ -201,6 +204,8 @@ type Shell struct {
 	// nothing.
 	openIndicatorSettings func(uid string)
 
+	tab hiddenTab // hidden.go
+
 	closeOnce sync.Once
 }
 
@@ -224,7 +229,16 @@ func New(cfg Config) *Shell {
 	if cfg.OpenURL == nil {
 		cfg.OpenURL = func(string) {}
 	}
-	s := &Shell{cfg: cfg, prefs: openPrefs(cfg.Prefs)}
+	s := &Shell{}
+	wake, visible := cfg.Wake, cfg.Visible
+	cfg.Wake = func() { s.wakeUnlessHidden(wake) }
+	cfg.Visible = func() bool { return !s.tab.hidden.Load() && (visible == nil || visible()) }
+	s.cfg = cfg
+	if cfg.SharedPrefs != nil {
+		s.prefs = cfg.SharedPrefs.k
+	} else {
+		s.prefs = openPrefs(cfg.Prefs)
+	}
 	cfg.State.View(func(st *state.State) { s.layoutID = boundLayout(st, cfg.LayoutID) })
 	s.onDigit(s.typedInterval) // a digit or "," opens the change-interval box
 	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
@@ -288,6 +302,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	})
 	s.showToasts()
 	s.forEachSlot(func(sl *slot) {
+		s.resumeFeed(gtx) // of a tab that was hidden (hidden.go)
 		if s.hidden(sl) {
 			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
 		}
@@ -441,7 +456,9 @@ func (s *Shell) Close() {
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
 		s.titleQuote.feed.stop()
-		s.prefs.close()
+		if s.cfg.SharedPrefs == nil { // whoever opened the shared ones closes them, after every shell
+			s.prefs.close()
+		}
 	})
 }
 

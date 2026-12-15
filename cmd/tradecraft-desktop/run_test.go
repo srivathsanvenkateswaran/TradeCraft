@@ -287,7 +287,7 @@ func TestASecondLaunchWritesNothing(t *testing.T) {
 	}
 	defer first.close()
 	first.shell.SetWindow(image.Pt(900, 600), "windowed")
-	first.shell.Close() // saves desktop.json now
+	first.prefs.Close() // saves desktop.json now
 	before := files(t, home.Root)
 	if _, ok := before[filepath.Join(home.DataDir, prefsName)]; !ok {
 		t.Fatal("the first launch has no desktop.json to compare")
