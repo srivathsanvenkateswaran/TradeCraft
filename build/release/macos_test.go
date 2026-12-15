@@ -423,12 +423,12 @@ func TestWorkflowKeepsTheSecretsInTheMacOSJob(t *testing.T) {
 	if !strings.Contains(mac, "sign.sh cleanup") || !strings.Contains(mac, "if: always()") {
 		t.Error("the job does not remove the keychain and secret files in an always() step")
 	}
-	for _, other := range []string{"version", "page", "server", "collect", "attest", "draft"} {
+	for _, other := range []string{"version", "page", "server", "linux", "linux-test", "collect", "attest", "draft"} {
 		if strings.Contains(body[other], "environment:") {
 			t.Errorf("job %s names an environment", other)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^  FAMILIES: server,cli,macos$`).MatchString(wf) {
+	if !regexp.MustCompile(`(?m)^  FAMILIES: server,cli,macos,linux$`).MatchString(wf) {
 		t.Error("FAMILIES does not hold macos")
 	}
 	if !regexp.MustCompile(`needs: \[[^\]]*\bmacos\b`).MatchString(body["collect"]) {
