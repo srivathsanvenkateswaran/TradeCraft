@@ -139,22 +139,44 @@ func MergeDrawings(sent, mine, theirs json.RawMessage) (merged json.RawMessage, 
 		}
 		out, outKeys = append(out, d), append(outKeys, k)
 	}
-	for i, k := range keys[page] {
+	// The page's own, each before the next drawing of the page's list that the merged list has. They are
+	// collected from the end of the page's list, so that the list is put together once.
+	kept := make(map[string]bool, len(outKeys))
+	for _, k := range outKeys {
+		kept[k] = true
+	}
+	before, next := map[string][]Drawing{}, ""
+	var last []Drawing
+	for i := len(keys[page]) - 1; i >= 0; i-- {
+		k := keys[page][i]
+		if kept[k] {
+			next = k
+			continue
+		}
 		if _, there := at[server][k]; there {
 			continue
 		}
 		if s, known := at[was][k]; known && sameDrawing(ds[was][s], ds[page][i]) {
 			continue // removed elsewhere, and the page did nothing to it
 		}
-		// Before the next drawing of the page's list that the merged list has.
-		to := len(out)
-		for _, next := range keys[page][i+1:] {
-			if j := slices.Index(outKeys, next); j >= 0 {
-				to = j
-				break
-			}
+		if next == "" {
+			last = append(last, ds[page][i])
+		} else {
+			before[next] = append(before[next], ds[page][i])
 		}
-		out, outKeys = slices.Insert(out, to, ds[page][i]), slices.Insert(outKeys, to, k)
+	}
+	if len(before)+len(last) > 0 {
+		theirs, theirKeys := out, outKeys
+		out = make([]Drawing, 0, len(theirs)+len(last))
+		for j, d := range theirs {
+			for _, own := range slices.Backward(before[theirKeys[j]]) {
+				out = append(out, own)
+			}
+			out = append(out, d)
+		}
+		for _, own := range slices.Backward(last) {
+			out = append(out, own)
+		}
 	}
 	if out == nil {
 		out = []Drawing{}

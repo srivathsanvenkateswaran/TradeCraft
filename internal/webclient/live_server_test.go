@@ -56,7 +56,7 @@ func hubServer(t *testing.T) (*httptest.Server, *server.Server, *hubtest.Binance
 // opening, its "live" events and its end go to the client in order. close breaks the stream.
 func pageOn(t *testing.T, srv *httptest.Server, id string) (c *Client, closeStream func()) {
 	t.Helper()
-	c = &Client{Fetch: httpFetcher{srv.URL}, ClientID: id}
+	c = &Client{Fetch: httpFetcher{srv.URL, id}, ClientID: id}
 	return c, streamOf(t, srv, c)
 }
 

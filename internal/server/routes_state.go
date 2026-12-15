@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"tradecraft/internal/state"
@@ -32,6 +33,31 @@ import (
 // header X-TradeCraft-Layout: they go into that layout (see state.Store.PatchFrom). Without the header, or
 // with a layout that is gone, such a patch is refused with 409 and { error, staleLayout: true }.
 //
+// A patch can say what changed in a key instead of sending it whole (see state.Store.PatchBy):
+//
+//	"settingsChanged": {"theme":"light","bars":null}   members of "settings"; null removes one
+//	"panesChanged":    {"0":{"tf":"4h","log":null}}    by chart index, fields of a chart in "panes"
+//	"layoutsFrom":     {"<id>":[<layout>]}             what a layout under "layouts" is an edit of: the
+//	                                                   stored one is merged with it, not replaced
+//	"settingsKeysChanged": {"look":{"grid":"none"}}    keys of a member of "settings" that is an object
+//	"listsChanged":    {"watchlists":{"Main":{"from":[..],"to":[..]},"Old":null}}
+//	                                                   a watchlist as the sender had it and has it
+//
+// A page that numbers its patches (?n= with x-tc-client) has them taken in that order and is told in every
+// answer which of them were taken: { ok, taken }. One that comes after a later one gets 409 with
+// { error, late: true }. See state.Taken.
+//
+// Today's browser version sends the first two, and so never takes back what the desktop app put into the
+// settings or a chart since its tab was loaded. A tab from before them still sends "settings" and "panes"
+// whole. It is known by what a browser sends and the page at /app doesn't: an Origin header and no
+// x-tc-client. From such a sender the stored autosave and drawingsSync stay, and each chart's drawings,
+// heights, compareOpts and syncGroup: that browser never edits them, so what it sends for them is only as
+// old as its tab. A script sends no Origin, and what it sets whole is what it means.
+//
+// A patch in which one of those keys isn't what that key holds is refused
+// with 400, and one whose "panesChanged" names a chart that isn't there with the 409 of a stale layout.
+// Neither changes anything.
+//
 // Every change, whoever made it, is a "state" event on /api/events: { origin, keys }, with
 // ids: { layouts: [...] } when layouts changed. A refused patch changes nothing and is none.
 func init() {
@@ -57,10 +83,29 @@ func init() {
 				return nil, s.stateErr
 			}
 			var patch map[string]json.RawMessage
-			if err := ReadBody(r, 20e6, &patch); err != nil {
+			if err := ReadBody(r, state.MaxPatchBytes, &patch); err != nil {
 				return nil, err
 			}
-			err := s.state.PatchFromIf(s.originOf(r), layoutOf(r), patch, r.URL.Query().Get("drawingsRev"))
+			// A sender that gives its id is a page that follows the state's events and has what others
+			// changed. A browser that doesn't, today's version of the page at /, read the state when its tab
+			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.
+			by := state.Sender{Origin: s.originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
+				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client")) && r.Header.Get("Origin") != ""}
+			// A page that numbers its changes (?n=) has them taken in that order, and is told which of
+			// them were taken (state.Taken).
+			if n, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64); err == nil && n > 0 && clientIDRe.MatchString(r.Header.Get("x-tc-client")) {
+				by.Client, by.Number = r.Header.Get("x-tc-client"), n
+			}
+			taken, err := s.state.PatchNumbered(by, patch)
+			if errors.Is(err, state.ErrLate) {
+				// With what the server knows of the page's numbers: a page that is behind them goes on
+				// after the highest.
+				b, _ := json.Marshal(map[string]any{"error": err.Error(), "late": true, "taken": taken})
+				return Raw{Status: http.StatusConflict, Body: b}, nil
+			}
+			if errors.Is(err, state.ErrBadPatch) {
+				return nil, Errorf(http.StatusBadRequest, "%v", err)
+			}
 			if errors.Is(err, state.ErrDrawingsChanged) {
 				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
 			}
@@ -70,6 +115,9 @@ func init() {
 			}
 			if err != nil {
 				return nil, err
+			}
+			if by.Number > 0 {
+				return map[string]any{"ok": true, "taken": taken}, nil
 			}
 			return map[string]bool{"ok": true}, nil
 		}

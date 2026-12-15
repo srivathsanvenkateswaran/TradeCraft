@@ -11,7 +11,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, outputColour } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver, snapshot } from "./persist.js";
 import { GRIDS, chartCount, gridFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
@@ -93,7 +93,7 @@ class App {
     this.panels = initPanels(this);
     if (loadError) this.toast(`Couldn't load your charts, lists and drawings: ${loadError.message}. Reload the page to try again. Changes in this tab aren't saved.`, "err", 60000);
     else {
-      this.startSaving(dataDirId);
+      this.startSaving(dataDirId, !Array.isArray(state.panes) || !state.panes.length);
       // The server checks an alert on a watchlist with the lists it has saved, so it needs the default one.
       if (!state.watchlists) this.saver.unsaved("watchlists", "activeWatchlist");
     }
@@ -105,7 +105,9 @@ class App {
 
   // ---------- persistence ----------
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
-  startSaving(dataDirId) {
+  startSaving(dataDirId, ownCharts = false) {
+    // Before the list of charts becomes the shown ones: the file may have more, beyond the grid.
+    const loaded = snapshot(this.state);
     this.collectPanes();
     const timeout = 30000;
     // The layout that this page shows, by its id, for as long as the page lives: the server puts the
@@ -113,6 +115,8 @@ class App {
     const headers = layoutHeaders(this.state);
     this.saver = new Saver({
       state: this.state,
+      loaded,
+      ownCharts, // the default chart of a state without charts
       // Only the host is told the folder itself.
       ready: async () => checkServer({ dataDir: "which only its own computer names", ...(await api.get("/api/health", { timeout })) }, dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
@@ -246,11 +250,7 @@ class App {
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
-      const base = cfgs[i] || {
-        ...structuredClone(cfgs[0] || {}),
-        tf: tfs[i % tfs.length],
-        indicators: [],
-      };
+      const base = cfgs[i] || paneLike(cfgs[0], tfs[i % tfs.length]);
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
       pane.load();

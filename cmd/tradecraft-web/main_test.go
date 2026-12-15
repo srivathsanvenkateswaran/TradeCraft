@@ -23,6 +23,7 @@ import (
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/state"
+	"tradecraft/internal/state/remote"
 	"tradecraft/internal/webclient"
 )
 
@@ -80,7 +81,7 @@ func TestThePageStartsWithoutAServer(t *testing.T) {
 // With the state loaded there is no such message, and the chart's own load says what it couldn't get.
 func TestThePageStartsOnAState(t *testing.T) {
 	_, w := openPage(t, fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true,"stateChanges":true,"patchNumbers":true}`,
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	})
 	for _, text := range w.Texts() {
@@ -387,7 +388,7 @@ func TestTheEventStream(t *testing.T) {
 // The store reports two kinds of error. Only a save that failed is "Couldn't save, trying again".
 func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 	srv := fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true,"stateChanges":true,"patchNumbers":true}`,
 		"GET /api/state":  `{}`,
 	}
 	woke := make(chan struct{}, 1)
@@ -414,7 +415,7 @@ func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 		}
 	}
 	// TradeCraft was started again on another folder, and the page had nothing to save.
-	srv["GET /api/health"] = `{"dataDirId":"other","dataDir":"/elsewhere","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`
+	srv["GET /api/health"] = `{"dataDirId":"other","dataDir":"/elsewhere","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true,"stateChanges":true,"patchNumbers":true}`
 	st.Resync()
 	if !find("TradeCraft now uses another data folder, /elsewhere. Reload the page to see it") {
 		t.Errorf("another server: %v", w.Texts())
@@ -426,5 +427,11 @@ func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 	}
 	if got := saveErrText(errors.New("Failed to fetch")); got != "Couldn't save, trying again: Failed to fetch" {
 		t.Errorf("a save that failed: %q", got)
+	}
+	// An edit that the store dropped is said in the store's words, without "trying again".
+	for _, err := range []error{remote.ErrLayoutDeleted, remote.ErrChartsDropped} {
+		if got := saveErrText(err); got != err.Error() {
+			t.Errorf("an edit that was dropped: %q", got)
+		}
 	}
 }

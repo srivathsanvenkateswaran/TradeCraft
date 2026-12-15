@@ -405,3 +405,46 @@ func TestDrawingsAreSavedOnlyOverTheOnesThatWereRead(t *testing.T) {
 		t.Errorf("health: %s", b)
 	}
 }
+
+// A page numbers its PATCHes with ?n=. The answer says which the server took, one that comes after a later
+// one is refused with "late", an empty body asks, and /api/health says that the server knows all this.
+func TestPatchesWithNumbers(t *testing.T) {
+	srv, _ := newTestServer(t)
+	var health struct{ PatchNumbers bool }
+	if err := json.Unmarshal(ask(t, srv, "GET", "/api/health", "", 200), &health); err != nil || !health.PatchNumbers {
+		t.Errorf("health: %+v, %v", health, err)
+	}
+	page := []string{"x-tc-client", "pageone"}
+	got := ask(t, srv, "PATCH", "/api/state?n=1", `{"layout":"2v"}`, 200, page...)
+	if same, _ := state.SameJSON(got, []byte(`{"ok":true,"taken":{"from":1,"top":1,"patches":[{"n":1}],"unknown":[0,0]}}`)); !same {
+		t.Errorf("the answer is %s", got)
+	}
+	ask(t, srv, "PATCH", "/api/state?n=3", `{"layout":"4","after":{"1":{"layout":"8"},"2":{"layout":"6"}}}`, 200, page...)
+	got = ask(t, srv, "PATCH", "/api/state?n=2", `{"layout":"late"}`, 409, page...)
+	var refused struct {
+		Error string
+		Late  bool
+		Taken json.RawMessage
+	}
+	if err := json.Unmarshal(got, &refused); err != nil || !refused.Late || refused.Error == "" {
+		t.Errorf("the late PATCH: %s", got)
+	}
+	if same, _ := state.SameJSON(refused.Taken, []byte(`{"from":1,"top":3,"patches":[{"n":1},{"n":3}],"unknown":[0,0]}`)); !same {
+		t.Errorf("the late PATCH's answer says of the numbers: %s", got)
+	}
+	got = ask(t, srv, "PATCH", "/api/state?n=4", `{}`, 200, page...)
+	if same, _ := state.SameJSON(got, []byte(`{"ok":true,"taken":{"from":1,"top":4,"patches":[{"n":1},{"n":3}],"unknown":[0,0]}}`)); !same {
+		t.Errorf("the answer to the question is %s", got)
+	}
+	if got := ask(t, srv, "GET", "/api/state?keys=layout", "", 200); string(got) != `{"layout":"8"}` {
+		t.Errorf("the state is %s", got)
+	}
+	// Another page's numbers are its own, and a PATCH without a number or without an id has none.
+	ask(t, srv, "PATCH", "/api/state?n=1", `{"layout":"1"}`, 200, "x-tc-client", "pagetwo")
+	for _, plain := range [][]string{{"/api/state", "x-tc-client", "pageone"}, {"/api/state?n=1"}, {"/api/state?n=0", "x-tc-client", "pageone"}, {"/api/state?n=x", "x-tc-client", "pageone"}} {
+		if got := ask(t, srv, "PATCH", plain[0], `{"layout":"3"}`, 200, plain[1:]...); string(got) != `{"ok":true}` {
+			t.Errorf("%q: %s", plain, got)
+		}
+	}
+	ask(t, srv, "PATCH", "/api/state?n=1", `{"after":{"1":{}}}`, 400)
+}
