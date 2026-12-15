@@ -1,12 +1,15 @@
 package remote
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
 )
 
@@ -173,4 +176,29 @@ func TestASaveReadsNoDrawingsWhileALeavingPatchHasNoAnswer(t *testing.T) {
 		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
 	}
 	same(t, "the page", view(s), srv.Stored())
+}
+
+// The page deletes the state's last layout, and an Unnamed one with its charts takes its place
+// (layouts.Delete). The PATCH removes the one and makes the other, which the server never had, and the
+// desktop's drawing in the deleted layout, which the page hadn't heard of, goes with it.
+func TestThePageDeletesTheLastLayout(t *testing.T) {
+	one := `{"layoutId":"A","layouts":{"A":` + layoutA + `}}`
+	s, srv, c, said := page(t, one)
+	s.Update("page", func(st *state.State) { layouts.Delete(st, "A", time.UnixMilli(5000)) })
+	settle(srv, c)
+	got := srv.Stored()
+	if strings.Contains(got, `"A":`) || !strings.Contains(got, `"panes":[{"symbol":"A1"}]`) || strings.Count(got, `"name"`) != 0 && !strings.Contains(got, `"layoutId"`) {
+		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
+	}
+	var st struct {
+		LayoutID string                     `json:"layoutId"`
+		Layouts  map[string]json.RawMessage `json:"layouts"`
+	}
+	if err := json.Unmarshal([]byte(got), &st); err != nil || len(st.Layouts) != 1 || st.Layouts[st.LayoutID] == nil {
+		t.Errorf("the layouts are %s, open %q (%v)", got, st.LayoutID, err)
+	}
+	same(t, "the page", view(s), got)
+	if len(*said) != 0 || !s.Leave() {
+		t.Errorf("said %q, or the page isn't at rest", *said)
+	}
 }
