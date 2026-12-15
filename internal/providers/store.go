@@ -147,10 +147,14 @@ func setStore(s *barstore.Store, held bool) {
 	if s != nil {
 		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}}
 		k.idle = sync.NewCond(&k.mu)
-		// A removed key's bars go with it. The CLI's are deleted by the app, or by its next start.
-		if !held {
-			k.unhook = OnForget(s.Forget)
-		}
+		// A removed key's bars go with it. The CLI removes a key under the folder's lock; without it, the
+		// key is the app's to remove, and so are its bars.
+		k.unhook = OnForget(func(source string) error {
+			if err := s.Forget(source); err != nil && !(held && errors.Is(err, barstore.ErrNotWriter)) {
+				return err
+			}
+			return nil
+		})
 	}
 	if old := storeNow.Swap(k); old != nil {
 		old.wait()
@@ -236,6 +240,17 @@ func FlushStore() {
 	if k := storeNow.Load(); k != nil {
 		k.wait()
 	}
+}
+
+// HeldAnswers is how many answers wait for KeepHeld.
+func HeldAnswers() int {
+	k := storeNow.Load()
+	if k == nil || !k.held {
+		return 0
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return len(k.queue)
 }
 
 // KeepHeld keeps the answers SetStoreHeld held, and is how many it kept. The caller holds the data folder's

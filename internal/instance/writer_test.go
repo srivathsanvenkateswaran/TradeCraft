@@ -467,3 +467,18 @@ func TestHeldIsUntilRelease(t *testing.T) {
 		t.Fatal("no writer says it is held")
 	}
 }
+
+func TestHoldsIsThisProcesssLock(t *testing.T) {
+	dir := t.TempDir()
+	if Holds(dir) {
+		t.Fatal("holds a folder it didn't lock")
+	}
+	w := acquire(t, dir)
+	if !Holds(dir) || Holds(t.TempDir()) {
+		t.Fatal("Holds doesn't say which folder this process locked")
+	}
+	w.Release()
+	if Holds(dir) {
+		t.Fatal("holds a folder after Release")
+	}
+}

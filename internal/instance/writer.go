@@ -174,6 +174,17 @@ func (w *Writer) Announce(info Info) error {
 	return Write(w.dataDir, info)
 }
 
+// Holds is whether this process holds dataDir's lock now, through any Writer.
+func Holds(dataDir string) bool {
+	held := false
+	writers.Range(func(k, _ any) bool {
+		w := k.(*Writer)
+		held = w.dataDir == dataDir && w.Held()
+		return !held
+	})
+	return held
+}
+
 // Held is whether w still holds the folder's lock: false once released, and for no writer.
 func (w *Writer) Held() bool {
 	if w == nil {
