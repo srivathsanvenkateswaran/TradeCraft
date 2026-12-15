@@ -84,7 +84,7 @@ func TestMarketOverHTTP(t *testing.T) {
 	alerts.Default().Stop()
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() { srv.Close(); s.State().Close() })
-	m := (&Client{Fetch: httpFetcher{srv.URL}}).Market()
+	m := (&Client{Fetch: httpFetcher{base: srv.URL}}).Market()
 	ctx := context.Background()
 	same := func(what string, got, want any, err error) {
 		t.Helper()
