@@ -119,6 +119,8 @@ type Shell struct {
 	// queue runs the charts' loads, four at a time (loadqueue.go); maximized is the chart that fills the grid's
 	// place, nil for none (splitter.go).
 	queue loadQueue
+	// compareButton is the header's Compare button (comparedialog.go).
+	compareButton kit.Area
 	// recentCompares are the symbols compared last, newest first, for the Compare dialog's empty field.
 	recentCompares []string
 	maximized      *slot
@@ -242,6 +244,7 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initCompare()
 	s.initSide()
 	s.initWatchlist()
 	s.initPicker()

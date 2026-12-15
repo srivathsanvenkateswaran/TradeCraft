@@ -85,6 +85,16 @@ var (
 		18, 6,
 		6, 18,
 	}}
+	Compare = &Icon{box: 24, stroke: 1.6, verbs: "MLLLMLML", coords: []float32{
+		3, 15,
+		8, 10,
+		12, 13,
+		17, 7,
+		18, 14,
+		18, 20,
+		15, 17,
+		21, 17,
+	}}
 	CursorArrow = &Icon{box: 28, stroke: 1, verbs: "MLLLLLLZ", coords: []float32{
 		9.5, 5.5,
 		9.5, 20.5,
@@ -2272,6 +2282,7 @@ var all = []struct {
 	{"ChevronUp", ChevronUp},
 	{"Clock", Clock},
 	{"Close", Close},
+	{"Compare", Compare},
 	{"CursorArrow", CursorArrow},
 	{"CursorCross", CursorCross},
 	{"CursorDot", CursorDot},
