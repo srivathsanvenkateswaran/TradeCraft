@@ -324,8 +324,12 @@ func (s *Shell) update(fn func(st *state.State)) {
 		// reads an absent settings.utc as the local time, shows the same from then on.
 		unset := st.Settings == nil || st.Settings.UTC == nil
 		var before []byte
+		var baseUTC bool
 		if unset {
 			before, _ = st.Marshal()
+			// The zone the charts without a look of their own have, as the state says it before this edit: never
+			// what a dialog previews on screen.
+			baseUTC = settingsLookOf(st).UTC
 		}
 		bound := s.layoutID
 		fn(st)
@@ -335,7 +339,7 @@ func (s *Shell) update(fn func(st *state.State)) {
 		}
 		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
 			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
-				utc := s.shown.UTC
+				utc := baseUTC
 				if st.Settings == nil {
 					st.Settings = &state.Settings{}
 				}
@@ -394,6 +398,9 @@ func paneIn(st *state.State, id string, p int) *state.Pane {
 	if st.HasLayouts() {
 		l, ok := st.Layouts.Get(id)
 		if !ok {
+			if id != "" {
+				return nil // a layout that is gone has no pane: its window must not read, or edit, another's
+			}
 			open, _ := st.OpenLayoutID()
 			l, _ = st.Layouts.Get(open)
 		}

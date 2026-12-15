@@ -49,6 +49,9 @@ func parseTemplateLook(raw json.RawMessage, base settingsValues) (settingsValues
 	if json.Unmarshal(m["utc"], &b) == nil && m["utc"] != nil {
 		v.UTC = b
 	}
+	if json.Unmarshal(m["symbolLabels"], &b) == nil && m["symbolLabels"] != nil {
+		v.SymbolLabels = b
+	}
 	extra := map[string]json.RawMessage{}
 	for k, val := range m {
 		if !desktopLookKeys[k] {
@@ -75,6 +78,7 @@ func templateLookJSON(v settingsValues, extra map[string]json.RawMessage) json.R
 	put("marginBottom", v.MarginBottom)
 	put("legendVolume", v.LegendVolume)
 	put("utc", v.UTC)
+	put("symbolLabels", v.SymbolLabels)
 	b, _ := json.Marshal(m)
 	return b
 }
@@ -97,6 +101,9 @@ func (s *Shell) saveChartTemplate(name string) {
 		extra := map[string]json.RawMessage{}
 		if st.Settings != nil && st.Settings.Look != nil {
 			maps.Copy(extra, st.Settings.Look.Extra)
+		}
+		if p := paneIn(st, s.layoutID, s.shown.Pane); p != nil && p.Look != nil {
+			maps.Copy(extra, p.Look.Extra) // the chart's own unknown keys win
 		}
 		maps.Copy(extra, carried)
 		t := state.ChartTemplate{Name: &name, Look: templateLookJSON(v, extra)}
@@ -159,24 +166,13 @@ func (s *Shell) applyChartTemplate(id string) {
 	if d.previewing {
 		v, extra := parseTemplateLook(raw, d.draft)
 		d.show(v)
-		d.extra = mergeKeys(d.extra, extra)
+		d.extra = extra // the last template's: a second one doesn't keep the first one's keys
 		s.sync()
 		return
 	}
 	was := chartSettingsOf(s.shown)
 	v, extra := parseTemplateLook(raw, was)
 	s.saveSettings(was, v, extra, false)
-}
-
-func mergeKeys(a, b map[string]json.RawMessage) map[string]json.RawMessage {
-	if len(b) == 0 {
-		return a
-	}
-	if a == nil {
-		a = map[string]json.RawMessage{}
-	}
-	maps.Copy(a, b)
-	return a
 }
 
 // lookEmpty is whether l says nothing.
@@ -221,6 +217,12 @@ func writeLook(p *state.Pane, was, now settingsValues, base lookValues) {
 		l.LegendVolume = nil
 		if now.LegendVolume != base.LegendVolume {
 			l.LegendVolume = &now.LegendVolume
+		}
+	}
+	if now.SymbolLabels != was.SymbolLabels {
+		l.SymbolLabels = nil
+		if now.SymbolLabels != base.SymbolLabels {
+			l.SymbolLabels = &now.SymbolLabels
 		}
 	}
 	p.Look = l

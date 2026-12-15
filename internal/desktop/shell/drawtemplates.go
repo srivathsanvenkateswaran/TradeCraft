@@ -33,7 +33,7 @@ type templateEdit struct {
 	Reset bool
 }
 
-// withTemplate is raw with the template's colour and style over its own: the points, the text, the pane and
+// withTemplate is raw with the template's colour and style in place of its own: the points, the text, the pane and
 // every other key stay. A key the build doesn't know in the template's style comes with it. With reset the
 // colour and the style are taken away, so that the tool's defaults show.
 func withTemplate(raw state.Drawing, e templateEdit) state.Drawing {
@@ -41,13 +41,13 @@ func withTemplate(raw state.Drawing, e templateEdit) state.Drawing {
 		raw.Color, raw.Style = nil, nil
 		return raw
 	}
+	// A template's absent colour or style is the tool's default: the drawing gets it back.
+	raw.Color = nil
 	if e.T.Color != nil {
 		c := *e.T.Color
 		raw.Color = &c
 	}
-	if e.T.Style != nil {
-		raw.Style = state.CloneStyle(e.T.Style)
-	}
+	raw.Style = state.CloneStyle(e.T.Style)
 	return raw
 }
 

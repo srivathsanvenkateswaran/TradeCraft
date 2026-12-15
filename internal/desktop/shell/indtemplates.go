@@ -13,6 +13,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/layouts"
@@ -266,6 +267,7 @@ func (s *Shell) askRenameIndTemplate(id string) {
 	s.askTemplateName("Rename template", "Rename", start, false,
 		func(name string) bool { return s.indTemplateTakenBy(name, id) },
 		func(name string, _, _ bool) { s.renameIndicatorTemplate(id, name) })
+	s.tpl.name.refuse = true
 }
 
 // indTemplateTaken is whether a saved template has name.
@@ -299,6 +301,9 @@ func (s *Shell) saveIndicatorTemplate(name string, rememberSymbol, rememberInter
 	}
 	sym, tf := s.shown.Symbol, s.shown.TF
 	s.update(func(st *state.State) {
+		if s.layoutGone(st) {
+			return
+		}
 		t := state.IndicatorTemplate{Name: &name, Indicators: cloneIndicators(s.paneIndicators(st))}
 		if t.Indicators == nil {
 			t.Indicators = []state.Indicator{}
@@ -428,18 +433,67 @@ func renameSources(params json.RawMessage, uids map[string]string) json.RawMessa
 	return b
 }
 
-// appliedIndicators is an apply that replaced a chart's indicators: the list before and the list after, which
-// undo and redo put back as they were.
-type appliedIndicators struct {
+// appliedPart is what an apply or one of the layout's rows did to one chart: the indicators it took out and
+// put in, which undo and redo exchange by uid, so that an indicator added or changed since, here or in
+// another window, stays; the symbol and interval it set; and the drawings that went with the replaced
+// panes.
+type appliedPart struct {
+	Slot          uint64
 	Before, After []state.Indicator
+	BeforeNil     bool // the pane had no indicators key, which undo leaves absent again if it can
+	// SymBefore and SymAfter, TFBefore and TFAfter are the pane's symbol and interval before and after, when
+	// the apply set them; "" otherwise.
+	SymBefore, SymAfter, TFBefore, TFAfter string
+	Symbol                                 string
+	Changes                                []drawings.Change
+	Others                                 map[string][]drawings.Change
+	Scopes                                 map[string]drawScope
+}
+
+// swapByUID takes out of cur the entries of out and puts the entries of in at their places, each unless cur
+// has it already. What is in neither stays.
+func swapByUID(cur, out, in []state.Indicator) ([]state.Indicator, bool) {
+	changed := false
+	kept := slices.DeleteFunc(cloneIndicators(cur), func(x state.Indicator) bool {
+		if slices.ContainsFunc(out, func(o state.Indicator) bool { return sameIndicator(x, o) }) {
+			changed = true
+			return true
+		}
+		return false
+	})
+	for i, e := range in {
+		if slices.ContainsFunc(kept, func(x state.Indicator) bool { return sameIndicator(x, e) }) {
+			continue
+		}
+		kept = slices.Insert(kept, min(i, len(kept)), cloneIndicators([]state.Indicator{e})...)
+		changed = true
+	}
+	return kept, changed
+}
+
+// layoutGone is whether the shell's layout was deleted elsewhere. It says so, as an edit that is dropped does,
+// and the caller then changes nothing and pushes no undo entry.
+func (s *Shell) layoutGone(st *state.State) bool {
+	if s.layoutID == "" || !st.HasLayouts() {
+		return false
+	}
+	if _, ok := st.Layouts.Get(s.layoutID); ok {
+		return false
+	}
+	s.Toast(droppedEdit, kit.Failure, 0)
+	return true
 }
 
 // swapIndicators replaces, in the update st, the indicators of the chart sl with what next makes of them, and
 // takes the drawings in the replaced indicators' panes out in the same update, from each list the chart keeps
-// them in. It returns the undo entry that takes it all back.
-func (s *Shell) swapIndicators(st *state.State, sl *slot, label string, next func(old []state.Indicator) []state.Indicator) (e undoEntry) {
+// them in. It returns what undo needs, and false, having changed nothing, when the layout is gone.
+func (s *Shell) swapIndicators(st *state.State, sl *slot, next func(old []state.Indicator) []state.Indicator) (part appliedPart, ok bool) {
+	if s.layoutGone(st) {
+		return part, false
+	}
 	s.within(sl, func() {
-		old := cloneIndicators(s.paneIndicators(st))
+		cur := s.paneIndicators(st)
+		old := cloneIndicators(cur)
 		after := next(old)
 		if after == nil {
 			after = []state.Indicator{}
@@ -452,13 +506,11 @@ func (s *Shell) swapIndicators(st *state.State, sl *slot, label string, next fun
 			}
 		}
 		own, others, scopes := s.paneDrawingsGone(st, gone, s.shown.Symbol)
-		e = undoEntry{Label: label, Symbol: s.shown.Symbol, Slot: sl.id, Changes: own, Others: others, Scopes: scopes,
-			Applied: &appliedIndicators{Before: old, After: after}}
-		if len(own) == 0 {
-			e.Symbol = "" // the pane's indicators belong to no symbol, as removeIndicator's
-		}
+		part = appliedPart{Slot: sl.id, Before: old, After: cloneIndicators(after), BeforeNil: cur == nil,
+			Symbol: s.shown.Symbol, Changes: own, Others: others, Scopes: scopes}
+		ok = true
 	})
-	return e
+	return part, ok
 }
 
 // applyIndicatorTemplate puts template id on the chart on screen, in one update and one undo entry: the
@@ -469,7 +521,7 @@ func (s *Shell) swapIndicators(st *state.State, sl *slot, label string, next fun
 func (s *Shell) applyIndicatorTemplate(id string) {
 	sl := s.slot
 	var unknown []string
-	var entry undoEntry
+	var part appliedPart
 	var sym, tf *string
 	s.cfg.State.View(func(st *state.State) {
 		if t, ok := st.IndicatorTemplates.Get(id); ok {
@@ -486,12 +538,23 @@ func (s *Shell) applyIndicatorTemplate(id string) {
 		if !ok {
 			return
 		}
-		done = true
-		entry = s.swapIndicators(st, sl, "apply indicator template", func([]state.Indicator) []state.Indicator {
+		part, ok = s.swapIndicators(st, sl, func([]state.Indicator) []state.Indicator {
 			var next []state.Indicator
 			next, unknown = s.copyIndicators(t.Indicators)
 			return next
 		})
+		if !ok {
+			return
+		}
+		done = true
+		if p := paneIn(st, s.layoutID, s.shown.Pane); p != nil {
+			if t.Symbol != nil && str0(p.Symbol) != *t.Symbol {
+				part.SymBefore, part.SymAfter = str0(p.Symbol), *t.Symbol
+			}
+			if t.TF != nil && str0(p.TF) != *t.TF {
+				part.TFBefore, part.TFAfter = str0(p.TF), *t.TF
+			}
+		}
 		if t.Symbol != nil {
 			s.putOnTargets(st, s.grid.Sync.Symbol, func(p *state.Pane) { putSymbol(p, *t.Symbol) })
 		}
@@ -502,7 +565,7 @@ func (s *Shell) applyIndicatorTemplate(id string) {
 	if !done {
 		return
 	}
-	s.pushUndo(entry)
+	s.pushUndo(undoEntry{Label: "apply indicator template", Slot: sl.id, Applied: []appliedPart{part}})
 	if sym != nil {
 		s.linkSend(linkEvent{Kind: linkSymbol, Symbol: *sym})
 	}
@@ -571,20 +634,25 @@ func (s *Shell) applyIndicatorsToLayout() {
 	})
 }
 
-// toLayout changes the indicators of every chart but the one on screen with next, in one update.
+// toLayout changes the indicators of every chart but the one on screen with next, in one update and one undo
+// entry that has a part for each chart.
 func (s *Shell) toLayout(label string, next func(old []state.Indicator) []state.Indicator) {
 	from := s.slot
-	var entries []undoEntry
+	var parts []appliedPart
 	s.update(func(st *state.State) {
 		for _, sl := range slices.Clone(s.slots) {
 			if sl == from || !s.hasSlot(sl) {
 				continue
 			}
-			entries = append(entries, s.swapIndicators(st, sl, label, next))
+			part, ok := s.swapIndicators(st, sl, next)
+			if !ok {
+				return
+			}
+			parts = append(parts, part)
 		}
 	})
-	for _, e := range entries {
-		s.pushUndo(e)
+	if len(parts) > 0 {
+		s.pushUndo(undoEntry{Label: label, Slot: from.id, Applied: parts})
 	}
 }
 

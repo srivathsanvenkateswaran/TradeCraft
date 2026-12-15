@@ -144,6 +144,9 @@ func (s *Shell) removeIndicator(uid string) {
 	sym := s.shown.Symbol
 	var e *undoEntry
 	s.update(func(st *state.State) {
+		if s.layoutGone(st) {
+			return
+		}
 		inds := s.paneIndicators(st)
 		k := slices.IndexFunc(inds, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
 		if k < 0 {

@@ -367,6 +367,9 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 	var scopes map[string]drawScope
 	p := s.shown.Pane
 	s.update(func(st *state.State) {
+		if s.layoutGone(st) {
+			return
+		}
 		before, was, _ := s.readDrawings(st, p, sym)
 		scopes = was
 		defer func() { // the symbol's drawings that this update took, also with their indicator

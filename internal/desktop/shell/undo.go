@@ -37,7 +37,7 @@ type undoEntry struct {
 	Indicators *removedIndicators
 	// Applied is an indicator template's or the layout rows' replacement of a chart's indicators (PR 9), which
 	// undo puts back as it was and redo does again.
-	Applied *appliedIndicators
+	Applied []appliedPart
 	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
 	// that went (paneDrawingsGone).
 	Others map[string][]drawings.Change
@@ -384,31 +384,14 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 				done++
 			}
 		}
-		if a := e.Applied; a != nil && pane >= 0 && paneIn(st, s.layoutID, pane) != nil {
-			to := a.After
-			if back {
-				to = a.Before
-			}
-			s.editPane(st, pane, func(p *state.Pane) { p.Indicators = cloneIndicators(to) })
-			done++
+		for i := range e.Applied {
+			n, b := s.applyPart(st, &e.Applied[i], back)
+			done, stopped = done+n, stopped+b
 		}
 		p := sl.shown.Pane
 		apply := func(sym string, cs []drawings.Change) {
-			list, scopes, _ := s.readDrawings(st, p, sym)
-			// A drawing that comes back goes into the list it was taken from.
-			returning := map[string]drawScope{}
-			for id, sc := range e.Scopes {
-				if _, there := scopes[id]; !there {
-					returning[id] = sc
-				}
-			}
-			out, n, b := drawings.Try(list, cs, back)
-			stopped += b
-			if n == 0 {
-				return
-			}
-			done += n
-			s.writeDrawings(st, p, sym, out, returning)
+			n, b := s.tryDrawings(st, p, sym, cs, e.Scopes, back)
+			done, stopped = done+n, stopped+b
 		}
 		if e.Moved != nil && s.applyMove(st, p, e.Symbol, e.Moved, back) {
 			done++
@@ -421,6 +404,79 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 		}
 	})
 	return done > 0, stopped > 0
+}
+
+// tryDrawings applies the changes cs of sym's drawings, on chart pane p, back or forth, inside the update st:
+// the drawings that come back go into the list they were taken from. It returns how many changes applied and
+// how many another window's later change stopped.
+func (s *Shell) tryDrawings(st *state.State, p int, sym string, cs []drawings.Change, kept map[string]drawScope, back bool) (done, stopped int) {
+	list, scopes, _ := s.readDrawings(st, p, sym)
+	returning := map[string]drawScope{}
+	for id, sc := range kept {
+		if _, there := scopes[id]; !there {
+			returning[id] = sc
+		}
+	}
+	out, n, b := drawings.Try(list, cs, back)
+	if n == 0 {
+		return 0, b
+	}
+	s.writeDrawings(st, p, sym, out, returning)
+	return n, b
+}
+
+// applyPart takes back or does again what an apply did to one chart, inside the update st: its indicators by
+// uid, so that one added or changed since stays, the symbol and interval it set, and its drawings. A chart
+// that is gone has its part skipped.
+func (s *Shell) applyPart(st *state.State, part *appliedPart, back bool) (done, stopped int) {
+	sl := s.slotByID(part.Slot)
+	if sl == nil {
+		return 0, 0
+	}
+	s.within(sl, func() {
+		p := s.shown.Pane
+		pane := paneIn(st, s.layoutID, p)
+		if pane == nil {
+			return
+		}
+		out, in := part.After, part.Before
+		sym, tf := part.SymBefore, part.TFBefore
+		if !back {
+			out, in = part.Before, part.After
+			sym, tf = part.SymAfter, part.TFAfter
+		}
+		list, changed := swapByUID(pane.Indicators, out, in)
+		if changed {
+			if back && part.BeforeNil && len(list) == 0 {
+				list = nil
+			}
+			s.editPane(st, p, func(pn *state.Pane) { pn.Indicators = list })
+			done++
+		}
+		if sym != "" || tf != "" {
+			s.editPane(st, p, func(pn *state.Pane) {
+				if sym != "" && str0(pn.Symbol) != sym {
+					putSymbol(pn, sym)
+					done++
+				}
+				if tf != "" && str0(pn.TF) != tf {
+					v := tf
+					pn.TF = &v
+					done++
+				}
+			})
+		}
+		n, b := 0, 0
+		if len(part.Changes) > 0 {
+			n, b = s.tryDrawings(st, p, part.Symbol, part.Changes, part.Scopes, back)
+			done, stopped = done+n, stopped+b
+		}
+		for sym, cs := range part.Others {
+			n, b = s.tryDrawings(st, p, sym, cs, part.Scopes, back)
+			done, stopped = done+n, stopped+b
+		}
+	})
+	return done, stopped
 }
 
 // undoKeys is the shortcuts of Undo and Redo on the system goos, from bindings: ⌘Z and ⌘Y on a Mac, as

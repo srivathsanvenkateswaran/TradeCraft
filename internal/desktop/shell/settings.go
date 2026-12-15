@@ -71,6 +71,9 @@ type settingsValues struct {
 	LegendVolume            bool // Status line › Volume: the volume's value in the legend's line of prices
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int // percent
+	// SymbolLabels is the compare's setting, which the dialog has no control for: a chart template carries it
+	// and Apply defaults keeps it.
+	SymbolLabels bool
 }
 
 // defaultSettings is what a state without settings shows, and what the Template menu's Apply defaults
@@ -82,13 +85,14 @@ func defaultSettings() settingsValues {
 // chartSettingsOf is the dialog's part of a view.
 func chartSettingsOf(v view) settingsValues {
 	return settingsValues{UTC: v.UTC, Bars: v.Bars, LegendVolume: v.LegendVolume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
-		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom}
+		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels}
 }
 
 // preview puts the values on a view, but the number of bars, which waits until the dialog closes.
 func (sv settingsValues) preview(v *view) {
 	v.UTC, v.LegendVolume, v.VertGrid, v.HorzGrid = sv.UTC, sv.LegendVolume, sv.VertGrid, sv.HorzGrid
 	v.MarginTop, v.MarginBottom = sv.MarginTop, sv.MarginBottom
+	v.SymbolLabels = sv.SymbolLabels
 }
 
 // chartSettingsDialog is the Settings dialog.
@@ -281,6 +285,28 @@ func (s *Shell) saveSettings(was, now settingsValues, extra map[string]json.RawM
 			base := settingsLookOf(st)
 			s.editPane(st, s.shown.Pane, func(p *state.Pane) { writeLook(p, was, now, base) })
 		}
+		if len(extra) > 0 {
+			// The keys the desktop doesn't read: settings.look has them for the browser, and the chart's own look
+			// keeps them too.
+			s.editPane(st, s.shown.Pane, func(p *state.Pane) {
+				l := &state.Look{}
+				if p.Look != nil {
+					l = state.CloneLook(p.Look)
+				}
+				if l.Extra == nil {
+					l.Extra = map[string]json.RawMessage{}
+				}
+				for k, v := range extra {
+					if !desktopLookKeys[k] {
+						l.Extra[k] = v
+					}
+				}
+				p.Look = l
+				if lookEmpty(l) {
+					p.Look = nil
+				}
+			})
+		}
 		s.writeBrowserLook(st, extra)
 		if all {
 			s.copyLook(st)
@@ -345,7 +371,9 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 		d.template.Value = -1 // a menu of things to do, not a choice that stays
 		switch {
 		case pick == 0:
-			d.show(defaultSettings())
+			v := defaultSettings()
+			v.SymbolLabels = d.draft.SymbolLabels
+			d.show(v)
 			d.extra = nil
 			changed = true
 		case pick == 1:

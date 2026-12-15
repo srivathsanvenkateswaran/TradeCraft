@@ -47,6 +47,8 @@ type templateDialog struct {
 	done  func(name string, symbol, interval bool)
 	// verb is Ok's label for a name that is free, and replace for one that is taken.
 	verb string
+	// refuse is a dialog that can't replace: a taken name is refused and Ok stays off (a rename).
+	refuse bool
 }
 
 // Lengths of the dialog, in dp (P).
@@ -72,7 +74,7 @@ func (s *Shell) askTemplateName(title, verb, start string, boxes bool, taken fun
 		s.initTemplateDialog()
 	}
 	d.dialog.Title, d.verb = title, verb
-	d.boxes, d.focus, d.slot, d.taken, d.done = boxes, true, s.slot, taken, done
+	d.boxes, d.focus, d.slot, d.taken, d.done, d.refuse = boxes, true, s.slot, taken, done, false
 	d.symbol.Value, d.interval.Value = false, true
 	d.field.SetText(start)
 	d.field.SelectAll()
@@ -98,11 +100,12 @@ func (s *Shell) layoutTemplateDialog(gtx layout.Context) layout.Dimensions {
 	name, ok := templateName(d.field.Text())
 	taken := ok && d.taken != nil && d.taken(name)
 	label := d.verb
-	if taken {
+	if taken && !d.refuse {
 		label = "Replace"
 	}
-	if d.ok.Label != label || d.ok.Disabled == ok {
-		d.ok.Label, d.ok.Disabled = label, !ok
+	usable := ok && !(taken && d.refuse)
+	if d.ok.Label != label || d.ok.Disabled == usable {
+		d.ok.Label, d.ok.Disabled = label, !usable
 		gtx.Execute(op.InvalidateCmd{}) // the foot is laid out before the body
 	}
 	d.symbol.Changed(gtx)
@@ -111,7 +114,7 @@ func (s *Shell) layoutTemplateDialog(gtx layout.Context) layout.Dimensions {
 	switch {
 	case d.field.Escaped(gtx), d.cancel.Clicked(gtx):
 		d.dialog.Close(&s.host)
-	case (d.ok.Clicked(gtx) || entered) && ok:
+	case (d.ok.Clicked(gtx) || entered) && usable:
 		done, sym, tf, sl := d.done, d.symbol.Value && d.boxes, d.interval.Value && d.boxes, d.slot
 		d.dialog.Close(&s.host)
 		if done != nil {
@@ -128,7 +131,11 @@ func (s *Shell) layoutTemplateDialog(gtx layout.Context) layout.Dimensions {
 	if taken {
 		y += dp(templateNoteGap)
 		t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		y += th.Wrapped(gtx, "A template has that name. Ok replaces it.", kit.Body, th.Muted).Size.Y
+		note := "A template has that name. Ok replaces it."
+		if d.refuse {
+			note = "A template has that name. Pick another."
+		}
+		y += th.Wrapped(gtx, note, kit.Body, th.Muted).Size.Y
 		t.Pop()
 	}
 	if d.boxes {

@@ -706,7 +706,7 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 			}
 			st.paletteFor, st.palette.Value = i, o.color
 			// A line has its width and style under the colours, as a drawing's does (stage 2's popup).
-			st.palette.Line, st.palette.NoOpacity = o.out.Kind != "histogram", true
+			st.palette.Line, st.palette.NoOpacity = o.out.Kind != "histogram" && !o.out.Dots, true
 			st.palette.Width, st.palette.Dash = o.width, o.dash
 			st.palette.Open(&s.host, &o.button)
 		}
@@ -887,7 +887,7 @@ func (s *Shell) layoutStyle(gtx layout.Context) int {
 		o.button.Label = o.out.Label + " colour"
 		o.button.Open = st.paletteFor == i && st.palette.IsOpen(&s.host)
 		s.settingsRow(gtx, y, o.out.Label, x, 0, func(gtx layout.Context) layout.Dimensions {
-			if o.out.Kind == "histogram" {
+			if o.out.Kind == "histogram" || o.out.Dots {
 				return kit.Swatch(gtx, th, &o.button, o.color)
 			}
 			return kit.SwatchStyled(gtx, th, &o.button, o.color, unit.Dp(o.width), o.dash)

@@ -123,6 +123,14 @@ func (s *Shell) newSlot() *slot {
 // dropped, so nothing of it lands on another chart.
 func (s *Shell) closeSlot(sl *slot) {
 	s.closeDialogsOf(sl)
+	// The Settings dialog stays through another window's change of the active chart, editing the chart it was
+	// opened for; it closes only with that chart.
+	if d := &s.chartSettings; d.previewing && d.slot == sl {
+		// Its OnClose writes nothing and syncs nothing: this runs inside a sync, whose views have the state's look
+		// again in place of the dialog's preview.
+		d.previewing = false
+		d.dialog.Close(&s.host)
+	}
 	s.queue.drop(sl)
 	s.within(sl, func() {
 		s.stopFeed()
@@ -227,12 +235,6 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 		s.picker.dialog.Close(&s.host)
 	}
 	s.closeTemplateDialog(sl)
-	if d := &s.chartSettings; d.previewing && d.slot == sl {
-		// Its OnClose writes nothing and syncs nothing: this runs inside a sync, whose views have the state's look
-		// again in place of the dialog's preview.
-		d.previewing = false
-		d.dialog.Close(&s.host)
-	}
 	if st := &s.cmpSettings; st.open && st.slot == sl {
 		st.cancelled = true
 		st.dialog.Close(&s.host)
