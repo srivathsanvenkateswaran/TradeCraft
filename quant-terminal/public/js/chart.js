@@ -2,6 +2,8 @@
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey } from "../lib/indicators.js";
 import {
+  barEnd,
+  mapToChart,
   parseTf,
   isIntraday,
   heikinAshi,
@@ -69,7 +71,12 @@ export const newUid = () =>
 // the point it starts from, so hiding a gap means making the point before it transparent and
 // parking the gap's points (invisibly) at the next real value.
 const CLEAR = "rgba(0,0,0,0)";
-function lineData(vals, breaks, timeAt, n) {
+function lineData(vals, breaks, timeAt, n, through) {
+  // A higher timeframe's line goes straight from value to value: the bars between them aren't in its data.
+  if (through) {
+    const at = vals.map((_, i) => i).filter((i) => !through[i]);
+    return lineData(at.map((i) => vals[i]), breaks && at.map((i) => breaks[i]), (k) => timeAt(at[k]), at.length);
+  }
   const out = [];
   const next = new Array(vals.length);
   let nv = NaN;
@@ -95,27 +102,6 @@ function histData(vals, colors, timeAt, n) {
     if (i >= n && !Number.isFinite(v)) continue;
     if (!Number.isFinite(v)) out.push({ time: timeAt(i) });
     else out.push(colors ? { time: timeAt(i), value: v, color: colors[i] } : { time: timeAt(i), value: v });
-  }
-  return out;
-}
-
-// Higher-timeframe values onto chart bars. A chart bar sees a higher-timeframe bar only once that
-// bar has finished, except inside the newest one, where it shows the still-forming value (as
-// TradingView does in real time).
-function mapToChart(res, hb, htf, cb, ctf) {
-  const hSec = parseTf(htf).seconds, cSec = parseTf(ctf).seconds;
-  const end = (j) => (j + 1 < hb.length ? hb[j + 1].time : hb[j].time + hSec);
-  const idx = new Array(cb.length).fill(-1);
-  let j = -1;
-  for (let i = 0; i < cb.length; i++) {
-    const cEnd = cb[i].time + cSec;
-    while (j + 1 < hb.length && end(j + 1) <= cEnd) j++;
-    idx[i] = j + 1 === hb.length - 1 && cb[i].time >= hb[hb.length - 1].time ? hb.length - 1 : j;
-  }
-  const out = {};
-  for (const [k, v] of Object.entries(res)) {
-    if (k === "markers") continue;
-    out[k] = Array.isArray(v) && v.length >= hb.length ? idx.map((x) => (x >= 0 ? v[x] : NaN)) : v;
   }
   return out;
 }
@@ -568,19 +554,19 @@ export class ChartPane {
       const h = this.mtf[ind.tf];
       if (!h) { this.loadMtf(ind.tf); return { pending: true }; }
       if (h.error) return { error: h.error };
-      let hb = h.bars;
+      let hb = h.bars, asOf = h.asked / 1000;
       if (this.replay && bars.length) {
         // replay: only higher-timeframe bars that had finished by the replayed bar
-        const cEnd = bars.at(-1).time + parseTf(this.cfg.tf).seconds, hs = parseTf(ind.tf).seconds;
-        hb = hb.filter((x, j) => (j + 1 < hb.length ? hb[j + 1].time : x.time + hs) <= cEnd);
+        asOf = barEnd(bars.at(-1).time, this.cfg.tf);
+        hb = hb.filter((x) => barEnd(x.time, ind.tf) <= asOf);
       }
       if (!hb.length) return {};
       const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf);
+      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, { wait: ind.tfWait !== false, asOf });
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
-      const vals = this.indResults[uid]?.[key];
+      const from = this.indResults[uid], vals = (from?.known || from)?.[key];
       if (!Array.isArray(vals)) return { error: "Its source indicator is missing" };
       const synth = bars.map((x, i) => { const v = vals[i]; return { ...x, open: v, high: v, low: v, close: v }; });
       return compute(ind.id, synth, { ...ind.params, source: "close" });
@@ -594,8 +580,9 @@ export class ChartPane {
     this.mtfLoading[tf] = true;
     try {
       if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
+      const asked = Date.now();
       const r = await api.candles(this.cfg.symbol, tf, 2000);
-      this.mtf[tf] = { bars: r.candles, at: Date.now() };
+      this.mtf[tf] = { bars: r.candles, at: Date.now(), asked };
     } catch (e) {
       this.mtf[tf] = { error: e.message, at: Date.now() };
     }
@@ -679,7 +666,7 @@ export class ChartPane {
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
           : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dash ? { lineStyle: LW.LineStyle[out.dash === "dotted" ? "Dotted" : "Dashed"] } : {}), ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
         const vals = res[out.key];
-        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n));
+        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.through));
         list.push(s);
       }
       if (parentPane === undefined)

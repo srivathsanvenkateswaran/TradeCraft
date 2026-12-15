@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"testing"
 
@@ -430,5 +431,48 @@ func TestLiveBarWithFewerLines(t *testing.T) {
 	c.AppendBar(b, []float64{7})
 	if v := c.Studies()[0].Series[0].Values; len(v) != 2001 || v[2000] != 7 {
 		t.Fatalf("the line's study has %d values", len(v))
+	}
+}
+
+// A higher timeframe's line goes through the bars without a value of their own, also when both the values beside the
+// view are out of it, and is cut at the view. A bar that should have a value and hasn't still ends it.
+func TestALineGoesThroughTheBarsBetweenItsValues(t *testing.T) {
+	const n, after = 400, 600
+	values, through := make([]float64, after), make([]bool, after)
+	for i := range values {
+		values[i], through[i] = nan, true
+	}
+	values[0], values[after-1] = 100, 160
+	st := line(values)
+	st.Series[0].Through = through
+	c, _ := studyChart(n, st)
+	f, s := &c.last, &c.studies[0].Series[0]
+	lo, hi := f.studyDrawn(after)
+	if lo <= 0 || hi >= after-1 {
+		t.Fatalf("values %d to %d are drawn: the view doesn't lie between the two", lo, hi)
+	}
+	var ops op.Ops
+	c.studyLine(&ops, f, s)
+	y := func(i int) float32 {
+		a, b := f.ps.Y(100), f.ps.Y(160)
+		return float32((a + (b-a)*float64(i)/(after-1)) * f.ratio)
+	}
+	got := c.batch.line
+	if len(got) != 2 {
+		t.Fatalf("%d points, want the line's two ends", len(got))
+	}
+	for k, i := range []int{lo, hi} {
+		x := float32(f.view.X(float64(i)) * f.ratio)
+		if math.Abs(float64(got[k].X-x)) > 0.5 || math.Abs(float64(got[k].Y-y(i))) > 0.5 {
+			t.Errorf("end %d is at %v, want %v,%v", k, got[k], x, y(i))
+		}
+	}
+	if a, b := c.studySpan(f, 0, math.Inf(1), math.Inf(-1)); a != 100 || b != 160 {
+		t.Errorf("the scale sees %v to %v of it", a, b)
+	}
+	s.Through[(lo+hi)/2] = false
+	c.studyLine(&ops, f, s)
+	if len(c.batch.pieces) != 0 {
+		t.Errorf("a line over a bar that has no value: %d pieces", len(c.batch.pieces))
 	}
 }

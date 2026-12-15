@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"time"
 
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
@@ -54,6 +55,7 @@ type Result struct {
 	Lines        []Line
 	Colors       []string // histogram colours by bar
 	Breaks       []bool   // a line starts again at bar i
+	Through      []bool   // a line goes through bar i, which has no value of its own (OnChart)
 	Extend       int      // how many values the lines have past the last bar
 	Levels       []float64
 	NoAutoscale  bool
@@ -72,17 +74,27 @@ type Result struct {
 // runs again when the bars have come.
 type MTF func(tf string) (bars []series.Candle, err error, ready bool)
 
+// AsOf is the moment, in Unix seconds, MTF's bars of tf are from: the last one of them has closed only when it
+// ended by then. It is asked before the bars are.
+type AsOf func(tf string) int64
+
 const missingSource = "Its source indicator is missing"
 
-// Run computes specs on bars, the bars the chart type shows, as chart.js's renderIndicators does. An
+// Run is RunAsOf with another timeframe's bars from now.
+func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF, each func()) ([]Result, error) {
+	return RunAsOf(ctx, lib, specs, bars, chartTf, mtf, func(string) int64 { return time.Now().Unix() }, each)
+}
+
+// RunAsOf computes specs on bars, the bars the chart type shows, as chart.js's renderIndicators does. An
 // indicator whose source is another's output ("ind:<uid>:<key>") is computed after it. One with a TF
-// other than the chart's is computed on mtf's bars and mapped back with MapToChart. A calc that fails
+// other than the chart's is computed on mtf's bars and mapped back with MapToChart; one built on
+// such an indicator reads the last value there was on each bar. A calc that fails
 // or panics gives that indicator Err and the others still run. Results are in the specs' order.
 //
-// Run stops before the next indicator once ctx is done (a newer run has started) and returns ctx's
+// RunAsOf stops before the next indicator once ctx is done (a newer run has started) and returns ctx's
 // error with no results, also when ctx ended while the last one was computed. each, when not nil, is
 // called after every indicator; the browser build uses it to yield to the page.
-func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF, each func()) ([]Result, error) {
+func RunAsOf(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF, asOf AsOf, each func()) ([]Result, error) {
 	out := make([]Result, len(specs))
 	computed := map[string]*ta.Result{} // chart.js's indResults, by uid
 	paneOf := map[string]int{}
@@ -136,7 +148,8 @@ func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chart
 			computed[sp.UID] = ta.NewResult()
 			return
 		}
-		res, pending, err := compute(lib, sp, bars, chartTf, mtf, computed)
+		on, pending, err := compute(lib, sp, bars, chartTf, mtf, asOf, computed)
+		res := on.Shown
 		delete(computed, sp.UID)
 		switch {
 		case pending:
@@ -146,7 +159,8 @@ func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chart
 			r.Err = err.Error()
 			return
 		}
-		computed[sp.UID] = res
+		computed[sp.UID] = on.Known
+		r.Through = on.Through
 		r.Lines, r.Extend = lines(d, sp, res, n)
 		r.Colors, r.Breaks = res.Colors, res.Breaks
 		if sp.Hidden {
@@ -234,31 +248,32 @@ func Order(specs []Spec) []int {
 
 // compute is chart.js's computeIndicator: on another timeframe's bars, on another indicator's output,
 // or on the chart's bars.
-func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, computed map[string]*ta.Result) (res *ta.Result, pending bool, err error) {
+func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, asOf AsOf, computed map[string]*ta.Result) (on OnChart, pending bool, err error) {
 	uid, key, onParent := sp.parentRef()
 	if sp.TF != "" && sp.TF != chartTf {
 		ht, err := series.ParseTf(sp.TF)
 		if err != nil {
-			return nil, false, err
+			return OnChart{}, false, err
 		}
 		ct, err := series.ParseTf(chartTf)
 		if err != nil {
-			return nil, false, err
+			return OnChart{}, false, err
 		}
 		if ht.Seconds < ct.Seconds {
-			return nil, false, fmt.Errorf("Pick a timeframe at or above the chart's (%s)", chartTf)
+			return OnChart{}, false, fmt.Errorf("Pick a timeframe at or above the chart's (%s)", chartTf)
 		}
 		if mtf == nil {
-			return nil, true, nil
+			return OnChart{}, true, nil
 		}
+		at := asOf(sp.TF)
 		hb, err, ready := mtf(sp.TF)
 		switch {
 		case !ready:
-			return nil, true, nil
+			return OnChart{}, true, nil
 		case err != nil:
-			return nil, false, err
+			return OnChart{}, false, err
 		case len(hb) == 0:
-			return ta.NewResult(), false, nil
+			return same(ta.NewResult()), false, nil
 		}
 		params := sp.Params
 		if onParent {
@@ -266,9 +281,9 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, co
 		}
 		res, err := call(lib, sp.ID, hb, params)
 		if err != nil {
-			return nil, false, err
+			return OnChart{}, false, err
 		}
-		return MapToChart(res, hb, sp.TF, bars, chartTf), false, nil
+		return MapToChart(res, hb, sp.TF, bars, chartTf, !sp.Live, at), false, nil
 	}
 	if onParent {
 		var vals []float64
@@ -277,7 +292,7 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, co
 			vals, ok = pr.Series[key]
 		}
 		if !ok {
-			return nil, false, errors.New(missingSource)
+			return OnChart{}, false, errors.New(missingSource)
 		}
 		synth := make([]series.Candle, len(bars))
 		for i, b := range bars {
@@ -289,11 +304,14 @@ func compute(lib Lib, sp Spec, bars []series.Candle, chartTf string, mtf MTF, co
 			synth[i] = b
 		}
 		res, err := call(lib, sp.ID, synth, withSource(sp.Params, "close"))
-		return res, false, err
+		return same(res), false, err
 	}
-	res, err = call(lib, sp.ID, bars, sp.Params)
-	return res, false, err
+	res, err := call(lib, sp.ID, bars, sp.Params)
+	return same(res), false, err
 }
+
+// same is a result on the chart's own bars.
+func same(res *ta.Result) OnChart { return OnChart{Shown: res, Known: res} }
 
 // call is lib.Compute with a panic turned into an error, as chart.js's try/catch around the calc.
 func call(lib Lib, id string, bars []series.Candle, params map[string]any) (res *ta.Result, err error) {

@@ -40,6 +40,9 @@ type Series struct {
 	Values []float64
 	Colors []color.NRGBA // HistogramSeries: a colour per value, or nil; the zero colour is Color
 	Breaks []bool        // LineSeries: a new piece of line starts at each true
+	// Through is, for a LineSeries, the bars without a value that the line goes through to its next one, as that
+	// of a higher timeframe whose values are on the bars that close it. It ends at any other bar without one.
+	Through []bool
 }
 
 // Study is an indicator as the chart draws it: its series, and how they are scaled.
@@ -265,6 +268,23 @@ func (s *Series) colorAt(i int) color.NRGBA {
 	return s.Color
 }
 
+// throughAt is whether the line goes through value i, which isn't there.
+func (s *Series) throughAt(i int) bool { return i < len(s.Through) && s.Through[i] }
+
+// beside is the value next to i in direction d (-1 or 1), over the ones the line goes through, and whether the
+// line reaches it.
+func (s *Series) beside(i, d, n int) (int, bool) {
+	for i += d; i >= 0 && i < n; i += d {
+		if finite(s.Values[i]) {
+			return i, true
+		}
+		if !s.throughAt(i) {
+			break
+		}
+	}
+	return 0, false
+}
+
 // studyDrawn is the values of a series with n of them that f draws: from the first bar drawn to one
 // past the plot's right edge, which can be after the last bar. lo > hi when there are none.
 func (f *frame) studyDrawn(n int) (lo, hi int) {
@@ -296,6 +316,16 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 			for _, v := range sr.Values[min(f.lo, n):min(right+1, n)] {
 				if finite(v) {
 					lo, hi, seen = math.Min(lo, v), math.Max(hi, v), true
+				}
+			}
+			if !seen && len(sr.Through) > 0 && n > 0 {
+				// The line crosses the view between two values outside it.
+				at := min(f.lo, n-1)
+				a, okA := sr.beside(at, -1, n)
+				b, okB := sr.beside(at, 1, n)
+				if okA && okB {
+					va, vb := sr.Values[a], sr.Values[b]
+					lo, hi = math.Min(lo, math.Min(va, vb)), math.Max(hi, math.Max(va, vb))
 				}
 			}
 			if sr.Kind == HistogramSeries && seen {

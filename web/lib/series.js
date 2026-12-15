@@ -363,3 +363,67 @@ export function pointFigure(bars, box = 0, reversal = 3) {
     boxes: Math.round((k.hi - k.lo) / B) + 1, box: B, dir: k.dir,
   }));
 }
+
+// When the bar that opens at t ends: its interval later, a month by the calendar.
+export function barEnd(t, tf) {
+  const { n, unit, seconds } = parseTf(tf);
+  if (unit !== "M") return t + seconds;
+  const d = new Date(t * 1000);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.getTime() / 1000;
+}
+
+// Values computed on higher-timeframe bars hb put on the chart's bars cb, as TradingView's "Wait for timeframe
+// closes" says (support/solutions/43000591555). A higher bar's value arrives on the chart bar that closes it, and
+// no bar before that one ever has it. The last of hb has closed only when it ended by asOf (UTC seconds), the
+// moment hb is from; every other one has, as another follows it.
+// With wait a value is on that bar alone, and `through` marks the bars a line goes through to the next one.
+// Without it the bars up to the next one have it too, and the newest chart bar has the value that is still forming.
+// `known` has the last value there was on each bar, which an indicator built on this one reads.
+// This is internal/desktop/indicators' MapToChart, and the two are tested on the same numbers.
+export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf } = {}) {
+  const slack = parseTf(htf).seconds >= 86400 ? 3600 : 0; // the day the clocks go back has 25 hours
+  const end = (j) => {
+    const e = barEnd(hb[j].time, htf),
+      next = hb[j + 1]?.time;
+    return next <= e + slack ? next : e; // a longer gap is a night, a weekend or a holiday
+  };
+  let closed = hb.length;
+  if (closed && end(closed - 1) > asOf) closed--;
+  const n = cb.length,
+    arrives = new Array(n).fill(-1), // the higher bar whose value arrives on each chart bar
+    on = new Array(n).fill(-1); // and on those its close falls on
+  for (let j = 0, next = 0; j < closed; j++) {
+    const e = end(j);
+    while (next < n && cb[next].time < e) next++;
+    const i = next - 1;
+    if (i >= 0 && cb[i].time >= hb[j].time) arrives[i] = on[i] = j;
+    else if (next < n) {
+      arrives[next] = j; // no chart bar inside it
+      if (i >= 0) on[next] = j;
+    }
+  }
+  let last = -1;
+  const known = arrives.map((j) => (last = j >= 0 ? j : last));
+  const spread = (idx, breaks) => {
+    const out = {};
+    for (const [k, v] of Object.entries(res)) {
+      if (k === "markers") continue;
+      const at = k === "breaks" ? breaks : idx;
+      out[k] =
+        Array.isArray(v) && v.length >= hb.length
+          ? at.map((x) => (x >= 0 ? v[x] : k === "breaks" ? false : NaN))
+          : v;
+    }
+    return out;
+  };
+  if (wait)
+    return {
+      ...spread(on, on),
+      through: on.map((j) => j < 0),
+      known: spread(known, arrives),
+    };
+  if (n && closed < hb.length && hb[closed].time < barEnd(cb[n - 1].time, ctf))
+    known[n - 1] = arrives[n - 1] = closed;
+  return spread(known, arrives);
+}
