@@ -104,6 +104,15 @@ func TestWebhooksAreTheHosts(t *testing.T) {
 	if w := tablet.do(s, "PATCH", "/api/alerts/"+c.ID, `{"notify":{"webhook":"set on the host","sound":"chime"}}`, "x-qt", "1"); w.Code != 200 || strings.Count(saved(), hook) != 2 || !strings.Contains(saved(), `"chime"`) {
 		t.Errorf("an edit of notify that leaves its webhook: %d %s; saved %s", w.Code, w.Body, saved())
 	}
+	// Nor how it is sent: plain text, or no notify at all, would change what the host's webhook gets.
+	tablet.do(s, "PATCH", "/api/alerts/"+c.ID, `{"notify":{"plainText":true,"sound":"bell"}}`, "x-qt", "1")
+	if strings.Contains(saved(), `"plainText":true`) {
+		t.Errorf("a paired browser set plainText: %s", saved())
+	}
+	tablet.do(s, "PATCH", "/api/alerts/"+c.ID, `{"notify":null}`, "x-qt", "1")
+	if strings.Count(saved(), hook) != 2 {
+		t.Errorf("a paired browser's notify null dropped the webhook: %s", saved())
+	}
 	for _, id := range []string{a.ID, b.ID, c.ID} {
 		if w := tablet.do(s, "DELETE", "/api/alerts/"+id, "", "x-qt", "1"); w.Code != 200 {
 			t.Errorf("removing: %d %s", w.Code, w.Body)

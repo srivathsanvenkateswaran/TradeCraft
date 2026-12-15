@@ -109,16 +109,26 @@ func checkWebhook(r *http.Request, body, was *backtest.Object) error {
 		return hostOnly(r, "set an alert's webhook")
 	}
 	body.Delete("webhook")
+	if !body.Has("notify") {
+		return nil
+	}
 	n, ok := backtest.Prop(body, "notify").(*backtest.Object)
 	if !ok {
-		return nil
+		n = backtest.NewObject() // notify null: the host's webhook and how it is sent stay
+		body.Set("notify", n)
 	}
 	if w := backtest.Prop(n, "webhook"); backtest.Truthy(w) && w != webhookSet {
 		return hostOnly(r, "set an alert's webhook")
 	}
+	// The webhook and whether it gets plain text are the host's: they are put back from the alert as it is.
 	n.Delete("webhook")
-	if old := backtest.Prop(backtest.Prop(was, "notify"), "webhook"); backtest.Truthy(old) {
-		n.Set("webhook", old)
+	n.Delete("plainText")
+	old := backtest.Prop(was, "notify")
+	if w := backtest.Prop(old, "webhook"); backtest.Truthy(w) {
+		n.Set("webhook", w)
+	}
+	if pt := backtest.Prop(old, "plainText"); pt != backtest.Undefined {
+		n.Set("plainText", pt)
 	}
 	return nil
 }
