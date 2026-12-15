@@ -91,9 +91,31 @@ function Assert([bool]$ok, [string]$what) {
     $script:failed += $what
 }
 
+# Waits until no program but TradeCraft has used the installed files for twenty seconds. GitHub's runner has a
+# monitor (provjobd.exe) that now and then reads a program that has started, for a second or two. An msiexec in
+# that moment has the Restart Manager close the monitor with TradeCraft, as a user of the same files, and the
+# runner goes with it: the job hangs until its time limit and leaves no log.
+function Wait-FilesUnused {
+    if (-not (Test-Path $folder)) { return }
+    $files = @(Get-ChildItem -File $folder | ForEach-Object FullName)
+    $start = $last = Get-Date
+    $seen = @{}
+    while (((Get-Date) - $last).TotalSeconds -lt 20) {
+        if (((Get-Date) - $start).TotalSeconds -gt 180) { throw "FAILED: other programs keep using the installed files: $($seen.Keys -join ', ')" }
+        foreach ($u in [TradeCraft.RestartManager]::Users($files)) {
+            if ($script:running -and $u.Pid -eq $script:running.Id) { continue }
+            $last = Get-Date
+            if (-not $seen[$u.Name]) { Write-Host ('{0} uses the installed files, {1:n1} s into the wait' -f $u.Name, ($last - $start).TotalSeconds) }
+            $seen[$u.Name] = $true
+        }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 # Runs msiexec and returns its exit code. A dialog that waits for an answer would hang a silent upgrade, so
 # it has three minutes.
 function Invoke-Msi([string]$what, [string]$arguments) {
+    Wait-FilesUnused
     $log = Join-Path $Logs "$what.log"
     $p = Start-Process msiexec.exe -PassThru -ArgumentList "$arguments /l*v `"$log`""
     $null = $p.Handle # else ExitCode is empty
@@ -103,13 +125,12 @@ function Invoke-Msi([string]$what, [string]$arguments) {
         throw "FAILED: $what has not ended in three minutes; the end of its log is above"
     }
     Write-Host "$what ended with $($p.ExitCode)"
-    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Microsoft-Windows-RestartManager'; StartTime = $p.StartTime } -ErrorAction Ignore | ForEach-Object { Write-Host "RMEVENT $($_.Id) $($_.Message)" }
     $p.ExitCode
 }
 
 # TradeCraft's uninstall entries, each with the hive it is in. Call it as @(Get-Entries). Windows Installer
-# lists a per-user package under HKLM when an elevated administrator installs it, as the runner's user is,
-# and under HKCU for a user without those rights, which the last part of the test checks.
+# lists this per-user package under HKLM, both for the runner's administrator and for the standard user in the
+# last part of the test.
 function Get-Entries {
     foreach ($key in 'HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft') {
         foreach ($k in Get-ChildItem "$key\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore) {
@@ -140,16 +161,6 @@ function Assert-Installed([string]$version) {
     Assert (-not (Test-Path (Join-Path $folder 'portable.txt'))) 'the installed copy is not portable'
 }
 
-# The programs other than TradeCraft that the Restart Manager would close for the files in the program folder.
-function Get-OtherUsers([int]$own) {
-    foreach ($u in [TradeCraft.RestartManager]::Users(@(Get-ChildItem -File $folder | ForEach-Object FullName))) {
-        if ($u.Pid -ne $own) {
-            $path = (Get-Process -Id $u.Pid -ErrorAction Ignore).Path
-            "$($u.Name) (type $($u.Type), $path)"
-        }
-    }
-}
-
 # Starts the installed app on a home of its own with two windows, one of them with a layout whose changes
 # are not saved. Such a window refuses an ordinary close and asks.
 function Start-App([string]$name) {
@@ -169,20 +180,16 @@ function Start-App([string]$name) {
         -RedirectStandardError (Join-Path $Logs "app-$name.log") -RedirectStandardOutput (Join-Path $Logs "app-$name.out.log")
     $null = $p.Handle
     $script:running = $p
-    $started = Get-Date
-    $deadline = $started.AddSeconds(60)
+    $deadline = (Get-Date).AddSeconds(60)
     while ([TradeCraft.Windows]::Visible($p.Id) -lt 2 -or -not (Test-Path (Join-Path $data 'tradecraft-app.json'))) {
         if ($p.HasExited -or (Get-Date) -gt $deadline) {
             Get-Content (Join-Path $Logs "app-$name.log") | Out-Host
             Get-ChildItem $data | Format-Table Name, Length | Out-Host
             throw "FAILED: TradeCraft shows $([TradeCraft.Windows]::Visible($p.Id)) windows, want two (has it exited: $($p.HasExited))"
         }
-        foreach ($u in Get-OtherUsers $p.Id) { Write-Host ("HOLDER {0:n0} ms {1}" -f ((Get-Date) - $started).TotalMilliseconds, $u) }
+        Start-Sleep -Milliseconds 250
     }
-    $quiet = Get-Date
-    while (((Get-Date) - $quiet).TotalSeconds -lt $env:QUIET) {
-        foreach ($u in Get-OtherUsers $p.Id) { $quiet = Get-Date; Write-Host ("HOLDER {0:n0} ms {1}" -f ((Get-Date) - $started).TotalMilliseconds, $u) }
-    }
+    Start-Sleep -Seconds 2 # some frames
     Write-Host "TradeCraft runs as $($p.Id) with two windows, one with unsaved changes"
     @{ Process = $p; Data = $data.FullName; Name = $name }
 }
@@ -276,6 +283,7 @@ try {
     $r.Entries = @('HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft' |
         ForEach-Object { Get-ChildItem "$_\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore } |
         Where-Object { $_.GetValue('DisplayName') -eq 'TradeCraft' } | ForEach-Object { $_.Name })
+    Start-Sleep -Seconds 20 # the runner's monitor: see Wait-FilesUnused
     $r.Uninstall = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /l*v `"$log-uninstall.log`"").ExitCode
     $r.Left = Test-Path $exe
 } catch { $r.Error = "$_" }
