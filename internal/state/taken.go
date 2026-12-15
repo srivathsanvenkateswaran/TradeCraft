@@ -123,7 +123,7 @@ func (l *ledger) write(file string) {
 	}
 	b, _ := json.Marshal(out) // no error: numbers and strings
 	tmp := file + "." + strconv.Itoa(os.Getpid()) + ".tmp"
-	err := os.WriteFile(tmp, b, 0o644)
+	err := os.WriteFile(tmp, b, 0o600)
 	if err == nil {
 		err = renameSoon(tmp, file)
 	}

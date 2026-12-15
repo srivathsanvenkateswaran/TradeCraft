@@ -320,3 +320,21 @@ func TestTheAnswerNamesLayoutsThatTheStoreMade(t *testing.T) {
 		t.Errorf("the second answer is %+v", taken)
 	}
 }
+
+// The file with the numbers is its owner's alone, as the state is: it has the ids of the pages.
+func TestTheTakenNumbersAreTheirOwners(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such bits")
+	}
+	delay(t, time.Hour)
+	dir := t.TempDir()
+	st := open(t, dir)
+	numbered(t, st, "p", 1, `{"tally":"1"}`)
+	st.Close()
+	for _, name := range []string{File, TakenFile} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v", name, info.Mode().Perm(), err)
+		}
+	}
+}

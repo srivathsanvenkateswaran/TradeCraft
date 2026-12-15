@@ -1023,7 +1023,7 @@ func (s *Store) writeInPlace(text []byte) error {
 			s.spare = append(s.spare, name)
 		}
 	}
-	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
@@ -1082,7 +1082,7 @@ func keepBad(file string, b []byte) error {
 
 // writeNew writes a whole file, or leaves none.
 func writeNew(name string, b []byte, flag int) error {
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|flag, 0o644)
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|flag, 0o600)
 	if err != nil {
 		return err
 	}
