@@ -1,0 +1,74 @@
+{
+  "layout": "1",
+  "watchlists": { "Main": ["NASDAQ:AAPL", "###TECH", "NASDAQ:MSFT"] },
+  "watchlistFlags": {
+    "red": ["NASDAQ:AAPL"],
+    "orange": [],
+    "green": ["NASDAQ:MSFT", "BINANCE:BTCUSDT"],
+    "blue": ["NYSE:IBM"],
+    "purple": [],
+    "cyan": ["NSE:RELIANCE"],
+    "pink": ["NASDAQ:TSLA"],
+    "x-unknown-colour": ["X"]
+  },
+  "screens": {
+    "s1": { "name": "Big caps", "filters": [{ "field": "marketCap", "op": ">", "value": 1e11 }], "x-unknown": 1 },
+    "s2": { "name": "Movers", "columns": ["close", "change"] }
+  },
+  "paper": {
+    "initial": 100000,
+    "cash": 98000.5,
+    "feePct": 0.05,
+    "positions": { "NASDAQ:AAPL": { "qty": 10, "avg": 195.05 } },
+    "orders": [],
+    "history": [],
+    "x-unknown": { "a": [1, { "b": null }] }
+  },
+  "settings": {
+    "theme": "dark",
+    "trading": {
+      "buySell": true,
+      "oneClick": false,
+      "execSound": "Chime",
+      "onlyRejections": false,
+      "positions": true,
+      "reverse": true,
+      "controls": "both",
+      "project": true,
+      "pnl": true,
+      "pnlPositions": "money",
+      "pnlBrackets": "percent",
+      "marks": true,
+      "markLabels": false,
+      "extended": true,
+      "align": "right",
+      "inSnapshots": false,
+      "x-unknown": { "a": [1, { "b": null }], "n": 1e21 }
+    },
+    "alerts": {
+      "lines": true,
+      "lineColor": "#ff9800",
+      "onlyActive": false,
+      "volume": 75,
+      "hideToasts": true,
+      "x-unknown": { "a": [1, { "b": null }], "n": 1e21 }
+    },
+    "events": {
+      "economic": true,
+      "onlyFuture": false,
+      "breaks": true,
+      "breaksColor": "#4caf50",
+      "news": false,
+      "newsNotify": true,
+      "earnings": true,
+      "dividends": false,
+      "splits": true,
+      "x-unknown": { "a": [1, { "b": null }], "n": 1e21 }
+    },
+    "extendedHours": true,
+    "adjust": false,
+    "barStoreGB": 2.5,
+    "x-unknown": { "a": [1, { "b": null }], "n": 1e21 }
+  },
+  "x-unknown": { "a": [1, { "b": null }], "n": 1e21 }
+}

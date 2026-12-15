@@ -507,6 +507,11 @@ func TestClone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// With stage 4's keys.
+	s4 := parse(t, string(read(t, "stage4.json")))
+	s.WatchlistFlags, s.Screens = s4.WatchlistFlags, s4.Screens
+	s.Settings.Trading, s.Settings.Alerts, s.Settings.Events = s4.Settings.Trading, s4.Settings.Alerts, s4.Settings.Events
+	s.Settings.ExtendedHours, s.Settings.Adjust, s.Settings.BarStoreGB = s4.Settings.ExtendedHours, s4.Settings.Adjust, s4.Settings.BarStoreGB
 	before := marshal(t, s)
 	c := s.Clone()
 	if !reflect.DeepEqual(s, c) {

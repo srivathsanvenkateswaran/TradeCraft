@@ -236,7 +236,8 @@ func (s *Store) PatchIf(origin string, patch map[string]json.RawMessage, drawing
 	return s.PatchFromIf(origin, "", patch, drawingsRev)
 }
 
-// Patch sets top-level keys and writes the file before it returns. A key replaces the stored one,
+// Patch sets top-level keys and writes the file before it returns. A patch that changes "paper" from
+// another origin than PaperOrigin is ErrPaperNotOurs. A key replaces the stored one,
 // except drawings and layouts: an object there replaces the lists of the symbols, or the layouts of the
 // ids, that it has, a member that is null is removed, and the other members stay. On a state with layouts
 // the mirror is derived again in the same change (DeriveMirror), and a patch of the mirror keys is
@@ -349,6 +350,12 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped, 
 	}
 	if len(patch) == 0 {
 		return nil, nil, nil
+	}
+	// The paper engine is the only writer of "paper". The account as it is passes, as a writer that carries
+	// it along unchanged changes nothing. No Update can change it meanwhile (see update), and a Patch holds
+	// writing.
+	if sent, ok := patch["paper"]; ok && by.Origin != PaperOrigin && paperChanged(parts["paper"], sent) {
+		return nil, nil, ErrPaperNotOurs
 	}
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
@@ -744,7 +751,8 @@ func mergeByKey(stored, sent json.RawMessage) json.RawMessage {
 //
 // On a state with layouts fn edits a layout, or the top-level "layout", "panes" and "active" and the
 // settings' two sync switches as on a state without: the store puts what fn changed there into the layout
-// that was open, and derives the mirror (SettleMirror).
+// that was open, and derives the mirror (SettleMirror). A change to "paper" from another origin than
+// PaperOrigin is logged and dropped, and the rest of the change stays.
 func (s *Store) Update(origin string, fn func(*State)) {
 	s.update(origin, fn)
 	s.tell()
@@ -765,6 +773,15 @@ func (s *Store) update(origin string, fn func(*State)) {
 	written := encode(s.state)
 	fields, extra := s.state.fields()
 	replaced := odd.lostIn(s.state, func(string) bool { return true })
+	if p := written["paper"]; p.err == nil && origin != PaperOrigin && paperChanged(s.parts["paper"], p.json) {
+		// Only the paper engine writes "paper" (see patchNow). Put back what was there; the rest of the
+		// change stays.
+		log.Printf("state: a change to \"paper\" from %q is dropped: %v", origin, ErrPaperNotOurs)
+		setMember(fields, extra, "paper", bytes.Clone(s.parts["paper"]))
+		if written["paper"] = (part{json: s.parts["paper"]}); s.parts["paper"] == nil {
+			delete(written, "paper")
+		}
+	}
 	for k, p := range written {
 		switch {
 		case p.err != nil:
