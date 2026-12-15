@@ -79,11 +79,7 @@ func init() {
 			return s.Market().Metrics(r.Context(), lastQuery(r, "symbol"))
 		})
 		s.api("GET /api/metrics/series", func(r *http.Request) (any, error) {
-			period := lastQuery(r, "period")
-			if period == "" {
-				period = "FQ"
-			}
-			return s.Market().MetricSeries(r.Context(), lastQuery(r, "symbol"), lastQuery(r, "metric"), period)
+			return s.Market().MetricSeries(r.Context(), lastQuery(r, "symbol"), lastQuery(r, "metric"), lastQuery(r, "period"))
 		})
 		s.api("GET /api/financials/v2", func(r *http.Request) (any, error) {
 			return s.Market().Financials(r.Context(), lastQuery(r, "symbol"), lastQuery(r, "period"))

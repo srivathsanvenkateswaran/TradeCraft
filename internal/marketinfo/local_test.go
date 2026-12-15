@@ -674,3 +674,18 @@ func TestACoinsFiguresAreItsOwn(t *testing.T) {
 		t.Errorf("%+v %+v", d, d.Missing)
 	}
 }
+
+// The desktop and the page get the same answers: a series without a period is the quarters', and a statement
+// that no source has says so once.
+func TestFundamentalsDefaults(t *testing.T) {
+	l, _ := localWith(t, secContact, "sec tickers", "sec facts")
+	s, err := l.MetricSeries(context.Background(), "US:AAPL", "total_revenue", "")
+	if err != nil || s.Period != "FQ" || len(s.Points) == 0 {
+		t.Errorf("%+v, %v", s, err)
+	}
+	l, _ = localWith(t, secContact)
+	f, err := l.Financials(context.Background(), "US:AAPL", "FY")
+	if err != nil || f.Missing == nil || strings.Count(f.Missing.Why, "No source answered") != 1 {
+		t.Errorf("%+v, %v", f.Missing, err)
+	}
+}

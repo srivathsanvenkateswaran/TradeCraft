@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"tradecraft/internal/httpx"
@@ -23,8 +24,24 @@ const (
 	fundamentalsAge = 24 * time.Hour
 )
 
+// forgotten counts each provider's removals: a fetch that began before one doesn't write after it.
+var forgotten = struct {
+	sync.Mutex
+	gen   map[string]int
+	swept map[string]time.Time // when each provider's folder was last swept
+}{gen: map[string]int{}, swept: map[string]time.Time{}}
+
+func generation(provider string) int {
+	forgotten.Lock()
+	defer forgotten.Unlock()
+	return forgotten.gen[provider]
+}
+
 func init() {
 	providers.OnForget(func(provider string) error {
+		forgotten.Lock()
+		forgotten.gen[provider]++
+		forgotten.Unlock()
 		httpx.Shared.ForgetPrefix(provider + ":panel:")
 		if dir := panelDir(provider); dir != "" {
 			return os.RemoveAll(dir)
@@ -58,15 +75,39 @@ func refCached[T any](provider, key string, ttl time.Duration, fn func() (T, err
 				}
 			}
 		}
+		gen := generation(provider)
 		v, err := fn()
 		if _, writable := providers.RefCache(); err == nil && file != "" && writable {
-			if b, err := json.Marshal(v); err == nil && os.MkdirAll(filepath.Dir(file), 0o700) == nil {
-				tmp := file + ".tmp"
-				if os.WriteFile(tmp, b, 0o600) == nil {
-					os.Rename(tmp, file)
+			if b, err := json.Marshal(v); err == nil {
+				// Under the lock that Forget's count takes, so that a removal can't come between the check and the write.
+				forgotten.Lock()
+				if forgotten.gen[provider] == gen && os.MkdirAll(filepath.Dir(file), 0o700) == nil {
+					tmp := file + ".tmp"
+					if os.WriteFile(tmp, b, 0o600) == nil {
+						os.Rename(tmp, file)
+					}
 				}
+				forgotten.Unlock()
+				sweep(provider, filepath.Dir(file))
 			}
 		}
 		return v, err
 	})
+}
+
+// sweep deletes provider's files that are past every lifetime, at most once a minute.
+func sweep(provider, dir string) {
+	forgotten.Lock()
+	if time.Since(forgotten.swept[provider]) < time.Minute {
+		forgotten.Unlock()
+		return
+	}
+	forgotten.swept[provider] = time.Now()
+	forgotten.Unlock()
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > fundamentalsAge {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }

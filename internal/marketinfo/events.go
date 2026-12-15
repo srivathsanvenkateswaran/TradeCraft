@@ -200,8 +200,11 @@ func earningsEvents(ctx context.Context, sym providers.Symbol, from, to time.Tim
 	}
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.ChartEvent, error){
 		"finnhub": func(ctx context.Context) ([]market.ChartEvent, error) {
-			rows, err := refCached("finnhub", "earnings:"+t+":"+from.Format("2006-01-02")+":"+to.Format("2006-01-02"), calendarAge, func() ([]market.CalendarRow, error) {
-				return providers.FinnhubEarnings(ctx, from, lastDay(to))
+			// Whole months, so that a chart scrolled a little asks nothing new.
+			mf := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
+			mt := time.Date(to.Year(), to.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+			rows, err := refCached("finnhub", "earnings:"+mf.Format("2006-01")+":"+mt.Format("2006-01"), calendarAge, func() ([]market.CalendarRow, error) {
+				return providers.FinnhubEarnings(ctx, mf, lastDay(mt))
 			})
 			var out []market.ChartEvent
 			for _, r := range rows {

@@ -92,6 +92,9 @@ func (l *Local) MetricSeries(ctx context.Context, symbol, metric, period string)
 	if i < 0 {
 		return market.MetricSeries{}, statusError(404, "There is no figure "+strconv.Quote(metric))
 	}
+	if period == "" {
+		period = "FQ"
+	}
 	if period != "FQ" && period != "FY" && period != "TTM" {
 		return market.MetricSeries{}, statusError(400, "The period is FQ, FY or TTM")
 	}
@@ -427,10 +430,12 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 	return out, nil
 }
 
-// missingError is what a chain that came to nothing says, as an error.
+// missingError is what a chain that came to nothing says, as an error: the resting source, else what failed.
 func (s served[T]) missingError() error {
-	m := s.missing("", "nothing answered", "")
-	return statusError(502, m.Why)
+	if len(s.rests) > 0 {
+		return statusError(503, s.missing("", "", "").Why)
+	}
+	return statusError(502, strings.TrimPrefix(strings.Join(s.failed, "; "), providers.NameOf("sec")+": "))
 }
 
 func noStatements(st []market.Statement) bool {

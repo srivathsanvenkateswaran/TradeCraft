@@ -105,7 +105,7 @@ func TestMarketOverHTTP(t *testing.T) {
 	want, _ := src.Details(ctx, "US:AAPL")
 	same("details", d, want, err)
 
-	nq := market.NewsQuery{Symbol: "US:AAPL", Category: "general", Before: at, Limit: 20}
+	nq := market.NewsQuery{Symbol: "US:AAPL", Category: "general", Before: at.Add(123456789), Limit: 20} // to the nanosecond, as the desktop pages
 	n, err := m.News(ctx, nq)
 	asked("news", nq)
 	wantN, _ := src.News(ctx, nq)
