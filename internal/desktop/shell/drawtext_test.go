@@ -377,3 +377,36 @@ func TestAnEmptyTextLeftWithEscCanBeDragged(t *testing.T) {
 		t.Errorf("wrote %v; the dragged Text was at %v, %v", drawingIDs(ds), *at.Time, *at.Price)
 	}
 }
+
+// Text typed in the open box is kept when the shell closes and when its tab is hidden, which lays out no frame
+// that would end the box; a new Text as well as a saved one.
+func TestTypedTextIsKeptWhenTheShellGoes(t *testing.T) {
+	for _, how := range []string{"close", "hide"} {
+		for _, made := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, new %v", how, made), func(t *testing.T) {
+				ts, _ := textShell(t, "old")
+				id := "X"
+				if made {
+					ts.armTool("text")
+					ts.w.Click(ts.inChart(0.4, 0.5))
+					ts.w.Frame()
+					id = ts.text.id
+				} else {
+					ts.openX(t)
+				}
+				ts.text.field.SetText("typed")
+				if how == "close" {
+					ts.Close()
+				} else {
+					ts.SetHidden(true)
+				}
+				if got, _ := ts.savedText(btc, id); got != "typed" {
+					t.Errorf("the saved text is %q", got)
+				}
+				if ts.text.open {
+					t.Error("the box is still open")
+				}
+			})
+		}
+	}
+}

@@ -220,11 +220,19 @@ func (s *Shell) textSelected(id string) {
 // the text is written to the box's own symbol without that, and the state's change is synced in the next
 // frame.
 func (s *Shell) endTextForView() {
-	sym := s.text.sym
-	s.endTextBox(true, func(steps ...step) {
-		s.editStepsOn(sym, func(fn func(st *state.State)) { s.cfg.State.Update(Origin, fn) }, steps...)
-	})
+	s.keepOpenText()
 	s.dropLeftText()
+}
+
+// keepOpenText ends the box with its text kept and without a sync: for endTextForView, and for a shell that closes
+// or whose tab is hidden, which lays out no frame that would end it (layoutTextBox).
+func (s *Shell) keepOpenText() {
+	s.within(s.cur(), func() { // the box is on the active chart
+		sym := s.text.sym
+		s.endTextBox(true, func(steps ...step) {
+			s.editStepsOn(sym, func(fn func(st *state.State)) { s.cfg.State.Update(Origin, fn) }, steps...)
+		})
+	})
 }
 
 // layoutTextBox lays the box out over the chart, where the chart last drew the drawing's text, and ends it

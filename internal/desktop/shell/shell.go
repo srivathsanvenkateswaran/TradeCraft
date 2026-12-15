@@ -462,7 +462,8 @@ func (s *Shell) showToasts() {
 	}
 }
 
-// Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
+// Close keeps the text typed in an open text box (keepOpenText) and what an open settings dialog shows on the chart
+// (keepOpenSettings). Then it stops the chart's
 // live feed, cancels the load, the sources check, the search, the indicators' run, the watchlist's symbol
 // checks and the quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
 // saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
@@ -475,6 +476,7 @@ func (s *Shell) Close() {
 			s.linkCrossGone()
 			s.link.leave()
 		}
+		s.keepOpenText()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
 		s.closeReplay()
 		for _, sl := range s.slots {
