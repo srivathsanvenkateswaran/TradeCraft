@@ -20,6 +20,8 @@ import (
 type Local struct {
 	// Now is the clock the calendars' weeks and the market's status are read by.
 	Now func() time.Time
+	// Zone is the user's time zone, whose Monday starts a calendar's default week; nil is the machine's.
+	Zone *time.Location
 	// Screener and Heatmap serve Screen and Heatmap (providers.Screen and providers.Heatmap).
 	Screener func(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error)
 	Heatmaps func(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPage, error)

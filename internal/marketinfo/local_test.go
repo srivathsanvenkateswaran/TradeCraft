@@ -604,3 +604,41 @@ func TestPanelsWaitBehindCharts(t *testing.T) {
 		t.Errorf("a caller that went away: %+v, %v", p, err)
 	}
 }
+
+// Forex Factory's file is this week's: another week says so. Date-only rows are whole days, not midnight UTC.
+func TestCalendarsSayWhatTheyCover(t *testing.T) {
+	l, _ := localWith(t, nil, "forex factory", "nasdaq earnings")
+	p, err := l.Calendar(context.Background(), market.CalendarQuery{Kind: market.EconomicCalendar,
+		From: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC), To: time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)})
+	if err != nil || p.Missing == nil || !strings.Contains(p.Missing.Why, "this week only") || p.Missing.Provider != "fred" {
+		t.Errorf("another week: %+v, %v", p.Missing, err)
+	}
+	p, err = l.Calendar(context.Background(), market.CalendarQuery{Kind: market.EarningsCalendar,
+		From: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)})
+	if err != nil || len(p.Rows) != 1 || !p.Rows[0].AllDay {
+		t.Errorf("earnings on a day: %+v, %v", p.Rows, err)
+	}
+	// Forex Factory's rows have their times.
+	p, _ = l.Calendar(context.Background(), market.CalendarQuery{Kind: market.EconomicCalendar,
+		From: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)})
+	if len(p.Rows) == 0 || p.Rows[0].AllDay {
+		t.Errorf("%+v", p.Rows)
+	}
+	// A date no calendar has is the request's fault.
+	for _, from := range []time.Time{time.Date(1066, 10, 14, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		if _, err := l.Calendar(context.Background(), market.CalendarQuery{Kind: market.EarningsCalendar, From: from}); err == nil {
+			t.Errorf("%v: no error", from)
+		}
+	}
+}
+
+// This week is the user's: early on Monday in India it is already the new week.
+func TestTheDefaultWeekIsTheUsers(t *testing.T) {
+	l, net := localWith(t, nil, "nasdaq earnings")
+	l.Zone, _ = time.LoadLocation("Asia/Kolkata")
+	l.Now = func() time.Time { return time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC) } // Monday 01:30 in India
+	l.Calendar(context.Background(), market.CalendarQuery{Kind: market.EarningsCalendar})
+	if a := strings.Join(net.askedOf("api.nasdaq.com/api/calendar/earnings"), " "); !strings.Contains(a, "date=2026-12-14") || strings.Contains(a, "date=2026-12-11") {
+		t.Errorf("asked %v", a)
+	}
+}

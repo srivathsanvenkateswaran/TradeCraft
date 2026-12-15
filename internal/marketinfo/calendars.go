@@ -26,13 +26,25 @@ const mostDays = 31
 // first.
 func (l *Local) Calendar(ctx context.Context, q market.CalendarQuery) (market.CalendarPage, error) {
 	ctx = panel(ctx, providers.PriorityScreener)
+	zone := l.Zone
+	if zone == nil {
+		zone = time.Local
+	}
 	from, to := q.From, q.To
+	now := l.now()
 	if from.IsZero() {
-		now := day(l.now())
-		from = now.AddDate(0, 0, -int(now.Weekday()+6)%7) // Monday
+		// This week's Monday where the user is.
+		local := now.In(zone)
+		y, m, d := local.Date()
+		from = time.Date(y, m, d-int(local.Weekday()+6)%7, 0, 0, 0, 0, zone).UTC()
 	}
 	if to.IsZero() || !to.After(from) {
 		to = from.AddDate(0, 0, 7)
+	}
+	for _, t := range []time.Time{from, to} {
+		if t.Year() < 1990 || t.After(now.AddDate(2, 0, 0)) {
+			return market.CalendarPage{}, statusError(400, "A calendar covers 1990 to two years from now")
+		}
 	}
 	if to.Sub(from) > mostDays*24*time.Hour {
 		to = from.AddDate(0, 0, mostDays)
@@ -58,9 +70,16 @@ func (l *Local) Calendar(ctx context.Context, q market.CalendarQuery) (market.Ca
 		return market.CalendarPage{}, statusError(400, "There is no calendar "+strconv.Quote(string(q.Kind))+": economic, earnings, dividends and ipo are.")
 	}
 	rows := make([]market.CalendarRow, 0, len(page.Rows))
+	fromDay, toDay := from.In(zone).Format("2006-01-02"), to.Add(-time.Nanosecond).In(zone).Format("2006-01-02")
 	for _, r := range page.Rows {
+		outside := r.Time.Before(from) || !r.Time.Before(to)
+		if r.AllDay {
+			// A whole day is in the span when its date is one of the span's days where the user is.
+			date := r.Time.UTC().Format("2006-01-02")
+			outside = date < fromDay || date > toDay
+		}
 		switch {
-		case r.Time.Before(from) || !r.Time.Before(to),
+		case outside,
 			len(q.Countries) > 0 && !slices.Contains(q.Countries, r.Country),
 			r.Impact < q.MinImpact,
 			len(q.Symbols) > 0 && !slices.Contains(q.Symbols, r.Symbol):
@@ -166,9 +185,24 @@ func economic(ctx context.Context, from, to time.Time) market.CalendarPage {
 			page.Fresh = providers.FreshnessOf("fred", providers.Economic, providers.Calendar)
 		}
 	}
+	inWeek := false
+	for _, r := range ff.value {
+		if !r.Time.Before(from) && r.Time.Before(to) {
+			inWeek = true
+			break
+		}
+	}
 	switch {
 	case ff.by == "":
 		page.Missing = ff.missing("This week's economic calendar", "Forex Factory's calendar didn't answer.", "")
+	case !inWeek:
+		why := "Forex Factory's file covers this week only."
+		if fred.by != "" {
+			why += " FRED's US release dates are shown."
+		} else {
+			why += " A free FRED key adds US releases' dates for other weeks."
+		}
+		page.Missing = lacking("Economic events of other weeks", why, "fred")
 	case fred.by == "":
 		page.Missing = fred.missing("Actual figures", "Forex Factory's file has forecasts and previous figures, not actual ones. "+
 			"A free FRED key adds US releases' dates and actual figures.", "fred")
@@ -229,7 +263,7 @@ func mergeFRED(rows []market.CalendarRow, releases []providers.ReleaseDate) []ma
 		if had {
 			continue
 		}
-		row := market.CalendarRow{Time: r.Date, Country: "US", Title: r.Name, Impact: known.impact}
+		row := market.CalendarRow{Time: r.Date, AllDay: true, Country: "US", Title: r.Name, Impact: known.impact}
 		if known.format != nil && r.Actual != nil {
 			row.Actual = known.format(*r.Actual)
 		}
@@ -272,6 +306,14 @@ func everyDay[T any](dates []string, fn func(date string) ([]T, error)) ([]T, er
 	return rows, nil
 }
 
+// allDay marks rows that have a date and no time.
+func allDay(rows []market.CalendarRow, err error) ([]market.CalendarRow, error) {
+	for i := range rows {
+		rows[i].AllDay = true
+	}
+	return rows, err
+}
+
 func noRows(rows []market.CalendarRow) bool { return len(rows) == 0 }
 
 // lastDay is the last day of [from, to), as the providers' inclusive ranges take it.
@@ -282,7 +324,7 @@ func earnings(ctx context.Context, from, to time.Time) market.CalendarPage {
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"finnhub": func(ctx context.Context) ([]market.CalendarRow, error) {
 			return refCached("finnhub", "earnings:"+span, calendarAge, func() ([]market.CalendarRow, error) {
-				return providers.FinnhubEarnings(ctx, from, lastDay(to))
+				return allDay(providers.FinnhubEarnings(ctx, from, lastDay(to)))
 			})
 		},
 		"nasdaq": func(ctx context.Context) ([]market.CalendarRow, error) {
@@ -294,7 +336,7 @@ func earnings(ctx context.Context, from, to time.Time) market.CalendarPage {
 				out := make([]market.CalendarRow, 0, len(es))
 				for _, e := range es {
 					t, _ := time.Parse("2006-01-02", e.Date)
-					row := market.CalendarRow{Time: t, Country: "US", Symbol: e.Symbol, Title: toString(or(e.Name, ""))}
+					row := market.CalendarRow{Time: t, AllDay: true, Country: "US", Symbol: e.Symbol, Title: toString(or(e.Name, ""))}
 					if n := num(e.EPSForecast); n != nil {
 						v := float64(*n)
 						row.EPSEstimate = &v
@@ -334,7 +376,7 @@ func dividends(ctx context.Context, from, to time.Time) market.CalendarPage {
 				}
 				out := make([]market.CalendarRow, 0, len(ds))
 				for _, d := range ds {
-					row := market.CalendarRow{Country: "US", Symbol: d.Symbol, Title: toString(or(d.Name, "")), ExDate: usDate(d.ExDate), PayDate: usDate(d.PayDate)}
+					row := market.CalendarRow{AllDay: true, Country: "US", Symbol: d.Symbol, Title: toString(or(d.Name, "")), ExDate: usDate(d.ExDate), PayDate: usDate(d.PayDate)}
 					row.Time = row.ExDate
 					if row.Time.IsZero() {
 						row.Time, _ = time.Parse("2006-01-02", d.Date)
@@ -360,7 +402,7 @@ func ipos(ctx context.Context, from, to time.Time) market.CalendarPage {
 	got := ask(ctx, chainOf(providers.USStock, providers.Calendar, true), map[string]func(context.Context) ([]market.CalendarRow, error){
 		"finnhub": func(ctx context.Context) ([]market.CalendarRow, error) {
 			return refCached("finnhub", "ipo:"+span, calendarAge, func() ([]market.CalendarRow, error) {
-				return providers.FinnhubIPOs(ctx, from, lastDay(to))
+				return allDay(providers.FinnhubIPOs(ctx, from, lastDay(to)))
 			})
 		},
 	}, nil)

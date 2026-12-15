@@ -100,6 +100,12 @@ func (l *Local) Events(ctx context.Context, symbol string, from, to int64, kinds
 	if err != nil {
 		return nil, err
 	}
+	// A span no source has is cut to one that can be asked: 1990 to a year from now.
+	from = max(from, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+	to = min(to, l.now().AddDate(1, 0, 0).Unix())
+	if to <= from {
+		return []market.ChartEvent{}, nil
+	}
 	want := func(k market.EventKind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
 	in := func(t int64) bool { return t >= from && t < to }
 	out := []market.ChartEvent{}

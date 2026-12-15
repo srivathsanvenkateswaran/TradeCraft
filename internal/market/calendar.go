@@ -29,11 +29,14 @@ type CalendarQuery struct {
 
 // CalendarRow is one event of a calendar: an economic release, a company's earnings, a dividend or an IPO.
 type CalendarRow struct {
-	Time    time.Time `json:"time"`
-	Country string    `json:"country,omitempty"`
-	Title   string    `json:"title,omitempty"`
-	Symbol  string    `json:"symbol,omitempty"`
-	Impact  int       `json:"impact,omitempty"` // 1 low, 2 medium, 3 high
+	Time time.Time `json:"time"`
+	// AllDay is a row with a date and no time (a FRED release, a company's earnings or dividend day): Time is
+	// that date at midnight UTC, and is shown as the date, whatever the reader's zone.
+	AllDay  bool   `json:"allDay,omitempty"`
+	Country string `json:"country,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Symbol  string `json:"symbol,omitempty"`
+	Impact  int    `json:"impact,omitempty"` // 1 low, 2 medium, 3 high
 	// Actual, Forecast and Previous are as published, units kept: "0.3%", "227K".
 	Actual   string `json:"actual,omitempty"`
 	Forecast string `json:"forecast,omitempty"`
