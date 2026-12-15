@@ -263,3 +263,19 @@ func TestAFailedAppendIsTakenBack(t *testing.T) {
 	put(t, s, btc, bars[10:])
 	check(t, s, btc, bars[0].Time, end, bars)
 }
+
+// A disk can show a file's new end with what another file had there. Its blocks are whole, and not ours.
+func TestAnotherFilesBlockIsNotRead(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	eth := Key{"binance", "BINANCE:ETHUSDT", "1m"}
+	bars := walk(at("2026-12-01 00:00"), 10, 60, 1)
+	put(t, s, btc, bars[:5])
+	put(t, s, eth, walk(bars[5].Time, 5, 60, 2))
+	name := monthFile(s, btc, "2026-12.bin")
+	b := append(readFile(t, name), readFile(t, monthFile(s, eth, "2026-12.bin"))[48:]...)
+	if err := os.WriteFile(name, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	end := bars[0].Time + 600
+	check(t, s, btc, bars[0].Time, end, bars[:5], [2]int64{bars[5].Time, end})
+}

@@ -1,0 +1,131 @@
+package barstore
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"tradecraft/internal/series"
+)
+
+// visionInterval is Binance Vision's name for each stored interval.
+var visionInterval = map[string]string{"1s": "1s", "1m": "1m", "1h": "1h", "1D": "1d"}
+
+// VisionFile is the name of Binance Vision's monthly file of klines, "BTCUSDT-1m-2024-01.zip". Its checksum
+// is in a file of that name with ".CHECKSUM" after it.
+func VisionFile(symbol, interval string, month time.Time) (string, error) {
+	name, ok := visionInterval[interval]
+	if !ok {
+		return "", fmt.Errorf("the bar store keeps no %q bars", interval)
+	}
+	if symbol == "" || strings.Trim(symbol, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+		return "", fmt.Errorf("%q isn't a symbol of Binance's", symbol)
+	}
+	return fmt.Sprintf("%s-%s-%s.zip", symbol, name, month.UTC().Format("2006-01")), nil
+}
+
+// ParseVision is the bars in one of Binance Vision's monthly files, in order. zipped is the file and checksum
+// what its .CHECKSUM file says: "<sha256 in hex>  <name of the file>". An error means that nothing of the
+// file should be used: it isn't the one the checksum is for, or a row isn't a bar of that month.
+//
+// The month can lack bars (Binance was down) and is complete otherwise, so WriteSpan of the whole month is
+// how to keep it.
+func ParseVision(zipped, checksum []byte, symbol, interval string, month time.Time) ([]series.Candle, error) {
+	name, err := VisionFile(symbol, interval, month)
+	if err != nil {
+		return nil, err
+	}
+	bars, err := parseVision(zipped, checksum, name, seconds[interval], monthOf(month.Unix()))
+	if err != nil {
+		return nil, fmt.Errorf("Binance Vision's %s: %w", name, err)
+	}
+	return bars, nil
+}
+
+func parseVision(zipped, checksum []byte, name string, sec int64, m month) ([]series.Candle, error) {
+	fields := strings.Fields(string(checksum))
+	if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != name {
+		return nil, errors.New("the checksum isn't this file's")
+	}
+	if sum := sha256.Sum256(zipped); !strings.EqualFold(fields[0], hex.EncodeToString(sum[:])) {
+		return nil, errors.New("the file doesn't have its checksum, so it didn't arrive whole")
+	}
+	z, err := zip.NewReader(bytes.NewReader(zipped), int64(len(zipped)))
+	if err != nil {
+		return nil, err
+	}
+	if want := strings.TrimSuffix(name, ".zip") + ".csv"; len(z.File) != 1 || z.File[0].Name != want {
+		return nil, fmt.Errorf("it doesn't hold %s alone", want)
+	}
+	f, err := z.File[0].Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	start, end := m.start(), (m + 1).start()
+	most := (end - start) / sec
+	r := csv.NewReader(io.LimitReader(f, (most+1)*400)) // a row has some 150 bytes
+	r.ReuseRecord = true
+	r.FieldsPerRecord = 12
+	var bars []series.Candle
+	for line := 1; ; line++ {
+		row, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if line == 1 && row[0] == "open_time" {
+			continue // the futures files name their columns, the spot ones don't
+		}
+		c, err := visionBar(row)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", line, err)
+		}
+		if c.Time < start || c.Time >= end || (c.Time-start)%sec != 0 {
+			return nil, fmt.Errorf("line %d: a bar at %d, which isn't in the month", line, c.Time)
+		}
+		if n := len(bars); n > 0 && bars[n-1].Time >= c.Time {
+			return nil, fmt.Errorf("line %d: a bar at %d after the one at %d", line, c.Time, bars[n-1].Time)
+		}
+		bars = append(bars, c)
+	}
+	if len(bars) == 0 {
+		return nil, errors.New("it has no bars")
+	}
+	return bars, nil
+}
+
+// visionBar is a row's first six columns: open time, open, high, low, close, volume in the base asset. The
+// time is in milliseconds, and since January 2025 in microseconds in the spot files.
+func visionBar(row []string) (c series.Candle, err error) {
+	t, err := strconv.ParseInt(row[0], 10, 64)
+	if err != nil {
+		return c, err
+	}
+	unit := int64(1e3)
+	if t >= 1e14 { // in milliseconds that is the year 5138
+		unit = 1e6
+	}
+	if t%unit != 0 {
+		return c, fmt.Errorf("%d isn't a whole second", t)
+	}
+	c.Time = t / unit
+	for i, v := range []*float64{&c.Open, &c.High, &c.Low, &c.Close, &c.Volume} {
+		if *v, err = strconv.ParseFloat(row[i+1], 64); err != nil {
+			return c, err
+		}
+	}
+	_, err = checked(place{sec: 1}, []series.Candle{c})
+	return c, err
+}
