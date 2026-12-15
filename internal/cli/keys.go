@@ -473,7 +473,7 @@ func (k keysHere) rows() (sourcesReply, error) {
 
 func (k keysHere) test(id string) (server.SourceRow, error) {
 	defer k.l.ask()()
-	return k.l.sources.Test(k.ctx, id)
+	return k.l.sources.Test(k.ctx, id, true)
 }
 
 func (k keysHere) set(id string, fields map[string]string) (server.SourceRow, error) {

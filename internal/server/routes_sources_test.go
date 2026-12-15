@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
@@ -105,7 +106,7 @@ func TestPutProbesAndAnswersTheRow(t *testing.T) {
 	code := 200
 	s := sourcesServer(t, func(r *http.Request) (int, string) { asked++; return code, `{"c":1}` })
 	w := host.do(s, "PUT", "/api/sources/finnhub", `{"fields":{"key":"`+madeUp+`"}}`, "x-qt", "1")
-	if r := rowOf(t, w.Body.Bytes()); w.Code != 200 || r.State != "works" || r.Fields[0].Masked != "Jw••••••••RiMt" || r.Fields[0].From != "store" || asked != 1 {
+	if r := rowOf(t, w.Body.Bytes()); w.Code != 200 || r.State != "works" || r.Fields[0].Masked != "Jw••••••••RiMt" || r.Fields[0].From != "file" || asked != 1 {
 		t.Errorf("%d %s, asked %d", w.Code, w.Body, asked)
 	}
 	// Kept in this folder's file, for its owner only.
@@ -220,7 +221,7 @@ func TestDeleteForgets(t *testing.T) {
 	var forgot []string
 	defer providers.OnForget(func(p string) error { forgot = append(forgot, p); return nil })()
 	w := host.do(s, "DELETE", "/api/sources/finnhub", "", "x-qt", "1")
-	if r := rowOf(t, w.Body.Bytes()); w.Code != 200 || r.State != "not-set" || r.Fields[0].Masked != "" || !slices.Equal(forgot, []string{"finnhub"}) {
+	if r := rowOf(t, w.Body.Bytes()); w.Code != 200 || r.State != "not-set" || r.Fields[0].Masked != "" || !slices.Equal(slices.Compact(slices.Clone(forgot)), []string{"finnhub"}) {
 		t.Errorf("%d %s, forgot %v", w.Code, w.Body, forgot)
 	}
 	if b, _ := os.ReadFile(filepath.Join(store.DataDir, keys.File)); bytes.Contains(b, []byte(madeUp)) {
@@ -328,11 +329,23 @@ func TestTheServerImportsFeedsOnce(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 	s := reopen(t, OpenKeys())
 	defer providers.SetKeys(nil)
-	a := rowsOf(t, &host, s)
-	i := slices.IndexFunc(a.Rows, func(r SourceRow) bool { return r.ID == "oanda" })
-	if f := a.Rows[i].Fields; f[0].From != "store" || f[1].Masked != "live" {
+	var f []SourceField
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		a := rowsOf(t, &host, s)
+		i := slices.IndexFunc(a.Rows, func(r SourceRow) bool { return r.ID == "oanda" })
+		f = a.Rows[i].Fields
+		if f[0].Masked == "" || f[1].Masked != "live" {
+			t.Fatalf("meanwhile the key isn't there: %+v", f)
+		}
+		if _, err := os.Stat(filepath.Join(store.DataDir, "feeds.json.imported")); err == nil && f[0].From == "file" {
+			break
+		}
+	}
+	if f[0].From != "file" {
 		t.Errorf("%+v", f)
 	}
+	time.Sleep(50 * time.Millisecond) // the line comes after the file is renamed
+	log.SetOutput(os.Stderr)
 	if !strings.Contains(logged.String(), "feeds.json.imported") || strings.Contains(logged.String(), madeUp) {
 		t.Errorf("logged %q", logged.String())
 	}

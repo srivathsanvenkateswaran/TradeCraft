@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"tradecraft/internal/instance"
@@ -19,10 +20,22 @@ import (
 // Sources is the user's keys beside the providers that take them: what Settings › Data, /api/sources and
 // `tradecraft keys` show and change. It gives a key out masked only. Who may change one is its callers' to
 // check (routes_sources.go), and so is the data folder's lock.
-type Sources struct{ keys *keys.Keys }
+type Sources struct {
+	keys *keys.Keys
+
+	// changing is held by a Set, a Remove and a login for as long as each changes the key: a login that is under way
+	// when the key is removed would else keep its token without it.
+	changing sync.Mutex
+
+	mu     sync.Mutex
+	tested map[string]time.Time // when each key was last tried
+}
+
+// testAgain is how old the last try of a key is before a browser on another machine can have it tried again.
+const testAgain = 30 * time.Second
 
 // NewSources is the sources with the keys in k.
-func NewSources(k *keys.Keys) *Sources { return &Sources{keys: k} }
+func NewSources(k *keys.Keys) *Sources { return &Sources{keys: k, tested: map[string]time.Time{}} }
 
 // SourceRow is one provider that takes a key, as the rows of /api/sources have it.
 type SourceRow struct {
@@ -50,7 +63,7 @@ type SourceField struct {
 	Secret  bool     `json:"secret"`
 	Options []string `json:"options,omitempty"`
 	Masked  string   `json:"masked"`
-	From    string   `json:"from,omitempty"` // "env", "store" or "feeds.json"
+	From    string   `json:"from,omitempty"` // "env", "store", "file" (secrets.json) or "feeds.json"
 	Env     string   `json:"env"`            // the variable that sets it
 }
 
@@ -61,7 +74,7 @@ type SourceUsage struct {
 	Limits []SourceLimit `json:"limits"`
 }
 
-// SourceLimit is one limit: n of what per seconds.
+// SourceLimit is one limit as the provider has it: n of what per seconds.
 type SourceLimit struct {
 	N    int    `json:"n"`
 	Per  int64  `json:"per"`
@@ -126,8 +139,11 @@ func (s *Sources) row(p providers.Provider) SourceRow {
 		what := "requests"
 		if l.Bytes {
 			what = "bytes"
+		} else if l.Symbols {
+			what = "symbols"
 		}
-		r.Usage.Limits = append(r.Usage.Limits, SourceLimit{N: l.N, Per: int64(l.Per / time.Second), What: what})
+		// The limiter keeps a burst and what comes after it together at the provider's number.
+		r.Usage.Limits = append(r.Usage.Limits, SourceLimit{N: l.N + l.Burst, Per: int64(l.Per / time.Second), What: what})
 		r.PerKey = r.PerKey || l.PerKey
 	}
 	if l, ok := providers.LoginOf(p); ok {
@@ -198,6 +214,15 @@ func (s *Sources) Set(ctx context.Context, id string, fields map[string]string) 
 			return SourceRow{}, Errorf(400, "%s's %s is one of: %s", providers.Declared(p).Name, f.Name, strings.TrimPrefix(strings.Join(f.Options, ", "), ", "))
 		}
 	}
+	s.changing.Lock()
+	for _, f := range p.Fields() {
+		v, from, _ := providers.KeyValue(id, f.Name)
+		if from == keys.FromFeeds && v != "" && !hasField(given, f.Name) && len(given) > 0 {
+			given[f.Name] = v // a key and its settings are read from one place: the rest moves with the field
+		}
+	}
+	unlock := sync.OnceFunc(s.changing.Unlock)
+	defer unlock()
 	for _, f := range p.Fields() {
 		if _, _, set := providers.KeyValue(id, f.Name); len(f.Options) == 0 && given[f.Name] == "" && (!set || hasField(given, f.Name)) {
 			return SourceRow{}, Errorf(400, "%s needs its %s", providers.Declared(p).Name, f.Label)
@@ -213,18 +238,28 @@ func (s *Sources) Set(ctx context.Context, id string, fields map[string]string) 
 		return SourceRow{}, Errorf(500, "%s", err.Error())
 	}
 	providers.KeyChanged(id)
-	return s.Test(ctx, id)
+	unlock()
+	return s.Test(ctx, id, true)
 }
 
 func hasField(m map[string]string, name string) bool { _, ok := m[name]; return ok }
 
-// Test asks the provider once whether the key works, and answers the row, which says so.
-func (s *Sources) Test(ctx context.Context, id string) (SourceRow, error) {
+// Test asks the provider once whether the key works, and answers the row, which says so. Every try is one of the
+// requests the key has, so for anybody but the host a key that was refused, or was tried a moment ago, isn't tried
+// again: the row has what came of it.
+func (s *Sources) Test(ctx context.Context, id string, host bool) (SourceRow, error) {
 	p, err := s.find(id)
 	if err != nil {
 		return SourceRow{}, err
 	}
-	if st := providers.KeyStateOf(p).State; st != providers.StateNotSet && st != providers.StateExpired {
+	st := providers.KeyStateOf(p).State
+	s.mu.Lock()
+	again := host || st != providers.StateRefused && st != providers.StateResting && time.Since(s.tested[id]) >= testAgain
+	if again {
+		s.tested[id] = time.Now()
+	}
+	s.mu.Unlock()
+	if again && st != providers.StateNotSet && st != providers.StateExpired {
 		if err := providers.ProbeKey(ctx, id); err != nil && ctx.Err() != nil {
 			return SourceRow{}, err
 		}
@@ -238,7 +273,13 @@ func (s *Sources) Remove(id string) (SourceRow, error) {
 	if err != nil {
 		return SourceRow{}, err
 	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	if !slices.Contains(s.keys.Providers(), id) {
+		// What a Set that was given up may have left in the store.
+		if err := s.keys.Remove(id); err != nil {
+			return SourceRow{}, Errorf(500, "%s", err.Error())
+		}
 		for _, f := range s.row(p).Fields {
 			switch f.From {
 			case keys.FromEnv:
@@ -249,34 +290,47 @@ func (s *Sources) Remove(id string) (SourceRow, error) {
 		}
 		return SourceRow{}, Errorf(404, "%s has no key to remove", providers.Declared(p).Name)
 	}
+	names := slices.Clone(providers.LoginFields(p))
+	for _, f := range p.Fields() {
+		names = append(names, f.Name)
+	}
 	forgot := providers.Forget(id)
-	if err := s.keys.Remove(id); err != nil {
+	if err := s.keys.Remove(id, names...); err != nil {
+		providers.KeyChanged(id)
 		return SourceRow{}, Errorf(500, "%s", err.Error())
 	}
 	providers.KeyChanged(id)
+	// Again, for what was fetched while the store took its time.
+	forgot = cmp.Or(providers.Forget(id), forgot)
 	if forgot != nil {
 		return SourceRow{}, Errorf(500, "The key is removed, but not all the data it fetched: %s", providers.RedactText(forgot.Error()))
 	}
 	return s.row(p), nil
 }
 
-// OpenKeys opens the key store of store.DataDir for Config.Keys, with the keys of its feeds.json moved into it
-// once. The caller holds the folder's lock: it is the only one writing the keys. What can't be read is logged,
-// and the store then has the environment's keys only.
+// OpenKeys opens the key store of store.DataDir for Config.Keys. It asks the credential store nothing, so that no
+// start waits for the user to unlock it. The caller holds the folder's lock: it is the only one writing the keys.
+// What can't be read is logged, and the store then has the environment's keys only.
 func OpenKeys() *keys.Keys {
 	k, err := keys.Open(keys.Options{DataDir: store.DataDir, ID: instance.DirID(store.DataDir)})
 	if err != nil {
 		log.Printf("%v", err)
 	}
-	moved, err := keys.ImportFeeds(k, store.DataDir)
+	return k
+}
+
+// importFeeds moves the keys of dir's feeds.json into k, once, while the server already answers: they serve from the
+// file until then, and the store may ask the user to unlock it first.
+func (s *Server) importFeeds(k *keys.Keys, dir string) {
+	moved, err := keys.ImportFeeds(k, dir)
 	if err != nil {
 		log.Printf("%v", err)
 	}
 	if len(moved) > 0 {
-		log.Printf("moved the keys in feeds.json (%s) into %s. The old file is feeds.json.imported: it still has them, and you can delete it",
+		log.Printf("moved the keys in feeds.json (%s) into %s. The old file is feeds.json.imported: it still has them. An older TradeCraft needs it under its old name, so delete it when you won't go back to one",
 			strings.Join(moved, ", "), BackendName(k.Backend()))
+		s.events.Broadcast("sources", struct{}{})
 	}
-	return k
 }
 
 // useKeys is New's: the providers read the process's keys, and with them it may write the providers' catalogues.
@@ -289,6 +343,16 @@ func (s *Server) useKeys() {
 	providers.SetKeys(k)
 	providers.SetRefCache(filepath.Join(store.DataDir, "cache", "ref"), s.cfg.Keys != nil)
 	s.sources = NewSources(k)
+	// The user unlocked the store after a request had stopped waiting for it: that provider's charts are asked anew.
+	k.OnLate(func(id string) {
+		if providers.Lookup(id) != nil {
+			providers.KeyChanged(id)
+			s.events.Broadcast("sources", struct{}{})
+		}
+	})
+	if s.cfg.Keys != nil {
+		go s.importFeeds(k, store.DataDir)
+	}
 	s.OnHealth(func(h map[string]any) {
 		ks := map[string]any{"backend": k.Backend()}
 		if err := k.Err(); err != nil {

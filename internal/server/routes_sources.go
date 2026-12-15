@@ -44,7 +44,7 @@ func init() {
 			return s.sources.Set(r.Context(), r.PathValue("id"), body.Fields)
 		})
 		s.api("POST /api/sources/{id}/test", func(r *http.Request) (any, error) {
-			return s.sources.Test(r.Context(), r.PathValue("id"))
+			return s.sources.Test(r.Context(), r.PathValue("id"), fromHost(r))
 		})
 		s.api("DELETE /api/sources/{id}", func(r *http.Request) (any, error) {
 			if err := hostOnly(r, "remove keys"); err != nil {
@@ -144,7 +144,10 @@ func (s *Sources) Login(ctx context.Context, id, answer string) (SourceRow, erro
 	if login == nil {
 		return SourceRow{}, Errorf(400, "%s has no daily login", providers.Declared(p).Name)
 	}
-	if _, err := login(ctx, answer); err != nil {
+	s.changing.Lock()
+	_, err = login(ctx, answer)
+	s.changing.Unlock()
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return SourceRow{}, err
 		}

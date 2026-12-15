@@ -173,7 +173,7 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
-	s.oauth.close()
+	s.oauth.stop()
 	hs.Shutdown(ctx)
 	select {
 	case <-checker:

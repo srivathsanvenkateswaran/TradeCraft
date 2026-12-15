@@ -29,9 +29,10 @@ var (
 
 // oauthListener is the listener, while there is one.
 type oauthListener struct {
-	mu sync.Mutex
-	hs *http.Server
-	ln net.Listener
+	mu   sync.Mutex
+	hs   *http.Server
+	ln   net.Listener
+	over bool // stop has run: the server is stopping
 }
 
 // address is where it listens, "" when it doesn't.
@@ -70,6 +71,11 @@ func (o *oauthListener) open(done func(ctx context.Context, address string) erro
 		go o.closeThis(hs, true)
 	})
 	o.mu.Lock()
+	if o.over {
+		o.mu.Unlock()
+		ln.Close()
+		return http.ErrServerClosed
+	}
 	o.hs, o.ln = hs, ln
 	o.mu.Unlock()
 	go func() {
@@ -104,6 +110,14 @@ func (o *oauthListener) close() {
 	if hs != nil {
 		o.closeThis(hs, false)
 	}
+}
+
+// stop is close for good: a login that asks for the listener later gets none.
+func (o *oauthListener) stop() {
+	o.mu.Lock()
+	o.over = true
+	o.mu.Unlock()
+	o.close()
 }
 
 func oauthPage(w http.ResponseWriter, status int, title, text string) {
