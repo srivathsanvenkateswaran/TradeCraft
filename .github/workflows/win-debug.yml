@@ -26,36 +26,79 @@ jobs:
           (cd cmd/tradecraft-desktop && go tool go-winres make --arch amd64 --product-version 0.1.0 --file-version 0.1.0.0)
           CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui" -o bin/tradecraft.exe ./cmd/tradecraft-desktop
           CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/console.exe ./cmd/tradecraft-desktop
-      - name: adapters
+      - name: pack
         shell: pwsh
         run: |
-          (Get-CimInstance Win32_OperatingSystem).Caption
-          Get-CimInstance Win32_VideoController | Format-Table Name, DriverVersion, CurrentHorizontalResolution
-          (Get-CimInstance Win32_ComputerSystem) | Format-List TotalPhysicalMemory, NumberOfLogicalProcessors
-      - name: one window, 10 s
+          mkdir logs | Out-Null
+          $wix = @(build/release/windows/get-wix.ps1 -Into "$env:RUNNER_TEMP/wix")[-1]
+          foreach ($v in '0.1.0-rc.1', '0.1.0') { build/release/windows/package.ps1 -Msi -Version $v -Arch x64 -Exe bin/tradecraft.exe -Out m -Wix $wix -BundleId io.github.srivathsanvenkateswaran.tradecraft }
+          @"
+          `$exe = "`$env:LOCALAPPDATA\Programs\TradeCraft\tradecraft.exe"
+          function App(`$h) {
+            mkdir `$h | Out-Null
+            `$script:p = Start-Process `$exe -PassThru -ArgumentList "-home `$h -port 0" -RedirectStandardError "logs\`$h.log" -RedirectStandardOutput "logs\`$h.out"
+            `$null = `$p.Handle; Start-Sleep 5; "started `$(`$p.Id) exited=`$(`$p.HasExited)"
+          }
+          function Msi(`$name, `$a) {
+            `$q = Start-Process msiexec.exe -PassThru -ArgumentList "`$a /l*v logs\`$name.log"; `$null = `$q.Handle
+            if (-not `$q.WaitForExit(60000)) { "msiexec hangs"; Get-Content -Tail 15 "logs\`$name.log"; `$q.Kill() } else { "msiexec `$(`$q.ExitCode)" }
+          }
+          function After { if (`$p.WaitForExit(10000)) { "app exit `$(`$p.ExitCode)" } else { "app still runs"; `$p.Kill() }; Get-Content "logs\`$args.log" }
+          "@ | Set-Content lib.ps1
+      - name: install rc
         timeout-minutes: 2
         shell: pwsh
         run: |
-          mkdir h1 | Out-Null
-          $p = Start-Process bin/tradecraft.exe -PassThru -ArgumentList '-home h1 -port 0' -RedirectStandardError e1.log -RedirectStandardOutput o1.log
-          1..10 | % { Start-Sleep 1; $p.Refresh(); $os = Get-CimInstance Win32_OperatingSystem; "$_ exited=$($p.HasExited) cpu=$($p.CPU) ws=$([int]($p.WorkingSet64/1MB))MB private=$([int]($p.PrivateMemorySize64/1MB))MB free=$([int]($os.FreePhysicalMemory/1KB))MB" }
-          if (-not $p.HasExited) { $p.Kill() }
-          Get-Content e1.log
-      - name: after the first window
+          . ./lib.ps1
+          Msi 'rc' "/i `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /qn"
+          & $exe -version | Out-String
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        run: echo alive
-      - name: two windows with a draft, 10 s
-        if: always()
+        with:
+          name: dbg-a-${{ matrix.os }}
+          path: logs
+          retention-days: 2
+      - name: start the installed app and kill it
         timeout-minutes: 2
         shell: pwsh
         run: |
-          mkdir h2/data | Out-Null
-          [IO.File]::WriteAllText("$PWD/h2/data/state.json", '{"settings":{"autosave":false},"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"opened":9},"B":{"name":"Beta","layout":"s","panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}],"active":0,"opened":5,"draft":{"layout":"s","panes":[{"symbol":"BINANCE:SOLUSDT","tf":"1h"}],"active":0}}}}')
-          [IO.File]::WriteAllText("$PWD/h2/data/desktop.json", '{"windows":[{"frame":[40,40,700,500],"mode":"windowed","tabs":[{"layout":"A"}],"active":0},{"frame":[120,120,700,500],"mode":"windowed","tabs":[{"layout":"B"}],"active":0}]}')
-          $p = Start-Process bin/tradecraft.exe -PassThru -ArgumentList '-home h2 -port 0' -RedirectStandardError e2.log -RedirectStandardOutput o2.log
-          1..10 | % { Start-Sleep 1; $p.Refresh(); $os = Get-CimInstance Win32_OperatingSystem; "$_ exited=$($p.HasExited) cpu=$($p.CPU) private=$([int]($p.PrivateMemorySize64/1MB))MB free=$([int]($os.FreePhysicalMemory/1KB))MB" }
-          if (-not $p.HasExited) { $p.Kill() }
-          Get-Content e2.log
-      - name: after the two windows
+          . ./lib.ps1
+          App 'k'; $p.Kill(); 'killed'
+      - name: upgrade qn while it runs
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          . ./lib.ps1
+          App 'q'; Msi 'qn' "/i `"$PWD\m\tradecraft-0.1.0-windows-x64.msi`" /qn /norestart"; After q
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        run: echo alive
+        with:
+          name: dbg-b-${{ matrix.os }}
+          path: logs
+          retention-days: 2
+      - name: upgrade passive while it runs
+        if: always()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          . ./lib.ps1
+          App 'p'; Msi 'passive' "/i `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /passive /norestart"; After p
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dbg-c-${{ matrix.os }}
+          path: logs
+          retention-days: 2
+      - name: uninstall while it runs
+        if: always()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          . ./lib.ps1
+          App 'u'; Msi 'un' "/x `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /qn /norestart"; After u
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dbg-d-${{ matrix.os }}
+          path: logs
+          retention-days: 2
