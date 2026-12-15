@@ -32,7 +32,14 @@ order the hand-written one had.
 | Alpaca (key) | US bars | live from IEX only (volume undercounted), live on `"feed": "sip"` | 180 a minute (200) |
 | Massive (key) | US bars; CME futures on a futures plan | end of day on `"plan": "stocks-basic"`, where it fills the background only; unknown on a key without a plan, which charts use as before | 5 a minute on the free plan |
 | OANDA (key) | forex, metals, your account's instruments | OANDA's own prices, not exchange data | 90 a second (100); the stream's 2 new connections a second come with the stream |
-| CoinGecko, Forex Factory, the news feeds | coin details, the economic calendar, headlines | minutes | 10 a minute; 2 per 5 minutes; the news feeds' 30 a minute isn't kept yet, as `internal/marketinfo` fetches them outside `httpx.Do` |
+| Finnhub (key) | US quotes, company and market news, the earnings and IPO calendars, basic and reported financials, US holidays; no chart or panel asks yet | live | 50 a minute and 25 a second (60 and 30). Its candles, economic calendar, dividends and splits are for paying users and never asked |
+| Tiingo (key) | US daily bars with dividends and splits, in the background only | end of day | 50 an hour, 1,000 a day, 500 distinct symbols and 1 GB a month |
+| FRED (key) | economic series as `FRED:` symbols, search, release dates with the figure published that day | as published | 60 a minute (no public number) |
+| SEC EDGAR (a contact) | US companies' filed figures | as filed | 8 a second (10) |
+| FMP (key) | US statements | end of day | 250 a day, 500 MB a month |
+| Upstox (key, daily login) | NSE and BSE bars, quotes, instruments | live | 40 a second, 450 a minute and 1,800 per half hour, with bursts that keep any window at the published 50, 500 and 2,000 |
+| Angel One (key, daily login) | the same, after Upstox | live | 2 a second, 150 a minute, 4,500 an hour, with bursts up to 3, 180 and 5,000 (from forum posts, not confirmed) |
+| CoinGecko, Forex Factory, the news feeds | coin details, the economic calendar, headlines | minutes | 10 a minute, or 90 a minute and 10,000 a month with a Demo key; 2 per 5 minutes; the news feeds' 30 a minute isn't kept yet, as `internal/marketinfo` fetches them outside `httpx.Do` |
 | CSV imports | your files | none said | not limited: read from disk |
 
 Every chart carries a `freshness` beside `provider` and `notes`: its kind (`live`, `live-partial`, `delayed`
@@ -70,6 +77,18 @@ one) refuses a request over it with the time it counts again; a provider that re
 (`X-RateLimit-Limit` and `X-RateLimit-Remaining`) raises ours to it. A `usage.json` that can't be read is
 kept as `usage.json.bad-<time>` and counting starts again.
 
+## Keys and daily logins
+
+The providers read a key through `providers.KeySource`, which the app sets to its key store (`internal/keys`) with `providers.SetKeys`, and `data/feeds.json` after it. The README's "Where keys are kept" says where that is. `secrets.json` is there with a credential store too: it lists which fields the store has, so a folder that never had a key asks the store nothing.
+
+A request with a key (`keyask.go`) follows no redirect, because Go's client would carry a header such as `X-Finnhub-Token`, or a URL in the Referer, to the other host. What it says of a failure is TradeCraft's own words: a provider's message may repeat the key. FRED and FMP take the key in the URL, which is redacted before it reaches a log, an error or a cache key.
+
+Upstox's access token ends at 03:30 India time whenever it was given, and Angel One's session is taken to last until midnight (not confirmed; a refusal ends it sooner). The token is stored beside the key with its end. Once it is over the provider leaves the chain, Yahoo serves, and the chart has a note and `fix: "upstox"`. A login on Upstox's page brings a `state` back that TradeCraft made for it, so an address from anywhere else is refused, and works once.
+
+Upstox's, Angel One's, OANDA's and Alpaca's instrument lists are fetched at most once a day into `data/cache/ref/<id>.json` by the process that holds the data folder's lock, and searched after the other sources. Removing a key deletes the list.
+
+What the new sources answer is written from their documentation: no key was at hand, so no request was made to them.
+
 ## History before the loaded bars
 
 Replay and compare ask for bars that opened before a time: `providers.CandlesBefore`, `GET /api/candles?end=`
@@ -90,6 +109,9 @@ documentation, as no key was at hand.
 | Yahoo | `period1` and `period2` (end), seconds | 1D, 1W, 1M: back to the first trade. 1h: 730 days. 2m to 30m: 60 days. 1m: 30 days | one window as long as the bars asked for take; 1m at most 8 days a request, so TradeCraft asks a week at a time, week after week, until it has them or reaches the 30 days | live: Yahoo answers "The requested range must be within the last 30 days" (60, 730) past each depth, "Only 8 days worth of 1m granularity data" past 8 days, and a 400 "Data doesn't exist" for a window before the first trade (taken as the start of the history). An end past the depth isn't asked for, and a window that reaches it has run out: both are what there is, with `reached` |
 | Alpaca (the user's key) | `end`, RFC 3339, a second before the end | US stocks and ETFs from 2016, every interval | 10,000 bars | documentation |
 | OANDA (the user's token) | `to`, RFC 3339, a second before the end | forex and CFDs from 2005 | 5,000 bars | documentation |
+| Upstox (the user's login) | the last day asked for, and the bars after the end dropped | daily from January 2000, minutes and hours from January 2022 | a month of 1m to 15m bars, 90 days of 30m and 1h, ten years of 1D | documentation |
+| Angel One (the user's login) | `todate` | not documented: it has run out after two empty windows | 30 days of 1m up to 1,900 of 1D | its own Python client |
+| FRED (the user's key) | not asked: a series comes whole | each series' first figure | the whole series | documentation |
 | CSV imports | | every bar in the file: they are sliced at the end | | |
 | Polygon (Massive, the user's key) | not asked | | | The free plan allows 5 requests a minute, which a few pages of replay use up; the data design keeps Massive out of interactive loads |
 | Kraken, BloFin, Nasdaq, Deriv, a Polygon future's front contract | not asked | what one load brings | | Kraken sends its last 720 bars; the others page differently or not at all |
