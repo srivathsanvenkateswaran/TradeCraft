@@ -9,6 +9,7 @@ name: release
 on:
   push:
     tags: ["v*"] # the first job refuses any tag that is not vX.Y.Z or vX.Y.Z-rc.N
+    branches: [app/stage-5-4-release] # TEMPORARY: the dry run before this pull request exists
   pull_request:
     paths:
       - .github/workflows/release.yml
