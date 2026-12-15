@@ -19,17 +19,21 @@ import (
 const File = "secrets.json"
 
 // secrets is secrets.json: which fields the credential store has, and the values of those that are in the
-// file because there is no store. Keys that a later version adds are kept.
+// file because there is no store. Left lists items that aren't used and may still be in the store. Keys that a later version adds are kept.
 type secrets struct {
 	Store map[string][]string          // provider → the fields the credential store has
+	Left  map[string][]string          // provider → the fields it may have, which a Remove takes out
 	Keys  map[string]map[string]string // provider → field → value
 	other map[string]json.RawMessage
 }
 
 func (s *secrets) clone() *secrets {
-	c := &secrets{Store: map[string][]string{}, Keys: map[string]map[string]string{}, other: s.other}
+	c := &secrets{Store: map[string][]string{}, Left: map[string][]string{}, Keys: map[string]map[string]string{}, other: s.other}
 	for p, f := range s.Store {
 		c.Store[p] = slices.Clone(f)
+	}
+	for p, f := range s.Left {
+		c.Left[p] = slices.Clone(f)
 	}
 	for p, f := range s.Keys {
 		c.Keys[p] = maps.Clone(f)
@@ -39,22 +43,41 @@ func (s *secrets) clone() *secrets {
 
 func (s *secrets) equal(o *secrets) bool {
 	return maps.EqualFunc(s.Store, o.Store, slices.Equal[[]string]) &&
+		maps.EqualFunc(s.Left, o.Left, slices.Equal[[]string]) &&
 		maps.EqualFunc(s.Keys, o.Keys, maps.Equal[map[string]string, map[string]string])
 }
 
+// has is whether a field is stored, in the store or in the file.
+func (s *secrets) has(provider, field string) bool {
+	return slices.Contains(s.Store[provider], field) || s.Keys[provider][field] != ""
+}
+
 // list notes that the credential store has a field.
-func (s *secrets) list(provider, field string) {
-	if !slices.Contains(s.Store[provider], field) {
-		s.Store[provider] = append(s.Store[provider], field)
-		slices.Sort(s.Store[provider])
+func (s *secrets) list(provider, field string) { add(s.Store, provider, field) }
+
+// unlist notes that it doesn't.
+func (s *secrets) unlist(provider, field string) { drop(s.Store, provider, field) }
+
+// leave notes that the store may have a field that isn't used.
+func (s *secrets) leave(provider, field string) {
+	drop(s.Store, provider, field)
+	add(s.Left, provider, field)
+}
+
+// unleave notes that it doesn't have it, or that it is in use again.
+func (s *secrets) unleave(provider, field string) { drop(s.Left, provider, field) }
+
+func add(m map[string][]string, provider, field string) {
+	if !slices.Contains(m[provider], field) {
+		m[provider] = append(m[provider], field)
+		slices.Sort(m[provider])
 	}
 }
 
-// unlist notes that it doesn't.
-func (s *secrets) unlist(provider, field string) {
-	s.Store[provider] = slices.DeleteFunc(s.Store[provider], func(f string) bool { return f == field })
-	if len(s.Store[provider]) == 0 {
-		delete(s.Store, provider)
+func drop(m map[string][]string, provider, field string) {
+	m[provider] = slices.DeleteFunc(m[provider], func(f string) bool { return f == field })
+	if len(m[provider]) == 0 {
+		delete(m, provider)
 	}
 }
 
@@ -78,7 +101,7 @@ func (s *secrets) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &top); err != nil {
 		return err
 	}
-	for name, dst := range map[string]any{"store": &s.Store, "keys": &s.Keys} {
+	for name, dst := range map[string]any{"store": &s.Store, "left": &s.Left, "keys": &s.Keys} {
 		if raw, ok := top[name]; ok {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				return err
@@ -97,6 +120,9 @@ func (s *secrets) MarshalJSON() ([]byte, error) {
 	}
 	if len(s.Store) > 0 {
 		top["store"] = s.Store
+	}
+	if len(s.Left) > 0 {
+		top["left"] = s.Left
 	}
 	if len(s.Keys) > 0 {
 		top["keys"] = s.Keys

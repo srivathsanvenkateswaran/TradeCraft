@@ -6,7 +6,11 @@
 // An item is one field of one provider, under the service "TradeCraft <data folder id>", so that two data
 // folders keep apart. secrets.json is there in both cases: it lists which fields the credential store has,
 // since the stores can't be asked for that everywhere, and a folder that never had a key asks the store
-// nothing.
+// nothing. It also lists the items that may still be in the store after a Set that was given up, so that a
+// Remove takes them out.
+//
+// A store may show the user a question and answer minutes later. It gets one call at a time, so it never shows
+// two, and nobody who wants a key waits longer than a moment: the answer is used when it comes.
 //
 // An environment variable TC_KEY_<PROVIDER>_<FIELD> wins over what is stored.
 //
@@ -37,6 +41,7 @@ import (
 const (
 	FromEnv   = "env"
 	FromStore = "store"
+	FromFile  = "file"       // secrets.json
 	FromFeeds = "feeds.json" // the providers' answer for a key that only data/feeds.json has
 )
 
@@ -54,6 +59,7 @@ type Options struct {
 	ID      string              // the data folder's id (instance.DirID(DataDir)), so two folders keep apart
 	Env     func(string) string // os.Getenv when nil
 	NoOS    bool                // never ask the credential store, as TC_KEY_STORE=file does
+	Patient bool                // Get waits for a user who has to unlock the store, as a command in a terminal can
 }
 
 // osStore is the operating system's credential store.
@@ -88,9 +94,10 @@ func AllowOSInTests() (restore func()) {
 	return func() { osInTests, available = was, wasAvailable }
 }
 
-// How long a call of the credential store may take. A Set may wait for the user to unlock the keychain.
+// How long a call of the credential store is waited for. A Set may wait for the user to unlock the keychain; a
+// Get has a chart or a starting app behind it.
 var (
-	getWait = 10 * time.Second
+	getWait = 1500 * time.Millisecond
 	setWait = 90 * time.Second
 )
 
@@ -107,30 +114,46 @@ type Keys struct {
 	service string
 	env     func(string) string
 	noOS    bool
+	patient bool
 	os      osStore
+	turn    chan struct{} // holds one element while a call of the store is under way
 
 	writing sync.Mutex // one Set or Remove at a time, taken before mu
 
 	saving sync.Mutex // one write of the file, taken after mu
 	closed bool       // Close has run (under saving)
 
-	mu      sync.Mutex
+	mu      sync.Mutex // never held during a call of the store
 	now     func() time.Time
 	doc     *secrets // secrets.json as it was last read or written
 	stamp   stamp    // of the file doc is
 	checked time.Time
-	broken  error             // secrets.json couldn't be read: nothing is written over it
-	cache   map[string]string // values read from the store, by item
-	missing bool              // the session has no credential store, as a call found out
-	down    time.Time         // the store isn't asked until then
-	err     error             // why, until a call works again
+	broken  error               // secrets.json couldn't be read: nothing is written over it
+	cache   map[string]string   // values read from the store, by item
+	reads   map[string]*reading // the reads that are under way or wait for their turn, by item
+	hung    int                 // calls that nobody waits for any more and that haven't come back
+	refused int                 // how many calls the store has refused
+	tries   map[string]int      // the number of the last Set or Remove of an item
+	missing bool                // the session has no credential store, as a call found out
+	down    time.Time           // the store isn't asked until then
+	err     error               // why, until a call works again
+	late    []func(provider string)
+}
+
+// reading is one read of the store. v and err are there once done is closed.
+type reading struct {
+	done chan struct{}
+	v    string
+	err  error
+	slow bool // somebody stopped waiting for it
 }
 
 // Open reads which keys dataDir has. It asks the credential store nothing. On an error (a secrets.json that
 // can't be read) the Keys are still usable: they have the environment's, and refuse to write.
 func Open(opt Options) (*Keys, error) {
-	k := &Keys{dir: opt.DataDir, service: "TradeCraft " + opt.ID, env: opt.Env, noOS: opt.NoOS, os: system,
-		now: time.Now, cache: map[string]string{}, doc: &secrets{}}
+	k := &Keys{dir: opt.DataDir, service: "TradeCraft " + opt.ID, env: opt.Env, noOS: opt.NoOS, patient: opt.Patient,
+		os: system, turn: make(chan struct{}, 1), now: time.Now, doc: &secrets{},
+		cache: map[string]string{}, reads: map[string]*reading{}, tries: map[string]int{}}
 	if k.env == nil {
 		k.env = os.Getenv
 		if testing.Testing() {
@@ -175,158 +198,347 @@ func (k *Keys) Err() error {
 	return k.err
 }
 
-// Get is a field's value and where it is from (FromEnv or FromStore).
+// OnLate has fn called when a value comes from the store that a Get had stopped waiting for: the user unlocked the
+// keychain. Not on the caller's goroutine.
+func (k *Keys) OnLate(fn func(provider string)) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.late = append(k.late, fn)
+}
+
+// Get is a field's value and where it is from (FromEnv, FromStore or FromFile).
 func (k *Keys) Get(provider, field string) (value, from string, ok bool) {
 	if v := strings.TrimSpace(k.env(EnvName(provider, field))); v != "" {
 		return v, FromEnv, true
 	}
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	if k.now().Sub(k.checked) >= recheck {
 		k.read()
 	}
-	v, ok := k.stored(provider, field)
-	if !ok {
+	inStore := slices.Contains(k.doc.Store[provider], field)
+	v, ok := k.doc.Keys[provider][field]
+	k.mu.Unlock()
+	if !inStore {
+		if !ok {
+			return "", "", false
+		}
+		return v, FromFile, true
+	}
+	if k.noOS {
+		return "", "", false
+	}
+	wait := getWait
+	if k.patient {
+		wait = setWait
+	}
+	v, err := k.osGet(item(provider, field), wait, false)
+	if err != nil {
 		return "", "", false
 	}
 	return v, FromStore, true
 }
 
-// stored is the value kept for a field, from the store or from the file (caller holds mu).
-func (k *Keys) stored(provider, field string) (string, bool) {
-	if !slices.Contains(k.doc.Store[provider], field) {
-		v, ok := k.doc.Keys[provider][field]
-		return v, ok
-	}
-	it := item(provider, field)
+// osGet reads an item from the credential store, at most once at a time, and waits for it at most wait. One that
+// is under way or has failed within the last minute isn't asked again, unless anew is set.
+func (k *Keys) osGet(it string, wait time.Duration, anew bool) (string, error) {
+	k.mu.Lock()
 	if v, ok := k.cache[it]; ok {
-		return v, true
+		k.mu.Unlock()
+		return v, nil
 	}
-	if k.noOS || k.now().Before(k.down) {
-		return "", false
+	if !anew && (k.hung > 0 || k.now().Before(k.down)) {
+		k.mu.Unlock()
+		return "", errSlow
 	}
-	v, err := k.osGet(it)
-	if err != nil {
-		return "", false
+	r := k.reads[it]
+	if r == nil {
+		r = &reading{done: make(chan struct{})}
+		k.reads[it] = r
+		go k.readItem(it, r, k.refused)
 	}
-	return v, true
+	k.mu.Unlock()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-r.done:
+		return r.v, r.err
+	case <-t.C:
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	select {
+	case <-r.done:
+		return r.v, r.err
+	default:
+	}
+	if !r.slow {
+		r.slow = true
+		k.hung++
+	}
+	k.fail(errSlow)
+	return "", errSlow
 }
 
-// osGet reads an item from the credential store and notes how that went (caller holds mu).
-func (k *Keys) osGet(it string) (string, error) {
-	v, err := within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
-	if err != nil {
-		if errors.Is(err, keyring.ErrNotFound) {
-			return "", err // removed by hand, in Keychain Access: not set
-		}
-		k.down = k.now().Add(downFor)
-		if k.err == nil {
-			k.err = fmt.Errorf("your keys can't be read: %s", describe(err))
-			log.Printf("%v", k.err)
-		}
-		return "", err
+// readItem is the read itself. refused is how many calls the store had refused when it was wanted: one more since
+// says that the user doesn't want to be asked again.
+func (k *Keys) readItem(it string, r *reading, refused int) {
+	k.turn <- struct{}{}
+	k.mu.Lock()
+	ask := k.refused == refused
+	k.mu.Unlock()
+	v, err := "", errRefused
+	if ask {
+		v, err = k.os.Get(k.service, it)
 	}
-	k.down, k.err, k.cache[it] = time.Time{}, nil, v
-	return v, nil
+	k.mu.Lock()
+	delete(k.reads, it)
+	if r.slow {
+		k.hung--
+	}
+	switch {
+	case err == nil:
+		k.down, k.err, k.cache[it] = time.Time{}, nil, v
+	case errors.Is(err, keyring.ErrNotFound): // removed by hand, in Keychain Access: not set
+		k.down, k.err = time.Time{}, nil
+	case ask:
+		k.refused++
+		k.fail(err)
+	}
+	r.v, r.err = v, err
+	close(r.done)
+	var tell []func(string)
+	if r.slow && err == nil {
+		tell = slices.Clone(k.late)
+	}
+	k.mu.Unlock()
+	<-k.turn
+	provider, _, _ := strings.Cut(it, "/")
+	for _, fn := range tell {
+		fn(provider)
+	}
+}
+
+// fail notes that the store didn't answer, and why, which is logged once (caller holds mu).
+func (k *Keys) fail(err error) {
+	k.down = k.now().Add(downFor)
+	if k.err == nil {
+		k.err = fmt.Errorf("your keys can't be read: %s", describe(err))
+		log.Printf("%v", k.err)
+	}
+}
+
+// change runs fn, which changes the store, when its turn comes, and waits for both at most setWait. After that the
+// answer is errSlow, and late is called once fn came back, in the same turn, with what it answered. When the wait
+// was over before the turn came, fn doesn't run and late gets errSlow. late's own answer, when it has one, runs
+// after the turn.
+func (k *Keys) change(fn func() error, late func(error) (after func())) error {
+	ch, gaveUp := make(chan error), make(chan struct{})
+	go func() {
+		k.turn <- struct{}{}
+		err := errSlow
+		select {
+		case <-gaveUp:
+		default:
+			err = fn()
+		}
+		select {
+		case ch <- err:
+			<-k.turn
+			return
+		case <-gaveUp:
+		}
+		after := late(err)
+		k.mu.Lock()
+		k.hung--
+		k.down = time.Time{}
+		k.mu.Unlock()
+		<-k.turn
+		if after != nil {
+			after()
+		}
+	}()
+	t := time.NewTimer(setWait)
+	defer t.Stop()
+	select {
+	case err := <-ch:
+		return err
+	case <-t.C:
+	}
+	k.mu.Lock()
+	k.hung++
+	k.mu.Unlock()
+	close(gaveUp)
+	return errSlow
 }
 
 // Set stores fields of provider; an empty value takes the field away. Each value is read back before Set
 // returns. When one can't be stored, the ones before it are put back as they were, and the error says why:
-// half of a new key pair would stop the old one.
+// half of a new key pair would stop the old one. A store that answers after Set gave up has its change undone.
 func (k *Keys) Set(provider string, fields map[string]string) error {
+	_, err := k.set(provider, fields, nil)
+	return err
+}
+
+// SetNew is Set for a provider that has no key yet, and leaves one that has it alone: a key is there when all the
+// need fields are stored. Its other fields, settings like a feed, stay as they are when they are stored.
+func (k *Keys) SetNew(provider string, need []string, fields map[string]string) (stored bool, err error) {
+	return k.set(provider, fields, need)
+}
+
+func (k *Keys) set(provider string, fields map[string]string, need []string) (bool, error) {
 	if !nameRe.MatchString(provider) {
-		return errors.New("that isn't a provider's name")
+		return false, errors.New("that isn't a provider's name")
 	}
 	clean := map[string]string{}
 	for f, v := range fields {
 		v = strings.TrimSpace(v)
 		switch {
 		case !nameRe.MatchString(f):
-			return fmt.Errorf("%s has no such field", provider)
+			return false, fmt.Errorf("%s has no such field", provider)
 		case len(v) > maxValue:
-			return fmt.Errorf("%s's %s is too long for a key (over %d bytes)", provider, f, maxValue)
+			return false, fmt.Errorf("%s's %s is too long for a key (over %d bytes)", provider, f, maxValue)
 		case !utf8.ValidString(v) || strings.ContainsFunc(v, unicode.IsControl):
-			return fmt.Errorf("%s's %s has characters a key can't have", provider, f)
+			return false, fmt.Errorf("%s's %s has characters a key can't have", provider, f)
 		}
 		clean[f] = v
 	}
 	k.writing.Lock()
 	defer k.writing.Unlock()
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	if err := k.writable(); err != nil {
-		return err
+	err := k.writable()
+	before, useOS := k.doc, k.hasOS()
+	k.mu.Unlock()
+	if err != nil {
+		return false, err
 	}
-	if k.hasOS() {
-		err := k.setOS(provider, clean)
-		if !errors.Is(err, errNoStore) {
-			return err
+	if len(need) > 0 {
+		if !slices.ContainsFunc(need, func(f string) bool { return !before.has(provider, f) }) {
+			return false, nil
 		}
-		k.missing = true
+		for f := range clean {
+			if !slices.Contains(need, f) && before.has(provider, f) {
+				delete(clean, f)
+			}
+		}
 	}
+	if useOS {
+		err := k.setOS(provider, clean, before)
+		if !errors.Is(err, errNoStore) {
+			return err == nil, err
+		}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.missing = k.missing || useOS
 	doc := k.doc.clone()
 	for f, v := range clean {
-		doc.unlist(provider, f)
+		if slices.Contains(doc.Store[provider], f) {
+			doc.leave(provider, f) // the store's copy is out of use, and still there
+		}
 		doc.setValue(provider, f, v)
 	}
-	return k.write(doc)
+	err = k.write(doc)
+	return err == nil, err
 }
 
 // errNoStore is setOS's answer when the session turns out to have no credential store.
 var errNoStore = errors.New("no credential store")
 
-// setOS is Set in the credential store (caller holds mu).
-func (k *Keys) setOS(provider string, fields map[string]string) error {
-	before := k.doc
-	// The names first: an item that a crash leaves in the store is listed, so it can be removed.
+// setOS is Set in the credential store; before is what the file says now (caller holds writing).
+func (k *Keys) setOS(provider string, fields map[string]string, before *secrets) error {
+	old := map[string]string{} // the values of the fields the store had, to put back
+	for f := range fields {
+		if !slices.Contains(before.Store[provider], f) {
+			continue
+		}
+		v, err := k.osGet(item(provider, f), setWait, true)
+		if err == nil {
+			old[f] = v
+		} else if !errors.Is(err, keyring.ErrNotFound) {
+			return fmt.Errorf("nothing was stored: %s", describe(err))
+		}
+	}
+	// The names first: an item that a crash leaves in the store is listed, so it can be removed. Until the
+	// values are there the old ones are used.
 	listed := before.clone()
 	for f, v := range fields {
 		if v != "" {
 			listed.list(provider, f)
 		}
 	}
-	old := map[string]string{} // the values of the fields the store had, to put back
-	for f := range fields {
-		if slices.Contains(before.Store[provider], f) {
-			it := item(provider, f)
-			v, ok := k.cache[it]
-			if !ok {
-				var err error
-				if v, err = k.osGet(it); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-					return fmt.Errorf("nothing was stored: %s", describe(err))
-				} else if err != nil {
-					continue
-				}
-			}
-			old[f] = v
-		}
+	k.mu.Lock()
+	err := k.write(listed)
+	if err == nil {
+		k.doc = before
 	}
-	if err := k.write(listed); err != nil {
+	k.mu.Unlock()
+	if err != nil {
 		return err
 	}
+
+	names := slices.Sorted(maps.Keys(fields))
+	try := k.tryOf(provider, names)
 	var done []string
-	for _, f := range slices.Sorted(maps.Keys(fields)) {
-		it, v := item(provider, f), fields[f]
-		done = append(done, f)
-		var err error
-		if v == "" {
-			if slices.Contains(before.Store[provider], f) {
-				err = k.osDelete(it)
+	// undo puts the fields that were tried back, and is called in the store's turn. It tells which new items are
+	// still there.
+	undo := func() (left []string) {
+		for _, f := range done {
+			it := item(provider, f)
+			if v, had := old[f]; had {
+				k.os.Set(k.service, it, v)
+			} else if fields[f] != "" {
+				if err := k.os.Delete(k.service, it); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+					left = append(left, f)
+				}
 			}
-		} else {
-			err = k.osSet(it, v)
 		}
+		return left
+	}
+	for _, f := range names {
+		it, v := item(provider, f), fields[f]
+		if v == "" && !slices.Contains(before.Store[provider], f) && !slices.Contains(before.Left[provider], f) {
+			continue
+		}
+		done = append(done, f)
+		err := k.change(func() error {
+			if v == "" {
+				return gone(k.os.Delete(k.service, it))
+			}
+			// macOS's tool can say it stored an item and not have it, so it is read back.
+			if err := k.os.Set(k.service, it, v); err != nil {
+				return err
+			}
+			if got, err := k.os.Get(k.service, it); err != nil || got != v {
+				return errNotKept
+			}
+			return nil
+		}, func(error) func() {
+			left := undo()
+			return func() { k.settle(provider, try, left, done) }
+		})
 		if err == nil {
 			continue
 		}
-		for _, f := range done {
-			if v, had := old[f]; had {
-				k.osSet(item(provider, f), v)
-			} else if fields[f] != "" {
-				k.osDelete(item(provider, f))
+		// What isn't known to be out of the store is listed as left there.
+		left := done
+		if !errors.Is(err, errSlow) {
+			var still []string
+			if k.change(func() error { still = undo(); return nil }, func(error) func() { return nil }) == nil {
+				left = still
 			}
 		}
-		werr := k.write(before)
+		k.mu.Lock()
+		doc := before.clone()
+		for _, f := range left {
+			if fields[f] != "" && !slices.Contains(before.Store[provider], f) {
+				doc.leave(provider, f)
+			}
+		}
+		for f, v := range old {
+			k.cache[item(provider, f)] = v
+		}
+		werr := k.write(doc)
+		k.mu.Unlock()
 		if noStore(err) && len(before.Store) == 0 && werr == nil {
 			return errNoStore
 		}
@@ -337,84 +549,159 @@ func (k *Keys) setOS(provider string, fields map[string]string) error {
 		if v == "" {
 			after.unlist(provider, f)
 		}
+		after.unleave(provider, f)
 		after.setValue(provider, f, "") // the copy the file had from before there was a store
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for f, v := range fields {
+		if v == "" {
+			delete(k.cache, item(provider, f))
+		} else {
+			k.cache[item(provider, f)] = v
+		}
+	}
+	k.down, k.err = time.Time{}, nil
 	if after.equal(listed) {
+		k.doc = after
 		return nil
 	}
 	return k.write(after)
 }
 
-// osSet stores an item and reads it back: macOS's tool can say it stored one and not have it. The store may ask
-// the user to unlock it first, so mu is let go meanwhile and the others go on with the keys there are (caller
-// holds writing and mu).
-func (k *Keys) osSet(it, v string) error {
-	k.mu.Unlock()
-	_, err := within(setWait, func() (string, error) { return "", k.os.Set(k.service, it, v) })
-	got := ""
-	if err == nil {
-		got, err = within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
+var (
+	errNotKept = errors.New("not kept")
+	errRefused = errors.New("refused")
+)
+
+// gone is the answer of a Delete, for which an item that isn't there is removed.
+func gone(err error) error {
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
 	}
-	k.mu.Lock()
-	delete(k.cache, it)
-	if err != nil {
-		return err
-	}
-	if got != v {
-		return errNotKept
-	}
-	k.cache[it], k.down, k.err = v, time.Time{}, nil
-	return nil
+	return err
 }
 
-var errNotKept = errors.New("not kept")
-
-// osDelete removes an item; one that isn't there is removed (caller holds writing and mu, as for osSet).
-func (k *Keys) osDelete(it string) error {
-	k.mu.Unlock()
-	_, err := within(setWait, func() (string, error) { return "", k.os.Delete(k.service, it) })
+// tryOf numbers a change of provider's fields.
+func (k *Keys) tryOf(provider string, fields []string) int {
 	k.mu.Lock()
-	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		return err
+	defer k.mu.Unlock()
+	n := 0
+	for _, f := range fields {
+		n = max(n, k.tries[item(provider, f)]+1)
 	}
-	delete(k.cache, it)
-	return nil
+	for _, f := range fields {
+		k.tries[item(provider, f)] = n
+	}
+	return n
 }
 
-// Remove takes every stored field of provider away, from the store and from the file. One that the store
-// doesn't give up stays listed, and the error says so.
-func (k *Keys) Remove(provider string) error {
+// settle notes what a change that came back late has left of the fields it tried: the others aren't in the store.
+// A field that was changed again since is that change's to note.
+func (k *Keys) settle(provider string, try int, left, tried []string) {
 	k.writing.Lock()
 	defer k.writing.Unlock()
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if len(k.doc.Store[provider]) == 0 && len(k.doc.Keys[provider]) == 0 && k.broken == nil {
-		k.read()
-		if len(k.doc.Store[provider]) == 0 && len(k.doc.Keys[provider]) == 0 && k.broken == nil {
-			return nil
-		}
-	}
-	if err := k.writable(); err != nil {
-		return err
+	if k.writable() != nil {
+		return
 	}
 	doc := k.doc.clone()
-	var failed error
-	for _, f := range slices.Clone(doc.Store[provider]) {
-		if k.noOS {
-			failed = errors.New("the key is in the credential store, which this run doesn't use")
-			continue
+	for _, f := range tried {
+		if k.tries[item(provider, f)] == try && !slices.Contains(left, f) {
+			doc.unleave(provider, f)
 		}
-		if err := k.osDelete(item(provider, f)); err != nil {
-			failed = fmt.Errorf("the key is still in the store: %s", describe(err))
-			continue
-		}
-		doc.unlist(provider, f)
 	}
-	delete(doc.Keys, provider)
-	if err := k.write(doc); err != nil {
+	if !doc.equal(k.doc) {
+		k.write(doc) // the file is as it was on an error, and lists too much rather than too little
+	}
+}
+
+// Remove takes every stored field of provider away, from the store and from the file, and with them the items that
+// a Set which was given up may have left. declared is the fields the provider can have: they are taken out of the
+// store whether or not the file lists them. What the store doesn't give up stays listed, and the error says so.
+func (k *Keys) Remove(provider string, declared ...string) error {
+	k.writing.Lock()
+	defer k.writing.Unlock()
+	k.mu.Lock()
+	err := k.writable()
+	before, useOS := k.doc, k.hasOS()
+	k.mu.Unlock()
+	if err != nil {
 		return err
 	}
+	known := slices.Concat(before.Store[provider], before.Left[provider])
+	names := known
+	for _, f := range declared {
+		if useOS && !slices.Contains(names, f) {
+			names = append(names, f)
+		}
+	}
+	if len(names) == 0 && len(before.Keys[provider]) == 0 {
+		return nil
+	}
+	doc := before.clone()
+	delete(doc.Keys, provider)
+	try := k.tryOf(provider, names)
+	var failed error
+	for _, f := range names {
+		if !useOS {
+			failed = errors.New("the key is in the credential store too, which this run doesn't use: remove it again without " + StoreEnv + "=file")
+			doc.leave(provider, f)
+			continue
+		}
+		it := item(provider, f)
+		if errors.Is(failed, errSlow) {
+			break
+		}
+		err := k.change(func() error { return gone(k.os.Delete(k.service, it)) }, func(err error) func() {
+			if err != nil {
+				return nil
+			}
+			k.mu.Lock()
+			delete(k.cache, it)
+			k.mu.Unlock()
+			return func() { k.settleRemoved(provider, try, f) }
+		})
+		if err != nil {
+			if noStore(err) && !slices.Contains(known, f) {
+				continue
+			}
+			failed = err
+			continue
+		}
+		k.mu.Lock()
+		delete(k.cache, it)
+		k.mu.Unlock()
+		doc.unlist(provider, f)
+		doc.unleave(provider, f)
+	}
+	if useOS && failed != nil {
+		failed = fmt.Errorf("the key is still in the store: %s", describe(failed))
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !doc.equal(before) {
+		if err := k.write(doc); err != nil {
+			return err
+		}
+	}
 	return failed
+}
+
+// settleRemoved takes a field off the lists that the store gave up after Remove had stopped waiting.
+func (k *Keys) settleRemoved(provider string, try int, field string) {
+	k.writing.Lock()
+	defer k.writing.Unlock()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.tries[item(provider, field)] != try || k.writable() != nil {
+		return
+	}
+	doc := k.doc.clone()
+	doc.unlist(provider, field)
+	doc.unleave(provider, field)
+	k.write(doc)
 }
 
 // Masked is provider's stored fields, each as Mask shows it.
@@ -470,8 +757,8 @@ func (k *Keys) Reload() {
 // maskDots stands for what Mask leaves out, however long it is.
 const maskDots = "••••••••"
 
-// Mask is a value as it may be shown: its first two and last four characters, and nothing of one shorter
-// than 12.
+// Mask is a value as it may be shown: its first two and last four characters, only the last four of one shorter
+// than 16, and nothing of one shorter than 12.
 func Mask(v string) string {
 	r := []rune(v)
 	switch {
@@ -479,6 +766,8 @@ func Mask(v string) string {
 		return ""
 	case len(r) < 12:
 		return maskDots
+	case len(r) < 16:
+		return maskDots + string(r[len(r)-4:])
 	}
 	return string(r[:2]) + maskDots + string(r[len(r)-4:])
 }
@@ -488,30 +777,8 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 // item is the store's name for a field.
 func item(provider, field string) string { return provider + "/" + field }
 
-// errSlow is a call of the store that didn't come back.
+// errSlow is a call of the store that wasn't waited for any longer.
 var errSlow = errors.New("no answer")
-
-// within runs fn and waits for it at most d. A store that shows a question to the user answers when the user
-// does, which may be never.
-func within(d time.Duration, fn func() (string, error)) (string, error) {
-	type answer struct {
-		v   string
-		err error
-	}
-	ch := make(chan answer, 1)
-	go func() {
-		v, err := fn()
-		ch <- answer{v, err}
-	}()
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case a := <-ch:
-		return a.v, a.err
-	case <-t.C:
-		return "", errSlow
-	}
-}
 
 // storeName is the credential store in a sentence.
 func storeName() string {

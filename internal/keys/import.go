@@ -15,7 +15,7 @@ import (
 // plan would serve charts, and a live OANDA account would be asked on the practice host.
 //
 // The file is renamed feeds.json.imported only after everything was stored; a failure leaves it in place and
-// in use. A provider that has a stored key keeps it. Nothing happens without the file, or when a
+// in use. A provider that has a stored key keeps it, and so does a setting that is stored without one. Nothing happens without the file, or when a
 // feeds.json.imported says that this was done: a feeds.json written after that stays the user's, read after
 // the store. The caller holds the data folder's lock.
 func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
@@ -50,7 +50,7 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
 		{"oanda", top["oanda"], []string{"token"}, []string{"account"}},
 	} {
 		var has map[string]any
-		if json.Unmarshal(p.raw, &has) != nil || k.has(p.id) {
+		if json.Unmarshal(p.raw, &has) != nil {
 			continue
 		}
 		fields, whole := map[string]string{}, true
@@ -65,10 +65,19 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
 		if !whole {
 			continue
 		}
-		if err := k.Set(p.id, fields); err != nil {
+		stored, err := k.SetNew(p.id, p.need, fields)
+		if err != nil {
 			return imported, fmt.Errorf("the keys in feeds.json stay there: %w", err)
 		}
-		imported = append(imported, p.id)
+		if stored {
+			imported = append(imported, p.id)
+		}
+	}
+	// Not once the process is about to free the folder: the import may have waited for the user until now.
+	k.saving.Lock()
+	defer k.saving.Unlock()
+	if k.closed {
+		return imported, errClosed
 	}
 	// It still has the keys: nobody else reads it.
 	closeFile(file)
@@ -76,11 +85,4 @@ func ImportFeeds(k *Keys, dataDir string) (imported []string, err error) {
 		return imported, fmt.Errorf("feeds.json couldn't be renamed: %s", writeWhy(err))
 	}
 	return imported, nil
-}
-
-// has is whether provider has a stored field.
-func (k *Keys) has(provider string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return len(k.doc.Store[provider]) > 0 || len(k.doc.Keys[provider]) > 0
 }
