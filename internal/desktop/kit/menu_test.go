@@ -3,6 +3,7 @@ package kit
 import (
 	"fmt"
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -595,5 +596,21 @@ func TestMenuAtRest(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(20, w.Frame); n > 16 {
 		t.Errorf("%v allocations for a frame with a menu open", n)
+	}
+}
+
+// A row's second line is cut to the menu's width: it doesn't make the menu wider.
+func TestMenuDetailDoesNotWidenTheMenu(t *testing.T) {
+	plain := &Menu{Items: []MenuItem{{Label: "Alpha"}, {Label: "Beta"}}}
+	w := newMenuWindow(t, 1, plain)
+	w.open()
+	w.Frame()
+	want := plain.Rect().Dx()
+	detail := &Menu{Items: []MenuItem{{Label: "Alpha", Detail: strings.Repeat("RELIANCE, HDFCBANK, ", 8) + "1h"}, {Label: "Beta"}}}
+	w = newMenuWindow(t, 1, detail)
+	w.open()
+	w.Frame()
+	if got := detail.Rect().Dx(); got != want {
+		t.Errorf("the menu is %d wide with a long second line, %d without", got, want)
 	}
 }

@@ -33,6 +33,10 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	// The pointer's mode says which of them are drawn, and their labels go with them (cursor.go).
 	horizontal, vertical := c.pointerMode.cursor.crosshairParts()
 	c.drawPickLine(gtx, f)
+	picking := c.pick.line
+	if picking { // the start line is the pointer's mark then (replaycut.go)
+		horizontal, vertical = false, false
+	}
 	if f.hover >= 0 {
 		b := &c.batch
 		b.dash = c.crosshairLines(b.dash[:0], f, horizontal, vertical)
@@ -67,13 +71,18 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	}
 	ac.Pop()
 
-	if marks := c.hasMarks(true); f.hover >= 0 && vertical || marks {
+	c.batch.pickTag = ""
+	showPick := picking && f.hover >= 0 && c.hovering && c.inPlot(c.hover)
+	if marks := c.hasMarks(true); f.hover >= 0 && vertical || marks || showPick {
 		tc := clip.Rect(f.timeAxis()).Push(ops)
 		if marks {
 			c.addTimeMarks(gtx)
 		}
 		if f.hover >= 0 && vertical {
 			c.timeTag(gtx, f)
+		}
+		if showPick {
+			c.pickTimeTag(gtx, f)
 		}
 		tc.Pop()
 	}

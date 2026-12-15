@@ -89,6 +89,9 @@ type Config struct {
 	// (link.go, SetLinkColor). nil in the page, which has no tabs.
 	Link      *Link
 	LinkColor string
+	// TabPrice is whether the shell publishes the close of its replay for a tab strip (TabReplayPrice). Only the
+	// desktop has one.
+	TabPrice bool
 	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
@@ -108,7 +111,10 @@ type Config struct {
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
 // when the window goes.
 type Shell struct {
-	cfg Config
+	inReplay  atomic.Bool            // InReplay
+	tabReplay atomic.Pointer[string] // TabReplayPrice
+	closing   bool                   // PrepareClose: the frame ends with the normal pointer
+	cfg       Config
 
 	shaper *text.Shaper
 	th     *kit.Theme // the state's theme; a theme switch makes a new one with the same Host
@@ -295,6 +301,7 @@ func New(cfg Config) *Shell {
 		s.sync() // the theme, and the first load
 	}
 	s.tellTitle(cfg.Now())
+	s.inReplay.Store(s.rp.has)
 	return s
 }
 
@@ -373,6 +380,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	})
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
+	}
+	s.inReplay.Store(s.rp.has)
+	if s.cfg.TabPrice && s.publishTabReplay() && !s.rp.sess.Playing {
+		// The strip is drawn before the shell, so it shows the price in the next frame. While playing that is
+		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	return layout.Dimensions{Size: size}
 }

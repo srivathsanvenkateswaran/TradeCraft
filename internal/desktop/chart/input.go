@@ -172,7 +172,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.pressTaken = true
 				break // the plus button's, a navigation button's or a line between panes (plusbutton.go)
 			}
-			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
+			if !c.pick.line && startsDrag(e) && c.drawPress(e.Position, mods, false) { // the pick takes the click first
 				c.pressTaken = true
 				break // a point or a drawing, not a pan
 			}
