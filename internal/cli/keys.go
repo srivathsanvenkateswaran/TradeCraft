@@ -3,12 +3,19 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
@@ -22,6 +29,7 @@ const keysHelp = `  keys list                every source that takes a key, whet
   keys set <source>        ask for the source's key, without showing it, store it and try it
   keys remove <source>     delete the key and what it fetched
   keys test <source>       try the key
+  keys login <source>      log in for the day (Upstox, Angel One)
 
 set reads the key from the terminal without showing it, or from standard input when that isn't a terminal:
 one line per field, in the order keys list has them, an empty line for one to leave as it is. A key can't be
@@ -41,6 +49,9 @@ func (l *Local) openKeys() {
 	if l.Paths.DataDir != "" {
 		id = instance.DirID(l.Paths.DataDir)
 	}
+	if l.Paths.DataDir != "" {
+		providers.SetRefCache(filepath.Join(l.Paths.DataDir, "cache", "ref"), false) // read: only the app writes it
+	}
 	l.sources = server.NewSources(server.OpenKeys(keys.Options{DataDir: l.Paths.DataDir, ID: id, Env: keysEnv}))
 }
 
@@ -52,7 +63,7 @@ func KeysMain(p Paths, argv []string, stdin io.Reader, stdout, stderr io.Writer)
 		return 2
 	}
 	if a.on("help") || a.on("h") {
-		fmt.Fprintf(stdout, "tradecraft keys list|set|remove|test [source]\n\n%s\n", keysHelp)
+		fmt.Fprintf(stdout, "tradecraft keys list|set|remove|test|login [source]\n\n%s\n", keysHelp)
 		return 0
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -87,7 +98,7 @@ func runKeys(e *env, a args) error {
 			return usageError{"keys list takes nothing after it"}
 		}
 		return keysList(e)
-	case "set", "remove", "rm", "test":
+	case "set", "remove", "rm", "test", "login":
 		if len(a.pos) < 2 {
 			return usageError{"keys " + sub + " needs a source: keys list has them"}
 		}
@@ -96,9 +107,13 @@ func runKeys(e *env, a args) error {
 		}
 		id = strings.ToLower(a.pos[1])
 	default:
-		return usageError{"keys has list, set, remove and test"}
+		return usageError{"keys has list, set, remove, test and login"}
 	}
-	row, err := keysRow(e, id)
+	place, err := keysAt(e, sub == "set" || sub == "login")
+	if err != nil {
+		return err
+	}
+	row, err := findRow(place, id)
 	if err != nil {
 		return err
 	}
@@ -108,11 +123,11 @@ func runKeys(e *env, a args) error {
 		if err != nil {
 			return err
 		}
-		if row, err = keysSet(e, id, fields); err != nil {
+		if row, err = place.set(id, fields); err != nil {
 			return err
 		}
 	case "remove", "rm":
-		if row, err = keysRemove(e, id); err != nil {
+		if row, err = place.remove(id); err != nil {
 			return err
 		}
 		if e.json {
@@ -120,11 +135,20 @@ func runKeys(e *env, a args) error {
 		}
 		fmt.Fprintf(e.out, "Removed %s's key and what it fetched.\n", row.Name)
 		return nil
+	case "login":
+		if row, err = keysLogin(e, place, row); err != nil {
+			return err
+		}
+		if e.json {
+			return e.printValue(row)
+		}
+		fmt.Fprintf(e.out, "Logged in to %s until %s.\n", row.Name, row.Login.Expires.Local().Format("15:04 on 2 January"))
+		return nil
 	case "test":
 		if row.State == providers.StateNotSet {
 			return fmt.Errorf("%s has no key yet: keys set %s adds one", row.Name, id)
 		}
-		if row, err = keysTest(e, id); err != nil {
+		if row, err = place.test(id); err != nil {
 			return err
 		}
 	}
@@ -134,6 +158,12 @@ func runKeys(e *env, a args) error {
 		}
 	} else {
 		fmt.Fprintf(e.out, "%s: %s.\n", row.Name, stateWords(row))
+	}
+	if row.State == providers.StateExpired && sub == "set" {
+		if !e.json {
+			fmt.Fprintf(e.out, "Stored. `keys login %s` logs in for today.\n", id)
+		}
+		return nil
 	}
 	if row.State != providers.StateWorks {
 		return fmt.Errorf("the key was kept, and %s didn't say that it works", row.Name)
@@ -168,7 +198,11 @@ func stateWords(r server.SourceRow) string {
 }
 
 func keysList(e *env) error {
-	r, err := keysRows(e)
+	place, err := keysAt(e, false)
+	if err != nil {
+		return err
+	}
+	r, err := place.rows()
 	if err != nil {
 		return err
 	}
@@ -241,69 +275,231 @@ func askFields(e *env, row server.SourceRow) (map[string]string, error) {
 	return fields, nil
 }
 
-// ---------- in this process ----------
+// ---------- where the keys are ----------
 
-// keysLocal is the local backend, set up, with a data folder.
-func keysLocal(e *env) (*Local, error) {
-	l, ok := e.b.(*Local)
-	if !ok {
-		return nil, errors.New("keys works headless or with --connect")
-	}
-	l.setup()
-	if l.Paths.DataDir == "" {
-		return nil, l.Paths.errNoData()
-	}
-	return l, nil
+// keyPlace is what keys' commands ask: the app on the data folder, which holds its lock and has the keys in
+// memory, or this process when there is none.
+type keyPlace interface {
+	rows() (sourcesReply, error)
+	set(id string, fields map[string]string) (server.SourceRow, error)
+	test(id string) (server.SourceRow, error)
+	remove(id string) (server.SourceRow, error)
+	// login starts a login that a browser finishes: where, and whether the app waits for it there.
+	login(id string) (address string, listening bool, err error)
+	finish(id, kind, answer string) (server.SourceRow, error)
 }
 
-func keysRows(e *env) (sourcesReply, error) {
-	l, err := keysLocal(e)
+// keysFindApp finds the app on a data folder; nil is RunningApp, except in tests.
+var keysFindApp func(ctx context.Context, dataDir string) string
+
+// keysAt is the place the command's keys are. secret is whether a key is about to be sent there.
+func keysAt(e *env, secret bool) (keyPlace, error) {
+	switch b := e.b.(type) {
+	case *Remote:
+		if secret && !loopbackBase(b.Base) {
+			// It would refuse the key, after the key had crossed the network.
+			return nil, errors.New("keys are entered on the machine TradeCraft runs on: run this there, without --connect")
+		}
+		return keysRemote{e.ctx, b}, nil
+	case *Local:
+		if b.Paths.DataDir == "" {
+			return nil, b.Paths.errNoData()
+		}
+		if b.FindApp == nil {
+			b.FindApp = keysFindApp
+		}
+		if app := b.runningApp(e.ctx); app != nil {
+			return keysRemote{e.ctx, app}, nil
+		}
+		b.setup() // opens the keys, which an app has open itself
+		return keysHere{e.ctx, b}, nil
+	}
+	return nil, errors.New("keys works headless or with --connect")
+}
+
+func loopbackBase(base string) bool {
+	u, err := url.Parse(base)
 	if err != nil {
-		return sourcesReply{}, err
+		return false
 	}
-	return sourcesReply{Backend: l.sources.Backend(), Rows: l.sources.Rows()}, nil
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
-func keysRow(e *env, id string) (server.SourceRow, error) {
-	l, err := keysLocal(e)
+func findRow(p keyPlace, id string) (server.SourceRow, error) {
+	r, err := p.rows()
 	if err != nil {
 		return server.SourceRow{}, err
 	}
-	return l.sources.Row(id)
-}
-
-func keysSet(e *env, id string, fields map[string]string) (server.SourceRow, error) {
-	return keysWrite(e, func(l *Local) (server.SourceRow, error) { return l.sources.Set(e.ctx, id, fields) })
-}
-
-func keysRemove(e *env, id string) (server.SourceRow, error) {
-	return keysWrite(e, func(l *Local) (server.SourceRow, error) { return l.sources.Remove(id) })
-}
-
-func keysTest(e *env, id string) (server.SourceRow, error) {
-	l, err := keysLocal(e)
-	if err != nil {
-		return server.SourceRow{}, err
+	var ids []string
+	for _, row := range r.Rows {
+		if row.ID == id {
+			return row, nil
+		}
+		ids = append(ids, row.ID)
 	}
-	defer l.ask()()
-	return l.sources.Test(e.ctx, id)
+	return server.SourceRow{}, fmt.Errorf("there is no such source. These take a key: %s", strings.Join(ids, ", "))
 }
 
-// keysWrite runs fn under the data folder's lock.
-func keysWrite(e *env, fn func(*Local) (server.SourceRow, error)) (row server.SourceRow, err error) {
-	l, err := keysLocal(e)
-	if err != nil {
-		return row, err
-	}
-	skipped, err := l.withLock(func() error {
-		row, err = fn(l)
-		if l.usage != nil && l.usage.Unsaved() {
-			l.usage.Flush()
+// keysHere is the keys of this process, without an app.
+type keysHere struct {
+	ctx context.Context
+	l   *Local
+}
+
+func (k keysHere) rows() (sourcesReply, error) {
+	return sourcesReply{Backend: k.l.sources.Backend(), Rows: k.l.sources.Rows()}, nil
+}
+
+func (k keysHere) test(id string) (server.SourceRow, error) {
+	defer k.l.ask()()
+	return k.l.sources.Test(k.ctx, id)
+}
+
+func (k keysHere) set(id string, fields map[string]string) (server.SourceRow, error) {
+	return k.write(func() (server.SourceRow, error) { return k.l.sources.Set(k.ctx, id, fields) })
+}
+
+func (k keysHere) remove(id string) (server.SourceRow, error) {
+	return k.write(func() (server.SourceRow, error) { return k.l.sources.Remove(id) })
+}
+
+func (k keysHere) login(id string) (string, bool, error) {
+	u, err := providers.UpstoxLoginURL() // the one provider whose login is a page
+	return u, false, err
+}
+
+func (k keysHere) finish(id, _, answer string) (server.SourceRow, error) {
+	return k.write(func() (server.SourceRow, error) { return k.l.sources.Login(k.ctx, id, answer) })
+}
+
+// write runs fn under the data folder's lock.
+func (k keysHere) write(fn func() (server.SourceRow, error)) (row server.SourceRow, err error) {
+	skipped, err := k.l.withLock(func() error {
+		row, err = fn()
+		if k.l.usage != nil && k.l.usage.Unsaved() {
+			if err := k.l.usage.Flush(); err != nil {
+				log.Printf("couldn't save the sources' counts in usage.json: %v", err)
+			}
 		}
 		return err
 	})
 	if skipped {
-		err = errors.New("another TradeCraft process holds the data folder, so nothing was changed")
+		err = errors.New("another TradeCraft process holds the data folder and doesn't answer, so nothing was changed")
 	}
 	return row, err
+}
+
+// keysRemote is the keys of an app, over its API.
+type keysRemote struct {
+	ctx context.Context
+	r   *Remote
+}
+
+func (k keysRemote) ask(method, path string, body, out any) error {
+	var b []byte
+	if method != http.MethodGet {
+		b, _ = json.Marshal(body)
+	}
+	raw, err := k.r.do(k.ctx, method, path, nil, b)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (k keysRemote) rows() (r sourcesReply, err error) {
+	return r, k.ask(http.MethodGet, "/api/sources", nil, &r)
+}
+
+func (k keysRemote) set(id string, fields map[string]string) (row server.SourceRow, err error) {
+	return row, k.ask(http.MethodPut, "/api/sources/"+url.PathEscape(id), map[string]any{"fields": fields}, &row)
+}
+
+func (k keysRemote) test(id string) (row server.SourceRow, err error) {
+	return row, k.ask(http.MethodPost, "/api/sources/"+url.PathEscape(id)+"/test", struct{}{}, &row)
+}
+
+func (k keysRemote) remove(id string) (row server.SourceRow, err error) {
+	return row, k.ask(http.MethodDelete, "/api/sources/"+url.PathEscape(id), struct{}{}, &row)
+}
+
+func (k keysRemote) login(id string) (string, bool, error) {
+	var r struct {
+		URL       string
+		Listening bool
+	}
+	err := k.ask(http.MethodPost, "/api/sources/"+url.PathEscape(id)+"/login", struct{}{}, &r)
+	return r.URL, r.Listening, err
+}
+
+func (k keysRemote) finish(id, kind, answer string) (server.SourceRow, error) {
+	var r struct{ Row server.SourceRow }
+	field := "paste"
+	if kind == "code" {
+		field = "totp"
+	}
+	err := k.ask(http.MethodPost, "/api/sources/"+url.PathEscape(id)+"/login", map[string]string{field: answer}, &r)
+	return r.Row, err
+}
+
+// ---------- the daily login ----------
+
+// keysLogin asks for a provider's daily login and finishes it.
+func keysLogin(e *env, p keyPlace, row server.SourceRow) (server.SourceRow, error) {
+	if row.Login == nil {
+		return row, fmt.Errorf("%s has no daily login", row.Name)
+	}
+	if row.State == providers.StateNotSet {
+		return row, fmt.Errorf("%s needs its key first: keys set %s", row.Name, row.ID)
+	}
+	tty := terminal(e.in)
+	prompt := "Today's code from your authenticator app: "
+	if row.Login.Kind == "browser" {
+		address, listening, err := p.login(row.ID)
+		if err != nil {
+			return row, err
+		}
+		fmt.Fprintf(e.errOut, "Log in to %s in a browser on this machine:\n\n  %s\n\n", row.Name, address)
+		if listening && tty != nil {
+			fmt.Fprintln(e.errOut, "Waiting for it (Ctrl+C stops waiting) ...")
+			return waitLogin(e.ctx, p, row)
+		}
+		fmt.Fprintln(e.errOut, "The browser then shows an address that doesn't load, starting with "+row.Login.Redirect+".")
+		prompt = "Paste that address: "
+	}
+	var line string
+	var err error
+	if tty != nil {
+		line, err = tty.ask(e.ctx, e.errOut, prompt, true)
+	} else {
+		line, err = readLine(e.in)
+	}
+	if err != nil {
+		return row, err
+	}
+	if line = strings.TrimSpace(line); line == "" {
+		return row, errors.New("nothing was typed, so there is no login")
+	}
+	return p.finish(row.ID, row.Login.Kind, line)
+}
+
+// waitLogin waits for the app to have the login that a browser finishes.
+func waitLogin(ctx context.Context, p keyPlace, was server.SourceRow) (server.SourceRow, error) {
+	for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return was, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		row, err := findRow(p, was.ID)
+		if err != nil {
+			return was, err
+		}
+		if l := row.Login; l != nil && l.Expires != nil && time.Now().Before(*l.Expires) &&
+			(was.Login.Expires == nil || !l.Expires.Equal(*was.Login.Expires) || was.State != providers.StateExpired) {
+			return row, nil
+		}
+	}
+	return was, errors.New("no login came in ten minutes")
 }

@@ -46,6 +46,9 @@ func keyClient() *http.Client {
 
 // ask sends a and decodes the JSON it is answered with into out.
 func ask(ctx context.Context, a keyAsk, out any) error {
+	if httpx.Offline {
+		return feedError(0, a.name+" isn't asked while QT_OFFLINE is set")
+	}
 	if !a.once {
 		if r, ok := restOf(a.id, ""); ok {
 			return feedError(r.status, r.why)

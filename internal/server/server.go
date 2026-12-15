@@ -73,7 +73,8 @@ type Server struct {
 
 	usage *providers.Usage // data/usage.json, the sources' daily and monthly counts; nil when unreadable
 
-	sources *Sources // the keys and the providers that take them (sources.go)
+	sources *Sources      // the keys and the providers that take them (sources.go)
+	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
@@ -156,6 +157,7 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
+	s.oauth.close()
 	hs.Shutdown(ctx)
 	select {
 	case <-checker:

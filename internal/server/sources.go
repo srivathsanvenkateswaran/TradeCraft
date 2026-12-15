@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -128,6 +129,13 @@ func (s *Sources) row(p providers.Provider) SourceRow {
 		r.Usage.Limits = append(r.Usage.Limits, SourceLimit{N: l.N, Per: int64(l.Per / time.Second), What: what})
 		r.PerKey = r.PerKey || l.PerKey
 	}
+	if l, ok := providers.LoginOf(p); ok {
+		r.Login = &SourceLogin{Kind: l.Kind, Redirect: l.Redirect}
+		if !st.Login.IsZero() {
+			t := st.Login.UTC()
+			r.Login.Expires = &t
+		}
+	}
 	for _, f := range p.Fields() {
 		v, from, ok := providers.KeyValue(p.ID(), f.Name)
 		sf := SourceField{Name: f.Name, Label: f.Label, Secret: f.Secret, Options: f.Options, Env: keys.EnvName(p.ID(), f.Name)}
@@ -184,9 +192,21 @@ func (s *Sources) Set(ctx context.Context, id string, fields map[string]string) 
 		given[name] = strings.TrimSpace(v)
 	}
 	for _, f := range p.Fields() {
+		// Not repeated: it may be a key in the wrong field.
+		if v := given[f.Name]; v != "" && len(f.Options) > 0 && !slices.Contains(f.Options, v) {
+			return SourceRow{}, Errorf(400, "%s's %s is one of: %s", providers.Declared(p).Name, f.Name, strings.TrimPrefix(strings.Join(f.Options, ", "), ", "))
+		}
+	}
+	for _, f := range p.Fields() {
 		if _, _, set := providers.KeyValue(id, f.Name); len(f.Options) == 0 && given[f.Name] == "" && (!set || hasField(given, f.Name)) {
 			return SourceRow{}, Errorf(400, "%s needs its %s", providers.Declared(p).Name, f.Label)
 		}
+	}
+	if len(given) == 0 {
+		return SourceRow{}, Errorf(400, "There is nothing to store")
+	}
+	for _, f := range providers.LoginFields(p) {
+		given[f] = "" // a login of the key before
 	}
 	if err := s.keys.Set(id, given); err != nil {
 		return SourceRow{}, Errorf(500, "%s", err.Error())
@@ -260,6 +280,7 @@ func (s *Server) openKeys() {
 		providers.SetKeys(k)
 	}
 	s.sources = NewSources(k)
+	providers.SetRefCache(filepath.Join(store.DataDir, "cache", "ref"), true)
 	moved, err := keys.ImportFeeds(k, store.DataDir)
 	if err != nil {
 		log.Printf("%v", err)

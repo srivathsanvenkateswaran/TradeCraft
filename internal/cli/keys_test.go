@@ -2,19 +2,25 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/server"
+	"tradecraft/internal/store"
 )
 
 // madeUp is 40 characters that look like a key and are none.
@@ -31,8 +37,8 @@ func (fn answers) RoundTrip(r *http.Request) (*http.Response, error) {
 func answer(t *testing.T, fn answers) {
 	t.Helper()
 	old := httpx.Client.Transport
-	httpx.Client.Transport = fn
-	t.Cleanup(func() { httpx.Client.Transport = old; providers.SetKeys(nil) })
+	httpx.Client.Transport, httpx.Offline = fn, false
+	t.Cleanup(func() { httpx.Client.Transport, httpx.Offline = old, true; providers.SetKeys(nil) })
 }
 
 // runKeys is `tradecraft keys <argv>` on dir, with stdin given as a pipe gives it.
@@ -199,5 +205,105 @@ func TestHeadlessCommandsUseTheKeys(t *testing.T) {
 	json.Unmarshal(raw, &h)
 	if !slices.Equal(h.Feeds, []string{"oanda"}) || strings.Contains(string(raw), madeUp) {
 		t.Errorf("health: %s", raw)
+	}
+}
+
+// appOn serves dir as the app does, and has the CLI find it.
+func appOn(t *testing.T, dir string) (base string) {
+	t.Helper()
+	old := store.DataDir
+	store.DataDir = dir
+	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}})
+	alerts.Default().Stop()
+	srv := httptest.NewServer(s)
+	t.Cleanup(func() {
+		srv.Close()
+		s.State().Close()
+		store.DataDir = old
+	})
+	oldFind := keysFindApp
+	keysFindApp = func(context.Context, string) string { return srv.URL }
+	t.Cleanup(func() { keysFindApp = oldFind })
+	return srv.URL
+}
+
+// With an app on the folder the key goes to it: it holds the lock, and has the keys in memory. Its next request
+// uses the new one, without a restart.
+func TestKeysSetGoesToTheRunningApp(t *testing.T) {
+	var sent []string
+	answer(t, func(r *http.Request) (int, string) {
+		sent = append(sent, r.Header.Get("X-Finnhub-Token"))
+		return 200, `{"c":1}`
+	})
+	dir := t.TempDir()
+	lock, err := instance.TryAcquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	appOn(t, dir)
+	out, errOut, code := runKeysAt(dir, madeUp+"\n", "set", "finnhub")
+	if code != 0 || !strings.Contains(out, "works") || strings.Contains(out+errOut, madeUp) {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if !slices.Equal(sent, []string{madeUp}) {
+		t.Errorf("%d requests, not one with the new key", len(sent))
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); !strings.Contains(string(b), madeUp) {
+		t.Error("the app's store doesn't have it")
+	}
+	if out, _, code := runKeysAt(dir, "", "list"); code != 0 || !strings.Contains(out, "Kq••••••••oWiN") {
+		t.Errorf("list:\n%s", out)
+	}
+	if out, errOut, code := runKeysAt(dir, "", "test", "finnhub"); code != 0 {
+		t.Errorf("test:\n%s%s", out, errOut)
+	}
+	if _, errOut, code := runKeysAt(dir, "", "remove", "finnhub"); code != 0 {
+		t.Errorf("remove: %s", errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); strings.Contains(string(b), madeUp) {
+		t.Error("the key is still there")
+	}
+}
+
+// --connect with another machine's address: the key isn't sent across the network to be refused there.
+func TestKeysAreNotSentToAnotherMachine(t *testing.T) {
+	sent := 0
+	old := http.DefaultTransport
+	http.DefaultTransport = answers(func(*http.Request) (int, string) { sent++; return 200, "{}" })
+	defer func() { http.DefaultTransport = old }()
+	for _, argv := range [][]string{{"keys", "set", "finnhub"}, {"keys", "login", "upstox"}} {
+		_, errOut, code := run(t, madeUp+"\n", append([]string{"--connect", "http://192.168.1.20:3777"}, argv...)...)
+		if code == 0 || !strings.Contains(errOut, "on the machine") || sent != 0 {
+			t.Errorf("%v: exit %d, %d requests: %s", argv, code, sent, errOut)
+		}
+	}
+}
+
+func TestKeysLogin(t *testing.T) {
+	answer(t, func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			return 200, `{"access_token":"made-up-day-token"}`
+		}
+		return 200, `{"data":{}}`
+	})
+	dir := t.TempDir()
+	if _, errOut, code := runKeysAt(dir, "x\n", "login", "upstox"); code == 0 || !strings.Contains(errOut, "keys set upstox") {
+		t.Errorf("without a key: exit %d: %s", code, errOut)
+	}
+	// Setting the key of a source with a login says what is next.
+	out, errOut, code := runKeysAt(dir, "made-up-app\nmade-up-app-secret\n", "set", "upstox")
+	if code != 0 || !strings.Contains(out, "keys login upstox") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	out, errOut, code = runKeysAt(dir, "a-code\n", "login", "upstox")
+	if code != 0 || !strings.Contains(out, "until") || strings.Contains(out+errOut, "made-up-day-token") || strings.Contains(out+errOut, "a-code") {
+		t.Errorf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "https://api.upstox.com/v2/login/authorization/dialog") {
+		t.Errorf("it doesn't say where to log in: %s", errOut)
+	}
+	if _, errOut, code := runKeysAt(dir, "x\n", "login", "finnhub"); code == 0 || !strings.Contains(errOut, "no daily login") {
+		t.Errorf("finnhub: exit %d: %s", code, errOut)
 	}
 }

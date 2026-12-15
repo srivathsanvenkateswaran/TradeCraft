@@ -92,7 +92,7 @@ func init() {
 			help: "  pairing                  the code and the paired browsers\n  pairing revoke <id>      unpair one browser; it sees nothing more, open pages included\n  pairing revoke all       unpair every browser\n  pairing resume           lift the pauses after wrong codes\n\n" +
 				"It asks the TradeCraft running on this data folder, or with --connect the one at that address, which\nanswers only on its own machine. With none running it reads and changes the data folder's pairing.json.",
 			run: runPairing},
-		{name: "keys", args: "list|set|remove|test [source]", summary: "Your own data keys: which are set, adding, removing and trying one", help: keysHelp, run: runKeys},
+		{name: "keys", args: "list|set|remove|test|login [source]", summary: "Your own data keys: which are set, adding, removing and trying one", help: keysHelp, run: runKeys},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
 			fmt.Fprintln(e.out, version.Line("tradecraft-cli"))
