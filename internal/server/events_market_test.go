@@ -124,6 +124,19 @@ func TestSlowPageLosesDataNotState(t *testing.T) {
 		defer mu.Unlock()
 		return resyncs == [2]int{1, 1}
 	})
+	// The resyncs are called while the stream is still writing: what was written is counted once all of it is
+	// there, or after a second if it never is.
+	for until := time.Now().Add(time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
+		n := 0
+		for _, ev := range w.got() {
+			if strings.HasPrefix(ev, "live") || strings.HasPrefix(ev, "state ") {
+				n++
+			}
+		}
+		if n >= 3+streamQueue {
+			break
+		}
+	}
 	lives := 0
 	for _, ev := range w.got() {
 		if strings.HasPrefix(ev, "live") {
