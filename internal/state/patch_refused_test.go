@@ -28,6 +28,8 @@ func TestAPatchWithAWrongShapeIsRefused(t *testing.T) {
 		`{"panesChanged":{"00":{"tf":"1"}}}`,
 		`{"panesChanged":{"99999999999999999999":{"tf":"1"}}}`,
 		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":{"A":{"name":"a"}}}`,
+		`{"layouts":[]}`,
+		`{"layouts":7,"shared":"x"}`,
 		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":[1]}`,
 		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":null}`,
 		`{"layouts":{"A":{"name":"mine"}},"layoutsFrom":7}`,

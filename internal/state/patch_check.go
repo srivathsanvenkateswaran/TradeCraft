@@ -43,6 +43,9 @@ func checkPatch(patch map[string]json.RawMessage) error {
 			}
 		}
 	}
+	if v, ok := patch["layouts"]; ok && len(v) > 0 && !readNode(v).object() && string(bytes.TrimSpace(v)) != "null" {
+		return bad("%q is neither an object nor null", "layouts")
+	}
 	v, ok := patch[keyLayoutsFrom]
 	if !ok {
 		return nil

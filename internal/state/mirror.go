@@ -218,24 +218,22 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave, oldCopy
 }
 
 // MadeFrom is the id of the layout of s that was made of the charts that was, a state without layouts, has
-// in its top-level keys: the only layout when there is one, else one whose working copy has that grid,
-// those charts and that active chart, the open one before another. ok is false when no layout is like that.
+// in its top-level keys: one whose working copy has that grid, those charts and that active chart, the open
+// one before another. ok is false when no layout is like that, also when s has one layout only: that one
+// may have been made of other charts, or edited since.
 //
-// A page that showed the top-level charts uses it when the state gets its first layouts elsewhere, to go on
-// showing the layout that those charts became.
+// A page that showed the top-level charts uses it when the state gets its first layouts elsewhere, to put
+// an edit of those charts that it hasn't sent into the layout that they became.
 func MadeFrom(s, was *State) (id string, ok bool) {
 	if !s.HasLayouts() {
 		return "", false
-	}
-	ids := s.Layouts.Keys()
-	if len(ids) == 1 {
-		return ids[0], true
 	}
 	charts, ok := ChartsLayout(was, 0)
 	if !ok {
 		return "", false
 	}
 	only := func(l *Layout) Layout { return Layout{Grid: l.Grid, Panes: l.Panes, Active: l.Active} }
+	ids := s.Layouts.Keys()
 	if open, ok := s.OpenLayoutID(); ok {
 		ids = append([]string{open}, ids...)
 	}

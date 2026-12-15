@@ -278,9 +278,13 @@ func TestMadeFrom(t *testing.T) {
 	}
 	was := parse(`{"layout":"2v","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1}`)
 	made := `{"layout":"2h","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1,"updated":7,"opened":7}`
-	// The only layout is the one, whatever was done to it since.
-	if id, ok := MadeFrom(parse(`{"layouts":{"X":{"layout":"s","panes":[{"symbol":"edited"}]}}}`), was); !ok || id != "X" {
+	// The only layout is the one when it has those charts, and not when it has others: it may have been
+	// made of something else, or edited since.
+	if id, ok := MadeFrom(parse(`{"layouts":{"X":`+made+`}}`), was); !ok || id != "X" {
 		t.Errorf("of one layout: %q, %v", id, ok)
+	}
+	if id, ok := MadeFrom(parse(`{"layouts":{"X":{"layout":"s","panes":[{"symbol":"edited"}]}}}`), was); ok {
+		t.Errorf("a layout with other charts was taken for the one: %q", id)
 	}
 	// Of several, the one with those charts in its working copy.
 	two := parse(`{"layoutId":"new","layouts":{"new":{"layout":"s","panes":[{"symbol":"P1"}]},"old":` + made + `}}`)

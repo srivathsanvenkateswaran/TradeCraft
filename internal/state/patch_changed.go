@@ -276,6 +276,15 @@ func withBases(stored, sent, from json.RawMessage) json.RawMessage {
 	return joinKeys(keys, vals)
 }
 
+// ChangeMembers is an object, stored, with the members that changed has set and without those it has as
+// null: what "settingsChanged" does to the settings. nil when there is no object afterwards.
+func ChangeMembers(stored, changed json.RawMessage) json.RawMessage {
+	return changeMembers(stored, changed)
+}
+
+// SyncMembers are the two members of "settings" that are the open layout's on a state with layouts.
+var SyncMembers = []string{"syncSymbol", "syncCrosshair"}
+
 // DiffMembers is what a patch's "settingsChanged" has for settings that were sent and are now: the members
 // whose values differ, and null for those that are gone. nil when there are none, or when now isn't an
 // object. A sent value that isn't one counts as empty.

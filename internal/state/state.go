@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -445,12 +446,35 @@ func rereadMembers[V any](o *Ordered[V], elem codec[V], names []string, texts ma
 // any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
 // under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
 // other symbols stay; an object under "layouts" does the same to the layouts, by id, and a layout that comes
-// with the copies it is an edit of, under "layoutsFrom", is merged into the one there (withBases). Merge
+// with the copies it is an edit of, under "layoutsFrom", is merged into the one there (withBases).
+// "settingsChanged" and "panesChanged" change members of "settings" and fields of the charts in "panes"
+// (see keySettingsChanged), and none of the three is a key of the state afterwards. Merge
 // keeps nothing of patch, and derives no mirror (DeriveMirror). On an error s is as it was.
 func (s *State) Merge(patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if v != nil && !json.Valid(v) {
 			return fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	// What changed in the settings and the charts is put into the ones there are, as the Store puts it
+	// into the top-level keys of a state without layouts.
+	for changed, key := range map[string]string{keySettingsChanged: "settings", keyPanesChanged: "panes"} {
+		v, ok := patch[changed]
+		if !ok {
+			continue
+		}
+		patch = maps.Clone(patch)
+		delete(patch, changed)
+		cur, whole := patch[key]
+		if !whole {
+			cur = encode(s)[key].json
+		}
+		now := changeMembers(cur, v)
+		if changed == keyPanesChanged {
+			now = changePanes(cur, v)
+		}
+		if now != nil {
+			patch[key] = now
 		}
 	}
 	stored := map[string]json.RawMessage{}
