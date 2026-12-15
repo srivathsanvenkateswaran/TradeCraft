@@ -78,7 +78,7 @@ func TestLimitsSayWhatTheyCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []SourceLimit{{50, 3600, "requests"}, {1000, 86400, "requests"}, {500, 30 * 86400, "symbols"}, {1_000_000_000, 30 * 86400, "bytes"}}
+	want := []SourceLimit{{N: 50, Per: 3600, What: "requests"}, {N: 1000, Per: 86400, What: "requests"}, {N: 500, Per: 30 * 86400, What: "symbols"}, {N: 1_000_000_000, Per: 30 * 86400, What: "bytes"}}
 	if !slices.Equal(r.Usage.Limits, want) {
 		t.Errorf("%+v", r.Usage.Limits)
 	}

@@ -107,6 +107,17 @@ var accessTable = []access{
 	{pattern: "/api/news", method: get, path: "/api/news", paired: shared},
 	{pattern: "/api/financials", method: get, path: "/api/financials?symbol=AAPL", paired: shared},
 
+	// Every panel's data (routes_panels.go)
+	{pattern: "GET /api/details", method: get, path: "/api/details?symbol=AAPL", paired: shared},
+	{pattern: "GET /api/news/list", method: get, path: "/api/news/list?symbol=AAPL", paired: shared},
+	{pattern: "GET /api/calendars/{kind}", method: get, path: "/api/calendars/economic", paired: shared},
+	{pattern: "POST /api/screen", method: post, path: "/api/screen", body: `{"market":"us"}`, paired: shared},
+	{pattern: "GET /api/heatmap", method: get, path: "/api/heatmap?market=us", paired: shared},
+	{pattern: "GET /api/metrics", method: get, path: "/api/metrics?symbol=AAPL", paired: shared},
+	{pattern: "GET /api/metrics/series", method: get, path: "/api/metrics/series?symbol=AAPL&metric=total_revenue", paired: shared},
+	{pattern: "GET /api/financials/v2", method: get, path: "/api/financials/v2?symbol=AAPL", paired: shared},
+	{pattern: "GET /api/chart-events", method: get, path: "/api/chart-events?symbol=AAPL&kinds=split", paired: shared},
+
 	// PTQ
 	{pattern: "/api/ptq/status", method: get, path: "/api/ptq/status", paired: shared},
 	{pattern: "/api/ptq/overview", method: get, path: "/api/ptq/overview", paired: shared},

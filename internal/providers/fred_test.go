@@ -147,7 +147,7 @@ func TestFredReleasesWithActuals(t *testing.T) {
 	withFred(t)
 	old := httpx.Client.Transport
 	defer func() { httpx.Client.Transport = old }()
-	serve(t, map[string]string{"/fred/releases/dates": "fred/releases.json", "/fred/series/observations": "fred/cpi.json"})
+	serve(t, map[string]string{"/fred/releases/dates": "fred/releases.json", "/fred/series/observations": "fred/cpi.json", "/fred/series/vintagedates": "fred/vintagedates.json"})
 	rows, err := fredReleases(context.Background(), ymd("2025-11-01"), ymd("2099-02-01"))
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("%+v, %v", rows, err)
@@ -169,5 +169,45 @@ func TestFredReleasesWithActuals(t *testing.T) {
 func TestFredsNotice(t *testing.T) {
 	if got := Declared(Lookup("fred")).Terms.Attribution; got != "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis." {
 		t.Errorf("the notice is %q", got)
+	}
+}
+
+// Before FRED has the day's release, the day's vintage is the one before it: its newest figure is last month's,
+// which mustn't show as the new actual. FRED clips each observation's realtime_start to the window asked, so the
+// observation can't say which vintage it is from; the series' vintage dates do. A miss is asked again within
+// minutes, not kept for the day.
+func TestFredActualIsTheDaysOwnVintage(t *testing.T) {
+	withFred(t)
+	published, value := false, "4.4"
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/fred/series/vintagedates":
+			dates := []string{}
+			if published {
+				dates = append(dates, "2026-12-04")
+			}
+			return jsonResp(r, 200, map[string]any{"vintage_dates": dates}), nil
+		case "/fred/series/observations":
+			// As FRED sends it: the window asked, whichever vintage the figure is from.
+			return jsonResp(r, 200, map[string]any{"observations": []map[string]string{
+				{"realtime_start": "2026-12-04", "realtime_end": "2026-12-04", "date": "2026-10-01", "value": value}}}), nil
+		}
+		return status(r, 404, ""), nil
+	})
+	v, err := FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if err != nil || v != nil {
+		t.Fatalf("before the release: %v, %v", v, err)
+	}
+	asked := len(callList())
+	FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if n := len(callList()); n != asked {
+		t.Errorf("a miss asked again at once: %d requests, %d before", n, asked)
+	}
+	// Once it is published, the next ask after the few minutes a miss is kept finds it.
+	httpx.Shared.ForgetPrefix("fred:asked:")
+	published, value = true, "4.5"
+	v, err = FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if err != nil || v == nil || *v != 4.5 {
+		t.Errorf("published: %v, %v", v, err)
 	}
 }

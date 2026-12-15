@@ -39,6 +39,7 @@ func init() {
 					{Class: INStock, Kind: Bars, Fresh: live},
 					{Class: INStock, Kind: Quotes, Fresh: live},
 					{Class: INStock, Kind: Catalogue},
+					{Class: INStock, Kind: Screener, Fresh: live}, // the Nifty 500's quotes
 				},
 				// 50 a second, 500 a minute and 2,000 per half hour, and a request over any of them is rejected.
 				// A window can see a burst and what comes after it, so the two together stay at the published number.

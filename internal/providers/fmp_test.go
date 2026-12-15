@@ -58,7 +58,8 @@ func TestFMPStatements(t *testing.T) {
 	if n := len(callList()); n != 3 {
 		t.Errorf("%d requests", n)
 	}
-	if got := ids(ChainFor(USStock, Fundamentals, true)); len(got) != 1 || got[0] != "fmp" {
+	// Nasdaq's keyless statements come last.
+	if got := ids(ChainFor(USStock, Fundamentals, true)); len(got) != 2 || got[0] != "fmp" || got[1] != "nasdaq" {
 		t.Errorf("the chain is %v", got)
 	}
 }
