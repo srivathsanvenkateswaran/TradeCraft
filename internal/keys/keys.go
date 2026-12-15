@@ -107,6 +107,7 @@ type Keys struct {
 	service string
 	env     func(string) string
 	noOS    bool
+	os      osStore
 
 	mu      sync.Mutex
 	now     func() time.Time
@@ -123,7 +124,7 @@ type Keys struct {
 // Open reads which keys dataDir has. It asks the credential store nothing. On an error (a secrets.json that
 // can't be read) the Keys are still usable: they have the environment's, and refuse to write.
 func Open(opt Options) (*Keys, error) {
-	k := &Keys{dir: opt.DataDir, service: "TradeCraft " + opt.ID, env: opt.Env, noOS: opt.NoOS,
+	k := &Keys{dir: opt.DataDir, service: "TradeCraft " + opt.ID, env: opt.Env, noOS: opt.NoOS, os: system,
 		now: time.Now, cache: map[string]string{}, doc: &secrets{}}
 	if k.env == nil {
 		k.env = os.Getenv
@@ -208,7 +209,7 @@ func (k *Keys) stored(provider, field string) (string, bool) {
 
 // osGet reads an item from the credential store and notes how that went (caller holds mu).
 func (k *Keys) osGet(it string) (string, error) {
-	v, err := within(getWait, func() (string, error) { return system.Get(k.service, it) })
+	v, err := within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
 	if err != nil {
 		if errors.Is(err, keyring.ErrNotFound) {
 			return "", err // removed by hand, in Keychain Access: not set
@@ -340,10 +341,10 @@ func (k *Keys) setOS(provider string, fields map[string]string) error {
 // osSet stores an item and reads it back: macOS's tool can say it stored one and not have it (caller holds mu).
 func (k *Keys) osSet(it, v string) error {
 	delete(k.cache, it)
-	if _, err := within(setWait, func() (string, error) { return "", system.Set(k.service, it, v) }); err != nil {
+	if _, err := within(setWait, func() (string, error) { return "", k.os.Set(k.service, it, v) }); err != nil {
 		return err
 	}
-	got, err := within(getWait, func() (string, error) { return system.Get(k.service, it) })
+	got, err := within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
 	if err != nil {
 		return err
 	}
@@ -358,7 +359,7 @@ var errNotKept = errors.New("not kept")
 
 // osDelete removes an item; one that isn't there is removed (caller holds mu).
 func (k *Keys) osDelete(it string) error {
-	_, err := within(setWait, func() (string, error) { return "", system.Delete(k.service, it) })
+	_, err := within(setWait, func() (string, error) { return "", k.os.Delete(k.service, it) })
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
 	}
