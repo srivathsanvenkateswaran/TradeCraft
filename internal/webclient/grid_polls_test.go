@@ -138,3 +138,42 @@ func TestSixteenPollingChartsKeepTheEventStream(t *testing.T) {
 		}
 	}
 }
+
+// quietConn is a socket that opens and says nothing.
+type quietConn struct{}
+
+func (quietConn) Read(ctx context.Context) ([]byte, error) { <-ctx.Done(); return nil, ctx.Err() }
+func (quietConn) Close()                                   {}
+
+// A socket that has just opened is repaired with one poll of the last bars, which has 10 s to answer before the
+// socket is read (live.Feed.repair). It doesn't wait for a turn among the polls: with every turn taken by a slow
+// source's polls, the chart still gets its last bars at once.
+func TestARepairPollGoesAheadOfThePolls(t *testing.T) {
+	c, _ := clientAndServer(t, nil)
+	for range maxPolls {
+		pollTurns <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range maxPolls {
+			<-pollTurns
+		}
+	})
+	c.Dial = func(context.Context, string) (live.Conn, error) { return quietConn{}, nil }
+	got := make(chan time.Duration, 1)
+	start := time.Now()
+	feed := c.Live("BINANCE:REPAIRUSDT", "Binance", "1h", func(u live.Update) {
+		if u.Poll {
+			select {
+			case got <- time.Since(start):
+			default:
+			}
+		}
+	})
+	t.Cleanup(feed.Stop)
+	select {
+	case d := <-got:
+		t.Logf("the repair's bars came after %v", d.Round(time.Millisecond))
+	case <-time.After(3 * time.Second):
+		t.Fatal("no repair in 3 s while the polls' turns were taken")
+	}
+}

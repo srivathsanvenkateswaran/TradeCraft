@@ -25,8 +25,11 @@ type Pinger interface {
 type Deps struct {
 	Dial    func(ctx context.Context, url string) (Conn, error)                           // Dial below; nil polls a socket plan
 	Candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) // the poll: shell.Data's Candles
-	After   func(d time.Duration) <-chan time.Time                                        // time.After
-	Now     func() time.Time                                                              // time.Now; nil is time.Now
+	// Repair is the one poll of a socket that has just opened (repair), which has pingWait to answer; nil is
+	// Candles. A page's polls take turns (webclient), and this one doesn't wait for a turn.
+	Repair func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
+	After  func(d time.Duration) <-chan time.Time // time.After
+	Now    func() time.Time                       // time.Now; nil is time.Now
 }
 
 // State is how a feed is getting its bars.
@@ -187,7 +190,11 @@ func (f *Feed) run(ctx context.Context) {
 func (f *Feed) repair(ctx context.Context) {
 	pctx, cancel := context.WithTimeout(ctx, pingWait) // the socket isn't read meanwhile
 	defer cancel()
-	ch, err := f.deps.Candles(pctx, f.symbol, f.tf, pollBars)
+	get := f.deps.Repair
+	if get == nil {
+		get = f.deps.Candles
+	}
+	ch, err := get(pctx, f.symbol, f.tf, pollBars)
 	if err != nil || len(ch.Candles) == 0 {
 		return
 	}

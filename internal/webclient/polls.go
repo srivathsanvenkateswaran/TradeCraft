@@ -17,7 +17,8 @@ const maxPolls = 3
 // the browser's connections are the page's, and a page has one Client.
 var pollTurns = make(chan struct{}, maxPolls)
 
-// pollCandles is Candles for a live feed's poll, in its turn.
+// pollCandles is Candles for a live feed's poll, in its turn. The repair of a socket that has just opened
+// isn't one of them (live.Deps.Repair): it has 10 s to answer, which a wait for a turn would eat.
 func (c *Client) pollCandles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	select {
 	case pollTurns <- struct{}{}:
