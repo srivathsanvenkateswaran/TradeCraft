@@ -136,6 +136,7 @@ func (s *Shell) stopFeed() {
 	l.mu.Unlock()
 	l.held, l.missing, l.during, l.reloaded = time.Time{}, nil, nil, time.Time{}
 	l.reloads.Stop()
+	s.queue.dropReload(s.slot)
 }
 
 // applyLive gives the chart what its feed brought since the last frame, and a reload that ended. It
@@ -316,10 +317,11 @@ func (s *Shell) liveState(u live.Update) {
 
 // reload loads the chart on screen again, with the same symbol, timeframe and count, which is a range's
 // when a range tab asked for more bars than the settings have, unless one is under
-// way or one started less than reloadEvery ago: then it asks for the frame at which it may.
+// way or one started less than reloadEvery ago: then it asks for the frame at which it may. It waits its turn in the
+// window's queue, as a load does. What the feed brings while it waits goes on the chart, and its answer is newer.
 func (s *Shell) reload(gtx layout.Context) {
 	l := &s.live
-	if l.reloads.Pending() != "" {
+	if l.reloads.Pending() != "" || s.queue.waitsReload(s.slot) {
 		return
 	}
 	if due := l.reloaded.Add(reloadEvery); !l.reloaded.IsZero() && gtx.Now.Before(due) {
@@ -327,12 +329,16 @@ func (s *Shell) reload(gtx layout.Context) {
 		return
 	}
 	l.reloaded = gtx.Now
-	l.mu.Lock()
-	l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
-	l.mu.Unlock()
+	q := &s.queue
 	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
-	l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-		return s.fetch(ctx, symbol, tf, bars, utc)
+	q.wantReload(s, s.slot, func() {
+		l.mu.Lock()
+		l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
+		l.mu.Unlock()
+		l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
+			defer q.done()
+			return s.fetch(ctx, symbol, tf, bars, utc)
+		})
 	})
 }
 

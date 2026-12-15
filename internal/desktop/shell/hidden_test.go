@@ -1,8 +1,16 @@
 package shell
 
 import (
+	"context"
+	"image"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"tradecraft/internal/series"
 )
 
 // A hidden tab's shell stops its charts' feeds, and none is started while it is hidden.
@@ -85,5 +93,89 @@ func TestAShownTabReloadsWhatIsStale(t *testing.T) {
 	ts.SetHidden(false)
 	if got := len(ts.data.liveFeeds()); got != 8 {
 		t.Errorf("showing a shown tab made %d feeds", got)
+	}
+}
+
+// The charts of a tab that is shown again load their bars again through the window's queue: four at a time, the
+// active one first, and each gets them.
+func TestAShownTabsReloadsWaitTheirTurn(t *testing.T) {
+	quiet(t)
+	gate := make(chan struct{})
+	var on atomic.Bool
+	var running, most atomic.Int32
+	var mu sync.Mutex
+	var asked []string
+	ts := openTestShellWith(t, strings.Replace(eightCharts("X:A"), `{"layout"`, `{"active":6,"layout"`, 1), &memPrefs{}, image.Pt(1600, 1000), 1, func(f *fakeData, _ *Config) {
+		f.answer = func(ctx context.Context, sym, _ string, _ int) ([]series.Candle, bool, error) {
+			bars := slices.Clone(openBars)
+			if on.Load() {
+				mu.Lock()
+				asked = append(asked, sym)
+				mu.Unlock()
+				n := running.Add(1)
+				defer running.Add(-1)
+				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+				}
+				waitOn(ctx, gate)
+				bars[0].Close = 123 // a bar that only the reload has so
+			}
+			return bars, false, nil
+		}
+	})
+	waitForAll(t, ts)
+	on.Store(true)
+	ts.SetHidden(true)
+	ts.SetHidden(false)
+	someFrames(ts, 10)
+	mu.Lock()
+	first := slices.Clone(asked)
+	mu.Unlock()
+	if m := most.Load(); m > maxLoads || !slices.Contains(first, "X:A6") {
+		t.Errorf("%d requests at once, the limit is %d; the first are for %v, the active chart has X:A6", m, maxLoads, first)
+	}
+	close(gate)
+	waitFor(t, ts, "every chart's reload", func() bool {
+		return !slices.ContainsFunc(ts.slots, func(sl *slot) bool { return sl.chart.Data().Bars[0].Close != 123 })
+	})
+	if m := most.Load(); m > maxLoads {
+		t.Errorf("%d requests at once, the limit is %d", m, maxLoads)
+	}
+	if n := ts.queue.inFlight(); n != 0 || ts.queue.waitsAny() {
+		t.Errorf("%d loads still count, others wait: %v", n, ts.queue.waitsAny())
+	}
+}
+
+// A reload that waits its turn goes when its chart gets another symbol, or its tab is hidden again.
+func TestAWaitingReloadGoesWithItsFeed(t *testing.T) {
+	quiet(t)
+	gate := make(chan struct{})
+	var on atomic.Bool
+	ts := openTestShellWith(t, eightCharts("X:A"), &memPrefs{}, image.Pt(1600, 1000), 1, func(f *fakeData, _ *Config) {
+		f.answer = func(ctx context.Context, _, _ string, _ int) ([]series.Candle, bool, error) {
+			if on.Load() {
+				waitOn(ctx, gate)
+			}
+			return slices.Clone(openBars), false, nil
+		}
+	})
+	waitForAll(t, ts)
+	on.Store(true)
+	before := len(ts.data.calls())
+	ts.SetHidden(true)
+	ts.SetHidden(false)
+	someFrames(ts, 3)
+	ts.within(ts.slots[7], func() { ts.setSymbol("X:NEW") })
+	if n := len(ts.data.calls()) - before; n != maxLoads {
+		t.Errorf("%d requests while four may run", n)
+	}
+	close(gate)
+	waitForAll(t, ts)
+	someFrames(ts, 10)
+	seen := map[string]int{}
+	for _, c := range ts.data.calls()[before:] {
+		seen[c.Symbol]++
+	}
+	if seen["X:A7"] != 0 || seen["X:NEW"] != 1 || seen["X:A6"] != 1 {
+		t.Errorf("the requests were %v", seen)
 	}
 }

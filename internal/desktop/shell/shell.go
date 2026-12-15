@@ -328,9 +328,13 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	})
 	s.showToasts()
-	s.forEachSlot(func(sl *slot) {
-		s.resumeFeed(gtx) // of a tab that was hidden (hidden.go)
+	s.queue.hold() // of a tab that was hidden (hidden.go): the active chart's reload starts first
+	s.forEachSlot(func(*slot) {
+		s.resumeFeed(gtx)
 		s.resumeCompares()
+	})
+	s.queue.release(s)
+	s.forEachSlot(func(sl *slot) {
 		if s.hidden(sl) {
 			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
 		}

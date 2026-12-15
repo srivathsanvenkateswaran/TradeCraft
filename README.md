@@ -159,7 +159,7 @@ A chart can also have a sync tag: with more than one chart, the status line has 
 - A click in a chart, or `Tab` and `⇧Tab`, makes it the active chart: it has a thin blue frame, and the header, the bottom bar, the keys and the dialogs act on it. A drawing tool armed in the column draws in whichever chart you click. A dialog opened for one chart, such as an indicator's settings or the change-interval box, goes on editing that chart until it closes. Undo and redo are one list for the window, and each step acts on the chart it was made on.
 - Drag the gap between two charts to move their edge (no chart gets smaller than 120 × 80); `⇧` and a drag moves every edge in line with it. A double click on a gap makes the grid even again. Edges are saved with the layout.
 - `⌥↵` (Alt+Enter on Windows and Linux), or `⌥` and a click on a chart, fills the window's chart area with that chart; again, or Esc, brings the grid back. It isn't saved, and the hidden charts keep their state.
-- At most four charts load at a time, the active one first, so that 16 charts don't trip a data source's rate limit.
+- At most four charts load at a time, the active one first, also when a tab is shown again and its charts catch up, so that 16 charts don't trip a data source's rate limit.
 - Today's browser version knows eight grids. A layout with another of TradingView's grids shows its charts there in the nearest of the eight.
 
 ### Bar replay

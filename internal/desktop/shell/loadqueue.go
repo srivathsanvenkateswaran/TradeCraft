@@ -23,11 +23,13 @@ type loadQueue struct {
 }
 
 // queuedLoad is a load waiting its turn: the slot's id and what starts it. A compare's load has the symbol
-// it is for in compare, and waits behind every chart's.
+// it is for in compare, and waits behind every chart's. A reload brings a chart that has bars its newest ones
+// (live.go), and waits behind the charts' loads and before the compares'.
 type queuedLoad struct {
 	slot    uint64
 	compare string
 	isCmp   bool
+	reload  bool
 	start   func()
 }
 
@@ -42,10 +44,15 @@ func (q *loadQueue) wantCompare(s *Shell, sl *slot, sym string, start func()) {
 	q.add(s, queuedLoad{slot: sl.id, compare: sym, isCmp: true, start: start})
 }
 
+// wantReload queues start, a reload of slot sl's chart under the bars it shows, behind the charts' loads.
+func (q *loadQueue) wantReload(s *Shell, sl *slot, start func()) {
+	q.add(s, queuedLoad{slot: sl.id, reload: true, start: start})
+}
+
 func (q *loadQueue) add(s *Shell, l queuedLoad) {
 	q.mu.Lock()
 	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool {
-		return w.slot == l.slot && w.isCmp == l.isCmp && w.compare == l.compare
+		return w.slot == l.slot && w.isCmp == l.isCmp && w.reload == l.reload && w.compare == l.compare
 	})
 	q.waiting = append(q.waiting, l)
 	held := q.held
@@ -69,11 +76,25 @@ func (q *loadQueue) dropCompare(sl *slot, sym string) {
 	q.mu.Unlock()
 }
 
+// dropReload forgets the waiting reload of sl: its feed stops, and what starts the next one asks again.
+func (q *loadQueue) dropReload(sl *slot) {
+	q.mu.Lock()
+	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && w.reload })
+	q.mu.Unlock()
+}
+
+// waitsReload is whether sl has a reload waiting its turn.
+func (q *loadQueue) waitsReload(sl *slot) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && w.reload })
+}
+
 // waits is whether sl has a chart load waiting its turn.
 func (q *loadQueue) waits(sl *slot) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && !w.isCmp })
+	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && !w.isCmp && !w.reload })
 }
 
 // waitsCompare is whether sl has a compare load waiting its turn.
@@ -134,7 +155,7 @@ func (q *loadQueue) pump(s *Shell) {
 			q.mu.Unlock()
 			return
 		}
-		// The charts' loads first, then the compares': by the slot's place, the active slot's first.
+		// The charts' loads first, then their reloads, then the compares': by the slot's place, the active slot's first.
 		best, bestRank := -1, 0
 		for i, w := range q.waiting {
 			rank := slices.IndexFunc(s.slots, func(sl *slot) bool { return sl.id == w.slot })
@@ -144,8 +165,12 @@ func (q *loadQueue) pump(s *Shell) {
 			case rank == s.active:
 				rank = -1
 			}
-			if w.isCmp && rank != 1<<30 {
+			switch {
+			case rank == 1<<30:
+			case w.isCmp:
 				rank += 1 << 20 // behind every chart's
+			case w.reload:
+				rank += 1 << 19
 			}
 			if best < 0 || rank < bestRank {
 				best, bestRank = i, rank
