@@ -25,7 +25,8 @@ type syncClickBench struct {
 	builds0  []int
 	build    []time.Duration
 	frame    []time.Duration
-	perClick float64 // the other charts' body builds per chart and click, once done
+	moves    []time.Duration // the frames in which the other charts moved, with their submission
+	perClick float64         // the other charts' body builds per chart and click, once done
 	done     bool
 }
 
@@ -54,6 +55,9 @@ func (b *syncClickBench) frameDone(s *shell.Shell, build, total time.Duration) b
 		}
 		return false
 	}
+	if b.n%2 == 1 { // the frame after a click's
+		b.moves = append(b.moves, total)
+	}
 	b.n++
 	b.build, b.frame = append(b.build, build), append(b.frame, total)
 	if time.Since(b.start) < syncClickFor {
@@ -72,7 +76,7 @@ func (b *syncClickBench) frameDone(s *shell.Shell, build, total time.Duration) b
 	for _, l := range []struct {
 		name string
 		t    bench.Times
-	}{{"build(layout)", bench.TimesOf(b.build)}, {"frame(layout+submit)", bench.TimesOf(b.frame)}} {
+	}{{"build(layout)", bench.TimesOf(b.build)}, {"frame(layout+submit)", bench.TimesOf(b.frame)}, {"moves(layout+submit)", bench.TimesOf(b.moves)}} {
 		fmt.Printf("BENCH %s p50=%s p95=%s p99=%s max=%s\n", l.name, ms(l.t.P50), ms(l.t.P95), ms(l.t.P99), ms(l.t.Max))
 	}
 	if mb := peakRSSMB(); mb > 0 {
