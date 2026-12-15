@@ -203,18 +203,31 @@ and Yahoo the India screener.
 | Heatmap | the 500 largest by market cap, by sector | the screener's, sized by traded value | CoinGecko's 100 largest, coloured by Binance's change | |
 
 SEC EDGAR has every filing's figures, so one period is in many filings. A period's figure is the latest
-filing's (a restated year takes its restatement), its date and its fiscal label the first filing's. A line
+filing's (a restated year takes its restatement), its date and its fiscal label those of its own report, the
+filing whose latest period it is; a period whose own report isn't there (the year before a first 10-K) is
+labelled by counting back from the filing that has it. A quarter is 80 to 120 days, so a 16-week first quarter
+counts. A line
 filed under two concepts (revenue's `Revenues` and `RevenueFromContractWithCustomerExcludingAssessedTax`) is
 one figure a period, the first concept's when one filing has both. Six- and nine-month figures aren't
-quarters, and a fourth quarter that isn't filed on its own is the year less its first three.
+quarters, and a fourth quarter that isn't filed on its own is the year as first reported less its first three
+quarters as first reported (so a year recast later isn't set against quarters that weren't), marked `derived`.
 
 FRED's actual figure fills a Forex Factory row only where it is the same figure: the unemployment rate,
-weekly claims and GDP growth. CPI, PPI, retail sales, industrial production and PCE are an index or a level on
+weekly claims and GDP growth. It counts only when its vintage starts on the release day: before FRED has the
+day's release, that day's vintage is the previous one, whose newest figure is last month's. A figure is kept a
+day, a day without one yet five minutes. CPI, PPI, retail sales, industrial production and PCE are an index or a level on
 FRED, not the change Forex Factory's rows have, so their rows keep no actual.
 
 Not confirmed: whether Alpaca's free plan has its news endpoint (`/v1beta1/news`). Its documentation doesn't
 say, and no key was tried; a refusal passes to Nasdaq's headlines. The technical rating follows TradingView's
-help without the Ichimoku base line, Stochastic RSI and Bull Bear Power. The technical columns read a
+help ("Technical Ratings", read 2026-12-16) for the 15 averages and filters, Ichimoku's rule among them, and nine
+of its eleven oscillators: Stochastic RSI and Bull Bear Power need a trend the help doesn't define, and the
+rating's column says they are left out. On Alpaca's free IEX feed the screener takes only the price of a trade
+of today from its snapshots; the volume and the previous close stay Nasdaq's.
+
+The panels' requests wait behind the charts on screen: at the screener's priority unless the caller set one,
+the chart's events and dividends at the alerts'. A screen has at most three custom conditions, each with
+`/api/scan`'s limits, and one with a custom condition waits for room as a scan does. The technical columns read a
 `providers.DailyStore`, which nothing sets until the bar store's filler is wired, so until then the
 screener offers no technical columns.
 
