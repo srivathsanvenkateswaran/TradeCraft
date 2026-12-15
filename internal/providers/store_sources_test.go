@@ -73,15 +73,15 @@ func TestWhatEachSourceCuts(t *testing.T) {
 		{"Coinbase, full windows", func(ctx context.Context) error {
 			_, err := coinbaseCandles(ctx, "BTC-USD", "1h", 1000, 0)
 			return err
-		}, want{bars: true}},
+		}, want{cutOld: true, bars: true}},
 		{"Coinbase, a short answer", func(ctx context.Context) error {
 			_, err := coinbaseCandles(ctx, "YOUNG-USD", "1h", 1500, 0)
 			return err
-		}, want{bars: true}},
+		}, want{cutOld: true, bars: true}},
 		{"Coinbase, empty windows", func(ctx context.Context) error {
 			_, err := coinbaseCandles(ctx, "YOUNG-USD", "1h", 300, young-1000*hour)
 			return err
-		}, want{}},
+		}, want{cutOld: true}},
 		{"OANDA, a full answer", func(ctx context.Context) error {
 			_, err := oandaCandles(ctx, "EUR_USD", "1h", 300, 0)
 			return err
@@ -302,5 +302,40 @@ func TestYahoosDaysKeepTheirDates(t *testing.T) {
 				t.Fatalf("%s: a day kept at %s, which isn't one of the market's dates", zone, time.Unix(d, 0).UTC())
 			}
 		}
+	}
+}
+
+// A page of Yahoo's days before a time within a day says nothing of that day: the day's bar opens before it
+// or after it, as the market's zone has it.
+func TestYahoosWindowEndsAtMidnight(t *testing.T) {
+	resetState()
+	setHandler(market)
+	end := time.Date(2024, 3, 6, 12, 0, 0, 0, time.UTC).Unix()
+	got := answersOf(t, func(ctx context.Context) error {
+		_, err := yahooCandles(ctx, "AAPL", "1D", 300, false, end)
+		return err
+	})
+	if len(got) != 1 || got[0].to != time.Date(2024, 3, 6, 0, 0, 0, 0, time.UTC).Unix() {
+		t.Fatalf("the window was told to end at %d", got[0].to)
+	}
+}
+
+// Of two rows of one day, one without a price, the priced one is kept.
+func TestYahoosPricedRowOfADayIsKept(t *testing.T) {
+	resetState()
+	day0 := time.Date(2024, 3, 4, 14, 30, 0, 0, time.UTC).Unix()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		ts := []int64{day0, day0 + 86400, day0 + 86400 + 60, day0 + 2*86400}
+		px := []any{1.0, 2.0, nil, 3.0}
+		quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": []any{1, 1, 1, 1}}
+		res := map[string]any{"meta": map[string]any{"gmtoffset": 0}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+		return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}}}), nil
+	})
+	got := answersOf(t, func(ctx context.Context) error {
+		_, err := yahooCandles(ctx, "AAPL", "1D", 300, false, day0+10*86400)
+		return err
+	})
+	if len(got) != 1 || len(got[0].bars) != 3 {
+		t.Fatalf("%d bars kept of three priced days", len(got[0].bars))
 	}
 }

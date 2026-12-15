@@ -510,8 +510,10 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int, before 
 	}
 	mark("coinbase", true, nil)
 	out = dedupe(joinPages(pages))
-	// The windows hold all bars there are in them: Coinbase leaves out only the periods without a trade.
-	tapAnswer(ctx, rawAnswer{base: base, bars: out, from: asked.from, to: asked.to})
+	// The windows hold all bars there are in them, as Coinbase leaves out only the periods without a trade:
+	// from the first bar it sent on. Before it, a window that came back short for a fault would read as a
+	// quiet market for good.
+	tapAnswer(ctx, rawAnswer{base: base, bars: out, from: asked.from, to: asked.to, cutOld: true})
 	return finishFor(ctx, out, base, tf, limit), nil
 }
 
