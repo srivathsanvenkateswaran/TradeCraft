@@ -141,7 +141,7 @@ func savedCharts(t *testing.T, patch string) string {
 	var p struct {
 		LayoutID string                                     `json:"layoutId"`
 		Layouts  map[string]struct{ Panes json.RawMessage } `json:"layouts"`
-		Settings struct{ UTC *bool }                        `json:"settings"`
+		Settings struct{ UTC *bool }                        `json:"settingsChanged"` // the members that the page changed
 	}
 	if err := json.Unmarshal([]byte(patch), &p); err != nil || p.Settings.UTC == nil {
 		t.Fatalf("the patch %s: %v", patch, err)
@@ -154,7 +154,7 @@ func savedCharts(t *testing.T, patch string) string {
 // the local time with its first change (the shell's update), as today's browser version reads it.
 func TestWhatAnAddressSaves(t *testing.T) {
 	loaded := fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true,"stateChanges":true,"patchNumbers":true}`,
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	}
 	for _, c := range []struct {

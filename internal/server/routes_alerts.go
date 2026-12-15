@@ -39,7 +39,7 @@ func init() {
 				if err := checkWebhook(r, body); err != nil {
 					return nil, err
 				}
-				return alertReply(r)(m.Add(body))
+				return alertReply(r)(m.AddAs(body, sender(r)))
 			}
 			return nil, Errorf(404, "Unknown endpoint")
 		})
@@ -69,7 +69,7 @@ func init() {
 				if err := checkWebhook(r, body); err != nil {
 					return nil, err
 				}
-				return alertReply(r)(m.Update(id, body))
+				return alertReply(r)(m.UpdateAs(id, body, sender(r)))
 			}
 			return nil, Errorf(404, "Unknown endpoint")
 		})
@@ -99,6 +99,14 @@ func checkWebhook(r *http.Request, body *backtest.Object) error {
 	}
 	body.Delete("webhook")
 	return nil
+}
+
+// sender is who sent r: an alert that a paired browser made or edited has its own webhook pace.
+func sender(r *http.Request) alerts.Sender {
+	if fromHost(r) {
+		return alerts.Host
+	}
+	return alerts.Paired
 }
 
 // alertReply is an alert as r's sender may see it, or an alerts.Error with the status it carries.

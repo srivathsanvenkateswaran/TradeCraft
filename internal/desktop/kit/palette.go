@@ -16,6 +16,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kept"
 )
 
 // Lengths of the colour popup and of the button that opens it, in dp: TradingView's
@@ -805,7 +807,7 @@ func (p *Palette) layoutPicker(gtx layout.Context, th *Theme) {
 	// The square: the hue, white from the left and black from the bottom, with a ring on the colour.
 	sq := image.Rect(pad, gtx.Dp(pickerSquareY), pad+gtx.Dp(pickerSquareW), gtx.Dp(pickerSquareY)+gtx.Dp(pickerSquareH))
 	radius := gtx.Dp(pickerRadius)
-	cl := clip.UniformRRect(sq, radius).Push(gtx.Ops)
+	cl := kept.RRect(clip.UniformRRect(sq, radius)).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, fromHSV(k.h, 1, 1), clip.Rect(sq).Op())
 	gradient(gtx, sq, color.NRGBA{255, 255, 255, 255}, color.NRGBA{255, 255, 255, 0}, false)
 	gradient(gtx, sq, color.NRGBA{0, 0, 0, 0}, color.NRGBA{0, 0, 0, 255}, true)
@@ -827,7 +829,7 @@ func (p *Palette) layoutPicker(gtx layout.Context, th *Theme) {
 
 	// The strip of hues, red to red from the top, with its marker.
 	hs := image.Rect(gtx.Dp(pickerHuesX), sq.Min.Y, gtx.Dp(pickerHuesX)+gtx.Dp(pickerHuesW), sq.Max.Y)
-	cl = clip.UniformRRect(hs, radius).Push(gtx.Ops)
+	cl = kept.RRect(clip.UniformRRect(hs, radius)).Push(gtx.Ops)
 	for i := range 6 {
 		y0 := hs.Min.Y + i*hs.Dy()/6
 		y1 := hs.Min.Y + (i+1)*hs.Dy()/6

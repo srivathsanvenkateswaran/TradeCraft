@@ -141,7 +141,11 @@ func GridOfBrowser(b string) (grid string, splits []float64) {
 //
 // Panes that the layout has beyond the ones the browser sent stay, after them: the browser shows as many
 // charts as its grid has, and saves only those.
-func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bool {
+//
+// The patch has its charts whole, under "panes", or the fields that changed in them, under "panesChanged"
+// (changePanes). Whole charts from a sender with an old copy keep what today's browser never edits as the
+// layout has it (keptPaneFields).
+func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave, oldCopy bool) bool {
 	c := l.clone()
 	if autosave {
 		c.SaveDraft()
@@ -158,10 +162,26 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 	}
 	if v, ok := patch["panes"]; ok {
 		if panes, ok := listCodec(recordCodec[Pane]()).read(v); ok {
+			for i := range panes {
+				if oldCopy && i < len(w.Panes) {
+					had := w.Panes[i].clone()
+					panes[i].Drawings, panes[i].Heights, panes[i].CompareOpts, panes[i].SyncGroup = had.Drawings, had.Heights, had.CompareOpts, had.SyncGroup
+				}
+			}
 			if len(panes) < len(w.Panes) {
 				panes = append(panes, w.Panes[len(panes):]...)
 			}
 			w.Panes = panes
+		}
+	}
+	if v, ok := patch[keyPanesChanged]; ok {
+		list := listCodec(recordCodec[Pane]())
+		was := &writer{}
+		list.write(was, w.Panes)
+		if now := changePanes(was.b, v); was.err == nil && !bytes.Equal(now, was.b) {
+			if panes, ok := list.read(now); ok {
+				w.Panes = panes
+			}
 		}
 	}
 	if v, ok := patch["active"]; ok {
@@ -194,6 +214,48 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 		c.Updated = &at
 	}
 	*l = c
+	return true
+}
+
+// MadeFrom is the id of the layout of s that was made of the charts that was, a state without layouts, has
+// in its top-level keys: one whose working copy has that grid, those charts and that active chart, the open
+// one before another. ok is false when no layout is like that, also when s has one layout only: that one
+// may have been made of other charts, or edited since.
+//
+// A page that showed the top-level charts uses it when the state gets its first layouts elsewhere, to put
+// an edit of those charts that it hasn't sent into the layout that they became.
+func MadeFrom(s, was *State) (id string, ok bool) {
+	if !s.HasLayouts() {
+		return "", false
+	}
+	charts, ok := ChartsLayout(was, 0)
+	if !ok {
+		return "", false
+	}
+	only := func(l *Layout) Layout { return Layout{Grid: l.Grid, Panes: l.Panes, Active: l.Active} }
+	ids := s.Layouts.Keys()
+	if open, ok := s.OpenLayoutID(); ok {
+		ids = append([]string{open}, ids...)
+	}
+	for _, id := range ids {
+		if l, ok := s.Layouts.Get(id); ok && sameLayout(only(l.Working()), only(&charts)) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// EditCharts puts an edit of the charts into the working copy of layout id, as a patch of today's browser
+// version that loaded that layout is put there (PatchFrom): the patch has "layout", the browser's grid id,
+// "active", "panesChanged" and, under "settings", syncSymbol and syncCrosshair. It reports whether the
+// layout changed. The caller derives the mirror.
+func EditCharts(s *State, id string, patch map[string]json.RawMessage) bool {
+	l, ok := s.Layouts.Get(id)
+	autosave := s.Settings == nil || s.Settings.Autosave == nil || *s.Settings.Autosave
+	if !ok || !applyBrowser(&l, patch, autosave, false) {
+		return false
+	}
+	s.Layouts.Set(id, l)
 	return true
 }
 
@@ -318,7 +380,7 @@ func SettleMirror(s *State, open string, had bool, before func(key string) json.
 	}
 	if len(edit) > 0 {
 		autosave := s.Settings == nil || s.Settings.Autosave == nil || *s.Settings.Autosave
-		if l, ok := s.Layouts.Get(open); ok && applyBrowser(&l, edit, autosave) {
+		if l, ok := s.Layouts.Get(open); ok && applyBrowser(&l, edit, autosave, false) {
 			s.Layouts.Set(open, l)
 		}
 	}

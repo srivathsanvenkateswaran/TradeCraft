@@ -73,9 +73,10 @@ func TestTheFirstLayoutsPatchKeepsTheCharts(t *testing.T) {
 
 func TestAStalePatchIs409(t *testing.T) {
 	srv, st := newTestServer(t)
-	// Without layouts a patch of the charts is taken as ever, with the header or without.
+	// Without layouts a patch of the charts is taken as ever. With the header it is from a tab that loaded a
+	// layout, which is gone with all the others: the charts that stayed aren't that tab's.
 	patch(t, srv, `{"panes":[{"symbol":"old"}]}`)
-	patch(t, srv, `{"panes":[{"symbol":"older"}]}`, "X-TradeCraft-Layout", "A")
+	ask(t, srv, "PATCH", "/api/state", `{"panes":[{"symbol":"older"}]}`, 409, "X-TradeCraft-Layout", "A")
 	withLayouts(t, srv)
 	before := string(st.Raw())
 	ev := events(t, srv)

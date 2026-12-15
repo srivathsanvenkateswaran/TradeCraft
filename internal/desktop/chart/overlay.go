@@ -16,6 +16,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 )
 
 // The crosshair's marker in dp, Lightweight Charts' defaults.
@@ -131,7 +132,7 @@ func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countd
 		box.Max.Y += f.px(countdownRow)
 	}
 	rad := f.px(2)
-	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, bg, kept.RRect(clip.RRect{Rect: box, NE: rad, SE: rad}))
 	// The text is placed by the middle of size's ink.
 	put := func(s, size string, col color.NRGBA, row image.Rectangle) {
 		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
@@ -165,7 +166,7 @@ func (c *Chart) timeTag(gtx layout.Context, f *frame) {
 	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
 	x1, box := f.timeTagBox(f.view.X(float64(f.cross)), float64(scale.Round(w)))
 	rad := f.px(2)
-	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, kept.RRect(clip.RRect{Rect: box, SE: rad, SW: rad}))
 	// Centred by "Apr0" whatever the time is, so that the text doesn't move up and down.
 	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
 	c.axisText(gtx, s, contrast(c.Theme.CrosshairLabel), c.Theme.SmallWeight, f.px(x1+timePadX), f.bottom()+scale.Round(base))

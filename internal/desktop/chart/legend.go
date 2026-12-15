@@ -19,6 +19,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 )
 
 // Where the legend is and how large its rows and text are, in dp and sp, as measured on tradingview.com
@@ -175,14 +176,14 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	t := legendTarget{act: ActTitle, ok: true}
 	if l.hover == t {
 		line, rad := f.lineWidth(), f.px(legendRadius)
-		paint.FillShape(ops, th.LegendBorder, clip.UniformRRect(box, rad).Op(ops))
-		paint.FillShape(ops, th.Bg, clip.UniformRRect(box.Inset(line), rad-line).Op(ops))
+		paint.FillShape(ops, th.LegendBorder, kept.RRect(clip.UniformRRect(box, rad)))
+		paint.FillShape(ops, th.Bg, kept.RRect(clip.UniformRRect(box.Inset(line), rad-line)))
 		fill := th.LegendButtonHover
 		if l.press == t {
 			fill = th.LegendButtonDown
 		}
 		in := image.Rect(x0+f.px(2), y+f.px(2), titleEnd-f.px(2), y+h-f.px(2))
-		paint.FillShape(ops, fill, clip.UniformRRect(in, f.px(3)).Op(ops))
+		paint.FillShape(ops, fill, kept.RRect(clip.UniformRRect(in, f.px(3))))
 	} else {
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(box).Op())
 	}
@@ -228,7 +229,7 @@ func (c *Chart) legendSync(gtx layout.Context, f *frame, area image.Rectangle, x
 		c.legendButton(gtx, f, t, r, nil, 0, color.NRGBA{})
 		d := f.px(syncDisc)
 		disc := image.Rect(0, 0, d, d).Add(image.Pt(r.Min.X+(r.Dx()-d)/2, r.Min.Y+(r.Dy()-d)/2))
-		paint.FillShape(ops, c.SyncTagColor, clip.UniformRRect(disc, d/2).Op(ops))
+		paint.FillShape(ops, c.SyncTagColor, kept.RRect(clip.UniformRRect(disc, d/2)))
 	}
 	l.hit(t, r.Intersect(area))
 	return r.Max.X
@@ -331,7 +332,7 @@ func (c *Chart) loadingDots(gtx layout.Context, f *frame, x, y int) {
 		col.A = uint8(math.Round(255 * loadingAlpha(since, delay)))
 		x0 := x + f.px(loadingPitch*float64(i))
 		r := image.Rect(x0, y-d/2, x0+d, y-d/2+d)
-		paint.FillShape(gtx.Ops, c.Theme.onBg(col), clip.Ellipse(r).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, c.Theme.onBg(col), kept.Ellipse(r))
 	}
 	c.askFrame(gtx, gtx.Now.Add(LoadingFrame))
 }

@@ -458,6 +458,20 @@ func TestCSVCandlesBefore(t *testing.T) {
 	}
 }
 
+// An import's newest bars say when they begin with the file's first, so that an alert on them knows there are
+// no more to load.
+func TestCSVCandlesSayWhenTheyHaveTheFirst(t *testing.T) {
+	if _, err := ImportBars("reach 1m.csv", alpacaCSV()); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 100); err != nil || len(ch.Candles) != 100 || ch.Reached {
+		t.Errorf("the newest 100: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 50000); err != nil || ch.Candles[0] != minute[0] || !ch.Reached {
+		t.Errorf("all of them: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+}
+
 // A file of 1h bars may end with the bar that was open when it was written, at the time of its last trade.
 func TestAFilesNewestBarAtItsLastTradeIsntLate(t *testing.T) {
 	var b strings.Builder

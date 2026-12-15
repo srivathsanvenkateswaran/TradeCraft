@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 )
@@ -37,6 +38,9 @@ var sideLimits = kit.Limits{
 // hiderArrowColour is the arrow on the hiding tab while the pointer isn't on it: tradingview.com's is the
 // same grey in both themes.
 var hiderArrowColour = theme.Hex("#b8b8b8")
+
+// hiderArrows is the kept path of the hider's arrow, by the window's scale.
+var hiderArrows = kept.New[float32](8)
 
 // side is the shell's right-hand side.
 type side struct {
@@ -273,16 +277,19 @@ func (s *Shell) layoutHider(gtx layout.Context, panel image.Rectangle) {
 	// The arrow points at the rail: a line of 1 dp from (3.5, 10) over (5.5, 13.5) to (3.5, 17), as one
 	// outline.
 	scale := gtx.Metric.PxPerDp
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	for i, at := range [...]f32.Point{{X: 3, Y: 10}, {X: 4, Y: 10}, {X: 6, Y: 13.5}, {X: 4, Y: 17}, {X: 3, Y: 17}, {X: 5, Y: 13.5}} {
-		if at = at.Mul(scale); i == 0 {
-			p.MoveTo(at)
-		} else {
-			p.LineTo(at)
+	path := hiderArrows.Path(scale, func(o *op.Ops) clip.PathSpec {
+		var p clip.Path
+		p.Begin(o)
+		for i, at := range [...]f32.Point{{X: 3, Y: 10}, {X: 4, Y: 10}, {X: 6, Y: 13.5}, {X: 4, Y: 17}, {X: 3, Y: 17}, {X: 5, Y: 13.5}} {
+			if at = at.Mul(scale); i == 0 {
+				p.MoveTo(at)
+			} else {
+				p.LineTo(at)
+			}
 		}
-	}
-	p.Close()
-	paint.FillShape(gtx.Ops, arrow, clip.Outline{Path: p.End()}.Op())
+		p.Close()
+		return p.End()
+	})
+	paint.FillShape(gtx.Ops, arrow, clip.Outline{Path: path}.Op())
 	b.Layout(gtx, th, size, hiderRadius)
 }

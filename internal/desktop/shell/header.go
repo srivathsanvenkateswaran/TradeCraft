@@ -20,6 +20,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
@@ -643,16 +644,31 @@ func chevron(gtx layout.Context, box image.Rectangle, open bool, col color.NRGBA
 	stroke(gtx, col, 1.2, f32.Pt(left, ends), f32.Pt(left+w/2, tip), f32.Pt(left+w, ends))
 }
 
-// stroke draws a line through pts, width dp wide, with round ends and joins.
+// stroke draws a line through pts, at most 4 of them, width dp wide, with round ends and joins.
 func stroke(gtx layout.Context, col color.NRGBA, width unit.Dp, pts ...f32.Point) {
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	p.MoveTo(pts[0])
-	for _, pt := range pts[1:] {
-		p.LineTo(pt)
-	}
-	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: max(1, float32(width)*gtx.Metric.PxPerDp)}.Op())
+	var k strokeLine
+	k.n = copy(k.pts[:], pts)
+	path := strokeLines.Path(k, func(o *op.Ops) clip.PathSpec {
+		var p clip.Path
+		p.Begin(o)
+		p.MoveTo(k.pts[0])
+		for _, pt := range k.pts[1:k.n] {
+			p.LineTo(pt)
+		}
+		return p.End()
+	})
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path, Width: max(1, float32(width)*gtx.Metric.PxPerDp)}.Op())
 }
+
+// strokeLine is the points of a line that stroke draws.
+type strokeLine struct {
+	n   int
+	pts [4]f32.Point
+}
+
+// strokeLines are the kept paths of the lines that stroke draws: the menu buttons' chevrons and the tabs'
+// arrows, which stay where they are.
+var strokeLines = kept.New[strokeLine](256)
 
 // scrollArrow draws an arrow button of size at the origin, pointing left (dir -1) or right (1).
 func scrollArrow(gtx layout.Context, th *kit.Theme, a *kit.Area, size image.Point, dir float32, fill color.NRGBA) {

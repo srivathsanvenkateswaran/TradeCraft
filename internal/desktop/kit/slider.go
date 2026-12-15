@@ -14,6 +14,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kept"
 )
 
 // The opacity slider of TradingView's colour popup (tradingview-ui-measurements.md, 30.3): a track 10 dp
@@ -192,7 +194,7 @@ func shadowOf(th *Theme) color.NRGBA {
 
 // colourTrack draws the opacity's track: the checker, the gradient over it and the line around it.
 func (s *Slider) colourTrack(gtx layout.Context, th *Theme, r image.Rectangle, radius int, c color.NRGBA) {
-	cl := clip.UniformRRect(r, radius).Push(gtx.Ops)
+	cl := kept.RRect(clip.UniformRRect(r, radius)).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, th.Bg, clip.Rect(r).Op())
 	side := max(1, gtx.Dp(sliderChecks))
 	checker := th.Border
