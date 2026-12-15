@@ -24,7 +24,7 @@ type undoEntry struct {
 	// Slot is the id of the chart the entry was made on (slot.go). A view, a scale, an interval and an
 	// indicator's removal belong to that chart, not to a symbol: with two charts of one symbol only the slot
 	// says which. Undo of one whose chart is gone drops it and tries the next. A drawing's entry goes by its
-	// symbol, on whichever chart shows it.
+	// symbol, on whichever chart shows it, but for a chart's own drawings, which go with their chart (withoutChart).
 	Slot    uint64
 	Changes []drawings.Change // nil for a view entry
 	View    *viewChange       // Task D43 and D67 fill it
@@ -64,7 +64,9 @@ func (s *Shell) paneDrawingsGone(st *state.State, uids []string, sym string) (ow
 		if len(cs) == 0 {
 			continue
 		}
-		s.writeDrawings(st, p, k, kept, nil)
+		if !s.writeDrawings(st, p, k, kept, nil) {
+			continue
+		}
 		for id, sc := range scopesOf(cs, was, nil) {
 			if scopes == nil {
 				scopes = map[string]drawScope{}
@@ -304,6 +306,12 @@ func (s *Shell) step(back bool) bool {
 			s.undos.Drop()
 			continue
 		}
+		if sl == nil {
+			if e, ok = e.withoutChart(); !ok {
+				s.undos.Drop()
+				continue
+			}
+		}
 		if e.View != nil { // the chart's view: nothing is written
 			s.within(sl, func() { s.applyView(e.View, back) })
 			return true
@@ -361,6 +369,31 @@ func (s *Shell) step(back bool) bool {
 			return true
 		}
 	}
+}
+
+// withoutChart is e without its changes of the own drawings of a chart that is gone: on another chart they would be
+// that one's. ok is false when those were all of it.
+func (e undoEntry) withoutChart() (left undoEntry, ok bool) {
+	had := len(e.Changes) > 0 || len(e.Others) > 0 || e.Moved != nil
+	kept := func(cs []drawings.Change) []drawings.Change {
+		return slices.DeleteFunc(slices.Clone(cs), func(c drawings.Change) bool {
+			sc, known := e.Scopes[c.ID]
+			return known && sc == scopeChart
+		})
+	}
+	e.Changes = kept(e.Changes)
+	others := map[string][]drawings.Change{}
+	for sym, cs := range e.Others {
+		if cs = kept(cs); len(cs) > 0 {
+			others[sym] = cs
+		}
+	}
+	e.Others = others
+	if e.Moved != nil && (e.Moved.From == scopeChart || e.Moved.To == scopeChart) {
+		e.Moved = nil
+	}
+	has := len(e.Changes) > 0 || len(e.Others) > 0 || e.Moved != nil || e.Indicators != nil || len(e.Applied) > 0
+	return e, has || !had
 }
 
 // applyEntry applies e's changes back or forth in one update of e's symbol. applied is false when none
@@ -421,7 +454,9 @@ func (s *Shell) tryDrawings(st *state.State, p int, sym string, cs []drawings.Ch
 	if n == 0 {
 		return 0, b
 	}
-	s.writeDrawings(st, p, sym, out, returning)
+	if !s.writeDrawings(st, p, sym, out, returning) {
+		return 0, b
+	}
 	return n, b
 }
 

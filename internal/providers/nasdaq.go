@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // New York's rules inside the binary: Windows has no zone database
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/series"
