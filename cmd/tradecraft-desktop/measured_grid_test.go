@@ -105,8 +105,8 @@ func TestShellTabsFlag(t *testing.T) {
 	noServer(t)
 	quietStdout(t)
 	o := mustParse(t, "-shell", "-fixture", fixtureFile, "-tabs", "3")
-	if o.tabs != 3 {
-		t.Fatalf("-tabs is %d", o.tabs)
+	if o.tabs != 3 || !o.diag.timing { // perf.sh waits for the first chart frame's line
+		t.Fatalf("-tabs is %d, timing %v", o.tabs, o.diag.timing)
 	}
 	m, w := openTestMeasured(t, o)
 	var ids []string

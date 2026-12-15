@@ -253,7 +253,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	if set["tabs"] && (o.tabs < 1 || set["grid"] || set["bench"] || set["idle"] || set["replay"] || set["sync-click"]) {
 		return nil, errors.New("-tabs takes a number of tabs of four charts, and doesn't go with -grid, -bench, -idle, -replay or -sync-click")
 	}
-	if o.syncClick {
+	if o.syncClick || o.tabs > 0 {
 		o.diag.timing = true // perf.sh waits for the first chart frame's line
 	}
 	if o.shell {
