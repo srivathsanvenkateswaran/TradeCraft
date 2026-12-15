@@ -751,4 +751,3 @@ func (k *keeper) visionRun() {
 		time.Sleep(visionPause)
 	}
 }
-
