@@ -48,7 +48,7 @@ The workflow attests every file of a tagged release; a build from a pull request
 
 ## Run it
 
-You need [Go](https://go.dev/dl/) 1.27 or newer.
+You need [Go](https://go.dev/dl/) 1.27.5 or newer.
 
 ```bash
 git clone https://github.com/srivathsanvenkateswaran/TradeCraft.git
