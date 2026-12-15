@@ -6,6 +6,35 @@ The server is a single Go binary. The UI is plain HTML, CSS and JavaScript serve
 
 There is also a desktop app (preview): the same data folder in a native window drawn in Go, with the look of TradingView Desktop. See [Desktop app](#desktop-app-preview) below. The same window also runs in your browser, at `/app`: see [The same app in the browser](#the-same-app-in-the-browser-preview).
 
+## Download
+
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". For now a release holds the server and the command line, which need no Go, no cgo and no installer; the desktop app's packages come in later pull requests.
+
+| File | What it is |
+|---|---|
+| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
+| `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
+| `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
+| `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
+
+`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The programs are not signed or notarised yet, so macOS and Windows warn before the first run.
+
+### Verify a download
+
+In the folder you downloaded into, check the file against the list:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+(on a Mac, `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`). To check that GitHub's workflow, from this repository, built the file:
+
+```bash
+gh attestation verify tradecraft-server-<version>-linux-x86_64.tar.gz --repo srivathsanvenkateswaran/TradeCraft
+```
+
+The workflow attests every file of a tagged release; a build from a pull request is a dry run and writes none. [docs/releasing.md](docs/releasing.md) is how a release is cut and checked.
+
 ## Run it
 
 You need [Go](https://go.dev/dl/) 1.27 or newer.
@@ -521,6 +550,7 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `internal/webapp` | Builds the page (`go generate`) and serves it under `/app`, compressed and embedded in the server |
 | `build/webbench` | A server with 50,000 bars for measuring the page in a browser |
 | `internal/version` | The one version and commit every binary prints with `-version`, set by the release build with `-ldflags "-X tradecraft/internal/version.Version=… -X tradecraft/internal/version.Commit=…"` |
+| `build/release`, `.github/workflows/release.yml` | The release: asset names, the expected list, checksums and `build-info.json` (`build/release`), and the workflow that builds, checks and drafts it ([docs/releasing.md](docs/releasing.md)) |
 | `build/notices`, `internal/notices` | The generator of the third-party licences and the package that embeds what it writes |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 

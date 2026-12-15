@@ -1,0 +1,33 @@
+name: publish
+
+# Runs when the owner publishes a release from its draft. Later pull requests add the Docker image (pushed
+# from the release's own Linux server archives) and the landing page. Nothing here creates or edits a release.
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  summary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          URL: ${{ github.event.release.html_url }}
+        run: |
+          {
+            echo "### Published $TAG"
+            echo
+            echo "Pre-release: $PRERELEASE"
+            echo
+            echo "$URL"
+          } >>"$GITHUB_STEP_SUMMARY"
