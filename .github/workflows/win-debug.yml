@@ -38,25 +38,13 @@ jobs:
           retention-days: 2
   stress:
     needs: build
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    runs-on: windows-latest
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
-        exclude:
-          - { os: windows-11-arm, n: 4 }
-          - { os: windows-11-arm, n: 5 }
-          - { os: windows-11-arm, n: 6 }
-          - { os: windows-11-arm, n: 7 }
-          - { os: windows-11-arm, n: 8 }
-          - { os: windows-11-arm, n: 9 }
-          - { os: windows-11-arm, n: 10 }
-          - { os: windows-11-arm, n: 11 }
-          - { os: windows-11-arm, n: 12 }
-          - { os: windows-11-arm, n: 13 }
-          - { os: windows-11-arm, n: 14 }
+        console: [shared, own]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,17 +53,119 @@ jobs:
         with:
           name: dbg-m
           path: m
-      - name: the install test
-        timeout-minutes: 8
+      - name: start the install test in the background
         shell: pwsh
         env:
-          ARCH: ${{ matrix.os == 'windows-latest' && 'x64' || 'arm64' }}
+          CONSOLE: ${{ matrix.console }}
         run: |
-          $a = "windows-$env:ARCH.msi"
-          build/release/windows/install-test.ps1 -Msi "m/tradecraft-0.1.0-rc.1-$a" -Msi2 "m/tradecraft-0.1.0-$a" -Older "m/tradecraft-0.0.9-$a" -Release "m/tradecraft-0.1.0-$a" -ReleaseVersion 0.1.0 -BundleId io.github.srivathsanvenkateswaran.tradecraft -Logs logs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: dbg-${{ matrix.os }}-${{ matrix.n }}
-          path: logs
-          retention-days: 2
+          mkdir logs | Out-Null
+          $a = 'windows-x64.msi'
+          "build/release/windows/install-test.ps1 -Msi m/tradecraft-0.1.0-rc.1-$a -Msi2 m/tradecraft-0.1.0-$a -Older m/tradecraft-0.0.9-$a -Release m/tradecraft-0.1.0-$a -ReleaseVersion 0.1.0 -BundleId io.github.srivathsanvenkateswaran.tradecraft -Logs logs" | Set-Content run.ps1
+          @"
+          param([string]`$What)
+          `$n = 1; if (`$What -match '^(\d):(.*)') { `$n = [int]`$Matches[1]; `$What = `$Matches[2] }
+          while (@(Select-String -SimpleMatch `$What progress.txt -ErrorAction Ignore).Count -lt `$n) {
+            if (Select-String -SimpleMatch 'Stopped:' progress.txt -ErrorAction Ignore) { Get-Content progress.txt; exit 1 }
+            Start-Sleep -Milliseconds 100
+          }
+          "@ | Set-Content until.ps1
+          $o = @{ RedirectStandardOutput = 'progress.txt'; RedirectStandardError = 'err.txt' }
+          if ($env:CONSOLE -eq 'shared') { $o.NoNewWindow = $true } else { $o.WindowStyle = 'Hidden' }
+          Start-Process pwsh @o -ArgumentList '-NoProfile -File run.ps1'
+      - name: "until ok  tradecraft-0.1.0-rc.1"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'ok: tradecraft-0.1.0-rc.1'
+      - name: "until install-rc ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'install-rc ended'
+      - name: "until ok  the Start menu"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'ok: the Start menu'
+      - name: "until --- The final release"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '--- The final release'
+      - name: "until TradeCraft runs as"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'TradeCraft runs as'
+      - name: "until upgrade-silent ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'upgrade-silent ended'
+      - name: "until ok  both windows"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'ok: both windows'
+      - name: "until --- An older"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '--- An older'
+      - name: "until downgrade ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'downgrade ended'
+      - name: "until --- An upgrade with"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '--- An upgrade with'
+      - name: "until 2 TradeCraft runs as"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '2:TradeCraft runs as'
+      - name: "until upgrade-passive ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'upgrade-passive ended'
+      - name: "until --- An uninstall"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '--- An uninstall'
+      - name: "until 3 TradeCraft runs as"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '3:TradeCraft runs as'
+      - name: "until uninstall ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'uninstall ended'
+      - name: "until --- The release"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 '--- The release'
+      - name: "until install-release ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'install-release ended'
+      - name: "until uninstall-release ended"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'uninstall-release ended'
+      - name: "until The install tests passed"
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          ./until.ps1 'The install tests passed'
+      - run: cat progress.txt
+        shell: pwsh
