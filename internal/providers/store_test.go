@@ -367,3 +367,39 @@ func TestAChangedKeyClearsItsBegins(t *testing.T) {
 		t.Fatal("the begin stayed after the key changed")
 	}
 }
+
+// The screener's technicals read a symbol's stored daily bars: the deepest source's, never two mixed.
+func TestStoredDailyIsOneSourcesBars(t *testing.T) {
+	resetState()
+	st := withStore(t, nil)
+	keep := func(source string, from, n int64) {
+		k := barstore.Key{Source: source, Symbol: "AAPL", Interval: "1D"}
+		f, _ := st.Read(k, 0, 1)
+		var cs []series.Candle
+		for i := range n {
+			cs = append(cs, series.Candle{Time: from + i*day, Open: 1, High: 1, Low: 1, Close: float64(i), Volume: 1})
+		}
+		if err := st.Keep(k, barstore.Answer{Ticket: f.Ticket, From: from, To: from + n*day, Bars: cs, Newest: from + n*day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := StoredDaily{}
+	if got := d.Daily("AAPL"); len(got) != 0 {
+		t.Fatalf("%d bars from an empty store", len(got))
+	}
+	keep("yahoo", 1700006400, 50)
+	if got := d.Daily("AAPL"); len(got) != 49 && len(got) != 50 {
+		t.Fatalf("%d of Yahoo's bars", len(got))
+	}
+	keep("tiingo", 1600000000/day*day, 300)
+	if got := d.Daily("AAPL"); len(got) < 299 || got[0].Time != 1600000000/day*day {
+		t.Fatalf("%d bars from %d, want Tiingo's", len(got), got[0].Time)
+	}
+	w := &wants{}
+	SetFiller(w)
+	defer SetFiller(nil)
+	d.Want("AAPL", "screener")
+	if !slices.Equal(w.list, []string{"AAPL screener"}) {
+		t.Fatalf("wanted %v", w.list)
+	}
+}

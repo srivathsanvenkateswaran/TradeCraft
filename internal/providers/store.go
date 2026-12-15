@@ -235,14 +235,6 @@ func Want(ctx context.Context, rawSymbol, reason string) {
 	b.w.Want(s.Ticker, reason)
 }
 
-// storeOf is the store behind the chains, nil for none.
-func storeOf() *barstore.Store {
-	if k := storeNow.Load(); k != nil {
-		return k.s
-	}
-	return nil
-}
-
 // FlushStore waits until every answer on its way to the store is kept, and the months asked of Binance Vision
 // (not those that KeepHeld keeps).
 func FlushStore() {
@@ -749,5 +741,37 @@ func (k *keeper) visionRun() {
 			storeDebug("Binance Vision's %s %s of %s: %v", j.symbol, j.interval, j.month.Format("2006-01"), err)
 		}
 		time.Sleep(visionPause)
+	}
+}
+
+// ---------- the screener's daily bars ----------
+
+// dailySources are the sources whose stored daily bars StoredDaily reads, the deepest first.
+var dailySources = []string{"tiingo", "massive", "yahoo"}
+
+// StoredDaily is the store's daily bars of US stocks for the screener's technical columns (the market
+// branch's providers.DailyStore): those of one source, Tiingo's if it has any, then Massive's, then Yahoo's.
+type StoredDaily struct{}
+
+// Daily is symbol's stored daily bars, oldest first, from one source; none without a store or bars.
+func (StoredDaily) Daily(symbol string) []series.Candle {
+	k := storeNow.Load()
+	if k == nil {
+		return nil
+	}
+	now := time.Now().Unix()
+	for _, src := range dailySources {
+		f, err := k.s.Read(barstore.Key{Source: src, Symbol: symbol, Interval: "1D"}, now-40*365*86400, now+86400)
+		if err == nil && len(f.Bars) > 0 {
+			return f.Bars
+		}
+	}
+	return nil
+}
+
+// Want queues symbol for the background fill.
+func (StoredDaily) Want(symbol, reason string) {
+	if b := fillNow.Load(); b != nil {
+		b.w.Want(symbol, reason)
 	}
 }
