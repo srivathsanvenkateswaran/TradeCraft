@@ -1389,24 +1389,25 @@ export const INDICATORS = [
       line("trigger", "Trigger", "#ff6d00"),
     ],
     levels: [-1.5, -0.75, 0, 0.75, 1.5],
-    calc: (bars, p) => {
-      const h2 = source(bars, "hl2"),
-        hi = highest(h2, p.length),
-        lo = lowest(h2, p.length);
-      const fisher = new Array(bars.length).fill(N);
-      let value = 0,
-        fish = 0;
-      for (let i = p.length - 1; i < bars.length; i++) {
-        // A flat window counts as 0 on the 0..1 scale.
-        const ratio = hi[i] === lo[i] ? 0 : (h2[i] - lo[i]) / (hi[i] - lo[i]);
-        // TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
-        const v = 0.66 * (ratio - 0.5) + 0.67 * value;
-        value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
-        fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
-        fisher[i] = fish;
-      }
-      return { fisher, trigger: fisher.map((v, i) => (i ? fisher[i - 1] : N)) };
-    },
+    calc: (all, p) =>
+      overPriced(all, (bars) => {
+        const h2 = source(bars, "hl2"),
+          hi = highest(h2, p.length),
+          lo = lowest(h2, p.length);
+        const fisher = new Array(bars.length).fill(N);
+        let value = 0,
+          fish = 0;
+        for (let i = p.length - 1; i < bars.length; i++) {
+          // A flat window counts as 0 on the 0..1 scale.
+          const ratio = hi[i] === lo[i] ? 0 : (h2[i] - lo[i]) / (hi[i] - lo[i]);
+          // TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
+          const v = 0.66 * (ratio - 0.5) + 0.67 * value;
+          value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
+          fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
+          fisher[i] = fish;
+        }
+        return { fisher, trigger: fisher.map((v, i) => (i ? fisher[i - 1] : N)) };
+      }),
   },
   {
     id: "roc",
@@ -1460,7 +1461,8 @@ export const INDICATORS = [
       );
       return {
         value: up.map((u, i) =>
-          dn[i] === 0 ? 100 : 100 - 100 / (1 + u / dn[i]),
+          // With no flow at all the index is 0 over 0: nothing.
+          dn[i] === 0 && u !== 0 ? 100 : 100 - 100 / (1 + u / dn[i]),
         ),
       };
     },
@@ -2325,9 +2327,8 @@ export const INDICATORS = [
             (b.volume || 0),
       );
       const sv = sum(source(bars, "volume"), p.length);
-      return {
-        value: sum(ad, p.length).map((v, i) => (sv[i] ? v / sv[i] : 0)),
-      };
+      // Nothing until there are enough bars, and nothing where none of them traded (0 over 0).
+      return { value: sum(ad, p.length).map((v, i) => v / sv[i]) };
     },
   },
   {
@@ -2714,8 +2715,12 @@ function dmiOf(bars, diLen, adxLen) {
 
 // Parabolic SAR (ta.sar). It starts on the second bar: up when that bar closed higher, from the first bar's low,
 // else down from its high. The stop is tested against the bar as it was computed, and only then kept out of the
-// range of the two bars before, also on the bar the trend turned.
+// range of the two bars before, also on the bar the trend turned. A bar without a price is passed over.
 function psarOf(bars, start, inc, max) {
+  return overPriced(bars, (b) => ({ v: sarOf(b, start, inc, max) })).v;
+}
+
+function sarOf(bars, start, inc, max) {
   const out = new Array(bars.length).fill(N);
   if (bars.length < 2) return out;
   let up = bars[1].close > bars[0].close;
@@ -2909,6 +2914,22 @@ function barStep(bars) {
   return next === Infinity || bars.length < 4 ? low : next;
 }
 
+// What calc, which returns named series, gives for the bars that have a price, put back on their bars with nothing
+// on the others. An average that carries on from bar to bar would otherwise stay nothing from the first such bar on.
+function overPriced(bars, calc) {
+  if (bars.every(priced)) return calc(bars);
+  const at = [];
+  bars.forEach((b, i) => priced(b) && at.push(i));
+  const out = calc(at.map((i) => bars[i]));
+  return Object.fromEntries(
+    Object.entries(out).map(([k, v]) => {
+      const whole = new Array(bars.length).fill(N);
+      at.forEach((i, j) => (whole[i] = v[j]));
+      return [k, whole];
+    }),
+  );
+}
+
 // Whether a bar has all four prices.
 const priced = (b) => isNum(b.open) && isNum(b.high) && isNum(b.low) && isNum(b.close);
 
@@ -3027,7 +3048,15 @@ export function compute(id, bars, params = {}) {
   const def = BY_ID[id];
   if (!def) throw new Error(`Unknown indicator: ${id}`);
   const p = { ...defaults(id), ...params };
-  return def.calc(bars, p, ta);
+  const out = def.calc(bars, p, ta);
+  // A built-in that divides by nothing has no value there: an infinity would count as a number in an alert or a
+  // rule, and stretch the scale.
+  if (!id.startsWith("custom:"))
+    for (const v of Object.values(out))
+      if (Array.isArray(v))
+        for (let i = 0; i < v.length; i++)
+          if (v[i] === Infinity || v[i] === -Infinity) v[i] = N;
+  return out;
 }
 
 // The custom indicator format (docs/custom-indicators.md), checked before an indicator loads, so a

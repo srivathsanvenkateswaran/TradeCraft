@@ -389,7 +389,18 @@ func Compute(id string, bars []series.Candle, params map[string]any) (res *Resul
 			p[k] = v
 		}
 	}
-	return runCalc(d.Calc, bars, p)
+	if res, err = runCalc(d.Calc, bars, p); err == nil && !strings.HasPrefix(id, "custom:") {
+		// A built-in that divides by nothing has no value there: an infinity would count as a number in an
+		// alert or a rule, and stretch the scale.
+		for _, s := range res.Series {
+			for i, v := range s {
+				if math.IsInf(v, 0) {
+					s[i] = nan
+				}
+			}
+		}
+	}
+	return res, err
 }
 
 // runCalc calls calc, turning a panic into an error.

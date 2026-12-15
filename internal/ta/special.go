@@ -87,8 +87,13 @@ func DMI(bars []series.Candle, diLen, adxLen int) DMIResult {
 
 // PSAR is the parabolic stop and reverse (ta.sar). It starts on the second bar: up when that bar closed higher,
 // from the first bar's low, else down from its high. The stop is tested against the bar as it was computed, and
-// only then kept out of the range of the two bars before, also on the bar the trend turned.
+// only then kept out of the range of the two bars before, also on the bar the trend turned. A bar without a price
+// is passed over.
 func PSAR(bars []series.Candle, start, inc, maxAF float64) []float64 {
+	return overPriced(bars, 1, func(bars []series.Candle) [][]float64 { return [][]float64{psar(bars, start, inc, maxAF)} })[0]
+}
+
+func psar(bars []series.Candle, start, inc, maxAF float64) []float64 {
 	out := nans(len(bars))
 	if len(bars) < 2 {
 		return out
@@ -452,6 +457,37 @@ func pivotsOf(bars []series.Candle, typ, period string) *Result {
 	}
 	r.Breaks = breaks
 	return r
+}
+
+// overPriced runs calc, which returns n series, on the bars that have a price, and puts its values back on their
+// bars with nothing on the others. An average that carries on from bar to bar would otherwise stay nothing from
+// the first such bar on.
+func overPriced(bars []series.Candle, n int, calc func([]series.Candle) [][]float64) [][]float64 {
+	var at []int // the bars that have one, once one hasn't
+	var kept []series.Candle
+	for i, b := range bars {
+		switch {
+		case priced(b) && at != nil:
+			at, kept = append(at, i), append(kept, b)
+		case !priced(b) && at == nil:
+			at = make([]int, i, len(bars))
+			for j := range at {
+				at[j] = j
+			}
+			kept = append(make([]series.Candle, 0, len(bars)), bars[:i]...)
+		}
+	}
+	if at == nil {
+		return calc(bars)
+	}
+	out := make([][]float64, n)
+	for k, v := range calc(kept) {
+		out[k] = nans(len(bars))
+		for j, i := range at {
+			out[k][i] = v[j]
+		}
+	}
+	return out
 }
 
 // priced is whether a bar has all four prices.

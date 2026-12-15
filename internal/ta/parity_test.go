@@ -17,9 +17,9 @@ import (
 
 // TestParityWithJS runs the JS engine (quant-terminal/public/lib/indicators.js) under node and the Go one
 // on the same bars and params, and compares every key of every result: series to 1e-9 relative, and
-// markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on seven
+// markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on eight
 // bar sets (the generated daily bars, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars, a price
-// that falls from ten million to 3) with defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
+// that falls from ten million to 3, one that stands still for a while) with defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
 // levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
 func TestParityWithJS(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -40,6 +40,7 @@ func TestParityWithJS(t *testing.T) {
 		"flat":  synthBars(400, monday, 86400, 4, 7, 5),
 		"trial": TrialBars(300),
 		"fall":  fallBars(),
+		"halt":  degenerateSets()["a halt"],
 	}
 
 	type tcase struct {
@@ -50,7 +51,7 @@ func TestParityWithJS(t *testing.T) {
 	var cases []tcase
 	builtinDefs := All()[:builtinCount]
 	for _, d := range builtinDefs {
-		for _, s := range []string{"btc", "m15", "h1", "w1", "flat", "trial", "fall"} {
+		for _, s := range []string{"btc", "m15", "h1", "w1", "flat", "trial", "fall", "halt"} {
 			cases = append(cases, tcase{d.ID, s, map[string]any{}})
 		}
 		for _, s := range []string{"btc", "m15", "flat"} {

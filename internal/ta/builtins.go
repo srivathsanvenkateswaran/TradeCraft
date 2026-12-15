@@ -107,6 +107,37 @@ func maDef(id, name string, fn func(s []float64, n int, p Params, bars []series.
 	}
 }
 
+// fisherOf is the Fisher Transform of the middle of the bars over n of them.
+func fisherOf(bars []series.Candle, n int) []float64 {
+	h2 := Source(bars, "hl2")
+	hi, lo := Highest(h2, n), Lowest(h2, n)
+	fisher := nans(len(bars))
+	val, fish := 0.0, 0.0
+	for i := n - 1; i < len(bars); i++ {
+		// A flat window counts as 0 on the 0..1 scale. (Before bar 0 JS compares undefined with
+		// undefined, which is a flat window too.)
+		ratio := 0.0
+		if i >= 0 && hi[i] != lo[i] {
+			ratio = (h2[i] - lo[i]) / (hi[i] - lo[i])
+		}
+		// TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
+		v := float64(0.66*(ratio-0.5)) + float64(0.67*val)
+		switch {
+		case v > 0.99:
+			val = 0.999
+		case v < -0.99:
+			val = -0.999
+		default:
+			val = v
+		}
+		fish = float64(0.5*math.Log((1+val)/(1-val))) + float64(0.5*fish)
+		if i >= 0 {
+			fisher[i] = fish
+		}
+	}
+	return fisher
+}
+
 // maTypes are the averages TradingView's ribbon offers for each of its lines.
 var maTypes = []string{"SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"}
 
@@ -598,34 +629,11 @@ func builtins() []Def {
 			Outputs: []Output{line("fisher", "Fisher", "#2962ff"), line("trigger", "Trigger", "#ff6d00")},
 			Levels:  []float64{-1.5, -0.75, 0, 0.75, 1.5},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				n := p.Int("length")
-				h2 := Source(bars, "hl2")
-				hi, lo := Highest(h2, n), Lowest(h2, n)
-				fisher := nans(len(bars))
-				val, fish := 0.0, 0.0
-				for i := n - 1; i < len(bars); i++ {
-					// A flat window counts as 0 on the 0..1 scale. (Before bar 0 JS compares undefined with
-					// undefined, which is a flat window too.)
-					ratio := 0.0
-					if i >= 0 && hi[i] != lo[i] {
-						ratio = (h2[i] - lo[i]) / (hi[i] - lo[i])
-					}
-					// TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
-					v := float64(0.66*(ratio-0.5)) + float64(0.67*val)
-					switch {
-					case v > 0.99:
-						val = 0.999
-					case v < -0.99:
-						val = -0.999
-					default:
-						val = v
-					}
-					fish = float64(0.5*math.Log((1+val)/(1-val))) + float64(0.5*fish)
-					if i >= 0 {
-						fisher[i] = fish
-					}
-				}
-				return NewResult().Set("fisher", fisher).Set("trigger", mapf(fisher, func(i int, _ float64) float64 { return at(fisher, i-1) })), nil
+				v := overPriced(bars, 2, func(bars []series.Candle) [][]float64 {
+					fisher := fisherOf(bars, p.Int("length"))
+					return [][]float64{fisher, mapf(fisher, func(i int, _ float64) float64 { return at(fisher, i-1) })}
+				})
+				return NewResult().Set("fisher", v[0]).Set("trigger", v[1]), nil
 			},
 		},
 		{
@@ -668,7 +676,7 @@ func builtins() []Def {
 				up := Sum(flow(func(c float64) bool { return !(c <= 0) }), p.Int("length"))
 				dn := Sum(flow(func(c float64) bool { return !(c >= 0) }), p.Int("length"))
 				return value(mapf(up, func(i int, u float64) float64 {
-					if dn[i] == 0 {
+					if dn[i] == 0 && u != 0 { // with no flow at all the index is 0 over 0: nothing
 						return 100
 					}
 					return 100 - 100/(1+u/dn[i])
@@ -1194,12 +1202,8 @@ func builtins() []Def {
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				ad := barsf(bars, func(_ int, b series.Candle) float64 { return closeLocation(b) })
 				sv := Sum(Source(bars, "volume"), p.Int("length"))
-				return value(mapf(Sum(ad, p.Int("length")), func(i int, v float64) float64 {
-					if sv[i] != 0 && isNum(sv[i]) {
-						return v / sv[i]
-					}
-					return 0
-				}))
+				// Nothing until there are enough bars, and nothing where none of them traded (0 over 0).
+				return value(mapf(Sum(ad, p.Int("length")), func(i int, v float64) float64 { return v / sv[i] }))
 			},
 		},
 		{
