@@ -3,6 +3,7 @@ package sessions
 import (
 	"testing"
 	"time"
+	"tradecraft/internal/series"
 )
 
 func TestNSEBudgetDaysAreLiveWeekendSessions(t *testing.T) {
@@ -163,5 +164,45 @@ func TestBSE2026IsNSEsList(t *testing.T) {
 	})
 	if !ex.Known(utc(2026, 6, 1, 0, 0)) || ex.Known(utc(2025, 6, 1, 0, 0)) {
 		t.Error("BSE: 2026 covered (as NSE's list, seen through a search index), 2025 not")
+	}
+}
+
+func TestOnlyTheFuturesTheProgramServesAreCMEs(t *testing.T) {
+	for _, id := range []string{"CME:NQ1!", "CME_MINI:ES1!", "CME_MINI:MNQ1!", "CME:MES1!", "YAHOO:NQ=F", "YAHOO:MES=F", "COMEX:GC1!", "COMEX:SI1!", "YAHOO:GC=F", "YAHOO:SI=F"} {
+		if For(id).ID() != "CME" {
+			t.Errorf("%s is CME's", id)
+		}
+	}
+	// Grains, rates, energy, ICE and Eurex products and CME's crypto futures have other hours.
+	for _, id := range []string{"CBOT:ZC1!", "YAHOO:ZC=F", "YAHOO:FDAX=F", "YAHOO:KC=F", "YAHOO:DX=F", "YAHOO:BTC=F", "CME:BTC1!", "NYMEX:CL1!", "YAHOO:CL=F", "CBOT:ZB1!", "CME:6E1!"} {
+		if For(id).HasHours() {
+			t.Errorf("%s has no hours here: %q", id, For(id).ID())
+		}
+	}
+}
+
+func TestCryptoExchangesAreThePrograms(t *testing.T) {
+	for _, ex := range series.CryptoExchanges {
+		if For(ex+":BTCUSDT").ID() != "CRYPTO" {
+			t.Errorf("%s is crypto", ex)
+		}
+	}
+	if For("OKX:BTCUSDT").HasHours() {
+		t.Error("the program serves no OKX: it is not crypto here")
+	}
+	if tz := For("BINANCE:BTCUSDT").TZ(); tz != "UTC" {
+		t.Errorf("crypto's day is UTC's, got %q", tz)
+	}
+}
+
+func TestDerivSyntheticIndicesAreAlwaysOpen(t *testing.T) {
+	for _, id := range []string{"DERIV:R_100", "DERIV:1HZ100V", "DERIV:BOOM1000", "DERIV:CRASH500", "DERIV:JD50", "DERIV:STPRNG", "DERIV:RDBULL"} {
+		if st, _ := For(id).StatusAt(utc(2026, 12, 25, 12, 0)); st != Open {
+			t.Errorf("%s: %q", id, st)
+		}
+	}
+	// WLD currency baskets are not synthetic indices: they follow forex's week.
+	if For("DERIV:WLDUSD").HasHours() {
+		t.Error("WLD baskets have no hours here")
 	}
 }

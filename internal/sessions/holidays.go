@@ -20,7 +20,7 @@ var (
 	tokyo  = newTokyo()
 	asx    = newASX()
 	forex  = newForex()
-	crypto = &spec{id: "CRYPTO", always: true}
+	crypto = &spec{id: "CRYPTO", tz: "UTC", loc: time.UTC, always: true}
 )
 
 // loc loads a zone from the embedded database; a name that is not in it is a bug in this file.
@@ -79,6 +79,11 @@ func specialDays(m map[string][]seg, names map[string]string, ls string, g ...se
 // Nasdaq follows the NYSE's days. Hours: 04:00 to 09:30, 09:30 to 16:00 and 16:00 to 20:00 New York are
 // Nasdaq's and the plan's. NYSE's own page names 07:00 for its early session and 20:00 for its late one.
 // On an early close day the late session ends at 17:00 (the ICE announcement's "5:00 p.m.").
+// The overnight session is left out: Nasdaq and NYSE Arca began trading 21:00 to 04:00 New York on Sunday
+// 2026-12-06 (NYSE's hours page lists it for Arca; Nasdaq's is defined in SEC release 34-104563), and this table
+// says Closed from 20:00 to 04:00. When it is added: no overnight session the evening before a holiday; it
+// resumes at 21:00 on the holiday, or on the Sunday when the holiday is a Friday; and the trade date starts at
+// 21:00 the evening before.
 func newUS() *spec {
 	pre, reg, post := seg{hm(4, 0), hm(9, 30), PreMarket}, seg{hm(9, 30), hm(16, 0), Open}, seg{hm(16, 0), hm(20, 0), PostMarket}
 	s := &spec{id: "US", tz: "America/New_York", loc: loc("America/New_York"), extended: true,

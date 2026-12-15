@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/series"
 )
 
 // Symbol is a resolved symbol (GET /api/resolve).
@@ -17,7 +18,7 @@ type Symbol struct {
 }
 
 // CryptoExchanges are the exchanges whose symbols are crypto.
-var CryptoExchanges = []string{"BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"}
+var CryptoExchanges = series.CryptoExchanges
 
 // KindOf sorts a symbol id into crypto, fx, stock or global.
 func KindOf(id string) string {

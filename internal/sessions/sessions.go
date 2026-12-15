@@ -10,10 +10,14 @@
 package sessions
 
 import (
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	_ "time/tzdata" // zone rules inside the binary
+
+	"tradecraft/internal/series"
 )
 
 // State is what a market is doing. The names are those of market.MarketStatus, which PR 5 converts to.
@@ -219,9 +223,11 @@ func (e Exchange) StatusAt(t time.Time) (State, time.Time) {
 }
 
 // For is the exchange of one of our symbol ids: US: (and NASDAQ:, NYSE:, AMEX:, ARCA:) is New York's
-// hours, NSE: and YAHOO:….NS are NSE's, BSE: and YAHOO:….BO are BSE's, CME: (and its sister venues, and
-// YAHOO:…=F) is CME Globex's, YAHOO:….L is London's, YAHOO:….DE is Xetra's, YAHOO:….T is Tokyo's, FX: and
-// OANDA: are forex, and the crypto exchanges are always open. A spread or an id it doesn't know has no
+// hours, NSE: and YAHOO:….NS are NSE's, BSE: and YAHOO:….BO are BSE's, YAHOO:….L is London's, YAHOO:….DE is
+// Xetra's, YAHOO:….T is Tokyo's, YAHOO:….AX is Sydney's, FX: and OANDA: are forex, the crypto exchanges of
+// series.CryptoExchanges and Deriv's synthetic indices are always open, and a CME future is CME's only when
+// its root is one the program charts (NQ, MNQ, ES, MES) or GC and SI: the other CME, CBOT, NYMEX and ICE
+// products keep other hours, and CME's crypto futures trade all week. A spread or an id it doesn't know has no
 // hours, and says nothing.
 func For(symbol string) Exchange {
 	ex, tick, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(symbol)), ":")
@@ -236,7 +242,10 @@ func For(symbol string) Exchange {
 	case "BSE":
 		return Exchange{bse}
 	case "CME", "CME_MINI", "CBOT", "CBOT_MINI", "NYMEX", "COMEX":
-		return Exchange{cme}
+		if cmeRoot(tick) {
+			return Exchange{cme}
+		}
+		return Exchange{}
 	case "LSE":
 		return Exchange{lse}
 	case "XETR":
@@ -247,6 +256,11 @@ func For(symbol string) Exchange {
 		return Exchange{asx}
 	case "FX", "OANDA", "FX_IDC", "FOREXCOM":
 		return Exchange{forex}
+	case "DERIV":
+		if derivSynthetic.MatchString(tick) {
+			return Exchange{crypto}
+		}
+		return Exchange{}
 	case "YAHOO":
 		switch {
 		case strings.HasSuffix(tick, ".NS"):
@@ -261,22 +275,28 @@ func For(symbol string) Exchange {
 			return Exchange{tokyo}
 		case strings.HasSuffix(tick, ".AX"):
 			return Exchange{asx}
-		case strings.HasSuffix(tick, "=F"):
+		case strings.HasSuffix(tick, "=F") && cmeRoot(tick):
 			return Exchange{cme}
 		}
 		return Exchange{}
-	case "SPREAD":
-		return Exchange{}
 	}
-	if cryptoExchanges[ex] {
+	if slices.Contains(series.CryptoExchanges, ex) {
 		return Exchange{crypto}
 	}
 	return Exchange{}
 }
 
-// cryptoExchanges are the exchanges whose symbols are crypto; providers.CryptoExchanges is the app's list.
-var cryptoExchanges = map[string]bool{
-	"BINANCE": true, "COINBASE": true, "KRAKEN": true, "BYBIT": true, "BLOFIN": true,
-	"OKX": true, "BITSTAMP": true, "BITFINEX": true, "GEMINI": true, "DERIBIT": true, "KUCOIN": true,
-	"BITGET": true, "MEXC": true, "HTX": true,
+// cmeRoots are the futures whose CME Globex week is the equity-index one: providers.Futures's roots, and COMEX's
+// gold and silver, which CME's contract specifications give the same week (Sunday 17:00 to Friday 16:00
+// Central with an hour's break at 16:00; read through a search result, not the page).
+var cmeRoots = map[string]bool{"NQ": true, "MNQ": true, "ES": true, "MES": true, "GC": true, "SI": true}
+
+// cmeRoot reports whether a ticker is "NQ1!", "NQ=F" or "NQ" of one of those roots.
+func cmeRoot(tick string) bool {
+	tick = strings.TrimSuffix(strings.TrimSuffix(tick, "=F"), "1!")
+	return cmeRoots[tick]
 }
+
+// derivSynthetic matches Deriv's synthetic indices (Volatility, Boom, Crash, Jump, Step, Range Break, DEX), which
+// run all day and night. The WLD… currency baskets are not among them.
+var derivSynthetic = regexp.MustCompile(`^(R_\d+|1HZ\d+V|BOOM\d+N?|CRASH\d+N?|JD\d+|STPRNG\d?|RDBEAR|RDBULL|RB\d+)$`)
