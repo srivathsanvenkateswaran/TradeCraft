@@ -7,6 +7,8 @@ package live
 import (
 	"strings"
 	"time"
+
+	"tradecraft/internal/series"
 )
 
 // Kind says how a chart is kept up to date.
@@ -25,9 +27,8 @@ type Plan struct {
 	Every  time.Duration // Poll, and the fallback when no socket opens
 }
 
-// cryptoExchanges is providers.CryptoExchanges, copied so that this package doesn't import providers
-// and its HTTP clients. TestCryptoExchangesMatchProviders keeps the two equal.
-var cryptoExchanges = []string{"BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"}
+// cryptoExchanges is the program's one list (series.CryptoExchanges, which providers.CryptoExchanges also is).
+var cryptoExchanges = series.CryptoExchanges
 
 // binanceIntervals are the timeframes Binance streams, with the interval its stream names use.
 var binanceIntervals = map[string]string{
