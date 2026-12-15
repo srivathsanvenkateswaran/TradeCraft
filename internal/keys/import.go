@@ -63,7 +63,7 @@ func (k *Keys) retire(file, done string, read []byte) (again bool, err error) {
 	}
 	// It still has the keys: nobody else reads it.
 	closeFile(file)
-	if err := os.Rename(file, done); err != nil {
+	if err := renameSoon(file, done); err != nil {
 		return false, fmt.Errorf("feeds.json couldn't be renamed: %s", writeWhy(err))
 	}
 	return false, nil
