@@ -58,3 +58,16 @@ func TestAFeedWithoutAHubIsNone(t *testing.T) {
 		t.Errorf("after Stop the hub counts %+v", st)
 	}
 }
+
+// A Gap of the hub reaches the shell, which loads the chart again when it comes without bars.
+func TestTheHubsGapReachesTheChart(t *testing.T) {
+	bars := []series.Candle{{Time: 1, Close: 2}}
+	got := liveUpdate(hub.Update{State: live.Streaming, Gap: true})
+	if !got.Gap || got.State != live.Streaming || got.Bars != nil {
+		t.Errorf("a Gap without bars came as %+v", got)
+	}
+	got = liveUpdate(hub.Update{State: live.Polling, Bars: bars, Poll: true, Source: "Kraken", Gap: true})
+	if !got.Gap || !got.Poll || got.Source != "Kraken" || len(got.Bars) != 1 || got.State != live.Polling {
+		t.Errorf("a poll with Gap came as %+v", got)
+	}
+}

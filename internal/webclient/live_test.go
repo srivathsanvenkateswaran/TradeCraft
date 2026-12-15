@@ -370,9 +370,14 @@ func TestAGapAsksForAReload(t *testing.T) {
 	js, _ := json.Marshal(bars)
 	c.LiveEvent(liveEventOf("US:AAPL", "Yahoo", "1D", "streaming", `,"gap":true,"bars":`+string(js)))
 	c.LiveEvent(liveEventOf("US:AAPL", "Yahoo", "1D", "polling", `,"poll":true,"source":"Nasdaq","bars":`+string(js)))
+	// A Gap without bars: the stream was down and its last bars couldn't be had. The chart loads again.
+	c.LiveEvent(liveEventOf("US:AAPL", "Yahoo", "1D", "streaming", `,"gap":true`))
 	got := a.all()
-	if len(got) != 3 {
+	if len(got) != 4 {
 		t.Fatalf("%+v", got)
+	}
+	if u := got[3]; !u.Gap || len(u.Bars) != 0 || u.State != live.Streaming {
+		t.Errorf("a Gap without bars came as %+v", u)
 	}
 	if u := got[1]; !u.Poll || u.State != live.Streaming || !reflect.DeepEqual(u.Bars, bars) {
 		t.Errorf("the bars after a gap came as %+v", u)

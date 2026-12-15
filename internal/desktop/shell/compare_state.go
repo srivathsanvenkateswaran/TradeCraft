@@ -61,7 +61,8 @@ type cmpItem struct {
 	// missing is what came after bars were found missing, and during what was put on the bars since the
 	// refresh under way was asked for: both go on the bars it brings (liveChart has the same two).
 	missing, during []live.Update
-	// moved is whether a poll came from another source than the compare's bars: it is loaded again.
+	// moved is whether a poll came from another source than the compare's bars, or its feed said Gap without
+	// bars: it is loaded again, and its feed starts again when that load has landed.
 	moved bool
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
@@ -295,6 +296,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 	}
 	changed := false
 	var landed []*cmpItem // the compares that a refresh has just brought bars for
+	var again []*cmpItem  // those of them whose feed starts again, as the chart's does (applyLive)
 	for _, it := range cs.items {
 		r, ok := it.load.Take()
 		if !ok || r.Label != it.sym+" "+it.key.tf {
@@ -330,6 +332,9 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 			landed = append(landed, it)
 		}
 		other := it.provider != l.data.Provider && it.feed != nil
+		if it.moved && !other && it.feed != nil {
+			again = append(again, it)
+		}
 		it.bars, it.given, it.provider, it.err, it.loaded, it.moved = l.data.Bars, nil, l.data.Provider, nil, true, false
 		if other {
 			// Another source answered than the one whose bars the compare had: its feed starts again for
@@ -348,6 +353,13 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 	for _, it := range cs.items {
 		if s.mergeCompareLive(gtx, it, slices.Contains(landed, it)) {
 			changed = true
+		}
+	}
+	for _, it := range again {
+		if len(it.missing) == 0 {
+			s.startCompareFeed(it)
+		} else {
+			it.moved = true // after the refresh that the missing bars ask for
 		}
 	}
 	if s.pageCompares(gtx) {
@@ -382,6 +394,10 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
 	for _, u := range queue {
+		if u.Gap && len(u.Bars) == 0 {
+			it.moved = true // the feed was down and its last bars didn't come
+			continue
+		}
 		if u.Poll && u.Source != "" && u.Source != it.provider {
 			if !it.moved {
 				logf("compare %s on %s: %s answers now, where %s served it; loading the compare again", it.sym, it.key.tf, u.Source, it.provider)

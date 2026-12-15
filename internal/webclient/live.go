@@ -349,7 +349,7 @@ func (c *Client) LiveEvent(data []byte) {
 	if json.Unmarshal(data, &ev) != nil || (ev.Kind != "" && ev.Kind != "bars") {
 		return
 	}
-	u := live.Update{Bars: ev.Bars, Poll: ev.Poll, Source: ev.Source}
+	u := live.Update{Bars: ev.Bars, Poll: ev.Poll, Source: ev.Source, Gap: ev.Gap}
 	switch ev.State {
 	case "streaming":
 		u.State = live.Streaming

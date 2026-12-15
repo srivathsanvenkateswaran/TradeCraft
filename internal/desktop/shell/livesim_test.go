@@ -134,7 +134,7 @@ func (d simData) Candles(ctx context.Context, symbol, tf string, limit int) (ser
 
 func (d simData) Live(symbol, provider, tf string, out func(live.Update)) Feed {
 	sub := d.hub.Subscribe(hub.Sub{Symbol: symbol, TF: tf, Provider: provider}, 0, func(u hub.Update) {
-		out(live.Update{Bars: u.Bars, State: u.State, Poll: u.Poll, Source: u.Source})
+		out(live.Update{Bars: u.Bars, State: u.State, Poll: u.Poll, Source: u.Source, Gap: u.Gap})
 	})
 	return &simFeed{sub: sub, done: make(chan struct{})}
 }

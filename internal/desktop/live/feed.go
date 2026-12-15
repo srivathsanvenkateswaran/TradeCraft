@@ -61,6 +61,10 @@ type Update struct {
 	// of another provider than the chart's own are never put on the chart: it is loaded again, and its feed
 	// then follows the provider that answered that load.
 	Source string
+	// Gap, on an update without bars, says that the feed was down and couldn't get the last bars after it: a
+	// bar may have closed unseen, and the chart is loaded again. The hub's feeds say it; a chart's own
+	// feed (Start) doesn't.
+	Gap bool
 }
 
 const (

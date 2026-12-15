@@ -54,8 +54,9 @@ type liveChart struct {
 	// before them, so they are applied again over it (applyLive). It is kept as missing is, and empty
 	// while no reload is under way.
 	during []live.Update
-	// moved is whether a poll came from another source than the chart's bars (live.Update.Source): its bars
-	// aren't shown, and the chart is loaded again.
+	// moved is whether a poll came from another source than the chart's bars (live.Update.Source), whose bars
+	// aren't shown, or the feed said Gap without bars: the chart is loaded again, and its feed starts again
+	// when that load has landed.
 	moved    bool
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
@@ -152,7 +153,7 @@ func (s *Shell) applyLive(gtx layout.Context) {
 	var updates []live.Update
 	landed := false
 	if r, ok := l.reloads.Take(); ok {
-		was := ""
+		was, moved := "", l.moved
 		if d := s.chart.Data(); d != nil {
 			was = d.Provider
 		}
@@ -169,6 +170,14 @@ func (s *Shell) applyLive(gtx layout.Context) {
 			// What came while it was under way, and after the gap, goes on the reloaded bars, as if it had just
 			// arrived.
 			updates, l.missing = slices.Concat(l.during, l.missing), nil
+			if moved {
+				// The chart's own source answered after all. The other source's polls weren't shown, a Gap
+				// brought no bars, and the hub doesn't hand the same bars out twice: a new subscription gets
+				// the last bars whatever they are.
+				at := l.reloaded
+				s.startFeed(s.chart.Data())
+				l.reloaded = at
+			}
 		}
 		l.during = nil
 	}
@@ -232,6 +241,14 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
 		// oldest time still says how far back it reaches. A poll's bars may be Data's cache, which
 		// cleanBars would write over.
+		if u.Gap && len(u.Bars) == 0 {
+			// The feed was down and couldn't get the last bars: a bar may have closed unseen.
+			if !l.moved {
+				logf("%s on %s: the stream was down and its last bars didn't come, loading the chart again", d.Symbol, d.Tf)
+			}
+			l.moved = true
+			continue
+		}
 		if u.Poll && u.Source != "" && u.Source != d.Provider {
 			// A poll that another source answered: its bars may be another instrument's.
 			if !l.moved {

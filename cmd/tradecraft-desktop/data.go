@@ -78,9 +78,15 @@ func (p *providerData) Live(symbol, provider, tf string, out func(live.Update)) 
 		return nil
 	}
 	sub := h.Subscribe(hub.Sub{Symbol: symbol, TF: tf, Provider: provider}, providers.PriorityLive, func(u hub.Update) {
-		out(live.Update{Bars: u.Bars, State: u.State, Poll: u.Poll, Source: u.Source})
+		out(liveUpdate(u))
 	})
 	return &hubFeed{sub: sub, done: make(chan struct{})}
+}
+
+// liveUpdate is the hub's update as a chart's feed says it. Gap goes with it: on an update without bars it
+// has the chart loaded again.
+func liveUpdate(u hub.Update) live.Update {
+	return live.Update{Bars: u.Bars, State: u.State, Poll: u.Poll, Source: u.Source, Gap: u.Gap}
 }
 
 // hubFeed is a chart's subscription as the shell's Feed.
