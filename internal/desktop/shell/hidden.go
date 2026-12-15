@@ -33,6 +33,7 @@ func (s *Shell) SetHidden(hidden bool) {
 		return
 	}
 	s.Blur()
+	s.keepOpenText()
 	s.linkCrossGone() // the crosshair this tab showed the others goes with it
 	s.pauseReplay()   // a replay doesn't play on out of sight: it keeps its moment, and is written as paused
 	s.forEachSlot(func(sl *slot) {

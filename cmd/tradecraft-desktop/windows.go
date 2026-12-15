@@ -380,8 +380,8 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 		},
 		DataDir:  d.home.DataDir,
 		Desktop:  d.hooks(),
-		LayoutID: t.layout,
-		Link:     d.link, LinkColor: t.color,
+		LayoutID: t.layout, LayoutElsewhere: func(id string) bool { return d.shownElsewhere(t, id) },
+		Link: d.link, LinkColor: t.color,
 	})
 	return sh
 }

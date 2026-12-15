@@ -136,6 +136,11 @@ func (q *leaveQuestion) close(s *Shell) {
 	q.then = nil
 }
 
+// layoutElsewhere is whether another tab shows the shell's layout (Config.LayoutElsewhere).
+func (s *Shell) layoutElsewhere() bool {
+	return s.cfg.LayoutElsewhere != nil && s.layoutID != "" && s.cfg.LayoutElsewhere(s.layoutID)
+}
+
 func (q *leaveQuestion) init(s *Shell) {
 	q.cancel = kit.Button{Label: "Cancel"}
 	q.discard = kit.Button{Label: "Don't save"}
@@ -144,10 +149,11 @@ func (q *leaveQuestion) init(s *Shell) {
 }
 
 // beforeLeaving runs then, which leaves the shell's layout for another: at once while nothing is unsaved,
-// else once the question is answered with Save or Don't save. Cancel stays.
+// else once the question is answered with Save or Don't save. Cancel stays. Nothing is asked while another tab shows the
+// layout: the draft stays, and that tab with it, as when a tab closes.
 func (s *Shell) beforeLeaving(then func()) {
 	o := s.shownLayout()
-	if !o.Unsaved || o.Autosave {
+	if !o.Unsaved || o.Autosave || s.layoutElsewhere() {
 		then()
 		return
 	}
@@ -180,7 +186,12 @@ func (s *Shell) layoutLeaveQuestion(gtx layout.Context) layout.Dimensions {
 		q.dialog.Close(&s.host)
 		q.then = nil
 	case q.discard.Clicked(gtx):
-		answer(func(st *state.State, id string, _ time.Time) { layouts.Discard(st, id) })
+		elsewhere := s.layoutElsewhere() // a tab that came to the layout while the question was open
+		answer(func(st *state.State, id string, _ time.Time) {
+			if !elsewhere {
+				layouts.Discard(st, id)
+			}
+		})
 	case save && !s.shownLayout().Named:
 		// An Unnamed layout's first save asks for its name, and the leaving goes on once it has one.
 		q.dialog.Close(&s.host)

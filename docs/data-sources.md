@@ -138,3 +138,37 @@ stops at 2005.
 These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
 one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
 loads out of the cache. Keeping them on disk is the data design's bar store, later.
+
+## Holidays: how to update them each year
+
+`internal/sessions` holds each exchange's hours and holidays as data in code (`holidays.go`). Nothing is
+fetched at run time. Each table sits beside a comment with the address it was read from and the day it was read.
+
+Once a year, when an exchange publishes the next year's list (NYSE and NSE in the autumn and in December, the
+London Stock Exchange and Xetra a year or more ahead), a maintainer opens the address in the comment, adds
+the dates to the exchange's `lines(...)` block (weekdays only: a holiday on a Saturday or Sunday is left out),
+adds half days and special sessions (a Budget Sunday, Muhurat) to `special`, adds the year to `Calendar.Years`
+only when the whole year is there, and changes `Read` to the day of the reading. A table is never filled in
+from memory or from a broker's page. A day no table covers answers `Unknown` (`Status.Known` false), and the
+regular week's answer for it is `RegularStatusAt`.
+
+What is covered, as of 2026-12-16: US 2025 to 2028, NSE 2025 and 2026, BSE 2026 (NSE's list, which BSE was seen
+to publish through a search index: BSE's own pages were not read, and its Muhurat hours on 2026-11-08 are
+unconfirmed), London 2025 to 2028, Xetra 2025 to 2027 (the hours of 2027-12-30 are not confirmed), Tokyo 2025 to
+2027 (the Cabinet Office's national holidays, https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv and
+.../gaiyou.html, with JPX's rule and its release of 2024-11-05 seen through a search index), ASX 2025 to 2027,
+crypto always, forex by its weekly rule. Not covered: NSE and BSE 2027 (not published yet), BSE 2025, and all of CME.
+
+**CME.** CME has no table, and is `Unknown` on its likely holidays (the days within one of a NYSE holiday or
+early close, 24 December to 2 January, and every day of a year the NYSE table does not cover). To fill it in, a
+person opens https://www.cmegroup.com/trading-hours in a browser (not a broker's page) and, for each holiday of
+the year, copies the equity-index products' halt and reopening times in Central Time: for example "Thursday
+26 November: halts 12:00, reopens 17:00; Friday 27 November: closes 12:15". Each date goes into `newCME` in
+`holidays.go` as a `special` day, with the segments the market is open (`{0, hm(12, 0), Open}, {hm(17, 0),
+hm(24, 0), Open}` for the Thursday), its name in `names`, and the year goes into `Calendar.Years` with the
+address and the day read. Then `knownFn` in `newCME` should say "known" for that year except where the page
+is silent. CME fixes its hours about two weeks before each holiday, so the year fills in as they come.
+The US overnight session (Nasdaq and NYSE Arca, 21:00 to 04:00 New York since 2026-12-06) is not in the
+tables, as the comment on `newUS` says.
+
+`TestTablesReachNextYear` logs a reminder when a table ends this year; it never fails.

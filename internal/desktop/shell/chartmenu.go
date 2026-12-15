@@ -150,12 +150,23 @@ func (s *Shell) openPlusMenu(e chart.DrawingEvent) {
 	m.menu.OpenUnder(&s.host, e.Rect.Add(s.rect.Min))
 }
 
-// lastClose is the last bar's close on the chart, NaN without one.
+// lastClose is the close of the last bar the chart shows, the cut's while it replays; NaN without one.
 func (s *Shell) lastClose() float64 {
-	if d := s.chart.Data(); d != nil && len(d.Bars) > 0 {
-		return d.Bars[len(d.Bars)-1].Close
+	d := s.chart.Data()
+	if d == nil {
+		return math.NaN()
 	}
-	return math.NaN()
+	bars := d.Bars
+	if r, ok := s.chart.Replay(); ok {
+		if r.Forming != nil {
+			return r.Forming.Close
+		}
+		bars = bars[:afterTime(bars, r.End)]
+	}
+	if len(bars) == 0 {
+		return math.NaN()
+	}
+	return bars[len(bars)-1].Close
 }
 
 // indicatorCount is how many indicators the chart has as Remove counts them: the pane's, and the volume while

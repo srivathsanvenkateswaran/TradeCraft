@@ -287,10 +287,8 @@ func TestDeletingTheOpenLayout(t *testing.T) {
 func TestDeletingTheLastLayout(t *testing.T) {
 	ts, n := bookShell(t, `{"layoutId":"A","layouts":{"A":{"name":"Alpha","layout":"2h","panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}}}`)
 	ts.deleteLayout("A")
-	var has bool
-	ts.store.View(func(st *state.State) { has = st.HasLayouts() || st.LayoutID != nil })
-	if has || n.Load() != 1 || ts.layoutID != "" {
-		t.Fatalf("after %d updates the state has layouts %v; bound to %q", n.Load(), has, ts.layoutID)
+	if _, has := ts.layoutOf("A"); has || n.Load() != 1 || ts.layoutID == "" || ts.layoutID != ts.openID() {
+		t.Fatalf("after %d updates the state has the layout %v; bound to %q, %q open", n.Load(), has, ts.layoutID, ts.openID())
 	}
 	ts.w.Frame()
 	if o := ts.shownLayout(); o.Named || len(o.Panes) != 2 || !slices.Equal(ts.slotSymbols(), []string{"A:ONE", "A:TWO"}) {
