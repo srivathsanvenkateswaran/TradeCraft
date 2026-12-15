@@ -340,6 +340,7 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 		if last {
 			t = w.tabs[0]
 			w.setTabs(nil, nil)
+			w.shownSh.Store(nil)
 			t.win.Store(nil)
 		} else {
 			t = w.removeTab(i)
@@ -549,8 +550,8 @@ func (w *deskWindow) tabMenuItems(i int) []kit.MenuItem {
 func (w *deskWindow) tabMenuEvents(gtx layout.Context) {
 	t := w.menuTab
 	if row, ok := w.menu.Toggled(gtx); ok && t != nil {
-		w.toggleLinkSwitch(t, row-menuFirstTag-len(tabs.Tags))
-		if i := slices.Index(w.tabs, t); i >= 0 {
+		if i := slices.Index(w.tabs, t); i >= 0 { // else it is another window's by now
+			w.toggleLinkSwitch(t, row-menuFirstTag-len(tabs.Tags))
 			w.menu.Items = w.tabMenuItems(i)
 		}
 	}
