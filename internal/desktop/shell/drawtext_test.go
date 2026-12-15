@@ -410,3 +410,108 @@ func TestTypedTextIsKeptWhenTheShellGoes(t *testing.T) {
 		}
 	}
 }
+
+// textLayouts is layouts A and B of the same symbol and interval, with the drawing X in A: in the list of its
+// charts, or in the global one.
+func textLayouts(inA bool, more string) string {
+	in, global := "", textJSON("old")
+	if inA {
+		in, global = global, in
+	}
+	const pane = `"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]`
+	return `{` + more + `"layoutId":"A","drawings":{"BINANCE:BTCUSDT":[` + global + `]},"layouts":{` +
+		`"A":{"name":"Alpha",` + pane + `,"drawings":{"BINANCE:BTCUSDT":[` + in + `]},"opened":9},` +
+		`"B":{"name":"Beta",` + pane + `,"opened":5}}}`
+}
+
+// openNew places a new Text and leaves its box open.
+func (ts *testShell) openNew(t *testing.T) {
+	t.Helper()
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	if !ts.text.open || !ts.text.pending {
+		t.Fatal("no box opened for a new Text")
+	}
+}
+
+const inLayoutMode = `"settings":{"drawingsSync":"layout"},`
+
+// Text typed on layout A's chart never goes to another layout. The window that leaves A itself writes the text to
+// A, in the update that leaves, and a copy has it too.
+func TestTypedTextStaysWithItsLayout(t *testing.T) {
+	for name, leave := range map[string]func(*testShell){
+		"open":    func(ts *testShell) { ts.openLayout("B") },
+		"new":     func(ts *testShell) { ts.newLayout("C") },
+		"copy":    func(ts *testShell) { ts.copyLayout() },
+		"save as": func(ts *testShell) { ts.saveLayoutAs("C") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(drawings.Override("text", testTextTool))
+			ts, n := bookShell(t, textLayouts(false, inLayoutMode))
+			ts.openNew(t)
+			ts.text.field.SetText("typed")
+			n.Store(0)
+			leave(ts)
+			if n.Load() != 1 {
+				t.Errorf("%d updates", n.Load())
+			}
+			ts.w.Frame()
+			ts.w.Frame()
+			if a := ts.layoutJSON(t, "A"); !strings.Contains(a, `"typed"`) {
+				t.Errorf("A is %s", a)
+			}
+			if b := ts.layoutJSON(t, "B"); strings.Contains(b, `"typed"`) {
+				t.Errorf("B is %s", b)
+			}
+			if has := strings.Contains(ts.layoutJSON(t, ts.layoutID), `"typed"`); has != (name == "copy" || name == "save as") {
+				t.Errorf("the layout that opened has the text: %v", has)
+			}
+			if ts.text.open || ts.undos.Len() != 0 {
+				t.Errorf("the box is open %v, with %d undo entries", ts.text.open, ts.undos.Len())
+			}
+		})
+	}
+}
+
+// With its layout deleted in another window, the text of a drawing that was the layout's has nowhere to go: it is
+// dropped, and the window says so. A global drawing's text is saved.
+func TestTypedTextOfADeletedLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		inA, made bool
+		mode      string
+		lost      bool
+	}{
+		{"new, in layout", false, true, inLayoutMode, true},
+		{"old, in layout", true, false, "", true},
+		{"new, global", false, true, "", false},
+		{"old, global", false, false, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(drawings.Override("text", testTextTool))
+			ts, _ := bookShell(t, textLayouts(tc.inA, tc.mode))
+			if tc.made {
+				ts.openNew(t)
+			} else {
+				ts.openX(t)
+			}
+			ts.text.field.SetText("typed")
+			ts.store.Update("other", func(st *state.State) { st.Layouts.Delete("A") })
+			ts.w.Frame()
+			ts.w.Frame()
+			if b := ts.layoutJSON(t, "B"); ts.layoutID != "B" || strings.Contains(b, `"typed"`) {
+				t.Errorf("the window is on %q; B is %s", ts.layoutID, b)
+			}
+			if saved := strings.Contains(string(ts.store.Raw()), `"typed"`); saved == tc.lost {
+				t.Errorf("the text is in the state: %v", saved)
+			}
+			if said := ts.saw("deleted in another window"); said != tc.lost {
+				t.Errorf("the window says the text wasn't saved: %v", said)
+			}
+			if ts.text.open {
+				t.Error("the box is still open")
+			}
+		})
+	}
+}

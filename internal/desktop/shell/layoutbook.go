@@ -78,6 +78,7 @@ func (s *Shell) leaveLayout() {
 		return
 	}
 	s.book.left = false
+	s.textLeft() // before the undo stack goes, which a text that is written adds to
 	s.book.question.close(s)
 	if d := &s.book.name; d.then != nil { // the question's name dialog was about the layout left
 		d.then = nil
@@ -136,6 +137,7 @@ func (s *Shell) openLayout(id string) {
 
 // leaving does, in the update that leaves the shell's layout, what the question before it was answered with.
 func (s *Shell) leaving(st *state.State, now time.Time) {
+	s.textLeaving(st)
 	s.replayLeaving(st, now) // its replay, as it is (H2)
 	if fn := s.book.leave; fn != nil {
 		s.book.leave = nil
@@ -182,6 +184,7 @@ func (s *Shell) saveLayoutAs(name string) {
 			s.rebind(id)
 			return
 		}
+		s.textLeaving(st)
 		s.replayLeaving(st, now) // the replay as it is, which the new layout starts with too
 		l, _ := layouts.WorkingCopy(st, id)
 		layouts.Discard(st, id)
@@ -218,6 +221,7 @@ func (s *Shell) copyLayout() {
 		if _, ok := st.Layouts.Get(id); !ok || id == "" {
 			id = layouts.Ensure(st, now)
 		}
+		s.textLeaving(st)
 		s.replayLeaving(st, now) // the replay as it is, which the copy starts with too
 		l, _ := layouts.WorkingCopy(st, id)
 		s.switchTo(layouts.Create(st, l, copyName(layouts.OpenOf(st, id).Name), now))
