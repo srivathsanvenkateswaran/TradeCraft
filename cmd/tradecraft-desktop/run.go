@@ -80,6 +80,8 @@ func runShell(o *options) error {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
 	quit.Hook(d.askToQuit)
+	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
+	nativewin.OnReopen(d.reopenWindow)
 	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
 	installMenu(d)
 	// -idle and -timing: an idle measurement stops the app as a quit does.
@@ -137,6 +139,10 @@ type desktop struct {
 	themeShown string
 	loops      sync.WaitGroup
 	closed     []closedTab // the tabs closed in this run, the last one last (tabactions.go)
+	// moving is the tabs on their way from one window to another: in neither's list, their shells still to
+	// be closed if the app quits meanwhile.
+	moving   map[*deskTab]struct{}
+	reopenMu sync.Mutex // one reopenWindow at a time
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
@@ -190,6 +196,7 @@ func (w wakeWindow) Invalidate()                 { w() }
 func (wakeWindow) Perform(system.Action)         {}
 func (wakeWindow) Frame() (nativewin.Rect, bool) { return nativewin.Rect{}, false }
 func (wakeWindow) SetFrame(nativewin.Rect) bool  { return false }
+func (wakeWindow) SetTitle(string)               {}
 func (wakeWindow) Close()                        {}
 
 // open starts the state, the server and the shell on a folder that writer holds. On an error the folder is
@@ -209,7 +216,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS,
+	d := &desktop{writer: writer, state: st, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
@@ -278,11 +285,6 @@ func (d *desktop) raiseOrOpen() bool {
 		return true
 	}
 	return d.raise.Raise()
-}
-
-// reopenWindow opens the window that closed last, as desktop.json has it.
-func (d *desktop) reopenWindow() {
-	d.restoreWindows()
 }
 
 // closeOnPanic is deferred by the window's goroutine: a panic in a frame still stops the app in order, so
@@ -357,6 +359,7 @@ func (d *desktop) close() error {
 		for _, sh := range shells {
 			sh.Close()
 		}
+		d.noteSeenLayout()
 		d.prefs.Close()
 		d.stopErr = d.srv.Stop(d.hs, d.writer)
 	})
@@ -382,9 +385,10 @@ func (d *desktop) startLoop(w *deskWindow) {
 	}
 	d.loops.Add(1)
 	go func() {
-		defer d.loops.Done()
+		done := sync.OnceFunc(d.loops.Done)
+		defer done()
 		defer d.closeOnPanic()
-		if err := runWindow(g, w, d); err != nil {
+		if err := runWindow(g, w, d, done); err != nil {
 			log.Printf("a window closed with an error: %v", err)
 		}
 	}()
@@ -397,7 +401,12 @@ func (d *desktop) startLoop(w *deskWindow) {
 // minimized window draws none. In Gio v0.10.3 Window.Invalidate delivers an event of its own, also to a
 // minimized window, unless it thinks one is on its way. A wake that comes just as the loop has read the last
 // event can be dropped that way, so a request wakes the window again every rewake until the loop has read it.
-func runWindow(g *gioWindow, w *deskWindow, d *desktop) error {
+//
+// After a quit the loop is over (done is called, and nothing of the window is laid out again), but the
+// window's events are still read until it is destroyed: Gio's windows share the main thread, which waits in
+// each event's delivery until the window's goroutine asks for the next one. A window that stopped asking
+// would keep the other windows from ever seeing the quit.
+func runWindow(g *gioWindow, w *deskWindow, d *desktop, done func()) error {
 	var ops op.Ops
 	var view uintptr
 	var left garbage
@@ -412,7 +421,9 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop) error {
 			pinch.Watch(view, nil)
 			view = viewHandle(e)
 			w.view.Store(view)
-			if view != 0 {
+			if view == 0 {
+				g.clearView() // Gio has let the view go: nothing may use it from here on
+			} else {
 				g.setView(e)
 				w.insets = nativewin.Install(e)
 				pinch.Watch(view, func(p pinch.Event) {
@@ -441,7 +452,19 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop) error {
 		}
 		w.afterEvent()
 		if d.quitting() {
-			return nil
+			done()
+			for {
+				switch e := g.w.Event().(type) {
+				case app.DestroyEvent:
+					return nil
+				case app.ViewEvent:
+					if viewHandle(e) == 0 {
+						g.clearView()
+					}
+				case app.FrameEvent:
+					e.Frame(&ops) // the last frame again
+				}
+			}
 		}
 	}
 }

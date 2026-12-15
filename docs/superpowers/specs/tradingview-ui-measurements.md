@@ -1847,11 +1847,12 @@ What TradeCraft does differently, knowingly:
 | Part | Difference | Reason |
 |---|---|---|
 | Tab linking | the nine tags are rows of the tab menu with a disc of their colour, and the four switches are rows under them | the bundle has a row of colour buttons; its sizes and the switches' look weren't read |
-| Closing a tab with unsaved changes | no question | the bundle has "Close tab?", "Close anyway" and "Close without saving"; TradeCraft keeps an unsaved layout's working copy as its draft in `state.json`, so closing loses nothing and the reopened tab shows it |
+| Closing a tab with unsaved changes | "Close tab?" with "Save and close" and "Close without saving", as the bundle names them, and a sentence of ours; "Save and close" is left out for a layout without a name, which can't be saved without asking for one. Asked only when no other tab shows the layout. Close other tabs and Close tabs to the right leave such a tab open | the bundle asks once for several tabs, with "Close all"; its sentence is "There are unsaved changes on your chart layout. You will lose them if you close the tab." |
 | A tab's title | the layout's name and the active chart's symbol, 13 sp | (P): the bundle's title for a chart tab comes from the page |
 | Close button | on the shown tab and the tab under the pointer | the bundle shows it on every tab over a fade of the tab's fill |
 | A double click on the empty strip | nothing on a Mac | Gio v0.10.3 hands a press on the strip's empty part to AppKit's window drag and doesn't report the click; on Windows the system maximises |
-| The Dock's icon with no window open | nothing; New window (`⌘N`) or a second launch opens one | Gio's application delegate has no reopen handler |
+| The Dock's icon with no window open | opens the last window again, as a second launch and New window do | the same as TradingView Desktop; the handler is added to Gio's application delegate (`nativewin.OnReopen`) |
+| A window's title | its shown tab's layout's name | (P): the Mac's Window menu and the task bar list the windows by it |
 | Sync crosshair across windows | a switch in the main menu, on at first | (P): its place in TradingView Desktop is the settings window, and its default wasn't seen |
 | Reopen closed tab | also brings back the tabs of a closed window, one by one | the bundle has a separate "Reopen closed window" |
 

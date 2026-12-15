@@ -15,6 +15,7 @@ var (
 	procSetWindowPos        = user32.NewProc("SetWindowPos")
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+	procGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
@@ -30,6 +31,9 @@ const (
 	monitorPrimary = 1
 	swpNoZOrder    = 0x0004
 	swpNoActivate  = 0x0010
+	// swpAsync posts the request when the window belongs to another thread, instead of waiting for it: the
+	// window's thread waits for the goroutine that calls SetFrame while that handles a view event or a frame.
+	swpAsync = 0x4000
 )
 
 func options() []app.Option { return []app.Option{app.Decorated(false)} }
@@ -65,13 +69,13 @@ func Frame(v app.ViewEvent) (Rect, bool) {
 	return out, !out.Empty()
 }
 
-// SetFrame puts the window at r.
+// SetFrame asks for the window to be put at r. It doesn't wait for the window's thread.
 func SetFrame(v app.ViewEvent, r Rect) bool {
 	h := hwndOf(v)
 	if h == 0 || r.Empty() {
 		return false
 	}
-	ok, _, _ := procSetWindowPos.Call(h, 0, uintptr(int32(r.X)), uintptr(int32(r.Y)), uintptr(int32(r.W)), uintptr(int32(r.H)), swpNoZOrder|swpNoActivate)
+	ok, _, _ := procSetWindowPos.Call(h, 0, uintptr(int32(r.X)), uintptr(int32(r.Y)), uintptr(int32(r.W)), uintptr(int32(r.H)), swpNoZOrder|swpNoActivate|swpAsync)
 	return ok != 0
 }
 
@@ -104,3 +108,22 @@ func Displays() []Rect {
 
 // Forget does nothing: nothing is kept of a window here.
 func Forget(app.ViewEvent) {}
+
+// OnReopen does nothing: there is no Dock.
+func OnReopen(func()) bool { return false }
+
+// PxPerDp is how many pixels a dp is on the system's scale: a frame is in pixels, and a window is made
+// with a size in dp. A window on a monitor with another scale gets its exact frame from SetFrame after.
+func PxPerDp() float32 {
+	if procGetDpiForSystem.Find() != nil { // before Windows 10 1607
+		return 1
+	}
+	dpi, _, _ := procGetDpiForSystem.Call()
+	if dpi == 0 {
+		return 1
+	}
+	return float32(dpi) / 96
+}
+
+// DisplayAsleep is false: only a Mac's sleeping display is known to keep Gio from making a window.
+func DisplayAsleep() bool { return false }

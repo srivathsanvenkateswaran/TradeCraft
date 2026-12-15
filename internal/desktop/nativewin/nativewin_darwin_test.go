@@ -17,7 +17,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("TRADECRAFT_WINDOW_TESTS") == "" {
 		os.Exit(m.Run())
 	}
-	if displayAsleep() {
+	if DisplayAsleep() {
 		// Gio v0.10.3 can't make a window then: its display link fails, and the release of its view panics.
 		println("the display sleeps: the window tests are skipped")
 		os.Unsetenv("TRADECRAFT_WINDOW_TESTS")
@@ -119,5 +119,33 @@ func TestDisplaysHasTheMain(t *testing.T) {
 	d := Displays()
 	if len(d) == 0 || d[0].X != 0 || d[0].Y != 0 || d[0].Empty() {
 		t.Fatalf("Displays is %v, want the main display first at 0, 0", d)
+	}
+}
+
+// Gio's delegate takes the reopen handler, which only works while it has none of its own.
+func TestTheReopenHookIsAdded(t *testing.T) {
+	if !OnReopen(func() {}) {
+		t.Fatal("Gio's GioAppDelegate didn't take applicationShouldHandleReopen:hasVisibleWindows:")
+	}
+	if !OnReopen(func() {}) {
+		t.Error("a second call says the handler isn't there")
+	}
+}
+
+// The traffic lights are at TradingView Desktop's place, (11, 10) from the window's top left, after Install
+// and again after the window was resized, when AppKit has laid its title bar out anew.
+func TestTheLightsArePlaced(t *testing.T) {
+	_, v := openWindow(t)
+	Install(v)
+	at := func() bool { x, y := lightsAt(v); return x == LightsX && y == LightsY }
+	until(t, "the lights at (11, 10)", at)
+	main := Displays()[0]
+	for _, r := range []Rect{{main.X + 100, main.Y + 100, 1000, 700}, {main.X + 120, main.Y + 90, 640, 420}} {
+		SetFrame(v, r)
+		until(t, "the resized frame", func() bool { got, _ := Frame(v); return got == r })
+		time.Sleep(100 * time.Millisecond)
+		if x, y := lightsAt(v); x != LightsX || y != LightsY {
+			t.Errorf("at %v the close button is at (%v, %v), want (11, 10)", r, x, y)
+		}
 	}
 }

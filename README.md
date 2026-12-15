@@ -158,7 +158,10 @@ The desktop app has TradingView Desktop's tabs. The tab strip is in the window's
 | Duplicate tab | `⌘U` | `Ctrl+U` |
 
 - A new tab opens a new Unnamed layout with one chart of the symbol and interval you were looking at. Duplicate tab opens a second tab on the same layout: both show the same charts, and a change in one shows in the other.
-- Closing a window's last tab closes the window. Closing the last window quits the app on Windows and Linux; on a Mac the app stays in the Dock, and New window or a second launch opens a window again. Reopen closed tab brings back the tabs closed since the app started, the last one first, also those of a closed window.
+- Closing a window's last tab closes the window. Closing the last window quits the app on Windows and Linux; on a Mac the app stays in the Dock, and a click on its icon, New window or a second launch opens the last window again. Reopen closed tab brings back the tabs closed since the app started, the last one first, also those of a closed window.
+- With autosave off, closing a tab whose layout has unsaved changes asks "Close tab?": Save and close keeps them, Close without saving drops them, and Esc leaves the tab open. A layout that has no name yet can only be closed without saving from there; save it first to give it a name. Nothing is asked while another tab shows the same layout, and Close other tabs and Close tabs to the right leave a tab with unsaved changes open.
+- A closed tab stays closed at the next launch. A layout opened in the browser while the desktop app wasn't running gets a tab when it starts.
+- A window's title, in the Mac's Window menu and the task bar, is the name of its shown tab's layout.
 - Drag a tab along the strip to reorder it. Drag it out of the strip and let go to give it a window of its own there; let go on another window's strip to move it to that window. Detach tab in the tab's menu does the first without dragging.
 - A right click on a tab opens its menu: Duplicate tab, Detach tab, Close, Close other tabs, Close tabs to the right, and Tab linking.
 - Only the tab you are looking at is drawn and kept live. A tab in the background stops its live feeds, and when you come back to it its charts are where you left them and load their latest bars.
@@ -172,7 +175,7 @@ The desktop app has TradingView Desktop's tabs. The tab strip is in the window's
 - **Time**: a click on a chart moves the other tabs' charts to that moment.
 - **Date range**: a range tab or Go to in one tab is applied in the others.
 
-What arrives in a tab then follows that tab's own Sync in layout switches, so a linked tab with Symbol sync on changes all its charts. A tab in the background takes the group's last symbol, interval and range when you come back to it.
+What arrives in a tab then follows that tab's own Sync in layout switches, so a linked tab with Symbol sync on changes all its charts. A tab in the background takes the group's last symbol, interval and range when you come back to it, also one that hasn't been shown since the app started.
 
 **Sync crosshair across windows**, a switch in the main menu, is separate from the tags: while it is on, the crosshair of the chart under the pointer also shows on the charts of the tabs shown in other windows, in every layout whose own Crosshair switch is on. It is on at first.
 

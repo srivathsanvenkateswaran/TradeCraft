@@ -20,3 +20,12 @@ func Displays() []Rect { return nil }
 
 // Forget does nothing.
 func Forget(app.ViewEvent) {}
+
+// OnReopen does nothing: there is no Dock.
+func OnReopen(func()) bool { return false }
+
+// PxPerDp is 1: no frame is read here.
+func PxPerDp() float32 { return 1 }
+
+// DisplayAsleep is false: only a Mac's sleeping display is known to keep Gio from making a window.
+func DisplayAsleep() bool { return false }

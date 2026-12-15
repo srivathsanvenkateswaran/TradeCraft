@@ -6,8 +6,30 @@ package nativewin
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
-extern void tcFrameChanged(uintptr_t view, double x, double y, double w, double h, int lights);
+extern void tcFrameChanged(uintptr_t view, double x, double y, double w, double h, int lights, double lx, double ly);
 extern void tcDisplaysChanged(double *rects, int n);
+extern void tcReopenAsked(void);
+
+// tcHandleReopen is applicationShouldHandleReopen:hasVisibleWindows: a click on the Dock's icon. With no
+// window to show, Go is asked for one.
+static BOOL tcHandleReopen(id self, SEL cmd, NSApplication *app, BOOL visible) {
+	if (!visible) {
+		tcReopenAsked();
+	}
+	return YES;
+}
+
+// tcAddReopen gives Gio's application delegate the reopen handler it doesn't have. It is 1 when it was
+// added, 0 when the class isn't there or has one of its own.
+static int tcAddReopen(void) {
+	Class cls = NSClassFromString(@"GioAppDelegate");
+	if (cls == nil) {
+		return 0;
+	}
+	char types[16];
+	snprintf(types, sizeof types, "%s@:@%s", @encode(BOOL), @encode(BOOL));
+	return class_addMethod(cls, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)tcHandleReopen, types) ? 1 : 0;
+}
 
 static char tcInstalledKey;
 
@@ -17,9 +39,8 @@ static CGFloat tcMainHeight(void) {
 	return s.count > 0 ? s[0].frame.size.height : 0;
 }
 
-// tcLights shows the three standard buttons and puts the first at (x, y) from the window's top left, the
-// others at their own distances after it. AppKit puts them back when it lays the title bar out, so this
-// runs again after a resize. It returns how many of the buttons are shown.
+// tcLights shows the three standard buttons and puts the close button at (x, y) from the window's top left,
+// the others after it as AppKit spaces them. It returns how many of the buttons are shown.
 static int tcLights(NSWindow *w, CGFloat x, CGFloat y) {
 	if ((w.styleMask & NSWindowStyleMaskFullScreen) != 0) {
 		return 0;
@@ -30,33 +51,45 @@ static int tcLights(NSWindow *w, CGFloat x, CGFloat y) {
 	if (close == nil || mini == nil || zoom == nil) {
 		return 0;
 	}
-	CGFloat step = mini.frame.origin.x - close.frame.origin.x;
-	if (step <= 0) {
-		step = 20;
-	}
 	int shown = 0;
-	NSArray<NSButton *> *bs = @[close, mini, zoom];
-	for (NSUInteger i = 0; i < bs.count; i++) {
-		NSButton *b = bs[i];
+	for (NSButton *b in @[close, mini, zoom]) {
 		if (b.hidden) {
 			b.hidden = NO;
 		}
-		NSView *bar = b.superview;
-		if (bar != nil) {
-			NSRect f = b.frame;
-			NSPoint to = NSMakePoint(x + step * i, bar.isFlipped ? y : bar.frame.size.height - y - f.size.height);
-			if (to.x != f.origin.x || to.y != f.origin.y) {
-				[b setFrameOrigin:to];
-			}
-		}
 		shown++;
+	}
+	// AppKit lays the buttons out inside the title bar's container whenever it likes, so moving a button
+	// doesn't last. The container is moved instead, by what the close button is off its place, counted from
+	// the window's top left: Electron does the same for trafficLightPosition. AppKit puts the container back
+	// when the window is resized, and this runs again then.
+	NSView *bar = close.superview;
+	NSView *container = bar.superview != nil ? bar.superview : bar;
+	if (bar == nil || container.superview == nil) {
+		return shown;
+	}
+	NSRect r = [bar convertRect:close.frame toView:nil];
+	CGFloat dx = x - r.origin.x;
+	CGFloat dy = y - (w.frame.size.height - (r.origin.y + r.size.height));
+	if (fabs(dx) > 0.01 || fabs(dy) > 0.01) {
+		NSRect cf = container.frame;
+		cf.origin.x += dx;
+		cf.origin.y += container.superview.isFlipped ? dy : -dy;
+		[container setFrame:cf];
 	}
 	return shown;
 }
 
 static void tcTell(uintptr_t viewRef, NSWindow *w, int lights) {
 	NSRect f = w.frame;
-	tcFrameChanged(viewRef, f.origin.x, tcMainHeight() - (f.origin.y + f.size.height), f.size.width, f.size.height, lights);
+	// Where the close button is, from the window's top left.
+	double lx = -1, ly = -1;
+	NSButton *close = [w standardWindowButton:NSWindowCloseButton];
+	if (lights > 0 && close != nil) {
+		NSRect r = close.superview != nil ? [close.superview convertRect:close.frame toView:nil] : close.frame;
+		lx = r.origin.x;
+		ly = f.size.height - (r.origin.y + r.size.height);
+	}
+	tcFrameChanged(viewRef, f.origin.x, tcMainHeight() - (f.origin.y + f.size.height), f.size.width, f.size.height, lights, lx, ly);
 }
 
 static void tcReadDisplays(void) {
@@ -93,9 +126,12 @@ static void tcDisplays(void) {
 	}
 }
 
+// tcInstall and tcSetFrame are called on the window's goroutine while Gio keeps the view (until its next
+// ViewEvent). They take a strong reference there, which their block holds: by the time the main thread runs
+// the block, Gio may have let the view go.
 static void tcInstall(uintptr_t viewRef, double lx, double ly) {
+	NSView *v = (__bridge NSView *)(void *)viewRef;
 	dispatch_async(dispatch_get_main_queue(), ^{
-		NSView *v = (__bridge NSView *)(void *)viewRef;
 		NSWindow *w = v.window;
 		if (w == nil) {
 			return;
@@ -136,8 +172,8 @@ static void tcInstall(uintptr_t viewRef, double lx, double ly) {
 static int tcAsleep(void) { return CGDisplayIsAsleep(CGMainDisplayID()) ? 1 : 0; }
 
 static void tcSetFrame(uintptr_t viewRef, double x, double y, double w, double h) {
+	NSView *v = (__bridge NSView *)(void *)viewRef;
 	dispatch_async(dispatch_get_main_queue(), ^{
-		NSView *v = (__bridge NSView *)(void *)viewRef;
 		NSWindow *win = v.window;
 		if (win == nil) {
 			return;
@@ -162,6 +198,8 @@ func options() []app.Option { return []app.Option{app.Decorated(false)} }
 type winState struct {
 	frame  Rect
 	lights int // how many traffic lights are shown; 0 in full screen
+	// lightsX and lightsY are where the close button is, from the window's top left; -1 without lights.
+	lightsX, lightsY float64
 }
 
 var (
@@ -171,9 +209,9 @@ var (
 )
 
 //export tcFrameChanged
-func tcFrameChanged(view C.uintptr_t, x, y, w, h C.double, lights C.int) {
+func tcFrameChanged(view C.uintptr_t, x, y, w, h C.double, lights C.int, lx, ly C.double) {
 	mu.Lock()
-	windows[uintptr(view)] = winState{frame: Rect{round(x), round(y), round(w), round(h)}, lights: int(lights)}
+	windows[uintptr(view)] = winState{frame: Rect{round(x), round(y), round(w), round(h)}, lights: int(lights), lightsX: float64(lx), lightsY: float64(ly)}
 	mu.Unlock()
 }
 
@@ -255,5 +293,47 @@ func lightsShown(v app.ViewEvent) int {
 	return windows[viewOf(v)].lights
 }
 
-// displayAsleep is whether the main display sleeps, when Gio can make no window: the window tests skip.
-func displayAsleep() bool { return C.tcAsleep() != 0 }
+// DisplayAsleep is whether the main display sleeps. Gio v0.10.3 can make no window then (its display link
+// fails), so the tests that open windows skip.
+func DisplayAsleep() bool { return C.tcAsleep() != 0 }
+
+var reopen struct {
+	mu sync.Mutex
+	f  func()
+}
+
+//export tcReopenAsked
+func tcReopenAsked() {
+	reopen.mu.Lock()
+	f := reopen.f
+	reopen.mu.Unlock()
+	if f != nil {
+		go f() // not on the main thread, which the caller may need
+	}
+}
+
+// OnReopen has f called when the Dock's icon is clicked while the app has no window, as TradingView Desktop
+// opens one then. Gio v0.10.3's application delegate has no handler for it, so one is added to its class;
+// that works only before app.Main, when AppKit learns what the delegate answers. It reports whether the
+// handler is in place. f runs on a goroutine of its own.
+func OnReopen(f func()) bool {
+	reopen.mu.Lock()
+	first := reopen.f == nil
+	reopen.f = f
+	reopen.mu.Unlock()
+	if !first {
+		return true
+	}
+	return C.tcAddReopen() != 0
+}
+
+// PxPerDp is how many of a frame's units a dp is: 1, as a Mac's frames are in points.
+func PxPerDp() float32 { return 1 }
+
+// lightsAt is where the window's close button is, from its top left, as the main thread last told it.
+func lightsAt(v app.ViewEvent) (x, y float64) {
+	mu.Lock()
+	defer mu.Unlock()
+	s := windows[viewOf(v)]
+	return s.lightsX, s.lightsY
+}

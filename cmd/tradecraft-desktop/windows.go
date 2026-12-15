@@ -65,6 +65,7 @@ type windowHandle interface {
 	Perform(system.Action)
 	Frame() (nativewin.Rect, bool)
 	SetFrame(nativewin.Rect) bool
+	SetTitle(string)
 	Close()
 }
 
@@ -86,6 +87,7 @@ type deskTab struct {
 
 	// title and unsaved are what the strip shows of its layout, as of state change labelGen (tabactions.go).
 	title    string
+	name     string // the layout's name alone, for the window's title
 	unsaved  bool
 	labelGen uint64
 	labelFor string
@@ -111,11 +113,14 @@ type deskWindow struct {
 	strip   tabs.Strip
 	host    kit.Host // what the window shows over its content: the tab menu
 	menu    kit.Menu
-	menuTab *deskTab // the tab the menu is for
+	menuTab *deskTab      // the tab the menu is for
+	ask     closeQuestion // closequestion.go
+	title   string        // the window's title as it was last set
 
 	postMu sync.Mutex
 	posted []func()
-	gone   bool // closed: nothing more is laid out
+	gone   bool        // closed: nothing more is laid out
+	dead   atomic.Bool // gone, for the goroutines that post to it
 }
 
 // post leaves fn for the window's goroutine, which runs it at its next event, and wakes it.
@@ -123,6 +128,12 @@ func (w *deskWindow) post(fn func()) {
 	w.postMu.Lock()
 	w.posted = append(w.posted, fn)
 	w.postMu.Unlock()
+	if w.dead.Load() {
+		// The window closed and reads no more events: what was meant for it runs here, and finds it gone
+		// (a tab that was sent to it goes to another window).
+		w.pump()
+		return
+	}
 	w.h.Invalidate()
 }
 
@@ -200,6 +211,7 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	}
 	w.readKeys(gtx)
 	w.tabMenuEvents(gtx)
+	w.closeQuestionEvents()
 	if w.gone {
 		return
 	}
@@ -211,8 +223,10 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	}
 	px := gtx.Metric.PxPerDp
 	size := dpSize(gtx.Constraints.Max, px)
-	if w.mode != "" {
-		sh.SetWindow(size, w.mode) // the last window laid out, for a build that knows one window only
+	if w.mode != "" && w.d.focused() == w {
+		// For a build that knows one window only. The other windows don't write it: with two they would
+		// take turns, and each turn starts the wait for the save again.
+		sh.SetWindow(size, w.mode)
 	}
 	if !w.placed && w.mode == modeWindowed && (w.frame.W != size.X || w.frame.H != size.Y) {
 		w.d.mu.Lock()
@@ -222,11 +236,18 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	}
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, max(gtx.Constraints.Max.Y-strip, 0)))
+	if w.host.Modal() {
+		cgtx = cgtx.Disabled() // under the window's question, as the shell's own content is under its dialogs
+	}
 	under := offset(gtx, image.Pt(0, strip))
 	sh.Layout(cgtx)
 	under.Pop()
 	w.layoutOver(gtx, th)
 	t := w.shown()
+	if w.gone || t == nil {
+		return
+	}
+	w.showTitle(t)
 	if id := sh.LayoutID(); id != t.layout {
 		// The tab opened, made or copied another layout, or its own was deleted elsewhere.
 		w.d.mu.Lock()
@@ -336,6 +357,11 @@ func (d *desktop) shellsLocked() []*shell.Shell {
 			}
 		}
 	}
+	for t := range d.moving { // on their way to another window
+		if t.sh != nil {
+			out = append(out, t.sh)
+		}
+	}
 	return out
 }
 
@@ -396,69 +422,134 @@ func (d *desktop) saveWindows() {
 		p.Windows = ws
 		return true
 	})
+	d.noteSeenLayout()
 }
 
-// restoreWindows opens the windows desktop.json has, each with its tabs, or one window with the state's open
-// layout. A saved window whose frame is on no display opens on the main one at its size (nativewin.Place);
-// without displays (Linux) a window comes back at its size and mode only. A layout the state has open that
-// no saved tab shows gets a tab in the first window, shown: it was opened elsewhere since. Each window's
-// shown tab gets its shell now, at the launch, so that its charts load while the window opens.
-func (d *desktop) restoreWindows() {
+// savedWindow is a window of desktop.json, ready to be opened.
+type savedWindow struct {
+	opts   windowOpts
+	tabs   []*deskTab
+	active int
+	extra  map[string]json.RawMessage
+}
+
+// savedWindows is the windows desktop.json has, each with its tabs and the frame it opens at. A saved window
+// whose frame is on no display opens on the main one at its size (nativewin.Place); without displays
+// (Linux) a window comes back at its size and mode only.
+func (d *desktop) savedWindows() []savedWindow {
 	var saved []shell.WindowPrefs
-	var one image.Point
-	var oneMode string
-	d.prefs.View(func(p *shell.Prefs) {
-		saved = slices.Clone(p.Windows)
-		one, oneMode = image.Pt(p.Window.W, p.Window.H), p.Window.Mode
-	})
-	var open string
-	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	d.prefs.View(func(p *shell.Prefs) { saved = slices.Clone(p.Windows) })
 	displays := displaysOf()
-	shown := false
+	var out []savedWindow
 	for _, s := range saved {
 		if len(s.Tabs) == 0 {
 			continue
 		}
-		var tabs []*deskTab
+		w := savedWindow{active: min(max(s.Active, 0), len(s.Tabs)-1), extra: s.Extra}
 		for _, t := range s.Tabs {
-			tabs = append(tabs, &deskTab{layout: t.Layout, color: t.Color, extra: t.Extra})
-			shown = shown || t.Layout == open
+			w.tabs = append(w.tabs, &deskTab{layout: t.Layout, color: t.Color, extra: t.Extra})
 		}
-		o := windowOpts{Frame: nativewin.Rect{X: s.Frame[0], Y: s.Frame[1], W: s.Frame[2], H: s.Frame[3]}, Mode: s.Mode}
-		if o.Frame.Empty() {
-			o.Frame.W, o.Frame.H = newSize.X, newSize.Y
+		w.opts = windowOpts{Frame: nativewin.Rect{X: s.Frame[0], Y: s.Frame[1], W: s.Frame[2], H: s.Frame[3]}, Mode: s.Mode}
+		if w.opts.Frame.Empty() {
+			w.opts.Frame.W, w.opts.Frame.H = newSize.X, newSize.Y
 		} else {
-			o.Frame, o.Placed = nativewin.Place(o.Frame, displays)
+			w.opts.Frame, w.opts.Placed = nativewin.Place(w.opts.Frame, displays)
 		}
-		w := d.addWindow(o, tabs, min(max(s.Active, 0), len(tabs)-1))
-		w.extra = s.Extra
+		out = append(out, w)
 	}
-	if len(d.wins) == 0 {
+	return out
+}
+
+// restoreWindows is the launch: it opens the windows desktop.json has, or one window with the state's open
+// layout. A layout that was opened elsewhere since the desktop last ran (the state's layoutId isn't the one
+// desktop.json saw last) and that no saved tab shows gets a tab in the first window, shown. A layout whose
+// tab was closed doesn't: closing a tab doesn't move layoutId. Each window's shown tab gets its shell now,
+// so that its charts load while the window opens. It runs before the windows' loops.
+func (d *desktop) restoreWindows() {
+	var one image.Point
+	var oneMode, seen string
+	d.prefs.View(func(p *shell.Prefs) {
+		one, oneMode, seen = image.Pt(p.Window.W, p.Window.H), p.Window.Mode, p.SeenLayout
+	})
+	var open string
+	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	saved := d.savedWindows()
+	shown := false
+	for _, s := range saved {
+		for _, t := range s.tabs {
+			shown = shown || t.layout == open
+		}
+	}
+	if len(saved) > 0 && !shown && open != "" && open != seen {
+		saved[0].tabs = append(saved[0].tabs, &deskTab{layout: open})
+		saved[0].active = len(saved[0].tabs) - 1
+	}
+	if len(saved) == 0 {
 		// The first launch, or a desktop.json from before tabs: one window at the size it had.
 		if one.X <= 0 || one.Y <= 0 {
 			one = firstSize
 		}
-		d.addWindow(windowOpts{Frame: nativewin.Rect{W: one.X, H: one.Y}, Mode: oneMode}, []*deskTab{{layout: open}}, 0)
-	} else if !shown && open != "" {
-		w := d.wins[0]
-		t := &deskTab{layout: open}
-		t.win.Store(w)
-		w.tabs = append(w.tabs, t)
-		w.active = len(w.tabs) - 1
+		saved = []savedWindow{{opts: windowOpts{Frame: nativewin.Rect{W: one.X, H: one.Y}, Mode: oneMode}, tabs: []*deskTab{{layout: open}}}}
 	}
-	d.mu.Lock()
-	started, wins := d.started, slices.Clone(d.wins)
-	d.mu.Unlock()
-	if started {
-		return // the windows' own goroutines make their shells, at their first frame
+	for _, s := range saved {
+		d.addWindowWith(s.opts, s.tabs, s.active, s.extra)
 	}
-	for _, w := range wins {
+	d.noteSeenLayout()
+	for _, w := range d.windows() {
 		w.shell()
 	}
 }
 
+// reopenWindow opens the windows desktop.json has, while none is open: a Mac whose last window was closed,
+// asked by a second launch or a click on the Dock's icon. The windows' own goroutines make their shells.
+// The tabs that come back this way are no longer closed tabs to reopen. It may be called on any goroutine.
+func (d *desktop) reopenWindow() {
+	d.reopenMu.Lock()
+	defer d.reopenMu.Unlock()
+	if d.quitting() || len(d.windows()) > 0 {
+		return
+	}
+	saved := d.savedWindows()
+	if len(saved) == 0 {
+		d.newWindow(nil)
+		return
+	}
+	d.mu.Lock()
+	for _, s := range saved {
+		for _, t := range s.tabs {
+			if i := slices.IndexFunc(d.closed, func(c closedTab) bool {
+				return c.win == nil && c.tab.layout == t.layout && c.tab.color == t.color
+			}); i >= 0 {
+				d.closed = slices.Delete(d.closed, i, i+1)
+			}
+		}
+	}
+	d.mu.Unlock()
+	for _, s := range saved {
+		d.addWindowWith(s.opts, s.tabs, s.active, s.extra)
+	}
+}
+
+// noteSeenLayout keeps the state's open layout in desktop.json as the one the desktop saw last.
+func (d *desktop) noteSeenLayout() {
+	var open string
+	d.state.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	d.prefs.Change(func(p *shell.Prefs) bool {
+		if p.SeenLayout == open {
+			return false
+		}
+		p.SeenLayout = open
+		return true
+	})
+}
+
 // addWindow makes a window with tabs, the shown one at active, and starts its loop when the others run.
 func (d *desktop) addWindow(o windowOpts, tabs []*deskTab, active int) *deskWindow {
+	return d.addWindowWith(o, tabs, active, nil)
+}
+
+// addWindowWith is addWindow for a window with keys of desktop.json that this build doesn't know.
+func (d *desktop) addWindowWith(o windowOpts, tabs []*deskTab, active int, extra map[string]json.RawMessage) *deskWindow {
 	switch o.Mode {
 	case modeMaximized, modeFullscreen:
 	default:
@@ -467,12 +558,15 @@ func (d *desktop) addWindow(o windowOpts, tabs []*deskTab, active int) *deskWind
 	if o.Title == "" {
 		o.Title = "TradeCraft"
 	}
-	w := &deskWindow{d: d, tabs: tabs, active: active, frame: o.Frame, placed: o.Placed, mode: o.Mode}
+	w := &deskWindow{d: d, tabs: tabs, active: active, frame: o.Frame, placed: o.Placed, mode: o.Mode, extra: extra}
 	for _, t := range tabs {
 		t.win.Store(w)
 	}
 	w.h = d.maker.New(o)
 	d.mu.Lock()
+	for _, t := range tabs {
+		delete(d.moving, t)
+	}
 	d.wins = append(d.wins, w)
 	started := d.started
 	d.mu.Unlock()
@@ -510,6 +604,8 @@ func (d *desktop) windowClosed(w *deskWindow) {
 	}
 	w.shownSh.Store(nil)
 	d.saveWindows()
+	w.dead.Store(true)
+	w.pump() // what was posted to it before it closed: a tab on its way goes elsewhere
 }
 
 // closeTabShell closes a tab's shell, once.
@@ -531,15 +627,21 @@ type gioMaker struct{}
 
 // gioWindow is a Gio window and the native view it has now.
 type gioWindow struct {
-	w    *app.Window
-	opts windowOpts
-	mu   sync.Mutex
-	view app.ViewEvent
+	w      *app.Window
+	opts   windowOpts
+	mu     sync.Mutex
+	view   app.ViewEvent
+	viewed bool // it had a view once: the saved frame was set
 }
 
 func (gioMaker) New(o windowOpts) windowHandle {
 	w := new(app.Window)
-	opts := []app.Option{app.Title(o.Title), app.MinSize(unit.Dp(480), unit.Dp(320)), app.Size(unit.Dp(o.Frame.W), unit.Dp(o.Frame.H))}
+	// A placed frame is in the units of nativewin (pixels on Windows), and a window is made with a size in dp.
+	size := image.Pt(o.Frame.W, o.Frame.H)
+	if px := nativewin.PxPerDp(); o.Placed && px > 0 {
+		size = image.Pt(int(float32(size.X)/px+0.5), int(float32(size.Y)/px+0.5))
+	}
+	opts := []app.Option{app.Title(o.Title), app.MinSize(unit.Dp(480), unit.Dp(320)), app.Size(unit.Dp(size.X), unit.Dp(size.Y))}
 	switch o.Mode {
 	case modeMaximized:
 		opts = append(opts, app.Maximized.Option())
@@ -558,6 +660,28 @@ func (g *gioWindow) Invalidate() { g.w.Invalidate() }
 func (g *gioWindow) Perform(a system.Action) { go g.w.Perform(a) }
 
 func (g *gioWindow) Close() { g.Perform(system.ActionClose) }
+
+// SetTitle gives the window another title, from another goroutine as Perform does. Gio configures the
+// window for it, which hides a Mac's traffic lights, so the title bar is installed again after.
+func (g *gioWindow) SetTitle(title string) {
+	go func() {
+		g.w.Option(app.Title(title))
+		if v := g.native(); v != nil {
+			nativewin.Install(v)
+		}
+	}()
+}
+
+// clearView forgets the native view: Gio has let it go.
+func (g *gioWindow) clearView() {
+	g.mu.Lock()
+	old := g.view
+	g.view = nil
+	g.mu.Unlock()
+	if old != nil {
+		nativewin.Forget(old)
+	}
+}
 
 func (g *gioWindow) native() app.ViewEvent {
 	g.mu.Lock()
@@ -583,7 +707,8 @@ func (g *gioWindow) SetFrame(r nativewin.Rect) bool {
 // time it has one.
 func (g *gioWindow) setView(v app.ViewEvent) {
 	g.mu.Lock()
-	first := g.view == nil
+	first := !g.viewed
+	g.viewed = true
 	if old := g.view; old != nil {
 		nativewin.Forget(old)
 	}

@@ -48,10 +48,14 @@ and `Displays` answer nothing, and a window comes back at its size and mode only
 display, else centred on the main one at its saved size, clamped to it. That rule is tested without a
 window. The reference Mac has one display, so a window on a second one hasn't been seen.
 
-## What wasn't seen
+## What a real screen showed (2026-12-15, the fix round)
 
-The Mac's display was asleep while this was written, and Gio can't make a window then (its display link
-fails). The window tests (`TRADECRAFT_WINDOW_TESTS=1 caffeinate -di go test ./internal/desktop/nativewin/`:
-the lights shown after Install and after Gio configures the window, a frame set and read back, the main
-display first) skip themselves on a sleeping display and still have to be run once with the screen on. The
-overview's decision 15 stands as written: no fallback was taken for either system.
+The display was awake for the fix round, and the window tests ran (`TRADECRAFT_WINDOW_TESTS=1 caffeinate -di go test ./internal/desktop/nativewin/ ./cmd/tradecraft-desktop/ -run 'Lights|Frame|Insets|Displays|RealWindows'`):
+
+- The traffic lights show after Install and after Gio configures the window, and a frame that is set is read back.
+- Moving a button doesn't last: AppKit lays the buttons out inside the title bar's container again at once, and the close button stayed at (9, 9). `Install` now moves the container by what the close button is off (11, 10), as Electron does for `trafficLightPosition`, and puts it back after every resize. The test reads the button's place from AppKit after two resizes.
+- A quit with two and with three windows ends every loop in a few milliseconds and saves `desktop.json`. Gio's windows share the main thread, which waits in each event's delivery until that window's goroutine asks for the next event, so a loop that has seen the quit goes on reading its window's events until the window is destroyed. Without that the test hangs, as the first version of this code did.
+- Ten windows opened and closed beside one that stayed, each with a configure on its way out, without a crash. The hook's blocks hold the view themselves, and a window forgets its view when Gio lets it go.
+- A click on the Dock's icon with no window open: Gio's application delegate takes an `applicationShouldHandleReopen:hasVisibleWindows:` added to its class before `app.Main` (`nativewin.OnReopen`), as `quit.Hook` adds its handler. That the class takes it is tested; the click itself wasn't made.
+
+Not seen, because nothing here looks at the screen: how the strip looks under the lights, a drag on the empty strip, a tab dragged out, full screen, a second display, and everything on Windows and Linux.

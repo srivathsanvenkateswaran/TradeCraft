@@ -38,6 +38,7 @@ type fakeWindow struct {
 	invalidates int
 	performed   []system.Action
 	closed      bool
+	title       string
 }
 
 func (m *fakeMaker) New(o windowOpts) windowHandle {
@@ -71,7 +72,13 @@ func (w *fakeWindow) SetFrame(r nativewin.Rect) bool {
 	w.frame, w.hasFrame = r, true
 	return true
 }
-func (w *fakeWindow) Close() { w.mu.Lock(); w.closed = true; w.mu.Unlock() }
+func (w *fakeWindow) Close()            { w.mu.Lock(); w.closed = true; w.mu.Unlock() }
+func (w *fakeWindow) SetTitle(s string) { w.mu.Lock(); w.title = s; w.mu.Unlock() }
+func (w *fakeWindow) titled() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.title
+}
 func (w *fakeWindow) did(a system.Action) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()

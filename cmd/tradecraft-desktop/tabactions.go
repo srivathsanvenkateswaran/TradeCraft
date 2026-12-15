@@ -44,7 +44,7 @@ func (d *desktop) label(t *deskTab) (string, bool) {
 	}
 	d.state.View(func(st *state.State) {
 		o := layouts.OpenOf(st, t.layout)
-		t.title, t.unsaved = o.Name, o.Unsaved
+		t.title, t.name, t.unsaved = o.Name, o.Name, o.Unsaved && !o.Autosave
 		if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
 			sym := *o.Panes[o.Active].Symbol
 			if i := strings.LastIndex(sym, ":"); i >= 0 {
@@ -124,14 +124,70 @@ func (w *deskWindow) setTabs(ts []*deskTab, shown *deskTab) {
 
 // insertTab puts t at place i and shows it.
 func (w *deskWindow) insertTab(t *deskTab, i int) {
-	if w.gone {
+	if w.gone || w.d.quitting() {
+		w.d.rehome(t, w) // the window closed before the tab arrived
 		return
 	}
 	i = min(max(i, 0), len(w.tabs))
 	old := w.shown()
 	t.win.Store(w)
+	w.d.mu.Lock()
+	delete(w.d.moving, t)
+	w.d.mu.Unlock()
 	w.setTabs(slices.Insert(slices.Clone(w.tabs), i, t), old)
 	w.show(i)
+}
+
+// send posts t to window to, which puts it at place i. Until it arrives it is one of the moving tabs, whose
+// shells a quit still closes.
+func (d *desktop) send(t *deskTab, to *deskWindow, i int) {
+	d.mu.Lock()
+	d.moving[t] = struct{}{}
+	d.mu.Unlock()
+	to.post(func() { to.insertTab(t, i) })
+}
+
+// rehome finds a tab whose window closed before it arrived another window: the one that has the keyboard.
+// With none, or while the app quits, the tab is closed, and stays among the closed tabs to reopen.
+func (d *desktop) rehome(t *deskTab, not *deskWindow) {
+	if target := d.focused(); target != nil && target != not && !d.quitting() {
+		d.send(t, target, 1<<30)
+		return
+	}
+	if d.quitting() {
+		return // close closes the moving tabs' shells with the others
+	}
+	d.mu.Lock()
+	delete(d.moving, t)
+	d.mu.Unlock()
+	d.closeTabShell(t)
+	d.rememberClosed(t, nil, 0)
+}
+
+// syncLayout takes tab i's layout from its shell, which a first layout was just made for.
+func (w *deskWindow) syncLayout(t *deskTab) {
+	if t == nil || t.sh == nil {
+		return
+	}
+	if id := t.sh.LayoutID(); id != t.layout {
+		w.d.mu.Lock()
+		t.layout = id
+		w.d.mu.Unlock()
+	}
+}
+
+// showTitle gives the window the shown tab's layout's name as its title, when that changed: what the Mac's
+// Window menu and the task bar list it by.
+func (w *deskWindow) showTitle(t *deskTab) {
+	w.d.label(t)
+	title := t.name
+	if title == "" {
+		title = "TradeCraft"
+	}
+	if title != w.title {
+		w.title = title
+		w.h.SetTitle(title)
+	}
 }
 
 // removeTab takes tab i out of the window without closing its shell, and returns it. The tab after it is
@@ -158,7 +214,10 @@ func (w *deskWindow) newTab() {
 	if sh == nil {
 		return
 	}
-	w.insertTab(&deskTab{layout: sh.NewTabLayout()}, len(w.tabs))
+	from := w.shown()
+	id := sh.NewTabLayout()
+	w.syncLayout(from) // a state without layouts got one for the tab that was there
+	w.insertTab(&deskTab{layout: id}, len(w.tabs))
 }
 
 // duplicateTab opens a second tab on tab i's layout, after it, with its colour tag: TradingView Desktop's
@@ -167,11 +226,34 @@ func (w *deskWindow) duplicateTab(i int) {
 	if i < 0 || i >= len(w.tabs) {
 		return
 	}
-	w.insertTab(&deskTab{layout: w.tabs[i].layout, color: w.tabs[i].color}, i+1)
+	t := w.tabs[i]
+	if t.layout == "" {
+		// A state without layouts: its charts become a layout first, so that the two tabs are on the same
+		// one and neither is left to bind to whatever layout is opened next.
+		if t.sh == nil {
+			return // only a shown tab can be on no layout
+		}
+		t.sh.EnsureLayout()
+		w.syncLayout(t)
+	}
+	w.insertTab(&deskTab{layout: t.layout, color: t.color}, i+1)
 }
 
-// closeTab closes tab i: ⌘W closes the shown one. The window's last tab closes the window.
+// closeTab closes tab i: ⌘W closes the shown one. A tab whose layout has unsaved changes that no other tab
+// shows asks first (closequestion.go).
 func (w *deskWindow) closeTab(i int) {
+	if i < 0 || i >= len(w.tabs) {
+		return
+	}
+	if t := w.tabs[i]; w.d.unsavedAlone(t) {
+		w.askClose(t)
+		return
+	}
+	w.closeTabNow(i)
+}
+
+// closeTabNow closes tab i without asking. The window's last tab closes the window.
+func (w *deskWindow) closeTabNow(i int) {
 	if i < 0 || i >= len(w.tabs) {
 		return
 	}
@@ -258,7 +340,7 @@ func (w *deskWindow) dragOut(i int, at image.Point, pxPerDp float32) {
 		} else {
 			t = w.removeTab(i)
 		}
-		target.post(func() { target.insertTab(t, len(target.tabs)) })
+		w.d.send(t, target, 1<<30)
 		if last {
 			w.closeWindow()
 		}
@@ -331,7 +413,7 @@ func (d *desktop) reopenTab() {
 		d.saveWindows()
 		return
 	}
-	target.post(func() { target.insertTab(c.tab, index) })
+	d.send(c.tab, target, index)
 }
 
 // newWindow opens a window with one new tab (⌘N), beside from. It is for from's goroutine; without windows
@@ -443,17 +525,9 @@ func (w *deskWindow) tabMenuEvents(gtx layout.Context) {
 	case row == menuClose:
 		w.closeTab(i)
 	case row == menuCloseOthers:
-		for len(w.tabs) > 1 {
-			if w.tabs[0] == t {
-				w.closeTab(1)
-			} else {
-				w.closeTab(0)
-			}
-		}
+		w.closeSaved(func(o *deskTab, _ int) bool { return o != t })
 	case row == menuCloseRight:
-		for len(w.tabs) > i+1 {
-			w.closeTab(len(w.tabs) - 1)
-		}
+		w.closeSaved(func(_ *deskTab, k int) bool { return k > slices.Index(w.tabs, t) })
 	case row >= menuFirstTag && row < menuFirstTag+len(tabs.Tags):
 		w.setTabColor(t, tabs.Tags[row-menuFirstTag].Name)
 	}
@@ -497,6 +571,11 @@ func (w *deskWindow) readKeys(gtx layout.Context) {
 		key.Filter{Name: "W", Required: key.ModShortcut},
 		key.Filter{Name: "U", Required: key.ModShortcut},
 	}
+	if w.host.Any() {
+		// The window's own menu or question is open: Esc is its, not the shell's under it, which reads Esc
+		// first otherwise.
+		fs = append(fs, key.Filter{Name: key.NameEscape})
+	}
 	if w.d.goos != "darwin" {
 		fs = append(fs,
 			key.Filter{Name: "T", Required: key.ModShortcut, Optional: key.ModShift},
@@ -512,6 +591,10 @@ func (w *deskWindow) readKeys(gtx layout.Context) {
 			continue
 		}
 		switch {
+		case e.Name == key.NameEscape:
+			w.host.CloseAll()
+		case w.host.Modal():
+			// the question is open: the tabs' keys wait
 		case e.Name == "W":
 			w.closeTab(w.active)
 		case e.Name == "U":
@@ -533,6 +616,7 @@ func (w *deskWindow) readKeys(gtx layout.Context) {
 func (w *deskWindow) layoutOver(gtx layout.Context, th *kit.Theme) {
 	over := *th
 	over.Host = &w.host
+	w.ask.th = &over
 	w.host.GOOS = w.d.goos
 	w.host.Layout(gtx, &over)
 }
@@ -589,5 +673,16 @@ func (w *deskWindow) toggleLinkSwitch(t *deskTab, i int) {
 func (d *desktop) tabColorChanged(t *deskTab) {
 	if t.sh != nil {
 		t.sh.SetLinkColor(t.color)
+	}
+}
+
+// closeSaved closes the tabs that which names, from the last to the first, but those that would ask before
+// they close: a tab with unsaved changes stays, to be closed on its own with its question (P: TradingView
+// Desktop asks once for all of them, with "Close all").
+func (w *deskWindow) closeSaved(which func(t *deskTab, i int) bool) {
+	for i := len(w.tabs) - 1; i >= 0; i-- {
+		if i < len(w.tabs) && which(w.tabs[i], i) && !w.d.unsavedAlone(w.tabs[i]) {
+			w.closeTabNow(i)
+		}
 	}
 }
