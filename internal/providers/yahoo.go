@@ -287,6 +287,7 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 		anchor = int64(*s)
 	}
 	out := make([]series.Candle, 0, len(r.Timestamp))
+	var lastStamp float64
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
 		if !c.ok || !o.ok {
@@ -308,9 +309,50 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 		if math.IsNaN(vol) {
 			vol = 0
 		}
+		lastStamp = ts
 		out = append(out, series.Candle{Time: at, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
 	}
-	return dedupe(out), nil
+	out = dedupe(out)
+	if tf == "1W" || tf == "1M" {
+		if m := r.Meta.RegularMarketTime; m != nil && math.Abs(*m-lastStamp) <= 60 {
+			out = joinLiveBar(out, tf)
+		}
+	}
+	return out, nil
+}
+
+// joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its
+// last one: the period's bar, which has the trades up to the day before, and a bar stamped with the time of
+// the last trade, which has that day's. The period's bar's open, the highest high, the lowest low, the last
+// trade's close and the two volumes (they are different days' trades, as Yahoo's daily bars of 15 Dec 2026
+// show) make the bar at the period's stamp. A last trade that is the only bar of its period takes the
+// period's stamp alone. A futures week that opens on Sunday evening is the week stamped Monday.
+func joinLiveBar(bars []series.Candle, tf string) []series.Candle {
+	n := len(bars)
+	if n == 0 {
+		return bars
+	}
+	live := bars[n-1]
+	start := periodStart(live.Time, tf)
+	if n >= 2 && periodStart(bars[n-2].Time, tf) == periodStart(live.Time, tf) {
+		p := &bars[n-2]
+		p.High = math.Max(p.High, live.High)
+		p.Low = math.Min(p.Low, live.Low)
+		p.Close = live.Close
+		p.Volume += live.Volume
+		return bars[:n-1]
+	}
+	bars[n-1].Time = start
+	return bars
+}
+
+// periodStart is the stamp of the week or month that holds the day at UTC second t: Yahoo's Monday and first
+// of the month, and for a Sunday the Monday after.
+func periodStart(t int64, tf string) int64 {
+	if tf == "1W" && time.Unix(t, 0).UTC().Weekday() == time.Sunday {
+		t += 86400
+	}
+	return series.BucketStart(t, series.MustParseTf(tf))
 }
 
 // ---------- India: NSE large caps (Nifty 100) through Yahoo ----------

@@ -796,8 +796,10 @@ export function parseYahoo(j, tf) {
   const secs = parseTf(tf).seconds;
   const anchor = r.meta?.currentTradingPeriod?.regular?.start ?? 0;
   const out = [];
+  let lastStamp = 0;
   (r.timestamp || []).forEach((t, i) => {
     if (q.close?.[i] == null || q.open?.[i] == null) return;
+    lastStamp = t;
     const time = daily
       ? Math.floor((t + (zone ? zoneOffset(zone, t) ?? off : off)) / 86400) * 86400
       : t - ((((t - anchor) % secs) + secs) % secs);
@@ -810,7 +812,43 @@ export function parseYahoo(j, tf) {
       volume: q.volume?.[i] || 0,
     });
   });
-  return dedupe(out);
+  const bars = dedupe(out);
+  const traded = r.meta?.regularMarketTime;
+  if ((tf === "1W" || tf === "1M") && traded != null && Math.abs(traded - lastStamp) <= 60)
+    return joinLiveBar(bars, tf);
+  return bars;
+}
+
+// The stamp of the week or month that holds the day at UTC second t: Yahoo's Monday and first of the month,
+// and for a Sunday the Monday after.
+function periodStart(t, tf) {
+  if (tf === "1M") {
+    const d = new Date(t * 1000);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
+  }
+  let day = Math.floor(t / 86400);
+  if ((((day % 7) + 7) % 7) === 3) day += 1; // a Sunday (1 Jan 1970 was a Thursday)
+  return (day - ((day + 3) % 7 + 7) % 7) * 86400;
+}
+
+// Yahoo's weekly and monthly charts end with the period's bar, which has the trades up to the day before,
+// and a bar stamped with the time of the last trade, which has that day's. They make the one bar at the
+// period's stamp: the period bar's open, the highest high, the lowest low, the last trade's close and the two
+// volumes added (they are different days' trades). A last trade alone in its period takes the period's stamp.
+function joinLiveBar(bars, tf) {
+  const n = bars.length;
+  if (!n) return bars;
+  const live = bars[n - 1];
+  if (n >= 2 && periodStart(bars[n - 2].time, tf) === periodStart(live.time, tf)) {
+    const p = bars[n - 2];
+    p.high = Math.max(p.high, live.high);
+    p.low = Math.min(p.low, live.low);
+    p.close = live.close;
+    p.volume += live.volume;
+    return bars.slice(0, n - 1);
+  }
+  live.time = periodStart(live.time, tf);
+  return bars;
 }
 
 // ---------- India: NSE large caps (Nifty 100) through Yahoo ----------

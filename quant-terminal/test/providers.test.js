@@ -318,3 +318,36 @@ test("a daily Yahoo bar's date follows the offset of its own day in the exchange
   assert.deepEqual(bars("Mars/Olympus", -18000, [1797224400], "1D"), ["2026-12-14"]);
   assert.deepEqual(bars("", -18000, [1797224400], "1D"), ["2026-12-14"]);
 });
+
+test("Yahoo's last trade bar joins the period's bar of a weekly or monthly chart", () => {
+  const NY = "America/New_York";
+  const dec1 = 1796101200, dec7 = 1796619600, dec14 = 1797224400, nov1 = 1793505600, jan1 = 1798779600;
+  const dec15 = 1797346793, dec11 = 1796999400, sun13 = 1797203100, jan4 = 1799074793;
+  const run = (tf, traded, rows) => {
+    const col = (k) => rows.map((r) => r[k]);
+    const q = { open: col(1), high: col(2), low: col(3), close: col(4), volume: col(5) };
+    const meta = { gmtoffset: -18000, exchangeTimezoneName: NY, regularMarketTime: traded };
+    return P.parseYahoo({ chart: { result: [{ meta, timestamp: col(0), indicators: { quote: [q] } }] } }, tf)
+      .map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
+  };
+  const day = (s) => Math.floor((s - (s === nov1 ? 14400 : 18000)) / 86400) * 86400; // the stamp's New York date
+  const cases = [
+    ["1W", dec15, [[dec7, 350, 355, 338, 339, 180e6], [dec14, 340, 341, 331, 333, 46e6], [dec15, 332, 333, 330, 331, 4e6]],
+      [[dec7, 350, 355, 338, 339, 180e6], [dec14, 340, 341, 330, 331, 50e6]]],
+    ["1M", dec15, [[nov1, 340, 360, 325, 354, 1000e6], [dec1, 351, 355, 338, 339, 318e6], [dec15, 332, 333, 330, 331, 4e6]],
+      [[nov1, 340, 360, 325, 354, 1000e6], [dec1, 351, 355, 330, 331, 322e6]]],
+    ["1W", dec15, [[dec7, 350, 355, 338, 339, 180e6], [dec15, 332, 333, 330, 331, 4e6]],
+      [[dec7, 350, 355, 338, 339, 180e6], [dec14, 332, 333, 330, 331, 4e6]]],
+    ["1M", jan4, [[dec1, 351, 355, 338, 339, 318e6], [jan4, 330, 334, 329, 331, 5e6]],
+      [[dec1, 351, 355, 338, 339, 318e6], [jan1, 330, 334, 329, 331, 5e6]]],
+    ["1W", sun13, [[dec7, 350, 355, 338, 339, 180e6], [sun13, 340, 340, 339, 340, 1e3]],
+      [[dec7, 350, 355, 338, 339, 180e6], [dec14, 340, 340, 339, 340, 1e3]]],
+    ["1W", dec11, [[dec7, 350, 355, 338, 339, 180e6], [dec11, 341, 342, 338, 339, 41e6]],
+      [[dec7, 350, 355, 338, 339, 221e6]]],
+    ["1D", dec15, [[1797258600, 340, 341, 331, 333, 46e6], [1797345000, 332, 333, 330, 331, 4e6]],
+      [[dec14, 340, 341, 331, 333, 46e6], [1797310800, 332, 333, 330, 331, 4e6]]],
+  ];
+  for (const [tf, traded, rows, want] of cases) {
+    assert.deepEqual(run(tf, traded, rows), want.map((w) => [day(w[0]), ...w.slice(1)]), `${tf} ${traded}`);
+  }
+});
