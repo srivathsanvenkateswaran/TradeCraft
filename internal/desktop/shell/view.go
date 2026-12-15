@@ -278,8 +278,12 @@ func (s *Shell) update(fn func(st *state.State)) {
 		if unset {
 			before, _ = st.Marshal()
 		}
+		bound := s.layoutID
 		fn(st)
 		s.writeResolved(st)
+		if s.rp.symbolWrite && s.layoutID == bound && !s.book.left {
+			s.replayInUpdate(st) // a symbol changed on a chart that replays ends the replay in this same update
+		}
 		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
 			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
 				utc := s.shown.UTC
@@ -528,6 +532,7 @@ func (s *Shell) sync() {
 		s.within(sl, func() { s.syncSlot(views[i]) })
 	}
 	s.queue.release(s)
+	s.syncReplay()
 }
 
 // syncSlot shows v on the chart the shell works on.

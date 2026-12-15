@@ -84,6 +84,9 @@ func TestTheShellsIcons(t *testing.T) {
 		"Globe": Globe,
 		// The status line's sync button (Task L22).
 		"SyncGroup": SyncGroup,
+		// The header's Replay button and the replay toolbar's buttons (Task L26).
+		"Replay": Replay, "ReplayPlay": ReplayPlay, "ReplayPause": ReplayPause, "ReplayForward": ReplayForward,
+		"ReplayRealtime": ReplayRealtime, "ReplayStart": ReplayStart,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

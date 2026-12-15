@@ -147,6 +147,7 @@ func (d *studyDefs) leave(r *atomic.Bool) {
 type studyRun struct {
 	studies []chart.Study
 	gen     uint64
+	cut     *chart.Replay // the replay's cut it was computed on (replay.go), nil for all the bars
 }
 
 // mtfKey is another timeframe's bars of a symbol.
@@ -239,7 +240,7 @@ func (s *Shell) takeStudies() {
 		st.due = true
 	}
 	r, ok := st.runs.Take()
-	if !ok {
+	if !ok || s.holdReplayRun(r.Val, r.Err) {
 		return
 	}
 	if r.Err != nil {
@@ -330,6 +331,7 @@ func (s *Shell) startRun() {
 		each = yieldToPage
 	}
 	mtf := s.mtfFor(symbol)
+	raw, mtf, cut := s.replayRun(raw, mtf) // in replay: the cut bars, and other intervals' finished by the cut
 	st.runs.Start("indicators", func(ctx context.Context) (*studyRun, error) {
 		lib := &dataLib{ctx: ctx, data: data, defs: s.indicatorDefs(ctx, true)}
 		bars := chart.DisplayBars(typ, raw)
@@ -337,7 +339,7 @@ func (s *Shell) startRun() {
 		if err != nil {
 			return nil, err
 		}
-		return &studyRun{studies: studiesOf(lib, specs, res, tf, gen), gen: gen}, nil
+		return &studyRun{studies: studiesOf(lib, specs, res, tf, gen), gen: gen, cut: cut}, nil
 	})
 }
 

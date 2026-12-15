@@ -36,7 +36,7 @@ jobs:
       - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/... ./internal/desktop/layouts)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/... ./internal/desktop/layouts ./internal/desktop/replay)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # Every package without a window: the data folder, the sources, the calculations, the server and the
@@ -170,7 +170,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget|TestDrawingsPointerFrameBudget' -count=1 -v
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget|TestGridOpBuildBudget' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget|TestGridOpBuildBudget|TestReplayOpBuildBudget|TestSyncedReplayStepBuildsEachBodyOnce' -count=1 -v
         if: ${{ !cancelled() }}
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v
         if: ${{ !cancelled() }}

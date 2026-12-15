@@ -79,19 +79,20 @@ func newOlderBars(wake func()) *olderBars {
 
 // ask starts fetching up to n bars (at most olderMaxBars) of symbol on tf before end, unless the same is in
 // flight or waiting to be taken, the symbol and tf are waiting after an error, or they ran out at or after
-// end. Any other ask drops the one in flight, a new one for another symbol or tf among them.
-func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) {
+// end. Any other ask drops the one in flight, a new one for another symbol or tf among them. It reports whether
+// the page is under way: started now, or the same one in flight; false for an ask it refused.
+func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) bool {
 	n = min(n, olderMaxBars)
 	ser := symbol + "\x00" + tf
 	key := ser + "\x00" + strconv.FormatInt(end, 10) + "\x00" + strconv.Itoa(n)
 	if key == o.asked && o.load.Busy() {
-		return
+		return true
 	}
 	if w, ok := o.waits[ser]; ok && o.now().Before(w.until) {
-		return
+		return false
 	}
 	if at, ok := o.ranOut[ser]; ok && end <= at {
-		return
+		return false
 	}
 	o.asked = key
 	o.load.Start(key, func(ctx context.Context) (olderPage, error) {
@@ -107,6 +108,7 @@ func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) {
 		p.bars, p.exhausted, p.provider = ch.Candles, ch.Reached, ch.Provider
 		return p, nil
 	})
+	return true
 }
 
 // take is the page that arrived since the last call and its error. ok is false when nothing arrived. Each

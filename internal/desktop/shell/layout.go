@@ -74,6 +74,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.drawBarEvents(gtx)
 	s.drawToolbarEvents(gtx)
 	s.chartMenuEvents(gtx)
+	s.replayBarEvents(gtx)
 	s.slotPresses(gtx) // a press on a chart that isn't active makes it active before the chart has the press
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
@@ -99,12 +100,14 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			s.drawEvents(gtx)
 		})
 	}
+	s.replayPicks()
 	s.syncCrosshair(gtx) // after every chart's own crosshair is known
 	s.syncTime(gtx)
 	s.syncRangeView(gtx)
 	s.layoutDrawBar(gtx)
 	s.layoutDrawToolbar(gtx)
 	s.watchRange()
+	s.layoutReplayBar(gtx)
 	s.layoutBottomBar(gtx, r.bottom)
 	s.forEachSlot(func(sl *slot) {
 		if s.hidden(sl) {
