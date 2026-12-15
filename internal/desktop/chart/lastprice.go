@@ -88,6 +88,7 @@ func (c *Chart) countdown(f *frame) (string, bool) {
 		if name := compareName(c.data.Symbol); name != "" {
 			return name, true
 		}
+		return "", false // labels on and no name: nothing to say in the row
 	}
 	if c.replay != nil {
 		return "", false

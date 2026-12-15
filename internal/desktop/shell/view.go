@@ -339,6 +339,7 @@ func (s *Shell) editPane(st *state.State, p int, fn func(pane *state.Pane)) {
 			l.Panes = append(l.Panes, state.Pane{})
 		}
 		fn(&l.Panes[p])
+		pruneCompareOpts(&l.Panes[p])
 	})
 	s.boundOrDropped(id)
 }

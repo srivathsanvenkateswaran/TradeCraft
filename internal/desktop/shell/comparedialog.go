@@ -132,9 +132,9 @@ func exchangeOf(sym string) string {
 func (s *Shell) layoutCompareHeading(gtx layout.Context, y int) int {
 	dp := gtx.Dp
 	h := dp(unit.Dp(compareHeadH))
-	line := s.th.Measure(gtx, "", kit.Roomy).Y
+	line := s.th.Measure(gtx, "", kit.Tiny).Y
 	t := op.Offset(image.Pt(dp(searchRowInset+searchRowPad), y+(h-line)/2)).Push(gtx.Ops)
-	s.th.Label(gtx, "Recent symbols", kit.Roomy, s.th.Muted)
+	s.th.Label(gtx, "RECENT SYMBOLS", kit.Tiny, theme.Hex("#8c8c8c")) // 11 sp, in capitals (measurements 31.4)
 	t.Pop()
 	return h
 }

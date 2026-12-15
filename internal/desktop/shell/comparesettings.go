@@ -17,7 +17,8 @@ import (
 // A compare's settings (P: TradingView's dialog wasn't opened, measurements 31's "Not seen"): the legend row's
 // Settings button opens a small dialog in the form of an indicator's, with Style for the colour and the line's
 // width and Scale for where the compare is drawn. Nothing is written while it is open; Ok writes what changed in
-// one update, and Cancel, like Esc on the dialog, writes nothing.
+// one update, and Cancel writes nothing. Esc and a press beside the card keep the changes, as the indicator's
+// settings do.
 
 // cmpSettings is the dialog and what the shell keeps for it.
 type cmpSettings struct {

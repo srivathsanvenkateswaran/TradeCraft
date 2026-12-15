@@ -91,11 +91,27 @@ func (s *Shell) addCompare(sl *slot, sym string, sc chart.CompareScale) {
 				st.Settings.Look.SymbolLabels = &on
 			}
 		})
+		if !slices.Contains(s.shown.Compares, sym) {
+			return // the change wasn't written: the layout isn't the window's any more
+		}
 		if first {
 			s.prefs.change(func(p *Prefs) bool { p.Charts.CompareLabels = true; return true })
 		}
 		s.noteRecentCompare(sym)
 	})
+}
+
+// pruneCompareOpts drops the options of symbols that aren't in the pane's compare, which a browser's removal
+// leaves behind, so that adding one again later doesn't bring back what it had (a hidden compare, a colour).
+func pruneCompareOpts(p *state.Pane) {
+	if p.CompareOpts == nil {
+		return
+	}
+	for _, k := range p.CompareOpts.Keys() {
+		if !slices.Contains(p.Compare, k) {
+			p.CompareOpts.Delete(k)
+		}
+	}
 }
 
 // removeCompare takes sym out of sl's chart's compares and their options.

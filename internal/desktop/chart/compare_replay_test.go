@@ -3,6 +3,8 @@ package chart
 import (
 	"testing"
 	"time"
+
+	"tradecraft/internal/series"
 )
 
 // A compare's bar that is still forming at the replay's moment shows its open, the price it had when the bar
@@ -31,6 +33,37 @@ func TestACompareInAFormingBarShowsNoLaterPrice(t *testing.T) {
 	}
 	if _, ok := c.CompareValue("NASDAQ:NONE", 0); ok {
 		t.Error("a value for a symbol that isn't compared")
+	}
+}
+
+// In a replay of whole bars a compare that answered on a coarser interval than the chart's has only the open of
+// its bar that reaches past the moment.
+func TestACoarserCompareBarShowsItsOpenInAReplay(t *testing.T) {
+	c := testChart()
+	var coarse []series.Candle
+	for i, b := range c.data.Bars {
+		if i%4 == 0 {
+			coarse = append(coarse, series.Candle{Time: b.Time, Open: 50, High: 90, Low: 40, Close: 80})
+		}
+	}
+	c.SetCompares([]CompareSeries{{Symbol: "NASDAQ:MSFT", Bars: coarse, Color: msftBlue}}, 1)
+	k := 1960 // a multiple of 4: the bar starts a coarse bar that ends three bars later
+	c.SetReplay(&Replay{End: c.data.Bars[k].Time})
+	newMouse(c).frame()
+	if v, ok := c.CompareValue("NASDAQ:MSFT", len(c.disp.bars)-1); !ok || v != 50 {
+		t.Errorf("the compare at the moment is %v (%v), want the open 50 and not the close 80", v, ok)
+	}
+}
+
+// With labels on and a symbol with no name the countdown row says nothing, and doesn't keep the old text.
+func TestAnEmptyNameLeavesTheRowEmpty(t *testing.T) {
+	c := testChart()
+	c.data.Symbol = ""
+	c.SymbolLabels = true
+	m := newMouse(c)
+	m.frame()
+	if s, ok := c.countdown(&c.last); ok || s != "" {
+		t.Errorf("the row says %q (%v)", s, ok)
 	}
 }
 

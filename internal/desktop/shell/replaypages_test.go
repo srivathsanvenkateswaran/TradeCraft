@@ -446,7 +446,7 @@ func TestComparesAreCutToo(t *testing.T) {
 	if _, ok := ch.CompareValue("X:B", 302); ok {
 		t.Error("a step showed two bars of the compare")
 	}
-	// A live bar of the compare during the replay isn't shown, and doesn't come later either.
+	// A live bar of the compare during the replay isn't shown, and is there when the replay ends.
 	if f := ts.feedOf("X:B"); f != nil {
 		f.tick(moved(cmpBars[len(cmpBars)-1], 9999))
 		ts.w.Frame()
@@ -456,8 +456,8 @@ func TestComparesAreCutToo(t *testing.T) {
 	}
 	ts.stopReplay()
 	waitReplay(t, ts)
-	if v, ok := ch.CompareValue("X:B", len(bars)-1); !ok || v == 0 {
-		t.Errorf("after the replay the compare has %v (%v) at the last bar", v, ok)
+	if v, ok := ch.CompareValue("X:B", len(bars)-1); !ok || v != 9999 {
+		t.Errorf("after the replay the compare has %v (%v) at the last bar, want the live bar's 9999", v, ok)
 	}
 }
 

@@ -87,7 +87,7 @@ func TestTheDialogHasNoTitle(t *testing.T) {
 func TestTheEmptyDialogOffersRecentsAndDefaults(t *testing.T) {
 	ts := compareDialogShell(t)
 	ts.openCompareTyped(t, "")
-	if _, ok := ts.w.Find("Recent symbols"); !ok {
+	if _, ok := ts.w.Find("RECENT SYMBOLS"); !ok {
 		t.Fatal("no Recent symbols")
 	}
 	for _, tk := range []string{"^GSPC", "^NDX", "^DJI", "^N225", "^GDAXI", "^FTSE"} {

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -50,8 +51,13 @@ type cmpItem struct {
 	loaded   bool            // its bars came
 	// exhausted is whether the source has no bars older than the first.
 	exhausted bool
-	load      loader.Loader[*loaded]
-	feed      Feed
+	// given is the copy of bars the chart holds: a change of the bars makes it nil, and the next showCompares
+	// clones them again. A compare that didn't change keeps the one it gave.
+	given []series.Candle
+	// reloadAt is when bars found missing last loaded the compare again.
+	reloadAt time.Time
+	load     loader.Loader[*loaded]
+	feed     Feed
 
 	mu    sync.Mutex // guards gen and queue, which the feed's goroutine writes
 	gen   uint64
@@ -138,7 +144,7 @@ func (s *Shell) resetCompare(it *cmpItem) {
 		cs.older.stop()
 		cs.paging = nil
 	}
-	it.bars, it.err, it.loaded, it.exhausted, it.provider = nil, nil, false, false, ""
+	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider = nil, nil, nil, false, false, ""
 }
 
 // startCompareLoad asks the queue for the item's bars on its key's interval, as many as the chart asked for.
@@ -166,7 +172,7 @@ func (s *Shell) startCompareLoad(it *cmpItem) {
 func (s *Shell) retryCompares() {
 	cs := &s.compare
 	for _, it := range cs.items {
-		if it.err != nil && !it.load.Busy() && !s.queue.waitsCompare(s.slot) {
+		if it.err != nil && !it.load.Busy() { // each failed compare, whatever else waits in the queue
 			it.key = s.compareKey()
 			s.startCompareLoad(it)
 			s.showCompares()
@@ -248,7 +254,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 			continue
 		}
 		l := r.Val
-		it.bars, it.provider, it.err, it.loaded = l.data.Bars, l.data.Provider, nil, true
+		it.bars, it.given, it.provider, it.err, it.loaded = l.data.Bars, nil, l.data.Provider, nil, true
 		it.exhausted = l.reached || len(l.data.Bars) == 0
 		if l.dropped > 0 {
 			logf("%s on %s: %d bars without a price were left out", it.sym, it.key.tf, l.dropped)
@@ -258,7 +264,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		}
 	}
 	for _, it := range cs.items {
-		if s.mergeCompareLive(it) {
+		if s.mergeCompareLive(gtx, it) {
 			changed = true
 		}
 	}
@@ -271,18 +277,38 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 }
 
 // mergeCompareLive puts what the item's feed brought on its bars: the last bar for each time replaces the
-// bar of that time, and a bar after the last is added. It reports whether a bar changed.
-func (s *Shell) mergeCompareLive(it *cmpItem) bool {
+// bar of that time, and a bar after the last is added. It reports whether a bar changed. This goes on while the
+// chart replays: the chart shows only the compare's values at its own display bars, which end at the cut, so
+// nothing after the moment shows, and the bars are there when the replay ends. A bar more than a step after the
+// last one, or a poll that doesn't reach back to it, says that bars are missing: the compare loads again, at
+// most every reloadEvery, as the chart does (liveBars).
+func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 	it.mu.Lock()
 	queue := it.queue
 	it.queue = nil
 	it.mu.Unlock()
-	if s.replay.on || !it.loaded || len(queue) == 0 {
-		return false // a replay shows nothing that is live: those bars are dropped
+	if !it.loaded || len(queue) == 0 || len(it.bars) == 0 {
+		return false
 	}
+	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
 	for _, u := range queue {
 		kept, _ := cleanBars(slices.Clone(u.Bars))
+		if len(kept) == 0 {
+			continue
+		}
+		last := it.bars[len(it.bars)-1].Time
+		if tfErr == nil && gap(u.Poll, u.Bars[0].Time, kept, last, tf) {
+			logf("%s on %s: bars are missing after %s UTC, loading the compare again", it.sym, it.key.tf,
+				time.Unix(last, 0).UTC().Format(time.DateTime))
+			if due := it.reloadAt.Add(reloadEvery); !it.reloadAt.IsZero() && gtx.Now.Before(due) {
+				gtx.Execute(op.InvalidateCmd{At: due})
+				return changed
+			}
+			it.reloadAt = gtx.Now
+			s.startCompareLoad(it) // the bars on screen stay until the new ones come
+			return changed
+		}
 		for _, b := range kept {
 			k, ok := slices.BinarySearchFunc(it.bars, b.Time, func(c series.Candle, t int64) int {
 				switch {
@@ -302,6 +328,9 @@ func (s *Shell) mergeCompareLive(it *cmpItem) bool {
 				changed = true
 			}
 		}
+	}
+	if changed {
+		it.given = nil
 	}
 	return changed
 }
@@ -331,7 +360,7 @@ func (s *Shell) pageCompares(gtx layout.Context) bool {
 				if len(page) == 0 {
 					it.exhausted = true
 				} else {
-					it.bars = joinOlder(page, it.bars)
+					it.bars, it.given = joinOlder(page, it.bars), nil
 					added = true
 				}
 				if p.exhausted {
@@ -397,7 +426,10 @@ func (s *Shell) showCompares() {
 		}
 		c.Hidden = o.Hidden != nil && *o.Hidden
 		if it := cs.item(sym); it != nil {
-			c.Bars = slices.Clone(it.bars) // the chart takes them
+			if it.given == nil && len(it.bars) > 0 {
+				it.given = slices.Clone(it.bars) // the chart takes them; one that didn't change keeps its copy
+			}
+			c.Bars = it.given
 			if it.err != nil {
 				c.Err = it.err.Error()
 			}

@@ -130,9 +130,16 @@ func (c *Chart) alignCompares() {
 	}
 	c.cmpAt = at
 	bars := c.disp.bars
-	forming, end := c.replay != nil && c.replay.Forming != nil, int64(0)
-	if forming {
-		end = c.replay.End
+	// In replay nothing may show a price from after the moment. With a forming bar the moment is somewhere in the
+	// bar at End, so a compare bar that reaches past End has only its open; with whole bars the moment is the
+	// close of the bar at End, and a compare bar that reaches past it, one of a coarser interval than the
+	// chart's, has only its open too.
+	inReplay, until := c.replay != nil, int64(0)
+	if inReplay {
+		until = c.replay.End
+		if c.replay.Forming == nil {
+			until += c.tf.Seconds
+		}
 	}
 	for k := range c.compares {
 		cb := c.compares[k].Bars
@@ -156,9 +163,7 @@ func (c *Chart) alignCompares() {
 			v := nan
 			if j >= 0 && (step <= 0 || t-cb[j].Time < step) {
 				v = cb[j].Close
-				// In replay the bar that is still forming at the cut has only its open: its close is after the
-				// moment, which nothing may show.
-				if forming && cb[j].Time+step > end {
+				if inReplay && cb[j].Time+step > until {
 					v = cb[j].Open
 				}
 			}
