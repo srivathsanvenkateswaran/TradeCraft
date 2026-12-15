@@ -2,7 +2,9 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -132,5 +134,34 @@ func TestACopyWithManySymbolsUnpacksInOnePass(t *testing.T) {
 	isJSON(t, "the copy", whole, string(layout.raw))
 	if mb := (z.TotalAlloc - a.TotalAlloc) >> 20; mb > 32 {
 		t.Errorf("unpacking a copy of %d KB with %d symbols allocated %d MB", len(c.raw)>>10, symbols, mb)
+	}
+}
+
+// A run's start and count come from the body, each up to 1<<30, and their sum doesn't fit the int of a
+// 32-bit build, the server for ARMv7 among them: it wrapped to a negative number, which is beyond no list,
+// and the slice of the run panicked. The bound is checked without adding the two.
+func TestARunNearTheLargestIntIsRefused(t *testing.T) {
+	for _, r := range [][3]int32{{1 << 30, 1 << 30, 3}, {math.MaxInt32, 1, 3}, {1, math.MaxInt32, 3}, {math.MaxInt32, math.MaxInt32, math.MaxInt32}, {4, 1, 3}, {3, 1, 3}, {0, 4, 3}} {
+		if !runOutside(r[0], r[1], r[2]) {
+			t.Errorf("a run of %d from %d counts as inside a list of %d", r[1], r[0], r[2])
+		}
+	}
+	for _, r := range [][3]int32{{0, 3, 3}, {2, 1, 3}, {0, 1, 1}, {0, math.MaxInt32, math.MaxInt32}, {math.MaxInt32 - 1, 1, math.MaxInt32}} {
+		if runOutside(r[0], r[1], r[2]) {
+			t.Errorf("a run of %d from %d counts as outside a list of %d", r[1], r[0], r[2])
+		}
+	}
+	// And through the check and the unpacker, with the largest numbers that a run may have.
+	layout := readNode(json.RawMessage(`{"drawings":{"X":[{"id":"a"},{"id":"b"},{"id":"c"}]},"panes":[{"symbol":"P","drawings":[{"id":"p"}]}]}`))
+	for _, run := range []string{`[1073741824,1073741824]`, `[1073741823,1073741824]`, `[1073741824,1]`, `[1,1073741824]`, `[3,1]`} {
+		for _, c := range []string{`{"drawings":{"X":[{"same":` + run + `}]}}`, `{"panes":[{"drawings":[{"same":` + run + `}]}]}`, `{"draft":{"drawings":{"X":[{"same":` + run + `}]}}}`} {
+			p := patch{"layouts": json.RawMessage(`{"A":` + string(layout.raw) + `}`), keyLayoutsFrom: json.RawMessage(`{"A":[` + c + `]}`)}
+			if err := checkPatch(p); !errors.Is(err, ErrBadPatch) {
+				t.Errorf("the copy %s: %v", c, err)
+			}
+			if whole, err := unpackCopy(readNode(json.RawMessage(c)), layout); err == nil {
+				t.Errorf("the copy %s unpacks to %s", c, whole)
+			}
+		}
 	}
 }

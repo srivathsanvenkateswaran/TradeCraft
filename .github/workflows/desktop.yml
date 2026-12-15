@@ -85,6 +85,10 @@ jobs:
       # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
       # internal/server sends changes to every open page.
       - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/... ./internal/barstore/...
+      # The server for ARMv7 has an int of 32 bits, and a PATCH's body has numbers that the state does
+      # arithmetic with. This runner runs a 386 program as it is.
+      - name: Test the state with a 32-bit int, as the ARMv7 server has
+        run: GOARCH=386 go test ./internal/state/
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.

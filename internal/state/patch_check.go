@@ -387,7 +387,7 @@ func countCopy(c, mine *node, unpacked *int) error {
 			if !ok || bad != nil {
 				continue
 			}
-			if !mine.list() || from+n > len(mine.vals) {
+			if !mine.list() || runOutside(from, n, len(mine.vals)) {
 				bad = fmt.Errorf("%s names drawings that the layout's list doesn't have", e.raw)
 				return nil
 			}
@@ -425,7 +425,7 @@ func unpackCopy(c, mine *node) (json.RawMessage, error) {
 				continue
 			}
 			some = true
-			if !mine.list() || from+n > len(mine.vals) {
+			if !mine.list() || runOutside(from, n, len(mine.vals)) {
 				if bad == nil {
 					bad = fmt.Errorf("%s names drawings that the layout's list doesn't have", e.raw)
 				}
@@ -444,6 +444,13 @@ func unpackCopy(c, mine *node) (json.RawMessage, error) {
 		return append(text, ']')
 	})
 	return out, bad
+}
+
+// runOutside reports whether a run of n from index from goes beyond a list of this length. The two come
+// from a patch's body and aren't added: on a 32-bit build their sum can wrap to a negative number, which
+// is beyond nothing. None of the three is negative.
+func runOutside[T int | int32](from, n, length T) bool {
+	return from > length || n > length-from
 }
 
 // sameRun reads {"same":[from,count]}.
