@@ -570,7 +570,7 @@ func (d *refData) refs() map[string]func() refSet {
 			e2 := rEMA(e1, 9)
 			return refSet{"value": rSUM(rmap(e1, func(i int, x float64) float64 { return x / e2[i] }), 10)}
 		},
-		"psar": nil, // matched to technicalindicators, and a step-by-step test lives in indicators.test.js
+		"psar": func() refSet { return refSet{"value": sarReference(bars, 0.02, 0.02, 0.2)} },
 		"supertrend": func() refSet {
 			a := d.ATR(10)
 			up, down := make([]float64, 0, N), make([]float64, 0, N)

@@ -85,51 +85,41 @@ func DMI(bars []series.Candle, diLen, adxLen int) DMIResult {
 	return DMIResult{Plus: plus, Minus: minus, ADX: adx}
 }
 
-// PSAR is the parabolic stop and reverse.
+// PSAR is the parabolic stop and reverse (ta.sar). It starts on the second bar: up when that bar closed higher,
+// from the first bar's low, else down from its high. The stop is tested against the bar as it was computed, and
+// only then kept out of the range of the two bars before, also on the bar the trend turned.
 func PSAR(bars []series.Candle, start, inc, maxAF float64) []float64 {
 	out := nans(len(bars))
 	if len(bars) < 2 {
 		return out
 	}
-	up := bars[1].Close >= bars[0].Close
+	up := bars[1].Close > bars[0].Close
 	af := start
-	ep, sar := bars[0].Low, bars[0].High
+	ep, sar := bars[1].Low, bars[0].High
 	if up {
-		ep, sar = bars[0].High, bars[0].Low
+		ep, sar = bars[1].High, bars[0].Low
 	}
 	for i := 1; i < len(bars); i++ {
 		b, p := bars[i], bars[i-1]
+		pp := p
+		if i > 1 {
+			pp = bars[i-2]
+		}
 		sar = sar + float64(af*(ep-sar))
+		switch {
+		case up && sar > b.Low:
+			up, sar, ep, af = false, jsMax(b.High, ep), b.Low, start
+		case !up && sar < b.High:
+			up, sar, ep, af = true, jsMin(b.Low, ep), b.High, start
+		case up && b.High > ep:
+			ep, af = b.High, jsMin(af+inc, maxAF)
+		case !up && b.Low < ep:
+			ep, af = b.Low, jsMin(af+inc, maxAF)
+		}
 		if up {
-			pp := p.Low
-			if i > 1 {
-				pp = bars[i-2].Low
-			}
-			sar = jsMin(jsMin(sar, p.Low), pp)
-			if b.Low < sar {
-				up = false
-				sar = ep
-				ep = b.Low
-				af = start
-			} else if b.High > ep {
-				ep = b.High
-				af = jsMin(af+inc, maxAF)
-			}
+			sar = jsMin(jsMin(sar, p.Low), pp.Low)
 		} else {
-			pp := p.High
-			if i > 1 {
-				pp = bars[i-2].High
-			}
-			sar = jsMax(jsMax(sar, p.High), pp)
-			if b.High > sar {
-				up = true
-				sar = ep
-				ep = b.High
-				af = start
-			} else if b.Low < ep {
-				ep = b.Low
-				af = jsMin(af+inc, maxAF)
-			}
+			sar = jsMax(jsMax(sar, p.High), pp.High)
 		}
 		out[i] = sar
 	}

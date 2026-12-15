@@ -2682,40 +2682,38 @@ function dmiOf(bars, diLen, adxLen) {
   return { plus, minus, adx: rma(dx, adxLen).map((v) => 100 * v) };
 }
 
+// Parabolic SAR (ta.sar). It starts on the second bar: up when that bar closed higher, from the first bar's low,
+// else down from its high. The stop is tested against the bar as it was computed, and only then kept out of the
+// range of the two bars before, also on the bar the trend turned.
 function psarOf(bars, start, inc, max) {
   const out = new Array(bars.length).fill(N);
   if (bars.length < 2) return out;
-  let up = bars[1].close >= bars[0].close;
+  let up = bars[1].close > bars[0].close;
   let af = start,
-    ep = up ? bars[0].high : bars[0].low,
+    ep = up ? bars[1].high : bars[1].low,
     sar = up ? bars[0].low : bars[0].high;
   for (let i = 1; i < bars.length; i++) {
     const b = bars[i],
-      p = bars[i - 1];
+      p = bars[i - 1],
+      pp = i > 1 ? bars[i - 2] : p;
     sar = sar + af * (ep - sar);
-    if (up) {
-      sar = Math.min(sar, p.low, i > 1 ? bars[i - 2].low : p.low);
-      if (b.low < sar) {
-        up = false;
-        sar = ep;
-        ep = b.low;
-        af = start;
-      } else if (b.high > ep) {
-        ep = b.high;
-        af = Math.min(af + inc, max);
-      }
-    } else {
-      sar = Math.max(sar, p.high, i > 1 ? bars[i - 2].high : p.high);
-      if (b.high > sar) {
-        up = true;
-        sar = ep;
-        ep = b.high;
-        af = start;
-      } else if (b.low < ep) {
-        ep = b.low;
-        af = Math.min(af + inc, max);
-      }
+    if (up && sar > b.low) {
+      up = false;
+      sar = Math.max(b.high, ep);
+      ep = b.low;
+      af = start;
+    } else if (!up && sar < b.high) {
+      up = true;
+      sar = Math.min(b.low, ep);
+      ep = b.high;
+      af = start;
+    } else if (up ? b.high > ep : b.low < ep) {
+      ep = up ? b.high : b.low;
+      af = Math.min(af + inc, max);
     }
+    sar = up
+      ? Math.min(sar, p.low, pp.low)
+      : Math.max(sar, p.high, pp.high);
     out[i] = sar;
   }
   return out;

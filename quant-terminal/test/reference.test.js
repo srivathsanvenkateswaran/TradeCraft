@@ -5,7 +5,7 @@
 //
 // The headline indicators were also checked against the open-source `technicalindicators`
 // library (v3.1.0) on the same data: SMA, EMA, WMA, ATR, MACD, Bollinger, Stochastic,
-// Williams %R, CCI, ROC, AO, ADX/DMI, PSAR, OBV, A/D, Ichimoku and Keltner matched to 1e-6;
+// Williams %R, CCI, ROC, AO, ADX/DMI, OBV, A/D, Ichimoku and Keltner matched to 1e-6;
 // RSI, MFI and Stoch RSI matched to that library's 2-decimal rounding.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -417,7 +417,7 @@ const REF = {
       ),
     };
   },
-  psar: null, // matched to technicalindicators above, and a step-by-step test lives in indicators.test.js
+  psar: null, // checked against the manual's rule in internal/ta/psar_test.go, which the parity test ties this file to
   supertrend: () => {
     const a = ATR(10),
       up = [],
