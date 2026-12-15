@@ -231,7 +231,9 @@ func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules [
 		return false, nil, 0, err
 	}
 	needs := alerts.NeedsOf(indicators, rules, backtest.String(symbol), tf)
-	chart, err := scanCandles(ctx, backtest.String(symbol), tf, needs.Load(time.Now()))
+	// Behind a chart on screen, live polls, the watchlist and the alerts: a scan can ask for many bars of many
+	// symbols.
+	chart, err := scanCandles(providers.WithPriority(ctx, providers.PriorityScreener), backtest.String(symbol), tf, needs.Load(time.Now()))
 	if err != nil {
 		return false, nil, 0, err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
 )
@@ -71,5 +72,23 @@ func TestAScanLoadsWhatItsIndicatorsNeed(t *testing.T) {
 	out, _ = Scan(context.Background(), body())
 	if row := out.([]scanRow)[0]; row.Error == nil || !strings.Contains(*row.Error, "bars") {
 		t.Errorf("with too few bars: %+v", row)
+	}
+}
+
+// A scan's bars wait behind a chart on screen, live polls, the watchlist and the alerts.
+func TestAScanAsksAtTheScreenersPriority(t *testing.T) {
+	var got []providers.Priority
+	old := scanCandles
+	t.Cleanup(func() { scanCandles = old })
+	scanCandles = func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+		got = append(got, providers.PriorityOf(ctx))
+		return series.Chart{Candles: hourly(500, time.Date(2026, 8, 20, 17, 0, 0, 0, time.UTC))}, nil
+	}
+	body, _ := backtest.Decode([]byte(`{"symbols":["BTCUSDT","ETHUSDT"],"tf":"1h","rules":[{"left":"close","op":">","right":1}]}`))
+	if _, err := Scan(context.Background(), body.(*backtest.Object)); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != providers.PriorityScreener || got[1] != providers.PriorityScreener {
+		t.Errorf("asked at %v, want the screener's %d", got, providers.PriorityScreener)
 	}
 }
