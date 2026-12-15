@@ -39,7 +39,7 @@ jobs:
   stress:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -63,15 +63,22 @@ jobs:
           "build/release/windows/install-test.ps1 -Msi m/tradecraft-0.1.0-rc.1-$a -Msi2 m/tradecraft-0.1.0-$a -Older m/tradecraft-0.0.9-$a -Release m/tradecraft-0.1.0-$a -ReleaseVersion 0.1.0 -BundleId io.github.srivathsanvenkateswaran.tradecraft -Logs logs" | Set-Content run.ps1
           @"
           param([string]`$What)
+          `$end = (Get-Date).AddSeconds(160)
           `$n = 1; if (`$What -match '^(\d):(.*)') { `$n = [int]`$Matches[1]; `$What = `$Matches[2] }
           while (@(Select-String -SimpleMatch `$What progress.txt -ErrorAction Ignore).Count -lt `$n) {
             if (Select-String -SimpleMatch 'Stopped:' progress.txt -ErrorAction Ignore) { Get-Content progress.txt; exit 1 }
+            if ((Get-Date) -gt `$end) {
+              Get-Content progress.txt
+              Get-CimInstance Win32_Process | Sort-Object ProcessId | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap | Out-String -Width 250
+              Get-ChildItem logs | ForEach-Object { "== `$(`$_.Name)"; Get-Content -Tail 30 `$_.FullName }
+              exit 1
+            }
             Start-Sleep -Milliseconds 100
           }
           "@ | Set-Content until.ps1
-          $o = @{ RedirectStandardOutput = 'progress.txt'; RedirectStandardError = 'err.txt' }
-          if ($env:CONSOLE -eq 'shared') { $o.NoNewWindow = $true } else { $o.WindowStyle = 'Hidden' }
-          Start-Process pwsh @o -ArgumentList '-NoProfile -File run.ps1'
+          'pwsh -NoProfile -File run.ps1 > progress.txt 2>&1' | Set-Content run.cmd
+          if ($env:CONSOLE -eq 'shared') { Start-Process cmd.exe -NoNewWindow -ArgumentList '/c run.cmd' }
+          else { Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c run.cmd' }
       - name: "until ok  tradecraft-0.1.0-rc.1"
         timeout-minutes: 3
         shell: pwsh
@@ -169,3 +176,11 @@ jobs:
           ./until.ps1 'The install tests passed'
       - run: cat progress.txt
         shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dbg-logs-${{ matrix.console }}-${{ matrix.n }}
+          path: |
+            logs
+            progress.txt
+          retention-days: 2
