@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,12 @@ func init() {
 			var q market.ScreenQuery
 			if err := ReadBody(r, screenBody, &q); err != nil {
 				return nil, err
+			}
+			// A custom condition runs on every row's bars, as a scan does, and waits for room as one.
+			for _, f := range q.Filters {
+				if len(f.Rules) > 0 {
+					return heavyRun(r, func(ctx context.Context) (any, error) { return s.Market().Screen(ctx, q) })
+				}
 			}
 			return s.Market().Screen(r.Context(), q)
 		})

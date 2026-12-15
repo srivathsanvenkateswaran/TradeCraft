@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -498,5 +499,40 @@ func TestTheOldScreenerRouteIsUnchanged(t *testing.T) {
 	}
 	if n.asked("api.massive.com") != 0 || n.asked("data.alpaca.markets") != 0 {
 		t.Errorf("asked %v", n.paths)
+	}
+}
+
+// A custom condition is a scan of every row: it takes /api/scan's limits, a few to a query, and stops when its
+// caller goes away.
+func TestCustomConditionsHaveLimits(t *testing.T) {
+	withScreenNet(t, nil, &screenNet{nasdaq: usRows})
+	withStore(t, &fakeStore{bars: map[string][]series.Candle{"US:AAPL": trend(100, 100, 1), "US:MSFT": trend(100, 400, -1)}})
+	rule := market.ScreenFilter{Rules: json.RawMessage(`{"indicators":{"r":{"id":"rsi"}},"rules":[{"left":"r","op":"<","right":30}]}`)}
+	ask := func(ctx context.Context, filters ...market.ScreenFilter) error {
+		_, err := Screen(ctx, market.ScreenQuery{Market: "us", Filters: filters})
+		return err
+	}
+	if err := ask(context.Background(), rule, rule, rule); err != nil {
+		t.Errorf("three: %v", err)
+	}
+	if err := ask(context.Background(), rule, rule, rule, rule); errStatus(err) != 400 {
+		t.Errorf("four: %v", err)
+	}
+	var inds []string
+	for i := range 51 {
+		inds = append(inds, fmt.Sprintf(`"i%d":{"id":"sma"}`, i))
+	}
+	many := market.ScreenFilter{Rules: json.RawMessage(`{"indicators":{` + strings.Join(inds, ",") + `},"rules":[{"left":"close","op":">","right":1}]}`)}
+	if err := ask(context.Background(), many); errStatus(err) != 400 {
+		t.Errorf("51 indicators: %v", err)
+	}
+	rules := strings.TrimSuffix(strings.Repeat(`{"left":"close","op":">","right":1},`, 201), ",")
+	if err := ask(context.Background(), market.ScreenFilter{Rules: json.RawMessage(`{"rules":[` + rules + `]}`)}); errStatus(err) != 400 {
+		t.Errorf("201 rules: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ask(ctx, rule); !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller gone: %v", err)
 	}
 }

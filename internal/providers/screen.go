@@ -547,8 +547,18 @@ func technicalsOf(s DailyStore, symbol string) map[string]float64 {
 // Screen is a page of a market's screener: its rows filtered, sorted and paged, with the columns its sources
 // fill.
 func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error) {
-	ctx = orPriority(detach(ctx), PriorityScreener)
-	u, err := universeOf(ctx, q.Market)
+	// The universe is shared with other callers and isn't stopped with this one; the rows' custom conditions are.
+	ctx = orPriority(ctx, PriorityScreener)
+	customs := 0
+	for _, f := range q.Filters {
+		if len(f.Rules) > 0 {
+			customs++
+		}
+	}
+	if customs > maxCustomFilters {
+		return market.ScreenPage{}, statusError(400, fmt.Sprintf("A screen can have up to %d custom conditions, and this one has %d", maxCustomFilters, customs))
+	}
+	u, err := universeOf(detach(ctx), q.Market)
 	if err != nil {
 		return market.ScreenPage{}, err
 	}
@@ -598,7 +608,16 @@ func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error
 		if err != nil {
 			return market.ScreenPage{}, err
 		}
-		rows = slices.DeleteFunc(rows, func(r market.ScreenRow) bool { return !keep(r) })
+		kept := rows[:0]
+		for _, r := range rows {
+			if err := ctx.Err(); err != nil {
+				return market.ScreenPage{}, err
+			}
+			if keep(r) {
+				kept = append(kept, r)
+			}
+		}
+		rows = kept
 	}
 	sortRows(rows, q.Sort, q.Desc, available)
 	page.Total = len(rows)
@@ -681,6 +700,14 @@ func filterOf(f market.ScreenFilter, available []string, store DailyStore) (func
 	}, nil
 }
 
+// A screen has at most maxCustomFilters custom conditions, each with /api/scan's limits: maxScanIndicators
+// indicators and maxScanRules conditions.
+const (
+	maxCustomFilters  = 3
+	maxScanIndicators = 50
+	maxScanRules      = 200
+)
+
 // customCondition is our "Custom condition" pill: the rule builder's { indicators, rules }, as /api/scan takes
 // them, true at a symbol's last stored daily bar.
 func customCondition(raw json.RawMessage, store DailyStore) (func(market.ScreenRow) bool, error) {
@@ -695,6 +722,19 @@ func customCondition(raw json.RawMessage, store DailyStore) (func(market.ScreenR
 	var indicators any
 	if v := backtest.Prop(body, "indicators"); backtest.Truthy(v) {
 		indicators = v
+	}
+	n := 0
+	switch x := indicators.(type) {
+	case *backtest.Object:
+		n = x.Len()
+	case []any:
+		n = len(x)
+	}
+	if n > maxScanIndicators {
+		return nil, statusError(400, fmt.Sprintf("A custom condition can have up to %d indicators, and this one has %d", maxScanIndicators, n))
+	}
+	if len(rules) > maxScanRules {
+		return nil, statusError(400, fmt.Sprintf("A custom condition can have up to %d conditions, and this one has %d", maxScanRules, len(rules)))
 	}
 	// A rule that can't be read is the request's fault, whatever bars it would run on.
 	trial := backtest.ConditionFn(nil, indicators, backtest.On("", "1D"))
