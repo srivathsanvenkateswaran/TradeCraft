@@ -3,6 +3,7 @@ package alerts
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ func (k *kept) poll(step int64, now time.Time, want int) int {
 }
 
 // join adds newer, the source's newest bars, to k's, and says whether they join on: they begin among k's bars,
-// and those of k's they have too are the same, but for the last two.
+// and those of k's they have too have the same prices, but for the last two.
 func (k *kept) join(newer []series.Candle) bool {
 	if len(newer) == 0 || len(k.bars) == 0 {
 		return false
@@ -168,7 +169,7 @@ func (k *kept) join(newer []series.Candle) bool {
 		return false // the source is behind what it gave before
 	}
 	for m := j; m < end; m++ {
-		if newer[m-j] != k.bars[m] {
+		if !samePrices(newer[m-j], k.bars[m]) {
 			return false
 		}
 	}
@@ -182,4 +183,12 @@ func (k *kept) trim(most int) {
 		k.bars = slices.Clone(k.bars[len(k.bars)-most:])
 		k.first = false
 	}
+}
+
+// samePrices is whether a and b are one bar with the same prices, a NaN the same as a NaN. Volume isn't compared:
+// a source may add late trades to it, and the newer bar takes the kept one's place anyway. A split changes the
+// prices.
+func samePrices(a, b series.Candle) bool {
+	eq := func(x, y float64) bool { return x == y || math.IsNaN(x) && math.IsNaN(y) }
+	return a.Time == b.Time && eq(a.Open, b.Open) && eq(a.High, b.High) && eq(a.Low, b.Low) && eq(a.Close, b.Close)
 }

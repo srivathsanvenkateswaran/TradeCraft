@@ -277,3 +277,34 @@ func TestAShutMarketIsntLoadedAgain(t *testing.T) {
 		}
 	}
 }
+
+// A source that adds late trades to the volume of a recent bar, or has a bar without a price, still has its
+// newest bars joined on to those kept.
+func TestLateVolumeAndNaNsJoinOn(t *testing.T) {
+	all := walk(50100, 60, thursday)
+	all[49997].High = math.NaN()
+	src := &source{bars: all[:50000]}
+	m := sourced(t, src)
+	calls := 0
+	m.Candles = func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error) {
+		calls++
+		b, _ := src.candles(ctx, symbol, tf, limit)
+		if len(b) >= 4 {
+			b[len(b)-4].Volume += float64(calls)
+		}
+		return b, nil
+	}
+	add(t, m, `{"symbol":"BTCUSDT","tf":"1m","indicators":{"v":{"id":"vwap","params":{"anchor":"week"}}},"conditions":[{"left":"v","op":"<","right":0}]}`)
+	evaluate(t, m)
+	src.limits()
+	clock := time.Unix(all[49999].Time, 0).Add(30 * time.Second)
+	m.Now = func() time.Time { return clock }
+	for k := 1; k <= 8; k++ {
+		clock = clock.Add(15 * time.Second)
+		src.bars = all[:50000+k/4]
+		evaluate(t, m)
+		if got := src.limits(); len(got) != 1 || got[0] > 100 {
+			t.Errorf("check %d asked for %v bars", k, got)
+		}
+	}
+}
