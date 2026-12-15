@@ -60,7 +60,7 @@ func TestKeepOlder(t *testing.T) {
 		{"only the forming bar, at half the price", "US:AAPL", scaled(tail(1), 0.5), 1, false, true},
 		{"one bar in seven is off", "US:AAPL", oneOff, 500, true, false},
 		{"a bar that starts inside the chart's last older one", "US:AAPL", premarket, 500, true, false},
-		{"bars that don't reach the chart's", "US:AAPL", apart, 7, false, false},
+		{"bars that don't reach the chart's", "US:AAPL", apart, 7, false, true}, // two days on: trading hours lie between
 		{"as many bars as the chart has", "US:AAPL", slices.Clone(old), 500, false, false},
 		{"more bars than the chart has", "US:AAPL", testBars(600, testStart), 600, false, false},
 		{"an exchange that another may stand in for", "BINANCE:BTCUSDT", tail(7), 7, false, false},
@@ -269,7 +269,7 @@ func TestAJoinedComparePagesBack(t *testing.T) {
 // A chart whose last bar ended yesterday's session, after a night hidden or with Yahoo resting at the
 // open, gets today's first bars from Nasdaq: no bar is in both, and none was missed, so the history stays.
 // It goes when trading hours lie between the two, when the day isn't in the calendar's tables, and when
-// the price jumped overnight as a split does.
+// the price jumped overnight as a split does; why then says which, for the log.
 func TestKeepOlderOverANight(t *testing.T) {
 	at := func(s string) int64 {
 		tm, err := time.Parse("2006-01-02 15:04", s)
@@ -302,9 +302,16 @@ func TestKeepOlderOverANight(t *testing.T) {
 		{"hourly, half past at one source and on the hour at the other", "US:AAPL", 3600, run("2026-12-14 20:30", 3600, 7, 340), run("2026-12-15 14:00", 3600, 3, 342), true, false},
 		{"an answer that starts before the open", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 13:00", 300, 70, 342), true, false},
 		{"over a weekend", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-14 14:30", 300, 5, 342), true, false},
-		{"a chart that stopped two hours before the close", "US:AAPL", 300, run("2026-12-14 18:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, false},
-		{"an answer that starts an hour after the open", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 15:30", 300, 5, 342), false, false},
-		{"a whole day between", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, false},
+		{"a chart that stopped two hours before the close", "US:AAPL", 300, run("2026-12-14 18:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, true},
+		// A thinly traded stock's first bar of the day comes minutes after the open, or an hour: nothing
+		// traded before it, and TradingView keeps such a chart's history too. The answer is the session
+		// from its start, so the time from the open to its first bar is no time the chart missed.
+		{"an answer that starts an hour after the open", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 15:30", 300, 5, 342), true, false},
+		{"an answer that starts with the session's last bar", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 20:55", 300, 1, 342), true, false},
+		{"a late first bar after a chart that stopped early", "US:AAPL", 300, run("2026-12-14 18:55", 300, 400, 340), run("2026-12-15 15:30", 300, 5, 342), false, true},
+		{"a late first bar with a whole day between", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-15 15:30", 300, 5, 342), false, true},
+		{"a late first bar on the chart's own day", "US:AAPL", 300, run("2026-12-15 15:00", 300, 400, 340), run("2026-12-15 16:30", 300, 5, 342), false, true},
+		{"a whole day between", "US:AAPL", 300, run("2026-12-11 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 342), false, true},
 		{"a split overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 170), false, true},
 		{"a third more overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 450), false, true},
 		{"a fifth more overnight", "US:AAPL", 300, run("2026-12-14 20:55", 300, 400, 340), run("2026-12-15 14:30", 300, 5, 408), true, false},
@@ -381,13 +388,15 @@ func TestKeepOlderOverANightGoesByTheCalendar(t *testing.T) {
 	for _, c := range []struct {
 		name        string
 		last, first string
-		joined      bool
+		joined      bool // otherwise the answer alone, with a reason for the log
 	}{
 		// Thanksgiving is Thursday 26 November 2026, and the Friday after it closes at 13:00 (18:00 UTC).
 		{"a holiday between", "2026-11-25 20:55", "2026-11-27 14:30", true},
 		{"from an early close over the weekend", "2026-11-27 17:55", "2026-11-30 14:30", true},
 		{"a chart that ended at 13:00 on a whole day", "2026-11-24 17:55", "2026-11-25 14:30", false},
 		{"a holiday and the day after it between", "2026-11-25 20:55", "2026-11-30 14:30", false},
+		{"a first bar an hour into the day after a holiday", "2026-11-25 20:55", "2026-11-27 15:30", true},
+		{"a first bar in the last minutes of an early close", "2026-11-25 20:55", "2026-11-27 17:55", true},
 		// New York is four hours behind UTC in summer.
 		{"a summer night", "2026-07-14 19:55", "2026-07-15 13:30", true},
 		{"a summer chart that stopped an hour early", "2026-07-14 18:55", "2026-07-15 13:30", false},
@@ -395,7 +404,7 @@ func TestKeepOlderOverANightGoesByTheCalendar(t *testing.T) {
 	} {
 		old, got := nightBars(t, c.last, false, 300, 400, 340), nightBars(t, c.first, true, 300, 5, 342)
 		bars, why := keepOlder("US:AAPL", 300, old, got)
-		if joined := len(bars) == len(old)+len(got); joined != c.joined || why != "" || (!joined && len(bars) != len(got)) {
+		if joined := len(bars) == len(old)+len(got); joined != c.joined || (why == "") != joined || (!joined && len(bars) != len(got)) {
 			t.Errorf("%s: %d bars of %d and %d, reason %q; want joined %v", c.name, len(bars), len(old), len(got), why, c.joined)
 		}
 	}

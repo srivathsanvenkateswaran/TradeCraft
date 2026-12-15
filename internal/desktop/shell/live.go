@@ -459,18 +459,28 @@ func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }
 const sameWithin = 0.05
 
 // overnightWithin is how far a session's first bars may close from the close before it and still be joined
-// to it without a bar in both. A stock seldom opens a quarter away; the smallest ordinary split, three for
-// two, is a third down, and its reverse a half up.
+// to it without a bar in both. A stock seldom opens a quarter away, and the common splits are beyond it:
+// two for one is a half down, three for two a third. Smaller ones exist and are joined: five for four is a
+// fifth down, and a stock dividend of a tenth is a tenth. The chart then has a step of that size at the
+// seam which the stock never made, until the first source answers again and replaces the chart with its
+// adjusted prices.
 const overnightWithin = 0.25
 
 // nothingTraded reports whether the exchange's regular sessions have no time between end, where the chart's
 // last bar ends, and first, where the answer's first begins: the chart then missed no bar. It is false for
 // an exchange without hours and for days its tables don't cover.
+//
+// An answer whose first bar is inside a session that opened after end counts from that session's open. The
+// answer is the day's bars from its start, so a first bar minutes or an hour into the day is a thinly traded
+// stock's first trade, not bars the answer left out. TradingView keeps such a chart's history as well.
 func nothingTraded(ex sessions.Exchange, end, first int64) bool {
 	if end >= first {
 		return true
 	}
 	from, to := time.Unix(end, 0), time.Unix(first, 0)
+	if d, ok := ex.DayAt(to); ok && d.Known && !to.Before(d.Open) && to.Before(d.Close) && !from.After(d.Open) {
+		to = d.Open
+	}
 	at := to
 	for range 10 {
 		d, ok := ex.DayAt(at)
@@ -510,7 +520,7 @@ func nothingTraded(ex sessions.Exchange, end, first int64) bool {
 // When the chart's last bar is before the answer's first, the two are joined if the interval is an intraday
 // one, no regular session of the exchange has time between them (internal/sessions), and the answer's first
 // close is within overnightWithin of the chart's last: a chart that ended with yesterday's session keeps its
-// history under today's first bars. Its last bar stays as the chart had it: one that was still forming when
+// history under today's first bars. Otherwise the answer replaces the chart, and why says which of the two. Its last bar stays as the chart had it: one that was still forming when
 // the chart stopped, in the session's last minutes, keeps the close it had then.
 //
 // step is the interval in seconds, 0 when it isn't known. A bar of the chart's that starts before the
@@ -527,8 +537,11 @@ func keepOlder(symbol string, step int64, old, got []series.Candle) (bars []seri
 	if last := old[len(old)-1]; last.Time < first {
 		// No bar is in both. The answer may still be what comes next: today's first bars after a chart
 		// that ends with the session before.
-		if step <= 0 || step >= 86400 || !nothingTraded(sessions.For(symbol), last.Time+step, first) {
+		if step <= 0 || step >= 86400 {
 			return got, ""
+		}
+		if !nothingTraded(sessions.For(symbol), last.Time+step, first) {
+			return got, "trading hours, or a day the calendar doesn't have, lie between the chart's last bar and its first"
 		}
 		if d := math.Abs(got[0].Close/last.Close - 1); !(d <= overnightWithin) {
 			return got, fmt.Sprintf("the price is %.0f%% from the last session's close", d*100)
