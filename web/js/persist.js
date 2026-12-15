@@ -228,8 +228,9 @@ const UNSENT = "\u0000unsent";
 
 // A PATCH that failed may have reached the server all the same, so nobody knows what it has for these
 // keys. An empty text equals no value's JSON: they are sent again, whatever they are by then. So are the
-// keys of an object in the settings. Of a list the PATCH's own "from" and "to" are kept, and the next
-// PATCH is made from both (doubted). A list that the PATCH deleted is deleted again; made again by then,
+// keys of an object in the settings. Of a list the PATCH's own "from" and "to" are kept, as copies, since
+// "to" is the page's own array and the page adds to it in place, and the next PATCH is made from both
+// (doubted). A list that the PATCH deleted is deleted again; made again by then,
 // it goes as a new one, and merges with the old one if the server still had that.
 function forget(sent, { drawings, settingsChanged, settingsKeysChanged, panesChanged, listsChanged, ...keys }) {
   const blank = (obj) => Object.fromEntries(Object.keys(obj || {}).map((k) => [k, ""]));
@@ -243,7 +244,7 @@ function forget(sent, { drawings, settingsChanged, settingsKeysChanged, panesCha
   const doubt = { ...sent.doubt };
   for (const [k, lists] of Object.entries(listsChanged || {})) {
     doubt[k] = { ...doubt[k] };
-    for (const [name, c] of Object.entries(lists)) doubt[k][name] = c ? [c.from || [], c.to] : [];
+    for (const [name, c] of Object.entries(lists)) doubt[k][name] = c ? structuredClone([c.from || [], c.to]) : [];
   }
   return {
     keys: { ...sent.keys, ...blank(keys) },

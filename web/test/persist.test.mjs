@@ -2,6 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders, openLayoutId, paneLike } from "../js/persist.js";
+import { addSymbol } from "../js/watchlist.js";
 
 const base = () => ({
   layout: "1",
@@ -77,13 +78,14 @@ function merge(stored, patch) {
     if (k === "settingsChanged") set((stored.settings ||= {}), v);
     else if (k === "settingsKeysChanged") for (const [m, fields] of Object.entries(v)) set(((stored.settings ||= {})[m] ||= {}), fields);
     else if (k === "listsChanged") {
-      // What the sender took out goes, and what it added follows what is there.
+      // What the sender took out goes, and what it added follows what is there. What it had before and
+      // has now it did nothing to, as the store's merge reads it: when that is gone, someone took it out.
       for (const [key, lists] of Object.entries(v))
         for (const [name, c] of Object.entries(lists)) {
           const has = (stored[key] ||= {});
           if (c === null) delete has[name];
           else if (!has[name]) has[name] = c.to;
-          else has[name] = [...has[name].filter((x) => !(c.from || []).includes(x) || c.to.includes(x)), ...c.to.filter((x) => !has[name].includes(x))];
+          else has[name] = [...has[name].filter((x) => !(c.from || []).includes(x) || c.to.includes(x)), ...c.to.filter((x) => !has[name].includes(x) && !(c.from || []).includes(x))];
         }
     }
     else if (k === "panesChanged") for (const [i, fields] of Object.entries(v)) set(((stored.panes ||= [])[i] ||= {}), fields);
@@ -915,6 +917,33 @@ test("a watchlist whose PATCH got no answer is sent from what it may be by now",
     await settle();
     assert.deepEqual([...server.watchlists.Main].sort(), ["A", "B", "DESK", "LATER"], `arrived: ${arrived}`);
     assert.equal(server.watchlists.Gone, undefined);
+    saver.changed();
+    await tick(60000);
+    assert.equal(patches.length, 2);
+  }
+});
+
+// The page's add button pushes into the list that the state has. What a PATCH without an answer sent is
+// remembered as it was then: kept as the page's own array, it changed with the page, and a symbol that was
+// taken out, arrived as taken out, and was added again in place looked as if it had never been sent out.
+test("a symbol added back in place after a lost answer reaches the server", async (t) => {
+  for (const arrived of [false, true]) {
+    const server = { ...base(), watchlists: { Main: ["A", "B"] }, activeWatchlist: "Main" };
+    const { state, patches, saver, tick } = tab(server, t);
+    state.watchlists.Main = state.watchlists.Main.filter((x) => x !== "A");
+    saver.changed();
+    await tick(400);
+    assert.deepEqual(patches[0].body, { listsChanged: { watchlists: { Main: { from: ["A", "B"], to: ["B"] } } } });
+    if (arrived) patches[0].lost();
+    else patches[0].fail();
+    await settle();
+    addSymbol(state, "A"); // pushes into the same array
+    state.watchlists.Main.push("C");
+    saver.changed();
+    await tick(5000);
+    patches[1].ok();
+    await settle();
+    assert.deepEqual([...server.watchlists.Main].sort(), ["A", "B", "C"], `arrived: ${arrived}, sent ${JSON.stringify(patches[1].body)}`);
     saver.changed();
     await tick(60000);
     assert.equal(patches.length, 2);
