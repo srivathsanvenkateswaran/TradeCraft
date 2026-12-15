@@ -38,6 +38,23 @@ type FillProgress struct {
 // fillYears is how far back the fill reaches.
 const fillYears = 30
 
+// maxQueue is the most symbols waiting to be filled: past it, the least urgent newest one goes.
+const maxQueue = 200
+
+// maxFailures is how often a symbol's fill may fail before it is let go, until it is wanted again.
+const maxFailures = 5
+
+// ErrUnknownSymbol is a background source's error for a symbol it doesn't have (Tiingo's 404). It isn't
+// asked for that symbol again while the process runs.
+var ErrUnknownSymbol = errors.New("the source doesn't have this symbol")
+
+// Budgeted is a BackgroundSource with a budget of its own that only some reasons may spend: Tiingo keeps a
+// share of its month's symbols for the charts and watchlists.
+type Budgeted interface {
+	// Room is whether symbol may be asked for now, for reason.
+	Room(symbol, reason string) bool
+}
+
 // reasons orders what a symbol is wanted for: what the user looks at first.
 var reasons = map[string]int{"chart": 0, "watchlist": 1, "backtest": 2, "screener": 3}
 
@@ -47,6 +64,17 @@ type wanted struct {
 	seq    uint64
 	after  time.Time     // not before then, by this computer's clock: a source failed
 	wait   time.Duration // how long the next failure waits
+	fails  int
+}
+
+// reasonOf is the reason of rank.
+func reasonOf(rank int) string {
+	for r, n := range reasons {
+		if n == rank {
+			return r
+		}
+	}
+	return ""
 }
 
 // Filler fetches daily bars from background sources for wanted symbols. Its methods can be called from any
@@ -61,6 +89,7 @@ type Filler struct {
 	queue    []*wanted
 	seq      uint64
 	filled   map[string]time.Time // when a symbol was last filled
+	unknown  map[string]bool      // "<source> <symbol>" that the source doesn't have
 	paused   bool                 // the store can't be changed by this process: until the next Want
 	progress *FillProgress
 
@@ -73,7 +102,7 @@ type Filler struct {
 // NewFiller is a Filler of s from sources, in their order. Start starts it.
 func NewFiller(s *Store, sources []BackgroundSource) *Filler {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Filler{s: s, sources: sources, now: time.Now, retry: time.Minute, filled: map[string]time.Time{},
+	return &Filler{s: s, sources: sources, now: time.Now, retry: time.Minute, filled: map[string]time.Time{}, unknown: map[string]bool{},
 		wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 }
 
@@ -98,6 +127,17 @@ func (f *Filler) Want(symbol, reason string) {
 	} else {
 		f.seq++
 		f.queue = append(f.queue, &wanted{symbol: symbol, rank: rank, seq: f.seq, wait: f.retry})
+		if len(f.queue) > maxQueue {
+			// The least urgent, and of those the newest, goes: a screen of a thousand rows doesn't push out
+			// the charts' symbols.
+			worst := 0
+			for i, w := range f.queue {
+				if w.rank > f.queue[worst].rank || w.rank == f.queue[worst].rank && w.seq > f.queue[worst].seq {
+					worst = i
+				}
+			}
+			f.queue = slices.Delete(f.queue, worst, worst+1)
+		}
 	}
 	f.mu.Unlock()
 	select {
@@ -178,7 +218,7 @@ func (f *Filler) run() {
 			}
 			continue
 		}
-		err := f.fill(w.symbol)
+		err := f.fill(w.symbol, reasonOf(w.rank))
 		if f.ctx.Err() != nil {
 			return
 		}
@@ -189,6 +229,9 @@ func (f *Filler) run() {
 		case err != nil:
 			w.after = time.Now().Add(w.wait)
 			w.wait = min(2*w.wait, time.Hour)
+			if w.fails++; w.fails >= maxFailures {
+				f.queue = slices.DeleteFunc(f.queue, func(x *wanted) bool { return x == w })
+			}
 		default:
 			f.queue = slices.DeleteFunc(f.queue, func(x *wanted) bool { return x == w })
 			f.filled[w.symbol] = f.now()
@@ -199,7 +242,7 @@ func (f *Filler) run() {
 
 // fill asks each source for what the store lacks of symbol's daily bars. The error is the first source's that
 // failed; the others are still asked.
-func (f *Filler) fill(symbol string) error {
+func (f *Filler) fill(symbol, reason string) error {
 	defer func() {
 		f.mu.Lock()
 		f.progress = nil
@@ -210,8 +253,18 @@ func (f *Filler) fill(symbol string) error {
 		if !f.s.mayWrite() {
 			return ErrNotWriter // nothing could be kept: the source's budget isn't spent on it
 		}
+		f.mu.Lock()
+		unknown := f.unknown[src.ID()+" "+symbol]
+		f.mu.Unlock()
+		if b, ok := src.(Budgeted); unknown || ok && !b.Room(symbol, reason) {
+			continue
+		}
 		err := f.fillFrom(src, symbol, float64(i)/float64(len(f.sources)))
 		switch {
+		case errors.Is(err, ErrUnknownSymbol):
+			f.mu.Lock()
+			f.unknown[src.ID()+" "+symbol] = true
+			f.mu.Unlock()
 		case errors.Is(err, ErrNotWriter) || f.ctx.Err() != nil:
 			return err
 		case errors.Is(err, ErrForgotten):

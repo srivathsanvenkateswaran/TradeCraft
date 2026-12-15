@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"tradecraft/internal/barstore"
@@ -43,7 +44,7 @@ func (tiingoFill) Daily(ctx context.Context, symbol string, from, to int64) (bar
 	}
 	bars, _, splits, err := tiingoDaily(backfill(ctx, "tiingo"), symbol, time.Unix(from, 0), end)
 	if err != nil {
-		return barstore.DailyAnswer{}, err
+		return barstore.DailyAnswer{}, unknownOn404(err)
 	}
 	a := barstore.DailyAnswer{Answer: barstore.Answer{From: from, To: to, NoEnd: to <= 0, Bars: bars,
 		Fresh: series.Freshness{Kind: series.EndOfDay, Source: "Tiingo"}}}
@@ -51,6 +52,37 @@ func (tiingoFill) Daily(ctx context.Context, symbol string, from, to int64) (bar
 		a.Splits = append(a.Splits, s.Time)
 	}
 	return a, nil
+}
+
+// tiingoChartSymbols is how many of Tiingo's 500 symbols a month are kept for the fills of charts and
+// watchlists: a screen of many rows, or many backtests, can't spend them all.
+const tiingoChartSymbols = 200
+
+// Room is whether symbol may be asked of Tiingo for reason this month: always for a chart or a watchlist,
+// and for anything else while it leaves tiingoChartSymbols of the month's symbols. A symbol counted this
+// month already costs none.
+func (tiingoFill) Room(symbol, reason string) bool {
+	if reason == "chart" || reason == "watchlist" {
+		return true
+	}
+	u := ActiveLimiter().Usage()
+	if u == nil {
+		return true
+	}
+	ticker := strings.ReplaceAll(strings.ToUpper(symbol), ".", "-")
+	n := u.symbols("tiingo", ticker, time.Now())
+	if n < u.symbols("tiingo", "", time.Now()) {
+		return true // counted already
+	}
+	return n < 500-tiingoChartSymbols
+}
+
+// unknownOn404 is err as barstore.ErrUnknownSymbol when the source answered 404: it hasn't the symbol.
+func unknownOn404(err error) error {
+	if err != nil && errStatus(err) == 404 {
+		return fmt.Errorf("%w: %v", barstore.ErrUnknownSymbol, err)
+	}
+	return err
 }
 
 type massiveFill struct{}
@@ -78,7 +110,7 @@ func (massiveFill) Daily(ctx context.Context, symbol string, from, to int64) (ba
 	}
 	headers := map[string]string{"Authorization": "Bearer " + k.APIKey}
 	if err := getFeed(backfill(ctx, "massive"), "Polygon", u, headers, &j); err != nil {
-		return barstore.DailyAnswer{}, err
+		return barstore.DailyAnswer{}, unknownOn404(err)
 	}
 	a := barstore.Answer{From: from, To: to, NoEnd: to <= 0, CutOld: true, CutNew: j.NextURL != "",
 		Fresh: series.Freshness{Kind: series.EndOfDay, Source: "Massive"}}

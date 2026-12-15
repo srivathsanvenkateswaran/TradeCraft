@@ -3,6 +3,7 @@ package barstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -285,4 +286,71 @@ func TestWithoutTheLockTheFillStops(t *testing.T) {
 	if n := len(src.calls()); n != 0 {
 		t.Fatalf("asked %d times without the lock", n)
 	}
+}
+
+// The queue keeps to maxQueue symbols, and a screener's go first when it is full.
+func TestTheQueueIsCapped(t *testing.T) {
+	now := at("2026-12-15 12:00")
+	src := &fakeDaily{id: "tiingo", listed: at("2020-01-01 00:00"), now: func() int64 { return now }, block: make(chan struct{})}
+	f, _ := fillerAt(t, "2026-12-15 12:00", src)
+	for i := range maxQueue + 50 {
+		f.Want(fmt.Sprintf("S%03d", i), "screener")
+	}
+	f.Want("AAPL", "chart")
+	f.mu.Lock()
+	n := len(f.queue)
+	chart := slices.ContainsFunc(f.queue, func(w *wanted) bool { return w.symbol == "AAPL" })
+	f.mu.Unlock()
+	if n > maxQueue || !chart {
+		t.Fatalf("%d queued, the chart's symbol among them: %v", n, chart)
+	}
+	close(src.block)
+}
+
+// A symbol its source doesn't know is asked for once, and one that keeps failing is let go.
+func TestAnUnknownOrFailingSymbolIsDropped(t *testing.T) {
+	now := at("2026-12-15 12:00")
+	src := &fakeDaily{id: "tiingo", listed: at("2020-01-01 00:00"), now: func() int64 { return now },
+		fail: fmt.Errorf("Tiingo: %w", ErrUnknownSymbol)}
+	f, _ := fillerAt(t, "2026-12-15 12:00", src)
+	f.Want("NOPE", "chart")
+	waitFor(t, "the ask", func() bool { return len(src.calls()) >= 1 })
+	time.Sleep(100 * time.Millisecond)
+	f.Want("NOPE", "chart")
+	time.Sleep(100 * time.Millisecond)
+	if n := len(src.calls()); n != 1 {
+		t.Fatalf("an unknown symbol was asked %d times", n)
+	}
+	src.mu.Lock()
+	src.fail = errors.New("a 500")
+	src.mu.Unlock()
+	f.Want("FLAKY", "chart")
+	waitFor(t, "the tries", func() bool { return len(src.calls()) >= 1+maxFailures })
+	time.Sleep(300 * time.Millisecond)
+	if n := len(src.calls()); n != 1+maxFailures {
+		t.Fatalf("a failing symbol was asked %d times, want %d", n-1, maxFailures)
+	}
+}
+
+// budgeted is a fake source that has room for the screener's symbols only while room is true.
+type budgeted struct {
+	*fakeDaily
+	room bool
+}
+
+func (b *budgeted) Room(symbol, reason string) bool { return b.room || reason == "chart" || reason == "watchlist" }
+
+// A source's budget kept for charts isn't spent on the screener's or backtests' symbols.
+func TestTheScreenerLeavesRoomInTheBudget(t *testing.T) {
+	now := at("2026-12-15 12:00")
+	src := &budgeted{fakeDaily: &fakeDaily{id: "tiingo", listed: at("2020-01-01 00:00"), now: func() int64 { return now }}}
+	f, _ := fillerAt(t, "2026-12-15 12:00", src)
+	f.Want("SCR", "screener")
+	f.Want("BT", "backtest")
+	time.Sleep(100 * time.Millisecond)
+	if n := len(src.calls()); n != 0 {
+		t.Fatalf("asked %d times for the screener's and backtests' symbols without room", n)
+	}
+	f.Want("AAPL", "chart")
+	waitFor(t, "the chart's symbol", func() bool { return len(src.calls()) == 1 })
 }

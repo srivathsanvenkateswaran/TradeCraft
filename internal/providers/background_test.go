@@ -146,3 +146,32 @@ func TestFillStopsAtTheBudget(t *testing.T) {
 		t.Fatalf("an hour later: %v", err)
 	}
 }
+
+// Tiingo keeps 200 of its month's 500 symbols for the charts' and watchlists' fills.
+func TestTiingoKeepsRoomForCharts(t *testing.T) {
+	defer SetLimiter(ActiveLimiter())
+	u := memUsage()
+	SetLimiter(NewLimiter(u))
+	now := time.Now()
+	for i := range 300 {
+		u.addSymbol("tiingo", fmt.Sprintf("S%03d", i), now)
+	}
+	src := tiingoFill{}
+	if src.Room("NEW", "screener") || src.Room("NEW", "backtest") {
+		t.Fatal("the screener may spend the symbols kept for charts")
+	}
+	if !src.Room("NEW", "chart") || !src.Room("S001", "screener") {
+		t.Fatal("a chart's symbol, or one already counted this month, has no room")
+	}
+}
+
+// Tiingo's 404 is a symbol it doesn't have.
+func TestTiingosNotFoundIsAnUnknownSymbol(t *testing.T) {
+	resetState()
+	withKeys(t, testKeys{"tiingo/token": madeUpKey})
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 404, `{"detail":"Not found."}`), nil })
+	_, err := tiingoFill{}.Daily(t.Context(), "NOPE", 0, 0)
+	if !errors.Is(err, barstore.ErrUnknownSymbol) {
+		t.Fatalf("%v, want ErrUnknownSymbol", err)
+	}
+}
