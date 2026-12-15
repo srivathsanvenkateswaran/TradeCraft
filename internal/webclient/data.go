@@ -191,6 +191,6 @@ func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.
 	if after == nil {
 		after = time.After
 	}
-	deps := live.Deps{Dial: c.Dial, Candles: c.Candles, After: after, Now: c.Now}
+	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, After: after, Now: c.Now}
 	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
 }

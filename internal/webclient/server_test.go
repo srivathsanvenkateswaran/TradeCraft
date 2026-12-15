@@ -23,9 +23,20 @@ import (
 )
 
 // binance is the network with one exchange on it, whose symbols have 50 daily bars. Nothing else answers.
+// A symbol with SLOW in its name is answered after slowAnswer, as a polled source answers.
 type binance struct{}
 
+// slowAnswer is how long the network takes for a symbol with SLOW in its name.
+const slowAnswer = 400 * time.Millisecond
+
 func (binance) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.RawQuery, "SLOW") {
+		select {
+		case <-time.After(slowAnswer):
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
 	res := &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("no network in tests")), Request: r}
 	if strings.HasSuffix(r.URL.Path, "/api/v3/klines") {
 		rows := make([][]any, 50)
