@@ -1,6 +1,7 @@
 package ta
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -69,6 +70,113 @@ func TestHistoricalVolatilityByInterval(t *testing.T) {
 		for i, sd := range rSTDEV(lr, 10) {
 			if want := 100 * sd * math.Sqrt(c.per); !same(got[i], want, 1e-9) {
 				t.Fatalf("%s, bar %d: %v, want %v", c.name, i, got[i], want)
+			}
+		}
+	}
+}
+
+// pivotLevels are the help page's formulas (support/solutions/43000521824), by output key.
+func pivotLevels(typ string, o, h, l, c, open float64) map[string]float64 {
+	r, p := h-l, (h+l+c)/3
+	switch typ {
+	case "Traditional":
+		return map[string]float64{"p": p, "r1": p*2 - l, "s1": p*2 - h, "r2": p + r, "s2": p - r,
+			"r3": p*2 + (h - 2*l), "s3": p*2 - (2*h - l), "r4": p*3 + (h - 3*l), "s4": p*3 - (3*h - l),
+			"r5": p*4 + (h - 4*l), "s5": p*4 - (4*h - l)}
+	case "Fibonacci":
+		return map[string]float64{"p": p, "r1": p + .382*r, "s1": p - .382*r, "r2": p + .618*r, "s2": p - .618*r, "r3": p + r, "s3": p - r}
+	case "Woodie":
+		p = (h + l + 2*open) / 4
+		r3, s3 := h+2*(p-l), l-2*(h-p)
+		return map[string]float64{"p": p, "r1": 2*p - l, "s1": 2*p - h, "r2": p + r, "s2": p - r, "r3": r3, "s3": s3, "r4": r3 + r, "s4": s3 - r}
+	case "Classic":
+		return map[string]float64{"p": p, "r1": 2*p - l, "s1": 2*p - h, "r2": p + r, "s2": p - r, "r3": p + 2*r, "s3": p - 2*r, "r4": p + 3*r, "s4": p - 3*r}
+	case "DM":
+		x := 2*l + h + c
+		if o == c {
+			x = h + l + 2*c
+		} else if c > o {
+			x = 2*h + l + c
+		}
+		return map[string]float64{"p": x / 4, "r1": x/2 - l, "s1": x/2 - h}
+	}
+	r5 := h / l * c
+	return map[string]float64{"p": p, "r1": c + 1.1*r/12, "s1": c - 1.1*r/12, "r2": c + 1.1*r/6, "s2": c - 1.1*r/6,
+		"r3": c + 1.1*r/4, "s3": c - 1.1*r/4, "r4": c + 1.1*r/2, "s4": c - 1.1*r/2, "r5": r5, "s5": c - (r5 - c)}
+}
+
+func TestPivotPointsByTypeAndInterval(t *testing.T) {
+	const day = 86400
+	monday := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC) // also a first of the month and the year
+	stray := synthBars(400, monday.Unix(), 3600, 8, 0, 0)
+	stray = append(stray[:1:1], stray[30:]...) // the first gap is over a day
+	live := synthBars(400, monday.Unix(), 7*day, 8, 0, 0)
+	live[399].Time = live[398].Time + 3*3600 // a provider's newest bar under the time of its last trade
+	period := map[string]func(time.Time) string{
+		"day":   func(x time.Time) string { return x.Format("2006-01-02") },
+		"week":  func(x time.Time) string { y, w := x.ISOWeek(); return fmt.Sprint(y, " ", w) },
+		"month": func(x time.Time) string { return x.Format("2006-01") },
+		"year":  func(x time.Time) string { return x.Format("2006") },
+	}
+	for _, c := range []struct {
+		name  string
+		bars  []series.Candle
+		per   string // the input
+		want  string // the period
+		whole bool   // the first period is
+	}{
+		{"1 minute", synthBars(5000, monday.Unix(), 60, 8, 0, 0), "auto", "day", true},
+		{"15 minutes", synthBars(900, monday.Unix(), 900, 8, 0, 0), "auto", "day", true},
+		{"15 minutes from the afternoon", synthBars(900, monday.Unix()+50000/900*900, 900, 8, 0, 0), "auto", "day", false},
+		{"30 minutes", synthBars(900, monday.Unix(), 1800, 8, 0, 0), "auto", "week", true},
+		{"a stock's hours", sessionBars(monday, 90, 3600, 8), "auto", "week", false},
+		{"hourly, a hole at the start", stray, "auto", "week", true},
+		{"daily", synthBars(400, monday.Unix(), day, 8, 0, 0), "auto", "month", true},
+		{"daily from mid month", synthBars(400, monday.Unix()+9*day, day, 8, 0, 0), "auto", "month", false},
+		{"weekly", synthBars(400, monday.Unix(), 7*day, 8, 0, 0), "auto", "month", true},
+		{"weekly, a live bar", live, "auto", "month", true},
+		{"monthly", monthBars(60), "auto", "month", true},
+		{"daily by the year", synthBars(900, monday.Unix(), day, 8, 0, 0), "year", "year", true},
+	} {
+		for _, typ := range []string{"", "Traditional", "Fibonacci", "Woodie", "Classic", "DM", "Camarilla"} {
+			params := map[string]any{"period": c.per}
+			if typ != "" {
+				params["type"] = typ
+			} else {
+				typ = "Traditional"
+			}
+			res := mustCompute(t, "pivots", c.bars, params)
+			key := func(b series.Candle) string { return period[c.want](time.Unix(b.Time, 0).UTC()) }
+			var groups [][]series.Candle
+			bar := 0
+			for i, b := range c.bars {
+				if i == 0 || key(b) != key(c.bars[i-1]) {
+					groups = append(groups, nil)
+				}
+				groups[len(groups)-1] = append(groups[len(groups)-1], b)
+			}
+			for g, group := range groups {
+				var want map[string]float64
+				if g > 1 || g == 1 && c.whole {
+					prev := groups[g-1]
+					h, l := math.Inf(-1), math.Inf(1)
+					for _, b := range prev {
+						h, l = math.Max(h, b.High), math.Min(l, b.Low)
+					}
+					want = pivotLevels(typ, prev[0].Open, h, l, prev[len(prev)-1].Close, group[0].Open)
+				}
+				for range group {
+					for _, k := range []string{"p", "r1", "r2", "r3", "r4", "r5", "s1", "s2", "s3", "s4", "s5"} {
+						w, has := want[k]
+						if !has {
+							w = math.NaN()
+						}
+						if v := res.Get(k); len(v) != len(c.bars) || !same(v[bar], w, 1e-9) {
+							t.Fatalf("%s, %s, %s at bar %d: %v, want %v", c.name, typ, k, bar, append(v, nan)[min(bar, len(v))], w)
+						}
+					}
+					bar++
+				}
 			}
 		}
 	}

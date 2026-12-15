@@ -343,58 +343,116 @@ func zigzagOf(bars []series.Candle, deviation, depth float64, project bool) (val
 	return value, projected
 }
 
-// pivotsOf is Pivot Points Standard: each period's levels come from the period before it.
-func pivotsOf(bars []series.Candle, period string) *Result {
+// pivotKeys are Pivot Points Standard's levels, which is the order pivotLevelsOf gives them in.
+var pivotKeys = [...]string{"p", "r1", "s1", "r2", "s2", "r3", "s3", "r4", "s4", "r5", "s5"}
+
+// pivotLevelsOf are the levels a period of open o, high h, low l and close c makes for the next one, which opens
+// at open, by the formulas on TradingView's help page. A level the type doesn't have is NaN.
+func pivotLevelsOf(typ string, o, h, l, c, open float64) [len(pivotKeys)]float64 {
+	r, p := h-l, (h+l+c)/3
+	// around is p, and each distance over and under mid.
+	around := func(p, mid, d1, d2, d3, d4 float64) [len(pivotKeys)]float64 {
+		return [...]float64{p, mid + d1, mid - d1, mid + d2, mid - d2, mid + d3, mid - d3, mid + d4, mid - d4, nan, nan}
+	}
+	switch typ {
+	case "Fibonacci":
+		return around(p, p, float64(0.382*r), float64(0.618*r), r, nan)
+	case "Classic":
+		v := around(p, p, nan, r, float64(2*r), float64(3*r))
+		v[1], v[2] = float64(2*p)-l, float64(2*p)-h
+		return v
+	case "Camarilla":
+		k := float64(1.1 * r)
+		v := around(p, c, k/12, k/6, k/4, k/2)
+		v[9] = h / l * c
+		v[10] = c - (v[9] - c)
+		return v
+	case "Woodie":
+		p = (h + l + float64(2*open)) / 4
+		r3, s3 := h+float64(2*(p-l)), l-float64(2*(h-p))
+		return [...]float64{p, float64(2*p) - l, float64(2*p) - h, p + r, p - r, r3, s3, r3 + r, s3 - r, nan, nan}
+	case "DM":
+		x := float64(2*l) + h + c
+		if o == c {
+			x = h + l + float64(2*c)
+		} else if c > o {
+			x = float64(2*h) + l + c
+		}
+		return [...]float64{x / 4, x/2 - l, x/2 - h, nan, nan, nan, nan, nan, nan, nan, nan}
+	}
+	return [...]float64{
+		p, float64(2*p) - l, float64(2*p) - h, p + r, p - r,
+		float64(2*p) + (h - float64(2*l)), float64(2*p) - (float64(2*h) - l),
+		float64(3*p) + (h - float64(3*l)), float64(3*p) - (float64(3*h) - l),
+		float64(4*p) + (h - float64(4*l)), float64(4*p) - (float64(4*h) - l),
+	}
+}
+
+// pivotsOf is Pivot Points Standard: each period's levels come from the period before it. The automatic period
+// is the one TradingView's help page gives for the chart's interval. The first period counts only when the first
+// bar opens it: the bars before the history may have had its high or low.
+func pivotsOf(bars []series.Candle, typ, period string) *Result {
 	per := period
 	if per == "auto" {
-		step := int64(86400)
-		if len(bars) > 1 {
-			step = bars[1].Time - bars[0].Time
-		}
-		switch {
+		switch step := barStep(bars); {
 		case step <= 900:
 			per = "day"
-		case step < 86400:
+		case step < 20*3600: // a day in which the clocks change may have 23 hours
 			per = "week"
-		case step < 7*86400:
-			per = "month"
 		default:
-			per = "year"
+			per = "month"
 		}
 	}
 	n := len(bars)
-	p, r1, s1, r2, s2, r3, s3 := nans(n), nans(n), nans(n), nans(n), nans(n), nans(n), nans(n)
+	var out [len(pivotKeys)][]float64
+	for k := range out {
+		out[k] = nans(n)
+	}
 	breaks := make([]bool, n)
-	type hlc struct{ h, l, c float64 }
+	type ohlc struct {
+		o, h, l, c float64
+		any, whole bool
+	}
+	var cur, prev ohlc
 	var key int64
-	haveKey, haveCur, havePrev := false, false, false
-	var cur, prev hlc
+	var levels [len(pivotKeys)]float64
 	for i, b := range bars {
 		k := periodNum(b.Time, per)
-		if !haveKey || k != key {
-			if haveCur {
-				prev, havePrev = cur, true
+		fresh := i == 0 || k != key
+		if fresh {
+			if cur.any {
+				prev = cur
 			}
-			cur, haveCur = hlc{b.High, b.Low, b.Close}, true
-			key, haveKey = k, true
+			key, cur = k, ohlc{whole: i > 0 || periodNum(b.Time-1, per) != k}
 			breaks[i] = true
-		} else {
-			cur.h = jsMax(cur.h, b.High)
-			cur.l = jsMin(cur.l, b.Low)
-			cur.c = b.Close
 		}
-		if havePrev {
-			P := (prev.h + prev.l + prev.c) / 3
-			p[i] = P
-			r1[i] = 2*P - prev.l
-			s1[i] = 2*P - prev.h
-			r2[i] = P + (prev.h - prev.l)
-			s2[i] = P - (prev.h - prev.l)
-			r3[i] = prev.h + 2*(P-prev.l)
-			s3[i] = prev.l - 2*(prev.h-P)
+		if priced(b) {
+			if !cur.any {
+				cur.o, cur.h, cur.l, cur.any, fresh = b.Open, b.High, b.Low, true, true
+			}
+			cur.h, cur.l, cur.c = jsMax(cur.h, b.High), jsMin(cur.l, b.Low), b.Close
+		}
+		if !prev.any || !prev.whole {
+			continue
+		}
+		if fresh {
+			open := nan
+			if cur.any {
+				open = cur.o
+			}
+			levels = pivotLevelsOf(typ, prev.o, prev.h, prev.l, prev.c, open)
+		}
+		for j, v := range levels {
+			out[j][i] = v
 		}
 	}
-	r := NewResult().Set("p", p).Set("r1", r1).Set("s1", s1).Set("r2", r2).Set("s2", s2).Set("r3", r3).Set("s3", s3)
+	r := NewResult()
+	for j, k := range pivotKeys {
+		r.Set(k, out[j])
+	}
 	r.Breaks = breaks
 	return r
 }
+
+// priced is whether a bar has all four prices.
+func priced(b series.Candle) bool { return isNum(b.Open + b.High + b.Low + b.Close) }

@@ -2135,6 +2135,20 @@ export const INDICATORS = [
     overlay: true,
     inputs: [
       {
+        key: "type",
+        label: "Type",
+        type: "select",
+        options: [
+          "Traditional",
+          "Fibonacci",
+          "Woodie",
+          "Classic",
+          "DM",
+          "Camarilla",
+        ],
+        default: "Traditional",
+      },
+      {
         key: "period",
         label: "Pivot period",
         type: "select",
@@ -2143,6 +2157,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [
+      line("r5", "R5", "#ef5350", { lineWidth: 1 }),
+      line("r4", "R4", "#ef5350", { lineWidth: 1 }),
       line("r3", "R3", "#ef5350", { lineWidth: 1 }),
       line("r2", "R2", "#ef5350", { lineWidth: 1 }),
       line("r1", "R1", "#ef5350", { lineWidth: 1 }),
@@ -2150,8 +2166,10 @@ export const INDICATORS = [
       line("s1", "S1", "#26a69a", { lineWidth: 1 }),
       line("s2", "S2", "#26a69a", { lineWidth: 1 }),
       line("s3", "S3", "#26a69a", { lineWidth: 1 }),
+      line("s4", "S4", "#26a69a", { lineWidth: 1 }),
+      line("s5", "S5", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p) => pivotsOf(bars, p.period),
+    calc: (bars, p) => pivotsOf(bars, p.type, p.period),
   },
   {
     id: "pdhl",
@@ -2888,51 +2906,110 @@ function barStep(bars) {
   return next === Infinity || bars.length < 4 ? low : next;
 }
 
-function pivotsOf(bars, period) {
+// Whether a bar has all four prices.
+const priced = (b) => isNum(b.open) && isNum(b.high) && isNum(b.low) && isNum(b.close);
+
+// The levels a period (its o, h, l, c) makes for the next one, which opens at `open`, by the formulas on
+// TradingView's help page. A level the type doesn't have is left out.
+function pivotLevelsOf(type, { o, h, l, c }, open) {
+  const r = h - l;
+  let p = (h + l + c) / 3;
+  // Each distance over and under mid, from the first level on.
+  const around = (mid, ...ds) =>
+    Object.assign(
+      { p },
+      ...ds.map((d, i) => ({ [`r${i + 1}`]: mid + d, [`s${i + 1}`]: mid - d })),
+    );
+  switch (type) {
+    case "Fibonacci":
+      return around(p, 0.382 * r, 0.618 * r, r);
+    case "Classic":
+      return { ...around(p, N, r, 2 * r, 3 * r), r1: 2 * p - l, s1: 2 * p - h };
+    case "Camarilla": {
+      const k = 1.1 * r,
+        r5 = (h / l) * c;
+      return { ...around(c, k / 12, k / 6, k / 4, k / 2), r5, s5: c - (r5 - c) };
+    }
+    case "Woodie": {
+      p = (h + l + 2 * open) / 4;
+      const r3 = h + 2 * (p - l),
+        s3 = l - 2 * (h - p);
+      return {
+        p,
+        r1: 2 * p - l,
+        s1: 2 * p - h,
+        r2: p + r,
+        s2: p - r,
+        r3,
+        s3,
+        r4: r3 + r,
+        s4: s3 - r,
+      };
+    }
+    case "DM": {
+      const x =
+        o === c ? h + l + 2 * c : c > o ? 2 * h + l + c : 2 * l + h + c;
+      return { p: x / 4, r1: x / 2 - l, s1: x / 2 - h };
+    }
+    default:
+      return {
+        p,
+        r1: 2 * p - l,
+        s1: 2 * p - h,
+        r2: p + r,
+        s2: p - r,
+        r3: 2 * p + (h - 2 * l),
+        s3: 2 * p - (2 * h - l),
+        r4: 3 * p + (h - 3 * l),
+        s4: 3 * p - (3 * h - l),
+        r5: 4 * p + (h - 4 * l),
+        s5: 4 * p - (4 * h - l),
+      };
+  }
+}
+
+// Pivot Points Standard: each period's levels come from the period before it. The automatic period is the one
+// TradingView's help page gives for the chart's interval. The first period counts only when the first bar opens
+// it: the bars before the history may have had its high or low.
+function pivotsOf(bars, type, period) {
   let per = period;
   if (per === "auto") {
-    const step = bars.length > 1 ? bars[1].time - bars[0].time : 86400;
-    per =
-      step <= 900
-        ? "day"
-        : step < 86400
-          ? "week"
-          : step < 7 * 86400
-            ? "month"
-            : "year";
+    const step = barStep(bars);
+    // A day in which the clocks change may have 23 hours.
+    per = step <= 900 ? "day" : step < 20 * 3600 ? "week" : "month";
   }
-  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3"];
+  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3", "r4", "s4", "r5", "s5"];
   const out = Object.fromEntries(
     keys.map((k) => [k, new Array(bars.length).fill(N)]),
   );
-  const colorsBreak = new Array(bars.length).fill(false);
+  const breaks = new Array(bars.length).fill(false);
   let key = null,
-    cur = null,
-    prev = null;
+    cur = { any: false },
+    prev = null,
+    levels = {};
   bars.forEach((b, i) => {
     const k = periodKey(b.time, per);
-    if (k !== key) {
-      if (cur) prev = cur;
-      cur = { h: b.high, l: b.low, c: b.close };
+    let fresh = k !== key;
+    if (fresh) {
+      if (cur.any) prev = cur;
       key = k;
-      colorsBreak[i] = true;
-    } else {
+      cur = { any: false, whole: i > 0 || periodKey(b.time - 1, per) !== k };
+      breaks[i] = true;
+    }
+    if (priced(b)) {
+      if (!cur.any) {
+        Object.assign(cur, { o: b.open, h: b.high, l: b.low, any: true });
+        fresh = true;
+      }
       cur.h = Math.max(cur.h, b.high);
       cur.l = Math.min(cur.l, b.low);
       cur.c = b.close;
     }
-    if (prev) {
-      const P = (prev.h + prev.l + prev.c) / 3;
-      out.p[i] = P;
-      out.r1[i] = 2 * P - prev.l;
-      out.s1[i] = 2 * P - prev.h;
-      out.r2[i] = P + (prev.h - prev.l);
-      out.s2[i] = P - (prev.h - prev.l);
-      out.r3[i] = prev.h + 2 * (P - prev.l);
-      out.s3[i] = prev.l - 2 * (prev.h - P);
-    }
+    if (!prev?.whole) return;
+    if (fresh) levels = pivotLevelsOf(type, prev, cur.any ? cur.o : N);
+    for (const j of keys) out[j][i] = levels[j] ?? N;
   });
-  return { ...out, breaks: colorsBreak };
+  return { ...out, breaks };
 }
 
 export const BY_ID = Object.fromEntries(INDICATORS.map((d) => [d.id, d]));

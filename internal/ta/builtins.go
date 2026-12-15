@@ -1096,13 +1096,20 @@ func builtins() []Def {
 		},
 		{
 			ID: "pivots", Name: "Pivot Points Standard", NoAutoscale: true, Group: "Trend", Overlay: true,
-			Inputs: []Input{selIn("period", "Pivot period", []string{"auto", "day", "week", "month", "year"}, "auto")},
+			Inputs: []Input{
+				selIn("type", "Type", []string{"Traditional", "Fibonacci", "Woodie", "Classic", "DM", "Camarilla"}, "Traditional"),
+				selIn("period", "Pivot period", []string{"auto", "day", "week", "month", "year"}, "auto"),
+			},
 			Outputs: []Output{
+				lineW("r5", "R5", "#ef5350", 1), lineW("r4", "R4", "#ef5350", 1),
 				lineW("r3", "R3", "#ef5350", 1), lineW("r2", "R2", "#ef5350", 1), lineW("r1", "R1", "#ef5350", 1),
 				lineW("p", "P", "#ff9800", 1),
 				lineW("s1", "S1", "#26a69a", 1), lineW("s2", "S2", "#26a69a", 1), lineW("s3", "S3", "#26a69a", 1),
+				lineW("s4", "S4", "#26a69a", 1), lineW("s5", "S5", "#26a69a", 1),
 			},
-			Calc: func(bars []series.Candle, p Params) (*Result, error) { return pivotsOf(bars, p.String("period")), nil },
+			Calc: func(bars []series.Candle, p Params) (*Result, error) {
+				return pivotsOf(bars, p.String("type"), p.String("period")), nil
+			},
 		},
 		{
 			ID: "pdhl", Name: "Previous Day High/Low", NoAutoscale: true, Group: "Trend", Overlay: true,
