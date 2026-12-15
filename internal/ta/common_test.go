@@ -104,3 +104,18 @@ func closesToBars(cs []float64) []series.Candle {
 	}
 	return out
 }
+
+// fallBars is a price that falls from ten million to 3 from one bar to the next, as one adjusted for heavy reverse
+// splits does.
+func fallBars() []series.Candle {
+	out := synthBars(400, 1767571200, 86400, 5, 0, 0)
+	for i := range out {
+		k := 0.03
+		if i < 150 {
+			k = 1e5
+		}
+		b := &out[i]
+		b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k
+	}
+	return out
+}

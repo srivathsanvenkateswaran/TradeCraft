@@ -170,26 +170,80 @@ func Change(src []float64, n int) []float64 {
 	return out
 }
 
-// Sum is the rolling sum over n values (math.sum); NaN until the window holds n real values.
+// Sum is the sum of the last n values (math.sum); NaN until the window holds n real values. Nothing is taken
+// off a running total, which would keep the rounding of every value that has left the window: the series is
+// cut into blocks of n, and a window is the end of one block plus the start of the next, each summed within
+// its block. So a window of zeros is 0, whatever came before it.
 func Sum(src []float64, n int) []float64 {
 	out := nans(len(src))
-	s, valid := 0.0, 0
-	for i, v := range src {
-		if isNum(v) {
-			s += v
-			valid++
-		}
-		if i >= n {
-			if old := at(src, i-n); isNum(old) {
-				s -= old
-				valid--
+	if n <= 0 || n > len(src) {
+		return out
+	}
+	tail := make([]float64, n) // tail[k]: the last block's values from its k-th on
+	for from := 0; from < len(src); from += n {
+		head := 0.0
+		for k, v := range src[from:min(from+n, len(src))] {
+			head += v // NaN stays NaN to the end of the block
+			switch {
+			case k == n-1:
+				out[from+k] = head
+			case from > 0:
+				out[from+k] = tail[k+1] + head
 			}
 		}
-		if i >= n-1 && valid == n {
-			out[i] = s
+		if from+n > len(src) {
+			break
+		}
+		t := 0.0
+		for k := n - 1; k >= 0; k-- {
+			t += src[from+k]
+			tail[k] = t
 		}
 	}
 	return out
+}
+
+// moments is the mean of the last n values and the mean of their squared deviations from it, NaN where the
+// window doesn't hold n real values. The blocks are Sum's, with Welford's update within one and Chan's to join
+// two, so no large numbers are subtracted: a price that fell a millionfold has an exact deviation again once
+// the old prices have left the window, and a flat price has none at all.
+func moments(src []float64, n int) (mean, variance []float64) {
+	mean, variance = nans(len(src)), nans(len(src))
+	if n <= 0 || n > len(src) {
+		return mean, variance
+	}
+	fn := float64(n)
+	type part struct{ m, d2 float64 }
+	tail := make([]part, n)
+	for from := 0; from < len(src); from += n {
+		var h part
+		for k, v := range src[from:min(from+n, len(src))] {
+			d := v - h.m
+			h.m += d / float64(k+1)
+			h.d2 += float64(d * (v - h.m))
+			switch {
+			case k == n-1:
+				mean[from+k], variance[from+k] = h.m, h.d2/fn
+			case from > 0:
+				t, share := tail[k+1], float64(k+1)/fn
+				d := h.m - t.m
+				mean[from+k] = t.m + float64(d*share)
+				variance[from+k] = (t.d2 + h.d2 + float64(float64(d*d)*float64(share*float64(n-1-k)))) / fn
+			}
+		}
+		if from+n > len(src) {
+			break
+		}
+		var t part
+		for k := n - 1; k >= 0; k-- {
+			v := src[from+k]
+			d := v - t.m
+			t.m += d / float64(n-k)
+			t.d2 += float64(d * (v - t.m))
+			tail[k] = t
+		}
+	}
+	return mean, variance
 }
 
 // SMA is the simple moving average (ta.sma).
@@ -376,22 +430,18 @@ func LinReg(src []float64, n int, offset float64) []float64 {
 	return out
 }
 
-// Stdev is the population standard deviation over n values (ta.stdev).
+// Stdev is the population standard deviation over n values (ta.stdev), from the deviations of each window.
 func Stdev(src []float64, n int) []float64 {
-	sq := make([]float64, len(src))
-	for i, v := range src {
-		sq[i] = v * v
+	_, v := moments(src, n)
+	for i := range v {
+		v[i] = math.Sqrt(v[i])
 	}
-	m, m2 := SMA(src, n), SMA(sq, n)
-	for i, v := range m {
-		m[i] = math.Sqrt(jsMax(0, m2[i]-float64(v*v)))
-	}
-	return m
+	return v
 }
 
 // Dev is the mean absolute deviation (ta.dev), used by CCI.
 func Dev(src []float64, n int) []float64 {
-	m := SMA(src, n)
+	m, _ := moments(src, n)
 	for i, mean := range m {
 		if !isNum(mean) {
 			continue

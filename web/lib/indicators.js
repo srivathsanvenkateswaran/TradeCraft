@@ -35,22 +35,74 @@ export function change(src, n = 1) {
   return src.map((v, i) => (i >= n ? v - src[i - n] : N));
 }
 
+// The sum of the last n values. Nothing is taken off a running total, which would keep the rounding of every
+// value that has left the window: the series is cut into blocks of n, and a window is the end of one block plus
+// the start of the next, each summed within its block. So a window of zeros is 0, whatever came before it.
 export function sum(src, n) {
   const out = new Array(src.length).fill(N);
-  let s = 0,
-    valid = 0;
-  for (let i = 0; i < src.length; i++) {
-    if (isNum(src[i])) {
-      s += src[i];
-      valid++;
+  if (!(Number.isInteger(n) && n > 0 && n <= src.length)) return out;
+  const at = (i) => (isNum(src[i]) ? src[i] : N);
+  const tail = new Array(n); // tail[k]: the last block's values from its k-th on
+  for (let from = 0; from < src.length; from += n) {
+    let head = 0;
+    for (let k = 0; k < n && from + k < src.length; k++) {
+      head += at(from + k); // NaN stays NaN to the end of the block
+      if (k === n - 1) out[from + k] = head;
+      else if (from > 0) out[from + k] = tail[k + 1] + head;
     }
-    if (i >= n && isNum(src[i - n])) {
-      s -= src[i - n];
-      valid--;
+    if (from + n > src.length) break;
+    let t = 0;
+    for (let k = n - 1; k >= 0; k--) {
+      t += at(from + k);
+      tail[k] = t;
     }
-    if (i >= n - 1 && valid === n) out[i] = s;
   }
   return out;
+}
+
+// The mean of the last n values and the mean of their squared deviations from it. The blocks are sum's, with
+// Welford's update within one and Chan's to join two, so no large numbers are subtracted: a price that fell a
+// millionfold has an exact deviation again once the old prices have left the window, and a flat price has none.
+function moments(src, n) {
+  const mean = new Array(src.length).fill(N),
+    variance = new Array(src.length).fill(N);
+  if (!(Number.isInteger(n) && n > 0 && n <= src.length))
+    return { mean, variance };
+  const at = (i) => (isNum(src[i]) ? src[i] : N);
+  const tailM = new Array(n),
+    tailD = new Array(n);
+  for (let from = 0; from < src.length; from += n) {
+    let m = 0,
+      d2 = 0;
+    for (let k = 0; k < n && from + k < src.length; k++) {
+      const v = at(from + k),
+        d = v - m;
+      m += d / (k + 1);
+      d2 += d * (v - m);
+      if (k === n - 1) {
+        mean[from + k] = m;
+        variance[from + k] = d2 / n;
+      } else if (from > 0) {
+        const share = (k + 1) / n,
+          gap = m - tailM[k + 1];
+        mean[from + k] = tailM[k + 1] + gap * share;
+        variance[from + k] =
+          (tailD[k + 1] + d2 + gap * gap * (share * (n - 1 - k))) / n;
+      }
+    }
+    if (from + n > src.length) break;
+    m = 0;
+    d2 = 0;
+    for (let k = n - 1; k >= 0; k--) {
+      const v = at(from + k),
+        d = v - m;
+      m += d / (n - k);
+      d2 += d * (v - m);
+      tailM[k] = m;
+      tailD[k] = d2;
+    }
+  }
+  return { mean, variance };
 }
 
 export function sma(src, n) {
@@ -187,18 +239,14 @@ export function linreg(src, n, offset = 0) {
   return out;
 }
 
+// Population standard deviation (ta.stdev), from the deviations of each window.
 export function stdev(src, n) {
-  const m = sma(src, n),
-    m2 = sma(
-      src.map((v) => v * v),
-      n,
-    );
-  return m.map((v, i) => Math.sqrt(Math.max(0, m2[i] - v * v)));
+  return moments(src, n).variance.map((v) => Math.sqrt(v));
 }
 
 // Mean absolute deviation (ta.dev), used by CCI.
 export function dev(src, n) {
-  const m = sma(src, n);
+  const m = moments(src, n).mean;
   return m.map((mean, i) => {
     if (!isNum(mean)) return N;
     let s = 0;

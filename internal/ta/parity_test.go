@@ -17,9 +17,9 @@ import (
 
 // TestParityWithJS runs the JS engine (quant-terminal/public/lib/indicators.js) under node and the Go one
 // on the same bars and params, and compares every key of every result: series to 1e-9 relative, and
-// markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on six
-// bar sets (the generated daily bars, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with
-// defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
+// markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on seven
+// bar sets (the generated daily bars, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars, a price
+// that falls from ten million to 3) with defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
 // levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
 func TestParityWithJS(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -39,6 +39,7 @@ func TestParityWithJS(t *testing.T) {
 		"w1":    synthBars(260, monday-260*7*86400, 7*86400, 3, 0, 0),
 		"flat":  synthBars(400, monday, 86400, 4, 7, 5),
 		"trial": TrialBars(300),
+		"fall":  fallBars(),
 	}
 
 	type tcase struct {
@@ -49,7 +50,7 @@ func TestParityWithJS(t *testing.T) {
 	var cases []tcase
 	builtinDefs := All()[:builtinCount]
 	for _, d := range builtinDefs {
-		for _, s := range []string{"btc", "m15", "h1", "w1", "flat", "trial"} {
+		for _, s := range []string{"btc", "m15", "h1", "w1", "flat", "trial", "fall"} {
 			cases = append(cases, tcase{d.ID, s, map[string]any{}})
 		}
 		for _, s := range []string{"btc", "m15", "flat"} {
@@ -162,15 +163,8 @@ func TestParityWithJS(t *testing.T) {
 					failures++
 					continue
 				}
-				// A one-value standard deviation from a running sum is the square root of rounding residue, in JS
-				// too, and here the residue follows the log returns, where Go's math.Log and V8's Math.log can
-				// differ in the last bit. Only NaN-ness is compared.
-				noise := c.ID == "hv" && c.Params["length"] == 1
 				for i, x := range wl {
 					w := jsNumber(x)
-					if noise && math.IsNaN(w) == math.IsNaN(s[i]) {
-						continue
-					}
 					compared++
 					switch {
 					case s[i] == w || (math.IsNaN(s[i]) && math.IsNaN(w)): // JSON.stringify writes -0 as 0
