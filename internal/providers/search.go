@@ -172,15 +172,19 @@ func Search(ctx context.Context, q string) []SearchResult {
 		}
 	}
 	if !httpx.Offline {
-		var nq, yh []SearchResult
+		// The lookups of the catalogue's chain, asked at once, their answers kept in the chain's order.
+		chain := ChainFor(USStock, Catalogue, true)
+		found := make([][]SearchResult, len(chain))
 		var wg sync.WaitGroup
-		wg.Go(func() { nq = nasdaqLookup(ctx, q) })
-		if YahooAvailable() {
-			wg.Go(func() { yh = yahooLookup(ctx, q) })
+		for i, p := range chain {
+			if look := lookups[p.ID()]; look != nil && (p.ID() != "yahoo" || YahooAvailable()) {
+				wg.Go(func() { found[i] = look(ctx, q) })
+			}
 		}
 		wg.Wait()
-		results = append(results, nq...)
-		results = append(results, yh...)
+		for _, f := range found {
+			results = append(results, f...)
+		}
 	}
 	seen := map[string]bool{}
 	out := results[:0]
@@ -191,6 +195,12 @@ func Search(ctx context.Context, q string) []SearchResult {
 		}
 	}
 	return out[:min(30, len(out))]
+}
+
+// lookups are the symbol searches of the catalogue's chain, by provider id.
+var lookups = map[string]func(ctx context.Context, q string) []SearchResult{
+	"nasdaq": nasdaqLookup,
+	"yahoo":  yahooLookup,
 }
 
 func nasdaqLookup(ctx context.Context, q string) []SearchResult {

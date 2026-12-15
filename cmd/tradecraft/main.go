@@ -93,7 +93,12 @@ func run() error {
 	defer writer.Release()
 
 	store.DataDir = home.DataDir
+	usage := server.OpenUsage()
+	if usage != nil {
+		defer usage.Close() // srv.Stop does; this is for a start that fails, before the folder is freed
+	}
 	srv := server.New(server.Config{
+		Usage:     usage,
 		Host:      *host,
 		Web:       ui,
 		App:       page,

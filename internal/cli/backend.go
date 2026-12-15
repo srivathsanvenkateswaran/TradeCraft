@@ -195,6 +195,8 @@ type Local struct {
 	LockWait time.Duration
 
 	setupOnce sync.Once
+	limiter   *providers.Limiter // this process's, shared by every command (local.go)
+	usage     *providers.Usage   // data/usage.json, read-only; nil without a data folder
 	custom    *customjs.Folder
 	alertMu   sync.Mutex // one change of data/alerts.json at a time in this process
 }
@@ -216,6 +218,7 @@ func (l *Local) setup() {
 			providers.FixtureDir = filepath.Join(l.Paths.Root, "quant-terminal", "test", "fixtures")
 		}
 		l.custom = loadCustom(l.Paths.CustomDir())
+		l.setupLimiter()
 	})
 }
 
@@ -224,6 +227,9 @@ func (l *Local) Mode() string { return "headless" }
 
 func reply(v any, err error) (json.RawMessage, error) {
 	if err != nil {
+		if msg := providers.RedactText(err.Error()); msg != err.Error() {
+			return nil, &redactedError{msg, err}
+		}
 		return nil, err
 	}
 	return jsonx.Marshal(v)
@@ -264,22 +270,22 @@ func (l *Local) Health(ctx context.Context) (json.RawMessage, error) {
 }
 
 func (l *Local) Search(ctx context.Context, q string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(providers.Search(ctx, q), nil)
 }
 
 func (l *Local) Resolve(ctx context.Context, symbol string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(providers.Resolve(ctx, symbol))
 }
 
 func (l *Local) Quotes(ctx context.Context, symbols []string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(providers.GetQuotes(ctx, symbols[:min(200, len(symbols))]), nil)
 }
 
 func (l *Local) Candles(ctx context.Context, symbol, tf string, limit int) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(providers.GetCandles(ctx, symbol, tf, limit))
 }
 
@@ -305,7 +311,7 @@ func decodeBody(body []byte) (*backtest.Object, error) {
 }
 
 func (l *Local) Backtest(ctx context.Context, body []byte) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, err
@@ -314,7 +320,7 @@ func (l *Local) Backtest(ctx context.Context, body []byte) (json.RawMessage, err
 }
 
 func (l *Local) Scan(ctx context.Context, body []byte) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, err
@@ -323,7 +329,7 @@ func (l *Local) Scan(ctx context.Context, body []byte) (json.RawMessage, error) 
 }
 
 func (l *Local) Screener(ctx context.Context, universe string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	switch universe {
 	case "", "crypto":
 		return reply(providers.CryptoScreener(ctx))
@@ -337,12 +343,12 @@ func (l *Local) Screener(ctx context.Context, universe string) (json.RawMessage,
 }
 
 func (l *Local) News(ctx context.Context, symbol string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(marketinfo.GetNews(ctx, symbol))
 }
 
 func (l *Local) Financials(ctx context.Context, symbol, frequency string) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	if frequency == "" {
 		frequency = "annual"
 	}
@@ -350,17 +356,17 @@ func (l *Local) Financials(ctx context.Context, symbol, frequency string) (json.
 }
 
 func (l *Local) Calendar(ctx context.Context) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(providers.EconomicCalendar(ctx))
 }
 
 func (l *Local) Earnings(ctx context.Context, days int) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(marketinfo.Earnings(ctx, float64(orInt(days, 5))), nil)
 }
 
 func (l *Local) Dividends(ctx context.Context, days int) (json.RawMessage, error) {
-	l.setup()
+	defer l.ask()()
 	return reply(marketinfo.Dividends(ctx, float64(orInt(days, 5))), nil)
 }
 

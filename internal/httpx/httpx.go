@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -118,7 +119,20 @@ func (e *Error) Error() string { return e.Msg }
 
 // Upstream builds an upstream *Error.
 func Upstream(status int, format string, a ...any) *Error {
-	return &Error{Msg: fmt.Sprintf(format, a...), Status: status, Upstream: true}
+	return &Error{Msg: Redactor(fmt.Sprintf(format, a...)), Status: status, Upstream: true}
+}
+
+// Redactor takes the keys out of a text that may hold a URL: every Upstream error's message and every cache
+// key pass through it. The providers set it when they start (providers.RedactText); until then it changes
+// nothing.
+var Redactor = func(s string) string { return s }
+
+// cacheKey is key as the cache keeps it, without a key a URL in it carries.
+func cacheKey(key string) string {
+	if !strings.Contains(key, "?") && !strings.Contains(key, "@") {
+		return key // no query and no user info: nothing to take out, and no call on a chart's every load
+	}
+	return Redactor(key)
 }
 
 // StatusOf returns the HTTP status carried by err (0 when none).
@@ -144,6 +158,14 @@ func Get(ctx context.Context, rawURL string, headers Headers) ([]byte, error) {
 	return Do(ctx, http.MethodGet, rawURL, headers, nil)
 }
 
+// Before, when set, is asked before Do sends a request, with the caller's context: an error stops the
+// request. After is told of every answer Do read, with the number of bytes it had. The providers set both
+// when they start (their limiter); until then Do sends every request at once, as before.
+var (
+	Before func(ctx context.Context, req *http.Request) error
+	After  func(ctx context.Context, req *http.Request, res *http.Response, n int)
+)
+
 // Do sends one request with the shared skip-list and timeout rules.
 func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Reader) ([]byte, error) {
 	u, err := url.Parse(rawURL)
@@ -158,6 +180,15 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 		return nil, Upstream(0, "%s isn't reachable from here (trying again in a minute)", host)
 	}
 	parent := ctx
+	if Before != nil {
+		// The source's limiter, before the request's own timeout starts.
+		if err := Before(parent, &http.Request{Method: method, URL: u, Host: host, Header: http.Header{}}); err != nil {
+			if parent.Err() != nil {
+				return nil, fmt.Errorf("%s: %w", host, parent.Err())
+			}
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
@@ -198,6 +229,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	downMu.Lock()
 	delete(hostDownUntil, host)
 	downMu.Unlock()
+	if After != nil {
+		After(parent, req, res, len(data))
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		e := Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
 		e.Body = data[:min(len(data), bodyKept)]
@@ -253,6 +287,7 @@ var Shared = NewCache(400)
 // Cached returns the cached value for key if younger than ttl, or runs fn once for all
 // concurrent callers. Errors are never cached.
 func Cached[T any](c *Cache, key string, ttl time.Duration, fn func() (T, error)) (T, error) {
+	key = cacheKey(key)
 	c.mu.Lock()
 	if e, ok := c.items[key]; ok {
 		if e.pending {
@@ -291,6 +326,7 @@ func Cached[T any](c *Cache, key string, ttl time.Duration, fn func() (T, error)
 // settled: for answers seldom asked for twice, such as a page of bars before a time, which would push out the
 // entries that are read again.
 func Joined[T any](c *Cache, key string, fn func() (T, error)) (T, error) {
+	key = cacheKey(key)
 	c.mu.Lock()
 	if e, ok := c.items[key]; ok && e.pending {
 		c.mu.Unlock()
@@ -315,9 +351,21 @@ func Joined[T any](c *Cache, key string, fn func() (T, error)) (T, error) {
 
 // Forget drops key from the cache.
 func (c *Cache) Forget(key string) {
+	key = cacheKey(key)
 	c.mu.Lock()
 	delete(c.items, key)
 	c.mu.Unlock()
+}
+
+// Keys is every key the cache holds now, redacted as they are kept.
+func (c *Cache) Keys() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, 0, len(c.items))
+	for k := range c.items {
+		out = append(out, k)
+	}
+	return out
 }
 
 // evict drops settled entries, oldest first, until the cache is at 90% (caller holds mu).

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
@@ -39,7 +41,10 @@ type Config struct {
 	CustomDir string       // folder of custom indicator .js files
 	Root      string       // project folder, reported by /api/health
 	State     *state.Store // the process's state; nil makes New open one on store.DataDir
-	Raise     func() bool  // brings the app's window forward; nil when there is none
+	// Usage is data/usage.json (OpenUsage), for a process that holds the data folder's lock; Stop closes it. nil
+	// counts the sources' requests in memory only, and the server never writes the file.
+	Usage *providers.Usage
+	Raise func() bool // brings the app's window forward; nil when there is none
 	// CustomChanged is called after a custom indicator was saved or deleted, on the request's goroutine:
 	// the desktop app's window then lists it without a restart. nil does nothing.
 	CustomChanged func()
@@ -81,6 +86,19 @@ func register(f func(*Server)) {
 	areaMu.Lock()
 	areas = append(areas, f)
 	areaMu.Unlock()
+}
+
+// OpenUsage opens the sources' daily and monthly counts in store.DataDir for Config.Usage, nil when they
+// can't be read. The caller holds the folder's lock: it is the only one writing the file, and what a crash
+// left of a write goes.
+func OpenUsage() *providers.Usage {
+	u, err := providers.OpenUsage(filepath.Join(store.DataDir, "usage.json"))
+	if err != nil {
+		log.Printf("couldn't read usage.json, so the sources' daily and monthly counts start from zero: %v", err)
+		return nil
+	}
+	u.Sweep()
+	return u
 }
 
 // New builds a server with every registered area wired in. It starts the alert checker, which writes
@@ -151,6 +169,11 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	select {
 	case <-checker:
 	case <-ctx.Done():
+	}
+	if s.cfg.Usage != nil {
+		if err := s.cfg.Usage.Close(); err != nil {
+			log.Printf("couldn't save the sources' counts in usage.json: %v", err)
+		}
 	}
 	if s.state == nil {
 		return nil
@@ -233,7 +256,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &ue) && ue.Status >= 400 && ue.Status < 600:
 		code = ue.Status
 	}
-	sendJSON(w, code, map[string]string{"error": err.Error()})
+	sendJSON(w, code, map[string]string{"error": providers.RedactText(err.Error())})
 }
 
 func sendJSON(w http.ResponseWriter, status int, v any) {
