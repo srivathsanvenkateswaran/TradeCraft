@@ -39,8 +39,8 @@ permissions:
   contents: read
 
 env:
-  # The families `check` holds the release to. A later pull request adds the desktop app's on Linux: linux.
-  FAMILIES: server,cli,macos,windows
+  # The families `check` holds the release to.
+  FAMILIES: server,cli,macos,windows,linux
   # The signing backend on Windows. Only `none` is written; sign.ps1 fails on any other.
   WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING || 'none' }}
 
@@ -615,9 +615,177 @@ jobs:
       - name: Say how the tests ended
         run: build/release/windows/open-result.sh results x64 arm64
 
+  # The desktop app for Linux, built with cgo on Ubuntu 22.04, whose glibc 2.35 is the packages' floor, on a
+  # runner of each architecture: the tarball, the AppImage, the .deb, the .rpm and the Arch package. Nothing
+  # is signed, so the job reads no secret. The logic is in build/release/linux.
+  linux:
+    name: linux ${{ matrix.arch }}
+    needs: [version, page]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            goarch: amd64
+            nfpm-asset: nfpm_2.49.2_Linux_x86_64.tar.gz
+            nfpm-sha256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+            appimagetool-sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            runtime-sha256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            goarch: arm64
+            nfpm-asset: nfpm_2.49.2_Linux_arm64.tar.gz
+            nfpm-sha256: c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde
+            appimagetool-sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            runtime-sha256: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      COMMIT: ${{ needs.version.outputs.commit }}
+      ARCH: ${{ matrix.arch }}
+      # The macos job's BUNDLE_ID; here the desktop file's name, its icon's and the window's WM class (Gio's
+      # app.ID). A test keeps them equal.
+      BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page
+          path: internal/webapp/dist
+      - name: Check that the page is whole
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' internal/webapp/dist/build.json | head -1)
+          test -n "$want"
+          echo "$want  internal/webapp/dist/app.wasm.gz" | sha256sum -c -
+          test -s internal/webapp/dist/wasm_exec.js
+      # Gio's headers, as desktop.yml's test job has them, and the two validators.
+      - name: Install the build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            pkg-config libegl1-mesa-dev libgles2-mesa-dev libx11-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libwayland-dev libxcursor-dev libxfixes-dev libvulkan-dev \
+            desktop-file-utils appstream
+      # Three builds of one commit: the release's, and the two that the install tests upgrade between. bin/
+      # is ignored by git, so nothing written here makes a build say that the checkout was modified.
+      - name: Build the app
+        run: |
+          set -euo pipefail
+          for pair in "release:$VERSION" test/0.1.0-rc.1:0.1.0-rc.1 test/0.1.0:0.1.0; do
+            dir=bin/${pair%%:*}
+            v=${pair#*:}
+            CGO_ENABLED=1 go build -trimpath -buildvcs=true \
+              -ldflags "-s -w -X tradecraft/internal/version.Version=$v -X tradecraft/internal/version.Commit=$COMMIT -X gioui.org/app.ID=$BUNDLE_ID" \
+              -o "$dir/tradecraft" ./cmd/tradecraft-desktop
+          done
+          build/release/server/verify-stamp.sh "$COMMIT" bin/release/tradecraft bin/test/*/tradecraft
+          bin/release/tradecraft -version
+      - name: Check the declared dependencies against the binary
+        run: build/release/linux/check-deps.sh bin/release/tradecraft build/release/linux/nfpm.yaml
+      # Each tool is pinned by its release and checked against the SHA-256 written above. appimagetool is
+      # AppImage/appimagetool's, with type2-runtime's static runtime, which needs no libfuse2.
+      - name: Download nFPM, appimagetool and the AppImage runtime
+        env:
+          NFPM_ASSET: ${{ matrix.nfpm-asset }}
+          NFPM_SHA256: ${{ matrix.nfpm-sha256 }}
+          APPIMAGETOOL_SHA256: ${{ matrix.appimagetool-sha256 }}
+          RUNTIME_SHA256: ${{ matrix.runtime-sha256 }}
+        run: |
+          set -euo pipefail
+          tools=$RUNNER_TEMP/tools
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 -o "$tools/nfpm.tar.gz" "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/$NFPM_ASSET"
+          echo "$NFPM_SHA256  $tools/nfpm.tar.gz" | sha256sum -c -
+          curl -fsSL --retry 3 -o "$tools/appimagetool" "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage"
+          echo "$APPIMAGETOOL_SHA256  $tools/appimagetool" | sha256sum -c -
+          curl -fsSL --retry 3 -o "$tools/runtime" "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH"
+          echo "$RUNTIME_SHA256  $tools/runtime" | sha256sum -c -
+          tar -xzf "$tools/nfpm.tar.gz" -C "$tools" nfpm
+          chmod +x "$tools/nfpm" "$tools/appimagetool"
+          {
+            echo "NFPM=$tools/nfpm"
+            echo "APPIMAGETOOL=$tools/appimagetool"
+            echo "APPIMAGE_RUNTIME=$tools/runtime"
+          } >>"$GITHUB_ENV"
+      - name: Pack the tarball, the AppImage and the three native packages
+        run: |
+          set -euo pipefail
+          for kind in tarball appimage native; do
+            build/release/linux/package.sh "$kind" "$VERSION" "$ARCH" bin/release/tradecraft out
+          done
+          # For the install tests only, in an artifact that collect doesn't take.
+          for v in 0.1.0-rc.1 0.1.0; do
+            build/release/linux/package.sh native "$v" "$ARCH" "bin/test/$v/tradecraft" testpkg
+          done
+          ls -l out testpkg
+      - name: Validate the desktop file and the AppStream data as packed
+        run: |
+          set -euo pipefail
+          tree=$RUNNER_TEMP/tree
+          mkdir -p "$tree"
+          tar -xzf "out/tradecraft-$VERSION-linux-$ARCH.tar.gz" -C "$tree"
+          desktop-file-validate "$tree/share/applications/$BUNDLE_ID.desktop"
+          appstreamcli validate --no-net "$tree/share/metainfo/$BUNDLE_ID.metainfo.xml"
+          dpkg-deb --info "out/tradecraft-$VERSION-linux-$ARCH.deb"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-linux-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-${{ matrix.arch }}
+          path: testpkg
+          if-no-files-found: error
+          retention-days: 14
+
+  # Installs, starts, upgrades and removes each package in containers of Debian, Ubuntu, Fedora and Arch, and
+  # runs the AppImage on Ubuntu 24.04 itself (build/release/linux/install-test.sh says what each case does).
+  linux-test:
+    name: linux-test ${{ matrix.arch }}
+    needs: [version, linux]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: assets-linux-${{ matrix.arch }}
+          path: pkgs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-test-${{ matrix.arch }}
+          path: pkgs/test
+      - name: Install, start, upgrade and remove
+        # Less than the job's, so that a hang still ends the step with its log.
+        timeout-minutes: 45
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: build/release/linux/install-test.sh "$ARCH" pkgs "$VERSION"
+
   # Every build job is in needs, so that a failed one means no release at all.
   collect:
-    needs: [version, page, server, macos, windows, msi-test]
+    needs: [version, page, server, macos, windows, msi-test, linux, linux-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

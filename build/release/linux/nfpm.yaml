@@ -1,0 +1,122 @@
+# nFPM's description of the .deb, the .rpm and the Arch package. package.sh sets STAGE (the staging tree),
+# NFPM_ARCH (amd64 or arm64) and PKG_VERSION (the version as each format orders a pre-release).
+#
+# The dependencies are the packages that provide what the binary links (check-deps.sh compares them with
+# readelf and ldd on the build runner), GLES, which Gio opens with dlopen, so no tool lists it, and glibc's
+# floor, the Ubuntu 22.04 build's. Recommended: the Vulkan loader, also opened with dlopen and not used on
+# X11, and the desktop portal, which tells the app the system's light or dark preference. install-test.sh
+# installs each package in a container that has none of them. Each entry of contents has expand: true, as
+# nFPM fills in ${STAGE} only there.
+name: tradecraft
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+version_schema: none
+release: "1"
+section: misc
+priority: optional
+maintainer: TradeCraft contributors (https://github.com/srivathsanvenkateswaran/TradeCraft/issues)
+vendor: TradeCraft contributors
+homepage: https://srivathsanvenkateswaran.github.io/TradeCraft/
+license: MIT OR Apache-2.0
+description: Charts, indicators, alerts and paper trading on your own computer.
+
+contents:
+  - src: ${STAGE}/bin/tradecraft
+    dst: /usr/bin/tradecraft
+    expand: true
+  - src: ${STAGE}/share/applications/io.github.srivathsanvenkateswaran.tradecraft.desktop
+    dst: /usr/share/applications/io.github.srivathsanvenkateswaran.tradecraft.desktop
+    expand: true
+  - src: ${STAGE}/share/metainfo/io.github.srivathsanvenkateswaran.tradecraft.metainfo.xml
+    dst: /usr/share/metainfo/io.github.srivathsanvenkateswaran.tradecraft.metainfo.xml
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/16x16/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/16x16/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/24x24/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/24x24/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/32x32/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/48x48/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/48x48/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/64x64/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/64x64/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/128x128/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/256x256/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/512x512/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.srivathsanvenkateswaran.tradecraft.png
+    expand: true
+  - src: ${STAGE}/share/icons/hicolor/scalable/apps/io.github.srivathsanvenkateswaran.tradecraft.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.srivathsanvenkateswaran.tradecraft.svg
+    expand: true
+  - src: ${STAGE}/share/doc/tradecraft/LICENSE-MIT
+    dst: /usr/share/doc/tradecraft/LICENSE-MIT
+    expand: true
+  - src: ${STAGE}/share/doc/tradecraft/LICENSE-APACHE
+    dst: /usr/share/doc/tradecraft/LICENSE-APACHE
+    expand: true
+  - src: ${STAGE}/share/doc/tradecraft/NOTICE
+    dst: /usr/share/doc/tradecraft/NOTICE
+    expand: true
+  - src: ${STAGE}/share/doc/tradecraft/THIRD_PARTY_NOTICES.txt
+    dst: /usr/share/doc/tradecraft/THIRD_PARTY_NOTICES.txt
+    expand: true
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libegl1
+      - libgles2
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxfixes3
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+    recommends:
+      - libvulkan1
+      - xdg-desktop-portal
+  rpm:
+    depends:
+      - glibc >= 2.35
+      - libglvnd-egl
+      - libglvnd-gles
+      - libwayland-client
+      - libwayland-cursor
+      - libwayland-egl
+      - libX11
+      - libX11-xcb
+      - libXcursor
+      - libXfixes
+      - libxkbcommon
+      - libxkbcommon-x11
+    recommends:
+      - vulkan-loader
+      - xdg-desktop-portal
+  archlinux:
+    depends:
+      - glibc>=2.35
+      - libglvnd
+      - wayland
+      - libx11
+      - libxcursor
+      - libxfixes
+      - libxkbcommon
+      - libxkbcommon-x11
+    # nFPM writes these as the package's optdepends.
+    recommends:
+      - vulkan-icd-loader
+      - xdg-desktop-portal

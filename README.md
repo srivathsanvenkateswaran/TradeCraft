@@ -8,13 +8,16 @@ There is also a desktop app (preview): the same data folder in a native window d
 
 ## Download
 
-Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the desktop app for a Mac and for Windows (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The desktop app's Linux packages come in a later pull request.
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the desktop app for a Mac, for Windows and for Linux (below), the server and the command line; the server and the command line need no Go, no cgo and no installer.
 
 | File | What it is |
 |---|---|
 | `tradecraft-<version>-macos-universal.dmg` | The desktop app for a Mac, Apple silicon and Intel in one file. [Install on a Mac](#install-on-a-mac) |
 | `tradecraft-<version>-windows-x64.msi` or `-arm64.msi` | The desktop app's installer for Windows 10 and 11. [Install on Windows](#install-on-windows) |
 | `tradecraft-<version>-windows-x64-portable.zip` or `-arm64-portable.zip` | The desktop app without an installer, with its data beside it |
+| `tradecraft-<version>-linux-x86_64.deb`, `.rpm`, `.pkg.tar.zst` | The desktop app as a package for Debian and Ubuntu, for Fedora, and for Arch. `aarch64` for an Arm machine. [Install on Linux](#install-on-linux) |
+| `tradecraft-<version>-linux-x86_64.AppImage` | The desktop app in one file for any other Linux |
+| `tradecraft-<version>-linux-x86_64.tar.gz` | The desktop app's files as `bin/` and `share/`, for the ArtCraft launcher or to unpack by hand |
 | `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
@@ -43,6 +46,24 @@ TradeCraft runs on Windows 10 and 11. Take the `x64` files for a PC with an Inte
 **Windows warns before the first run.** The Windows files are not signed, and `build-info.json` says so: `"WindowsSigning": "none"`. No signing service has been chosen yet. SmartScreen stops a downloaded file that it doesn't know, with a notice such as "Windows protected your PC". Choose More info, then Run anyway. This is Windows' documented wording; it hasn't been checked on a download of this app. [Verify a download](#verify-a-download) shows how to check that a file is the one GitHub built.
 
 **Your data** is in `%AppData%\TradeCraft`. To uninstall, switch Launch at login off first if you switched it on, then use Settings › Apps › Installed apps › TradeCraft › Uninstall. The data folder stays; deleting it is yours to do.
+
+### Install on Linux
+
+The desktop app is built on Ubuntu 22.04 and needs glibc 2.35 or later: Debian 12, Ubuntu 22.04, Fedora 36 and later work. RHEL, Rocky Linux and AlmaLinux 9 (glibc 2.34), Debian 11 and Ubuntu 20.04 (2.31) and older systems don't; there, run `tradecraft-server` from the `linux-x86_64` or `linux-aarch64` server archive, which has no glibc dependency, and use TradeCraft in the browser. The server archive is also the one for a machine without a desktop. Take the `x86_64` files for an Intel or AMD processor and the `aarch64` ones for an Arm one (`uname -m` says which).
+
+| System | File | Install | Remove |
+|---|---|---|---|
+| Debian, Ubuntu and their derivatives | `.deb` | `sudo apt install ./tradecraft-<version>-linux-x86_64.deb` | `sudo apt remove tradecraft` |
+| Fedora | `.rpm` | `sudo dnf install ./tradecraft-<version>-linux-x86_64.rpm` | `sudo dnf remove tradecraft` |
+| Arch and its derivatives | `.pkg.tar.zst` | `sudo pacman -U ./tradecraft-<version>-linux-x86_64.pkg.tar.zst` | `sudo pacman -R tradecraft` |
+| Any other, openSUSE included | `.AppImage` | `chmod +x tradecraft-<version>-linux-x86_64.AppImage`, then run it (or in GNOME's Files: Properties, "Allow executing file as program") | delete the file |
+| By hand, or the launcher | `.tar.gz` | `mkdir -p ~/.local/opt/tradecraft && tar -xzf tradecraft-<version>-linux-x86_64.tar.gz -C ~/.local/opt/tradecraft`, then run `bin/tradecraft` there | delete the folder |
+
+The three packages put TradeCraft in the app menu with its icon and install the libraries it needs; installing a newer package over an older one upgrades it. They also recommend the Vulkan loader and the desktop portal, which the app uses when they are there (the portal tells it whether the system is set to dark or light). The `.rpm` declares `glibc >= 2.35`, so an older system refuses it at install.
+
+The AppImage and the tarball carry only TradeCraft: the libraries come from the system, as every desktop has them. They are EGL and GLES (`libEGL.so.1`, `libGLESv2.so.2`; Debian's `libegl1` and `libgles2`) with a Mesa or vendor driver, Wayland (`libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1`), X11 (`libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxfixes3`), and `libxkbcommon0` and `libxkbcommon-x11-0`. The AppImage needs FUSE 3 to run as it is, which Ubuntu 24.04 and other current systems have; `libfuse2` is not needed. Where there is no FUSE, as in a container, `./tradecraft-<version>-linux-x86_64.AppImage --appimage-extract-and-run` unpacks it into a temporary folder and runs it from there.
+
+Your data is in `~/.config/TradeCraft` (`$XDG_CONFIG_HOME/TradeCraft` when that is set). Upgrading and removing never touch it; deleting it is yours to do. Switch Launch at login off before you remove TradeCraft if you switched it on. The packages are not signed; [Verify a download](#verify-a-download) shows how to check that a file is the one GitHub built.
 
 ### Verify a download
 
@@ -283,7 +304,7 @@ These three are the desktop app's own. The browser version and the page at `/app
 
 Color theme has System, Dark and Light. On a Mac it is in the menu bar, under TradeCraft; on Windows and Linux it is a Color theme row of the main menu, where the Dark theme switch was (a Mac keeps the switch as well). System follows the system's light or dark appearance and changes with it while the window is open, also while a menu or a dialog is. It is kept in `desktop.json`, not in `state.json`, so the browser version and the page keep the theme that Dark or Light last set, and following the system never changes it. Dark and Light stop following and set the theme as before. Where the system's appearance can't be read, such as a Linux desktop without the settings portal, the window keeps the theme in `state.json`.
 
-The main menu's Launch at login switch registers the program that is running. On a Mac that is a LaunchAgent, `~/Library/LaunchAgents/io.github.srivathsanvenkateswaran.tradecraft.plist`; on Windows the value `TradeCraft` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; on Linux `tradecraft.desktop` in `~/.config/autostart` (`$XDG_CONFIG_HOME/autostart` when that is set). It is the one thing the app writes outside its data folder, only when you switch it on, and switching it off removes that entry and nothing else. The switch reads as on only while the entry names this copy: if you move the app, it shows off, and switching it on again rewrites the entry. On macOS 13 and later the system shows a "background item added" notice the first time. Under `go run` the program is a temporary build, so switch it on from a built copy.
+The main menu's Launch at login switch registers the program that is running. On a Mac that is a LaunchAgent, `~/Library/LaunchAgents/io.github.srivathsanvenkateswaran.tradecraft.plist`; on Windows the value `TradeCraft` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; on Linux `tradecraft.desktop` in `~/.config/autostart` (`$XDG_CONFIG_HOME/autostart` when that is set), which for an AppImage names the image file, not the temporary folder it runs from. It is the one thing the app writes outside its data folder, only when you switch it on, and switching it off removes that entry and nothing else. The switch reads as on only while the entry names this copy: if you move the app, it shows off, and switching it on again rewrites the entry. On macOS 13 and later the system shows a "background item added" notice the first time. Under `go run` the program is a temporary build, so switch it on from a built copy.
 
 Proxy… in the main menu opens a dialog with one field, for `http://host:8080`, `https://host` or `socks5://user:password@host:1080`. Ok applies it at once, with no restart, and an empty field goes back to a direct connection. A URL that isn't one of those three with a host is refused under the field. The proxy carries every request and socket the app makes: prices, the live feeds, Deriv's socket and the alert webhooks. Without one, the `HTTPS_PROXY` and `HTTP_PROXY` variables apply as they do for the browser version. A proxy that doesn't answer makes a load fail with a message that names it. The URL is saved in `desktop.json` in the data folder without its password, which is kept with your data keys, in the operating system's credential store or in `data/secrets.json` (see [Where keys are kept](#where-keys-are-kept)). The dialog shows the URL without it and says that one is saved; Ok with the same address keeps it, and another scheme, user, host or port, or an empty field, removes it. A password that an earlier version left in `desktop.json` is used at once and moved after the window has opened. A saved one that a locked keychain holds back is used when you unlock it; until then the proxy is asked without it. While the keychain is locked, Ok changes nothing and asks you to unlock it and press Ok again. If the store refuses it, it stays there and the window says so.
 

@@ -76,12 +76,14 @@ func plistProgram(b []byte) (label, exe string, err error) {
 }
 
 // desktopEntry is the autostart file of the freedesktop.org specification: a launcher that the session
-// starts at login, with Exec quoted for it.
+// starts at login, with Exec quoted for it. Its icon is the one the packages install under the bundle id;
+// where none is installed (the tarball, the AppImage) a session shows its generic one.
 func desktopEntry(exe string) []byte {
 	return []byte("[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=" + Name + "\n" +
 		"Exec=" + quoteExec(exe) + "\n" +
+		"Icon=" + ID + "\n" +
 		"Terminal=false\n" +
 		"X-GNOME-Autostart-enabled=true\n")
 }

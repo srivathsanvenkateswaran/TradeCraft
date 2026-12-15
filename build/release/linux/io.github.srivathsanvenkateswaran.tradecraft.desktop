@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TradeCraft
+Comment=Charts, indicators, alerts and paper trading on your own computer
+Exec=tradecraft
+Icon=io.github.srivathsanvenkateswaran.tradecraft
+Terminal=false
+Categories=Office;Finance;
+StartupWMClass=io.github.srivathsanvenkateswaran.tradecraft
+Keywords=charts;trading;stocks;crypto;indicators;
