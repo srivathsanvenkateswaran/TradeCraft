@@ -95,6 +95,13 @@ func (c *InstrumentList) file() (path string, writable bool) {
 	return filepath.Join(refCache.dir, c.id+".json"), refCache.writable
 }
 
+// RefCache is what SetRefCache set.
+func RefCache() (dir string, writable bool) {
+	refCache.Lock()
+	defer refCache.Unlock()
+	return refCache.dir, refCache.writable
+}
+
 // Catalogues is the catalogues of the providers whose keys are set. One whose daily login is over is among
 // them: its charts have another source.
 func Catalogues() []*InstrumentList {
@@ -119,7 +126,7 @@ func (c *InstrumentList) load(ctx context.Context) {
 	if fresh() {
 		return
 	}
-	file, writable := c.file()
+	file, _ := c.file()
 	if c.list == nil && file != "" {
 		var f catalogueFile
 		if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &f) == nil && len(f.List) > 0 {
@@ -136,8 +143,12 @@ func (c *InstrumentList) load(ctx context.Context) {
 		return
 	}
 	c.set(list, c.now())
-	if file != "" && writable {
-		if err := writeCatalogue(file, catalogueFile{c.at, list}); err != nil {
+	// Asked again: a fetch may end after the process has stopped writing the folder, and then nothing is. The
+	// lock is held meanwhile, so that a stop waits for a write under way.
+	refCache.Lock()
+	defer refCache.Unlock()
+	if refCache.dir != "" && refCache.writable {
+		if err := writeCatalogue(filepath.Join(refCache.dir, c.id+".json"), catalogueFile{c.at, list}); err != nil {
 			log.Printf("couldn't keep %s's catalogue: %v", c.id, err)
 		}
 	}

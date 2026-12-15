@@ -52,7 +52,12 @@ func (l *Local) openKeys() {
 	if l.Paths.DataDir != "" {
 		providers.SetRefCache(filepath.Join(l.Paths.DataDir, "cache", "ref"), false) // read: only the app writes it
 	}
-	l.sources = server.NewSources(server.OpenKeys(keys.Options{DataDir: l.Paths.DataDir, ID: id, Env: keysEnv}))
+	k, err := keys.Open(keys.Options{DataDir: l.Paths.DataDir, ID: id, Env: keysEnv})
+	if err != nil {
+		log.Printf("%v", err)
+	}
+	providers.SetKeys(k)
+	l.sources = server.NewSources(k)
 }
 
 // KeysMain is `tradecraft keys …`: argv is what follows keys, and p the folders that the server found.

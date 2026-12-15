@@ -112,8 +112,11 @@ func run() error {
 	if usage != nil {
 		defer usage.Close() // srv.Stop does; this is for a start that fails, before the folder is freed
 	}
+	keyStore := server.OpenKeys()
+	defer keyStore.Close() // as for the counts
 	srv := server.New(server.Config{
 		Usage:     usage,
+		Keys:      keyStore,
 		Host:      *host,
 		Web:       ui,
 		App:       page,

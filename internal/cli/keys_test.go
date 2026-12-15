@@ -213,7 +213,7 @@ func appOn(t *testing.T, dir string) (base string) {
 	t.Helper()
 	old := store.DataDir
 	store.DataDir = dir
-	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}})
+	s := server.New(server.Config{Keys: server.OpenKeys(), Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}})
 	alerts.Default().Stop()
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {

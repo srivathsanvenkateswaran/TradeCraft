@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/store"
@@ -259,28 +260,14 @@ func (s *Sources) Remove(id string) (SourceRow, error) {
 	return s.row(p), nil
 }
 
-// OpenKeys opens the keys of dataDir and has the providers read them. It writes nothing, so a process without
-// the folder's lock may call it.
-func OpenKeys(opt keys.Options) *keys.Keys {
-	k, err := keys.Open(opt)
+// OpenKeys opens the key store of store.DataDir for Config.Keys, with the keys of its feeds.json moved into it
+// once. The caller holds the folder's lock: it is the only one writing the keys. What can't be read is logged,
+// and the store then has the environment's keys only.
+func OpenKeys() *keys.Keys {
+	k, err := keys.Open(keys.Options{DataDir: store.DataDir, ID: instance.DirID(store.DataDir)})
 	if err != nil {
 		log.Printf("%v", err)
 	}
-	providers.SetKeys(k)
-	return k
-}
-
-// openKeys is New's: the keys, with those of data/feeds.json moved into them once. The process holds the
-// folder's lock by now.
-func (s *Server) openKeys() {
-	k := s.cfg.Keys
-	if k == nil {
-		k = OpenKeys(keys.Options{DataDir: store.DataDir, ID: s.dataDirID})
-	} else {
-		providers.SetKeys(k)
-	}
-	s.sources = NewSources(k)
-	providers.SetRefCache(filepath.Join(store.DataDir, "cache", "ref"), true)
 	moved, err := keys.ImportFeeds(k, store.DataDir)
 	if err != nil {
 		log.Printf("%v", err)
@@ -289,6 +276,19 @@ func (s *Server) openKeys() {
 		log.Printf("moved the keys in feeds.json (%s) into %s. The old file is feeds.json.imported: it still has them, and you can delete it",
 			strings.Join(moved, ", "), backendName(k.Backend()))
 	}
+	return k
+}
+
+// useKeys is New's: the providers read the process's keys, and with them it may write the providers' catalogues.
+// Without a store there are the environment's keys, and nothing is written.
+func (s *Server) useKeys() {
+	k := s.cfg.Keys
+	if k == nil {
+		k, _ = keys.Open(keys.Options{})
+	}
+	providers.SetKeys(k)
+	providers.SetRefCache(filepath.Join(store.DataDir, "cache", "ref"), s.cfg.Keys != nil)
+	s.sources = NewSources(k)
 	s.OnHealth(func(h map[string]any) {
 		ks := map[string]any{"backend": k.Backend()}
 		if err := k.Err(); err != nil {

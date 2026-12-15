@@ -55,7 +55,8 @@ type Config struct {
 	// ShowCode tells the owner of a new pairing code, which a browser on another machine types to be
 	// let in. nil logs it.
 	ShowCode func(code string, until time.Time)
-	// Keys is the process's key store; nil makes New open the data folder's.
+	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
+	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
 }
 
@@ -122,7 +123,7 @@ func New(cfg Config) *Server {
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 	}
-	s.openKeys() // before the areas: the alert checker they start asks the sources
+	s.useKeys() // before the areas: the alert checker they start asks the sources
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -177,6 +178,10 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	select {
 	case <-checker:
 	case <-ctx.Done():
+	}
+	if s.cfg.Keys != nil {
+		s.cfg.Keys.Close()
+		providers.SetRefCache("", false)
 	}
 	if s.cfg.Usage != nil {
 		if err := s.cfg.Usage.Close(); err != nil {

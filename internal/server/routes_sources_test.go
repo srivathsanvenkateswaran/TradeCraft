@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/store"
@@ -33,8 +35,11 @@ func sourcesServer(t *testing.T, fn upstream) *Server {
 	t.Helper()
 	old, offline := httpx.Client.Transport, httpx.Offline
 	httpx.Client.Transport, httpx.Offline = fn, false
-	s := pairServer(t)
+	oldDir := store.DataDir
+	store.DataDir = t.TempDir()
+	s := reopen(t, OpenKeys())
 	t.Cleanup(func() {
+		store.DataDir = oldDir
 		httpx.Client.Transport, httpx.Offline = old, offline
 		for _, p := range providers.All() {
 			providers.KeyChanged(p.ID())
@@ -321,7 +326,7 @@ func TestTheServerImportsFeedsOnce(t *testing.T) {
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
-	s := reopen(t)
+	s := reopen(t, OpenKeys())
 	defer providers.SetKeys(nil)
 	a := rowsOf(t, &host, s)
 	i := slices.IndexFunc(a.Rows, func(r SourceRow) bool { return r.ID == "oanda" })
@@ -353,5 +358,52 @@ func TestTheProxyIsNoSource(t *testing.T) {
 	}
 	if v, _, _ := s.sources.keys.Get("proxy", "password"); v != madeUp {
 		t.Error("it changed")
+	}
+}
+
+// A server that wasn't given a key store leaves the data folder alone, as one without the counts' file does.
+func TestAServerWithoutKeysLeavesTheFolderAlone(t *testing.T) {
+	old := store.DataDir
+	store.DataDir = t.TempDir()
+	defer func() { store.DataDir = old }()
+	feeds := filepath.Join(store.DataDir, "feeds.json")
+	os.WriteFile(feeds, []byte(`{"oanda":{"token":"`+madeUp+`"}}`), 0o644)
+	s := reopen(t)
+	if w := host.do(s, "PUT", "/api/sources/finnhub", `{"fields":{"key":"`+madeUp+`"}}`, "x-qt", "1"); w.Code != 500 || strings.Contains(w.Body.String(), madeUp) {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(feeds); err != nil {
+		t.Errorf("feeds.json was moved: %v", err)
+	}
+	if files, _ := filepath.Glob(filepath.Join(store.DataDir, "secrets.json*")); len(files) > 0 {
+		t.Errorf("wrote %q", files)
+	}
+}
+
+// The programs open the keys under the folder's lock, and Stop closes them before it frees the folder.
+func TestStopClosesTheKeys(t *testing.T) {
+	old := store.DataDir
+	store.DataDir = t.TempDir()
+	defer func() { store.DataDir = old; providers.SetKeys(nil) }()
+	w, err := instance.Acquire(store.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := OpenKeys()
+	s := New(Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, Keys: k})
+	if err := k.Set("fred", map[string]string{"key": madeUp}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := providers.KeyValue("fred", "key"); v != madeUp {
+		t.Error("the providers don't read the program's keys")
+	}
+	if err := s.Stop(&http.Server{Handler: s}, w); err != nil {
+		t.Fatal(err)
+	}
+	if k.Set("fred", map[string]string{"key": "later"}) == nil {
+		t.Error("the keys are written after Stop")
+	}
+	if dir, writable := providers.RefCache(); writable {
+		t.Errorf("catalogues are still written to %s", dir)
 	}
 }

@@ -111,6 +111,9 @@ type Keys struct {
 
 	writing sync.Mutex // one Set or Remove at a time, taken before mu
 
+	saving sync.Mutex // one write of the file, taken after mu
+	closed bool       // Close has run (under saving)
+
 	mu      sync.Mutex
 	now     func() time.Time
 	doc     *secrets // secrets.json as it was last read or written
@@ -444,6 +447,15 @@ func (k *Keys) Providers() []string {
 		set[p] = true
 	}
 	return slices.Sorted(maps.Keys(set))
+}
+
+// Close ends writing: the process is about to free the data folder for the next one. Keys are still read, and a
+// Set or Remove fails from here on. It doesn't wait for one that waits for the user; a write of the file that is
+// under way ends first.
+func (k *Keys) Close() {
+	k.saving.Lock()
+	k.closed = true
+	k.saving.Unlock()
 }
 
 // Reload forgets what was read, so that the next Get asks the store again.

@@ -226,11 +226,12 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		return nil, err
 	}
 	// Before the server's alert checker and the shell's first load reach out.
-	k := server.OpenKeys(keys.Options{DataDir: home.DataDir, ID: instance.DirID(home.DataDir)})
+	k := server.OpenKeys()
 	badProxy := applySavedProxy(home.DataDir, k)
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
+		k.Close()
 		writer.Release()
 		return nil, err
 	}

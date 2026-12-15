@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fileOnly(t *testing.T, dir string) *Keys {
@@ -170,5 +171,51 @@ func TestAFileKeyMovesWhenSetAgain(t *testing.T) {
 	}
 	if v, _, _ := k.Get("fred", "key"); v != "in-the-store" {
 		t.Errorf("Get gives %q", v)
+	}
+}
+
+// Once the process is about to free the folder, nothing of it writes there, a Set that was waiting for the user
+// included.
+func TestNothingIsWrittenAfterClose(t *testing.T) {
+	dir := t.TempDir()
+	k := fileOnly(t, dir)
+	if err := k.Set("fred", map[string]string{"key": "before"}); err != nil {
+		t.Fatal(err)
+	}
+	k.Close()
+	if k.Set("fred", map[string]string{"key": "after"}) == nil || k.Remove("fred") == nil {
+		t.Error("no error")
+	}
+	if v, _, _ := k.Get("fred", "key"); v != "before" {
+		t.Errorf("Get gives %q", v)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	k.Set("fred", map[string]string{"key": "after"})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the folder is there again")
+	}
+
+	// In the middle of a Set: what it had written last lists the item, so it can be removed at the next start.
+	f := withFake(t)
+	dir = t.TempDir()
+	k = open(t, dir)
+	asked, unlock := make(chan struct{}), make(chan struct{})
+	f.set = func(string) error { close(asked); <-unlock; return nil }
+	done := make(chan error, 1)
+	go func() { done <- k.Set("fred", map[string]string{"key": "late"}) }()
+	<-asked
+	closed := make(chan struct{})
+	go func() { k.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close waits for the user")
+	}
+	close(unlock)
+	<-done
+	if v, _, _ := open(t, dir).Get("fred", "key"); v != "late" {
+		t.Errorf("the next start has %q", v)
 	}
 }

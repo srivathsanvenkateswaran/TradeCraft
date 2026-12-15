@@ -171,6 +171,9 @@ func (k *Keys) writable() error {
 	return k.broken
 }
 
+// errClosed is a write after Close.
+var errClosed = errors.New("TradeCraft is stopping, so nothing was stored")
+
 var tempSeq atomic.Int64
 
 // rename is os.Rename; a test makes it fail.
@@ -182,6 +185,11 @@ func (k *Keys) write(doc *secrets) error {
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return errors.New(File + " couldn't be written")
+	}
+	k.saving.Lock()
+	defer k.saving.Unlock()
+	if k.closed {
+		return errClosed
 	}
 	file := k.file()
 	// What a crash in the middle of a write left has keys in it. The caller holds the folder's lock, so it is
