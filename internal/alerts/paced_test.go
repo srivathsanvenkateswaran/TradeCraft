@@ -1,6 +1,7 @@
 package alerts_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -170,5 +172,100 @@ func TestWhereAMessageGoes(t *testing.T) {
 	body, _ := alerts.WebhookBody("https://hooks.slack-gov.com/services/T/B/x", "<b> & @here", nil, nil)
 	if got, _ := backtest.Marshal(body); string(got) != `{"text":"&lt;b&gt; &amp; @here"}` {
 		t.Errorf("Slack for government: %s", got)
+	}
+}
+
+// A watchlist that grows, which a paired browser can make it do through the saved state, doesn't hold back the
+// owner's other alerts to the same address: watchlist alerts have a pace of their own.
+func TestAWatchlistCantHoldBackOtherAlerts(t *testing.T) {
+	m := setup(t)
+	now := time.Unix(1_800_000_000, 0)
+	m.Now = func() time.Time { return now }
+	st, err := state.Open(store.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	m.UseState(st)
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got.Add(1) }))
+	defer srv.Close()
+	hook := `"trigger":"oncePerBar","webhook":"` + srv.URL + `/hook"`
+	add(t, m, `{"watchlist":"Long","tf":"1D","left":"close","op":">","right":1,`+hook+`}`)
+	mine := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,`+hook+`}`)
+	var symbols []string
+	for i := range 200 {
+		symbols = append(symbols, fmt.Sprintf("%q", fmt.Sprint("S", i)))
+	}
+	saveLists(t, st, `{"Long":[`+strings.Join(symbols, ",")+`]}`)
+	evaluate(t, m)
+	if v, _ := firedFor(m, mine)[0].Get("webhook"); v != "sent" {
+		t.Errorf("the owner's alert beside a long watchlist: %q", v)
+	}
+	if got.Load() != 151 {
+		t.Errorf("%d were sent, %d fired", got.Load(), len(m.History()))
+	}
+}
+
+// A paired browser that only stops or restarts the owner's alert doesn't move it into the paired browsers' pace.
+func TestAPairedStopLeavesTheOwnersAlert(t *testing.T) {
+	m := setup(t)
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1}`)
+	for _, patch := range []string{`{"active":false,"lastBar":null,"lastBars":{}}`, `{"active":true}`} {
+		if _, err := m.UpdateAs(id(a), obj(t, patch), alerts.Paired); err != nil || paired(m, a) {
+			t.Errorf("%s: marked %v (%v)", patch, paired(m, a), err)
+		}
+	}
+	m.UpdateAs(id(a), obj(t, `{"message":"theirs"}`), alerts.Paired)
+	if m.UpdateAs(id(a), obj(t, `{"active":false}`), alerts.Paired); !paired(m, a) {
+		t.Error("a paired browser's stop took the mark off")
+	}
+}
+
+// lastBars, which the server writes itself, one key for each symbol of a watchlist, doesn't count towards the
+// size; a patch can only empty it.
+func TestLastBarsAreTheServers(t *testing.T) {
+	m := setup(t)
+	var last []string
+	for i := range 4000 {
+		last = append(last, fmt.Sprintf(`"SYMBOL%d":1800000000`, i))
+	}
+	saved := `[{"id":"a","watchlist":"Long","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBarClose","active":true,"lastBars":{` + strings.Join(last, ",") + `}}]`
+	if err := os.WriteFile(store.Path("alerts"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.Load()
+	if _, err := m.Update("a", obj(t, `{"message":"long list"}`)); err != nil {
+		t.Errorf("an edit of an alert with a long lastBars: %.80v", err)
+	}
+	for _, by := range []alerts.Sender{alerts.Host, alerts.Paired} {
+		if _, err := m.UpdateAs("a", obj(t, `{"lastBars":{"X":1}}`), by); err == nil {
+			t.Errorf("%v set lastBars", by)
+		}
+	}
+	if _, err := m.Update("a", obj(t, `{"lastBars":{}}`)); err != nil {
+		t.Errorf("emptying lastBars: %v", err)
+	}
+}
+
+type answer func(*http.Request) (*http.Response, error)
+
+func (f answer) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The server's log names a webhook by its scheme and the last two labels of its host: some services have the
+// secret in the rest.
+func TestTheLogNamesOnlyTheDomain(t *testing.T) {
+	out := logged(t)
+	m := setup(t)
+	m.Client = &http.Client{Transport: answer(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+	})}
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"https://eo1a2b3c4secret.m.pipedream.net/p"}`)
+	for range 152 {
+		m.Update(id(a), obj(t, `{"lastBar":null}`))
+		evaluate(t, m)
+	}
+	if s := out.String(); strings.Contains(s, "eo1a2b3c4secret") || !strings.Contains(s, "pipedream.net") {
+		t.Errorf("the log: %s", s)
 	}
 }

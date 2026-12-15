@@ -469,7 +469,13 @@ func tooLarge(a *backtest.Object) error {
 	return nil
 }
 
+// sizeOf is how large a is as JSON, without lastBars, which the server writes itself, one key for each symbol of
+// a watchlist that fired.
 func sizeOf(a *backtest.Object) int {
+	if a.Has("lastBars") {
+		a = a.Clone()
+		a.Delete("lastBars")
+	}
 	b, err := backtest.Marshal(a)
 	if err != nil {
 		return 0
@@ -583,8 +589,8 @@ func onOff(patch *backtest.Object) bool {
 
 // UpdateAs applies a patch that by sent to an alert (its id can't change) and saves it. An alert larger than
 // MaxSize is refused when the patch makes it larger, unless it only switches it on or off, so that one saved
-// before there was a limit can be stopped and shortened. A paired browser's edit marks the alert, and one of the
-// host's takes the mark off, unless it only switches it on or off.
+// before there was a limit can be stopped and shortened. lastBars can only be emptied. A paired browser's edit
+// marks the alert, and one of the host's takes the mark off; switching it on or off leaves the mark as it is.
 func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backtest.Object, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -612,6 +618,9 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 	if err := validate(merged); err != nil {
 		return nil, err
 	}
+	if o, ok := backtest.Prop(patch, "lastBars").(*backtest.Object); ok && len(o.Keys()) > 0 {
+		return nil, bad("lastBars is written by the server: an edit can only empty it")
+	}
 	onOff := onOff(patch)
 	if err := tooLarge(merged); err != nil && !onOff && sizeOf(merged) > sizeOf(a) {
 		return nil, err
@@ -622,7 +631,7 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 	}
 	a.Set("id", id)
 	m.edits++
-	if by == Paired || was && onOff {
+	if onOff && was || !onOff && by == Paired {
 		a.Set(pairedMark, true)
 	} else {
 		a.Delete(pairedMark)
@@ -713,7 +722,7 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 	}
 	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
 		// nothing to send
-	} else if held := m.hold(backtest.String(hook), backtest.Prop(a, pairedMark) == true); held != "" {
+	} else if held := m.hold(backtest.String(hook), paceOf(a)); held != "" {
 		event.Set("webhook", held)
 	} else {
 		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -65,12 +66,36 @@ var slackText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 // One address gets up to hookBurst messages at once, and after that one every hookEvery: whatever alerts there
 // are and however they are edited, the server there isn't flooded. The burst has room for an alert on a long
-// watchlist, whose symbols can all fire on one bar. The alerts that a paired browser made or edited last have a
-// pace of their own for each address, so that they can't hold back the owner's.
+// watchlist, whose symbols can all fire on one bar. Each address has three paces: the alerts that a paired
+// browser made or edited last share one, so that they can't hold back the owner's; the owner's watchlist alerts
+// share another, as a paired browser can make a watchlist as long as it likes; and the owner's other alerts
+// have the third.
 const (
 	hookBurst = 150
 	hookEvery = 2 * time.Second
 )
+
+// paces are whose messages share a pace, with what the server's log calls them.
+type paceKind int
+
+const (
+	ownPace paceKind = iota
+	listPace
+	pairedPace
+)
+
+var paceNames = [...]string{"alerts", "alerts on a watchlist", "alerts that a paired browser made or edited"}
+
+// paceOf is the pace a's messages take.
+func paceOf(a *backtest.Object) paceKind {
+	switch {
+	case backtest.Prop(a, pairedMark) == true:
+		return pairedPace
+	case backtest.Truthy(backtest.Prop(a, "watchlist")):
+		return listPace
+	}
+	return ownPace
+}
 
 // pace is how much of its burst an address has left.
 type pace struct {
@@ -79,10 +104,10 @@ type pace struct {
 	said bool      // the logs explained why messages are held back
 }
 
-// hold takes one message to hook out of its pace, the paired browsers' one when paired, and returns "", or
-// returns what the alert log says of a message that isn't sent. The explanation is there once, until the
-// address has its whole burst again, and the server's log has it then too. Call with m.mu held.
-func (m *Manager) hold(hook string, paired bool) string {
+// hold takes one message to hook out of its pace of kind, and returns "", or returns what the alert log says of
+// a message that isn't sent. The explanation is there once, until the pace has its whole burst again, and the
+// server's log has it then too. Call with m.mu held.
+func (m *Manager) hold(hook string, kind paceKind) string {
 	now := m.now()
 	for k, p := range m.paces {
 		p.left += max(0, float64(now.Sub(p.at))/float64(hookEvery)) // the clock may have been set back
@@ -91,10 +116,7 @@ func (m *Manager) hold(hook string, paired bool) string {
 			delete(m.paces, k)
 		}
 	}
-	key, whose := "host "+hook, "alerts"
-	if paired {
-		key, whose = "paired "+hook, "alerts that a paired browser made or edited"
-	}
+	key := fmt.Sprint(int(kind), " ", hook)
 	p := m.paces[key]
 	if p == nil {
 		p = &pace{left: hookBurst, at: now}
@@ -108,13 +130,24 @@ func (m *Manager) hold(hook string, paired bool) string {
 		return "held back"
 	}
 	p.said = true
-	// Without the path and the rest, which are often a secret.
-	where := "a webhook"
-	if u, err := url.Parse(hook); err == nil && u.Host != "" {
-		where = "a webhook on " + u.Scheme + "://" + u.Host
-	}
-	log.Printf("%s got %d messages from %s in a short time, so now it gets one every %v from them. The messages over that are held back and not sent; the alert log marks them", where, hookBurst, whose, hookEvery)
+	log.Printf("a webhook on %s got %d messages from %s in a short time, so now it gets one every %v from them. The messages over that are held back and not sent; the alert log marks them", domainOf(hook), hookBurst, paceNames[kind], hookEvery)
 	return fmt.Sprintf("held back: this webhook got %d messages in a short time, so now it gets one every %v. Alerts marked held back weren't sent", hookBurst, hookEvery)
+}
+
+// domainOf is what the server's log says of a webhook's address: its scheme and the last two labels of its host.
+// The path, the rest of the host and the port stay out, as some services have the secret in them.
+func domainOf(hook string) string {
+	u, err := url.Parse(hook)
+	if err != nil || u.Hostname() == "" {
+		return "an address that can't be read"
+	}
+	host := u.Hostname()
+	if net.ParseIP(host) == nil {
+		if labels := strings.Split(strings.TrimSuffix(host, "."), "."); len(labels) > 2 {
+			host = strings.Join(labels[len(labels)-2:], ".")
+		}
+	}
+	return u.Scheme + "://" + host
 }
 
 // Send sends a webhook's request with client, and follows no redirect: the address that was set is the one
