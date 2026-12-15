@@ -132,6 +132,12 @@ func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), st
 		changed := false
 		for _, sp := range steps {
 			next := sp.Fn(slices.Clone(list))
+			// A new one for the chart's own list is written with its symbol, which the entry must know to find it.
+			for i, d := range next {
+				if d.ID != nil && scopeOf(*d.ID) == scopeChart && ownSymbol(d) == "" && indexOf(list, *d.ID) < 0 {
+					next[i] = withSymbol(d, sym)
+				}
+			}
 			if cs := drawings.Diff(list, next); len(cs) > 0 {
 				// A new drawing goes where settings.drawingsSync says; the entry names where each is kept (H1).
 				kept := map[string]drawScope{}

@@ -280,3 +280,68 @@ func TestMovingADrawingWithNoLayoutLeftKeepsIt(t *testing.T) {
 		t.Errorf("the state was\n%s\nand is\n%s", before, after)
 	}
 }
+
+// ⌘Z takes back a drawing that was just made with "Don't sync" on, and ⌘Y brings it back to the same chart,
+// however it was made: the chart's own list writes the symbol beside what was drawn.
+func TestUndoTakesBackADrawingThatIsntSynced(t *testing.T) {
+	place := func(ts *testShell) {
+		ts.armTool("trend")
+		ts.w.Click(ts.inChart(0.3, 0.6))
+		ts.w.Click(ts.inChart(0.3, 0.3))
+		ts.w.Frame()
+	}
+	for name, c := range map[string]struct {
+		make  func(ts *testShell)
+		steps int
+	}{
+		"drawn": {place, 1},
+		"in its tool's last style": {func(ts *testShell) {
+			ts.prefs.change(func(p *Prefs) bool {
+				p.Draw.Styles = map[string]ToolStyle{"trend": {Color: new("#ff0000"), Style: state.Style{Width: new(4.0)}}}
+				return true
+			})
+			place(ts)
+		}, 1},
+		"a text": {func(ts *testShell) {
+			ts.armTool("text")
+			ts.w.Click(ts.inChart(0.2, 0.5))
+			ts.w.Frame()
+			ts.w.Type("hello")
+			ts.w.Click(ts.inChart(0.1, 0.9))
+			ts.w.Frame()
+		}, 2}, // "create text" and "change text text"
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, _ := bookShell(t, `{"settings":{"drawingsSync":"off"},`+threeScopes[1:])
+			before := ts.shownIDs(0)
+			own := func() string {
+				var js string
+				ts.store.View(func(st *state.State) {
+					_, js = copyList(ts.scopeLists(st, ts.slots[0].shown.Pane, "BINANCE:BTCUSDT")[scopeChart])
+				})
+				return js
+			}
+			was := own()
+			c.make(ts)
+			made, saved := ts.shownIDs(0), own()
+			if len(made) != len(before)+1 || saved == was {
+				t.Fatalf("the chart shows %v, it had %v", made, before)
+			}
+			for range c.steps {
+				ts.undoKey()
+			}
+			if got := ts.shownIDs(0); !slices.Equal(got, before) || own() != was {
+				t.Errorf("after ⌘Z the chart shows %v, want %v", got, before)
+			}
+			for range c.steps {
+				ts.redoKey()
+			}
+			if got := ts.shownIDs(0); !slices.Equal(got, made) || own() != saved {
+				t.Errorf("after ⌘Y the chart shows %v, want %v; its own list is %s, was %s", got, made, own(), saved)
+			}
+			if len(ts.shownIDs(1)) != 2 {
+				t.Errorf("the other chart shows %v", ts.shownIDs(1))
+			}
+		})
+	}
+}
