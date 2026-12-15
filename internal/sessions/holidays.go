@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -250,20 +251,44 @@ func newBSE() *spec {
 
 // ---- CME Globex -------------------------------------------------------------------------------------
 
-// CME: Sunday 17:00 to Friday 16:00 Central, with a break from 16:00 to 17:00 each day (equity index
-// futures, 18:00 to 17:00 New York with the break at 17:00). CME's own pages (cmegroup.com/trading-hours,
-// the holiday calendar and the contract specifications) did not answer when read, so the week is from
-// search results that quote them (read 2026-12-15) and the holiday days are not in the package at all: the
-// answer is Known false. CME's holidays differ by product, and its early closes are announced about two
-// weeks ahead.
+// CME: Sunday 17:00 to Friday 16:00 Central, with a break from 16:00 to 17:00 each day (equity index futures,
+// 18:00 to 17:00 New York; gold and silver have the same week). CME's own pages (cmegroup.com/trading-hours, the
+// holiday calendar and the contract specifications) did not answer when read, so the week is from search
+// results that quote them (read 2026-12-15 and 2026-12-16).
+//
+// CME has no holiday table here. CME decides the hours of a holiday by product and announces them about two
+// weeks ahead, and the only page found that lists them by product is a broker's, which this package doesn't
+// take dates from. So CME is Unknown (Known false) on its likely holidays: every day within one of a US market
+// holiday or early close of the NYSE table, and 24 December to 2 January, and on every day of a year the NYSE
+// table does not cover. Elsewhere it answers from the regular week. To fill it in, a person copies from
+// https://www.cmegroup.com/trading-hours (see docs/data-sources.md): for each holiday its halt and reopening
+// times in Central, as `special` days, and adds the year to Years.
 func newCME() *spec {
-	s := &spec{id: "CME", tz: "America/Chicago", loc: loc("America/Chicago")}
+	s := &spec{id: "CME", tz: "America/Chicago", loc: loc("America/Chicago"), anchor: hm(17, 0)}
 	day := []seg{{0, hm(16, 0), Open}, {hm(17, 0), hm(24, 0), Open}}
 	for d := time.Monday; d <= time.Thursday; d++ {
 		s.week[d] = day
 	}
 	s.week[time.Friday] = []seg{{0, hm(16, 0), Open}}
 	s.week[time.Sunday] = []seg{{hm(17, 0), hm(24, 0), Open}}
+	s.knownFn = func(l time.Time) bool {
+		if !slices.Contains(us.cal.Years, l.Year()) {
+			return false
+		}
+		if (l.Month() == time.December && l.Day() >= 24) || (l.Month() == time.January && l.Day() <= 2) {
+			return false
+		}
+		for off := -1; off <= 1; off++ {
+			k := l.AddDate(0, 0, off).Format(time.DateOnly)
+			if _, hol := us.holidays[k]; hol {
+				return false
+			}
+			if _, early := us.special[k]; early {
+				return false
+			}
+		}
+		return true
+	}
 	return s
 }
 
@@ -496,13 +521,43 @@ func newASX() *spec {
 // ---- Forex ------------------------------------------------------------------------------------------
 
 // Forex is open from Sunday 17:00 to Friday 17:00 New York time, as the project's brief gives it; there is no
-// exchange to read it from, and brokers differ on the holidays.
+// exchange to read it from. Brokers differ on the holidays. OANDA's page
+// (https://www.oanda.com/us-en/trading/holiday-trading-hours, read 2026-12-16) has forex close at 16:59 on 24
+// and 31 December and open late at 17:05 on 25 December and 1 January (Eastern Time), and the same in 2026 with
+// 25 December and 1 January 2027 "Closed"; that rule is applied in every year, and those two days are not
+// Known: the answer there is Unknown, and the regular hours are the week's.
 func newForex() *spec {
-	s := &spec{id: "FX", tz: "America/New_York", loc: loc("America/New_York"), free: true}
+	s := &spec{id: "FX", tz: "America/New_York", loc: loc("America/New_York"), anchor: hm(17, 0)}
 	for d := time.Monday; d <= time.Thursday; d++ {
 		s.week[d] = []seg{{0, hm(24, 0), Open}}
 	}
 	s.week[time.Friday] = []seg{{0, hm(17, 0), Open}}
 	s.week[time.Sunday] = []seg{{hm(17, 0), hm(24, 0), Open}}
+	s.knownFn = func(l time.Time) bool {
+		return !((l.Month() == time.December || l.Month() == time.January) && l.Day() == map[time.Month]int{time.December: 25, time.January: 1}[l.Month()])
+	}
+	s.dayFn = func(d time.Time, base []seg) []seg {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			return base
+		}
+		var out []seg
+		switch {
+		case d.Month() == time.December && d.Day() == 25, d.Month() == time.January && d.Day() == 1: // shut until 17:00
+			for _, g := range base {
+				if g.to > hm(17, 0) {
+					out = append(out, seg{max(g.from, hm(17, 0)), g.to, g.st})
+				}
+			}
+			return out
+		case d.Month() == time.December && (d.Day() == 24 || d.Day() == 31): // closes at 17:00
+			for _, g := range base {
+				if g.from < hm(17, 0) {
+					out = append(out, seg{g.from, min(g.to, hm(17, 0)), g.st})
+				}
+			}
+			return out
+		}
+		return base
+	}
 	return s
 }

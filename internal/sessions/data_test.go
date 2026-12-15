@@ -61,7 +61,7 @@ func TestLondonEveryYearOfThePlan(t *testing.T) {
 		{"2028 Summer", utc(2028, 8, 28, 10, 0), Holiday, utc(2028, 8, 29, 7, 0)},
 		{"2028 Christmas half day", utc(2028, 12, 22, 12, 30), Closed, utc(2028, 12, 27, 8, 0)},
 		{"2028 Boxing Day", utc(2028, 12, 26, 10, 0), Holiday, utc(2028, 12, 27, 8, 0)},
-		{"2028 New Year's Eve half day", utc(2028, 12, 29, 12, 30), Closed, utc(2029, 1, 2, 8, 0)},
+		{"2028 New Year's Eve half day", utc(2028, 12, 29, 12, 30), Closed, utc(2029, 1, 1, 0, 0)},
 	})
 	for _, y := range []int{2025, 2026, 2027, 2028} {
 		if !ex.Known(utc(y, 6, 1, 0, 0)) {
@@ -103,14 +103,14 @@ func TestTokyoHolidaysFromJPXsRule(t *testing.T) {
 		utc(2025, 11, 24, 3, 0), utc(2025, 12, 31, 3, 0), utc(2026, 1, 2, 3, 0), utc(2026, 5, 6, 3, 0), utc(2026, 9, 22, 3, 0),
 		utc(2026, 12, 31, 3, 0), utc(2027, 3, 22, 3, 0), utc(2027, 5, 3, 3, 0), utc(2027, 12, 31, 3, 0),
 	} {
-		if st, _ := ex.StatusAt(d); st != Holiday {
-			t.Errorf("%s is %q, want Holiday", d.Format(time.DateOnly), st)
+		if st := ex.StatusAt(d); st.State != Holiday {
+			t.Errorf("%s is %q, want Holiday", d.Format(time.DateOnly), st.State)
 		}
 	}
 	// Open: the Saturday-holiday's neighbours and ordinary days.
 	for _, d := range []time.Time{utc(2025, 1, 6, 1, 0), utc(2026, 1, 5, 1, 0), utc(2027, 4, 26, 1, 0), utc(2026, 5, 7, 1, 0)} {
-		if st, _ := ex.StatusAt(d); st != Open {
-			t.Errorf("%s is %q, want Open", d.Format(time.DateOnly), st)
+		if st := ex.StatusAt(d); st.State != Open {
+			t.Errorf("%s is %q, want Open", d.Format(time.DateOnly), st.State)
 		}
 	}
 	for _, y := range []int{2025, 2026, 2027} {
@@ -140,7 +140,7 @@ func TestASX(t *testing.T) {
 		// Early close, 2026-12-24 (a Thursday, AEDT): open 10:00 to 14:00.
 		{"early close day, before 14:00", utc(2026, 12, 24, 2, 59), Open, utc(2026, 12, 24, 3, 0)},
 		{"early close day, 14:00", utc(2026, 12, 24, 3, 0), Closed, utc(2026, 12, 28, 23, 0)},
-		{"2027-12-31 early", utc(2027, 12, 31, 3, 0), Closed, utc(2028, 1, 2, 23, 0)},
+		{"2027-12-31 early", utc(2027, 12, 31, 3, 0), Closed, utc(2027, 12, 31, 13, 0)},
 	})
 	if ex.ExtendedHours() {
 		t.Error("ASX has no extended hours here")
@@ -197,8 +197,8 @@ func TestCryptoExchangesAreThePrograms(t *testing.T) {
 
 func TestDerivSyntheticIndicesAreAlwaysOpen(t *testing.T) {
 	for _, id := range []string{"DERIV:R_100", "DERIV:1HZ100V", "DERIV:BOOM1000", "DERIV:CRASH500", "DERIV:JD50", "DERIV:STPRNG", "DERIV:RDBULL"} {
-		if st, _ := For(id).StatusAt(utc(2026, 12, 25, 12, 0)); st != Open {
-			t.Errorf("%s: %q", id, st)
+		if st := For(id).StatusAt(utc(2026, 12, 25, 12, 0)); st.State != Open || !st.Known {
+			t.Errorf("%s: %+v", id, st)
 		}
 	}
 	// WLD currency baskets are not synthetic indices: they follow forex's week.

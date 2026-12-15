@@ -19,7 +19,12 @@ type probe struct {
 func run(t *testing.T, ex Exchange, ps []probe) {
 	t.Helper()
 	for _, p := range ps {
-		got, next := ex.StatusAt(p.at)
+		st := ex.StatusAt(p.at)
+		got, next := st.State, st.Next
+		if got == Unknown { // an unconfirmed day: its regular hours are the answer these rows ask for
+			r := ex.RegularStatusAt(p.at)
+			got, next = r.State, r.Next
+		}
 		if got != p.want {
 			t.Errorf("%s: at %s state %q, want %q", p.name, p.at.Format(time.RFC3339), got, p.want)
 		}
@@ -175,7 +180,7 @@ func TestFrankfurtAcrossDaylightSaving(t *testing.T) {
 		{"Tuesday after: 09:00 CEST is 07:00Z", utc(2027, 3, 30, 7, 0), Open, utc(2027, 3, 30, 15, 30)},
 		{"Monday after fall (10-31): 09:00 CET is 08:00Z", utc(2027, 11, 1, 8, 0), Open, utc(2027, 11, 1, 16, 30)},
 		{"Christmas Eve 2027 has no trading", utc(2027, 12, 24, 10, 0), Holiday, utc(2027, 12, 27, 8, 0)},
-		{"New Year's Eve 2027", utc(2027, 12, 31, 10, 0), Holiday, utc(2028, 1, 3, 8, 0)},
+		{"New Year's Eve 2027", utc(2027, 12, 31, 10, 0), Holiday, utc(2027, 12, 31, 23, 0)},
 	})
 }
 
@@ -212,8 +217,8 @@ func TestFuturesTradeOvernightWithADailyBreak(t *testing.T) {
 		{"Sunday 22:00Z opens", utc(2026, 3, 8, 22, 0), Open, utc(2026, 3, 9, 21, 0)},
 		{"Monday break in CDT", utc(2026, 3, 9, 21, 0), Closed, utc(2026, 3, 9, 22, 0)},
 	})
-	if ex.Known(utc(2026, 3, 2, 0, 0)) {
-		t.Error("CME's holidays are not in the package")
+	if !ex.Known(utc(2026, 3, 2, 18, 0)) || ex.Known(utc(2026, 12, 25, 18, 0)) {
+		t.Error("CME: an ordinary March day is known, Christmas Day is not")
 	}
 	for _, id := range []string{"CME_MINI:NQ1!", "COMEX:GC1!", "YAHOO:NQ=F"} {
 		if For(id).ID() != "CME" {
@@ -247,9 +252,9 @@ func TestCryptoIsAlwaysOpen(t *testing.T) {
 	for _, id := range []string{"BINANCE:BTCUSDT", "BINANCE:BTCUSDT.P", "COINBASE:BTC-USD"} {
 		ex := For(id)
 		for _, at := range []time.Time{utc(2026, 12, 25, 12, 0), utc(2026, 12, 12, 3, 0), utc(2027, 3, 14, 7, 0), utc(2040, 1, 1, 0, 0)} {
-			st, next := ex.StatusAt(at)
-			if st != Open || !next.IsZero() {
-				t.Errorf("%s at %v: %q next %v", id, at, st, next)
+			st := ex.StatusAt(at)
+			if st.State != Open || !st.Next.IsZero() || !st.Known || !st.NextKnown {
+				t.Errorf("%s at %v: %+v", id, at, st)
 			}
 		}
 		if !ex.Known(utc(2040, 1, 1, 0, 0)) || ex.ExtendedHours() || !ex.HasHours() {
@@ -275,8 +280,8 @@ func TestForReadsOurIds(t *testing.T) {
 			t.Errorf("For(%q) = %q, want %q", id, ex.ID(), want)
 		}
 		if want == "" {
-			if st, next := ex.StatusAt(utc(2026, 12, 9, 15, 0)); st != "" || !next.IsZero() || ex.HasHours() || ex.ExtendedHours() || ex.TZ() != "" {
-				t.Errorf("%q should say nothing: %q %v", id, st, next)
+			if st := ex.StatusAt(utc(2026, 12, 9, 15, 0)); st.State != Unknown || !st.Next.IsZero() || st.Known || st.NextKnown || ex.HasHours() || ex.ExtendedHours() || ex.TZ() != "" {
+				t.Errorf("%q should say nothing: %+v", id, st)
 			}
 		}
 	}
@@ -290,8 +295,11 @@ func TestAYearPastTheTableHasNoHolidays(t *testing.T) {
 	// Christmas 2029 is a Tuesday and Independence Day 2029 a Wednesday: the table ends in 2028, so they read as
 	// ordinary days, and Known says the answer isn't confirmed.
 	for _, at := range []time.Time{utc(2029, 12, 25, 15, 0), utc(2029, 7, 4, 15, 0)} {
-		if st, _ := ex.StatusAt(at); st != Open {
-			t.Errorf("%v: %q, want Open", at, st)
+		if st := ex.StatusAt(at); st.State != Unknown {
+			t.Errorf("%v: %q, want Unknown", at, st.State)
+		}
+		if st := ex.RegularStatusAt(at); st.State != Open {
+			t.Errorf("%v: regular hours say %q, want Open", at, st.State)
 		}
 		if ex.Known(at) {
 			t.Errorf("%v must not be known", at)
