@@ -51,6 +51,9 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 	}
 	var nums []string
 	for _, in := range d.Inputs {
+		if sp.ID == "hv" && in.Key == "weekly" {
+			continue // what 365 becomes on weekly charts is in the settings only
+		}
 		if in.Type == "source" {
 			if src := sourceOf(sp, in); sources && !strings.HasPrefix(src, "ind:") {
 				nums = append(nums, src)

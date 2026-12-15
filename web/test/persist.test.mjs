@@ -1,7 +1,8 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders, openLayoutId } from "../js/persist.js";
+import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders, openLayoutId, paneLike } from "../js/persist.js";
+import { addSymbol } from "../js/watchlist.js";
 
 const base = () => ({
   layout: "1",
@@ -19,8 +20,8 @@ test("nothing changed sends nothing", () => {
 
 test("one changed key is the whole patch", () => {
   const s = base(), sent = snapshot(s);
-  s.watchlists.Main.push("US:AAPL");
-  assert.deepEqual(changedKeys(sent, s).patch, { watchlists: { Main: ["BINANCE:BTCUSDT", "US:AAPL"] } });
+  s.layout = "2v";
+  assert.deepEqual(changedKeys(sent, s).patch, { layout: "2v" });
 });
 
 test("drawings go by symbol", () => {
@@ -43,7 +44,7 @@ test("next is the new baseline", () => {
   const s = base(), sent = snapshot(s);
   s.settings.theme = "light";
   const { patch, next } = changedKeys(sent, s);
-  assert.deepEqual(patch, { settings: { theme: "light" } });
+  assert.deepEqual(patch, { settingsChanged: { theme: "light" } });
   assert.equal(changedKeys(next, s).patch, null);
 });
 
@@ -65,10 +66,30 @@ test("drawings that are null or missing", () => {
 
 // ---------- Saver ----------
 
-// Merges a patch as the server's Store.Patch does.
+// Merges a patch as the server's Store.Patch does, on a state without layouts.
 function merge(stored, patch) {
+  const set = (obj, changed) => {
+    for (const [k, v] of Object.entries(changed)) {
+      if (v === null) delete obj[k];
+      else obj[k] = v;
+    }
+  };
   for (const [k, v] of Object.entries(patch)) {
-    if (k !== "drawings" || !v) stored[k] = v;
+    if (k === "settingsChanged") set((stored.settings ||= {}), v);
+    else if (k === "settingsKeysChanged") for (const [m, fields] of Object.entries(v)) set(((stored.settings ||= {})[m] ||= {}), fields);
+    else if (k === "listsChanged") {
+      // What the sender took out goes, and what it added follows what is there. What it had before and
+      // has now it did nothing to, as the store's merge reads it: when that is gone, someone took it out.
+      for (const [key, lists] of Object.entries(v))
+        for (const [name, c] of Object.entries(lists)) {
+          const has = (stored[key] ||= {});
+          if (c === null) delete has[name];
+          else if (!has[name]) has[name] = c.to;
+          else has[name] = [...has[name].filter((x) => !(c.from || []).includes(x) || c.to.includes(x)), ...c.to.filter((x) => !has[name].includes(x) && !(c.from || []).includes(x))];
+        }
+    }
+    else if (k === "panesChanged") for (const [i, fields] of Object.entries(v)) set(((stored.panes ||= [])[i] ||= {}), fields);
+    else if (k !== "drawings" || !v) stored[k] = v;
     else
       for (const [sym, list] of Object.entries(v)) {
         if (list === null) delete stored.drawings[sym];
@@ -121,7 +142,7 @@ test("a save waits for more edits and sends them once", async (t) => {
   await tick(300);
   assert.equal(patches.length, 0);
   await tick(100);
-  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v", settings: { theme: "light" } }]);
+  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v", settingsChanged: { theme: "light" } }]);
   patches[0].ok();
   await settle();
   saver.changed();
@@ -231,7 +252,7 @@ test("an edit after a failed PATCH goes with what failed", async (t) => {
   state.settings.theme = "light";
   saver.changed();
   await tick(400);
-  assert.deepEqual(patches[1].body, { layout: "2v", settings: { theme: "light" } });
+  assert.deepEqual(patches[1].body, { layout: "2v", settingsChanged: { theme: "light" } });
   patches[1].fail();
   await settle();
   assert.equal(errors.length, 2, "the new edit isn't saved either, so it is said again");
@@ -282,13 +303,13 @@ test("leaving during a PATCH sends only what came after it", async (t) => {
   state.settings.theme = "light";
   saver.changed();
   assert.equal(saver.leave(), true);
-  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v" }, { settings: { theme: "light" } }]);
+  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v" }, { settingsChanged: { theme: "light" } }]);
   // The page stays after all, and both fail.
   patches[0].fail();
   patches[1].fail();
   await settle();
   await tick(10000);
-  assert.deepEqual(patches[2].body, { layout: "2v", settings: { theme: "light" } });
+  assert.deepEqual(patches[2].body, { layout: "2v", settingsChanged: { theme: "light" } });
 });
 
 test("leaving while the save asks the server first", async (t) => {
@@ -386,7 +407,7 @@ test("defaults that the server needs are sent without an edit", async (t) => {
   saver.assume("activeWatchlist", state.activeWatchlist);
   saver.unsaved("watchlists", "activeWatchlist");
   await tick(400);
-  assert.deepEqual(patches.map((p) => p.body), [{ watchlists: { Main: ["US:AAPL"] }, activeWatchlist: "Main" }]);
+  assert.deepEqual(patches.map((p) => p.body), [{ activeWatchlist: "Main", listsChanged: { watchlists: { Main: { to: ["US:AAPL"] } } } }]);
   patches[0].ok();
   await settle();
   saver.changed();
@@ -437,8 +458,10 @@ test("a save that was asking doesn't send beside the PATCH of leaving", async (t
 });
 
 test("which servers get this page's changes", () => {
-  const health = { app: "tradecraft", dataDir: "/d", dataDirId: "d1", drawingsBySymbol: true, drawingsRev: true };
+  const health = { app: "tradecraft", dataDir: "/d", dataDirId: "d1", drawingsBySymbol: true, drawingsRev: true, stateChanges: true, patchNumbers: true };
   checkServer(health, "d1");
+  // One that would store settingsChanged and panesChanged as keys of the state, and change nothing else.
+  assert.throws(() => checkServer({ ...health, stateChanges: undefined }, "d1"), /earlier version/);
   // One that replaces a symbol's drawings whatever the page merged them with.
   assert.throws(() => checkServer({ ...health, drawingsRev: undefined }, "d1"), /earlier version/);
   checkServer({ ...health, dataDir: "/link-to-d" }, "d1");
@@ -511,7 +534,8 @@ test("the browser's saver sends nothing for layouts it didn't change", async (t)
   a.state.panes[1].tf = "1h";
   a.saver.changed();
   await a.tick(400);
-  assert.deepEqual(Object.keys(a.patches[0].body).sort(), ["panes", "watchlists"]);
+  const main = a.state.watchlists.Main;
+  assert.deepEqual(a.patches[0].body, { listsChanged: { watchlists: { Main: { from: main.slice(0, -1), to: main } } }, panesChanged: { 1: { tf: "1h" } } });
   a.patches[0].ok();
   await settle();
   // The layouts, the templates and the id of the open layout are as they were, key for key.
@@ -528,46 +552,23 @@ test("the browser's saver keeps a pane's heights and look.utc", async (t) => {
   a.state.panes[0].tf = "15m";
   a.saver.changed();
   await a.tick(400);
-  const pane = a.patches[0].body.panes[0];
+  // It sends the field it changed, and the server's chart keeps the rest.
+  assert.deepEqual(a.patches[0].body, { panesChanged: { 0: { tf: "15m" } } });
+  a.patches[0].ok();
+  await settle();
+  const pane = server.panes[0];
   const was = layoutsFixture().panes[0];
   assert.deepEqual(pane, { ...was, tf: "15m" });
   assert.deepEqual(pane.heights, { "": 1, r1: 0.4 });
   assert.equal(pane.look.utc, false);
   assert.deepEqual(pane.compareOpts, was.compareOpts);
-  assert.deepEqual(pane.indicators[0].styles, was.indicators[0].styles);
-});
-
-test("the browser names the layout it loaded", () => {
-  assert.deepEqual(layoutHeaders(layoutsFixture()), { "X-TradeCraft-Layout": "k3J9xQ2a" });
-  // A header holds no more than ASCII, so an id from elsewhere is escaped.
-  assert.deepEqual(layoutHeaders({ layoutId: "é, ü", layouts: { "é, ü": {} } }), { "X-TradeCraft-Layout": "%C3%A9%2C%20%C3%BC" });
-  // A state without layouts names none, and its charts are saved as ever.
-  for (const state of [base(), { layoutId: null }, { layoutId: 7 }, { layoutId: "A" }, { layoutId: "A", layouts: {} }, { layoutId: "A", layouts: [] },
-    { layoutId: "A", layouts: { A: 7, B: null, C: [] } }, undefined])
-    assert.deepEqual(layoutHeaders(state), {});
-});
-
-// The server's rule for a layoutId that names no layout (internal/state, OpenLayoutID), whose mirror the
-// page then shows: the layout opened last, and of several the one with the smallest id.
-test("the layout the browser loaded when layoutId names none", () => {
-  const panes = { panes: [] };
-  for (const [state, want] of [
-    [{ layoutId: "gone", layouts: { A: { ...panes, opened: 5 }, B: { ...panes, opened: 9 }, C: panes } }, "B"],
-    [{ layouts: { C: panes, A: panes, B: panes } }, "A"],
-    [{ layoutId: 7, layouts: { C: { ...panes, opened: 3 }, odd: 1, B: { ...panes, opened: 3 }, A: { ...panes, opened: 1 } } }, "B"],
-    [{ layoutId: "B", layouts: { A: { ...panes, opened: 9 }, B: panes } }, "B"],
-    [{ layoutId: "odd", layouts: { odd: 1, "é": panes, z: panes, Z: { opened: "9" } } }, "Z"],
-  ]) {
-    assert.equal(openLayoutId(state), want);
-    assert.deepEqual(layoutHeaders(state), { "X-TradeCraft-Layout": want });
-  }
 });
 
 test("a 409 for the layout says to reload, and the page goes on saving all but its charts", async (t) => {
   const state = layoutsFixture();
   const patches = [], errors = [];
   const refusal = () => Object.assign(new Error("the layout was opened elsewhere; reload to go on"), { status: 409, staleLayout: true });
-  const charts = (patch) => ["layout", "panes", "active"].some((k) => Object.hasOwn(patch, k));
+  const charts = (patch) => ["layout", "panes", "panesChanged", "active"].some((k) => Object.hasOwn(patch, k));
   const saver = new Saver({
     state,
     ready: async () => {},
@@ -587,8 +588,8 @@ test("a 409 for the layout says to reload, and the page goes on saving all but i
   // The refused PATCH changed nothing, so the watchlists go again at once, without the charts.
   await tick(0);
   assert.equal(patches.length, 2);
-  assert.deepEqual(Object.keys(patches[0]).sort(), ["panes", "watchlists"]);
-  assert.deepEqual(patches[1], { watchlists: state.watchlists });
+  assert.deepEqual(Object.keys(patches[0]).sort(), ["listsChanged", "panesChanged"]);
+  assert.deepEqual(patches[1], { listsChanged: patches[0].listsChanged });
   // The charts aren't tried again, however long the page stays.
   await tick(5000);
   await tick(60000);
@@ -607,7 +608,7 @@ test("a 409 for the layout says to reload, and the page goes on saving all but i
   saver.changed();
   await tick(400);
   assert.equal(patches.length, 3);
-  assert.deepEqual(patches[2], { settings: state.settings });
+  assert.deepEqual(patches[2], { settingsChanged: { theme: "light" } });
   assert.equal(errors.length, 1);
   // Leaving has nothing left to send but the charts, which a reload is for.
   assert.equal(saver.leave(), true);
@@ -660,4 +661,343 @@ test("a refusal for the layout comes after another failure of the same edits", a
   assert.deepEqual(errors, ["no server", "reload to go on"]);
   await tick(60000);
   assert.deepEqual(errors, ["no server", "reload to go on"]);
+});
+
+// ---------- only what changed in the settings and in a chart ----------
+
+// Finding 1 of the state audit. The desktop app writes into the settings and into every chart what this page
+// keeps without reading it. The page's copy is as old as its tab, so it sends the members and the fields that
+// its user changed, and no whole value that would take back what the desktop app did since.
+test("a changed setting goes alone, and a removed one as null", () => {
+  const s = { ...base(), settings: { theme: "dark", bars: 3000, look: { grid: "both" }, autosave: false } };
+  const sent = snapshot(s);
+  s.settings.theme = "light";
+  delete s.settings.bars;
+  s.settings.look = { grid: "none" };
+  const { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, { settingsChanged: { theme: "light", bars: null }, settingsKeysChanged: { look: { grid: "none" } } });
+  assert.equal(changedKeys(next, s).patch, null);
+  // Replacing the object by one with the same members changes nothing.
+  s.settings = { ...s.settings };
+  assert.equal(changedKeys(next, s).patch, null);
+});
+
+test("a chart's changed fields go by its index", () => {
+  const s = { ...base(), panes: [
+    { symbol: "A", tf: "1h", indicators: [], drawings: [{ id: "own" }], heights: { "": 1 } },
+    { symbol: "B", tf: "1D", log: true },
+  ] };
+  const sent = snapshot(s);
+  s.panes[0].tf = "4h";
+  s.panes[1].symbol = "C";
+  delete s.panes[1].log;
+  const { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, { panesChanged: { 0: { tf: "4h" }, 1: { symbol: "C", log: null } } });
+  assert.equal(changedKeys(next, s).patch, null);
+});
+
+test("a smaller grid sends no charts, and a chart that comes back sends what differs from when it left", () => {
+  const s = { ...base(), layout: "2v", panes: [{ symbol: "A", tf: "1h" }, { symbol: "B", tf: "1D" }] };
+  let sent = snapshot(s);
+  // One chart: the second stays in the server's list, beyond the grid.
+  s.layout = "1";
+  s.panes = [s.panes[0]];
+  let { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, { layout: "1" });
+  sent = next;
+  // Two again, the second made anew: only what isn't as the server's second chart is.
+  s.layout = "2v";
+  s.panes = [s.panes[0], { symbol: "B", tf: "4h", indicators: [] }];
+  ({ patch, next } = changedKeys(sent, s));
+  assert.deepEqual(patch, { layout: "2v", panesChanged: { 1: { tf: "4h", indicators: [] } } });
+  // A chart that the server never had goes with all its fields.
+  s.panes.push({ symbol: "C", tf: "1W" });
+  assert.deepEqual(changedKeys(next, s).patch, { panesChanged: { 2: { symbol: "C", tf: "1W" } } });
+});
+
+test("a chart that comes back in a larger grid keeps what this page never edits", () => {
+  // The second chart has drawings of its own, pane heights, compare options and a sync tag, from the
+  // desktop app. The grid goes to one chart and back to two in one tab, and the new second chart is made
+  // from the first. The page sent null for all four, which deleted them.
+  const s = { ...base(), layout: "2v", panes: [
+    { symbol: "A", tf: "1h", indicators: [] },
+    { symbol: "B", tf: "1D", indicators: [{ id: "rsi", uid: "u" }], drawings: [{ id: "own1", type: "hline" }], heights: { u: 120 }, compareOpts: { X: {} }, syncGroup: "g" },
+  ] };
+  let sent = snapshot(s);
+  s.layout = "1";
+  s.panes = [s.panes[0]];
+  let { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, { layout: "1" });
+  sent = next;
+  s.layout = "2v";
+  s.panes = [s.panes[0], paneLike(s.panes[0], "4h")];
+  ({ patch, next } = changedKeys(sent, s));
+  assert.deepEqual(patch, { layout: "2v", panesChanged: { 1: { symbol: "A", tf: "4h", indicators: [] } } });
+  // And a second time nothing is left to send.
+  assert.equal(changedKeys(next, s).patch, null);
+});
+
+test("a chart beyond the grid at load is compared with what the server has of it", async (t) => {
+  // The file has a second chart, which the grid of one doesn't show. The page's list has the shown chart
+  // alone by the time it starts saving, so the stored chart wasn't in the snapshot: a larger grid sent the
+  // new chart's fields only, and the stored chart's compare and log scale stayed under them.
+  const server = { ...base(), layout: "1", panes: [
+    { symbol: "A", tf: "1h", indicators: [] },
+    { symbol: "B", tf: "1D", indicators: [], compare: ["X"], log: true, drawings: [{ id: "own1" }], heights: { u: 120 } },
+  ] };
+  const loaded = snapshot(server);
+  const state = structuredClone(server);
+  state.panes = [state.panes[0]]; // what the page shows
+  const patches = [];
+  const saver = new Saver({ state, loaded, ready: async () => {}, patch: async (patch) => { patches.push(structuredClone(patch)); }, onError: () => {} });
+  saver.changed();
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(patches, [], "showing fewer charts is no edit");
+  state.layout = "2v";
+  state.panes = [state.panes[0], paneLike(state.panes[0], "4h")];
+  saver.changed();
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(patches, [{ layout: "2v", panesChanged: { 1: { symbol: "A", tf: "4h", compare: null, log: null } } }]);
+});
+
+test("settings or panes that are no object and no list go whole, as a key", () => {
+  const s = { layout: "1", settings: null, panes: null };
+  const sent = snapshot(s);
+  assert.equal(changedKeys(sent, s).patch, null);
+  s.settings = { theme: "dark" };
+  s.panes = [{ symbol: "A" }];
+  // The keys are gone, and the members and fields are all new.
+  assert.deepEqual(changedKeys(sent, s).patch, { settings: null, panes: null, settingsChanged: { theme: "dark" }, panesChanged: { 0: { symbol: "A" } } });
+});
+
+test("a failed PATCH sends its settings and chart fields again, whatever they are by then", async (t) => {
+  const server = { ...base(), settings: { theme: "dark", bars: 3000 }, panes: [{ symbol: "A", tf: "1h" }] };
+  const { state, patches, saver, tick } = tab(server, t);
+  state.settings.theme = "light";
+  state.panes[0].tf = "4h";
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches[0].body, { settingsChanged: { theme: "light" }, panesChanged: { 0: { tf: "4h" } } });
+  patches[0].lost(); // it arrived, and the page doesn't know
+  await settle();
+  // The user takes both back, and changes another setting.
+  state.settings.theme = "dark";
+  state.settings.bars = 500;
+  state.panes[0].tf = "1h";
+  saver.changed();
+  await tick(5000);
+  assert.deepEqual(patches[1].body, { settingsChanged: { theme: "dark", bars: 500 }, panesChanged: { 0: { tf: "1h" } } });
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.settings, { theme: "dark", bars: 500 });
+  assert.deepEqual(server.panes, [{ symbol: "A", tf: "1h" }]);
+});
+
+test("the desktop's work in the settings and a chart survives the page's edits", async (t) => {
+  const server = layoutsFixture();
+  const a = tab(server, t);
+  // After the tab was loaded: autosave off, drawings synced in the layout, an indicator and a drawing.
+  server.settings = { ...server.settings, autosave: false, drawingsSync: "layout" };
+  server.panes[0] = { ...server.panes[0], indicators: [...(server.panes[0].indicators || []), { uid: "new", id: "rsi" }], drawings: [{ id: "own1" }] };
+  const want = structuredClone(server);
+  a.state.settings.theme = a.state.settings.theme === "light" ? "dark" : "light";
+  a.state.panes[0].tf = "15m";
+  a.saver.changed();
+  await a.tick(400);
+  a.patches[0].ok();
+  await settle();
+  want.settings.theme = a.state.settings.theme;
+  want.panes[0].tf = "15m";
+  assert.deepEqual(server, want);
+});
+
+test("a chart that the page makes for a larger grid has none of what the page doesn't edit", () => {
+  const first = { symbol: "A", tf: "1h", type: "candles", indicators: [{ uid: "u", id: "ema" }], compare: ["B"], log: true,
+    drawings: [{ id: "own" }], heights: { "": 1 }, compareOpts: { B: { scale: "price" } }, syncGroup: "g", look: { utc: true } };
+  assert.deepEqual(paneLike(first, "4h"), { symbol: "A", tf: "4h", type: "candles", indicators: [], compare: ["B"], log: true, look: { utc: true } });
+  assert.deepEqual(paneLike(undefined, "1D"), { tf: "1D", indicators: [] });
+  assert.equal(first.drawings.length, 1);
+});
+
+// ---------- what several writers share: the look, the watchlists, a state without charts ----------
+
+test("a setting that holds several goes key by key", () => {
+  const s = { ...base(), settings: { theme: "dark", look: { grid: "both", up: "#0f0", marginTop: 10 }, csv: { sep: "," } } };
+  const sent = snapshot(s);
+  s.settings.look = { grid: "none", marginTop: 10, down: "#f00" };
+  const { patch, next } = changedKeys(sent, s);
+  // marginTop, which the desktop app may have changed since this tab was loaded, isn't sent.
+  assert.deepEqual(patch, { settingsKeysChanged: { look: { grid: "none", down: "#f00", up: null } } });
+  assert.equal(changedKeys(next, s).patch, null);
+  // An object that the settings didn't have goes key by key too, and the server makes it.
+  s.settings.fresh = { a: 1 };
+  assert.deepEqual(changedKeys(next, s).patch, { settingsKeysChanged: { fresh: { a: 1 } } });
+  // What was an object and is none any more, or the other way round, goes whole.
+  s.settings.csv = "tabs";
+  delete s.settings.fresh;
+  assert.deepEqual(changedKeys(next, s).patch, { settingsChanged: { csv: "tabs" } });
+  const flat = snapshot(s);
+  s.settings.csv = { sep: ";" };
+  assert.deepEqual(changedKeys(flat, s).patch, { settingsChanged: { csv: { sep: ";" } } });
+});
+
+test("the keys of a look whose PATCH failed go again, whatever they are by then", async (t) => {
+  const server = { ...base(), settings: { theme: "dark", look: { grid: "both", up: "#0f0", marginTop: 10 } } };
+  const { state, patches, saver, tick } = tab(server, t);
+  server.settings.look.marginTop = 33; // the desktop app, after this tab was loaded
+  state.settings.look = { grid: "none", marginTop: 10 };
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches[0].body, { settingsKeysChanged: { look: { grid: "none", up: null } } });
+  patches[0].lost(); // it arrived
+  await settle();
+  state.settings.look = { grid: "both", up: "#0f0", marginTop: 10 }; // and the user takes both back
+  await tick(5000);
+  assert.deepEqual(patches[1].body, { settingsKeysChanged: { look: { grid: "both", up: "#0f0" } } });
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.settings.look, { grid: "both", up: "#0f0", marginTop: 33 });
+});
+
+test("only the watchlists that changed are sent, each as it was and as it is", () => {
+  const s = { ...base(), watchlists: { Main: ["A", "B"], Other: ["O"], Old: ["X"] }, watchlistFlags: { red: ["A"] } };
+  const sent = snapshot(s);
+  s.watchlists.Main = ["B", "C"];
+  delete s.watchlists.Old;
+  s.watchlists.New = ["N"];
+  s.watchlistFlags.red.push("B");
+  const { patch, next } = changedKeys(sent, s);
+  assert.deepEqual(patch, {
+    listsChanged: {
+      watchlists: { Main: { from: ["A", "B"], to: ["B", "C"] }, New: { to: ["N"] }, Old: null },
+      watchlistFlags: { red: { from: ["A"], to: ["A", "B"] } },
+    },
+  });
+  assert.equal(changedKeys(next, s).patch, null);
+  // Lists that aren't lists of different texts can't be said that way: the key goes whole.
+  s.watchlists.Main = ["B", "B"];
+  assert.deepEqual(changedKeys(next, s).patch, { watchlists: s.watchlists });
+  s.watchlists = null;
+  assert.deepEqual(changedKeys(next, s).patch, { watchlists: null });
+});
+
+test("a symbol added elsewhere to the same watchlist survives this tab's edit", async (t) => {
+  const server = { ...base(), watchlists: { Main: ["A", "B"], Other: ["O"] } };
+  const { state, patches, saver, tick } = tab(server, t);
+  server.watchlists.Main = ["A", "DESK", "B"]; // the desktop app, after this tab was loaded
+  server.watchlists.Other.push("DESK2");
+  state.watchlists.Main = ["B", "PAGE"];
+  saver.changed();
+  await tick(400);
+  patches[0].ok();
+  await settle();
+  assert.deepEqual(server.watchlists, { Main: ["DESK", "B", "PAGE"], Other: ["O", "DESK2"] });
+});
+
+test("a watchlist whose PATCH got no answer is sent from what it may be by now", async (t) => {
+  for (const arrived of [false, true]) {
+    const server = { ...base(), watchlists: { Main: ["A", "B"], Gone: ["G"] } };
+    const { state, patches, saver, tick } = tab(server, t);
+    state.watchlists.Main = ["B", "ADDED"]; // A out, ADDED in
+    delete state.watchlists.Gone;
+    saver.changed();
+    await tick(400);
+    if (arrived) patches[0].lost();
+    else patches[0].fail();
+    await settle();
+    server.watchlists.Main.push("DESK");
+    state.watchlists.Main = ["A", "B", "LATER"]; // the user takes both back, and adds another
+    await tick(5000);
+    assert.deepEqual(patches[1].body, {
+      listsChanged: { watchlists: { Main: { from: ["B", "ADDED"], to: ["A", "B", "LATER"] }, Gone: null } },
+    });
+    patches[1].ok();
+    await settle();
+    assert.deepEqual([...server.watchlists.Main].sort(), ["A", "B", "DESK", "LATER"], `arrived: ${arrived}`);
+    assert.equal(server.watchlists.Gone, undefined);
+    saver.changed();
+    await tick(60000);
+    assert.equal(patches.length, 2);
+  }
+});
+
+// The page's add button pushes into the list that the state has. What a PATCH without an answer sent is
+// remembered as it was then: kept as the page's own array, it changed with the page, and a symbol that was
+// taken out, arrived as taken out, and was added again in place looked as if it had never been sent out.
+test("a symbol added back in place after a lost answer reaches the server", async (t) => {
+  for (const arrived of [false, true]) {
+    const server = { ...base(), watchlists: { Main: ["A", "B"] }, activeWatchlist: "Main" };
+    const { state, patches, saver, tick } = tab(server, t);
+    state.watchlists.Main = state.watchlists.Main.filter((x) => x !== "A");
+    saver.changed();
+    await tick(400);
+    assert.deepEqual(patches[0].body, { listsChanged: { watchlists: { Main: { from: ["A", "B"], to: ["B"] } } } });
+    if (arrived) patches[0].lost();
+    else patches[0].fail();
+    await settle();
+    addSymbol(state, "A"); // pushes into the same array
+    state.watchlists.Main.push("C");
+    saver.changed();
+    await tick(5000);
+    patches[1].ok();
+    await settle();
+    assert.deepEqual([...server.watchlists.Main].sort(), ["A", "B", "C"], `arrived: ${arrived}, sent ${JSON.stringify(patches[1].body)}`);
+    saver.changed();
+    await tick(60000);
+    assert.equal(patches.length, 2);
+  }
+});
+
+// S-N1 of the second review. With no charts on the server the page shows a default chart of its own, and
+// counted it as sent: the first edit went as {"panesChanged":{"0":{"tf":"4h"}}}, which the server refuses,
+// having no chart 0 and getting no symbol. The page's own chart goes whole with its first edit.
+for (const [name, fromServer] of Object.entries({
+  "an empty state": {},
+  "watchlists only": { watchlists: { Main: ["X"] }, activeWatchlist: "Main" },
+  "a layout without charts": { layoutId: "A", layouts: { A: { name: "a" } }, settings: { theme: "dark" } },
+})) {
+  test(`a default chart goes whole with its first edit: ${name}`, async (t) => {
+    // As App.init and startSaving do.
+    const chart = { symbol: "BINANCE:BTCUSDT", tf: "1D", type: "candles", indicators: [{ uid: "a", id: "ema", params: { length: 21 } }] };
+    const state = { layout: "1", panes: [structuredClone(chart)], watchlists: { Main: ["D"] }, activeWatchlist: "Main", drawings: {}, settings: {}, paper: null, strategies: {}, ...structuredClone(fromServer) };
+    const loaded = snapshot(state);
+    state.active = 0;
+    const bodies = [];
+    const saver = new Saver({
+      state,
+      loaded,
+      ownCharts: !Array.isArray(fromServer.panes) || !fromServer.panes.length,
+      ready: async () => {},
+      patch: async (p) => void bodies.push(structuredClone(p)),
+      onError: (e) => assert.fail(e),
+    });
+    saver.changed();
+    t.mock.timers.tick(400);
+    await settle();
+    assert.deepEqual(bodies, [], "the default chart alone is nothing to send");
+    state.panes[0].tf = "4h";
+    saver.changed();
+    t.mock.timers.tick(400);
+    await settle();
+    assert.deepEqual(bodies, [{ panesChanged: { 0: { ...chart, tf: "4h" } } }]);
+    state.panes[0].type = "line";
+    saver.changed();
+    t.mock.timers.tick(400);
+    await settle();
+    assert.deepEqual(bodies[1], { panesChanged: { 0: { type: "line" } } });
+  });
+}
+
+test("charts that came from the server are sent by their changed fields", async (t) => {
+  const server = base();
+  const state = structuredClone(server);
+  const bodies = [];
+  const saver = new Saver({ state, loaded: snapshot(state), ownCharts: false, ready: async () => {}, patch: async (p) => void bodies.push(p), onError: (e) => assert.fail(e) });
+  state.panes[0].tf = "4h";
+  saver.changed();
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(bodies, [{ panesChanged: { 0: { tf: "4h" } } }]);
 });

@@ -52,10 +52,12 @@ type Output struct {
 	Kind      string `json:"kind,omitempty"` // line or histogram
 	Color     string `json:"color,omitempty"`
 	LineWidth int    `json:"lineWidth,omitempty"`
+	Dash      string `json:"dash,omitempty"` // dashed or dotted; "" is solid
 	Dots      bool   `json:"dots,omitempty"` // drawn as dots (Parabolic SAR)
 }
 
-// CalcFunc computes an indicator. p holds every input, defaults already merged in.
+// CalcFunc computes an indicator. p holds every input, defaults already merged in, and the interval of the bars
+// (Params.Step).
 type CalcFunc func(bars []series.Candle, p Params) (*Result, error)
 
 // Result mirrors the object a JS calc returns: { outputKey: number[], markers?, colors?, barColors?,
@@ -259,6 +261,36 @@ func (p Params) String(key string) string {
 	return s
 }
 
+// onKey is where ComputeOn keeps what it was told of the bars in a calc's Params. No input can have the name, and a
+// custom indicator's p doesn't show it.
+const onKey = "\x00on"
+
+// On is what whoever asked for the indicator said of the bars.
+func (p Params) On() On {
+	on, _ := p[onKey].(On)
+	return on
+}
+
+// Step is the interval of the bars a calc was given, in seconds, as whoever asked for the indicator said. It is 0
+// when nobody did.
+func (p Params) Step() int64 {
+	return p.On().step()
+}
+
+// Inputs is p without what isn't an input: what is said of the bars.
+func (p Params) Inputs() Params {
+	if _, ok := p[onKey]; !ok {
+		return p
+	}
+	out := make(Params, len(p))
+	for k, v := range p {
+		if k != onKey {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // truthy is JS truthiness for a numeric param: 0, NaN and missing are false.
 func (p Params) truthy(key string) bool {
 	switch v := p[key].(type) {
@@ -377,7 +409,15 @@ func defaultsOf(d Def) Params {
 
 // Compute runs indicator id on bars. params override the defaults; unknown keys pass through to calc.
 // It fails for an unknown id, and when calc fails or panics (where JS calc would throw).
-func Compute(id string, bars []series.Candle, params map[string]any) (res *Result, err error) {
+//
+// Compute doesn't say whose bars they are or what interval they have. The few indicators that go by the interval infer
+// it from them, and days are UTC's. Whoever knows calls ComputeOn: the times of Renko and range bars don't tell.
+func Compute(id string, bars []series.Candle, params map[string]any) (*Result, error) {
+	return ComputeOn(id, bars, params, On{})
+}
+
+// ComputeOn is Compute on bars of which on says the symbol and the interval.
+func ComputeOn(id string, bars []series.Candle, params map[string]any, on On) (res *Result, err error) {
 	d, ok := Get(id)
 	if !ok {
 		return nil, fmt.Errorf("Unknown indicator: %s", id)
@@ -388,7 +428,22 @@ func Compute(id string, bars []series.Candle, params map[string]any) (res *Resul
 			p[k] = v
 		}
 	}
-	return runCalc(d.Calc, bars, p)
+	delete(p, onKey)
+	if on != (On{}) {
+		p[onKey] = on
+	}
+	if res, err = runCalc(d.Calc, bars, p); err == nil && !strings.HasPrefix(id, "custom:") {
+		// A built-in that divides by nothing has no value there: an infinity would count as a number in an
+		// alert or a rule, and stretch the scale.
+		for _, s := range res.Series {
+			for i, v := range s {
+				if math.IsInf(v, 0) {
+					s[i] = nan
+				}
+			}
+		}
+	}
+	return res, err
 }
 
 // runCalc calls calc, turning a panic into an error.

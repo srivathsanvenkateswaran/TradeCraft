@@ -457,3 +457,35 @@ func TestCSVCandlesBefore(t *testing.T) {
 		t.Fatalf("before the first bar: %v bars, reached %v, %v", ch.Candles, ch.Reached, err)
 	}
 }
+
+// An import's newest bars say when they begin with the file's first, so that an alert on them knows there are
+// no more to load.
+func TestCSVCandlesSayWhenTheyHaveTheFirst(t *testing.T) {
+	if _, err := ImportBars("reach 1m.csv", alpacaCSV()); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 100); err != nil || len(ch.Candles) != 100 || ch.Reached {
+		t.Errorf("the newest 100: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+	if ch, err := CSVCandles("REACH_1M", "1m", 50000); err != nil || ch.Candles[0] != minute[0] || !ch.Reached {
+		t.Errorf("all of them: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+}
+
+// A file of 1h bars may end with the bar that was open when it was written, at the time of its last trade.
+func TestAFilesNewestBarAtItsLastTradeIsntLate(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("time,open,high,low,close,volume")
+	from := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
+	for i := range 64 { // to 15:00 on the third day
+		fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(time.Duration(i)*time.Hour).Format(time.RFC3339))
+	}
+	fmt.Fprintf(&b, "\n%s,1,2,1,2,5", from.Add(63*time.Hour+42*time.Minute).Format(time.RFC3339))
+	if _, err := ImportBars("last trade.csv", b.String()); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := CSVCandles("LAST_TRADE", "4h", 0)
+	if err != nil || ch.Late != 0 {
+		t.Errorf("%d s late, %v", ch.Late, err)
+	}
+}

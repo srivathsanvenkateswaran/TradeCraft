@@ -21,9 +21,12 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kept"
 )
 
 // Icon is one drawing: subpaths of lines and cubic Béziers in a square box, and the width they are
@@ -53,12 +56,25 @@ func (ic *Icon) Draw(gtx layout.Context, size unit.Dp, col color.NRGBA) layout.D
 	if px <= 0 {
 		return layout.Dimensions{}
 	}
-	var p clip.Path
-	p.Begin(gtx.Ops)
-	outlineIcon(outline{path: &p}, ic, px)
-	paint.FillShape(gtx.Ops, col, clip.Outline{Path: p.End()}.Op())
+	path := strokes.Path(iconAt{ic, px}, func(o *op.Ops) clip.PathSpec {
+		var p clip.Path
+		p.Begin(o)
+		outlineIcon(outline{path: &p}, ic, px)
+		return p.End()
+	})
+	paint.FillShape(gtx.Ops, col, clip.Outline{Path: path}.Op())
 	return layout.Dimensions{Size: image.Pt(px, px)}
 }
+
+// iconAt is an icon at a size in device pixels, which its path is the same for wherever it is drawn.
+type iconAt struct {
+	ic *Icon
+	px int
+}
+
+// strokes and fills are the kept paths of the icons' strokes and of what DrawFilled fills, in each size they
+// are drawn in. The app has some 150 icons, and a window draws most in one or two sizes.
+var strokes, fills = kept.New[iconAt](1024), kept.New[iconAt](256)
 
 // outlineIcon adds the outline of the icon's stroke to p, for a square of px.
 func outlineIcon(p outline, ic *Icon, px int) {

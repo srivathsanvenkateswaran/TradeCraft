@@ -89,9 +89,13 @@ func barsf(bars []series.Candle, f func(i int, b series.Candle) float64) []float
 }
 
 func maDef(id, name string, fn func(s []float64, n int, p Params, bars []series.Candle) []float64, extra ...Input) Def {
+	// The lengths TradingView's help pages give; 20 where they give none.
 	l := 20.0
-	if id == "ema" {
+	switch id {
+	case "sma", "ema", "alma", "smma":
 		l = 9
+	case "lsma":
+		l = 25
 	}
 	return Def{
 		ID: id, Name: name, Group: "Moving averages", Overlay: true,
@@ -101,6 +105,56 @@ func maDef(id, name string, fn func(s []float64, n int, p Params, bars []series.
 			return value(fn(Source(bars, p.String("source")), p.Int("length"), p, bars))
 		},
 	}
+}
+
+// fisherOf is the Fisher Transform of the middle of the bars over n of them.
+func fisherOf(bars []series.Candle, n int) []float64 {
+	h2 := Source(bars, "hl2")
+	hi, lo := Highest(h2, n), Lowest(h2, n)
+	fisher := nans(len(bars))
+	val, fish := 0.0, 0.0
+	for i := n - 1; i < len(bars); i++ {
+		// A flat window counts as 0 on the 0..1 scale. (Before bar 0 JS compares undefined with
+		// undefined, which is a flat window too.)
+		ratio := 0.0
+		if i >= 0 && hi[i] != lo[i] {
+			ratio = (h2[i] - lo[i]) / (hi[i] - lo[i])
+		}
+		// TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
+		v := float64(0.66*(ratio-0.5)) + float64(0.67*val)
+		switch {
+		case v > 0.99:
+			val = 0.999
+		case v < -0.99:
+			val = -0.999
+		default:
+			val = v
+		}
+		fish = float64(0.5*math.Log((1+val)/(1-val))) + float64(0.5*fish)
+		if i >= 0 {
+			fisher[i] = fish
+		}
+	}
+	return fisher
+}
+
+// maTypes are the averages TradingView's ribbon offers for each of its lines.
+var maTypes = []string{"SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"}
+
+// maOf is the average typ, one of maTypes, of the source src over n bars; SMA for anything else.
+func maOf(bars []series.Candle, src, typ string, n int) []float64 {
+	s := Source(bars, src)
+	switch typ {
+	case "EMA":
+		return EMA(s, n)
+	case "SMMA (RMA)":
+		return RMA(s, n)
+	case "WMA":
+		return WMA(s, n)
+	case "VWMA":
+		return VWMA(s, Source(bars, "volume"), n)
+	}
+	return SMA(s, n)
 }
 
 // adOf is the Accumulation/Distribution line.
@@ -160,15 +214,15 @@ func builtins() []Def {
 			Inputs: []Input{
 				intMin("fast", "Fast length", 9, 1),
 				intMin("slow", "Slow length", 21, 1),
-				selIn("type", "Type", []string{"EMA", "SMA"}, "EMA"),
+				selIn("type", "Type", []string{"SMA", "EMA"}, "SMA"),
 				srcIn("close"),
 			},
 			Outputs: []Output{line("fast", "Fast", "#2962ff"), line("slow", "Slow", "#ff6d00")},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				s := Source(bars, p.String("source"))
-				f := EMA
-				if p.String("type") == "SMA" {
-					f = SMA
+				f := SMA
+				if p.String("type") == "EMA" {
+					f = EMA
 				}
 				fast, slow := f(s, p.Int("fast")), f(s, p.Int("slow"))
 				up, dn := Crossover(fast, slow), Crossunder(fast, slow)
@@ -187,14 +241,19 @@ func builtins() []Def {
 		},
 		{
 			ID: "ribbon", Name: "Moving Average Ribbon", Group: "Moving averages", Overlay: true,
-			Inputs: []Input{srcIn("close")},
+			Inputs: []Input{
+				srcIn("close"),
+				selIn("type1", "MA 20 type", maTypes, "SMA"), selIn("type2", "MA 50 type", maTypes, "SMA"),
+				selIn("type3", "MA 100 type", maTypes, "SMA"), selIn("type4", "MA 200 type", maTypes, "SMA"),
+			},
 			Outputs: []Output{
 				line("m20", "MA 20", "#f6c309"), line("m50", "MA 50", "#fb9800"),
 				line("m100", "MA 100", "#fb6500"), line("m200", "MA 200", "#f60c0c"),
 			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				s := Source(bars, p.String("source"))
-				return NewResult().Set("m20", EMA(s, 20)).Set("m50", EMA(s, 50)).Set("m100", EMA(s, 100)).Set("m200", EMA(s, 200)), nil
+				ma := func(typ string, n int) []float64 { return maOf(bars, p.String("source"), p.String(typ), n) }
+				return NewResult().Set("m20", ma("type1", 20)).Set("m50", ma("type2", 50)).
+					Set("m100", ma("type3", 100)).Set("m200", ma("type4", 200)), nil
 			},
 		},
 		guppyDef(),
@@ -211,12 +270,13 @@ func builtins() []Def {
 				if anchor == "" {
 					anchor = "day"
 				}
+				days := daysOf(bars, p.On())
 				var key int64
 				haveKey, start := false, 0
 				pv, v := 0.0, 0.0
 				breaks := make([]bool, len(bars))
 				val := barsf(bars, func(i int, b series.Candle) float64 {
-					k := periodNum(b.Time, anchor)
+					k := days.period(b.Time, anchor)
 					if !haveKey || k != key {
 						breaks[i] = sessionBreak(haveKey, start, i) // new session: don't join it to yesterday's line
 						key, haveKey, start = k, true, i
@@ -260,12 +320,13 @@ func builtins() []Def {
 				// Plain average of ohlc4 since the period began, volume ignored. Starts over at each new period.
 				s := Source(bars, "ohlc4")
 				anchor := p.String("anchor")
+				days := daysOf(bars, p.On())
 				var key int64
 				haveKey, start := false, 0
 				total, count := 0.0, 0.0
 				breaks := make([]bool, len(bars))
 				val := barsf(bars, func(i int, b series.Candle) float64 {
-					k := periodNum(b.Time, anchor)
+					k := days.period(b.Time, anchor)
 					if !haveKey || k != key {
 						breaks[i] = sessionBreak(haveKey, start, i)
 						key, haveKey, start = k, true, i
@@ -399,7 +460,8 @@ func builtins() []Def {
 		},
 		{
 			ID: "hv", Name: "Historical Volatility", Group: "Volatility",
-			Inputs:  []Input{lenIn(10, ""), intIn("annual", "Periods per year", 365)},
+			Inputs: []Input{lenIn(10, ""), intIn("annual", "Periods per year", 365),
+				selIn("weekly", "Weekly and slower: 365 is", []string{"52.14", "365"}, "52.14")},
 			Outputs: []Output{line("value", "HV", "#2962ff")},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				lr := barsf(bars, func(i int, b series.Candle) float64 {
@@ -408,7 +470,14 @@ func builtins() []Def {
 					}
 					return math.Log(b.Close / bars[i-1].Close)
 				})
-				k := math.Sqrt(p.Float("annual"))
+				// The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
+				// TradingView's. Another number is the periods of a year as it was written, and so is 365 for who
+				// says that it is to stay: layouts have it from before it was scaled, so it can't say so itself.
+				annual := p.Float("annual")
+				if annual == 365 && p.String("weekly") != "365" && stepOf(bars, p) > 36*3600 {
+					annual /= 7
+				}
+				k := math.Sqrt(annual)
 				return value(mapf(Stdev(lr, p.Int("length")), func(_ int, v float64) float64 { return 100 * v * k }))
 			},
 		},
@@ -564,34 +633,11 @@ func builtins() []Def {
 			Outputs: []Output{line("fisher", "Fisher", "#2962ff"), line("trigger", "Trigger", "#ff6d00")},
 			Levels:  []float64{-1.5, -0.75, 0, 0.75, 1.5},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				n := p.Int("length")
-				h2 := Source(bars, "hl2")
-				hi, lo := Highest(h2, n), Lowest(h2, n)
-				fisher := nans(len(bars))
-				val, fish := 0.0, 0.0
-				for i := n - 1; i < len(bars); i++ {
-					// A flat window counts as 0 on the 0..1 scale. (Before bar 0 JS compares undefined with
-					// undefined, which is a flat window too.)
-					ratio := 0.0
-					if i >= 0 && hi[i] != lo[i] {
-						ratio = (h2[i] - lo[i]) / (hi[i] - lo[i])
-					}
-					// TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
-					v := float64(0.66*(ratio-0.5)) + float64(0.67*val)
-					switch {
-					case v > 0.99:
-						val = 0.999
-					case v < -0.99:
-						val = -0.999
-					default:
-						val = v
-					}
-					fish = float64(0.5*math.Log((1+val)/(1-val))) + float64(0.5*fish)
-					if i >= 0 {
-						fisher[i] = fish
-					}
-				}
-				return NewResult().Set("fisher", fisher).Set("trigger", mapf(fisher, func(i int, _ float64) float64 { return at(fisher, i-1) })), nil
+				v := overPriced(bars, 2, func(bars []series.Candle) [][]float64 {
+					fisher := fisherOf(bars, p.Int("length"))
+					return [][]float64{fisher, mapf(fisher, func(i int, _ float64) float64 { return at(fisher, i-1) })}
+				})
+				return NewResult().Set("fisher", v[0]).Set("trigger", v[1]), nil
 			},
 		},
 		{
@@ -634,7 +680,7 @@ func builtins() []Def {
 				up := Sum(flow(func(c float64) bool { return !(c <= 0) }), p.Int("length"))
 				dn := Sum(flow(func(c float64) bool { return !(c >= 0) }), p.Int("length"))
 				return value(mapf(up, func(i int, u float64) float64 {
-					if dn[i] == 0 {
+					if dn[i] == 0 && u != 0 { // with no flow at all the index is 0 over 0: nothing
 						return 100
 					}
 					return 100 - 100/(1+u/dn[i])
@@ -1066,13 +1112,20 @@ func builtins() []Def {
 		},
 		{
 			ID: "pivots", Name: "Pivot Points Standard", NoAutoscale: true, Group: "Trend", Overlay: true,
-			Inputs: []Input{selIn("period", "Pivot period", []string{"auto", "day", "week", "month", "year"}, "auto")},
+			Inputs: []Input{
+				selIn("type", "Type", []string{"Traditional", "Fibonacci", "Woodie", "Classic", "DM", "Camarilla"}, "Traditional"),
+				selIn("period", "Pivot period", []string{"auto", "day", "week", "month", "year"}, "auto"),
+			},
 			Outputs: []Output{
+				lineW("r5", "R5", "#ef5350", 1), lineW("r4", "R4", "#ef5350", 1),
 				lineW("r3", "R3", "#ef5350", 1), lineW("r2", "R2", "#ef5350", 1), lineW("r1", "R1", "#ef5350", 1),
 				lineW("p", "P", "#ff9800", 1),
 				lineW("s1", "S1", "#26a69a", 1), lineW("s2", "S2", "#26a69a", 1), lineW("s3", "S3", "#26a69a", 1),
+				lineW("s4", "S4", "#26a69a", 1), lineW("s5", "S5", "#26a69a", 1),
 			},
-			Calc: func(bars []series.Candle, p Params) (*Result, error) { return pivotsOf(bars, p.String("period")), nil },
+			Calc: func(bars []series.Candle, p Params) (*Result, error) {
+				return pivotsOf(bars, p.String("type"), p.String("period"), stepOf(bars, p), p.On()), nil
+			},
 		},
 		{
 			ID: "pdhl", Name: "Previous Day High/Low", NoAutoscale: true, Group: "Trend", Overlay: true,
@@ -1097,10 +1150,17 @@ func builtins() []Def {
 		},
 		{
 			ID: "zigzag", Name: "Zig Zag", Group: "Trend", Overlay: true,
-			Inputs:  []Input{floatIn("deviation", "Deviation (%)", 5), intIn("depth", "Depth", 10)},
-			Outputs: []Output{lineW("value", "Zig Zag", "#2962ff", 2)},
+			Inputs: []Input{
+				floatIn("deviation", "Price deviation for reversals (%)", 5), intIn("depth", "Pivot legs", 10),
+				selIn("project", "Calculate projected pivots", []string{"On", "Off"}, "On"),
+			},
+			Outputs: []Output{
+				lineW("value", "Zig Zag", "#2962ff", 2),
+				{Key: "projected", Label: "Projected", Kind: "line", Color: "#2962ff", LineWidth: 2, Dash: "dashed"},
+			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				return value(zigzagOf(bars, p.Float("deviation"), p.Float("depth")))
+				v, next := zigzagOf(bars, p.Float("deviation"), p.Float("depth"), p.String("project") != "Off")
+				return NewResult().Set("value", v).Set("projected", next), nil
 			},
 		},
 		{
@@ -1146,12 +1206,8 @@ func builtins() []Def {
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
 				ad := barsf(bars, func(_ int, b series.Candle) float64 { return closeLocation(b) })
 				sv := Sum(Source(bars, "volume"), p.Int("length"))
-				return value(mapf(Sum(ad, p.Int("length")), func(i int, v float64) float64 {
-					if sv[i] != 0 && isNum(sv[i]) {
-						return v / sv[i]
-					}
-					return 0
-				}))
+				// Nothing until there are enough bars, and nothing where none of them traded (0 over 0).
+				return value(mapf(Sum(ad, p.Int("length")), func(i int, v float64) float64 { return v / sv[i] }))
 			},
 		},
 		{
@@ -1467,9 +1523,10 @@ func pdhlCalc(bars []series.Candle, p Params) (*Result, error) {
 	type hl struct{ h, l float64 }
 	var key int64
 	var cur, prev hl
+	days := daysOf(bars, p.On())
 	haveKey, haveCur, havePrev := false, false, false
 	for i, b := range bars {
-		k := periodNum(b.Time, period)
+		k := days.period(b.Time, period)
 		if !haveKey || k != key {
 			prev, havePrev = cur, haveCur
 			cur, haveCur = hl{b.High, b.Low}, true

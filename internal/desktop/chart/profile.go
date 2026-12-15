@@ -191,15 +191,23 @@ func (c *Chart) sessionsOf(period string) []ta.Span {
 	case same && len(s.spans) > 0:
 		from := s.spans[len(s.spans)-1].From
 		s.spans = s.spans[:len(s.spans)-1]
-		for _, sp := range ta.ProfileSessions(bars[from:], period) {
+		for _, sp := range ta.ProfileSessions(bars[from:], period, c.on()) {
 			s.spans = append(s.spans, ta.Span{From: sp.From + from, To: sp.To + from})
 		}
 	default:
-		s.spans = append(s.spans[:0], ta.ProfileSessions(bars, period)...)
+		s.spans = append(s.spans[:0], ta.ProfileSessions(bars, period, c.on())...)
 		ps.splits++
 	}
 	s.gen, s.n, s.first, s.last = c.gen, n, bars[0].Time, bars[n-1].Time
 	return s.spans
+}
+
+// on is whose bars the chart has, and their interval.
+func (c *Chart) on() ta.On {
+	if c.data == nil {
+		return ta.On{}
+	}
+	return ta.On{Symbol: c.data.Symbol, Tf: c.data.Tf}
 }
 
 // syncProfiles sets the profiles up again for the drawn studies after the studies or the display bars' times

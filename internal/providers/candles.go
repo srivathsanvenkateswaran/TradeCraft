@@ -41,6 +41,8 @@ type depth struct {
 	// ranOut: the source had no more bars to send, so the oldest bar it sent is the symbol's first. A
 	// page that came back full, or a source's own cap, leaves it false.
 	ranOut bool
+	// late is how far past their interval the bars have prices from (series.Late).
+	late int64
 }
 
 type depthKey struct{}
@@ -56,6 +58,14 @@ func ranOut(ctx context.Context) {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
 		d.ranOut = true
 	}
+}
+
+// finishFor is finishTf for ctx's request, and notes how late the bars it builds are.
+func finishFor(ctx context.Context, out []series.Candle, base, tf string, limit int) []series.Candle {
+	if d, ok := ctx.Value(depthKey{}).(*depth); ok && base != tf {
+		d.late = series.Late(out, series.MustParseTf(base), series.MustParseTf(tf))
+	}
+	return finishTf(out, base, tf, limit)
 }
 
 type chainResult struct {
@@ -212,6 +222,7 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int, end int6
 	for _, r := range []spreadSide{ra, rb} {
 		if !r.isConst {
 			ch.Freshness = series.Worse(ch.Freshness, r.chart.Freshness)
+			ch.Late = max(ch.Late, r.chart.Late)
 		}
 	}
 	if end > 0 {
@@ -274,6 +285,9 @@ func isCancel(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// keptBars is the most bars of a load that the request cache keeps: a chart's first load is 3,000.
+const keptBars = 5000
+
 // getCandles is GetCandles with end (UTC seconds, 0 for none): with one, the bars that opened before it
 // from the sources that take an end time, ErrNoHistory when none does.
 func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64) (series.Chart, error) {
@@ -318,9 +332,10 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	}
 	ctx, release := sharePriority(ctx, key)
 	defer release()
-	if end > 0 {
-		// A page before a time is seldom asked for twice: callers asking at once share it, and it isn't kept,
-		// where it would push the charts' loads out of the cache.
+	if end > 0 || limit > keptBars {
+		// A page before a time is seldom asked for twice, and a load of many bars is an alert's or a scan's,
+		// which keep what they need themselves: callers asking at once share it, and it isn't kept, where it
+		// would hold its memory and push the charts' loads out of the cache.
 		return httpx.Joined(httpx.Shared, key, func() (series.Chart, error) {
 			return loadCandles(ctx, s, tf, limit, end)
 		})
@@ -365,7 +380,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	for i := range chain {
 		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
-			depth.ranOut = false
+			depth.ranOut, depth.late = false, 0
 			bars, err := fn()
 			if forget {
 				depth.ranOut = false
@@ -445,7 +460,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached,
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late,
 		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
 

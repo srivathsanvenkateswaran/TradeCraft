@@ -11,16 +11,18 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => realFetch(new URL(url, base), init); // the page asks its own origin
 
 const { api } = await import("../../js/api.js");
-const { Saver, layoutHeaders, openLayoutId } = await import("../../js/persist.js");
+const { Saver, layoutHeaders, openLayoutId, snapshot } = await import("../../js/persist.js");
 const { panesFor } = await import("../../js/layouts.js");
 
 const state = await api.get("/api/state");
+const loaded = snapshot(state); // before the charts become the shown ones, as app.js's startSaving takes it
 state.panes = panesFor(state.layout, state.panes); // app.js setLayout and collectPanes
 const headers = layoutHeaders(state);
 let done;
 const sent = new Promise((resolve) => (done = resolve));
 const saver = new Saver({
   state,
+  loaded,
   ready: async () => {},
   patch: async (patch, keepalive) => {
     try {

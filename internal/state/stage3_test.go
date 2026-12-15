@@ -190,9 +190,9 @@ func TestTheBrowserOnAFiveChartLayout(t *testing.T) {
 	}
 }
 
-// A grid newer than this stage's: the browser knows no count for it and shows one chart, so its save has the
+// A grid newer than this stage's: the browser knows no count for it and shows one chart, so its save is of the
 // first chart only. That goes to the layout it loaded, through the header, and the charts beyond the first are
-// kept (TestABrowsersShorterPanesKeepTheRest), where the plan of stage 3 expected them dropped.
+// kept, where the plan of stage 3 expected them dropped: the browser sends what it changed of the charts it shows.
 func TestTheBrowserOnAnUnknownGrid(t *testing.T) {
 	before, after := afterTheBrowser(t, "stage3-app-unknown.json", "unknownGrid")
 	l, _ := after.Layouts.Get("later")

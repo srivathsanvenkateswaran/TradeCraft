@@ -11,6 +11,7 @@
 import crypto from "node:crypto";
 import { getCandles } from "./providers.js";
 import { conditionFn } from "../public/lib/backtest.js";
+import { parseTf } from "../public/lib/series.js";
 import * as store from "./store.js";
 
 let alerts = store.read("alerts", []);
@@ -192,7 +193,7 @@ async function evaluateOnce() {
     if (bars.length < 3) continue;
     for (const a of group) {
       try {
-        const make = conditionFn(bars, a.indicators);
+        const make = conditionFn(bars, a.indicators, {}, parseTf(tf).seconds);
         const tests = conditionsOf(a).map((c) => make(c));
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         const i =

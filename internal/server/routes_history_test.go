@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 // GET /api/candles with end=: the bars before a time, for replay and compare.
@@ -121,5 +123,34 @@ func TestAnEndPageStopsWhenThePageGoesAway(t *testing.T) {
 	case <-ended:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the request to Binance went on after the page went away")
+	}
+}
+
+// The classic page asks for the exchange's days with the bars; nobody else's answer has them.
+func TestCandlesWithDays(t *testing.T) {
+	_, do := testServer(t)
+	type dated struct {
+		series.Chart
+		Days   []ta.TradeDay
+		Closes []int64
+	}
+	get := func(q string) (out dated, body string) {
+		code, b := do("GET", "/api/candles?limit=200&"+q, "")
+		if err := json.Unmarshal(b, &out); code != 200 || err != nil {
+			t.Fatalf("%s: %d %v %.200s", q, code, err, b)
+		}
+		return out, string(b)
+	}
+	if d, _ := get("symbol=US:AAPL&tf=1h&days=1"); len(d.Days) == 0 || len(d.Closes) != 0 || d.Symbol != "US:AAPL" {
+		t.Errorf("a stock's hours: %d days, %d closes", len(d.Days), len(d.Closes))
+	}
+	// The fixture's days are of 2022, which no table covers: when they closed isn't said (ta's TestCloses has some).
+	if d, _ := get("symbol=US:AAPL&tf=1D&days=1"); len(d.Days) != 0 || len(d.Closes) != 0 {
+		t.Errorf("a stock's days: %d days, %d closes", len(d.Days), len(d.Closes))
+	}
+	for _, q := range []string{"symbol=US:AAPL&tf=1h", "symbol=BTCUSDT&tf=1h&days=1", "symbol=BTCUSDT&tf=1D&days=1"} {
+		if _, b := get(q); strings.Contains(b, `"days"`) || strings.Contains(b, `"closes"`) {
+			t.Errorf("%s has days: %.200s", q, b[len(b)-200:])
+		}
 	}
 }

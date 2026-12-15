@@ -11,7 +11,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, outputColour } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, layoutHeaders, Saver, snapshot } from "./persist.js";
 import { GRIDS, chartCount, gridFor, panesFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
@@ -93,7 +93,7 @@ class App {
     this.panels = initPanels(this);
     if (loadError) this.toast(`Couldn't load your charts, lists and drawings: ${loadError.message}. Reload the page to try again. Changes in this tab aren't saved.`, "err", 60000);
     else {
-      this.startSaving(dataDirId);
+      this.startSaving(dataDirId, !Array.isArray(state.panes) || !state.panes.length);
       // The server checks an alert on a watchlist with the lists it has saved, so it needs the default one.
       if (!state.watchlists) this.saver.unsaved("watchlists", "activeWatchlist");
     }
@@ -105,7 +105,9 @@ class App {
 
   // ---------- persistence ----------
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
-  startSaving(dataDirId) {
+  startSaving(dataDirId, ownCharts = false) {
+    // Before the list of charts becomes the shown ones: the file may have more, beyond the grid.
+    const loaded = snapshot(this.state);
     this.collectPanes();
     const timeout = 30000;
     // The layout that this page shows, by its id, for as long as the page lives: the server puts the
@@ -113,6 +115,8 @@ class App {
     const headers = layoutHeaders(this.state);
     this.saver = new Saver({
       state: this.state,
+      loaded,
+      ownCharts, // the default chart of a state without charts
       // Only the host is told the folder itself.
       ready: async () => checkServer({ dataDir: "which only its own computer names", ...(await api.get("/api/health", { timeout })) }, dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
@@ -612,7 +616,7 @@ class App {
       .join("");
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${esc(pane.cfg.tf)})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${esc(pane.cfg.tf)})`}</option>`).join("")}</select></label><label class="field">Wait for timeframe closes<select data-tf-wait><option value="1">On</option><option value="0" ${ind.tfWait === false ? "selected" : ""}>Off</option></select></label></div><p class="hint-text">A higher timeframe's value is on the bar that closes it, so history never peeks ahead. Without waiting, the newest bar also shows the value that is still forming.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
       {
         foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
       },
@@ -634,6 +638,7 @@ class App {
         ind.colors[el.dataset.c] = el.value;
       });
       ind.tf = card.querySelector("[data-tf]").value || undefined;
+      ind.tfWait = ind.tf && card.querySelector("[data-tf-wait]").value === "0" ? false : undefined;
       this.closeModal();
       pane.render(false);
       this.persist();

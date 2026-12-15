@@ -64,6 +64,33 @@ export function resample(bars, tf) {
   return out;
 }
 
+// How many seconds past the end of its interval a bar that resample makes of bars, of the interval base, may have
+// prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half past, so the 4h
+// bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. The newest bar isn't asked when none before
+// it opens as far into base: a source may stamp it at its last trade, 15:42. base is an interval or seconds.
+export function lateness(bars, base, tf) {
+  const sec = typeof base === "number" ? base : parseTf(base).seconds;
+  if (sec >= 86400 || sec >= parseTf(tf).seconds) return 0;
+  let late = 0;
+  const last = bars.at(-1);
+  const odd =
+    bars.length > 1 &&
+    !bars.some((b) => b !== last && b.time % sec === last.time % sec);
+  for (const b of odd ? bars.slice(0, -1) : bars) {
+    // The last moment of the bar is in the next bucket when the bar goes past the end of its own.
+    const next = bucketStart(b.time + sec - 1, tf);
+    if (next > bucketStart(b.time, tf)) late = Math.max(late, b.time + sec - next);
+  }
+  return late;
+}
+
+// The last limit bars of tf out of a source's bars of the interval base, with how late they are as `late`.
+export function barsFor(bars, base, tf, limit) {
+  const out = (base === tf ? bars : resample(bars, tf)).slice(-limit);
+  out.late = lateness(bars, base, tf);
+  return out;
+}
+
 // Pick the largest native timeframe that divides the requested one.
 export function nativeBase(tf, natives) {
   const want = parseTf(tf);
@@ -362,4 +389,73 @@ export function pointFigure(bars, box = 0, reversal = 3) {
     time: stamp(k.time), open: k.dir === 1 ? k.lo : k.hi, close: k.dir === 1 ? k.hi : k.lo, high: k.hi, low: k.lo,
     boxes: Math.round((k.hi - k.lo) / B) + 1, box: B, dir: k.dir,
   }));
+}
+
+// When the bar that opens at t ends: its interval later, a month by the calendar.
+export function barEnd(t, tf) {
+  const { n, unit, seconds } = parseTf(tf);
+  if (unit !== "M") return t + seconds;
+  const d = new Date(t * 1000);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.getTime() / 1000;
+}
+
+// Values computed on higher-timeframe bars hb put on the chart's bars cb, as TradingView's "Wait for timeframe
+// closes" says (support/solutions/43000591555). A higher bar's value arrives on the chart bar that closes it, and
+// no bar before that one ever has it. The last of hb has closed only when it ended by asOf (UTC seconds), the
+// moment hb is from; every other one has, as another follows it.
+// With wait a value is on that bar alone, and `through` marks the bars a line goes through to the next one.
+// Without it the bars up to the next one have it too, and the newest chart bar has the value that is still forming.
+// late is how many seconds past the end of their interval the higher bars may have prices from (lateness), and
+// chartLate the chart's: a bar closes when the last of its prices is in.
+// closes, when there is one, has when each of hb's last sessions closes, 0 where that isn't known (/api/candles with
+// days=1): a stock's daily bar ends then, not at midnight UTC.
+// `known` has the last value there was on each bar, which an indicator built on this one reads.
+// This is internal/desktop/indicators' MapToChart, and the two are tested on the same numbers.
+export function mapToChart(res, hb, htf, cb, ctf, { wait = true, asOf, late = 0, chartLate = 0, closes = null } = {}) {
+  const slack = parseTf(htf).seconds >= 86400 ? 3600 : 0; // the day the clocks go back has 25 hours
+  const end = (j) => {
+    if (closes?.[j]) return closes[j];
+    const e = barEnd(hb[j].time, htf),
+      next = hb[j + 1]?.time;
+    return (next <= e + slack ? next : e) + late; // a longer gap is a night, a weekend or a holiday
+  };
+  let closed = hb.length;
+  if (closed && end(closed - 1) > asOf) closed--;
+  const n = cb.length,
+    arrives = new Array(n).fill(-1), // the higher bar whose value arrives on each chart bar
+    on = new Array(n).fill(-1); // and on those its close falls on
+  for (let j = 0, next = 0; j < closed; j++) {
+    const e = end(j);
+    while (next < n && cb[next].time + chartLate < e) next++;
+    const i = next - 1;
+    if (i >= 0 && cb[i].time >= hb[j].time) arrives[i] = on[i] = j;
+    else if (next < n) {
+      arrives[next] = j; // no chart bar inside it
+      if (i >= 0) on[next] = j;
+    }
+  }
+  let last = -1;
+  const known = arrives.map((j) => (last = j >= 0 ? j : last));
+  const spread = (idx, breaks) => {
+    const out = {};
+    for (const [k, v] of Object.entries(res)) {
+      if (k === "markers") continue;
+      const at = k === "breaks" ? breaks : idx;
+      out[k] =
+        Array.isArray(v) && v.length >= hb.length
+          ? at.map((x) => (x >= 0 ? v[x] : k === "breaks" ? false : NaN))
+          : v;
+    }
+    return out;
+  };
+  if (wait)
+    return {
+      ...spread(on, on),
+      through: on.map((j) => j < 0),
+      known: spread(known, arrives),
+    };
+  if (n && closed < hb.length && hb[closed].time < barEnd(cb[n - 1].time, ctf))
+    known[n - 1] = arrives[n - 1] = closed;
+  return spread(known, arrives);
 }

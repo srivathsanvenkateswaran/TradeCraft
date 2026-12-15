@@ -254,6 +254,9 @@ type jsRuntime struct {
 	calcFn goja.Callable
 	broken bool // stopped or panicked: not reused
 	cache  map[string]goja.Value
+	// on is what the running calc was told of its bars, and bars how many they are.
+	on   ta.On
+	bars int
 }
 
 // timeout is the interrupt value of a run that took too long.
@@ -366,7 +369,12 @@ func (rt *jsRuntime) calc(bars []series.Candle, p ta.Params) (res any, err error
 	}
 	err = rt.guard("calc()", func() error {
 		b := rt.barsJS(bars)
-		pv := rt.paramsJS(p)
+		pv := rt.paramsJS(p.Inputs())
+		rt.on, rt.bars = p.On(), len(bars)
+		rt.ta.Set("interval", goja.Undefined())
+		if step := p.Step(); step > 0 {
+			rt.ta.Set("interval", step)
+		}
 		v, err := rt.calcFn(rt.this, b, pv, rt.ta)
 		if err != nil {
 			return err

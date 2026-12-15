@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -36,7 +37,7 @@ import (
 // Nothing is written while the dialog is open: the chart is computed from the form (see preview). What is
 // kept is written when the dialog closes, in one State.Update and in the browser's form (setIndicator):
 // params with every input, numbers as numbers and a time in Unix seconds or 0; colors with each output's
-// "#rrggbb"; tf, left out for the chart's. After "Reset settings" and nothing else, params and colors
+// "#rrggbb"; tf, left out for the chart's; tfWait, false when its bars aren't waited for and left out otherwise. After "Reset settings" and nothing else, params and colors
 // are empty, as after the browser's Defaults. A dialog in which nothing was changed writes nothing.
 //
 // Not built, and listed as differences: TradingView's third tab, Visibility; on Style, the box that hides
@@ -67,7 +68,8 @@ const (
 )
 
 const (
-	settingsHint    = "A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead."
+	waitLabel       = "Wait for timeframe closes"
+	settingsHint    = "A higher timeframe's value is on the bar that closes it, so history never peeks ahead. Without waiting, the newest bar also shows the value that is still forming."
 	settingsNoInput = "No inputs."
 	resetSettings   = "Reset settings"
 	pickOnChart     = "Pick on chart"
@@ -99,6 +101,7 @@ type indSettings struct {
 	inputs  []*settingsInput
 	tf      kit.Select
 	tfs     []string // the timeframe of each of tf's options
+	wait    kit.Checkbox
 	outputs []*settingsOutput
 
 	palette    kit.Palette
@@ -175,6 +178,7 @@ type settingsResult struct {
 	params map[string]any    // nil after "Reset settings"
 	colors map[string]string // nil after "Reset settings"
 	tf     string
+	wait   bool // "Wait for timeframe closes"
 	// styles is the indicator's line styles with what the popup picked put over them, nil after "Reset settings".
 	styles *state.Ordered[state.LineStyle]
 	key    string // all of it as text, to compare two results
@@ -251,6 +255,7 @@ func (s *Shell) openSettings(uid string) {
 		st.tf.Options = append(st.tf.Options, tf)
 	}
 	st.tf.Value = slices.Index(st.tfs, sp.TF)
+	st.wait = kit.Checkbox{Label: waitLabel, Value: !sp.Live}
 	for _, o := range def.Outputs {
 		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key], sp.Styles[o.Key]))
 	}
@@ -361,7 +366,7 @@ func newSettingsOutput(o ta.Output, saved string, style indicators.LineStyle) *s
 	if style.Width > 0 {
 		r.width = style.Width
 	}
-	r.dash = slices.Index(dashNames[:], style.Dash)
+	r.dash = slices.Index(dashNames[:], cmp.Or(style.Dash, o.Dash))
 	r.dash = max(r.dash, 0)
 	if c, ok := cssColor(saved); ok {
 		r.color, r.saved = c, saved
@@ -492,7 +497,7 @@ func (f *settingsInput) value() any {
 
 // result is what the form says now.
 func (st *indSettings) result() settingsResult {
-	var r settingsResult
+	r := settingsResult{wait: true}
 	if !st.reset {
 		r.params, r.colors = map[string]any{}, map[string]string{}
 		for _, f := range st.inputs {
@@ -506,13 +511,14 @@ func (st *indSettings) result() settingsResult {
 		if st.tf.Value >= 0 && st.tf.Value < len(st.tfs) {
 			r.tf = st.tfs[st.tf.Value]
 		}
+		r.wait = st.wait.Value || r.tf == ""
 	}
 	if !st.reset {
 		r.styles = st.stylesResult()
 	}
 	p, _ := json.Marshal(r.params)
 	c, _ := json.Marshal(r.colors)
-	r.key = string(p) + "\n" + string(c) + "\n" + r.tf + "\n" + stylesKey(r.styles)
+	r.key = string(p) + "\n" + string(c) + "\n" + r.tf + "\n" + strconv.FormatBool(r.wait) + "\n" + stylesKey(r.styles)
 	return r
 }
 
@@ -571,7 +577,7 @@ func (s *Shell) resetForm() {
 	for i, o := range st.def.Outputs {
 		st.outputs[i] = newSettingsOutput(o, "", indicators.LineStyle{})
 	}
-	st.tf.Value = 0
+	st.tf.Value, st.wait.Value = 0, true
 	st.palette.Close(&s.host)
 	st.paletteFor = -1
 	st.reset = true
@@ -590,6 +596,7 @@ func (s *Shell) preview() {
 	want := cloneIndicators([]state.Indicator{st.orig})[0]
 	if r := st.result(); r.key != st.openKey {
 		want.Params, want.Colors, want.TF = settingsJSON(r)
+		want.TFWait = waitJSON(r.wait)
 		want.Styles = state.CloneIndicators([]state.Indicator{{Styles: r.styles}})[0].Styles
 	}
 	if h := s.shown.Indicators[i].Hidden; h != nil {
@@ -639,7 +646,7 @@ func (s *Shell) settingsClosed() {
 			st.reset = false
 		}
 		if r := st.result(); r.key != st.openKey {
-			s.setIndicatorStyled(st.uid, r.params, r.colors, r.tf, r.styles, stylesKey(r.styles) != stylesKey(st.orig.Styles))
+			s.setIndicatorStyled(st.uid, r.params, r.colors, r.tf, r.wait, r.styles, stylesKey(r.styles) != stylesKey(st.orig.Styles))
 			return
 		}
 	}
@@ -698,6 +705,8 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 		}
 	}
 	changed = st.tf.Changed(gtx) || changed
+	st.wait.Disabled = st.tf.Value <= 0 // the chart's own bars
+	changed = st.wait.Changed(gtx) || changed
 	for i, o := range st.outputs {
 		for o.button.Clicked(gtx) {
 			if st.palette.IsOpen(&s.host) && st.paletteFor == i {
@@ -823,7 +832,7 @@ func (s *Shell) inputsColumn(gtx layout.Context, f *settingsInput) int {
 }
 
 // layoutInputs draws the Inputs tab and returns how high it is: a row for each input, a row for the
-// timeframe and the hint.
+// timeframe, the box to wait for its closes and the hint.
 func (s *Shell) layoutInputs(gtx layout.Context) int {
 	st, th := &s.settings, s.th
 	width, row := gtx.Constraints.Max.X, gtx.Dp(setRow)
@@ -863,6 +872,15 @@ func (s *Shell) layoutInputs(gtx layout.Context) int {
 		y += row
 	}
 	s.settingsRow(gtx, y, "Timeframe", x, col, func(gtx layout.Context) layout.Dimensions { return st.tf.Layout(gtx, th) })
+	y += row
+	cgtx := gtx
+	cgtx.Constraints = layout.Constraints{Max: image.Pt(width, row)}
+	m := op.Record(gtx.Ops)
+	d := st.wait.Layout(cgtx, th)
+	box := m.Stop()
+	tr := op.Offset(image.Pt(0, y+(row-d.Size.Y)/2)).Push(gtx.Ops)
+	box.Add(gtx.Ops)
+	tr.Pop()
 	y += row + gtx.Dp(setHintGap)
 	hgtx := gtx
 	hgtx.Constraints = layout.Constraints{Max: image.Pt(width, 1<<20)}

@@ -54,6 +54,7 @@ jobs:
         ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
         ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
         ./internal/version/... ./build/notices/... ./internal/notices/... ./internal/keys/... ./internal/barstore/... ./build/release/...
+        ./build/site/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +67,11 @@ jobs:
           node-version: 22
       - name: Test the browser UI's saving
         run: node --test "web/test/*.test.mjs"
+      - name: Test the landing page's choice of download
+        run: node --test "site/test/*.test.mjs"
+      - name: Test quant-terminal, whose indicators the Go ones are compared with
+        working-directory: quant-terminal
+        run: npm test
       # Fails when a dependency changed and the notices weren't regenerated, when a licence can't be named,
       # or when one isn't on the allowed list; the message says what to do. It also downloads every module
       # the releases link, which the notices tests then read without the network.
@@ -82,6 +88,10 @@ jobs:
       # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
       # internal/server sends changes to every open page.
       - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/... ./internal/barstore/...
+      # The server for ARMv7 has an int of 32 bits, and a PATCH's body has numbers that the state does
+      # arithmetic with. This runner runs a 386 program as it is.
+      - name: Test the state with a 32-bit int, as the ARMv7 server has
+        run: GOARCH=386 go test ./internal/state/
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.

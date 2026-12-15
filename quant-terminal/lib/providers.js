@@ -21,6 +21,7 @@ import path from "node:path";
 import {
   parseTf,
   resample,
+  barsFor,
   nativeBase,
   isIntraday,
   MAX_BARS,
@@ -432,7 +433,7 @@ async function binanceCandles(ticker, tf, limit, futures = false) {
     endTime = rows[0][0] - 1;
     if (rows.length < n) break;
   }
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Crypto perpetual futures ----------
@@ -482,7 +483,7 @@ async function bybitCandles(ticker, tf, limit) {
     if (rows.length < n) break;
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // BloFin's public market data. Pairs are written BTC-USDT; volume is taken in coins, not contracts.
@@ -511,7 +512,7 @@ async function blofinCandles(pair, tf, limit) {
     after = rows.at(-1)[0];
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Coinbase ----------
@@ -557,7 +558,7 @@ async function coinbaseCandles(product, tf, limit) {
     throw e;
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Kraken ----------
@@ -618,7 +619,7 @@ async function krakenCandles(pair, tf, limit) {
       volume: +r[6],
     }));
     mark("kraken", true);
-    return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+    return barsFor(out, base, tf, limit);
   } catch (e) {
     mark("kraken", false, e);
     throw e;
@@ -710,7 +711,7 @@ async function derivCandles(ticker, tf, limit) {
     }
     out = dedupe(out);
     mark("deriv", true);
-    return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+    return barsFor(out, base, tf, limit);
   } catch (e) {
     mark("deriv", false, e);
     throw e;
@@ -759,7 +760,22 @@ async function yahooCandles(symbol, tf, limit, { fresh = false } = {}) {
   const lastBar = j.chart.result[0].timestamp?.at(-1);
   if (fresh && isIntraday(tf) && traded && lastBar && traded - lastBar > 3600)
     throw new Error("Yahoo's chart stopped updating while the price kept moving");
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
+}
+
+// zoneOffset is the offset in seconds of the IANA zone at t (UTC seconds), or null for a zone Node doesn't know.
+function zoneOffset(zone, t) {
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric",
+        day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+      }).formatToParts(new Date(t * 1000)).map((x) => [x.type, x.value]),
+    );
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(t);
+  } catch {
+    return null;
+  }
 }
 
 export function parseYahoo(j, tf) {
@@ -770,16 +786,22 @@ export function parseYahoo(j, tf) {
     );
   const q = r.indicators?.quote?.[0] || {};
   const off = r.meta?.gmtoffset || 0;
+  // A daily bar's date is the exchange's own at the bar's stamp: gmtoffset is the zone's offset on the day
+  // of the request, so a bar of the other half of the year, stamped at local midnight, fell on the day
+  // before. A zone Node doesn't know keeps that offset.
+  const zone = r.meta?.exchangeTimezoneName;
   const daily = !isIntraday(tf);
   // Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
   // on the grid of the session start (US hourly bars open at :30).
   const secs = parseTf(tf).seconds;
   const anchor = r.meta?.currentTradingPeriod?.regular?.start ?? 0;
   const out = [];
+  let lastStamp = 0;
   (r.timestamp || []).forEach((t, i) => {
     if (q.close?.[i] == null || q.open?.[i] == null) return;
+    lastStamp = t;
     const time = daily
-      ? Math.floor((t + off) / 86400) * 86400
+      ? Math.floor((t + (zone ? zoneOffset(zone, t) ?? off : off)) / 86400) * 86400
       : t - ((((t - anchor) % secs) + secs) % secs);
     out.push({
       time,
@@ -790,7 +812,43 @@ export function parseYahoo(j, tf) {
       volume: q.volume?.[i] || 0,
     });
   });
-  return dedupe(out);
+  const bars = dedupe(out);
+  const traded = r.meta?.regularMarketTime;
+  if ((tf === "1W" || tf === "1M") && traded != null && Math.abs(traded - lastStamp) <= 60)
+    return joinLiveBar(bars, tf);
+  return bars;
+}
+
+// The stamp of the week or month that holds the day at UTC second t: Yahoo's Monday and first of the month,
+// and for a Sunday the Monday after.
+function periodStart(t, tf) {
+  if (tf === "1M") {
+    const d = new Date(t * 1000);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
+  }
+  let day = Math.floor(t / 86400);
+  if ((((day % 7) + 7) % 7) === 3) day += 1; // a Sunday (1 Jan 1970 was a Thursday)
+  return (day - ((day + 3) % 7 + 7) % 7) * 86400;
+}
+
+// Yahoo's weekly and monthly charts end with the period's bar, which has the trades up to the day before,
+// and a bar stamped with the time of the last trade, which has that day's. They make the one bar at the
+// period's stamp: the period bar's open, the highest high, the lowest low, the last trade's close and the two
+// volumes added (they are different days' trades). A last trade alone in its period takes the period's stamp.
+function joinLiveBar(bars, tf) {
+  const n = bars.length;
+  if (!n) return bars;
+  const live = bars[n - 1];
+  if (n >= 2 && periodStart(bars[n - 2].time, tf) === periodStart(live.time, tf)) {
+    const p = bars[n - 2];
+    p.high = Math.max(p.high, live.high);
+    p.low = Math.min(p.low, live.low);
+    p.close = live.close;
+    p.volume += live.volume;
+    return bars.slice(0, n - 1);
+  }
+  live.time = periodStart(live.time, tf);
+  return bars;
 }
 
 // ---------- India: NSE large caps (Nifty 100) through Yahoo ----------
@@ -1181,6 +1239,7 @@ async function spreadCandles(sym, tf, limit) {
     tf,
     provider: from,
     candles: candles.slice(-limit),
+    ...(ra.late || rb.late ? { late: Math.max(ra.late || 0, rb.late || 0) } : {}),
     notes: ["Spread built from both symbols' bars at matching times."],
   };
 }
@@ -1324,6 +1383,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       tf,
       provider: res.provider,
       candles: res.candles,
+      ...(res.candles.late ? { late: res.candles.late } : {}),
       notes,
     };
   });

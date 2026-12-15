@@ -128,7 +128,7 @@ func (f *fakeLib) Get(id string) (ta.Def, bool) {
 	return d, ok
 }
 
-func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (f *fakeLib) Compute(id string, bars []series.Candle, params map[string]any, _ ta.On) (*ta.Result, error) {
 	f.asked = append(f.asked, "compute "+id)
 	return f.calc[id](bars, params)
 }
@@ -374,7 +374,12 @@ func TestHigherTimeframe(t *testing.T) {
 	}
 	sp := spec("r", "rsi", map[string]any{"length": 14.0, "source": "close", "maLength": 14.0})
 	sp.TF = "4h"
-	r := run(Registry{}, []Spec{sp}, hour, "1h", mtf)[0]
+	now := func(string) int64 { return hour[len(hour)-1].Time + 3600 }
+	results, err := RunAsOf(context.Background(), Registry{}, []Spec{sp}, hour, "1h", mtf, Times{AsOf: now}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := results[0]
 	if !slices.Equal(asked, []string{"4h"}) {
 		t.Errorf("asked for %v", asked)
 	}
@@ -387,12 +392,9 @@ func TestHigherTimeframe(t *testing.T) {
 		t.Fatalf("%d values for %d bars", len(got), len(hour))
 	}
 	for i, b := range hour {
-		j := int((b.Time+3600-start)/(4*3600)) - 1 // the last 4h bar that has ended by this hour's end
-		if b.Time >= four[len(four)-1].Time {
-			j = len(four) - 1 // inside the newest, the forming value
-		}
-		w := math.NaN()
-		if j >= 0 {
+		w, j := math.NaN(), -1
+		if end := b.Time + 3600 - start; end%(4*3600) == 0 { // the hour that closes a 4h bar
+			j = int(end/(4*3600)) - 1
 			w = want.Get("value")[j]
 		}
 		if !sameFloats([]float64{got[i]}, []float64{w}) {

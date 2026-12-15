@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { Saver, layoutHeaders } from "../js/persist.js";
+import { Saver, layoutHeaders, snapshot } from "../js/persist.js";
 import { chartCount, gridFor, panesFor } from "../js/layouts.js";
 
 const testdata = new URL("../../internal/state/testdata/", import.meta.url);
@@ -18,11 +18,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 // the headers the page gives them, and a function that lets time pass.
 function open(state, t) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const loaded = snapshot(state); // before the charts become the shown ones, as app.js takes it
   state.panes = panesFor(state.layout, state.panes);
   const headers = layoutHeaders(state);
   const sent = [];
   const saver = new Saver({
     state,
+    loaded,
     ready: async () => {},
     patch: async (body) => void sent.push({ headers, body: structuredClone(body) }),
     onError: (e) => assert.fail(e.message),
@@ -61,10 +63,10 @@ test("the browser's save sends no layouts", async (t) => {
   saver.changed();
   await tick(400);
   assert.equal(sent.length, 1);
-  assert.deepEqual(Object.keys(sent[0].body), ["panes"]);
   assert.deepEqual(sent[0].headers, { "X-TradeCraft-Layout": "five" });
-  // Every chart goes back with what the page doesn't know of it.
-  assert.deepEqual(sent[0].body.panes, app.panes.map((p, i) => (i ? p : { ...p, tf: "15m" })));
+  // The page sends the charts it changed, and of them what changed; the rest is the server's.
+  assert.equal(Object.hasOwn(sent[0].body, "layouts"), false);
+  assert.deepEqual(sent[0].body, { panesChanged: { 0: { tf: "15m" } } });
   const after = applied(app, sent[0].body);
   for (const k of ["layouts", "layoutId", "indicatorTemplates", "drawingTemplates", "chartTemplates", "drawings", "settings"])
     assert.deepEqual(after[k], app[k], k);
@@ -82,7 +84,7 @@ test("the browser's save of a grid newer than it has its first chart", async (t)
   await tick(400);
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].headers, { "X-TradeCraft-Layout": "later" });
-  assert.equal(sent[0].body.panes.length, 1);
+  assert.deepEqual(sent[0].body, { panesChanged: { 0: { tf: "1W" } } });
   saves.unknownGrid = sent[0];
 });
 

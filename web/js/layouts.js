@@ -1,3 +1,5 @@
+import { paneLike } from "./persist.js";
+
 // The grids of this page, and what it does with the grids it doesn't have. No DOM here, so that node
 // can test it.
 //
@@ -45,12 +47,12 @@ export function gridFor(id) {
 const TFS = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
 
 /** The settings of the charts that the grid with this id shows: the state's, as many as the grid has charts,
- * and for a chart the state has none for, the first one's symbol on another interval. A grid whose count this
- * page doesn't know shows one chart, so the page's next save of its charts has the first alone. */
+ * and for a chart the state has none for, one like the first on another interval (paneLike: without the first
+ * one's own drawings, pane heights and compare settings). A grid whose count this page doesn't know shows one
+ * chart. */
 export function panesFor(id, panes) {
   const cfgs = Array.isArray(panes) ? panes : [];
   const out = [];
-  for (let i = 0; i < chartCount(id); i++)
-    out.push(cfgs[i] || { ...structuredClone(cfgs[0] || {}), tf: TFS[i % TFS.length], indicators: [] });
+  for (let i = 0; i < chartCount(id); i++) out.push(cfgs[i] || paneLike(cfgs[0], TFS[i % TFS.length]));
   return out;
 }

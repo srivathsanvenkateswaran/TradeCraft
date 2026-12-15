@@ -54,7 +54,9 @@ export function linePrice({ t1, p1, t2, p2, extend = "none" }) {
   };
 }
 
-export function resolveSeries(bars, indicators = {}, cache = {}) {
+// step is the interval of the bars in seconds, for the indicators that go by it; without it they infer it. days is
+// the trading days they came with, for those that begin anew with one (indicators.js barDays).
+export function resolveSeries(bars, indicators = {}, cache = {}, step = undefined, days = undefined) {
   return (operand) => {
     if (operand && typeof operand === "object" && operand.line) {
       const at = linePrice(operand.line);
@@ -80,7 +82,7 @@ export function resolveSeries(bars, indicators = {}, cache = {}) {
       throw new Error(
         `Unknown operand "${operand}". Define it under indicators or use a price field or number.`,
       );
-    cache[`@${key}`] ??= compute(spec.id, bars, spec.params || {});
+    cache[`@${key}`] ??= compute(spec.id, bars, spec.params || {}, step, days);
     const res = cache[`@${key}`];
     const outKey =
       out || spec.output || BY_ID[spec.id].outputs[0]?.key || "value";
@@ -93,8 +95,8 @@ export function resolveSeries(bars, indicators = {}, cache = {}) {
   };
 }
 
-export function conditionFn(bars, indicators, cache = {}) {
-  const get = resolveSeries(bars, indicators, cache);
+export function conditionFn(bars, indicators, cache = {}, step = undefined, days = undefined) {
+  const get = resolveSeries(bars, indicators, cache, step, days);
   return (rule) => {
     const L = get(rule.left),
       R = get(rule.right);
@@ -166,7 +168,8 @@ const periodsPerYear = (bars) => {
   return (365 * 86400) / step;
 };
 
-export function backtest(bars, strategy, { subBars = null } = {}) {
+// step is the interval of bars in seconds, and days their trading days (resolveSeries).
+export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   const s = {
     initialCapital: 10000,
     positionPct: 100,
@@ -185,7 +188,7 @@ export function backtest(bars, strategy, { subBars = null } = {}) {
     exitShort: [],
     ...strategy,
   };
-  const cond = conditionFn(bars, s.indicators || {});
+  const cond = conditionFn(bars, s.indicators || {}, {}, step, days);
   const exits = s.exitMatch === "any" ? anyOf : allOf;
   const eL = allOf(s.entryLong.map(cond)),
     xL = exits(s.exitLong.map(cond));

@@ -134,19 +134,21 @@ func (c *Client) Indicators(ctx context.Context) ([]ta.Def, error) {
 
 // Compute runs a built-in indicator in the page. Any other is the user's JavaScript, which only the server
 // runs.
-func (c *Client) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (c *Client) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
 	if _, ok := ta.Get(id); ok {
-		return ta.Compute(id, bars, params)
+		return ta.ComputeOn(id, bars, params, on)
 	}
-	return c.computeOnServer(ctx, id, bars, params)
+	return c.computeOnServer(ctx, id, bars, params, on)
 }
 
 // computeOnServer is POST /api/indicators/compute.
-func (c *Client) computeOnServer(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (c *Client) computeOnServer(ctx context.Context, id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
 	head, err := json.Marshal(struct {
 		ID     string         `json:"id"`
 		Params map[string]any `json:"params"`
-	}{id, params})
+		Symbol string         `json:"symbol,omitempty"`
+		Tf     string         `json:"tf,omitempty"`
+	}{id, params, on.Symbol, on.Tf})
 	if err != nil {
 		return nil, err
 	}

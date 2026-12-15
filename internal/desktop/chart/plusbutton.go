@@ -8,10 +8,12 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
 )
 
 // The crosshair's plus button (measurements 24.8, 30.8 and 30.12): at the price pane's right edge, level with the
@@ -70,22 +72,37 @@ func (c *Chart) drawPlus(gtx layout.Context, f *frame) {
 		p.fill = c.Theme.PlusHover // under the pointer (30.12)
 	}
 	defer clip.Rect(f.plot).Push(ops).Pop()
-	paint.FillShape(ops, p.fill, clip.RRect{Rect: p.box, NW: p.radius, SW: p.radius}.Op(ops))
+	paint.FillShape(ops, p.fill, kept.RRect(clip.RRect{Rect: p.box, NW: p.radius, SW: p.radius}))
 	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	size := p.box.Dx()
 	centre := f32.Pt(float32(p.box.Min.X)+float32(size)/2, float32(p.box.Min.Y)+float32(size)/2)
 	// The ring: a circle of radius ring with a line of line px, as a path with the inside the other way round.
 	half := float32(p.line) / 2
-	var ring clip.Path
-	ring.Begin(ops)
-	circle(&ring, centre, float32(p.ring)+half)
-	ellipse(&ring, centre, f32.Pt(-(float32(p.ring)-half), float32(p.ring)-half))
-	paint.FillShape(ops, white, clip.Outline{Path: ring.End()}.Op())
+	k := plusCircle{centre, float32(p.ring), half}
+	paint.FillShape(ops, white, clip.Outline{Path: plusRings.Path(k, k.path)}.Op())
 	// The plus, its bars through the box's middle row and column.
 	left, top := p.box.Min.X+(size-p.cross)/2, p.box.Min.Y+(size-p.cross)/2
 	midX, midY := p.box.Min.X+(size-p.line)/2, p.box.Min.Y+(size-p.line)/2
 	paint.FillShape(ops, white, clip.Rect(image.Rect(left, midY, left+p.cross, midY+p.line)).Op())
 	paint.FillShape(ops, white, clip.Rect(image.Rect(midX, top, midX+p.line, top+p.cross)).Op())
+}
+
+// plusCircle is the plus button's ring: its centre, its radius and half its line's width, in device pixels.
+type plusCircle struct {
+	centre       f32.Point
+	radius, half float32
+}
+
+// plusRings are the kept paths of the plus button's ring, in each place the crosshair has put it lately.
+var plusRings = kept.New[plusCircle](512)
+
+// path records the ring's path into o: a circle with the inside the other way round.
+func (k plusCircle) path(o *op.Ops) clip.PathSpec {
+	var ring clip.Path
+	ring.Begin(o)
+	circle(&ring, k.centre, k.radius+k.half)
+	ellipse(&ring, k.centre, f32.Pt(-(k.radius-k.half), k.radius-k.half))
+	return ring.End()
 }
 
 // PlusBox is where the plus button was drawn last, in the chart's local device pixels, while it is there.

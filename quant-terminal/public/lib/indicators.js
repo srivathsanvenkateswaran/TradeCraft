@@ -35,22 +35,74 @@ export function change(src, n = 1) {
   return src.map((v, i) => (i >= n ? v - src[i - n] : N));
 }
 
+// The sum of the last n values. Nothing is taken off a running total, which would keep the rounding of every
+// value that has left the window: the series is cut into blocks of n, and a window is the end of one block plus
+// the start of the next, each summed within its block. So a window of zeros is 0, whatever came before it.
 export function sum(src, n) {
   const out = new Array(src.length).fill(N);
-  let s = 0,
-    valid = 0;
-  for (let i = 0; i < src.length; i++) {
-    if (isNum(src[i])) {
-      s += src[i];
-      valid++;
+  if (!(Number.isInteger(n) && n > 0 && n <= src.length)) return out;
+  const at = (i) => (isNum(src[i]) ? src[i] : N);
+  const tail = new Array(n); // tail[k]: the last block's values from its k-th on
+  for (let from = 0; from < src.length; from += n) {
+    let head = 0;
+    for (let k = 0; k < n && from + k < src.length; k++) {
+      head += at(from + k); // NaN stays NaN to the end of the block
+      if (k === n - 1) out[from + k] = head;
+      else if (from > 0) out[from + k] = tail[k + 1] + head;
     }
-    if (i >= n && isNum(src[i - n])) {
-      s -= src[i - n];
-      valid--;
+    if (from + n > src.length) break;
+    let t = 0;
+    for (let k = n - 1; k >= 0; k--) {
+      t += at(from + k);
+      tail[k] = t;
     }
-    if (i >= n - 1 && valid === n) out[i] = s;
   }
   return out;
+}
+
+// The mean of the last n values and the mean of their squared deviations from it. The blocks are sum's, with
+// Welford's update within one and Chan's to join two, so no large numbers are subtracted: a price that fell a
+// millionfold has an exact deviation again once the old prices have left the window, and a flat price has none.
+function moments(src, n) {
+  const mean = new Array(src.length).fill(N),
+    variance = new Array(src.length).fill(N);
+  if (!(Number.isInteger(n) && n > 0 && n <= src.length))
+    return { mean, variance };
+  const at = (i) => (isNum(src[i]) ? src[i] : N);
+  const tailM = new Array(n),
+    tailD = new Array(n);
+  for (let from = 0; from < src.length; from += n) {
+    let m = 0,
+      d2 = 0;
+    for (let k = 0; k < n && from + k < src.length; k++) {
+      const v = at(from + k),
+        d = v - m;
+      m += d / (k + 1);
+      d2 += d * (v - m);
+      if (k === n - 1) {
+        mean[from + k] = m;
+        variance[from + k] = d2 / n;
+      } else if (from > 0) {
+        const share = (k + 1) / n,
+          gap = m - tailM[k + 1];
+        mean[from + k] = tailM[k + 1] + gap * share;
+        variance[from + k] =
+          (tailD[k + 1] + d2 + gap * gap * (share * (n - 1 - k))) / n;
+      }
+    }
+    if (from + n > src.length) break;
+    m = 0;
+    d2 = 0;
+    for (let k = n - 1; k >= 0; k--) {
+      const v = at(from + k),
+        d = v - m;
+      m += d / (n - k);
+      d2 += d * (v - m);
+      tailM[k] = m;
+      tailD[k] = d2;
+    }
+  }
+  return { mean, variance };
 }
 
 export function sma(src, n) {
@@ -187,18 +239,14 @@ export function linreg(src, n, offset = 0) {
   return out;
 }
 
+// Population standard deviation (ta.stdev), from the deviations of each window.
 export function stdev(src, n) {
-  const m = sma(src, n),
-    m2 = sma(
-      src.map((v) => v * v),
-      n,
-    );
-  return m.map((v, i) => Math.sqrt(Math.max(0, m2[i] - v * v)));
+  return moments(src, n).variance.map((v) => Math.sqrt(v));
 }
 
 // Mean absolute deviation (ta.dev), used by CCI.
 export function dev(src, n) {
-  const m = sma(src, n);
+  const m = moments(src, n).mean;
   return m.map((mean, i) => {
     if (!isNum(mean)) return N;
     let s = 0;
@@ -391,6 +439,49 @@ export function periodKey(t, period) {
   const day = Math.floor(t / 86400);
   return `w${Math.floor((day + 3) / 7)}`;
 }
+
+// The trade date each bar is in, for what begins anew with one. days is /api/candles' list with days=1: [{ from, date,
+// open, close }], a date from its first bar on. The exchanges' hours and holidays are the server's alone
+// (internal/ta's TradeDays); without a list the days are UTC's, and a daily or longer bar has its date as UTC
+// midnight already. Bars are asked in their order. step is their interval in seconds.
+export function barDays(days, step) {
+  let at = 0,
+    last = null,
+    key;
+  const entry = (t) => {
+    if (!days?.length || t < days[0].from || (step >= 86400 && t % 86400 === 0)) return null;
+    if (t < days[at].from) at = 0;
+    while (at + 1 < days.length && days[at + 1].from <= t) at++;
+    return days[at];
+  };
+  const keyOf = (e, period) => periodKey(Date.parse(e.date) / 1000, period);
+  return {
+    period(t, period) {
+      const e = entry(t);
+      if (!e) return periodKey(t, period);
+      if (last?.e !== e || last.period !== period) {
+        last = { e, period };
+        key = keyOf(e, period);
+      }
+      return key;
+    },
+    // Whether a bar at t is the first its period has. The list has the date before only when the first bar opens its own.
+    opens(t, period) {
+      const e = entry(t);
+      if (!e) return periodKey(t - 1, period) !== periodKey(t, period);
+      return at > 0 && e.from >= t && keyOf(days[at - 1], period) !== keyOf(e, period);
+    },
+    // Whether a bar at t has prices of the regular session: all but those before and after it.
+    regular(t) {
+      const e = entry(t);
+      return !e?.open || (t + step > e.open && t < e.close);
+    },
+  };
+}
+
+// barDays for calc's bars.
+const daysFor = (bars, step, days) =>
+  barDays(days, step || (days?.length ? barStep(bars) : undefined));
 
 // Break the line at a new period only when the last one had more than one bar. On a daily or
 // longer chart with a daily anchor every bar is its own period, and breaking each one hid the line.
@@ -590,13 +681,28 @@ const GUPPY = [
   [60, "#b71c1c"],
 ];
 
+// The averages TradingView's ribbon offers for each of its lines.
+const MA_TYPES = ["SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"];
+
+function maOf(bars, src, type, n) {
+  const s = source(bars, src);
+  if (type === "EMA") return ema(s, n);
+  if (type === "SMMA (RMA)") return rma(s, n);
+  if (type === "WMA") return wma(s, n);
+  if (type === "VWMA") return vwma(s, source(bars, "volume"), n);
+  return sma(s, n);
+}
+
+// The lengths TradingView's help pages give; 20 where they give none.
+const MA_LENGTHS = { sma: 9, ema: 9, alma: 9, smma: 9, lsma: 25 };
+
 function maDef(id, name, fn, extraInputs = []) {
   return {
     id,
     name,
     group: "Moving averages",
     overlay: true,
-    inputs: [len(id === "ema" ? 9 : 20), src, ...extraInputs],
+    inputs: [len(MA_LENGTHS[id] ?? 20), src, ...extraInputs],
     outputs: [line("value", name, MA_COLORS)],
     calc: (bars, p) => ({
       value: fn(source(bars, p.source), p.length, p, bars),
@@ -661,15 +767,15 @@ export const INDICATORS = [
         key: "type",
         label: "Type",
         type: "select",
-        options: ["EMA", "SMA"],
-        default: "EMA",
+        options: ["SMA", "EMA"],
+        default: "SMA",
       },
       src,
     ],
     outputs: [line("fast", "Fast", "#2962ff"), line("slow", "Slow", "#ff6d00")],
     calc: (bars, p) => {
       const s = source(bars, p.source),
-        f = p.type === "SMA" ? sma : ema;
+        f = p.type === "EMA" ? ema : sma;
       const fast = f(s, p.fast),
         slow = f(s, p.slow);
       const up = crossover(fast, slow),
@@ -701,7 +807,16 @@ export const INDICATORS = [
     name: "Moving Average Ribbon",
     group: "Moving averages",
     overlay: true,
-    inputs: [src],
+    inputs: [
+      src,
+      ...[20, 50, 100, 200].map((n, i) => ({
+        key: `type${i + 1}`,
+        label: `MA ${n} type`,
+        type: "select",
+        options: MA_TYPES,
+        default: "SMA",
+      })),
+    ],
     outputs: [
       line("m20", "MA 20", "#f6c309"),
       line("m50", "MA 50", "#fb9800"),
@@ -709,12 +824,11 @@ export const INDICATORS = [
       line("m200", "MA 200", "#f60c0c"),
     ],
     calc: (bars, p) => {
-      const s = source(bars, p.source);
       return {
-        m20: ema(s, 20),
-        m50: ema(s, 50),
-        m100: ema(s, 100),
-        m200: ema(s, 200),
+        m20: maOf(bars, p.source, p.type1, 20),
+        m50: maOf(bars, p.source, p.type2, 50),
+        m100: maOf(bars, p.source, p.type3, 100),
+        m200: maOf(bars, p.source, p.type4, 200),
       };
     },
   },
@@ -748,7 +862,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [line("value", "VWAP", "#2962ff", { lineWidth: 2 })],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
+      const dates = daysFor(bars, step, days);
       const s = source(bars, p.source);
       let key = null,
         start = 0,
@@ -756,7 +871,7 @@ export const INDICATORS = [
         v = 0;
       const breaks = new Array(bars.length).fill(false);
       const value = bars.map((b, i) => {
-        const k = periodKey(b.time, p.anchor || "day");
+        const k = dates.period(b.time, p.anchor || "day");
         if (k !== key) {
           breaks[i] = sessionBreak(key, start, i); // new session: don't join it to yesterday's line
           key = k;
@@ -853,7 +968,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [line("value", "TWAP", "#ff6d00", { lineWidth: 2 })],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
+      const dates = daysFor(bars, step, days);
       // Plain average of ohlc4 since the period began, volume ignored. Starts over at each new period.
       const s = source(bars, "ohlc4");
       let key = null,
@@ -862,7 +978,7 @@ export const INDICATORS = [
         count = 0;
       const breaks = new Array(bars.length).fill(false);
       const value = bars.map((b, i) => {
-        const k = periodKey(b.time, p.anchor);
+        const k = dates.period(b.time, p.anchor);
         if (k !== key) {
           breaks[i] = sessionBreak(key, start, i);
           key = k;
@@ -1075,15 +1191,35 @@ export const INDICATORS = [
     overlay: false,
     inputs: [
       len(10),
-      { key: "annual", label: "Periods per year", type: "int", default: 365 },
+      {
+        key: "annual",
+        label: "Periods per year",
+        type: "int",
+        default: 365,
+      },
+      {
+        key: "weekly",
+        label: "Weekly and slower: 365 is",
+        type: "select",
+        options: ["52.14", "365"],
+        default: "52.14",
+      },
     ],
     outputs: [line("value", "HV", "#2962ff")],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step) => {
       const lr = bars.map((b, i) =>
         i ? Math.log(b.close / bars[i - 1].close) : N,
       );
+      // The year's 365 days are over the bar's: one up to a daily bar, seven for every longer one, as in
+      // TradingView's. Another number is the periods of a year as it was written, and so is 365 for who says
+      // that it is to stay: layouts have it from before it was scaled, so it can't say so itself.
+      const scaled =
+        p.annual === 365 &&
+        p.weekly !== "365" &&
+        (step || barStep(bars)) > 36 * 3600;
+      const annual = scaled ? 365 / 7 : p.annual;
       return {
-        value: stdev(lr, p.length).map((v) => 100 * v * Math.sqrt(p.annual)),
+        value: stdev(lr, p.length).map((v) => 100 * v * Math.sqrt(annual)),
       };
     },
   },
@@ -1309,24 +1445,25 @@ export const INDICATORS = [
       line("trigger", "Trigger", "#ff6d00"),
     ],
     levels: [-1.5, -0.75, 0, 0.75, 1.5],
-    calc: (bars, p) => {
-      const h2 = source(bars, "hl2"),
-        hi = highest(h2, p.length),
-        lo = lowest(h2, p.length);
-      const fisher = new Array(bars.length).fill(N);
-      let value = 0,
-        fish = 0;
-      for (let i = p.length - 1; i < bars.length; i++) {
-        // A flat window counts as 0 on the 0..1 scale.
-        const ratio = hi[i] === lo[i] ? 0 : (h2[i] - lo[i]) / (hi[i] - lo[i]);
-        // TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
-        const v = 0.66 * (ratio - 0.5) + 0.67 * value;
-        value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
-        fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
-        fisher[i] = fish;
-      }
-      return { fisher, trigger: fisher.map((v, i) => (i ? fisher[i - 1] : N)) };
-    },
+    calc: (all, p) =>
+      overPriced(all, (bars) => {
+        const h2 = source(bars, "hl2"),
+          hi = highest(h2, p.length),
+          lo = lowest(h2, p.length);
+        const fisher = new Array(bars.length).fill(N);
+        let value = 0,
+          fish = 0;
+        for (let i = p.length - 1; i < bars.length; i++) {
+          // A flat window counts as 0 on the 0..1 scale.
+          const ratio = hi[i] === lo[i] ? 0 : (h2[i] - lo[i]) / (hi[i] - lo[i]);
+          // TradingView snaps anything past 0.99 to 0.999 rather than clamping it.
+          const v = 0.66 * (ratio - 0.5) + 0.67 * value;
+          value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
+          fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
+          fisher[i] = fish;
+        }
+        return { fisher, trigger: fisher.map((v, i) => (i ? fisher[i - 1] : N)) };
+      }),
   },
   {
     id: "roc",
@@ -1380,7 +1517,8 @@ export const INDICATORS = [
       );
       return {
         value: up.map((u, i) =>
-          dn[i] === 0 ? 100 : 100 - 100 / (1 + u / dn[i]),
+          // With no flow at all the index is 0 over 0: nothing.
+          dn[i] === 0 && u !== 0 ? 100 : 100 - 100 / (1 + u / dn[i]),
         ),
       };
     },
@@ -2058,6 +2196,20 @@ export const INDICATORS = [
     overlay: true,
     inputs: [
       {
+        key: "type",
+        label: "Type",
+        type: "select",
+        options: [
+          "Traditional",
+          "Fibonacci",
+          "Woodie",
+          "Classic",
+          "DM",
+          "Camarilla",
+        ],
+        default: "Traditional",
+      },
+      {
         key: "period",
         label: "Pivot period",
         type: "select",
@@ -2066,6 +2218,8 @@ export const INDICATORS = [
       },
     ],
     outputs: [
+      line("r5", "R5", "#ef5350", { lineWidth: 1 }),
+      line("r4", "R4", "#ef5350", { lineWidth: 1 }),
       line("r3", "R3", "#ef5350", { lineWidth: 1 }),
       line("r2", "R2", "#ef5350", { lineWidth: 1 }),
       line("r1", "R1", "#ef5350", { lineWidth: 1 }),
@@ -2073,8 +2227,11 @@ export const INDICATORS = [
       line("s1", "S1", "#26a69a", { lineWidth: 1 }),
       line("s2", "S2", "#26a69a", { lineWidth: 1 }),
       line("s3", "S3", "#26a69a", { lineWidth: 1 }),
+      line("s4", "S4", "#26a69a", { lineWidth: 1 }),
+      line("s5", "S5", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p) => pivotsOf(bars, p.period),
+    calc: (bars, p, _, step, days) =>
+      pivotsOf(bars, p.type, p.period, step || barStep(bars), days),
   },
   {
     id: "pdhl",
@@ -2095,8 +2252,9 @@ export const INDICATORS = [
       line("high", "Prev high", "#ef5350", { lineWidth: 1 }),
       line("low", "Prev low", "#26a69a", { lineWidth: 1 }),
     ],
-    calc: (bars, p) => {
+    calc: (bars, p, _, step, days) => {
       // Each bar shows the high and low of the whole period before the one it's in.
+      const dates = daysFor(bars, step, days);
       const high = new Array(bars.length).fill(N),
         low = new Array(bars.length).fill(N),
         breaks = new Array(bars.length).fill(false);
@@ -2104,7 +2262,7 @@ export const INDICATORS = [
         cur = null,
         prev = null;
       bars.forEach((b, i) => {
-        const k = periodKey(b.time, p.period);
+        const k = dates.period(b.time, p.period);
         if (k !== key) {
           prev = cur;
           cur = { h: b.high, l: b.low };
@@ -2140,11 +2298,30 @@ export const INDICATORS = [
     group: "Trend",
     overlay: true,
     inputs: [
-      { key: "deviation", label: "Deviation (%)", type: "float", default: 5 },
-      { key: "depth", label: "Depth", type: "int", default: 10 },
+      {
+        key: "deviation",
+        label: "Price deviation for reversals (%)",
+        type: "float",
+        default: 5,
+      },
+      { key: "depth", label: "Pivot legs", type: "int", default: 10 },
+      {
+        key: "project",
+        label: "Calculate projected pivots",
+        type: "select",
+        options: ["On", "Off"],
+        default: "On",
+      },
     ],
-    outputs: [line("value", "Zig Zag", "#2962ff", { lineWidth: 2 })],
-    calc: (bars, p) => ({ value: zigzagOf(bars, p.deviation, p.depth) }),
+    outputs: [
+      line("value", "Zig Zag", "#2962ff", { lineWidth: 2 }),
+      line("projected", "Projected", "#2962ff", {
+        lineWidth: 2,
+        dash: "dashed",
+      }),
+    ],
+    calc: (bars, p) =>
+      zigzagOf(bars, p.deviation, p.depth, p.project !== "Off"),
   },
   {
     id: "volume",
@@ -2208,9 +2385,8 @@ export const INDICATORS = [
             (b.volume || 0),
       );
       const sv = sum(source(bars, "volume"), p.length);
-      return {
-        value: sum(ad, p.length).map((v, i) => (sv[i] ? v / sv[i] : 0)),
-      };
+      // Nothing until there are enough bars, and nothing where none of them traded (0 over 0).
+      return { value: sum(ad, p.length).map((v, i) => v / sv[i]) };
     },
   },
   {
@@ -2595,40 +2771,42 @@ function dmiOf(bars, diLen, adxLen) {
   return { plus, minus, adx: rma(dx, adxLen).map((v) => 100 * v) };
 }
 
+// Parabolic SAR (ta.sar). It starts on the second bar: up when that bar closed higher, from the first bar's low,
+// else down from its high. The stop is tested against the bar as it was computed, and only then kept out of the
+// range of the two bars before, also on the bar the trend turned. A bar without a price is passed over.
 function psarOf(bars, start, inc, max) {
+  return overPriced(bars, (b) => ({ v: sarOf(b, start, inc, max) })).v;
+}
+
+function sarOf(bars, start, inc, max) {
   const out = new Array(bars.length).fill(N);
   if (bars.length < 2) return out;
-  let up = bars[1].close >= bars[0].close;
+  let up = bars[1].close > bars[0].close;
   let af = start,
-    ep = up ? bars[0].high : bars[0].low,
+    ep = up ? bars[1].high : bars[1].low,
     sar = up ? bars[0].low : bars[0].high;
   for (let i = 1; i < bars.length; i++) {
     const b = bars[i],
-      p = bars[i - 1];
+      p = bars[i - 1],
+      pp = i > 1 ? bars[i - 2] : p;
     sar = sar + af * (ep - sar);
-    if (up) {
-      sar = Math.min(sar, p.low, i > 1 ? bars[i - 2].low : p.low);
-      if (b.low < sar) {
-        up = false;
-        sar = ep;
-        ep = b.low;
-        af = start;
-      } else if (b.high > ep) {
-        ep = b.high;
-        af = Math.min(af + inc, max);
-      }
-    } else {
-      sar = Math.max(sar, p.high, i > 1 ? bars[i - 2].high : p.high);
-      if (b.high > sar) {
-        up = true;
-        sar = ep;
-        ep = b.high;
-        af = start;
-      } else if (b.low < ep) {
-        ep = b.low;
-        af = Math.min(af + inc, max);
-      }
+    if (up && sar > b.low) {
+      up = false;
+      sar = Math.max(b.high, ep);
+      ep = b.low;
+      af = start;
+    } else if (!up && sar < b.high) {
+      up = true;
+      sar = Math.min(b.low, ep);
+      ep = b.high;
+      af = start;
+    } else if (up ? b.high > ep : b.low < ep) {
+      ep = up ? b.high : b.low;
+      af = Math.min(af + inc, max);
     }
+    sar = up
+      ? Math.min(sar, p.low, pp.low)
+      : Math.max(sar, p.high, pp.high);
     out[i] = sar;
   }
   return out;
@@ -2696,116 +2874,229 @@ function vstopOf(bars, length, factor) {
   return { up, down };
 }
 
-// Zig Zag: follow the current leg's extreme and call it a pivot once price has reversed `deviation` percent from it,
-// provided the extreme is at least `depth` bars after the previous pivot. A move through the previous pivot's
-// price before that happens means the pivot was not the end of its swing, so it moves to the new extreme.
-// The line runs straight between pivots and the unconfirmed last leg ends at its latest extreme.
-function zigzagOf(bars, deviation, depth) {
+// Zig Zag: straight legs between pivots, as TradingView's help page describes it. A bar is a pivot high when its
+// high is over those of the `legs` bars before it and not under those of the `legs` bars after it, legs being half
+// of `depth` and at least 2; a pivot low is the mirror of it. The first point is the first pivot. After it an
+// opposite pivot adds a point when it is `deviation` percent away from the last one, a pivot of the same kind moves
+// the last point when it goes further, and any other is passed over.
+// With `project`, projected is the leg from the last point to a pivot the bars after it haven't confirmed yet.
+// Before that the last point goes when the price went beyond it without turning `deviation` percent first (within
+// one bar nobody knows which came first, and the point goes).
+function zigzagOf(bars, deviation, depth, project) {
   const n = bars.length,
-    out = new Array(n).fill(N),
-    dev = deviation / 100,
-    piv = []; // confirmed pivots { i, price }, alternating high and low
-  let dir = 0, // 0 no leg yet, 1 rising (tracking the high), -1 falling (tracking the low)
-    ext = 0, // bar of the current leg's extreme
-    hiI = 0,
-    loI = 0; // running high and low while no leg has been confirmed
-  for (let i = 1; i < n; i++) {
-    const b = bars[i];
-    if (dir === 0) {
-      if (b.high > bars[hiI].high) hiI = i;
-      if (b.low < bars[loI].low) loI = i;
-      if (i > hiI && b.low <= bars[hiI].high * (1 - dev)) {
-        piv.push({ i: hiI, price: bars[hiI].high });
-        dir = -1;
-        ext = i;
-      } else if (i > loI && b.high >= bars[loI].low * (1 + dev)) {
-        piv.push({ i: loI, price: bars[loI].low });
-        dir = 1;
-        ext = i;
-      }
-      continue;
+    value = new Array(n).fill(N),
+    projected = new Array(n).fill(N),
+    half = Math.floor(depth / 2),
+    legs = half > 2 ? half : 2;
+  if (half >= n) return { value, projected };
+  // Bar i's high, or its low with the sign turned, so that further out is always more. dir: 1 a high, -1 a low.
+  const side = (i, dir) => (dir > 0 ? bars[i].high : -bars[i].low);
+  // Whether bar c is a pivot, as far as the bars there are say.
+  const pivot = (c, dir) => {
+    if (c < legs) return false;
+    const x = side(c, dir);
+    for (let j = 1; j <= legs; j++) if (!(side(c - j, dir) < x)) return false;
+    for (let j = 1; j <= legs && c + j < n; j++)
+      if (!(side(c + j, dir) <= x)) return false;
+    return true;
+  };
+  // Whether v (a side) is an opposite point `deviation` percent away from p.
+  const turned = (p, v) => {
+    const price = -p.dir * v;
+    return (
+      p.dir * (price - p.price) < 0 &&
+      (100 * Math.abs(price - p.price)) / Math.abs(p.price) >= deviation
+    );
+  };
+  const points = [];
+  for (let c = legs; c + legs < n; c++)
+    for (const dir of [1, -1]) {
+      if (!pivot(c, dir)) continue;
+      const p = { i: c, price: dir * side(c, dir), dir },
+        last = points[points.length - 1];
+      if (!last) points.push(p);
+      else if (last.dir === dir) {
+        if (dir * (p.price - last.price) > 0) points[points.length - 1] = p;
+      } else if (turned(last, side(c, dir))) points.push(p);
     }
-    const last = piv[piv.length - 1];
-    if (dir === 1) {
-      if (b.high > bars[ext].high) ext = i;
-      else if (b.low <= bars[ext].high * (1 - dev) && ext - last.i >= depth) {
-        piv.push({ i: ext, price: bars[ext].high });
-        dir = -1;
-        ext = i;
-      } else if (b.low < last.price) {
-        piv[piv.length - 1] = { i, price: b.low };
-        ext = i;
+  const draw = (out, a, b) => {
+    for (let i = a.i; i < b.i; i++)
+      out[i] = a.price + ((b.price - a.price) * (i - a.i)) / (b.i - a.i);
+    out[b.i] = b.price;
+  };
+  let next = null;
+  if (project && points.length) {
+    const last = points[points.length - 1];
+    for (let i = last.i + 1; i < n; i++) {
+      if (side(i, last.dir) > last.dir * last.price) {
+        points.pop();
+        break;
       }
-    } else if (b.low < bars[ext].low) ext = i;
-    else if (b.high >= bars[ext].low * (1 + dev) && ext - last.i >= depth) {
-      piv.push({ i: ext, price: bars[ext].low });
-      dir = 1;
-      ext = i;
-    } else if (b.high > last.price) {
-      piv[piv.length - 1] = { i, price: b.high };
-      ext = i;
+      if (turned(last, side(i, -last.dir))) break;
     }
   }
-  if (dir !== 0 && ext > piv[piv.length - 1].i)
-    piv.push({
-      i: ext,
-      price: dir === 1 ? bars[ext].high : bars[ext].low,
-    });
-  piv.forEach((a, k) => {
-    out[a.i] = a.price;
-    const b = piv[k + 1];
-    if (b)
-      for (let i = a.i + 1; i < b.i; i++)
-        out[i] = a.price + ((b.price - a.price) * (i - a.i)) / (b.i - a.i);
+  if (project && points.length) {
+    const last = points[points.length - 1];
+    let best = -Infinity;
+    for (let c = last.i + 1; c < n; c++) {
+      const x = side(c, -last.dir);
+      if (x > best && turned(last, x) && pivot(c, -last.dir)) {
+        best = x;
+        next = { i: c, price: -last.dir * x, dir: -last.dir };
+      }
+    }
+  }
+  points.forEach((p, k) => {
+    if (k) draw(value, points[k - 1], p);
+    else value[p.i] = p.price;
   });
-  return out;
+  if (next) draw(projected, points[points.length - 1], next);
+  return { value, projected };
 }
 
-function pivotsOf(bars, period) {
+// The seconds between bars for a calc that wasn't told their interval: the second smallest gap there is. Nights
+// and weekends, holes and the start of the history make gaps longer, and only one may be shorter, a newest bar a
+// provider puts under the time of its last trade. Gaps under a minute don't count: Renko and range bars made from
+// one bar are a second apart. A day when there are no two bars, a minute when all are closer.
+function barStep(bars) {
+  let low = Infinity,
+    next = Infinity,
+    close = false;
+  for (let i = 1; i < bars.length; i++) {
+    const d = bars[i].time - bars[i - 1].time;
+    if (!(d > 0)) continue;
+    if (d < 60) close = true;
+    else if (d < low) {
+      next = low;
+      low = d;
+    } else if (d < next) next = d;
+  }
+  if (low === Infinity) return close ? 60 : 86400;
+  return next === Infinity || bars.length < 4 ? low : next;
+}
+
+// What calc, which returns named series, gives for the bars that have a price, put back on their bars with nothing
+// on the others. An average that carries on from bar to bar would otherwise stay nothing from the first such bar on.
+function overPriced(bars, calc) {
+  if (bars.every(priced)) return calc(bars);
+  const at = [];
+  bars.forEach((b, i) => priced(b) && at.push(i));
+  const out = calc(at.map((i) => bars[i]));
+  return Object.fromEntries(
+    Object.entries(out).map(([k, v]) => {
+      const whole = new Array(bars.length).fill(N);
+      at.forEach((i, j) => (whole[i] = v[j]));
+      return [k, whole];
+    }),
+  );
+}
+
+// Whether a bar has all four prices.
+const priced = (b) => isNum(b.open) && isNum(b.high) && isNum(b.low) && isNum(b.close);
+
+// The levels a period (its o, h, l, c) makes for the next one, which opens at `open`, by the formulas on
+// TradingView's help page. A level the type doesn't have is left out.
+function pivotLevelsOf(type, { o, h, l, c }, open) {
+  const r = h - l;
+  let p = (h + l + c) / 3;
+  // Each distance over and under mid, from the first level on.
+  const around = (mid, ...ds) =>
+    Object.assign(
+      { p },
+      ...ds.map((d, i) => ({ [`r${i + 1}`]: mid + d, [`s${i + 1}`]: mid - d })),
+    );
+  switch (type) {
+    case "Fibonacci":
+      return around(p, 0.382 * r, 0.618 * r, r);
+    case "Classic":
+      return { ...around(p, N, r, 2 * r, 3 * r), r1: 2 * p - l, s1: 2 * p - h };
+    case "Camarilla": {
+      const k = 1.1 * r,
+        r5 = (h / l) * c;
+      return { ...around(c, k / 12, k / 6, k / 4, k / 2), r5, s5: c - (r5 - c) };
+    }
+    case "Woodie": {
+      p = (h + l + 2 * open) / 4;
+      const r3 = h + 2 * (p - l),
+        s3 = l - 2 * (h - p);
+      return {
+        p,
+        r1: 2 * p - l,
+        s1: 2 * p - h,
+        r2: p + r,
+        s2: p - r,
+        r3,
+        s3,
+        r4: r3 + r,
+        s4: s3 - r,
+      };
+    }
+    case "DM": {
+      const x =
+        o === c ? h + l + 2 * c : c > o ? 2 * h + l + c : 2 * l + h + c;
+      return { p: x / 4, r1: x / 2 - l, s1: x / 2 - h };
+    }
+    default:
+      return {
+        p,
+        r1: 2 * p - l,
+        s1: 2 * p - h,
+        r2: p + r,
+        s2: p - r,
+        r3: 2 * p + (h - 2 * l),
+        s3: 2 * p - (2 * h - l),
+        r4: 3 * p + (h - 3 * l),
+        s4: 3 * p - (3 * h - l),
+        r5: 4 * p + (h - 4 * l),
+        s5: 4 * p - (4 * h - l),
+      };
+  }
+}
+
+// Pivot Points Standard: each period's levels come from the period before it. The automatic period is the one
+// TradingView's help page gives for the chart's interval. The first period counts only when the first bar opens
+// it: the bars before the history may have had its high or low. step is the chart's interval in seconds.
+// A period has its regular sessions' prices alone: the help page's "Use daily-based values", which is on unless a
+// person turns it off, leaves pre- and post-market prices out.
+function pivotsOf(bars, type, period, step, days) {
+  const dates = barDays(days, step);
   let per = period;
   if (per === "auto") {
-    const step = bars.length > 1 ? bars[1].time - bars[0].time : 86400;
-    per =
-      step <= 900
-        ? "day"
-        : step < 86400
-          ? "week"
-          : step < 7 * 86400
-            ? "month"
-            : "year";
+    // A day in which the clocks change may have 23 hours.
+    per = step <= 900 ? "day" : step < 20 * 3600 ? "week" : "month";
   }
-  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3"];
+  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3", "r4", "s4", "r5", "s5"];
   const out = Object.fromEntries(
     keys.map((k) => [k, new Array(bars.length).fill(N)]),
   );
-  const colorsBreak = new Array(bars.length).fill(false);
+  const breaks = new Array(bars.length).fill(false);
   let key = null,
-    cur = null,
-    prev = null;
+    cur = { any: false },
+    prev = null,
+    levels = {};
   bars.forEach((b, i) => {
-    const k = periodKey(b.time, per);
-    if (k !== key) {
-      if (cur) prev = cur;
-      cur = { h: b.high, l: b.low, c: b.close };
+    const k = dates.period(b.time, per);
+    let fresh = k !== key;
+    if (fresh) {
+      if (cur.any) prev = cur;
       key = k;
-      colorsBreak[i] = true;
-    } else {
+      cur = { any: false, whole: i > 0 || dates.opens(b.time, per) };
+      breaks[i] = true;
+    }
+    if (priced(b) && dates.regular(b.time)) {
+      if (!cur.any) {
+        Object.assign(cur, { o: b.open, h: b.high, l: b.low, any: true });
+        fresh = true;
+      }
       cur.h = Math.max(cur.h, b.high);
       cur.l = Math.min(cur.l, b.low);
       cur.c = b.close;
     }
-    if (prev) {
-      const P = (prev.h + prev.l + prev.c) / 3;
-      out.p[i] = P;
-      out.r1[i] = 2 * P - prev.l;
-      out.s1[i] = 2 * P - prev.h;
-      out.r2[i] = P + (prev.h - prev.l);
-      out.s2[i] = P - (prev.h - prev.l);
-      out.r3[i] = prev.h + 2 * (P - prev.l);
-      out.s3[i] = prev.l - 2 * (prev.h - P);
-    }
+    if (!prev?.whole) return;
+    if (fresh) levels = pivotLevelsOf(type, prev, cur.any ? cur.o : N);
+    for (const j of keys) out[j][i] = levels[j] ?? N;
   });
-  return { ...out, breaks: colorsBreak };
+  return { ...out, breaks };
 }
 
 export const BY_ID = Object.fromEntries(INDICATORS.map((d) => [d.id, d]));
@@ -2816,12 +3107,32 @@ export function defaults(id) {
 }
 
 // Compute an indicator. Unknown params fall back to defaults; returns { outputKey: number[] , markers?, barColors? }.
-export function compute(id, bars, params = {}) {
+// step is the interval of the bars in seconds, the chart's also where it draws Renko or another type made from its
+// bars. Without it the few indicators that go by it infer it, and the times of Renko and range bars don't tell.
+// days is the trading days the bars came with (barDays). Without them days are UTC's.
+export function compute(id, bars, params = {}, step = undefined, days = undefined) {
   const def = BY_ID[id];
   if (!def) throw new Error(`Unknown indicator: ${id}`);
   const p = { ...defaults(id), ...params };
-  return def.calc(bars, p, ta);
+  const out = def.calc(bars, p, step > 0 || days ? taOn(bars, step, days) : ta, step, days);
+  // A built-in that divides by nothing has no value there: an infinity would count as a number in an alert or a
+  // rule, and stretch the scale.
+  if (!id.startsWith("custom:"))
+    for (const v of Object.values(out))
+      if (Array.isArray(v))
+        for (let i = 0; i < v.length; i++)
+          if (v[i] === Infinity || v[i] === -Infinity) v[i] = N;
+  return out;
 }
+
+// `ta` for a calc on bars of a known interval: its `compute` takes the interval for granted when it is given as many
+// bars as calc was, and the days always.
+const taOn = (bars, step, days) => ({
+  ...ta,
+  interval: step,
+  compute: (id, b, params, s) =>
+    compute(id, b, params, s ?? (b.length === bars.length ? step : undefined), days),
+});
 
 // The custom indicator format (docs/custom-indicators.md), checked before an indicator loads, so a
 // malformed file is refused with every problem named instead of breaking a chart later.

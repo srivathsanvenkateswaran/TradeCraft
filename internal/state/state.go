@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -63,6 +64,7 @@ type Indicator struct {
 	UID, ID *string             // "uid", "id"
 	Params  json.RawMessage     // "params"
 	TF      *string             // "tf"
+	TFWait  *bool               // "tfWait": false shows bars of tf that haven't closed; absent is true
 	Hidden  *bool               // "hidden"
 	Colors  json.RawMessage     // "colors": output key to #rrggbb
 	Styles  *Ordered[LineStyle] // "styles": an output's line width and style, by output key
@@ -203,6 +205,7 @@ func (i *Indicator) fields() ([]field, *map[string]json.RawMessage) {
 		optional("id", &i.ID, stringCodec),
 		raw("params", &i.Params),
 		optional("tf", &i.TF, stringCodec),
+		optional("tfWait", &i.TFWait, boolCodec),
 		optional("hidden", &i.Hidden, boolCodec),
 		raw("colors", &i.Colors),
 		optional("styles", &i.Styles, orderedCodec(recordCodec[LineStyle]())),
@@ -444,12 +447,51 @@ func rereadMembers[V any](o *Ordered[V], elem codec[V], names []string, texts ma
 // Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
 // any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
 // under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
-// other symbols stay; an object under "layouts" does the same to the layouts, by id. Merge keeps nothing of
-// patch, and derives no mirror (DeriveMirror). On an error s is as it was.
+// other symbols stay; an object under "layouts" does the same to the layouts, by id, and a layout that comes
+// with the copies it is an edit of, under "layoutsFrom", is merged into the one there (withBases).
+// "settingsChanged", "settingsKeysChanged", "panesChanged" and "listsChanged" change members of
+// "settings", fields of the charts in "panes" and the watchlists (see keySettingsChanged), and none of them
+// is a key of the state afterwards. Merge
+// keeps nothing of patch, and derives no mirror (DeriveMirror). On an error s is as it was.
 func (s *State) Merge(patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if v != nil && !json.Valid(v) {
 			return fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	// What changed in the settings, the charts and the watchlists is put into the ones there are, as the
+	// Store puts it into the top-level keys of a state without layouts.
+	said := []string{keySettingsChanged, keySettingsKeysChanged, keyPanesChanged, keyListsChanged}
+	if slices.ContainsFunc(said, func(k string) bool { _, ok := patch[k]; return ok }) {
+		whole := patch
+		patch = maps.Clone(patch)
+		cur := func(key string) json.RawMessage {
+			if v, ok := whole[key]; ok {
+				return v
+			}
+			return encode(s)[key].json
+		}
+		if c, k := whole[keySettingsChanged], whole[keySettingsKeysChanged]; c != nil || k != nil {
+			if now := changeSettings(cur("settings"), c, k); now != nil {
+				patch["settings"] = now
+			}
+		}
+		if v, ok := whole[keyPanesChanged]; ok {
+			if now := changePanes(cur("panes"), v); now != nil {
+				patch["panes"] = now
+			}
+		}
+		if _, lists, ok := objectOf(whole[keyListsChanged]); ok {
+			for _, k := range listKeys {
+				if c, ok := lists[k]; ok {
+					if now := changeLists(cur(k), c); now != nil {
+						patch[k] = now
+					}
+				}
+			}
+		}
+		for _, k := range said {
+			delete(patch, k)
 		}
 	}
 	stored := map[string]json.RawMessage{}
@@ -489,9 +531,18 @@ func (s *State) keyedJSON(key string) (json.RawMessage, error) {
 func (s *State) merge(stored func(key string) json.RawMessage, patch map[string]json.RawMessage) {
 	fields, extra := s.fields()
 	for k, v := range patch {
+		if k == keyLayoutsFrom {
+			continue // not a key of the state: what the patch's layouts are edits of
+		}
 		if v == nil {
 			setMember(fields, extra, k, nil)
 			continue
+		}
+		if from := patch[keyLayoutsFrom]; k == "layouts" && from != nil {
+			v = withBases(stored(k), v, from)
+			if string(v) == "{}" && stored(k) == nil {
+				continue // every edit was of a layout that is gone, and a state without layouts stays without
+			}
 		}
 		if slices.Contains(keyedKeys, k) {
 			v = mergeByKey(stored(k), v)
@@ -552,7 +603,7 @@ func (p Pane) clone() Pane {
 
 func (i Indicator) clone() Indicator {
 	return Indicator{UID: clonePtr(i.UID), ID: clonePtr(i.ID), Params: bytes.Clone(i.Params), TF: clonePtr(i.TF),
-		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
+		TFWait: clonePtr(i.TFWait), Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
 		Extra: cloneExtra(i.Extra)}
 }
 

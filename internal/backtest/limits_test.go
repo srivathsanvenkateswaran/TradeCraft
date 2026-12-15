@@ -21,7 +21,7 @@ func TestALengthEndsAtTheBars(t *testing.T) {
 			}
 			capped := map[string]any{in.Key: 5000.0}
 			capLengths(def.ID, len(bars), capped)
-			if notLengths[in.Key] {
+			if !in.CountsBars() {
 				if capped[in.Key] != 5000.0 {
 					t.Errorf("%s.%s isn't a length and became %v", def.ID, in.Key, capped[in.Key])
 				}
@@ -81,7 +81,7 @@ func TestAnEnormousLengthIsQuick(t *testing.T) {
 // What a strategy says of a length stays as it was sent.
 func TestTheCapLeavesTheStrategy(t *testing.T) {
 	params := map[string]any{"length": 1e9}
-	if _, err := compute("sma", ta.TrialBars(50), params); err != nil || params["length"] != 1e9 {
+	if _, err := compute("sma", ta.TrialBars(50), params, ta.On{}); err != nil || params["length"] != 1e9 {
 		t.Errorf("%v, %v", params, err)
 	}
 }
