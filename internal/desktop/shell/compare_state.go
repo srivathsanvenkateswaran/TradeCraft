@@ -323,14 +323,12 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 			case ok && it.bars[k] == b:
 			case ok:
 				it.bars[k], changed = b, true
+				it.given = nil
 			default:
 				it.bars = slices.Insert(it.bars, k, b)
-				changed = true
+				changed, it.given = true, nil
 			}
 		}
-	}
-	if changed {
-		it.given = nil
 	}
 	return changed
 }

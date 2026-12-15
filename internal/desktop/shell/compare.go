@@ -112,6 +112,9 @@ func pruneCompareOpts(p *state.Pane) {
 			p.CompareOpts.Delete(k)
 		}
 	}
+	if p.CompareOpts.Len() == 0 {
+		p.CompareOpts = nil // no empty object in the file
+	}
 }
 
 // removeCompare takes sym out of sl's chart's compares and their options.
