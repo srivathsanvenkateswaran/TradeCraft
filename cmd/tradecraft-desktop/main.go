@@ -36,6 +36,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,8 +63,13 @@ import (
 )
 
 func main() {
-	o, err := parseFlags(os.Args[1:], os.Stderr)
+	var help bytes.Buffer
+	o, err := parseFlags(os.Args[1:], &help)
+	if printsAndExits(o, err) {
+		attachConsole() // before anything is printed
+	}
 	if errors.Is(err, flag.ErrHelp) {
+		os.Stderr.Write(help.Bytes())
 		os.Exit(0)
 	}
 	if err != nil {
@@ -128,6 +134,13 @@ type options struct {
 	syncClick  bool                // -sync-click: the measured grid has time sync, and the window clicks a chart in every other frame
 	syncHover  bool                // -sync-hover: with -sync-click, the pointer moves and nothing clicks
 	tabs       int                 // -tabs: the measured window has this many tabs of four charts each
+}
+
+// printsAndExits is whether the command line only has the program print something and end: -version, -h or
+// a mistake in it. Only then does the exe on Windows take over the terminal it was started from, so that
+// closing that terminal or a Ctrl+C in it doesn't end an app that was started with other flags.
+func printsAndExits(o *options, err error) bool {
+	return err != nil || o.version
 }
 
 // parseFlags reads the command line without the program's name. With -h it prints the flags to help and

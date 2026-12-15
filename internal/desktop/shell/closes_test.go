@@ -81,6 +81,14 @@ func TestADaysValueComesWithTheClose(t *testing.T) {
 				return s.Series[0].Values
 			}
 			last := func() float64 { v := values(); return v[len(v)-1] }
+			// landed is whether the day's load in flight has ended and its end is recorded: a failure counts its
+			// minute from then, by the clock at that moment.
+			landed := func() bool {
+				ts.studies.mtfMu.Lock()
+				defer ts.studies.mtfMu.Unlock()
+				e := ts.studies.mtf[mtfKey{"US:AAPL", "1D"}]
+				return e != nil && !e.loading
+			}
 			waitFor(t, ts, "the daily bars", func() bool { return len(values()) > 0 })
 			if v := values(); v[77] != 201 || !math.IsNaN(v[155]) || len(v) != 156 {
 				t.Fatalf("before the close: Monday's last bar has %v, Tuesday's %v", v[77], v[155])
@@ -97,21 +105,20 @@ func TestADaysValueComesWithTheClose(t *testing.T) {
 				ts.loadMTF(&ts.studies, mtfKey{"US:AAPL", "1D"}, ts.studies.mtf[mtfKey{"US:AAPL", "1D"}], false)
 				ts.studies.mtfMu.Unlock()
 				waitFor(t, ts, "the question", func() bool { return asked.Load() == n+1 })
-				waitFor(t, ts, "the answer", func() bool {
-					ts.studies.mtfMu.Lock()
-					defer ts.studies.mtfMu.Unlock()
-					return !ts.studies.mtf[mtfKey{"US:AAPL", "1D"}].loading
-				})
+				waitFor(t, ts, "the answer", landed)
 				ts.w.Frame()
 				if v := last(); !math.IsNaN(v) {
 					t.Errorf("a second before its prices are in, Tuesday has %v", v)
 				}
 				n = asked.Load()
 			}
-			// A source that doesn't answer leaves what there is, and is asked again a minute later.
+			// A source that doesn't answer leaves what there is, and is asked again a minute after the failure. The
+			// clock moves on only once the failure is in: the minute is counted from it, and a failure that came in
+			// after the clock moved would put the next question a minute after that, at a moment this clock never
+			// reaches. Until then the source may also not have read fail.
 			fail.Store(true)
 			now.Store(c.due.Unix())
-			waitFor(t, ts, "the question", func() bool { return asked.Load() == n+1 })
+			waitFor(t, ts, "the failure", func() bool { return asked.Load() == n+1 && landed() })
 			waitForStudies(t, ts)
 			if v := values(); v[77] != 201 || asked.Load() != n+1 {
 				t.Errorf("without an answer Monday's value is %v, asked %d times", v[77], asked.Load()-n)

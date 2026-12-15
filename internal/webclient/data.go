@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
@@ -186,13 +185,14 @@ func appendBars(b []byte, bars []series.Candle) []byte {
 	return append(b, ']')
 }
 
-// Live starts a feed that follows live.PlanFor, as the desktop's does: the page opens Binance's socket
-// itself where there is one, and polls through the server everywhere else and when it has no Dial.
+// Live keeps a chart up to date. A page with an event stream (ClientID) subscribes to the app's hub, which
+// holds each stream once for every tab and page (live.go). Without one the chart has a feed of its own that
+// follows live.PlanFor: Binance's socket from the page where there is one and a Dial, polls through the
+// server everywhere else.
 func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
-	after := c.After
-	if after == nil {
-		after = time.After
+	if c.ClientID != "" {
+		return c.live.join(c, symbol, provider, tf, out)
 	}
-	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: after, Now: c.Now}
+	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
 	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
 }

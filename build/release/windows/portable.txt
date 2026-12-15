@@ -1,0 +1,7 @@
+This file makes TradeCraft portable: while it is beside tradecraft.exe, the app keeps
+everything (charts, drawings, watchlists, settings) in the folder "data" here, beside the
+program, and nothing in your Windows profile.
+
+To move TradeCraft, quit it and move the whole folder. To update it, quit it and unzip the
+new version over this folder; the zip holds no "data" folder, so yours stays. If you delete
+this file before the first start, TradeCraft uses %AppData%\TradeCraft instead.

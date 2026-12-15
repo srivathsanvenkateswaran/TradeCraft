@@ -951,3 +951,31 @@ func TestMessagesWhileAPingIsOutKeepTheSocket(t *testing.T) {
 	}
 	h.stop()
 }
+
+// A feed says who answered each poll: while it polls, and the poll it makes when a socket opens. When a
+// stream's own source is down another one answers /api/candles, and the chart must not take those bars
+// for its own source's (the shell's source rule).
+func TestAPollSaysWhoAnswered(t *testing.T) {
+	h := newHarness(t)
+	var up atomic.Bool
+	h.opens = func(string) bool { return up.Load() }
+	h.result = func(n int) (series.Chart, error) {
+		return series.Chart{Provider: []string{"Coinbase", "Binance"}[n%2], Candles: fiveBars}, nil
+	}
+	h.start("BINANCE:BTCUSDT", "1h", retryPlan())
+	h.wantDial(spot1)
+	h.wantDial(spot2)
+	h.wantUpdate(Update{State: Connecting})
+	h.wantUpdate(Update{State: Polling})
+	retry := h.wantWait(3 * time.Second)
+	h.wantWait(4 * time.Second).fire()
+	h.wantCandles("BINANCE:BTCUSDT", "1h")
+	h.wantUpdate(Update{Bars: fiveBars, State: Polling, Poll: true, Source: "Coinbase"})
+	up.Store(true)
+	retry.fire()
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Streaming})
+	h.wantCandles("BINANCE:BTCUSDT", "1h")
+	h.wantUpdate(Update{Bars: fiveBars, State: Streaming, Poll: true, Source: "Binance"})
+	h.stop()
+}
