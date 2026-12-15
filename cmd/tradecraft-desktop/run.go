@@ -81,6 +81,11 @@ func runShell(o *options) error {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
 	quit.Hook(d.quitByUser)
+	// On Windows a logout, a shutdown and an installer that replaces the running copy ask nothing: the app
+	// stops, unsaved layouts stay as drafts, and the state is saved before Windows gets its answer.
+	if err := quit.OnSessionEnd(d.askToQuit, d.stopped); err != nil {
+		log.Printf("a logout or an update may end TradeCraft before its last changes are saved: %v", err)
+	}
 	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
 	if !nativewin.OnReopen(d.reopenWindow) && runtime.GOOS == "darwin" {
 		log.Print("a click on the Dock's icon won't open a window while none is open: Gio's application delegate didn't take the reopen handler")

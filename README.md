@@ -8,11 +8,13 @@ There is also a desktop app (preview): the same data folder in a native window d
 
 ## Download
 
-Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the Mac app (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The Windows and Linux packages of the desktop app come in later pull requests.
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". A release holds the desktop app for a Mac and for Windows (below), the server and the command line; the server and the command line need no Go, no cgo and no installer. The desktop app's Linux packages come in a later pull request.
 
 | File | What it is |
 |---|---|
 | `tradecraft-<version>-macos-universal.dmg` | The desktop app for a Mac, Apple silicon and Intel in one file. [Install on a Mac](#install-on-a-mac) |
+| `tradecraft-<version>-windows-x64.msi` or `-arm64.msi` | The desktop app's installer for Windows 10 and 11. [Install on Windows](#install-on-windows) |
+| `tradecraft-<version>-windows-x64-portable.zip` or `-arm64-portable.zip` | The desktop app without an installer, with its data beside it |
 | `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
@@ -29,6 +31,18 @@ What you see with an ad-hoc signed app downloaded in a browser: double-clicking 
 The app keeps your data in `~/Library/Application Support/TradeCraft`. To remove it, switch Launch at login off first if you switched it on, then drag TradeCraft from Applications to the Bin. The data folder stays; its path is above, and deleting it is yours to do. The server and command-line archives hold bare programs; when the release is not signed, from a terminal `xattr -d com.apple.quarantine tradecraft-server` once after unpacking, on a download whose checksum you have verified, lets one run.
 
 The build, for those who want to check it: [docs/releasing.md](docs/releasing.md) has the steps, and `build/release/macos/verify.sh` is the check the release workflow runs on the app and the image (both architectures run `-version`, the signature is whole, the notices are inside). The app's icon is drawn from TradeCraft's own logo by `go run ./build/icons`.
+
+### Install on Windows
+
+TradeCraft runs on Windows 10 and 11. Take the `x64` files for a PC with an Intel or AMD processor and the `arm64` ones for a PC with an Arm processor (Settings › System › About says which, at "System type").
+
+**The installer.** Open `tradecraft-<version>-windows-x64.msi`. It installs for you alone, into `%LocalAppData%\Programs\TradeCraft`, asks for no administrator and puts TradeCraft in the Start menu. To update, open the newer `.msi`: it replaces the old version. A TradeCraft that is running is closed first. It doesn't ask about unsaved layouts then: they are kept as drafts and are there at the next start. The same happens when you log out or shut Windows down.
+
+**The portable zip.** Unzip `tradecraft-<version>-windows-x64-portable.zip` into any folder you can write to and run `tradecraft.exe`. The file `portable.txt` beside it has TradeCraft keep its data in a `data` folder there, and not in your profile. It has no Start menu entry. To update, quit it and unzip the new version over the old one.
+
+**Windows warns before the first run.** The Windows files are not signed, and `build-info.json` says so: `"WindowsSigning": "none"`. No signing service has been chosen yet. SmartScreen stops a downloaded file that it doesn't know, with a notice such as "Windows protected your PC". Choose More info, then Run anyway. This is Windows' documented wording; it hasn't been checked on a download of this app. [Verify a download](#verify-a-download) shows how to check that a file is the one GitHub built.
+
+**Your data** is in `%AppData%\TradeCraft`. To uninstall, switch Launch at login off first if you switched it on, then use Settings › Apps › Installed apps › TradeCraft › Uninstall. The data folder stays; deleting it is yours to do.
 
 ### Verify a download
 

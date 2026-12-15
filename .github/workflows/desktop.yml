@@ -118,7 +118,13 @@ jobs:
         if: ${{ !cancelled() }}
       - run: go build -o "$env:RUNNER_TEMP/tradecraft-desktop.exe" ./cmd/tradecraft-desktop
         if: ${{ !cancelled() }}
-      - run: go test ./internal/desktop/single/...
+      - run: go test ./internal/desktop/single/... ./internal/desktop/quit/...
+        if: ${{ !cancelled() }}
+      # What only Windows does: the terminal's output of an exe without a console, and the session's end.
+      - run: go test ./cmd/tradecraft-desktop/ -v -run "Console|SessionsEnd"
+        if: ${{ !cancelled() }}
+      # The packaging scripts, in the PowerShell that the release runs them in.
+      - run: go test ./build/release/ -v -run "PortableZip|PackageRefuses|SigningKnowsOnly|TheInstallTest"
         if: ${{ !cancelled() }}
 
   # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the menu bar,
