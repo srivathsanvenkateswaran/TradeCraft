@@ -106,6 +106,9 @@ func (s *Shell) keyValue(d *drawings.Drawing, key string) any {
 // withKey is withStyle for a drawing on the chart: a position's level is set through drawings.SetLevelKey in
 // the drawing's space, which keeps the target and the stop on their sides of the entry and writes rr.
 func (s *Shell) withKey(raw state.Drawing, key string, v any) state.Drawing {
+	if e, ok := v.(templateEdit); ok && key == templateKey {
+		return withTemplate(raw, e)
+	}
 	if f, ok := v.(float64); ok && raw.ID != nil {
 		if sp, ok := s.chart.DrawingSpace(*raw.ID); ok {
 			if d, ok := drawings.Decode(raw); ok && drawings.SetLevelKey(&d, sp, key, f) {

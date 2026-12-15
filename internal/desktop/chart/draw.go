@@ -38,6 +38,8 @@ type batch struct {
 	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
 	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
 	corners                        [][4]dash.Pt  // see kagiCorner
+	dashQuads                      [][4]dash.Pt  // a study's dashed line (render_study.go)
+	dashPat                        dash.Pattern  // its pattern in device px
 	markers                        []f32.Point   // where the dots of LineMarkers are
 	bands                          []theme.Band
 	pf                             []pfCell     // point & figure's boxes

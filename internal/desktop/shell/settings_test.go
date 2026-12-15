@@ -78,6 +78,31 @@ func (ts *testShell) settingsJSON(t *testing.T) map[string]json.RawMessage {
 	return all.Settings
 }
 
+// lookJSON is the first chart's own look as the state has it (H4), "null" without one: what the dialog writes
+// besides the number of bars.
+func (ts *testShell) lookJSON(t *testing.T) string {
+	t.Helper()
+	var all struct {
+		Panes []struct {
+			Look json.RawMessage `json:"look"`
+		} `json:"panes"`
+	}
+	if err := json.Unmarshal(ts.store.Raw(), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Panes) == 0 || all.Panes[0].Look == nil {
+		return "null"
+	}
+	return string(all.Panes[0].Look)
+}
+
+// sameLook is whether the first chart's look is the JSON.
+func (ts *testShell) sameLook(t *testing.T, js string) bool {
+	t.Helper()
+	same, _ := state.SameJSON([]byte(ts.lookJSON(t)), []byte(js))
+	return same
+}
+
 // The header has TradingView's Settings button, at its right before the data sources' dot, with the
 // tooltip "Settings". It opens the dialog, and so does the menu bar's Settings…, which is enabled.
 func TestSettingsButton(t *testing.T) {
@@ -204,9 +229,10 @@ func TestSaveSettings(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	// The new state's first save also writes the zone on screen, UTC (view.go's update).
-	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 3 || string(got["bars"]) != "5000" || string(got["utc"]) != "true" || !same {
-		t.Errorf("the settings are %s, want bars 5000, the vertical lines alone and the zone, and no other key", got)
+	// The look is the chart's own (H4): settings.look stays as it was. The new state's first save also writes the
+	// zone on screen, UTC (view.go's update), and a layout's edit the switches of its sync.
+	if len(got) != 4 || string(got["bars"]) != "5000" || string(got["utc"]) != "true" || got["look"] != nil || !ts.sameLook(t, `{"grid":"vert"}`) {
+		t.Errorf("the settings are %s and the chart's look %s, want bars 5000 and the zone, and the vertical lines alone in the chart's look", got, ts.lookJSON(t))
 	}
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	calls := ts.data.calls()
@@ -265,9 +291,6 @@ func TestOtherSettingsSurvive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, was := range want.Settings {
-		if key == "look" {
-			continue
-		}
 		if same, _ := state.SameJSON(was, got[key]); !same {
 			t.Errorf("settings.%s is %s, was %s", key, got[key], was)
 		}
@@ -275,12 +298,13 @@ func TestOtherSettingsSurvive(t *testing.T) {
 	if string(got["bars"]) != "2000" {
 		t.Errorf("settings.bars is %s, want 2000", got["bars"])
 	}
-	if len(got) != len(want.Settings)+1 {
-		t.Errorf("the settings have %d keys, want the %d there were and bars", len(got), len(want.Settings))
+	// The bars, and syncSymbol, which an edit of the layout writes beside the syncCrosshair it had.
+	if len(got) != len(want.Settings)+2 {
+		t.Errorf("the settings have %d keys, want the %d there were, bars and syncSymbol", len(got), len(want.Settings))
 	}
-	const look = `{"up":"#00ff00","down":"","bg":"#101418","grid":"horz","borders":true,"wicks":false,"priceLine":false,"later":{"a":1},"marginTop":30}`
-	if same, _ := state.SameJSON([]byte(look), got["look"]); !same {
-		t.Errorf("settings.look is %s, want what it was and marginTop 30", got["look"])
+	// settings.look is what it was, and the chart's own look has the margin (H4).
+	if !ts.sameLook(t, `{"marginTop":30}`) {
+		t.Errorf("the chart's look is %s, want marginTop 30", ts.lookJSON(t))
 	}
 }
 
@@ -341,11 +365,12 @@ func TestSettingsPreview(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	if string(got["utc"]) != "true" || len(got) != 2 {
+	// The zone is the chart's own too: UTC differs from the saved local time.
+	if string(got["utc"]) != "false" || got["look"] != nil {
 		t.Errorf("the settings are %s", got)
 	}
-	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz","marginTop":50,"marginBottom":0}`)); !same {
-		t.Errorf("settings.look is %s", got["look"])
+	if !ts.sameLook(t, `{"utc":true,"grid":"horz","marginTop":50,"marginBottom":0}`) {
+		t.Errorf("the chart's look is %s", ts.lookJSON(t))
 	}
 	if ts.chart.Margins != (chart.Margins{Top: 0.5, Bottom: 0}) || !ts.chart.NoVertGrid {
 		t.Error("the chart lost what Ok kept")
@@ -411,9 +436,8 @@ func TestClosingKeeps(t *testing.T) {
 		if ts.chartSettings.dialog.IsOpen(&ts.host) {
 			t.Fatalf("%s left the dialog open", how)
 		}
-		got := ts.settingsJSON(t)
-		if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz"}`)); !same {
-			t.Errorf("after %s the settings are %s, want the horizontal lines alone", how, got)
+		if !ts.sameLook(t, `{"grid":"horz"}`) {
+			t.Errorf("after %s the chart's look is %s, want the horizontal lines alone", how, ts.lookJSON(t))
 		}
 		if !ts.chart.NoVertGrid {
 			t.Errorf("after %s the vertical lines are back on the chart", how)
@@ -459,8 +483,8 @@ func TestClosingTheWindowKeepsTheSettings(t *testing.T) {
 			ts.Close()
 			got := ts.settingsJSON(t)
 			// With the zone on screen, which the new state's first save writes.
-			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 2 || string(got["utc"]) != "true" {
-				t.Errorf("after the window closed the settings are %s, want the look %s and the zone", got, tc.look)
+			if !ts.sameLook(t, tc.look) || got["look"] != nil || string(got["utc"]) != "true" {
+				t.Errorf("after the window closed the settings are %s and the chart's look %s, want the look %s and the zone", got, ts.lookJSON(t), tc.look)
 			}
 			if writes != 1 {
 				t.Errorf("closing the window wrote the state %d times, want once", writes)
@@ -568,8 +592,13 @@ func TestApplyDefaults(t *testing.T) {
 	if string(got["bars"]) != "3000" || string(got["utc"]) != "true" || string(got["volume"]) != "false" {
 		t.Errorf("the settings are %s", got)
 	}
-	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"both","marginTop":10,"marginBottom":8}`)); !same {
+	// settings.look is the default of charts without a look of their own and stays; the chart's own look has
+	// what differs from it.
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"none","marginTop":25,"marginBottom":3}`)); !same {
 		t.Errorf("settings.look is %s", got["look"])
+	}
+	if !ts.sameLook(t, `{"grid":"both","marginTop":10,"marginBottom":8}`) {
+		t.Errorf("the chart's look is %s", ts.lookJSON(t))
 	}
 }
 
@@ -771,11 +800,11 @@ func TestSettingsNumberSteps(t *testing.T) {
 	pressButton(t, ts, "Ok")
 	got := ts.settingsJSON(t)
 	var look struct{ MarginTop, MarginBottom *int }
-	if err := json.Unmarshal(got["look"], &look); err != nil {
+	if err := json.Unmarshal([]byte(ts.lookJSON(t)), &look); err != nil {
 		t.Fatal(err)
 	}
 	if string(got["bars"]) != "4999" || look.MarginTop == nil || *look.MarginTop != 50 || look.MarginBottom == nil || *look.MarginBottom != 0 {
-		t.Errorf("after Ok the settings are bars %s and look %s", got["bars"], got["look"])
+		t.Errorf("after Ok the settings are bars %s and the chart's look %s", got["bars"], ts.lookJSON(t))
 	}
 }
 
@@ -805,8 +834,8 @@ func TestStatusLineVolume(t *testing.T) {
 	press(t, ts.w, "Volume")
 	press(t, ts.w, "Ok")
 	got := ts.settingsJSON(t)
-	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","legendVolume":true}`)); !same || got["volume"] != nil {
-		t.Errorf("after Ok the settings are %s", got)
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00"}`)); !same || got["volume"] != nil || !ts.sameLook(t, `{"legendVolume":true}`) {
+		t.Errorf("after Ok the settings are %s and the chart's look %s", got, ts.lookJSON(t))
 	}
 	if !ts.chart.LegendVolume {
 		t.Error("the chart lost the legend's volume after Ok")
@@ -826,8 +855,9 @@ func TestStatusLineVolume(t *testing.T) {
 	press(t, ts.w, "Ok")
 	ts.w.Frame()
 	got = ts.settingsJSON(t)
-	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","legendVolume":false}`)); !same || string(got["volume"]) != "false" {
-		t.Errorf("after Ok the settings are %s", got)
+	// The default is off: the chart's key goes.
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00"}`)); !same || string(got["volume"]) != "false" || ts.lookJSON(t) != "null" {
+		t.Errorf("after Ok the settings are %s and the chart's look %s", got, ts.lookJSON(t))
 	}
 }
 
@@ -899,8 +929,8 @@ func TestNumbersAreTakenAtEnterOrBlur(t *testing.T) {
 	// A number typed and not entered is taken when the dialog is closed with Ok or the close button.
 	typeIn("Bottom", "20")
 	press(t, ts.w, "Ok")
-	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"marginTop":50,"marginBottom":20}`)); !same {
-		t.Errorf("after Ok the look is %s", ts.settingsJSON(t)["look"])
+	if !ts.sameLook(t, `{"marginTop":50,"marginBottom":20}`) {
+		t.Errorf("after Ok the look is %s", ts.lookJSON(t))
 	}
 }
 
@@ -963,8 +993,8 @@ func TestEnterAndEsc(t *testing.T) {
 	if d.dialog.IsOpen(&ts.host) {
 		t.Fatal("the second Esc left the dialog open")
 	}
-	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"grid":"horz"}`)); !same {
-		t.Errorf("after the second Esc the look is %s, want the vertical lines off and nothing else", ts.settingsJSON(t)["look"])
+	if !ts.sameLook(t, `{"grid":"horz"}`) {
+		t.Errorf("after the second Esc the look is %s, want the vertical lines off and nothing else", ts.lookJSON(t))
 	}
 
 	// Esc with a checkbox focused closes and keeps.
@@ -983,8 +1013,8 @@ func TestEnterAndEsc(t *testing.T) {
 	if d.dialog.IsOpen(&ts.host) {
 		t.Fatal("Esc on a checkbox left the dialog open")
 	}
-	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"grid":"none"}`)); !same {
-		t.Errorf("after Esc on a checkbox the look is %s", ts.settingsJSON(t)["look"])
+	if !ts.sameLook(t, `{"grid":"none"}`) {
+		t.Errorf("after Esc on a checkbox the look is %s", ts.lookJSON(t))
 	}
 }
 

@@ -102,6 +102,8 @@ func (s *Shell) newSlot() *slot {
 	c.ToolStyle = s.withToolStyle
 	// On a Mac a Ctrl-click is a right click: it opens a drawing's menu (drawmenu.go).
 	c.CtrlClickMenu = s.cfg.GOOS == "darwin"
+	// An indicator's legend row has More, whose menu adds the indicator to the layout's other charts (H7).
+	c.StudyMore = true
 	s.prefs.view(func(p *Prefs) { c.LegendCollapsed = p.LegendCollapsed })
 	sl.chart = c
 	sl.loads.Timeout, sl.loads.Wake = loadTimeout, s.cfg.Wake
@@ -121,6 +123,11 @@ func (s *Shell) newSlot() *slot {
 // dropped, so nothing of it lands on another chart.
 func (s *Shell) closeSlot(sl *slot) {
 	s.closeDialogsOf(sl)
+	// The Settings dialog stays through another window's change of the active chart, editing the chart it was
+	// opened for; it closes only with that chart.
+	if d := &s.chartSettings; d.previewing && d.slot == sl {
+		s.closeChartSettings()
+	}
 	s.queue.drop(sl)
 	s.within(sl, func() {
 		s.stopFeed()
@@ -224,6 +231,7 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 	if s.picker.slot == sl && s.picker.dialog.IsOpen(&s.host) {
 		s.picker.dialog.Close(&s.host)
 	}
+	s.closeTemplateDialog(sl)
 	if st := &s.cmpSettings; st.open && st.slot == sl {
 		st.cancelled = true
 		st.dialog.Close(&s.host)
@@ -233,4 +241,12 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 		s.cmenu.menu.Close(&s.host)
 		s.dmenu.menu.Close(&s.host)
 	}
+}
+
+// closeChartSettings closes the Settings dialog without writing and without a sync of its own: it runs inside
+// a sync, whose views have the state's look again in place of the dialog's preview.
+func (s *Shell) closeChartSettings() {
+	d := &s.chartSettings
+	d.previewing = false
+	d.dialog.Close(&s.host)
 }

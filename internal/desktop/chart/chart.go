@@ -116,6 +116,9 @@ type Chart struct {
 	// indicators there. The app sets it when LegendEvents reports ActCollapse. Without an indicator on
 	// the price pane there is no button to show them again, and nothing is hidden.
 	LegendCollapsed bool
+	// StudyMore gives an indicator's legend row the More button, as a compare's has, which reports ActMore
+	// with the study's ID. The app sets it where it has a menu for it.
+	StudyMore bool
 	// SyncIcon shows the sync icon after the status line's prices (ActSync), and SyncTag says whether the chart
 	// has a sync tag, which the icon then shows as a disc of SyncTagColor in its place. The app sets them while
 	// the window has several charts (H5).
