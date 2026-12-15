@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"tradecraft/internal/barstore"
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/series"
 )
 
@@ -43,6 +44,9 @@ type storeLink struct {
 	// since, when set, is the oldest time that the source's answer for want bars before end (0: none) has at
 	// now: Yahoo's range, or its window.
 	since func(base string, end int64, want int, now time.Time) int64
+	// deep: Binance Vision's monthly files have the source's older bars too (Binance spot): a page before a time
+	// reads them where the store has none of the source's own, and asks Vision for the months it lacks.
+	deep bool
 	// ranged: asked without an end, the source sends a range whatever the limit (Yahoo's range=), so the
 	// newest bars are asked for with an end after now.
 	ranged bool
@@ -121,6 +125,10 @@ type keeper struct {
 	running bool
 	idle    *sync.Cond
 	lastSec map[barstore.Key]time.Time // when 1s bars were last kept
+
+	visionQueue   []visionJob
+	visionSeen    map[visionJob]bool // asked once in this process, whatever came of it
+	visionRunning bool
 }
 
 // keepJob is one answer to keep, and the begin it says, if any.
@@ -235,7 +243,8 @@ func storeOf() *barstore.Store {
 	return nil
 }
 
-// FlushStore waits until every answer on its way to the store is kept (not those that KeepHeld keeps).
+// FlushStore waits until every answer on its way to the store is kept, and the months asked of Binance Vision
+// (not those that KeepHeld keeps).
 func FlushStore() {
 	if k := storeNow.Load(); k != nil {
 		k.wait()
@@ -275,7 +284,7 @@ func KeepHeld() int {
 
 func (k *keeper) wait() {
 	k.mu.Lock()
-	for k.running {
+	for k.running || k.visionRunning {
 		k.idle.Wait()
 	}
 	k.mu.Unlock()
@@ -431,7 +440,15 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 	k := r.key(src)
 	r.takeTickets()
 	want := r.l.store.want(r.base, r.a.tf, r.a.limit)
-	old, tail, reached, ok := readBack(r.k.s, k, upTo, want)
+	var also []barstore.Key
+	deep := r.l.store.deep && src == r.l.store.source && r.base != "1s"
+	if deep {
+		also = append(also, barstore.Key{Source: barstore.VisionSource, Symbol: k.Symbol, Interval: k.Interval})
+	}
+	old, tail, reached, ok := readBack(r.k.s, k, also, upTo, want)
+	if deep && end > 0 && (!ok || len(old) < want && !reached) && !r.k.held {
+		r.k.vision(k.Symbol, k.Interval, upTo-int64(want)*sec*3/2, upTo)
+	}
 	if !ok {
 		storeDebug("%s %s %s: the store hasn't the bars before %d, so the source is asked for all", k.Source, k.Symbol, k.Interval, upTo)
 		return r.whole()
@@ -591,7 +608,7 @@ func cmpInt(a, b int64) int {
 // tail, the start of what it doesn't have before upTo (upTo when it has all). They are fewer than want when
 // the store doesn't have those before them, or when reached: the store knows them to be the symbol's first
 // bars. ok is false when nothing is stored near upTo.
-func readBack(s *barstore.Store, k barstore.Key, upTo int64, want int) (old []series.Candle, tail int64, reached, ok bool) {
+func readBack(s *barstore.Store, k barstore.Key, also []barstore.Key, upTo int64, want int) (old []series.Candle, tail int64, reached, ok bool) {
 	sec := keptIntervals[k.Interval]
 	span := int64(want) * sec * 2
 	for range 12 {
@@ -599,7 +616,7 @@ func readBack(s *barstore.Store, k barstore.Key, upTo int64, want int) (old []se
 		if from < -4e9 {
 			from = -4e9
 		}
-		f, err := s.Read(k, from, upTo)
+		f, err := readKeys(s, k, also, from, upTo)
 		if err != nil {
 			return nil, 0, false, false
 		}
@@ -636,3 +653,102 @@ func readBack(s *barstore.Store, k barstore.Key, upTo int64, want int) (old []se
 	}
 	return nil, 0, false, false
 }
+
+// readKeys is Read of k, with what the store doesn't have of it read from also in turn: Binance Vision's
+// months of Binance's bars.
+func readKeys(s *barstore.Store, k barstore.Key, also []barstore.Key, from, to int64) (barstore.Found, error) {
+	f, err := s.Read(k, from, to)
+	if err != nil || len(also) == 0 || len(f.Holes) == 0 {
+		return f, err
+	}
+	var holes [][2]int64
+	bars := f.Bars
+	for _, h := range f.Holes {
+		g, err := readKeys(s, also[0], also[1:], h[0], h[1])
+		if err != nil || len(g.Bars) == 0 {
+			holes = append(holes, h)
+			continue
+		}
+		bars = append(bars, g.Bars...)
+		holes = append(holes, g.Holes...)
+	}
+	slices.SortStableFunc(bars, func(a, b series.Candle) int { return cmpInt(a.Time, b.Time) })
+	f.Bars = dedupe(bars)
+	f.Holes = holes
+	return f, nil
+}
+
+// ---------- Binance Vision's months ----------
+
+// visionMonths is the most months that one page before a time asks Vision for.
+const visionMonths = 4
+
+type visionJob struct {
+	symbol, interval string
+	month            time.Time
+}
+
+// vision asks Binance Vision for the months of symbol's interval in [from, to) that are over and that the
+// store has whole neither from Binance nor from Vision, one file at a time on a goroutine of their own.
+func (k *keeper) vision(symbol, interval string, from, to int64) {
+	now := time.Now().UTC()
+	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	m := time.Unix(to, 0).UTC()
+	m = time.Date(m.Year(), m.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var jobs []visionJob
+	for ; m.Unix()+31*86400 > from && len(jobs) < visionMonths; m = m.AddDate(0, -1, 0) {
+		end := m.AddDate(0, 1, 0)
+		if end.After(thisMonth) || m.Year() < 2017 {
+			continue // not over, or before Binance
+		}
+		f, err := readKeys(k.s, barstore.Key{Source: "binance", Symbol: symbol, Interval: interval},
+			[]barstore.Key{{Source: barstore.VisionSource, Symbol: symbol, Interval: interval}}, m.Unix(), end.Unix())
+		if err == nil && len(f.Holes) == 0 {
+			continue
+		}
+		jobs = append(jobs, visionJob{symbol, interval, m})
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.visionSeen == nil {
+		k.visionSeen = map[visionJob]bool{}
+	}
+	for _, j := range jobs {
+		if !k.visionSeen[j] {
+			k.visionSeen[j] = true
+			k.visionQueue = append(k.visionQueue, j)
+		}
+	}
+	if !k.visionRunning && len(k.visionQueue) > 0 {
+		k.visionRunning = true
+		go k.visionRun()
+	}
+}
+
+// visionPause is the time between two of Vision's files: its hosts are asked gently.
+var visionPause = time.Second
+
+func (k *keeper) visionRun() {
+	for {
+		k.mu.Lock()
+		if len(k.visionQueue) == 0 {
+			k.visionRunning = false
+			k.idle.Broadcast()
+			k.mu.Unlock()
+			return
+		}
+		j := k.visionQueue[0]
+		k.visionQueue = k.visionQueue[1:]
+		k.mu.Unlock()
+		ctx := WithPriority(context.Background(), PriorityBackfill)
+		get := func(ctx context.Context, u string) ([]byte, error) { return httpx.Get(ctx, u, nil) }
+		if err := barstore.Vision(ctx, k.s, get, j.symbol, j.interval, j.month); err != nil && !quiet(err) {
+			storeDebug("Binance Vision's %s %s of %s: %v", j.symbol, j.interval, j.month.Format("2006-01"), err)
+		}
+		time.Sleep(visionPause)
+	}
+}
+

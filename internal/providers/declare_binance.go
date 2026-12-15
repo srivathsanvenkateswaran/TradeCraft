@@ -74,5 +74,5 @@ func binanceBars(a barsAsk) []link {
 // Binance.US answered.
 func binanceStore(pair string) *storeLink {
 	return &storeLink{source: "binance", pick: binanceStoreSource, also: []string{"binance-us"}, symbol: pair,
-		natives: binanceNative, want: wantPlus}
+		natives: binanceNative, want: wantPlus, deep: true}
 }
