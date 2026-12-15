@@ -126,3 +126,44 @@ func TestUnsavedChangesSurviveAClose(t *testing.T) {
 		t.Errorf("the next launch's button says %q", got)
 	}
 }
+
+// While another tab shows the layout, leaving it asks nothing and keeps the draft, which that tab goes on
+// showing: Save as too.
+func TestLeavingALayoutAnotherTabShowsKeepsItsDraft(t *testing.T) {
+	for _, how := range []string{"open", "save as"} {
+		shown := ""
+		ts, _ := bookShellWith(t, unsavedTwo, func(_ *fakeData, c *Config) {
+			c.LayoutElsewhere = func(id string) bool { return id == shown }
+		})
+		ts.setTf("4h")
+		shown = "A"
+		if how == "open" {
+			ts.beforeLeaving(func() { ts.openLayout("B") })
+		} else {
+			ts.saveLayoutAs("Mine")
+		}
+		ts.w.Frame()
+		if ts.layoutID == "A" || ts.book.question.dialog.IsOpen(&ts.host) {
+			t.Errorf("%s: the window is on %q, the question open %v", how, ts.layoutID, ts.book.question.dialog.IsOpen(&ts.host))
+		}
+		if a, _ := ts.layoutOf("A"); a.Draft == nil || *a.Draft.Panes[0].TF != "4h" || *a.Panes[0].TF != "1h" {
+			t.Errorf("%s: A is %s", how, ts.layoutJSON(t, "A"))
+		}
+	}
+}
+
+// A tab that came to the layout while the question was open keeps the draft from "Don't save".
+func TestDontSaveKeepsTheDraftATabCameTo(t *testing.T) {
+	shown := ""
+	ts, _ := bookShellWith(t, unsavedTwo, func(_ *fakeData, c *Config) {
+		c.LayoutElsewhere = func(id string) bool { return id == shown }
+	})
+	ts.setTf("4h")
+	ts.beforeLeaving(func() { ts.openLayout("B") })
+	ts.w.Frame()
+	shown = "A"
+	ts.answer(t, "Don't save")
+	if a, _ := ts.layoutOf("A"); a.Draft == nil || ts.layoutID != "B" {
+		t.Errorf("on %q, A is %s", ts.layoutID, ts.layoutJSON(t, "A"))
+	}
+}

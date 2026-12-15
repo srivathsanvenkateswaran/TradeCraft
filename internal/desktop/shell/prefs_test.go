@@ -191,3 +191,66 @@ func TestNoSaveAfterClose(t *testing.T) {
 		t.Errorf("%d saves after close", saves)
 	}
 }
+
+// badPrefs is a memPrefs that keeps a copy of what can't be read, as the desktop's file does.
+type badPrefs struct {
+	memPrefs
+	loadErr, keepErr error
+	kept             []string
+}
+
+func (b *badPrefs) Load() ([]byte, error) {
+	if b.loadErr != nil {
+		return nil, b.loadErr
+	}
+	return b.memPrefs.Load()
+}
+
+func (b *badPrefs) KeepBad(old []byte) error {
+	if b.keepErr != nil {
+		return b.keepErr
+	}
+	if _, saves := b.saved(); saves != 0 {
+		return errors.New("the copy comes after the save")
+	}
+	b.kept = append(b.kept, string(old))
+	return nil
+}
+
+// Preferences that don't parse are kept as they were before anything is written over them, once; while the copy
+// can't be made nothing is written.
+func TestUnreadablePrefsAreKeptBeforeTheFirstSave(t *testing.T) {
+	quiet(t)
+	const bad = `{"sideW":400,}`
+	prefs := &badPrefs{memPrefs: memPrefs{b: []byte(bad)}, keepErr: errors.New("the disk is full")}
+	k := openPrefs(prefs)
+	set := func(w int) { k.change(func(p *Prefs) bool { p.SideW = w; return true }) }
+	set(300)
+	k.flush(false)
+	if b, saves := prefs.saved(); saves != 0 || string(b) != bad {
+		t.Fatalf("without a copy %d saves left %s", saves, b)
+	}
+	prefs.keepErr = nil
+	k.flush(false)
+	set(310)
+	k.close()
+	b, saves := prefs.saved()
+	if len(prefs.kept) != 1 || prefs.kept[0] != bad || saves != 2 || !strings.Contains(string(b), `310`) {
+		t.Errorf("kept %q, then %d saves and %s", prefs.kept, saves, b)
+	}
+}
+
+// Preferences that couldn't be read at all are never written over: what they hold isn't known.
+func TestPrefsThatCouldntBeReadAreNotSaved(t *testing.T) {
+	quiet(t)
+	prefs := &badPrefs{memPrefs: memPrefs{b: []byte(`{"sideW":400}`)}, loadErr: errors.New("input/output error")}
+	k := openPrefs(prefs)
+	k.change(func(p *Prefs) bool { p.SideW = 300; return true })
+	if k.flush(false) == nil {
+		t.Error("a flush says that it saved")
+	}
+	k.close()
+	if b, saves := prefs.saved(); saves != 0 || len(prefs.kept) != 0 {
+		t.Errorf("%d saves left %s, kept %q", saves, b, prefs.kept)
+	}
+}
