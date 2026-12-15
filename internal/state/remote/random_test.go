@@ -1904,11 +1904,13 @@ func TestASeedRepeats(t *testing.T) {
 // keep, a change from elsewhere that they have heard of before they send, has its own tests in
 // store_test.go.
 //
-// It runs seeds 1 to 60 and 612, or those of TRADECRAFT_SEEDS=from-to. In 612 a page whose answer got lost
+// It runs seeds 1 to 60, 612 and 701231, or those of TRADECRAFT_SEEDS=from-to. In 701231 a save's PATCH is
+// refused for its revision while a leaving PATCH with the same list has no answer, and the save read the
+// drawings again without taking them in. In 612 a page whose answer got lost
 // takes in a drawing of the desktop app's, which the desktop then removes, so that the server has the list
 // of the page's lost PATCH again: the drawing came back when that list was taken for the page's own.
 func TestManyDrawingsConverge(t *testing.T) {
-	seeds := []uint64{612}
+	seeds := []uint64{612, 701231}
 	for seed := uint64(1); seed <= 60; seed++ {
 		seeds = append(seeds, seed)
 	}
@@ -1985,7 +1987,9 @@ func TestChartFieldsConverge(t *testing.T) {
 	// And seeds that failed while this was written: 12 and 2607 with two PATCHes of one settings member
 	// taken in the other order, the second with another setting changed before the page had asked; 560
 	// and 613 with a drawing that the server took in the later of two PATCHes and that was erased elsewhere.
-	seeds = append(seeds, 560, 613, 2607, 51236, 60257)
+	// In 721464 the state lost its layouts again, and the server kept its charts as a layout when a page
+	// that still had layouts sent one: the page never heard of that layout.
+	seeds = append(seeds, 560, 613, 2607, 51236, 60257, 721464)
 	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, "fields")
 	}

@@ -323,37 +323,38 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) (Taken, error
 		}
 		patch = caseOf(patch, sender)
 	}
-	dropped, err := s.patchNow(by, patch)
+	dropped, made, err := s.patchNow(by, patch)
 	if sender != nil {
 		if err == nil && len(patch) > 0 {
-			sender.took(dropped)
+			sender.took(dropped, made)
 		}
 		s.taken.write(filepath.Join(filepath.Dir(s.file), TakenFile))
 	}
 	return sender.clone(), err
 }
 
-// patchNow applies a patch. dropped is the layouts whose edit it dropped. The caller holds writing.
-func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped []string, err error) {
+// patchNow applies a patch. dropped is the layouts whose edit it dropped, and made the ones that the store
+// made by itself (TakenPatch). The caller holds writing.
+func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped, made []string, err error) {
 	origin, rev := by.Origin, by.DrawingsRev
 	s.mu.Lock()
 	parts, changes, closed := s.parts, s.changes, s.closed
 	odd, oddKeys := oddMembers(s.state), s.oddKeys()
 	s.mu.Unlock()
 	if closed {
-		return nil, errClosed
+		return nil, nil, errClosed
 	}
 	if rev != "" && drawingsRev(parts["drawings"]) != rev {
-		return nil, ErrDrawingsChanged
+		return nil, nil, ErrDrawingsChanged
 	}
 	if len(patch) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
 	values, written, err := resolve(parts, by, patch)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.mu.Lock()
 	if s.astray || replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) ||
@@ -365,7 +366,7 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 	}
 	s.mu.Unlock()
 	if err := s.write(with(parts, written)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -375,7 +376,7 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 	stale := func() bool { return rev != "" && !bytes.Equal(s.parts["drawings"], parts["drawings"]) }
 	if stale() {
 		// The file has the patch by now: the state in memory, which doesn't, goes over it.
-		return nil, s.unwrite(ErrDrawingsChanged)
+		return nil, nil, s.unwrite(ErrDrawingsChanged)
 	}
 	// An Update may have changed something during the write. When that is one of the keys the patch was
 	// made from, the patch is for the state as it is now: its drawings and layouts are merged into the ones
@@ -390,7 +391,7 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 		from = s.parts
 		if round > patchRounds {
 			if values, written, err = resolve(from, by, patch); err != nil {
-				return nil, s.unwrite(err)
+				return nil, nil, s.unwrite(err)
 			}
 			break
 		}
@@ -399,13 +400,13 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 		madeAgain()
 		s.mu.Lock()
 		if err != nil {
-			return nil, s.unwrite(err) // the sender's layout is gone since
+			return nil, nil, s.unwrite(err) // the sender's layout is gone since
 		}
 		if stale() {
-			return nil, s.unwrite(ErrDrawingsChanged)
+			return nil, nil, s.unwrite(ErrDrawingsChanged)
 		}
 	}
-	dropped = droppedLayouts(from, patch)
+	dropped, made = droppedLayouts(from, patch), madeLayouts(from, patch, written)
 	for k := range written {
 		takeMember(s.state, values, k)
 	}
@@ -413,7 +414,7 @@ func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped [
 	s.parts = with(s.parts, written)
 	s.saved = changes
 	s.changed(origin, old)
-	return dropped, nil
+	return dropped, made, nil
 }
 
 // madeAgain is called when a patch has been made again without the store's lock, for a test.

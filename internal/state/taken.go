@@ -61,6 +61,10 @@ type TakenPatch struct {
 	// Dropped has the ids of the layouts whose edit in the patch was dropped, because the layout had been
 	// deleted (see withBases).
 	Dropped []string `json:"dropped,omitempty"`
+	// Made has the ids of the layouts that the store made by itself when it took the patch: the charts of
+	// a state without layouts, kept as a layout when the patch brought the first ones. The sender hears of
+	// no event for them, which has its own origin.
+	Made []string `json:"made,omitempty"`
 }
 
 // Took reports whether the store took the patch with this number, and whether it knows.
@@ -160,8 +164,8 @@ func (l *ledger) seen(sender string, n uint64) (*Taken, error) {
 }
 
 // took notes that the patch with the number that was seen last was taken.
-func (t *Taken) took(dropped []string) {
-	t.Patches = append(slices.Clip(t.Patches), TakenPatch{t.Top, dropped})
+func (t *Taken) took(dropped, made []string) {
+	t.Patches = append(slices.Clip(t.Patches), TakenPatch{t.Top, dropped, made})
 	if len(t.Patches) > takenKept {
 		t.Patches = slices.Clone(t.Patches[len(t.Patches)-takenKept:])
 		t.From = t.Patches[0].N
@@ -248,6 +252,25 @@ func checkCases(by Sender, patch map[string]json.RawMessage) error {
 		}
 	}
 	return checkPatch(rest)
+}
+
+// madeLayouts is the ids of the layouts that written has and that neither parts, the state before the patch,
+// nor the patch has.
+func madeLayouts(parts, patch, written map[string]json.RawMessage) (ids []string) {
+	keys, _, ok := objectOf(written["layouts"])
+	if !ok {
+		return nil
+	}
+	_, had, _ := objectOf(parts["layouts"])
+	_, sent, _ := objectOf(patch["layouts"])
+	for _, id := range keys {
+		_, a := had[id]
+		_, b := sent[id]
+		if !a && !b {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // droppedLayouts is the ids of the layouts whose edit in a patch is dropped when the patch is merged into

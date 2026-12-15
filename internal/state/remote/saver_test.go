@@ -363,8 +363,19 @@ func (f *fakeServer) take(r *request) error {
 		}
 	}
 	slices.Sort(dropped)
+	had := map[string]bool{}
+	for _, id := range f.stored.Layouts.Keys() {
+		had[id] = true
+	}
 	f.merge(string(state.Join(patch)))
-	taken.Patches = append(slices.Clip(taken.Patches), state.TakenPatch{N: r.n, Dropped: dropped})
+	// A layout that the server made by itself, of the charts of a state without layouts.
+	var made []string
+	for _, id := range f.stored.Layouts.Keys() {
+		if _, sent := layouts[id]; !had[id] && !sent {
+			made = append(made, id)
+		}
+	}
+	taken.Patches = append(slices.Clip(taken.Patches), state.TakenPatch{N: r.n, Dropped: dropped, Made: made})
 	return nil
 }
 

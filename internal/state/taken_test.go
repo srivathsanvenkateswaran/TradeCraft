@@ -299,3 +299,24 @@ func TestACopyThatUnpacksToTooMuchIsRefused(t *testing.T) {
 		t.Errorf("checking it allocated %d MB", mb)
 	}
 }
+
+// A patch that brings a state without layouts its first ones makes the store keep the charts it had as a
+// layout of its own. The answer names it, since its sender gets no event for a change of its own.
+func TestTheAnswerNamesLayoutsThatTheStoreMade(t *testing.T) {
+	delay(t, time.Hour)
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1","panes":[{"symbol":"OLD"}],"active":0,"layoutId":"gone","layouts":{}}`)
+	st := open(t, dir)
+	taken, err := numbered(t, st, "p", 1, `{"layouts":{"N":{"name":"new"}},"layoutsFrom":{"N":[null]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := taken.Patches[0].Made
+	if len(made) != 1 || made[0] == "N" || !strings.Contains(layoutText(t, st, made[0]), `"OLD"`) {
+		t.Errorf("the answer is %+v, the layouts %s", taken, st.Get("layouts"))
+	}
+	taken, _ = numbered(t, st, "p", 2, `{"layouts":{"M":{"name":"more"}},"layoutsFrom":{"M":[null]}}`)
+	if len(taken.Patches[1].Made) != 0 {
+		t.Errorf("the second answer is %+v", taken)
+	}
+}

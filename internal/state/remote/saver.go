@@ -190,9 +190,6 @@ type flight struct {
 	flying bool // it has no answer yet
 	// real has the names of the layouts that the body has with more of an edit than the time of opening.
 	real map[string]string
-	// first: the server had no layouts, as far as the page knew, and the body has some. The server then
-	// keeps its top-level charts as a layout of its own making, which the page asks for.
-	first bool
 }
 
 var null = json.RawMessage("null")
@@ -334,7 +331,6 @@ func (s *Store) begin() *flight {
 	}
 	s.flights++
 	f := &flight{n: s.flights, body: state.Join(keys), parts: ids, at: s.now, flying: true, real: real}
-	f.first = len(s.sent.layouts) == 0 && len(s.now.layouts) > 0
 	f.keepalive = s.underway.keepaliveBytes+len(f.body) <= keepaliveBytes
 	s.open = append(s.open, f)
 	s.count(f, 1)
@@ -525,13 +521,6 @@ func (s *Store) settle(t state.Taken) {
 		case !known:
 			s.wantAll = true
 		case took:
-			if f.first {
-				for _, k := range []string{"layouts", "layoutId"} {
-					if _, wanted := s.want[part{name: k}]; !wanted {
-						s.want[part{name: k}] = OriginResync
-					}
-				}
-			}
 			for _, id := range f.parts {
 				if v, ok := f.at.of(id)[id.name]; ok {
 					s.sent.of(id)[id.name] = v
@@ -540,6 +529,15 @@ func (s *Store) settle(t state.Taken) {
 				}
 			}
 			i := slices.IndexFunc(t.Patches, func(p state.TakenPatch) bool { return p.N == f.n })
+			if len(t.Patches[i].Made) > 0 {
+				// The server had no layouts and kept its charts as one of its own making, of which the
+				// page hears no event: the PATCH that caused it is the page's.
+				for _, k := range []string{"layouts", "layoutId"} {
+					if _, wanted := s.want[part{name: k}]; !wanted {
+						s.want[part{name: k}] = OriginResync
+					}
+				}
+			}
 			for _, id := range t.Patches[i].Dropped {
 				// The layout was deleted elsewhere before the PATCH came, and the server dropped the edit.
 				p := part{layout: true, name: id}
