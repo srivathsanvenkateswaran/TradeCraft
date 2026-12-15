@@ -28,6 +28,8 @@ import (
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/keys"
+	"tradecraft/internal/paper"
+	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -69,8 +71,9 @@ type Server struct {
 	cfg    Config
 	mux    *routeMux
 	events *Events
-	hub    *hub.Hub    // the live streams, once for the desktop's charts, every page, alerts and fills
-	live   liveClients // the pages' subscriptions (routes_live.go)
+	hub    *hub.Hub       // the live streams, once for the desktop's charts, every page, alerts and fills
+	paper  *engine.Engine // the live paper account, filled as prices arrive; nil without a state
+	live   liveClients    // the pages' subscriptions (routes_live.go)
 
 	state     *state.Store // nil when it couldn't be opened
 	stateErr  error        // why
@@ -149,6 +152,8 @@ func New(cfg Config) *Server {
 	}
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
+		s.paper = engine.New(s.state, s.hub, nil)
+		s.paper.OnExecution(func(x paper.Execution) { s.events.Broadcast("paper", x) })
 	}
 	s.useKeys() // before the areas: the alert checker they start asks the sources
 	s.routesCore()
@@ -210,6 +215,9 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	select {
 	case <-checker:
 	case <-ctx.Done():
+	}
+	if s.paper != nil {
+		s.paper.Stop()
 	}
 	// The live streams end without a wait: their sockets are closed, not said goodbye to.
 	s.hub.Close()

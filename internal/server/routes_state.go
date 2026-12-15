@@ -86,6 +86,25 @@ func init() {
 			if err := ReadBody(r, state.MaxPatchBytes, &patch); err != nil {
 				return nil, err
 			}
+			// The paper engine is the only writer of "paper". Today's browser version, unpatched, sends the
+			// whole account after filling an order itself: alone that is refused, beside other keys it is
+			// left out of what is applied. The account as it is passes, as a writer that carries it along
+			// unchanged changes nothing.
+			var ignored []string
+			if sent, ok := patch["paper"]; ok {
+				stored := s.state.Get("paper")
+				if len(stored) == 0 {
+					stored = json.RawMessage("null")
+				}
+				if same, err := state.SameJSON(sent, stored); err != nil || !same {
+					if len(patch) == 1 {
+						b, _ := json.Marshal(map[string]any{"error": "Paper trading moved to the app: the server fills the orders, and this page's copy of the account is out of date. Reload this page.", "paper": true})
+						return Raw{Status: http.StatusConflict, Body: b}, nil
+					}
+					ignored = []string{"paper"}
+				}
+				delete(patch, "paper")
+			}
 			// A sender that gives its id is a page that follows the state's events and has what others
 			// changed. A browser that doesn't, today's version of the page at /, read the state when its tab
 			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.
@@ -116,10 +135,14 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
+			answer := map[string]any{"ok": true}
 			if by.Number > 0 {
-				return map[string]any{"ok": true, "taken": taken}, nil
+				answer["taken"] = taken
 			}
-			return map[string]bool{"ok": true}, nil
+			if ignored != nil {
+				answer["ignored"] = ignored
+			}
+			return answer, nil
 		}
 		s.api("PUT /api/state", patch)
 		// The browser UI uses PATCH. A TradeCraft from before drawings were merged by symbol has only PUT,
