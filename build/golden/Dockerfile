@@ -1,7 +1,7 @@
 # The platform the golden images are drawn on: Mesa's software renderer on linux/amd64. Another
 # Mesa or GPU antialiases differently, so a change here can mean new golden images.
 # run.sh builds and runs this image.
-FROM golang:1.27.1-trixie@sha256:8f58fd67ea075142d947a60e0caa4317746a55118d312f027793d382c7741734
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		pkg-config libegl1-mesa-dev libgles2-mesa-dev libx11-dev libxkbcommon-x11-dev \

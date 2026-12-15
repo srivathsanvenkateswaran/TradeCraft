@@ -386,7 +386,7 @@ func writeUsage(path string, b []byte) error {
 	// The new version is on the disk before it takes the file's name, so a crash leaves the old one or the
 	// new one, never half of one.
 	tmp := usageTemp(path)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

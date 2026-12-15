@@ -302,13 +302,24 @@ func hashToken(t string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// paired is the browser r's cookie pairs, or nil. It notes that the browser was seen.
+// secureCookie is the cookie's name for a browser that pairs over HTTPS. Browsers keep a __Host- cookie only
+// with Secure, and only for the host that set it. It is a name of its own because a browser that has a
+// Secure cookie takes none of the same name over plain HTTP.
+func (p *Pairing) secureCookie() string { return "__Host-" + p.cookie }
+
+// paired is the browser that one of r's cookies pairs, or nil. It notes that the browser was seen.
 func (p *Pairing) paired(r *http.Request) *pairedBrowser {
-	k, err := r.Cookie(p.cookie)
-	if err != nil || k.Value == "" {
-		return nil
+	for _, name := range []string{p.secureCookie(), p.cookie} {
+		if k, err := r.Cookie(name); err == nil && k.Value != "" {
+			if b := p.seen(r, hashToken(k.Value)); b != nil {
+				return b
+			}
+		}
 	}
-	h := hashToken(k.Value)
+	return nil
+}
+
+func (p *Pairing) seen(r *http.Request, h string) *pairedBrowser {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b := p.browsers[h]
@@ -488,8 +499,8 @@ func proxyHeader(name string) bool {
 }
 
 // hostOnly refuses a request that doesn't come from the host, what being what it wanted to do. Custom
-// indicators are code that the host's own page imports and runs as the host, and keys would cross the network
-// as plain text, so a paired browser writes neither.
+// indicators are code that the host's own page imports and runs as the host, keys would cross the network
+// as plain text, and a webhook makes the host send requests, so a paired browser writes none of them.
 func hostOnly(r *http.Request, what string) error {
 	if !fromHost(r) {
 		return Errorf(403, "Only the computer TradeCraft runs on can %s", what)
@@ -511,6 +522,13 @@ func loopbackName(host string) bool {
 func sameOrigin(r *http.Request) bool {
 	u, err := url.Parse(r.Header.Get("Origin"))
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Host == r.Host
+}
+
+// overHTTPS reports whether the browser that posted r's form did so over HTTPS, to this server or to a proxy
+// in front of it. The browser itself says so, in Origin, which sameOrigin has checked: no proxy's header
+// is believed.
+func overHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.HasPrefix(r.Header.Get("Origin"), "https://")
 }
 
 // ---------- the gate ----------
@@ -591,8 +609,12 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 		token, status, retry := p.try(r.PostFormValue("code"), remoteIP(r), browserName(r.UserAgent()))
 		switch status {
 		case 0:
-			http.SetCookie(w, &http.Cookie{Name: p.cookie, Value: token, Path: "/", MaxAge: int(pairCookieAge / time.Second),
-				HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			k := &http.Cookie{Name: p.cookie, Value: token, Path: "/", MaxAge: int(pairCookieAge / time.Second),
+				HttpOnly: true, SameSite: http.SameSiteStrictMode}
+			if overHTTPS(r) {
+				k.Name, k.Secure = p.secureCookie(), true
+			}
+			http.SetCookie(w, k)
 			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, next, http.StatusSeeOther)
 		case 429:
@@ -603,8 +625,13 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 			pairPage(w, 403, formPage(next, "That code isn't right, or it has expired. Check the code the host shows now."))
 		}
 	case r.URL.Path == "/pair/unpair":
-		if b := p.paired(r); b != nil && !local {
-			p.Revoke(b.ID)
+		if !local { // it may have paired over HTTP and over HTTPS
+			for b := p.paired(r); b != nil; b = p.paired(r) {
+				p.Revoke(b.ID)
+			}
+		}
+		if overHTTPS(r) {
+			http.SetCookie(w, &http.Cookie{Name: p.secureCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		}
 		http.SetCookie(w, &http.Cookie{Name: p.cookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/pair", http.StatusSeeOther)
