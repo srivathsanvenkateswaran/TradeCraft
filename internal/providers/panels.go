@@ -21,6 +21,9 @@ import (
 // Nasdaq's dividend history and Tiingo's daily fields serve it.
 const Actions Kind = "actions"
 
+// OrPriority is ctx with priority p, unless ctx has one already.
+func OrPriority(ctx context.Context, p Priority) context.Context { return orPriority(ctx, p) }
+
 // RestOf is provider id's rest when the whole provider rests now: the time it comes back and why.
 func RestOf(id string) (Rest, bool) {
 	for _, r := range Resting() {

@@ -25,6 +25,7 @@ const mostDays = 31
 // Calendar is a calendar's rows between q.From and q.To (this week when they are left out), the earliest
 // first.
 func (l *Local) Calendar(ctx context.Context, q market.CalendarQuery) (market.CalendarPage, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	from, to := q.From, q.To
 	if from.IsZero() {
 		now := day(l.now())

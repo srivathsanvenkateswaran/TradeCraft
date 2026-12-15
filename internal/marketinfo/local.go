@@ -34,6 +34,7 @@ func NewLocal() *Local {
 
 // Screen is a page of a market's screener.
 func (l *Local) Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error) {
+	ctx = providers.OrPriority(ctx, providers.PriorityScreener)
 	if l.Screener == nil {
 		return market.ScreenPage{Columns: []market.Column{}, Rows: []market.ScreenRow{},
 			Missing: &market.Missing{What: "The screener", Why: "This program has no screener."}}, nil
@@ -43,10 +44,17 @@ func (l *Local) Screen(ctx context.Context, q market.ScreenQuery) (market.Screen
 
 // Heatmap is a market's heatmap.
 func (l *Local) Heatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPage, error) {
+	ctx = providers.OrPriority(ctx, providers.PriorityScreener)
 	if l.Heatmaps == nil {
 		return market.HeatmapPage{Tiles: []market.HeatTile{}, Missing: &market.Missing{What: "The heatmap", Why: "This program has no heatmap."}}, nil
 	}
 	return l.Heatmaps(ctx, q)
+}
+
+// panel is ctx for a panel's requests: behind the charts on screen, at p unless the caller set a priority, and
+// not cancelled with the caller, so that another caller sharing the same fetch isn't failed by it.
+func panel(ctx context.Context, p providers.Priority) context.Context {
+	return providers.OrPriority(context.WithoutCancel(ctx), p)
 }
 
 func (l *Local) now() time.Time {

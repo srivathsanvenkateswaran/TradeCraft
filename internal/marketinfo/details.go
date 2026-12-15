@@ -21,6 +21,7 @@ import (
 
 // Details is symbol's name, listing, price, status and key stats.
 func (l *Local) Details(ctx context.Context, symbol string) (market.Details, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return market.Details{}, err

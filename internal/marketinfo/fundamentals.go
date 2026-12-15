@@ -67,6 +67,7 @@ type secCompany struct {
 
 // Metrics is the figures that can be drawn for symbol: a US company's statement lines.
 func (l *Local) Metrics(ctx context.Context, symbol string) ([]market.Metric, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	_, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return nil, err
@@ -82,6 +83,7 @@ func (l *Local) Metrics(ctx context.Context, symbol string) ([]market.Metric, er
 
 // MetricSeries is metric's values for period ("FQ", "FY" or "TTM"), stepping at report dates.
 func (l *Local) MetricSeries(ctx context.Context, symbol, metric, period string) (market.MetricSeries, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return market.MetricSeries{}, err
@@ -359,6 +361,7 @@ func secStatements(c secCompany, period string) []market.Statement {
 // Financials is symbol's statements for period ("FQ" or "FY", the default) and its key stats, or a coin's
 // figures.
 func (l *Local) Financials(ctx context.Context, symbol, period string) (market.Financials, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return market.Financials{}, err

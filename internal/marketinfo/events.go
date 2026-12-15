@@ -20,6 +20,7 @@ import (
 // Dividends is symbol's dividends and splits, the oldest first: a dividend's Value is its amount, a split's
 // the new shares for one old one.
 func (l *Local) Dividends(ctx context.Context, symbol string) ([]market.ChartEvent, error) {
+	ctx = panel(ctx, providers.PriorityAlerts)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return nil, err
@@ -94,6 +95,7 @@ func nasdaqDividendHistory(ctx context.Context, ticker string) ([]market.ChartEv
 // Events is the marks of kinds (every kind when none) for symbol between from and to (UTC seconds), in time
 // order.
 func (l *Local) Events(ctx context.Context, symbol string, from, to int64, kinds []market.EventKind) ([]market.ChartEvent, error) {
+	ctx = panel(ctx, providers.PriorityAlerts)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return nil, err

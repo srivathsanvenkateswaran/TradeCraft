@@ -324,6 +324,7 @@ func encodeURIComponent(s string) string {
 // stocks Finnhub's company news with its key, then Alpaca's with its key, then Nasdaq's; forex and futures
 // Finnhub's market news), or a category's ("general", "forex", "merger", "crypto").
 func (l *Local) News(ctx context.Context, q market.NewsQuery) (market.NewsPage, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
 	var page market.NewsPage
 	if q.Symbol == "" {
 		page = categoryNews(ctx, q.Category)

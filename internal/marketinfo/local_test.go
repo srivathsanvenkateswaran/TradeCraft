@@ -63,6 +63,7 @@ type fakeNet struct {
 	mu     sync.Mutex
 	routes []route
 	asked  []string
+	prios  []providers.Priority // each request's priority
 	next   http.RoundTripper
 }
 
@@ -72,6 +73,7 @@ func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	f.mu.Lock()
 	f.asked = append(f.asked, r.URL.Host+r.URL.Path+"?"+r.URL.RawQuery)
+	f.prios = append(f.prios, providers.PriorityOf(r.Context()))
 	routes := f.routes
 	f.mu.Unlock()
 	for _, rt := range routes {
@@ -566,5 +568,39 @@ func TestDividendsForAdjustment(t *testing.T) {
 	}
 	if len(ev) != 2 || ev[1].Value != 0.26 || ev[1].Time != time.Date(2025, 11, 10, 0, 0, 0, 0, time.UTC).Unix() {
 		t.Errorf("Nasdaq's: %+v", ev)
+	}
+}
+
+// A panel's requests wait behind the charts on screen: at the screener's priority unless the caller says
+// otherwise, and the chart's events at the alerts'. A caller that goes away doesn't fail the answer another
+// caller shares.
+func TestPanelsWaitBehindCharts(t *testing.T) {
+	check := func(name string, net *fakeNet, want providers.Priority) {
+		t.Helper()
+		net.mu.Lock()
+		defer net.mu.Unlock()
+		if len(net.prios) == 0 {
+			t.Fatalf("%s asked nothing", name)
+		}
+		for i, p := range net.prios {
+			if p != want {
+				t.Errorf("%s: %s at priority %d, want %d", name, net.asked[i], p, want)
+			}
+		}
+		net.prios, net.asked = nil, nil
+	}
+	l, net := localWith(t, nil, "nasdaq summary", "nasdaq info", "nasdaq historical", "nasdaq news", "yahoo actions")
+	l.Details(context.Background(), "US:AAPL")
+	check("details", net, providers.PriorityScreener)
+	l.Details(providers.WithPriority(context.Background(), providers.PriorityWatchlist), "US:MSFT")
+	check("details asked by the watchlist", net, providers.PriorityWatchlist)
+	l.Events(context.Background(), "US:AAPL", 0, 2e9, []market.EventKind{market.SplitEvent, market.HeadlineEvent})
+	check("events", net, providers.PriorityAlerts)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p, err := l.News(ctx, market.NewsQuery{Symbol: "US:AAPL"})
+	if err != nil || len(p.Items) != 1 {
+		t.Errorf("a caller that went away: %+v, %v", p, err)
 	}
 }
