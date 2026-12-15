@@ -415,7 +415,7 @@ func (l *Local) runningApp(ctx context.Context) *Remote {
 const lockPoll = 50 * time.Millisecond // how often a held lock is tried again, on average
 
 // alertWriter finds who makes one alert change: the app on this data folder, or this process, which
-// then holds the folder's lock until it calls unlock. not says what didn't happen if neither can.
+// then holds the folder's lock until it calls unlock. not is a sentence's end that says what didn't happen if neither can.
 func (l *Local) alertWriter(ctx context.Context, not string) (app *Remote, unlock func(), err error) {
 	l.setup()
 	if l.Paths.DataDir == "" {
@@ -477,7 +477,7 @@ func (l *Local) holderOrLock(ctx context.Context, not string) (app *Remote, rele
 			if !held.Locked {
 				who = fmt.Sprintf("a TradeCraft app is using %s at %s", dir, held.Info.URL)
 			}
-			return nil, nil, fmt.Errorf("%s and doesn't answer, so the alert was not %s", who, not)
+			return nil, nil, fmt.Errorf("%s and doesn't answer, so %s", who, not)
 		}
 	}
 }
@@ -500,7 +500,7 @@ func (l *Local) AddAlertTo(ctx context.Context, body []byte) (json.RawMessage, W
 	if err != nil {
 		return nil, WriteResult{}, err
 	}
-	app, unlock, err := l.alertWriter(ctx, "saved")
+	app, unlock, err := l.alertWriter(ctx, "the alert was not saved")
 	if err != nil {
 		return nil, WriteResult{}, err
 	}
@@ -524,7 +524,7 @@ func (l *Local) RemoveAlert(ctx context.Context, id string) (json.RawMessage, er
 
 // RemoveAlertFrom is AddAlertTo for deleting an alert.
 func (l *Local) RemoveAlertFrom(ctx context.Context, id string) (json.RawMessage, WriteResult, error) {
-	app, unlock, err := l.alertWriter(ctx, "removed")
+	app, unlock, err := l.alertWriter(ctx, "the alert was not removed")
 	if err != nil {
 		return nil, WriteResult{}, err
 	}

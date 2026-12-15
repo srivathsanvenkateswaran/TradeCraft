@@ -274,7 +274,7 @@ func OpenKeys() *keys.Keys {
 	}
 	if len(moved) > 0 {
 		log.Printf("moved the keys in feeds.json (%s) into %s. The old file is feeds.json.imported: it still has them, and you can delete it",
-			strings.Join(moved, ", "), backendName(k.Backend()))
+			strings.Join(moved, ", "), BackendName(k.Backend()))
 	}
 	return k
 }
@@ -298,8 +298,8 @@ func (s *Server) useKeys() {
 	})
 }
 
-// backendName is a key store's backend in a sentence.
-func backendName(b string) string {
+// BackendName is a key store's backend in a sentence.
+func BackendName(b string) string {
 	switch b {
 	case keys.BackendKeychain:
 		return "the login keychain"
@@ -310,9 +310,6 @@ func backendName(b string) string {
 	}
 	return fmt.Sprintf("the data folder's %s", keys.File)
 }
-
-// BackendName is where keys are kept, for a sentence.
-func (s *Sources) BackendName() string { return backendName(s.keys.Backend()) }
 
 // Backend is keys.Keys.Backend.
 func (s *Sources) Backend() string { return s.keys.Backend() }

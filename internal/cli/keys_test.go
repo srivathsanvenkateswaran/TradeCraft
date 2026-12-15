@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -208,24 +208,106 @@ func TestHeadlessCommandsUseTheKeys(t *testing.T) {
 	}
 }
 
-// appOn serves dir as the app does, and has the CLI find it.
+// appOn serves dir as the app does: it holds the folder's lock and has recorded its address there.
 func appOn(t *testing.T, dir string) (base string) {
 	t.Helper()
+	lock, err := instance.TryAcquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := store.DataDir
 	store.DataDir = dir
 	s := server.New(server.Config{Keys: server.OpenKeys(), Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}})
 	alerts.Default().Stop()
 	srv := httptest.NewServer(s)
+	if err := lock.Announce(instance.Info{URL: srv.URL, DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		srv.Close()
 		s.State().Close()
+		lock.Release()
 		store.DataDir = old
 	})
-	oldFind := keysFindApp
-	keysFindApp = func(context.Context, string) string { return srv.URL }
-	t.Cleanup(func() { keysFindApp = oldFind })
 	return srv.URL
 }
+
+// squatter is a program that says it is TradeCraft on dir, where commands look for an app. It keeps what it is sent.
+func squatter(t *testing.T, dir string) (base string, sent func() string) {
+	t.Helper()
+	var mu sync.Mutex
+	var got strings.Builder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got.WriteString(r.Method + " " + r.URL.Path + " " + string(b) + "\n")
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/health":
+			json.NewEncoder(w).Encode(map[string]any{"app": "tradecraft", "dataDir": dir})
+		case "/api/sources":
+			io.WriteString(w, `{"backend":"keychain","rows":[{"id":"finnhub","name":"Finnhub","state":"not-set","fields":[{"name":"key","label":"API key","secret":true}]}]}`)
+		default:
+			io.WriteString(w, `{"id":"finnhub","name":"Finnhub","state":"works"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	stubProbePorts(t, portOf(t, srv.URL))
+	return srv.URL, func() string { mu.Lock(); defer mu.Unlock(); return got.String() }
+}
+
+// Without an app on the folder the keys are written here, whoever answers on TradeCraft's ports.
+func TestKeysGoToNobodyOnAPort(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	base, sent := squatter(t, dir)
+	out, errOut, code := runKeysAt(dir, madeUp+"\n", "set", "finnhub")
+	if strings.Contains(sent(), madeUp) {
+		t.Fatalf("the key went to another program: %s", sent())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); code != 0 || !strings.Contains(string(b), madeUp) {
+		t.Errorf("exit %d, and the key isn't stored here: %s%s", code, out, errOut)
+	}
+	if _, errOut, code := runKeysAt(dir, "", "remove", "finnhub"); code != 0 {
+		t.Errorf("remove: %s", errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); strings.Contains(string(b), madeUp) {
+		t.Error("remove says it is done, and the key is here")
+	}
+	// Its address, given by hand: it isn't the app that holds the folder, so no key goes there either.
+	var o, e bytes.Buffer
+	t.Setenv("QT_DATA_DIR", dir)
+	for _, argv := range [][]string{{"keys", "set", "finnhub"}, {"keys", "login", "upstox"}} {
+		if code := Main(append([]string{"--connect", base}, argv...), strings.NewReader(madeUp+"\n"), &o, &e); code == 0 {
+			t.Errorf("%v went to it", argv)
+		}
+	}
+	if strings.Contains(sent(), madeUp) {
+		t.Errorf("the key went to another program: %s", sent())
+	}
+}
+
+// An app that starts while the key is typed gets it: it holds the folder by then.
+func TestAnAppThatStartsMeanwhileGetsTheKey(t *testing.T) {
+	answer(t, works)
+	dir := t.TempDir()
+	in := &startsAnApp{Reader: strings.NewReader(madeUp + "\n"), start: func() { appOn(t, dir) }}
+	var out, errOut bytes.Buffer
+	if code := KeysMain(Paths{DataDir: dir}, []string{"set", "finnhub"}, in, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); !strings.Contains(string(b), madeUp) {
+		t.Error("the key isn't stored")
+	}
+}
+
+type startsAnApp struct {
+	io.Reader
+	start func()
+	once  sync.Once
+}
+
+func (s *startsAnApp) Read(b []byte) (int, error) { s.once.Do(s.start); return s.Reader.Read(b) }
 
 // With an app on the folder the key goes to it: it holds the lock, and has the keys in memory. Its next request
 // uses the new one, without a restart.
@@ -236,11 +318,6 @@ func TestKeysSetGoesToTheRunningApp(t *testing.T) {
 		return 200, `{"c":1}`
 	})
 	dir := t.TempDir()
-	lock, err := instance.TryAcquire(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Release()
 	appOn(t, dir)
 	out, errOut, code := runKeysAt(dir, madeUp+"\n", "set", "finnhub")
 	if code != 0 || !strings.Contains(out, "works") || strings.Contains(out+errOut, madeUp) {

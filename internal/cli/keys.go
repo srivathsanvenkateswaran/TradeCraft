@@ -52,7 +52,7 @@ func (l *Local) openKeys() {
 	if l.Paths.DataDir != "" {
 		providers.SetRefCache(filepath.Join(l.Paths.DataDir, "cache", "ref"), false) // read: only the app writes it
 	}
-	k, err := keys.Open(keys.Options{DataDir: l.Paths.DataDir, ID: id, Env: keysEnv})
+	k, err := keys.Open(keys.Options{DataDir: l.Paths.DataDir, ID: id, Env: keysEnv, Patient: true})
 	if err != nil {
 		log.Printf("%v", err)
 	}
@@ -162,11 +162,16 @@ func runKeys(e *env, a args) error {
 			return err
 		}
 	} else {
+		if sub == "set" {
+			if r, err := place.rows(); err == nil {
+				fmt.Fprintf(e.out, "Stored in %s.\n", keptIn(row, r.Backend))
+			}
+		}
 		fmt.Fprintf(e.out, "%s: %s.\n", row.Name, stateWords(row))
 	}
 	if row.State == providers.StateExpired && sub == "set" {
 		if !e.json {
-			fmt.Fprintf(e.out, "Stored. `keys login %s` logs in for today.\n", id)
+			fmt.Fprintf(e.out, "`keys login %s` logs in for today.\n", id)
 		}
 		return nil
 	}
@@ -174,6 +179,16 @@ func runKeys(e *env, a args) error {
 		return fmt.Errorf("the key was kept, and %s didn't say that it works", row.Name)
 	}
 	return nil
+}
+
+// keptIn is where a row's key is, for a sentence: a key may be in the file though there is a credential store now.
+func keptIn(r server.SourceRow, backend string) string {
+	for _, f := range r.Fields {
+		if f.From == keys.FromFile {
+			backend = keys.BackendFile
+		}
+	}
+	return server.BackendName(backend)
 }
 
 // stateWords is a row's state in words.
@@ -294,32 +309,132 @@ type keyPlace interface {
 	finish(id, kind, answer string) (server.SourceRow, error)
 }
 
-// keysFindApp finds the app on a data folder; nil is RunningApp, except in tests.
-var keysFindApp func(ctx context.Context, dataDir string) string
-
 // keysAt is the place the command's keys are. secret is whether a key is about to be sent there.
 func keysAt(e *env, secret bool) (keyPlace, error) {
 	switch b := e.b.(type) {
 	case *Remote:
-		if secret && !loopbackBase(b.Base) {
+		if !secret {
+			return keysRemote{e.ctx, b}, nil
+		}
+		if !loopbackBase(b.Base) {
 			// It would refuse the key, after the key had crossed the network.
 			return nil, errors.New("keys are entered on the machine TradeCraft runs on: run this there, without --connect")
 		}
-		return keysRemote{e.ctx, b}, nil
+		// Any program on this machine can answer at an address. The one that gets a key is the one that holds
+		// the data folder.
+		l := NewLocal(e.paths, "")
+		if l.Paths.DataDir == "" {
+			return nil, l.Paths.errNoData()
+		}
+		app, release, err := l.keysHolder(e.ctx)
+		if err != nil {
+			return nil, err
+		}
+		if app == nil {
+			release()
+		}
+		if app == nil || portOfBase(app.Base) != portOfBase(b.Base) {
+			return nil, fmt.Errorf("%s isn't the TradeCraft that uses %s, so it gets no key. Run this without --connect, with QT_DATA_DIR set to that TradeCraft's data folder if it has another", b.Base, l.Paths.DataDir)
+		}
+		return keysFolder{e.ctx, l}, nil
 	case *Local:
 		if b.Paths.DataDir == "" {
 			return nil, b.Paths.errNoData()
 		}
-		if b.FindApp == nil {
-			b.FindApp = keysFindApp
-		}
-		if app := b.runningApp(e.ctx); app != nil {
-			return keysRemote{e.ctx, app}, nil
-		}
-		b.setup() // opens the keys, which an app has open itself
-		return keysHere{e.ctx, b}, nil
+		return keysFolder{e.ctx, b}, nil
 	}
 	return nil, errors.New("keys works headless or with --connect")
+}
+
+// keysHolder is the app that holds the data folder's lock, at the address it recorded in the folder, or the lock
+// when nobody holds it. An app is never looked for on a port, where another user's program may say it is one.
+func (l *Local) keysHolder(ctx context.Context) (app *Remote, release func(), err error) {
+	app, release, err = l.holderOrLock(ctx, "nothing was changed")
+	if err != nil || app == nil {
+		return nil, release, err
+	}
+	// An app from before the lock has only the record, which a crash may have left, and no keys to change.
+	w, err := instance.TryAcquire(l.Paths.DataDir)
+	if err == nil {
+		return nil, w.Release, nil // it has just stopped
+	}
+	var held *instance.Held
+	if errors.As(err, &held) && held.Locked && held.Known {
+		return NewRemote(held.Info.URL), nil, nil
+	}
+	return nil, nil, err
+}
+
+// keysFolder is the keys of a data folder. Who has them is found out for each question: a key may take minutes to
+// type, and an app may start or stop meanwhile.
+type keysFolder struct {
+	ctx context.Context
+	l   *Local
+}
+
+// at runs fn where the keys are. write is whether it changes them, for which this process keeps the folder's lock.
+func (k keysFolder) at(write bool, fn func(p keyPlace) error) error {
+	app, release, err := k.l.keysHolder(k.ctx)
+	switch {
+	case app != nil:
+		return fn(keysRemote{k.ctx, app})
+	case err != nil:
+		var held *instance.Held
+		if write || errors.As(err, &held) || k.ctx.Err() != nil {
+			return err
+		}
+		// A folder that can't be written is read all the same.
+	case write:
+		defer release()
+	default:
+		release()
+	}
+	k.l.setup() // opens the keys, which an app has open itself
+	err = fn(keysHere{k.ctx, k.l})
+	if write && k.l.usage != nil && k.l.usage.Unsaved() {
+		if err := k.l.usage.Flush(); err != nil {
+			log.Printf("couldn't save the sources' counts in usage.json: %v", err)
+		}
+	}
+	return err
+}
+
+func (k keysFolder) rows() (r sourcesReply, err error) {
+	err = k.at(false, func(p keyPlace) error { r, err = p.rows(); return err })
+	return r, err
+}
+
+func (k keysFolder) test(id string) (row server.SourceRow, err error) {
+	err = k.at(false, func(p keyPlace) error { row, err = p.test(id); return err })
+	return row, err
+}
+
+func (k keysFolder) set(id string, fields map[string]string) (row server.SourceRow, err error) {
+	err = k.at(true, func(p keyPlace) error { row, err = p.set(id, fields); return err })
+	return row, err
+}
+
+func (k keysFolder) remove(id string) (row server.SourceRow, err error) {
+	err = k.at(true, func(p keyPlace) error { row, err = p.remove(id); return err })
+	return row, err
+}
+
+func (k keysFolder) login(id string) (address string, listening bool, err error) {
+	err = k.at(false, func(p keyPlace) error { address, listening, err = p.login(id); return err })
+	return address, listening, err
+}
+
+func (k keysFolder) finish(id, kind, answer string) (row server.SourceRow, err error) {
+	err = k.at(true, func(p keyPlace) error { row, err = p.finish(id, kind, answer); return err })
+	return row, err
+}
+
+func portOfBase(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return u.Port()
 }
 
 func loopbackBase(base string) bool {
@@ -346,7 +461,7 @@ func findRow(p keyPlace, id string) (server.SourceRow, error) {
 	return server.SourceRow{}, fmt.Errorf("there is no such source. These take a key: %s", strings.Join(ids, ", "))
 }
 
-// keysHere is the keys of this process, without an app.
+// keysHere is the keys of this process, without an app. What changes them runs under the folder's lock (keysFolder).
 type keysHere struct {
 	ctx context.Context
 	l   *Local
@@ -362,12 +477,10 @@ func (k keysHere) test(id string) (server.SourceRow, error) {
 }
 
 func (k keysHere) set(id string, fields map[string]string) (server.SourceRow, error) {
-	return k.write(func() (server.SourceRow, error) { return k.l.sources.Set(k.ctx, id, fields) })
+	return k.l.sources.Set(k.ctx, id, fields)
 }
 
-func (k keysHere) remove(id string) (server.SourceRow, error) {
-	return k.write(func() (server.SourceRow, error) { return k.l.sources.Remove(id) })
-}
+func (k keysHere) remove(id string) (server.SourceRow, error) { return k.l.sources.Remove(id) }
 
 func (k keysHere) login(id string) (string, bool, error) {
 	u, err := providers.UpstoxLoginURL() // the one provider whose login is a page
@@ -375,24 +488,7 @@ func (k keysHere) login(id string) (string, bool, error) {
 }
 
 func (k keysHere) finish(id, _, answer string) (server.SourceRow, error) {
-	return k.write(func() (server.SourceRow, error) { return k.l.sources.Login(k.ctx, id, answer) })
-}
-
-// write runs fn under the data folder's lock.
-func (k keysHere) write(fn func() (server.SourceRow, error)) (row server.SourceRow, err error) {
-	skipped, err := k.l.withLock(func() error {
-		row, err = fn()
-		if k.l.usage != nil && k.l.usage.Unsaved() {
-			if err := k.l.usage.Flush(); err != nil {
-				log.Printf("couldn't save the sources' counts in usage.json: %v", err)
-			}
-		}
-		return err
-	})
-	if skipped {
-		err = errors.New("another TradeCraft process holds the data folder and doesn't answer, so nothing was changed")
-	}
-	return row, err
+	return k.l.sources.Login(k.ctx, id, answer)
 }
 
 // keysRemote is the keys of an app, over its API.
