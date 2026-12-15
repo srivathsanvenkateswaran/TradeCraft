@@ -61,7 +61,7 @@ func parallel(count, n int, fn func(i int)) {
 // GetQuotes is the latest price and day change for a list of symbols (watchlists, paper trading,
 // heatmaps), keyed by resolved id. Symbols that don't resolve are left out.
 func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
-	ctx = detach(ctx)
+	ctx = orPriority(detach(ctx), PriorityWatchlist)
 	out := map[string]Quote{}
 	var mu sync.Mutex
 	resolved := make([]*Symbol, len(symbols))

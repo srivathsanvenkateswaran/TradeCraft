@@ -89,6 +89,9 @@ type HealthEntry struct {
 	OK    bool   `json:"ok"`
 	At    string `json:"at"`
 	Error string `json:"error,omitempty"`
+	// Resting is when a source that is resting comes back, and RestingWhy why it rests (limit.go).
+	Resting    string `json:"resting,omitempty"`
+	RestingWhy string `json:"restingWhy,omitempty"`
 }
 
 var (
@@ -120,6 +123,15 @@ func Health() map[string]HealthEntry {
 	out := make(map[string]HealthEntry, len(health))
 	for k, v := range health {
 		out[k] = v
+	}
+	// A resting source says until when, whether or not it was asked since.
+	for _, r := range Resting() {
+		e, ok := out[r.Source]
+		if !ok {
+			e = HealthEntry{OK: false, At: isoNow()}
+		}
+		e.Resting, e.RestingWhy = isoTime(r.Until), r.Why
+		out[r.Source] = e
 	}
 	return out
 }

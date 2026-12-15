@@ -57,7 +57,7 @@ func YahooAvailable() bool { return time.Now().UnixMilli() > yahooDownUntil.Load
 // yahooFailed rests Yahoo for ten minutes after a 429.
 func yahooFailed(err error) {
 	if errStatus(err) == 429 {
-		yahooDownUntil.Store(time.Now().Add(10 * time.Minute).UnixMilli())
+		restFor("yahoo", time.Now().Add(10*time.Minute), "Yahoo is rate limiting this address", 429)
 	}
 }
 
@@ -394,7 +394,7 @@ type IndiaRow struct {
 
 // IndiaScreener is the Nifty 100 with live prices from Yahoo.
 func IndiaScreener(ctx context.Context) ([]IndiaRow, error) {
-	ctx = detach(ctx)
+	ctx = orPriority(detach(ctx), PriorityScreener)
 	if !YahooAvailable() {
 		return nil, errors.New("Yahoo is rate limiting this connection, so Indian stocks are back in a few minutes")
 	}

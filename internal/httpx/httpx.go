@@ -158,6 +158,14 @@ func Get(ctx context.Context, rawURL string, headers Headers) ([]byte, error) {
 	return Do(ctx, http.MethodGet, rawURL, headers, nil)
 }
 
+// Before, when set, is asked before Do sends a request, with the caller's context: an error stops the
+// request. After is told of every answer Do read, with the number of bytes it had. The providers set both
+// when they start (their limiter); until then Do sends every request at once, as before.
+var (
+	Before func(ctx context.Context, req *http.Request) error
+	After  func(ctx context.Context, req *http.Request, res *http.Response, n int)
+)
+
 // Do sends one request with the shared skip-list and timeout rules.
 func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Reader) ([]byte, error) {
 	u, err := url.Parse(rawURL)
@@ -172,6 +180,15 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 		return nil, Upstream(0, "%s isn't reachable from here (trying again in a minute)", host)
 	}
 	parent := ctx
+	if Before != nil {
+		// The source's limiter, before the request's own timeout starts.
+		if err := Before(parent, &http.Request{Method: method, URL: u, Host: host, Header: http.Header{}}); err != nil {
+			if parent.Err() != nil {
+				return nil, fmt.Errorf("%s: %w", host, parent.Err())
+			}
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
@@ -212,6 +229,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	downMu.Lock()
 	delete(hostDownUntil, host)
 	downMu.Unlock()
+	if After != nil {
+		After(parent, req, res, len(data))
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		e := Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
 		e.Body = data[:min(len(data), bodyKept)]

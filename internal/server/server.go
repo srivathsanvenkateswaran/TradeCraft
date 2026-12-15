@@ -68,6 +68,8 @@ type Server struct {
 
 	pairing *Pairing // the browsers on other machines that may use the server
 
+	usage *providers.Usage // data/usage.json, the sources' daily and monthly counts; nil when unreadable
+
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
 }
@@ -152,6 +154,11 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	select {
 	case <-checker:
 	case <-ctx.Done():
+	}
+	if s.usage != nil {
+		if err := s.usage.Close(); err != nil {
+			log.Printf("couldn't save the sources' counts in usage.json: %v", err)
+		}
 	}
 	if s.state == nil {
 		return nil

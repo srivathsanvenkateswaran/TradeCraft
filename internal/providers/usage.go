@@ -1,0 +1,228 @@
+package providers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Usage is the day's and the month's counts per source, kept in data/usage.json so that a restart doesn't
+// reset a daily or monthly quota (Tiingo's, FMP's, CoinGecko's). Days and months are UTC. Keys the file has
+// that this version doesn't know are kept.
+type Usage struct {
+	mu   sync.Mutex
+	path string // "" keeps the counts in memory only
+	// readOnly: Add doesn't write the file by itself; whoever holds the data folder's lock calls Flush (the
+	// CLI's Local mode).
+	readOnly bool
+	other    map[string]json.RawMessage // the file's other top-level keys
+	rows     map[string]*usageRow
+	dirty    bool
+	flushed  time.Time
+}
+
+// usageRow is one source's counts.
+type usageRow struct {
+	Day        string
+	DayCount   int64
+	DayBytes   int64
+	Month      string
+	MonthCount int64
+	MonthBytes int64
+	other      map[string]json.RawMessage
+}
+
+func (r *usageRow) MarshalJSON() ([]byte, error) {
+	m := make(map[string]any, len(r.other)+6)
+	for k, v := range r.other {
+		m[k] = v
+	}
+	m["day"], m["dayCount"], m["month"], m["monthCount"] = r.Day, r.DayCount, r.Month, r.MonthCount
+	if r.DayBytes > 0 || r.MonthBytes > 0 {
+		m["dayBytes"], m["monthBytes"] = r.DayBytes, r.MonthBytes
+	}
+	return json.Marshal(m)
+}
+
+func (r *usageRow) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &r.other); err != nil {
+		return err
+	}
+	for k, dst := range map[string]any{"day": &r.Day, "dayCount": &r.DayCount, "dayBytes": &r.DayBytes,
+		"month": &r.Month, "monthCount": &r.MonthCount, "monthBytes": &r.MonthBytes} {
+		if v, ok := r.other[k]; ok {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return fmt.Errorf("%s: %w", k, err)
+			}
+			delete(r.other, k)
+		}
+	}
+	return nil
+}
+
+// memUsage is a Usage that writes no file.
+func memUsage() *Usage { return &Usage{rows: map[string]*usageRow{}} }
+
+// OpenUsage reads path, an empty count when there is no file. A file that can't be read as counts is renamed
+// usage.json.bad-<time>, kept for whoever wants to look, and counting starts again.
+func OpenUsage(path string) (*Usage, error) {
+	u := &Usage{path: path, rows: map[string]*usageRow{}}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return u, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	err = json.Unmarshal(b, &doc)
+	if err == nil {
+		if raw, ok := doc["sources"]; ok {
+			err = json.Unmarshal(raw, &u.rows)
+			delete(doc, "sources")
+		}
+	}
+	if u.rows == nil {
+		u.rows = map[string]*usageRow{} // "sources": null
+	}
+	if err != nil {
+		bad := path + ".bad-" + time.Now().UTC().Format("20060102-150405")
+		log.Printf("%s couldn't be read (%v), so it is kept as %s and the counts start again", filepath.Base(path), err, filepath.Base(bad))
+		if rerr := os.Rename(path, bad); rerr != nil {
+			return nil, rerr
+		}
+		return &Usage{path: path, rows: map[string]*usageRow{}}, nil
+	}
+	u.other = doc
+	return u, nil
+}
+
+// SetReadOnly has Add leave the file to Flush (the CLI writes only under the data folder's lock).
+func (u *Usage) SetReadOnly(ro bool) {
+	u.mu.Lock()
+	u.readOnly = ro
+	u.mu.Unlock()
+}
+
+func dayOfT(t time.Time) string   { return t.UTC().Format("2006-01-02") }
+func monthOfT(t time.Time) string { return t.UTC().Format("2006-01") }
+
+// row is source's counts, moved on to now's day and month (caller holds mu).
+func (u *Usage) row(source string, now time.Time) *usageRow {
+	r := u.rows[source]
+	if r == nil {
+		r = &usageRow{}
+		u.rows[source] = r
+	}
+	if d := dayOfT(now); r.Day != d {
+		r.Day, r.DayCount, r.DayBytes = d, 0, 0
+	}
+	if m := monthOfT(now); r.Month != m {
+		r.Month, r.MonthCount, r.MonthBytes = m, 0, 0
+	}
+	return r
+}
+
+// Add counts n requests to source now.
+func (u *Usage) Add(source string, n int) error { return u.addAt(source, n, 0, time.Now()) }
+
+// addAt counts n requests and bytes received from source at now, and writes the file at most once a second.
+func (u *Usage) addAt(source string, n int, bytes int64, now time.Time) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r := u.row(source, now)
+	r.DayCount += int64(n)
+	r.MonthCount += int64(n)
+	r.DayBytes += bytes
+	r.MonthBytes += bytes
+	u.dirty = true
+	if u.path != "" && !u.readOnly && time.Since(u.flushed) >= time.Second {
+		return u.flushLocked()
+	}
+	return nil
+}
+
+// setAtLeast raises source's count for the window of per to n, the provider's own count (a quota header).
+func (u *Usage) setAtLeast(source string, per time.Duration, n int64, now time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r := u.row(source, now)
+	switch {
+	case per >= 28*24*time.Hour:
+		if n > r.MonthCount {
+			r.MonthCount, u.dirty = n, true
+		}
+	case per >= 24*time.Hour:
+		if n > r.DayCount {
+			r.DayCount, u.dirty = n, true
+		}
+	}
+}
+
+// Count is source's requests in the day (a window of a day or more, under 28 days) or the month (28 days or
+// more) that now is in; 0 for a shorter window, which the limiter's buckets count.
+func (u *Usage) Count(source string, window time.Duration, now time.Time) int {
+	n, _ := u.counts(source, window, now)
+	return int(n)
+}
+
+// counts is Count's requests and bytes.
+func (u *Usage) counts(source string, window time.Duration, now time.Time) (requests, bytes int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r := u.rows[source]
+	if r == nil {
+		return 0, 0
+	}
+	switch {
+	case window >= 28*24*time.Hour:
+		if r.Month == monthOfT(now) {
+			return r.MonthCount, r.MonthBytes
+		}
+	case window >= 24*time.Hour:
+		if r.Day == dayOfT(now) {
+			return r.DayCount, r.DayBytes
+		}
+	}
+	return 0, 0
+}
+
+// Flush writes the counts if they changed since the last write.
+func (u *Usage) Flush() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.flushLocked()
+}
+
+// Close writes what is left.
+func (u *Usage) Close() error { return u.Flush() }
+
+func (u *Usage) flushLocked() error {
+	if u.path == "" || !u.dirty {
+		return nil
+	}
+	doc := make(map[string]any, len(u.other)+1)
+	for k, v := range u.other {
+		doc[k] = v
+	}
+	doc["sources"] = u.rows
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := u.path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, u.path); err != nil {
+		return err
+	}
+	u.dirty, u.flushed = false, time.Now()
+	return nil
+}

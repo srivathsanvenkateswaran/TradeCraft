@@ -35,7 +35,7 @@ var (
 // CryptoScreener is every Binance USDT pair with its 24-hour stats, or Kraken's USD pairs when
 // Binance is blocked.
 func CryptoScreener(ctx context.Context) (any, error) {
-	ctx = detach(ctx)
+	ctx = orPriority(detach(ctx), PriorityScreener)
 	if httpx.Offline {
 		b, err := fixture("screener-crypto.json")
 		if err != nil {
@@ -135,7 +135,7 @@ func binanceScreener(ctx context.Context) ([]CryptoRow, error) {
 
 // StockScreener is the US stock (kind "stocks") or ETF ("etf") screener.
 func StockScreener(ctx context.Context, kind string) (any, error) {
-	ctx = detach(ctx)
+	ctx = orPriority(detach(ctx), PriorityScreener)
 	if httpx.Offline {
 		b, err := fixture("screener-us.json")
 		if err != nil {

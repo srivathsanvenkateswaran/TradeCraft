@@ -41,6 +41,26 @@ serves (`"Coinbase's BTC-USD stands in for BTCUSDT"`); a spread takes the worse 
 without one (an imported file, the offline fixture) has no `freshness` field, so an older page reads the same
 body as before.
 
+## Limits, priorities and rests
+
+Every request `httpx.Do` sends to a declared host, and every request to a key provider, waits on that
+provider's token buckets (`providers.Limiter`), one per limit in the table above. When a source is short,
+requests go in this order: a chart on screen, live polls, watchlist quotes, alerts, the screener and
+heatmap, then backfill, which never waits: it is turned away (`ErrBusy`) rather than take a source's last
+request or the last tenth of a daily or monthly budget. Binance's buckets count request weight, corrected
+from its `X-MBX-USED-WEIGHT-1M` header.
+
+A source that asks to wait rests: a 429 with `Retry-After` for the time given, Binance's 418 for its
+`Retry-After` (two minutes when it doesn't say), Yahoo's 429 ten minutes, a key provider's 401 or 429 a minute.
+A resting source isn't asked; the chain's next source serves, and `/api/health` lists the source under
+`providers` with `resting` (the time it comes back) and `restingWhy`.
+
+Daily and monthly counts are kept in `data/usage.json`, written at most once a second by the process that
+holds the data folder's lock and at its stop. A budget (a limit marked `Budget`, none of today's sources has
+one) refuses a request over it with the time it counts again; a provider that reports its own count
+(`X-RateLimit-Limit` and `X-RateLimit-Remaining`) raises ours to it. A `usage.json` that can't be read is
+kept as `usage.json.bad-<time>` and counting starts again.
+
 ## History before the loaded bars
 
 Replay and compare ask for bars that opened before a time: `providers.CandlesBefore`, `GET /api/candles?end=`

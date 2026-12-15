@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"math"
 	"net/http"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/store"
 )
 
 // Market data: symbol lookup, charts, quotes, spreads, screeners and the economic calendar.
@@ -19,6 +21,15 @@ func init() {
 	register(func(s *Server) {
 		if s.cfg.Root != "" {
 			providers.FixtureDir = filepath.Join(s.cfg.Root, "quant-terminal", "test", "fixtures")
+		}
+		// The process holds the data folder's lock by now (New's caller), so it counts the sources' requests
+		// in usage.json and is the only one writing it; Stop writes the last counts.
+		if u, err := providers.OpenUsage(filepath.Join(store.DataDir, "usage.json")); err != nil {
+			log.Printf("couldn't read usage.json, so the sources' daily and monthly counts start from zero: %v", err)
+			providers.SetLimiter(providers.NewLimiter(nil))
+		} else {
+			s.usage = u
+			providers.SetLimiter(providers.NewLimiter(u))
 		}
 		s.OnHealth(func(h map[string]any) {
 			h["providers"] = providers.Health()

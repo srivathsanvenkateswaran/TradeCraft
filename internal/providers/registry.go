@@ -150,6 +150,7 @@ func Register(p Provider) {
 	registry = append(registry, p)
 	byID[p.ID()] = p
 	redactRe.Store(nil) // its key fields join the redacted names
+	hostSources.Store(nil)
 }
 
 // unregister takes id out of the registry again (for tests that register a provider of their own).
@@ -158,6 +159,7 @@ func unregister(id string) {
 	defer registryMu.Unlock()
 	delete(byID, id)
 	redactRe.Store(nil)
+	hostSources.Store(nil)
 	for i, p := range registry {
 		if p.ID() == id {
 			registry = append(registry[:i:i], registry[i+1:]...)
