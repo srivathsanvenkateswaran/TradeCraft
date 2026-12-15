@@ -54,6 +54,8 @@ type cmpItem struct {
 	// given is the copy of bars the chart holds: a change of the bars makes it nil, and the next showCompares
 	// clones them again. A compare that didn't change keeps the one it gave.
 	given []series.Candle
+	// resume is whether a hidden tab stopped its feed: it starts again when the tab is shown.
+	resume bool
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
 	load     loader.Loader[*loaded]
@@ -177,6 +179,34 @@ func (s *Shell) retryCompares() {
 			s.startCompareLoad(it)
 			s.showCompares()
 		}
+	}
+}
+
+// pauseCompareFeeds stops the feeds of the slot's compares, for a tab that is hidden (SetHidden): the compare
+// that had one is marked, so that it starts again, and loads its bars again, when the tab is shown.
+func (s *Shell) pauseCompareFeeds() {
+	for _, it := range s.compare.items {
+		if it.feed != nil {
+			s.stopCompareFeed(it)
+			it.resume = true
+		}
+	}
+}
+
+// resumeCompares starts the feeds that pauseCompareFeeds stopped, and loads those compares again under what the
+// chart shows: their bars are as old as the tab was hidden long. A compare with a load under way gets its feed
+// from that load.
+func (s *Shell) resumeCompares() {
+	for _, it := range s.compare.items {
+		if !it.resume {
+			continue
+		}
+		it.resume = false
+		if !it.loaded || it.feed != nil || it.load.Busy() {
+			continue
+		}
+		s.startCompareFeed(it)
+		s.startCompareLoad(it) // the bars on screen stay until the new ones come
 	}
 }
 

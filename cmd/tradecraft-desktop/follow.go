@@ -4,7 +4,6 @@ import (
 	"sync"
 
 	"tradecraft/internal/desktop/appearance"
-	"tradecraft/internal/desktop/shell"
 )
 
 // What the desktop reads of the system's appearance. Tests replace them, so that none reads or watches the
@@ -14,13 +13,16 @@ var (
 	systemWatch = appearance.Watch
 )
 
+// themeShower shows a theme without writing it, as shell.Shell.ShowTheme does.
+type themeShower interface{ ShowTheme(name string) }
+
 // themeSystem is DesktopPrefs.Theme while the window follows the system.
 const themeSystem = "system"
 
 // follower shows the system's light or dark appearance in the window while the "System" choice is on, and
 // the state's own theme when it isn't. It never writes the state (shell.ShowTheme).
 type follower struct {
-	sh *shell.Shell
+	sh themeShower // every tab's shell: the desktop
 
 	mu     sync.Mutex
 	stop   func() // the watch, nil while not following

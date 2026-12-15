@@ -2241,6 +2241,27 @@ var (
 		5.5, 16,
 		22.5, 16,
 	}}
+	WinMaximize = &Icon{box: 24, stroke: 1.6, verbs: "MLLLZ", coords: []float32{
+		5, 5,
+		19, 5,
+		19, 19,
+		5, 19,
+	}}
+	WinMinimize = &Icon{box: 24, stroke: 1.6, verbs: "ML", coords: []float32{
+		4, 12,
+		20, 12,
+	}}
+	WinRestore = &Icon{box: 24, stroke: 1.6, verbs: "MLLLZMLLLL", coords: []float32{
+		4, 8,
+		16, 8,
+		16, 20,
+		4, 20,
+		8, 8,
+		8, 4,
+		20, 4,
+		20, 16,
+		16, 16,
+	}}
 	ZoomIn = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMLMLML", coords: []float32{
 		19, 12.5,
 		19, 16.0899, 16.0899, 19, 12.5, 19,
@@ -2417,6 +2438,9 @@ var all = []struct {
 	{"Width2", Width2},
 	{"Width3", Width3},
 	{"Width4", Width4},
+	{"WinMaximize", WinMaximize},
+	{"WinMinimize", WinMinimize},
+	{"WinRestore", WinRestore},
 	{"ZoomIn", ZoomIn},
 	{"ZoomOut", ZoomOut},
 }

@@ -44,7 +44,7 @@ done
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ -z "$pkgs" ]; then
-	for pkg in ./internal/desktop/chart ./internal/desktop/icons ./internal/desktop/kit ./internal/desktop/shell; do
+	for pkg in ./internal/desktop/chart ./internal/desktop/icons ./internal/desktop/kit ./internal/desktop/shell ./internal/desktop/tabs; do
 		# The others don't exist yet, or have no tests that draw. Those don't know the flag -update.
 		if grep -qs internal/desktop/goldentest "$root/$pkg"/*_test.go; then
 			pkgs="$pkgs $pkg"

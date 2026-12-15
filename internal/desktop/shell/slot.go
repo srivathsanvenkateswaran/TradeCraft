@@ -65,6 +65,7 @@ type slot struct {
 	moves            int // chart.ViewMoves as of the last frame (syncRangeView)
 	timeAt           *int64
 	timeKey          loadKey // what the chart asked for when timeAt came: another load drops it
+	timeLinked       bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
 	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
 	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
 	// source has.
@@ -72,6 +73,8 @@ type slot struct {
 	loadedAll bool
 	// cross is the synced crosshair this chart was told to show (syncCrosshair).
 	cross crossShown
+	// resume is whether the chart's feed was stopped because its tab was hidden (hidden.go).
+	resume bool
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

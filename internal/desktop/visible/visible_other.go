@@ -9,3 +9,6 @@ func Watch(view uintptr) {}
 
 // Visible is always true on this platform.
 func Visible(view uintptr) bool { return true }
+
+// Forget does nothing here: nothing is kept of a window.
+func Forget(view uintptr) {}

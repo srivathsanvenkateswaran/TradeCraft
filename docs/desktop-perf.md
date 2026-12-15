@@ -530,3 +530,7 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 62905745, wit
 | Shell, 16 charts, panning one with 1,280 bars | 276 | 1.31 ms | 7.74 ms | 59.9 | 232 | - | - |
 
 Both are inside the overview's bounds (no frame but the clock's while idle; panning frame p99 at most 8 ms).
+
+### Stage 3: an inactive tab
+
+Not measured yet. The overview's bound is at most 40 MB over the window without it for an inactive tab with 4 charts (P). On 2026-12-15, when the tabs were built, the reference Mac's display was asleep and Gio can't open a window then, so the run is still to do: on a temp `-home` with `-port 0`, one window with a tab of 4 charts, read its footprint once it has loaded; add 4 more tabs of 4 charts each, show each once so that it loads, go back to the first, and read the footprint again after 20 s. A fifth of the difference is one inactive tab. What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). A hidden tab keeps its bars, so its charts cost what the table above gives a chart of 3,000 bars: about 133 MB for 16, some 8 MB each.

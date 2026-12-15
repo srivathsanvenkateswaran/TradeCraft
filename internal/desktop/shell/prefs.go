@@ -40,6 +40,17 @@ type Prefs struct {
 	// Charts is what stage 3 remembers per surface of the charts of a layout: "charts", left out while it
 	// has nothing.
 	Charts ChartsPrefs
+	// Windows is the desktop's windows with their tabs, as they were when it last ran: "windows", left out
+	// while there are none (sharedprefs.go). Window is read when it is absent.
+	Windows []WindowPrefs
+	// Links is what the tabs of each colour tag follow of one another, by the tag's name: "links" (H6).
+	Links map[string]LinkPrefs
+	// CrosshairAcrossWindows is TradingView Desktop's "Sync crosshair across windows", on when nil:
+	// "crosshairAcrossWindows".
+	CrosshairAcrossWindows *bool
+	// SeenLayout is the state's open layout (layoutId) as the desktop last saw it: "seenLayout". At a launch
+	// a layout that was opened elsewhere since gets a tab; one whose tab was closed doesn't come back.
+	SeenLayout string
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -68,6 +79,14 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return p.Desktop.read(v)
 		case "charts":
 			return p.Charts.read(v)
+		case "windows":
+			return readValue(v, &p.Windows)
+		case "links":
+			return readValue(v, &p.Links)
+		case "crosshairAcrossWindows":
+			return readValue(v, &p.CrosshairAcrossWindows)
+		case "seenLayout":
+			return readValue(v, &p.SeenLayout)
 		}
 		return false
 	})
@@ -315,6 +334,18 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 			return nil, err
 		}
 		known = append(known, member{"charts", json.RawMessage(b)})
+	}
+	if len(p.Windows) > 0 {
+		known = append(known, member{"windows", p.Windows})
+	}
+	if len(p.Links) > 0 {
+		known = append(known, member{"links", p.Links})
+	}
+	if p.CrosshairAcrossWindows != nil {
+		known = append(known, member{"crosshairAcrossWindows", *p.CrosshairAcrossWindows})
+	}
+	if p.SeenLayout != "" {
+		known = append(known, member{"seenLayout", p.SeenLayout})
 	}
 	return writeObject(known, p.Extra)
 }
