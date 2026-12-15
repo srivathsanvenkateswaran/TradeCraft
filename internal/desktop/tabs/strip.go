@@ -23,6 +23,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/theme"
@@ -470,7 +471,7 @@ func (s *Strip) draw(gtx layout.Context, th *kit.Theme, tabs []Tab, active int, 
 	if hot == partPlus {
 		box := gtx.Dp(plusBox)
 		r := centred(g.plus, box, box)
-		paint.FillShape(gtx.Ops, lk.plusHover, clip.UniformRRect(r, gtx.Dp(tabRadius)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, lk.plusHover, kept.RRect(clip.UniformRRect(r, gtx.Dp(tabRadius))))
 		plusCol = lk.plusIconHover
 	}
 	drawIcon(gtx, icons.Plus, plusIcon, g.plus, plusCol)
@@ -507,7 +508,7 @@ func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, lk look, tabs []Tab, 
 	isActive := i == active
 	hovered := (hot == partTab || hot == partClose) && hotIndex == i
 	rad := gtx.Dp(tabRadius)
-	shape := clip.RRect{Rect: r, NW: rad, NE: rad}.Op(gtx.Ops)
+	shape := kept.RRect(clip.RRect{Rect: r, NW: rad, NE: rad})
 	switch {
 	case isActive:
 		paint.FillShape(gtx.Ops, lk.active, shape)
@@ -545,20 +546,20 @@ func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, lk look, tabs []Tab, 
 				dot := gtx.Dp(unsavedDot)
 				x := left + min(width, room) + gtx.Dp(linkGap)
 				c := image.Rect(x, (r.Dy()-dot)/2, x+dot, (r.Dy()+dot)/2)
-				paint.FillShape(gtx.Ops, col, clip.Ellipse(c).Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, col, kept.Ellipse(c))
 			}
 		}
 		// The colour tag, in the tab's bottom row.
 		if t.Color.A != 0 {
 			h := gtx.Dp(linkHeight)
 			bar := image.Rect(left, r.Max.Y-h, right, r.Max.Y)
-			paint.FillShape(gtx.Ops, t.Color, clip.UniformRRect(bar, h/2).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, t.Color, kept.RRect(clip.UniformRRect(bar, h/2)))
 		}
 	}
 	if showClose {
 		col := th.Muted
 		if hot == partClose && hotIndex == i {
-			paint.FillShape(gtx.Ops, th.Hover, clip.UniformRRect(closeR, gtx.Dp(tabRadius)).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Hover, kept.RRect(clip.UniformRRect(closeR, gtx.Dp(tabRadius))))
 			col = th.Text
 		}
 		drawIcon(gtx, icons.Close, closeIcon, closeR, col)

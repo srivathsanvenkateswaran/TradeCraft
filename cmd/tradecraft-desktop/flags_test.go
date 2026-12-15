@@ -648,3 +648,27 @@ func TestBenchDrivesTheShell(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// Only a command line that prints and ends has the exe take over the terminal it was started from on
+// Windows: one that starts the app with other flags leaves it, so closing it doesn't end the app.
+func TestOnlyWhatPrintsAndEndsTakesTheTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		want bool
+	}{
+		{"", false},
+		{"-version", true},
+		{"-port 0 -version", true},
+		{"-h", true},
+		{"-help", true},
+		{"-no-such-flag", true},
+		{"-port 0", false},
+		{"-home C:/somewhere -port 0", false},
+		{"-gallery", false},
+	} {
+		o, err := parseFlags(strings.Fields(tc.args), io.Discard)
+		if got := printsAndExits(o, err); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}
