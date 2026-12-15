@@ -322,7 +322,7 @@ type alpacaSnapshot struct {
 }
 
 // alpacaOverlay puts Alpaca's snapshots over u's prices, 200 symbols a request, when its key is set and it
-// doesn't rest: a price only from a trade of today in New York. On the free IEX feed that is all it takes, as
+// doesn't rest: a price only from a trade of today in New York, and on IEX only in the regular session. On the free IEX feed that is all it takes, as
 // IEX's volume is a few percent of the day's and its last close isn't the official one: the volume stays the
 // universe's, and the change is from the universe's previous close. On SIP the day's volume and previous close
 // are the consolidated ones. The universe's freshness is Alpaca's when every price is, else the worse of the two.
@@ -335,6 +335,12 @@ func alpacaOverlay(ctx context.Context, u *universe) {
 		return
 	}
 	feed := strings.ToLower(cmp.Or(k.Feed, "iex"))
+	// Outside the regular session an IEX trade is the pre- or post-market's, while the universe's row (Nasdaq's
+	// last sale and change) is the regular session's: a price of one against a close of the other would span two
+	// sessions. IEX's prices go over the rows while the regular session is open only.
+	if feed == "iex" && sessions.For("US:AAPL").StatusAt(screenNow()).State != sessions.Open {
+		return
+	}
 	ny, _ := time.LoadLocation("America/New_York")
 	today := screenNow().In(ny).Format("2006-01-02")
 	headers := map[string]string{"APCA-API-KEY-ID": k.KeyID, "APCA-API-SECRET-KEY": k.SecretKey}

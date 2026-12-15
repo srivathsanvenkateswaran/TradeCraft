@@ -215,6 +215,8 @@ func TestUSPricesOverlaidFromAlpaca(t *testing.T) {
 	n := &screenNet{nasdaq: usRows, snapshots: map[string]float64{"AAPL": 263, "MSFT": 481, "XOM": 111, "TINY": 3.1},
 		traded: map[string]string{"TINY": "2026-12-01T15:00:00Z"}}
 	withScreenNet(t, testKeys{"alpaca/keyId": "PKMADEUP", "alpaca/secretKey": madeUpKey}, n)
+	screenNow = func() time.Time { return time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC) } // 10:00 in New York
+	defer func() { screenNow = time.Now }()
 	p, err := Screen(context.Background(), market.ScreenQuery{Market: "us"})
 	if err != nil {
 		t.Fatal(err)
@@ -240,6 +242,14 @@ func TestUSPricesOverlaidFromAlpaca(t *testing.T) {
 	p, _ = Screen(context.Background(), market.ScreenQuery{Market: "us"})
 	if p.Fresh.Kind != series.LivePartial || p.Fresh.Source != "Alpaca" {
 		t.Errorf("every price Alpaca's: fresh %+v", p.Fresh)
+	}
+	// Before the open an IEX trade is the pre-market's, and Nasdaq's row is still yesterday's session: the two
+	// aren't one day's, so nothing is overlaid until the regular session.
+	screenNow = func() time.Time { return time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC) } // 08:00 in New York
+	clearScreens()
+	p, _ = Screen(context.Background(), market.ScreenQuery{Market: "us"})
+	if r, _ := rowOf(p, "US:AAPL"); r.Values["close"] != 262.10 || p.Fresh.Source != "Nasdaq" {
+		t.Errorf("before the open: %+v, %+v", r, p.Fresh)
 	}
 	// One snapshot request for the four, each time.
 	if a := n.asked("data.alpaca.markets/v2/stocks/snapshots"); a != 2 {
