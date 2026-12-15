@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/providers"
@@ -77,7 +78,8 @@ type Manager struct {
 	log       []*backtest.Object
 	listeners map[int]func(*backtest.Object)
 	nextID    int
-	state     *state.Store // has the watchlists
+	paces     map[string]*pace // by webhook
+	state     *state.Store     // has the watchlists
 
 	flightMu sync.Mutex
 	flight   *flight
@@ -116,7 +118,7 @@ func Default() *Manager {
 
 // New returns an empty manager; call Load to read the saved alerts.
 func New() *Manager {
-	return &Manager{listeners: map[int]func(*backtest.Object){}}
+	return &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
 }
 
 // Load (re)reads data/alerts.json and data/alert-log.json, as the Node app does when it starts.
@@ -334,7 +336,32 @@ func Validate(a *backtest.Object) error {
 	if err := validTrigger(a); err != nil {
 		return err
 	}
+	if err := validMessage(a); err != nil {
+		return err
+	}
 	return validate(a)
+}
+
+// MaxMessage is how many characters an alert's message can have, and what is sent of one at most.
+const MaxMessage = 4000
+
+func validMessage(a *backtest.Object) error {
+	if n := utf8.RuneCountInString(backtest.String(backtest.Prop(a, "message"))); n > MaxMessage {
+		return bad("An alert's message can have up to %d characters, and this one has %d", MaxMessage, n)
+	}
+	return nil
+}
+
+// shortened is text up to MaxMessage characters.
+func shortened(text string) string {
+	n := 0
+	for i := range text {
+		if n == MaxMessage {
+			return text[:i] + "…"
+		}
+		n++
+	}
+	return text
 }
 
 func validTrigger(a *backtest.Object) error {
@@ -344,8 +371,8 @@ func validTrigger(a *backtest.Object) error {
 	return nil
 }
 
-// validate is Validate without the trigger, which a saved alert may have of any kind: triggers weren't
-// always checked.
+// validate is Validate without the trigger and the message's length, which weren't always checked: a saved
+// alert may have any.
 func validate(a *backtest.Object) error {
 	if a.Has("watchlist") {
 		if w := backtest.Prop(a, "watchlist"); w != backtest.Undefined {
@@ -494,9 +521,11 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 	for _, k := range patch.Keys() {
 		merged.Set(k, backtest.Prop(patch, k))
 	}
-	if patch.Has("trigger") && !same(backtest.Prop(patch, "trigger"), backtest.Prop(a, "trigger")) {
-		if err := validTrigger(merged); err != nil {
-			return nil, err
+	for k, valid := range map[string]func(*backtest.Object) error{"trigger": validTrigger, "message": validMessage} {
+		if patch.Has(k) && !same(backtest.Prop(patch, k), backtest.Prop(a, k)) {
+			if err := valid(merged); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := validate(merged); err != nil {
@@ -572,7 +601,7 @@ func Describe(a *backtest.Object, symbol any) string {
 // lets go of the lock while the webhook is sent.
 func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error {
 	price := bar.Close
-	text := "Alert: " + Describe(a, symbol) + " (price " + backtest.NumString(price) + ")"
+	text := "Alert: " + shortened(Describe(a, symbol)) + " (price " + backtest.NumString(price) + ")"
 	event := backtest.NewObject(
 		"id", uuid(),
 		"alertId", backtest.Prop(a, "id"),
@@ -589,7 +618,11 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 	if backtest.Prop(a, "trigger") == "once" && !backtest.Truthy(backtest.Prop(a, "watchlist")) {
 		a.Set("active", false)
 	}
-	if hook := backtest.Prop(a, "webhook"); backtest.Truthy(hook) {
+	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
+		// nothing to send
+	} else if held := m.hold(backtest.String(hook)); held != "" {
+		event.Set("webhook", held)
+	} else {
 		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())
 		m.mu.Unlock()
 		err := m.sendWebhook(backtest.String(hook), text, payload)

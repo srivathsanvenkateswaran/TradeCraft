@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"tradecraft/internal/backtest"
 	"tradecraft/internal/store"
 )
 
@@ -194,5 +196,92 @@ func TestARedirectedWebhookIsLogged(t *testing.T) {
 	}
 	if v, _ := firedFor(m, a)[0].Get("webhook"); v != "failed: Webhook returned HTTP 308" {
 		t.Errorf("the alert's log has %v", v)
+	}
+}
+
+// One address takes a burst, then a message every two seconds, whatever is edited in between. The alert log
+// says what wasn't sent, and explains it once.
+func TestAWebhookHasAPace(t *testing.T) {
+	m := setup(t)
+	now := time.Unix(1_800_000_000, 0)
+	m.Now = func() time.Time { return now }
+	var got, other atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			other.Add(1)
+		} else {
+			got.Add(1)
+		}
+	}))
+	defer srv.Close()
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/one"}`)
+	again := func(a *backtest.Object) string {
+		t.Helper()
+		if _, err := m.Update(id(a), obj(t, `{"lastBar":null,"active":true,"message":"m"}`)); err != nil {
+			t.Fatal(err)
+		}
+		evaluate(t, m)
+		v, _ := firedFor(m, a)[0].Get("webhook")
+		return v.(string)
+	}
+	const burst = 150 // a watchlist of that many symbols
+	for i := range burst {
+		if v := again(a); v != "sent" {
+			t.Fatalf("message %d: %s", i+1, v)
+		}
+	}
+	if v := again(a); !strings.HasPrefix(v, "held back: ") {
+		t.Errorf("the first one over: %q", v)
+	}
+	for range 3 {
+		if v := again(a); v != "held back" {
+			t.Errorf("another one over: %q", v)
+		}
+	}
+	if got.Load() != burst {
+		t.Errorf("%d were sent", got.Load())
+	}
+	now = now.Add(2 * time.Second)
+	if v := again(a); v != "sent" {
+		t.Errorf("two seconds later: %q", v)
+	}
+	if v := again(a); v != "held back" {
+		t.Errorf("and then: %q", v)
+	}
+	now = now.Add(-time.Hour) // the clock is set back
+	again(a)
+	now = now.Add(4 * time.Second)
+	if v := again(a); v != "sent" {
+		t.Errorf("after the clock was set back: %q", v)
+	}
+	b := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"webhook":"`+srv.URL+`/other"}`)
+	if evaluate(t, m); other.Load() != 1 {
+		t.Errorf("another address: %v", firedFor(m, b))
+	}
+}
+
+// A message has a length. One saved before that is edited like any other, and is sent shortened.
+func TestAMessageHasALength(t *testing.T) {
+	m := setup(t)
+	long := strings.Repeat("ä", 4001)
+	if _, err := m.Add(obj(t, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"message":"`+long+`"}`)); err == nil || !strings.Contains(err.Error(), "4000") {
+		t.Errorf("a new one: %.80v", err)
+	}
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"message":"`+long[:8000]+`"}`)
+	if _, err := m.Update(id(a), obj(t, `{"message":"`+long+`"}`)); err == nil {
+		t.Error("an edit to a longer one")
+	}
+	saved := `[{"id":"a","symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"once","active":true,"message":"` + long + `"}]`
+	if err := os.WriteFile(store.Path("alerts"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.Load()
+	if _, err := m.Update("a", obj(t, `{"right":2,"message":"`+long+`"}`)); err != nil {
+		t.Errorf("%.80v", err)
+	}
+	evaluate(t, m)
+	text, _ := m.History()[0].Get("text")
+	if n := strings.Count(text.(string), "ä"); n != 4000 || !strings.Contains(text.(string), "…") {
+		t.Errorf("%d characters", n)
 	}
 }
