@@ -91,7 +91,7 @@ func TestAStoredChartAsksOnlyForTheNewest(t *testing.T) {
 	if len(asked) != 1 {
 		t.Fatalf("the second load asked %d times: %v", len(asked), asked)
 	}
-	if n, _ := strconv.Atoi(query(t, asked[0], "limit")); n > 3 {
+	if n, _ := strconv.Atoi(query(t, asked[0], "limit")); n > 8 {
 		t.Fatalf("the second load asked for %d bars: %s", n, asked[0])
 	}
 	sameBars(t, "the second load", second.Candles, first.Candles)
@@ -464,5 +464,79 @@ func TestALateKeyStartsTheFill(t *testing.T) {
 	KeyArrived("binance")
 	if n.Load() != 1 {
 		t.Fatalf("the fill started again %d times, want once", n.Load())
+	}
+}
+
+// A split that the source applies a few bars late (Yahoo's, a day after the split's own bar) is seen too.
+func TestALateSplitIsSeen(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	born := (time.Now().Unix() - 900*hour) / hour * hour
+	kl := binanceKlines(born, hour)
+	var before atomic.Int64 // bars before this time are halved
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		res, err := kl(r)
+		if cut := before.Load(); cut > 0 {
+			var rows [][]any
+			json.NewDecoder(res.Body).Decode(&rows)
+			for _, row := range rows {
+				if int64(row[0].(float64))/1000 < cut {
+					for i := 1; i <= 4; i++ {
+						v, _ := strconv.ParseFloat(row[i].(string), 64)
+						row[i] = strconv.FormatFloat(v/2, 'f', -1, 64)
+					}
+				}
+			}
+			res = jsonResp(r, 200, rows)
+		}
+		return res, err
+	})
+	s := sym("BINANCE", "XUSDT")
+	first := chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	// The last stored bar keeps its price; the three before it were halved since.
+	before.Store(first.Candles[len(first.Candles)-3].Time)
+	got := chartOf(t, s, "1h", 500, 0)
+	FlushStore()
+	SetStore(nil)
+	want := chartOf(t, s, "1h", 500, 0)
+	SetStore(st)
+	sameBars(t, "after a late split", got.Candles, want.Candles)
+}
+
+// The CLI, which keeps nothing until its command ends, doesn't read bars it saw change; it forgets them
+// when it keeps.
+func TestTheCLIDoesNotReadBarsThatChanged(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	st := withStore(t, nil)
+	SetStoreHeld(st)
+	born := (time.Now().Unix() - 900*hour) / hour * hour
+	kl := binanceKlines(born, hour)
+	var halved atomic.Bool
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		res, err := kl(r)
+		if halved.Load() {
+			res.Body = halveRows(t, res)
+		}
+		return res, err
+	})
+	s := sym("BINANCE", "XUSDT")
+	first := chartOf(t, s, "1h", 500, 0)
+	if KeepHeld() == 0 {
+		t.Fatal("nothing was kept")
+	}
+	halved.Store(true)
+	chartOf(t, s, "1h", 500, 0) // sees the change
+	end := first.Candles[200].Time
+	got := chartOf(t, s, "1h", 100, end)
+	KeepHeld()
+	SetStore(nil)
+	want := chartOf(t, s, "1h", 100, end)
+	sameBars(t, "a page after a change", got.Candles, want.Candles)
+	k := barstore.Key{Source: "binance", Symbol: "XUSDT", Interval: "1h"}
+	if f := stored(t, st, k); len(f.Bars) > 0 && f.Bars[0].Close == 1.5 {
+		t.Fatal("the bars from before the change are still kept")
 	}
 }

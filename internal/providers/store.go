@@ -61,6 +61,9 @@ func wantPlus(base, tf string, limit int) int {
 	return min(limit*r+r, series.MaxBars)
 }
 
+// overlap is how many stored bars the newest bars asked of a source include, to see whether it changed them.
+const overlap = 5
+
 // keptIntervals are the intervals the store keeps.
 var keptIntervals = map[string]int64{"1s": 1, "1m": 60, "1h": 3600, "1D": 86400}
 
@@ -125,6 +128,7 @@ type keeper struct {
 	running bool
 	idle    *sync.Cond
 	lastSec map[barstore.Key]time.Time // when 1s bars were last kept
+	changed map[string]bool            // "<source>/<symbol>" seen changed, while held: the store isn't read
 
 	visionQueue   []visionJob
 	visionSeen    map[visionJob]bool // asked once in this process, whatever came of it
@@ -139,6 +143,7 @@ type keepJob struct {
 	a        barstore.Answer
 	begins   int64
 	hasBegin bool
+	forget   bool // forget k's symbol at k's source, before what comes after it
 }
 
 var storeNow atomic.Pointer[keeper]
@@ -155,7 +160,7 @@ func SetStoreHeld(s *barstore.Store) { setStore(s, true) }
 func setStore(s *barstore.Store, held bool) {
 	var k *keeper
 	if s != nil {
-		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}}
+		k = &keeper{s: s, held: held, lastSec: map[barstore.Key]time.Time{}, changed: map[string]bool{}}
 		k.idle = sync.NewCond(&k.mu)
 		k.visionStop, k.stopVision = context.WithCancel(context.Background())
 		// A removed key's bars go with it. The CLI removes a key under the folder's lock; without it, the
@@ -293,6 +298,20 @@ func (k *keeper) wait() {
 	k.mu.Unlock()
 }
 
+// markChanged has the CLI forget k's symbol when it keeps, and read none of its bars meanwhile.
+func (k *keeper) markChanged(key barstore.Key) {
+	k.mu.Lock()
+	k.changed[key.Source+"/"+key.Symbol] = true
+	k.mu.Unlock()
+	k.add(keepJob{k: key, forget: true})
+}
+
+func (k *keeper) seenChanged(key barstore.Key) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.changed[key.Source+"/"+key.Symbol]
+}
+
 // add queues jobs, after what is queued.
 func (k *keeper) add(jobs ...keepJob) {
 	k.mu.Lock()
@@ -335,6 +354,13 @@ func (k *keeper) run() {
 // do keeps one answer, and is whether it was kept. An answer of a source forgotten since, or one this
 // process may not write, is dropped without a word; anything else is logged, as the chart has its bars.
 func (k *keeper) do(j keepJob) bool {
+	if j.forget {
+		err := k.s.ForgetSymbol(j.k.Source, j.k.Symbol)
+		if err != nil && !quiet(err) {
+			log.Printf("couldn't forget %s's bars of %s: %v", j.k.Source, j.k.Symbol, err)
+		}
+		return err == nil
+	}
 	err := k.s.Keep(j.k, j.a)
 	if err == nil && j.hasBegin {
 		if err := k.s.SetBegins(j.k, j.begins, j.a.Ticket); err != nil && !quiet(err) {
@@ -441,6 +467,10 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 	}
 	src := r.sources()[0]
 	k := r.key(src)
+	if r.k.seenChanged(k) {
+		r.takeTickets()
+		return r.whole() // the CLI saw it change, and forgets it when it keeps
+	}
 	r.takeTickets()
 	want := r.l.store.want(r.base, r.a.tf, r.a.limit)
 	var also []barstore.Key
@@ -466,11 +496,13 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 		}
 		return finishFor(r.a.ctx, r.cut(old, end, now), r.base, r.a.tf, r.a.limit), nil
 	}
+	// The newest bars are asked from a few stored ones back: a source that applies a split a few bars late
+	// (Yahoo's day after it) changed those, which says that the stored ones are from before it.
 	lastOld := tail
 	if len(old) > 0 {
-		lastOld = old[len(old)-1].Time
+		lastOld = old[max(0, len(old)-overlap)].Time
 	}
-	n := int((min(upTo, now.Unix()+1)-1-lastOld)/sec) + 1 // the last stored bar and those after it
+	n := int((min(upTo, now.Unix()+1)-1-lastOld)/sec) + 1 // those stored bars and the ones after them
 	if n >= want || len(old) == 0 {
 		return r.whole()
 	}
@@ -507,10 +539,10 @@ func (r *storeRead) fetch() ([]series.Candle, error) {
 	if changed(old, newest) {
 		// A split, or a source that corrected its past: what is stored of the symbol goes.
 		log.Printf("%s's %s bars of %s changed since they were kept, so they are fetched again", k.Source, k.Interval, k.Symbol)
-		if !r.k.held {
-			if err := r.k.s.ForgetSymbol(k.Source, k.Symbol); err != nil && !quiet(err) {
-				log.Printf("couldn't forget %s's bars of %s: %v", k.Source, k.Symbol, err)
-			}
+		if r.k.held {
+			r.k.markChanged(k)
+		} else if err := r.k.s.ForgetSymbol(k.Source, k.Symbol); err != nil && !quiet(err) {
+			log.Printf("couldn't forget %s's bars of %s: %v", k.Source, k.Symbol, err)
 		}
 		r.takeTickets()
 		return r.whole()
