@@ -14,6 +14,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
@@ -547,9 +548,10 @@ func TestColours(t *testing.T) {
 	if !ts.settings.palette.IsOpen(&ts.host) {
 		t.Fatal("the colour button doesn't open the palette")
 	}
-	// The palette is right under its button, and the current colour, TradingView's blue, is ringed.
+	// The palette is right under its button, and the current colour, TradingView's blue, is ringed. A line's has
+	// its width and style under the colours (PR 9) and no opacity, which its colour hasn't.
 	button, _ := ts.w.FindButton("Exponential Moving Average (EMA) colour")
-	if got := ts.settings.palette.Rect(); got.Min != image.Pt(button.Min.X, button.Max.Y) {
+	if got := ts.settings.palette.Rect(); got.Min != image.Pt(button.Min.X, button.Max.Y) || got.Dy() != 380 {
 		t.Errorf("the palette is at %v under a button at %v", got, button)
 	}
 	if ts.settings.palette.Value != theme.Hex("#2962ff") {
@@ -599,9 +601,9 @@ func TestColourOfAHistogram(t *testing.T) {
 	if hist.Min.X != name.Max.X+20 || line.Min.X != hist.Min.X || line.Min.Y != hist.Min.Y+50 || name.Min.X != card.Min.X+20 {
 		t.Errorf("Histogram is at %v, its colour at %v, the MACD's at %v", name, hist, line)
 	}
-	semi := newSettingsOutput(ts.settings.def.Outputs[0], "")
+	semi := newSettingsOutput(ts.settings.def.Outputs[0], "", indicators.LineStyle{})
 	semi.out.Color = "rgba(38,166,154,0.6)"
-	semi = newSettingsOutput(semi.out, "")
+	semi = newSettingsOutput(semi.out, "", indicators.LineStyle{})
 	if _, write := semi.written(); write || kit.HexColor(semi.color) != "#26a69a" {
 		t.Errorf("an output of rgba(38,166,154,0.6): written %v, shown %s", write, kit.HexColor(semi.color))
 	}

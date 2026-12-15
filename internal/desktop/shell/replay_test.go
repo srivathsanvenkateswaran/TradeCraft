@@ -118,9 +118,9 @@ func TestTheReplayButton(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	r := ts.headerItemRect("replay")
 	inds := button(t, ts.w, indsLabel)
-	// After the Indicators button and a separator, where TradingView's Alert and Replay are (31.1); Alert is
-	// stage 4's.
-	if r.Min.X != inds.Max.X+separatorWidth || r.Dy() != 38 {
+	// After the Indicators button, its chevron and a separator, where TradingView's Alert and Replay are (31.1);
+	// Alert is stage 4's.
+	if chev := ts.headerItemRect("indtemplates"); chev.Min.X != inds.Max.X || r.Min.X != chev.Max.X+separatorWidth || r.Dy() != 38 {
 		t.Errorf("Replay is at %v, the Indicators button at %v", r, inds)
 	}
 	if b := button(t, ts.w, replayLabel); b != r {
