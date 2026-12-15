@@ -85,3 +85,24 @@ func TestAStudyLinesWidth(t *testing.T) {
 		t.Errorf("dashes are %v and %v dp thick, want 1 and 3", a, b)
 	}
 }
+
+// A dashed line far off the price scale makes no more dashes than the pane holds: each segment is cut to the
+// pane before it is split, and the phase goes on by what was cut.
+func TestADashedLineFarOffTheScaleIsBounded(t *testing.T) {
+	n := 40
+	vals := make([]float64, n)
+	for i := range vals {
+		vals[i] = 100 + float64(i%2)*2e3 - 1e3 // each step is a few hundred panes high
+	}
+	st := line(vals)
+	st.NoAutoscale = true
+	st.Series[0].Dash = dash.Dotted(1)
+	c, _ := studyChart(n, st)
+	var ops op.Ops
+	c.studyLine(&ops, &c.last, &c.studies[0].Series[0])
+	h := float64(c.last.plot.Dy())
+	bound := float64(n) * (h/(2*c.last.ratio) + 4) // a dot and a gap are 4 dp apart at most
+	if got := len(c.batch.dashQuads); float64(got) > bound {
+		t.Errorf("%d dashes for %d points on a pane %v px high, want at most %v", got, n, h, bound)
+	}
+}

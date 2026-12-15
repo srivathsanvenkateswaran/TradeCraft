@@ -7,6 +7,7 @@ package chart
 
 import (
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -64,16 +65,17 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 	dashed := len(s.Dash) > 0
 	var pattern dash.Pattern
 	if dashed {
-		pattern = make(dash.Pattern, len(s.Dash))
-		for i, v := range s.Dash {
-			pattern[i] = v * f.ratio
+		pattern = append(b.dashPat[:0], s.Dash...)
+		for i := range pattern {
+			pattern[i] *= f.ratio
 		}
+		b.dashPat = pattern
 		b.dashQuads = b.dashQuads[:0]
 	}
 	end := func() {
 		if run := b.line[start:]; len(run) > 1 {
 			if dashed {
-				b.dashQuads = c.dashedRun(b.dashQuads, run, pattern, float64(width))
+				b.dashQuads = c.dashedRun(b.dashQuads, run, pattern, float64(width), float64(f.plot.Dy()))
 			} else {
 				b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width, contourPieces, float32(nearLine*f.ratio))
 			}
@@ -99,18 +101,58 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 }
 
 // dashedRun appends to dst the quads of the dashes of the line through run, whose pattern goes on across its
-// bends: each dash is butt ended and width px thick. The points go from left to right.
-func (c *Chart) dashedRun(dst [][4]dash.Pt, run []f32.Point, pattern dash.Pattern, width float64) [][4]dash.Pt {
+// bends: each dash is butt ended and width px thick. The points go from left to right. Each segment is cut to
+// the pane, a line's width over and under it, before it is split, and the pattern's phase moves on by what was
+// cut off, so that a line far off the scale makes no more dashes than the pane holds and the dashes stay where
+// they would be.
+func (c *Chart) dashedRun(dst [][4]dash.Pt, run []f32.Point, pattern dash.Pattern, width, height float64) [][4]dash.Pt {
 	b := &c.batch
+	period, ok := pattern.Period()
+	lo, hi := -width, height+width
 	phase := 0.0
 	for k := 1; k < len(run); k++ {
-		b.segs, phase = dash.Split(b.segs[:0], dash.Pt{X: float64(run[k-1].X), Y: float64(run[k-1].Y)},
-			dash.Pt{X: float64(run[k].X), Y: float64(run[k].Y)}, pattern, phase)
+		ax, ay := float64(run[k-1].X), float64(run[k-1].Y)
+		bx, by := float64(run[k].X), float64(run[k].Y)
+		length := math.Hypot(bx-ax, by-ay)
+		t0, t1, in := clipSpan(ay, by, lo, hi)
+		if !in {
+			if ok {
+				phase = math.Mod(phase+length, period)
+			}
+			continue
+		}
+		skipped := t0 * length
+		pa := dash.Pt{X: ax + (bx-ax)*t0, Y: ay + (by-ay)*t0}
+		pb := dash.Pt{X: ax + (bx-ax)*t1, Y: ay + (by-ay)*t1}
+		start := phase
+		if ok {
+			start = math.Mod(phase+skipped, period)
+		}
+		b.segs, _ = dash.Split(b.segs[:0], pa, pb, pattern, start)
+		if ok {
+			phase = math.Mod(phase+length, period)
+		}
 		for _, sg := range b.segs {
 			dst = append(dst, dash.Quad(sg, width))
 		}
 	}
 	return dst
+}
+
+// clipSpan is the part of the line from y0 to y1, as shares t0 to t1 of its length, that is between lo and hi,
+// and whether any is.
+func clipSpan(y0, y1, lo, hi float64) (t0, t1 float64, in bool) {
+	t0, t1 = 0, 1
+	d := y1 - y0
+	if d == 0 {
+		return 0, 1, y0 >= lo && y0 <= hi
+	}
+	ta, tb := (lo-y0)/d, (hi-y0)/d
+	if ta > tb {
+		ta, tb = tb, ta
+	}
+	t0, t1 = max(t0, ta), min(t1, tb)
+	return t0, t1, t0 < t1
 }
 
 // studyDots draws a dot on each of a DotsSeries' values, as drawMarkers does on each close.
