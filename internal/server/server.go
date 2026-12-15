@@ -63,7 +63,7 @@ type Config struct {
 // Server holds the routes and shared state.
 type Server struct {
 	cfg    Config
-	mux    *http.ServeMux
+	mux    *routeMux
 	events *Hub
 
 	state     *state.Store // nil when it couldn't be opened
@@ -81,6 +81,21 @@ type Server struct {
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
+}
+
+// routeMux is a ServeMux that lists its patterns: access_test.go says for each who may use it.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
 }
 
 var (
@@ -114,7 +129,7 @@ func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
+	s := &Server{cfg: cfg, mux: &routeMux{ServeMux: http.NewServeMux()}, events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
 	if s.state == nil {
 		if s.state, s.stateErr = state.Open(store.DataDir); s.stateErr != nil {
 			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
@@ -234,7 +249,7 @@ func (s *Server) api(pattern string, fn APIFunc) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		v, err := fn(r)
 		if err != nil {
-			writeErr(w, err)
+			s.writeErr(w, r, err)
 			return
 		}
 		switch x := v.(type) {
@@ -257,7 +272,8 @@ func (s *Server) api(pattern string, fn APIFunc) {
 	})
 }
 
-func writeErr(w http.ResponseWriter, err error) {
+// writeErr sends err with its status. Another machine's browser isn't told the folders on this one.
+func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var he *HTTPError
 	var ue *httpx.Error
 	code := 500
@@ -269,7 +285,15 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &ue) && ue.Status >= 400 && ue.Status < 600:
 		code = ue.Status
 	}
-	sendJSON(w, code, map[string]string{"error": providers.RedactText(err.Error())})
+	msg := providers.RedactText(err.Error())
+	if !fromHost(r) {
+		for _, f := range []struct{ dir, name string }{{store.DataDir, "the data folder"}, {s.cfg.CustomDir, "custom"}, {s.cfg.Root, "TradeCraft's folder"}} {
+			if len(f.dir) > 1 {
+				msg = strings.ReplaceAll(msg, f.dir, f.name)
+			}
+		}
+	}
+	sendJSON(w, code, map[string]string{"error": msg})
 }
 
 func sendJSON(w http.ResponseWriter, status int, v any) {
@@ -334,10 +358,19 @@ func ReadText(r *http.Request, limit int64) (string, error) {
 // ---------- the front door ----------
 
 // ServeHTTP checks the address the caller typed, lets a browser on another machine in only once it is
-// paired (pairing.go), checks writes, then routes. /pair and /licenses answer before the pairing gate.
+// paired (pairing.go), checks writes, then routes. /pair and /licenses answer before the pairing gate. Until
+// a browser is let in its requests get little time (limits.go).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !fromHost(r) {
+		atTheDoor(w)
+	}
 	if !s.hostAllowed(r) {
 		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		// Another website's page couldn't read the answer, but its requests would count at the providers.
+		sendJSON(w, 403, map[string]string{"error": "TradeCraft's API doesn't answer other websites' pages"})
 		return
 	}
 	if r.URL.Path == "/pair" || strings.HasPrefix(r.URL.Path, "/pair/") {
@@ -357,6 +390,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
 		return
 	}
+	letIn(w, r)
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -427,8 +461,10 @@ func LANAddresses() []string {
 
 // ---------- static files ----------
 
-// csp lets a page run only the app's own script files, and be in no other website's frame.
-const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+// csp lets a page run only the app's own script files, send its forms only here, reach only this server and
+// the exchange's live prices, show pictures only from here or made in the page, have no frames, and be in
+// no other website's frame. The stylesheet and the font from Google (index.html) aren't limited by it.
+const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; " + webapp.Reach + "; frame-ancestors 'none'"
 
 var mime = map[string]string{
 	".html":  "text/html; charset=utf-8",
@@ -522,12 +558,25 @@ func (s *Server) routesCore() {
 		for _, f := range extras {
 			f(h)
 		}
+		if !fromHost(r) {
+			// The host's own programs find their server by its folders (instance.Serves). A browser on another
+			// machine has dataDirId, and no use for where they are.
+			delete(h, "root")
+			delete(h, "dataDir")
+			if ks, ok := h["keyStore"].(map[string]any); ok && ks["error"] != nil {
+				ks["error"] = "it can't be used: the host's TradeCraft says why"
+			}
+		}
 		return h, nil
 	})
 
 	s.mux.HandleFunc("GET /api/events", s.events.ServeHTTP)
 
+	// The host's only: it sends a request from this computer, which reaches what other machines don't.
 	s.api("POST /api/webhook-test", func(r *http.Request) (any, error) {
+		if err := hostOnly(r, "test a webhook"); err != nil {
+			return nil, err
+		}
 		var body struct {
 			URL string `json:"url"`
 		}
@@ -544,12 +593,16 @@ func (s *Server) routesCore() {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		c := &http.Client{Timeout: 10 * time.Second, Transport: httpx.Client.Transport}
-		res, err := c.Do(req)
+		res, err := alerts.Send(c, req)
 		if err != nil {
 			return nil, err
 		}
 		res.Body.Close()
-		return map[string]any{"ok": res.StatusCode >= 200 && res.StatusCode < 300, "status": res.StatusCode}, nil
+		reply := map[string]any{"ok": res.StatusCode >= 200 && res.StatusCode < 300, "status": res.StatusCode}
+		if to, err := res.Location(); err == nil && res.StatusCode >= 300 && res.StatusCode < 400 {
+			reply["redirectsTo"] = to.String() // it isn't followed: this is the address to set
+		}
+		return reply, nil
 	})
 
 	s.api("POST /api/shutdown", func(r *http.Request) (any, error) {

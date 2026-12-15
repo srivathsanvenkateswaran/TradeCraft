@@ -38,10 +38,17 @@ func Files() fs.FS {
 	return sub
 }
 
+// Reach is the part of a page's Content-Security-Policy that says where it may send or ask for anything: its
+// forms and requests go to this server only, besides the sockets of Binance's live prices (the classic page's
+// web/js/chart.js and internal/desktop/live), pictures are the server's or made in the page, and it has no
+// frames. A new live source in a page needs its address here.
+const Reach = "form-action 'self'; frame-src 'none'; img-src 'self' data: blob:; " +
+	"connect-src 'self' wss://stream.binance.com:9443 wss://data-stream.binance.vision wss://fstream.binance.com"
+
 // Policy is the page's Content-Security-Policy: the classic page's, plus what compiling WebAssembly needs.
 // frame-ancestors keeps the page out of other websites' frames: opening an address saves its chart, and the
 // server takes what the page asks for as its own.
-const Policy = "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+const Policy = "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; " + Reach + "; frame-ancestors 'none'"
 
 // NotBuilt is what /app/app.wasm says in a server that was built without the page. boot.js shows it.
 const NotBuilt = "This copy of TradeCraft was built without the web app. Run: go generate ./internal/webapp"

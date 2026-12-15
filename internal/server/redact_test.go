@@ -18,7 +18,7 @@ func TestA502TextIsRedacted(t *testing.T) {
 		fmt.Errorf("asking %s: %w", "https://x.example/a?apikey="+secret, errors.New("timed out")),
 	} {
 		rec := httptest.NewRecorder()
-		writeErr(rec, err)
+		(&Server{}).writeErr(rec, httptest.NewRequest("GET", "/", nil), err)
 		if b := rec.Body.String(); strings.Contains(b, secret) || !strings.Contains(b, "REDACTED") {
 			t.Errorf("%d %s", rec.Code, b)
 		}
