@@ -96,7 +96,7 @@ func newFakeServer(stored string) *fakeServer {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}}
 }
 
 // wait parks the calling goroutine, which is one of the store's, until the test answers r.
@@ -1059,7 +1059,7 @@ func TestKeepaliveLimitIsShared(t *testing.T) {
 func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 	s, srv, clock, said := page(t, base)
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}
 	srv.mu.Unlock()
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(400 * ms)
@@ -1072,7 +1072,7 @@ func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 		t.Fatalf("said: %q", *said)
 	}
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}
 	srv.mu.Unlock()
 	clock.Advance(60 * sec)
 	sent(t, srv, `{"layout":"2v"}`)
@@ -1133,18 +1133,18 @@ func TestAskingDoesntSendBesideLeaving(t *testing.T) {
 }
 
 func TestWhichServersGetThisPagesChanges(t *testing.T) {
-	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
+	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}
 	if err := checkServer(health, "d1"); err != nil {
 		t.Error(err)
 	}
-	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1"); err != nil {
+	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}, "d1"); err != nil {
 		t.Error(err)
 	}
 	for _, tc := range []struct {
 		h         Health
 		id, wants string
 	}{
-		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		// An earlier version reports neither, also on the same folder.
 		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},

@@ -28,6 +28,9 @@ type Health struct {
 	DrawingsBySymbol bool   `json:"drawingsBySymbol"`
 	DrawingsRev      bool   `json:"drawingsRev"` // PATCH /api/state takes ?drawingsRev=
 	LayoutsByID      bool   `json:"layoutsById"` // PATCH /api/state merges "layouts" by id
+	// PATCH /api/state merges a layout that comes with "layoutsFrom" into the one it has. A server from
+	// before that would store "layoutsFrom" as a key of the state, and replace the layout.
+	StateChanges bool `json:"stateChanges"`
 }
 
 // ErrDrawingsChanged is in the error of a Transport's Patch that the server refused, with 409, because
@@ -38,6 +41,11 @@ var ErrDrawingsChanged = errors.New("the drawings changed on the server while th
 // the top-level "layout", "panes" or "active" and the server keeps its charts in layouts, which the page
 // hadn't heard of when it made the PATCH. The server changed nothing.
 var ErrStaleLayout = errors.New("the server keeps its charts in layouts now")
+
+// ErrLayoutDeleted is what OnError is told when the page's unsent edit of a layout was dropped because the
+// layout was deleted elsewhere meanwhile: a deleted layout stays deleted. Its text is what the shell says of
+// an edit that it dropped for the same reason. Nothing is tried again.
+var ErrLayoutDeleted = errors.New("This layout was deleted in another window, so the change wasn't saved.")
 
 // Transport is what a page's state asks the server. *webclient.Client is one. The store calls it from
 // goroutines of its own, several at a time.
@@ -109,7 +117,7 @@ type tracker interface {
 type parts struct{ keys, drawings, layouts map[string]json.RawMessage }
 
 // A part is one top-level key, one symbol's drawings, or one layout. They are what is compared, sent and
-// taken in. A layout goes whole, like a key: of two edits of one layout the later one stays.
+// taken in. A layout goes with the copy it is an edit of, and is merged into the server's (see saver.go).
 type part struct {
 	drawing, layout bool
 	name            string
@@ -242,7 +250,7 @@ func Open(ctx context.Context, o Options) *Store {
 	} else {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
-	s.saver = saver{sent: s.now.clone(), base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, tried: map[string][]json.RawMessage{}, latest: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
+	s.saver = saver{sent: s.now.clone(), layoutFrom: map[string][]json.RawMessage{}, inFlight: map[string][]json.RawMessage{}, doubtFrom: map[string][]json.RawMessage{}, base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, tried: map[string][]json.RawMessage{}, latest: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
 	s.fetcher = fetcher{want: map[part]string{}, held: map[part]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }
@@ -439,9 +447,12 @@ type fetcher struct {
 // it took the PATCH. An event with the page's own origin needs no call: it would cost a request and change
 // nothing.
 //
-// A layout is a part of its own, like a key: one that the page has changed and not sent keeps the page's
-// value. Remote asks for all the layouts when they are among the keys; RemoteChange asks for the ones the
-// event names.
+// A layout is a part of its own. One that the page has changed and not sent becomes the server's layout
+// with the page's change, field by field (state.MergeLayout), and that is sent: a field that both changed is
+// the page's, whose edit is the later one, and what the page didn't touch is as the server has it. A layout
+// that the server no longer has was deleted elsewhere: the page's edit of it is dropped, and OnError says so
+// (ErrLayoutDeleted). Remote asks for all the layouts when they are among the keys; RemoteChange asks for
+// the ones the event names.
 func (s *Store) Remote(origin string, keys []string) {
 	s.RemoteChange(state.Change{Origin: origin, Keys: keys})
 }
@@ -685,13 +696,20 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 
 	patch, drawings, some := map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var taken []part
-	merged := false // a symbol's list is the server's with the page's unsent edit, which is still to send
+	merged := false // a symbol's list, or a layout, is the server's with the page's unsent edit, which is still to send
 	resend := false
+	dropped := false // an edit of a layout that was deleted elsewhere
 	defer func() {
 		if resend {
 			s.save()
 		}
+		if dropped {
+			s.spawn(func() { s.o.OnError(ErrLayoutDeleted) })
+		}
 	}()
+	// The charts of a state without layouts, as the server had them and as the page has them: see keepCharts.
+	first := !s.state.HasLayouts()
+	chartsSent, chartsNow := maps.Clone(s.sent.keys), s.now.keys
 	for id := range ids {
 		theirs, has := got.of(id)[id.name]
 		mine, have := s.now.of(id)[id.name]
@@ -699,6 +717,7 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 		// Two PATCHes of the page had the symbol at a time, and the server has the list of one of them:
 		// nothing in it is from elsewhere.
 		own := id.drawing && has && slices.ContainsFunc(s.doubt[id], func(l json.RawMessage) bool { return bytes.Equal(l, theirs) })
+		_, doubted := s.doubt[id]
 		switch {
 		case s.flying[id] > 0:
 			// The answer may be from before the server took the PATCH. Ask when that is over.
@@ -707,6 +726,21 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			if _, later := s.want[id.ask()]; !later {
 				s.want[id.ask()] = origin(id.key())
 			}
+		case id.layout && doubted && has && have && known && bytes.Equal(mine, was):
+			// Two PATCHes of the page had this layout at the same time, and the server may have taken the
+			// older one last: it has then put the older layout over the newer one, field by field, and has
+			// neither of the two. What in the server's layout is from one of them or from what they were
+			// edits of becomes the page's layout again, which the user hasn't changed since and which is
+			// the newer one; what was changed elsewhere after both stays (state.MergeLayoutsUnder).
+			bases := made0(s.doubtFrom[id.name])
+			delete(s.doubt, id)
+			s.sent.layouts[id.name] = theirs
+			if list, ok := state.MergeLayoutsUnder(bases, mine, theirs); ok && len(bases) > 0 && !bytes.Equal(list, mine) {
+				some[id.name] = list
+				merged = true
+			}
+			s.dirty = true
+			resend = true
 		case s.olderOfTwo(id, theirs, has):
 			// Two PATCHes of the page had this part at the same time, and the server took the older one
 			// last. The page's value, which the user hasn't changed since, is the later one: it is sent again.
@@ -717,6 +751,32 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			}
 			s.dirty = true
 			resend = true
+		case id.layout && (have != known || !bytes.Equal(mine, was)):
+			// An edit of a layout that isn't sent. It is put over the server's layout, as the server will
+			// put it there when it gets it, and from here on it is an edit of that layout.
+			bases := s.basesOf(id.name)
+			made := slices.ContainsFunc(bases, isNull)
+			delete(s.layoutFrom, id.name)
+			switch {
+			case has && have:
+				s.sent.layouts[id.name] = theirs
+				bases = made0(bases)
+				if list, ok := state.MergeLayouts(bases, mine, theirs); ok && !bytes.Equal(list, mine) {
+					some[id.name] = list
+					merged = true
+				}
+			case has:
+				s.sent.layouts[id.name] = theirs // the page removed it, and still does
+			case have && made:
+				delete(s.sent.layouts, id.name) // the page's own, which the server doesn't have yet
+			case have:
+				// Deleted elsewhere, and a deleted layout stays deleted: the page's edit of it is dropped.
+				some[id.name] = null
+				taken = append(taken, id)
+				dropped = true
+			default:
+				delete(s.sent.layouts, id.name) // removed here and there
+			}
 		case have != known || !bytes.Equal(mine, was):
 			// An edit that isn't sent: the page's value stays, and goes to the server as usual. What the
 			// server has now is what it is compared with, so that an edit which is taken back is sent as
@@ -817,6 +877,9 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			patch[id.name] = theirs // nil, which removes the key, when the server doesn't have it
 			taken = append(taken, id)
 		}
+		if _, still := s.doubt[id]; id.layout && doubted && !still {
+			delete(s.doubtFrom, id.name) // the doubt ended with this answer
+		}
 	}
 	if len(taken) == 0 && !merged {
 		return
@@ -829,6 +892,10 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 	}
 	if err := s.state.Merge(patch); err != nil {
 		return // not reached: what Parts gives is valid JSON
+	}
+	kept := false
+	if first && s.state.HasLayouts() {
+		kept = s.keepCharts(chartsSent, chartsNow)
 	}
 	// The mirror is of the page's layouts, with its unsent edits, as the server's will be when it has them.
 	state.DeriveMirror(s.state)
@@ -847,6 +914,16 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 			delete(s.sent.of(id), id.name)
 		}
 	}
+	if kept {
+		// But for the layout that has the page's charts and for which one is open, which the server has as
+		// it sent them.
+		for _, id := range taken {
+			if v, ok := got.of(id)[id.name]; ok && (id.layout || id.name == "layoutId") {
+				s.sent.of(id)[id.name] = v
+			}
+		}
+		s.dirty, resend = true, true
+	}
 	by := map[string][]string{}
 	c := changeOf("", before, now)
 	for _, k := range c.Keys {
@@ -859,6 +936,64 @@ func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
 		}
 		s.untold = append(s.untold, told)
 	}
+}
+
+// made0 is the copies that a layout is an edit of, with an empty layout for null: a layout that the page
+// made is an edit of nothing, and all it has goes over one that the server has under the same id.
+func made0(bases []json.RawMessage) []json.RawMessage {
+	out := slices.Clone(bases)
+	for i, b := range out {
+		if isNull(b) {
+			out[i] = json.RawMessage("{}")
+		}
+	}
+	return out
+}
+
+// keepCharts is for a page that showed the top-level charts of a state without layouts when the state got
+// its first layouts elsewhere, in the answer that take has just put in. The top-level keys are the mirror
+// of the open layout from here on, and that may be another layout than the one made of the page's charts:
+// the desktop app makes that one and, for a new tab, a second, which it opens. Without this the page would
+// show the new tab's charts, and an edit of its own charts that it hadn't sent would be in no layout.
+//
+// So the page opens the layout that was made of its charts (state.MadeFrom), which it shows from here on,
+// and puts what it changed in the charts since the server last had them into that layout, field by field.
+// sent and now are the top-level keys as the server had them and as the page had them, before the answer.
+// It reports whether the page's state is other than the server's for it. The caller holds mu.
+func (s *Store) keepCharts(sent, now map[string]json.RawMessage) bool {
+	was := &state.State{}
+	charts := map[string]json.RawMessage{}
+	for _, k := range append(state.MirrorKeys(), "settings") {
+		if v := sent[k]; len(v) > 0 {
+			charts[k] = v
+		} else if v, ok := s.refused[k]; ok && len(v) > 0 {
+			charts[k] = v // nobody knows what the server has, after a PATCH that failed: what it had before
+		}
+	}
+	s.refused = nil
+	was.Merge(charts) // no error: the parts are JSON
+	id, ok := state.MadeFrom(s.state, was)
+	if !ok {
+		return false
+	}
+	edit := map[string]json.RawMessage{}
+	for _, k := range []string{"layout", "active"} {
+		if v, ok := now[k]; ok && !bytes.Equal(v, sent[k]) {
+			edit[k] = v
+		}
+	}
+	if d := state.DiffPanes(charts["panes"], now["panes"]); d != nil {
+		edit[state.PanesChangedKey] = d
+	}
+	if d := state.DiffMembers(charts["settings"], now["settings"]); d != nil {
+		edit["settings"] = d // of these, only the two sync switches are a layout's
+	}
+	changed := state.EditCharts(s.state, id, edit)
+	if open, _ := s.state.OpenLayoutID(); open != id {
+		s.state.LayoutID = &id
+		changed = true
+	}
+	return changed
 }
 
 // olderOfTwo answers the doubt about a part that two PATCHes under way had at the same time, with what the

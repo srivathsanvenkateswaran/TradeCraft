@@ -22,6 +22,11 @@ const (
 	layoutB = `{"name":"b","layout":"2h","panes":[{"symbol":"B1"},{"symbol":"B2"}],"active":1,"sync":{"symbol":true}}`
 )
 
+// from is the "layoutsFrom" of a PATCH with one layout: the copies that the page's layout is an edit of.
+func from(id string, bases ...string) string {
+	return `,"layoutsFrom":{"` + id + `":[` + strings.Join(bases, ",") + `]}}`
+}
+
 // retitle gives a layout of the page another name, as an edit of that layout alone.
 func retitle(s *Store, id, name string) {
 	s.Update("page", func(st *state.State) {
@@ -45,7 +50,7 @@ func TestTheSaverSendsOnlyTheChangedLayout(t *testing.T) {
 	retitle(s, "B", "mine")
 	heardIs(t, heard, state.Change{Origin: "page", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"B"}}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"B":`+strings.Replace(layoutB, `"name":"b"`, `"name":"mine"`, 1)+`}}`)
+	sent(t, srv, `{"layouts":{"B":`+strings.Replace(layoutB, `"name":"b"`, `"name":"mine"`, 1)+`}`+from("B", layoutB))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// A new layout goes alone too, with the id of the open one when the page opens it.
@@ -86,7 +91,10 @@ func TestAFailedLayoutPatchIsSentAgain(t *testing.T) {
 	srv.Lose(1, errors.New("no answer")) // it arrived
 	retitle(s, "A", "a")                 // and the page's user takes the edit back
 	clock.Advance(5 * sec)
-	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"one"`, 1)+`}}`, `{"layouts":{"A":`+layoutA+`}}`)
+	// The second time with both copies that the layout may be an edit of: the server's from before the
+	// PATCH that failed, and that PATCH's.
+	one := strings.Replace(layoutA, `"name":"a"`, `"name":"one"`, 1)
+	sent(t, srv, `{"layouts":{"A":`+one+`}`+from("A", layoutA), `{"layouts":{"A":`+layoutA+`}`+from("A", layoutA, one))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), withLayouts)
 	same(t, "the page", view(s), withLayouts)
@@ -121,7 +129,7 @@ func TestThePageSendsNoMirrorKeys(t *testing.T) {
 		}
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}}}`)
+	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}}`+from("A", layoutA))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// Opening another layout sends its id alone: the sync switches that today's browser reads are the
@@ -161,7 +169,7 @@ func TestThePagesEditAfterASwitchElsewhereStaysInItsLayout(t *testing.T) {
 		st.Layouts.Set("A", a)
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A9"}],"active":0}}}`)
+	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"A9"}],"active":0}}`+from("A", layoutA))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if got := srv.Stored(); !strings.Contains(got, `"B":`+layoutB) || !strings.Contains(got, `"panes":[{"symbol":"B1"},{"symbol":"B2"}],"active":1,"watchlists"`) {
@@ -174,7 +182,7 @@ func TestThePagesEditAfterASwitchElsewhereStaysInItsLayout(t *testing.T) {
 	srv.Set(`{"layoutId":"B"}`)
 	retitle(s, "A", "still a")
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"still a"`, 1)+`}}`)
+	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"still a"`, 1)+`}`+from("A", layoutA))
 	srv.Let(1)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"active", "layout", "layoutId", "panes", "settings"}})
 	same(t, "the server", srv.Stored(), view(s))
@@ -189,12 +197,20 @@ func TestThePagesEditAfterASwitchElsewhereStaysInItsLayout(t *testing.T) {
 
 // The page has edited A and not sent it when an event says that B changed. It asks for B alone, takes it
 // in, and sends its A.
+//
+// The rule for one layout edited on both sides was "the later edit wins", for the whole layout: the page's
+// A stayed as it was and replaced the server's. That was chosen for names and grids. A layout holds its
+// charts' indicators and drawings by now, so the rule holds for a field that both sides changed, here the
+// name, and no longer for the rest of the layout: what only the other side changed, here the active chart,
+// stays (state.MergeLayout).
 func TestARemoteEditOfBKeepsThePagesUnsentA(t *testing.T) {
+	mine := strings.Replace(layoutA, `"name":"a"`, `"name":"mine"`, 1)
 	s, srv, clock, _ := page(t, withLayouts)
 	retitle(s, "A", "mine")
 	heard := hear(s)
-	// Elsewhere B is edited, and A too, an older edit than the page's.
-	srv.Set(`{"layouts":{"B":{"name":"theirs"},"A":{"name":"stale"}}}`)
+	// Elsewhere B is edited, and A too, whose event is still on its way.
+	theirs := `{"name":"theirs","layout":"s","panes":[{"symbol":"A1"}],"active":2}`
+	srv.Set(`{"layouts":{"B":{"name":"theirs"},"A":` + theirs + `}}`)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"B"}}})
 	askedIs(t, srv, []string{"layouts"})
 	if got := srv.AskedLayouts(); !reflect.DeepEqual(got, [][]string{{"B"}}) {
@@ -209,20 +225,27 @@ func TestARemoteEditOfBKeepsThePagesUnsentA(t *testing.T) {
 		}
 	})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"mine"`, 1)+`}}`)
+	sent(t, srv, `{"layouts":{"A":`+mine+`}`+from("A", layoutA))
 	srv.Let(1)
+	// The server has put the page's name over its A, and A's event brings the page the rest.
+	merged := `"A":{"name":"mine","layout":"s","panes":[{"symbol":"A1"}],"active":2}`
+	if !strings.Contains(srv.Stored(), merged) {
+		t.Errorf("the server has %s", srv.Stored())
+	}
+	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"A"}}})
 	same(t, "the server", srv.Stored(), view(s))
 
-	// With an event that names A too, the page's unsent A still stays and is sent: the later edit wins.
+	// With an event that names A too, the page's unsent edit of A still stays and is sent: of the name,
+	// which both changed, the later edit wins.
 	s, srv, clock, _ = page(t, withLayouts)
 	retitle(s, "A", "mine")
-	srv.Set(`{"layouts":{"B":{"name":"theirs"},"A":{"name":"theirs too"}}}`)
+	srv.Set(`{"layouts":{"B":{"name":"theirs"},"A":` + theirs + `}}`)
 	s.RemoteChange(state.Change{Origin: "desktop", Keys: []string{"layouts"}, IDs: map[string][]string{"layouts": {"A", "B"}}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layouts":{"A":`+strings.Replace(layoutA, `"name":"a"`, `"name":"mine"`, 1)+`}}`)
+	sent(t, srv, `{"layouts":{`+merged+`}`+from("A", theirs))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
-	if !strings.Contains(srv.Stored(), `"B":{"name":"theirs"}`) {
+	if !strings.Contains(srv.Stored(), `"B":{"name":"theirs"}`) || !strings.Contains(srv.Stored(), merged) {
 		t.Errorf("the server has %s", srv.Stored())
 	}
 }
@@ -280,7 +303,8 @@ func TestARemoteLayoutDuringItsPatch(t *testing.T) {
 }
 
 // The server got layouts while the page was open, and the page hasn't heard. Its PATCH of the top-level
-// charts is refused. It asks for everything, and from then on sends no mirror keys.
+// charts is refused. It asks for everything, and from then on sends no mirror keys: its edit of the charts
+// goes into the layout that was made of them (TestAnUnsentChartEditGoesIntoTheLayoutMadeOfItsCharts).
 func TestAPageThatHasntHeardOfLayoutsAsksWhenItsPatchIsRefused(t *testing.T) {
 	const before = `{"layout":"1","panes":[{"symbol":"A1"}],"active":0,"watchlists":{"Main":["X"]}}`
 	s, srv, clock, said := page(t, before)
@@ -295,9 +319,11 @@ func TestAPageThatHasntHeardOfLayoutsAsksWhenItsPatchIsRefused(t *testing.T) {
 		t.Errorf("said %q", *said)
 	}
 	clock.Advance(5 * sec)
-	if got := srv.Patches(); len(got) != 2 || got[1] != `{"watchlists":{"Main":["X","Y"]}}` {
-		t.Errorf("the PATCHes are %q", got)
+	got := srv.Patches()
+	if len(got) != 2 {
+		t.Fatalf("the PATCHes are %q", got)
 	}
+	same(t, "the PATCH", untimed(got[1]), `{"watchlists":{"Main":["X","Y"]},"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"mine"}],"active":0}}`+from("A", layoutA))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() {
@@ -357,7 +383,8 @@ func TestThePagesChartEditGoesIntoTheOpenLayout(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("the PATCHes are %q", got)
 	}
-	same(t, "the PATCH", untimed(got[0]), `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0}}}`)
+	const shown = `{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0}`
+	same(t, "the PATCH", untimed(got[0]), `{"layouts":{"A":`+shown+`}`+from("A", layoutA))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// A sync switch and the grid, with a setting that isn't the layout's: the settings go for the theme.
@@ -366,14 +393,15 @@ func TestThePagesChartEditGoesIntoTheOpenLayout(t *testing.T) {
 		st.Layout = ptr("16")
 	})
 	clock.Advance(400 * ms)
+	const wide = `{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"crosshair":false}}`
 	same(t, "the PATCH", untimed(srv.Patches()[1]), `{"settings":{"theme":"light","syncCrosshair":false,"syncSymbol":false},`+
-		`"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"crosshair":false}}}}`)
+		`"layouts":{"A":`+wide+`}`+from("A", shown))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	// A sync switch alone is the layout's alone.
 	s.Update("page", func(st *state.State) { st.Settings.SyncSymbol = ptr(true) })
 	clock.Advance(400 * ms)
-	same(t, "the PATCH", untimed(srv.Patches()[2]), `{"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"symbol":true,"crosshair":false}}}}`)
+	same(t, "the PATCH", untimed(srv.Patches()[2]), `{"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"symbol":true,"crosshair":false}}}`+from("A", wide))
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	if !s.Leave() || len(*said) != 0 {

@@ -154,7 +154,7 @@ func savedCharts(t *testing.T, patch string) string {
 // the local time with its first change (the shell's update), as today's browser version reads it.
 func TestWhatAnAddressSaves(t *testing.T) {
 	loaded := fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true,"stateChanges":true}`,
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	}
 	for _, c := range []struct {
