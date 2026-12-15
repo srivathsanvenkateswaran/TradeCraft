@@ -59,3 +59,5 @@ The display was awake for the fix round, and the window tests ran (`TRADECRAFT_W
 - A click on the Dock's icon with no window open: Gio's application delegate takes an `applicationShouldHandleReopen:hasVisibleWindows:` added to its class before `app.Main` (`nativewin.OnReopen`), as `quit.Hook` adds its handler. That the class takes it is tested; the click itself wasn't made.
 
 Not seen, because nothing here looks at the screen: how the strip looks under the lights, a drag on the empty strip, a tab dragged out, full screen, a second display, and everything on Windows and Linux.
+
+The overview's decision 15 stands as written: no fallback was taken for either system.
