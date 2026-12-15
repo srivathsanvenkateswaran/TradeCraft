@@ -13,7 +13,7 @@
 > **Refreshed 2026-12-15** against `main` at `eb48466e` (stage 3 PRs 1 to 8, 10 and 11 merged) and PR 1's branch at `d2b39df5`. What changed:
 >
 > - `main` has no step hook. PR 7 adds it; its place is the end of `tryApply` in `shell/replay.go`. T40 now says which charts feed the account, that a forming bar is one bar over several steps, and that a jump fills nothing.
-> - Trade's place is right of Settings, where the header has no group yet; T36 adds one, shared with PR 11's snapshot.
+> - Trade's place is right of Settings, where the header has no group yet; PR 7 adds it (`afterSettings`), shared with PR 11's snapshot.
 > - The panel and ticket are per tab, the live account per process; lines are per slot, and a replaying chart shows the replay account's. T36, T37, T38.
 > - `lastClose` reads past the replay's cut, so the chart's menus would name limit and stop by a future price in replay; T38 changes it.
 > - "Create limit order" needs a toolbar control that does something (PR 8's), and ⌥⇧B in a page needs `PageHasAltShift`. T38.
@@ -43,10 +43,10 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/trading.go`, `trading_test.go`, `tradingpanel.go`, `tradingpanel_test.go`, `internal/webclient/trading.go`, `trading_test.go`, `cmd/tradecraft-desktop/wire_trading.go`, `cmd/tradecraft-web/wire_trading.go`, `internal/desktop/icons/src/trade.svg`
-- Modify: `cmd/tradecraft-web/events.go` (the `paper` event), `internal/desktop/shell/headeritems.go` and `header.go` (a group right of Settings)
+- Modify: `cmd/tradecraft-web/events.go` (the `paper` event)
 
 **Interfaces:**
-- Consumes: `TradingData`, `addHeaderItem` (a new group after Settings: `rightGroup` is drawn before the Settings button, and section 2 has Settings at 1131.3, Take a snapshot at 1207.3 and Trade at 1287.3. The group goes between Settings and the sources' dot, its width counted in the header's content; PR 11 puts the snapshot in it at order 10 and this PR Trade at 20, and whichever merges first adds it), `addBottomTab` ("trading", "Trading Panel" (P)), `paper.Account.Equity`, quotes from `Data.Quotes` for symbols off the charts.
+- Consumes: `TradingData`, `addHeaderItem` (PR 7's `afterSettings` group: `rightGroup` is drawn before the Settings button, and section 2 has Settings at 1131.3, Take a snapshot at 1207.3 and Trade at 1287.3. PR 11 puts the snapshot in the group at order 10 and this PR Trade at 20), `addBottomTab` ("trading", "Trading Panel" (P)), `paper.Account.Equity`, quotes from `Data.Quotes` for symbols off the charts.
 - `Changed` calls on the engine's goroutine: the shell keeps the account under a mutex and reads it in the next frame. A hidden tab keeps the account, asks for no frame and no quotes; `Shell.price` is a shell's own, so a position off this tab's charts gets its price from `Data.Quotes` while the panel shows.
 - Produces: `type tradingPanel struct{ /* tabs, tables, the account */ }`, `func (s *Shell) account() paper.Account`.
 

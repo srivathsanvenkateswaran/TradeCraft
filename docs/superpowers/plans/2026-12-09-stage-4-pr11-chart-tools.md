@@ -16,7 +16,7 @@
 > - Hiding a study pushes no undo entry on `main`; the constraint says which of the tree's actions do.
 > - The tree lists compares; the data window has a compare's value, follows a synced crosshair and stops at a replay's cut. T47, T48.
 > - `customjs.Folder` has no watcher; T49 says what stands in for one, and how ⌘S stays the editor's.
-> - The snapshot button's place is right of Settings, in the group PR 9 also needs; a snapshot of a grid is one image; the drawing to an image is the binary's. T50.
+> - The snapshot button's place is right of Settings, in PR 7's `afterSettings` group; a snapshot of a grid is one image; the drawing to an image is the binary's. T50.
 > - `eye.svg` and `eye-off.svg` exist.
 
 ## Global Constraints
@@ -135,7 +135,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Create: `internal/desktop/shell/snapshot.go`, `snapshot_test.go`, `exportdata.go`, `exportdata_test.go`, `importbars.go`, `ptqtab.go`, `ptqtab_test.go`, `internal/desktop/clipimage/clip_darwin.go`, `clip_windows.go`, `clip_linux.go`, `clip_other.go`, `cmd/tradecraft-web/snapshot.go`, `internal/desktop/icons/src/camera.svg`, `golden_cases_tools_test.go`, `golden_tools_test.go` (the `golden` tag's half), `exit_tools_test.go`
 
 **Interfaces:**
-- Consumes: `addHeaderItem` (Take a snapshot, at order 10 in the group right of Settings that PR 9's T36 describes: section 2 has it there, at 1207.3, and `rightGroup` is left of Settings; whichever of the two merges first adds the group), `addBinding` (⌥⌘S; Copy chart image's key from section 32), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `Config.Imports.Bars` (PR 7).
+- Consumes: `addHeaderItem` (Take a snapshot, at order 10 in PR 7's `afterSettings` group, right of Settings: section 2 has it there, at 1207.3, and `rightGroup` is left of Settings), `addBinding` (⌥⌘S; Copy chart image's key from section 32), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `Config.Imports.Bars` (PR 7).
 - The chart area is every chart of the grid, or the maximized one (P). Only the tests use `gpu/headless` today (`internal/desktop/goldentest`): the shell records the charts' ops, and the binary draws them to an image, behind a `Config` field of this PR, so that the shell's imports stay as they are. A snapshot in replay shows the cut; Export chart data of the active chart stops at it (P).
 - Produces: `func (s *Shell) snapshot() (image.Image, error)`, `type exportData struct{ /* dialog */ }`, `func (s *Shell) importBars()`, `type ptqTab struct{}`.
 
