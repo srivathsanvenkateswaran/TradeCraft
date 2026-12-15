@@ -96,8 +96,13 @@ function Assert-Installed([string]$version) {
     $said = (& $exe -version | Out-String).Trim()
     Assert ($said -match "(^|\s)$([regex]::Escape($version))(\s|$)") "the installed exe says it is ${version}: $said"
     Assert (Test-Path $shortcut) 'the Start menu has the shortcut'
-    $link = (New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut)).ParseName((Split-Path -Leaf $shortcut))
-    Assert ($link.ExtendedProperty('System.AppUserModel.ID') -eq $BundleId) "the shortcut's AppUserModelID is $BundleId"
+    # In a process of its own: the shell's objects keep installed files open, and Windows Installer closes
+    # every program that holds one at the next upgrade, this script and the runner's console with it.
+    $id = & (Get-Process -Id $PID).Path -NoProfile -Command {
+        param($folder, $name)
+        (New-Object -ComObject Shell.Application).Namespace($folder).ParseName($name).ExtendedProperty('System.AppUserModel.ID')
+    } -args (Split-Path $shortcut), (Split-Path -Leaf $shortcut)
+    Assert ("$id" -eq $BundleId) "the shortcut's AppUserModelID is ${BundleId}: $id"
     $entries = @(Get-Entries)
     $entries | ForEach-Object { Write-Host "uninstall entry: $($_.Key)" }
     Assert ($entries.Count -eq 1) "there is one uninstall entry ($($entries.Count))"

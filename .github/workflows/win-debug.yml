@@ -11,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-2022]
+        os: [windows-latest]
+        mode: [holders, fixed]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,14 +25,13 @@ jobs:
         shell: bash
         run: |
           (cd cmd/tradecraft-desktop && go tool go-winres make --arch amd64 --product-version 0.1.0 --file-version 0.1.0.0)
-          CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui" -o bin/tradecraft.exe ./cmd/tradecraft-desktop
-          CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/console.exe ./cmd/tradecraft-desktop
+          for v in 0.1.0-rc.1 0.1.0; do CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X tradecraft/internal/version.Version=$v" -o bin/$v/tradecraft.exe ./cmd/tradecraft-desktop; done
       - name: pack
         shell: pwsh
         run: |
           mkdir logs | Out-Null
           $wix = @(build/release/windows/get-wix.ps1 -Into "$env:RUNNER_TEMP/wix")[-1]
-          foreach ($v in '0.1.0-rc.1', '0.1.0') { build/release/windows/package.ps1 -Msi -Version $v -Arch x64 -Exe bin/tradecraft.exe -Out m -Wix $wix -BundleId io.github.srivathsanvenkateswaran.tradecraft }
+          foreach ($v in '0.1.0-rc.1', '0.1.0', '0.0.9') { $e = if ($v -eq '0.1.0-rc.1') { $v } else { '0.1.0' }; build/release/windows/package.ps1 -Msi -Version $v -Arch x64 -Exe bin/$e/tradecraft.exe -Out m -Wix $wix -BundleId io.github.srivathsanvenkateswaran.tradecraft }
           @"
           `$exe = "`$env:LOCALAPPDATA\Programs\TradeCraft\tradecraft.exe"
           function App(`$h) {
@@ -45,60 +45,48 @@ jobs:
           }
           function After { if (`$p.WaitForExit(10000)) { "app exit `$(`$p.ExitCode)" } else { "app still runs"; `$p.Kill() }; Get-Content "logs\`$args.log" }
           "@ | Set-Content lib.ps1
-      - name: install rc
-        timeout-minutes: 2
+      - name: who holds the installed files after the shell read the shortcut
+        if: matrix.mode == 'holders'
+        timeout-minutes: 3
         shell: pwsh
         run: |
           . ./lib.ps1
+          Add-Type -Namespace T -Name Rm -MemberDefinition @'
+          [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Info { public int Pid; public System.Runtime.InteropServices.ComTypes.FILETIME Start; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string Service; public int Type; public uint Status; public uint Session; [MarshalAs(UnmanagedType.Bool)] public bool Restartable; }
+          [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, System.Text.StringBuilder k);
+          [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+          [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] f, uint a, System.IntPtr x, uint s, string[] y);
+          [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] Info[] i, ref uint why);
+          public static string List(string[] files) { uint h, need, why = 0, n = 32; RmStartSession(out h, 0, new System.Text.StringBuilder(64)); RmRegisterResources(h, (uint)files.Length, files, 0, System.IntPtr.Zero, 0, null); var i = new Info[32]; int r = RmGetList(h, out need, ref n, i, ref why); RmEndSession(h); string o = "rc " + r + " holders " + n; for (int k = 0; k < n; k++) o += " [pid " + i[k].Pid + " " + i[k].Name + " type " + i[k].Type + "]"; return o; }
+          '@
+          $dir = "$env:LOCALAPPDATA\Programs\TradeCraft"
+          function Holders($when) { "started holders ${when} (this script is $PID): " + [T.Rm]::List((Get-ChildItem $dir -File).FullName) }
           Msi 'rc' "/i `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /qn"
-          & $exe -version | Out-String
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: dbg-a-${{ matrix.os }}
-          path: logs
-          retention-days: 2
-      - name: start the installed app and kill it
-        timeout-minutes: 2
-        shell: pwsh
-        run: |
-          . ./lib.ps1
-          App 'k'; $p.Kill(); 'killed'
-      - name: upgrade qn while it runs
+          Holders 'before'
+          $l = (New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath('Programs')).ParseName('TradeCraft.lnk')
+          "started id " + $l.ExtendedProperty('System.AppUserModel.ID')
+          Holders 'after the shell'
+          App 'q'
+          Holders 'with the app'
+      - name: the same upgrade from a script that read the shortcut
+        if: matrix.mode == 'holders'
         timeout-minutes: 3
         shell: pwsh
         run: |
           . ./lib.ps1
-          App 'q'; Msi 'qn' "/i `"$PWD\m\tradecraft-0.1.0-windows-x64.msi`" /qn /norestart"; After q
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: dbg-b-${{ matrix.os }}
-          path: logs
-          retention-days: 2
-      - name: upgrade passive while it runs
-        if: always()
-        timeout-minutes: 3
+          Get-Process tradecraft -ErrorAction Ignore | Stop-Process -Force
+          $l = (New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath('Programs')).ParseName('TradeCraft.lnk')
+          "started id " + $l.ExtendedProperty('System.AppUserModel.ID')
+          App 'r'; Msi 'qn' "/i `"$PWD\m\tradecraft-0.1.0-windows-x64.msi`" /qn /norestart"; After r
+      - name: the install test
+        if: matrix.mode == 'fixed'
+        timeout-minutes: 8
         shell: pwsh
         run: |
-          . ./lib.ps1
-          App 'p'; Msi 'passive' "/i `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /passive /norestart"; After p
+          build/release/windows/install-test.ps1 -Msi m/tradecraft-0.1.0-rc.1-windows-x64.msi -Msi2 m/tradecraft-0.1.0-windows-x64.msi -Older m/tradecraft-0.0.9-windows-x64.msi -Release m/tradecraft-0.1.0-windows-x64.msi -ReleaseVersion 0.1.0 -BundleId io.github.srivathsanvenkateswaran.tradecraft -Logs logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: dbg-c-${{ matrix.os }}
-          path: logs
-          retention-days: 2
-      - name: uninstall while it runs
-        if: always()
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          . ./lib.ps1
-          App 'u'; Msi 'un' "/x `"$PWD\m\tradecraft-0.1.0-rc.1-windows-x64.msi`" /qn /norestart"; After u
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: dbg-d-${{ matrix.os }}
+          name: dbg-${{ matrix.mode }}
           path: logs
           retention-days: 2
