@@ -1,0 +1,10 @@
+services:
+  tradecraft:
+    image: ghcr.io/srivathsanvenkateswaran/tradecraft-server:latest
+    ports:
+      - "127.0.0.1:3777:3777"  # this computer only; compose.network.yaml opens it to your network
+    volumes:
+      - tradecraft:/tradecraft
+    restart: unless-stopped
+volumes:
+  tradecraft:

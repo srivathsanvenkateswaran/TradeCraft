@@ -1,0 +1,626 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"html"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The page's own files and the repository's, from this package's folder.
+const (
+	siteDir  = "../../site"
+	repoRoot = "../.."
+)
+
+// The recorded release has the first release's 29 files, SHA256SUMS.txt and build-info.json; the
+// Mac-only one has what main builds today: the Mac app, the server and the command line.
+const (
+	fullRelease = "testdata/release.json"
+	macRelease  = "testdata/release-mac-only.json"
+	unsigned    = "testdata/build-info-unsigned.json"
+	signed      = "testdata/build-info-signed.json"
+)
+
+func load(t *testing.T, release, info string) *Release {
+	t.Helper()
+	r, err := LoadRelease(release, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// withDocker is the page's extras once the repository ships the compose file and the unit.
+func withDocker(t *testing.T) Extras {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Extras{Compose: string(raw), Unit: true}
+}
+
+func render(t *testing.T, r *Release, x Extras) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := Render(&buf, filepath.Join(siteDir, "index.html.tmpl"), r, x); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+// pages is every variant of the page, by name.
+func pages(t *testing.T) map[string]string {
+	t.Helper()
+	return map[string]string{
+		"full, unsigned":   render(t, load(t, fullRelease, unsigned), withDocker(t)),
+		"full, signed":     render(t, load(t, fullRelease, signed), withDocker(t)),
+		"Mac only":         render(t, load(t, macRelease, unsigned), Extras{}),
+		"no release":       render(t, nil, Extras{}),
+		"no release, both": render(t, nil, withDocker(t)),
+	}
+}
+
+var (
+	hrefRE   = regexp.MustCompile(`href="([^"]*)"`)
+	tagRE    = regexp.MustCompile(`<[^>]*>`)
+	openTag  = regexp.MustCompile(`<([a-z][a-z0-9]*)\b([^>]*)>`)
+	attrRE   = regexp.MustCompile(`\b(src|href|srcset|action|poster|data)="([^"]*)"`)
+	noticeRE = regexp.MustCompile(`(?s)<p id="notice">(.*?)</p>`)
+)
+
+const downloads = "https://github.com/srivathsanvenkateswaran/TradeCraft/releases/download/"
+
+// downloadLinks is every link of page to a file of a release.
+func downloadLinks(page string) []string {
+	var out []string
+	for _, m := range hrefRE.FindAllStringSubmatch(page, -1) {
+		if strings.Contains(m[1], "/releases/download/") {
+			out = append(out, html.UnescapeString(m[1]))
+		}
+	}
+	return out
+}
+
+// section is the element of page with the id, up to the next element that has one of the same kind. The
+// page's sections don't nest.
+func section(t *testing.T, page, id string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, `<section id="`+id+`"`)
+	if !ok {
+		t.Fatalf("the page has no section %q", id)
+	}
+	body, _, ok := strings.Cut(rest, "</section>")
+	if !ok {
+		t.Fatalf("the section %q doesn't end", id)
+	}
+	return body
+}
+
+// table is the table of all downloads.
+func table(t *testing.T, page string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(section(t, page, "downloads"), "<table>")
+	body, _, ok2 := strings.Cut(rest, "</table>")
+	if !ok || !ok2 {
+		t.Fatal("the downloads have no table")
+	}
+	return body
+}
+
+func text(fragment string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(tagRE.ReplaceAllString(fragment, " "))), " ")
+}
+
+func TestEveryLinkPointsAtAnAssetOfTheRelease(t *testing.T) {
+	for _, release := range []string{fullRelease, macRelease} {
+		r := load(t, release, unsigned)
+		page := render(t, r, withDocker(t))
+		links := downloadLinks(page)
+		if len(links) < len(r.Assets) {
+			t.Fatalf("%s: %d download links for %d files", release, len(links), len(r.Assets))
+		}
+		for _, link := range links {
+			name, ok := strings.CutPrefix(link, downloads+"v0.1.0/")
+			if !ok {
+				t.Errorf("%s: %s isn't a file of v0.1.0 of this repository", release, link)
+				continue
+			}
+			if !slices.ContainsFunc(r.Assets, func(a SiteAsset) bool { return a.Name == name }) {
+				t.Errorf("%s: the page links %s, which the release doesn't have", release, name)
+			}
+		}
+	}
+}
+
+func TestEveryAssetIsInTheTable(t *testing.T) {
+	for _, release := range []string{fullRelease, macRelease} {
+		r := load(t, release, unsigned)
+		table := table(t, render(t, r, Extras{}))
+		for _, a := range r.Assets {
+			link := `href="` + downloads + "v0.1.0/" + a.Name + `"`
+			if n := strings.Count(table, link); n != 1 {
+				t.Errorf("%s: the table links %s %d times, want once", release, a.Name, n)
+			}
+		}
+		if !strings.Contains(table, human(r.Assets[0].Size)) {
+			t.Errorf("%s: the table doesn't say the first file's size, %s", release, human(r.Assets[0].Size))
+		}
+	}
+}
+
+// With the script off the page is what the HTML says: the button to the full list shows, every choice the
+// script would make is hidden, and the table's links are plain links.
+func TestWorksWithoutScript(t *testing.T) {
+	page := render(t, load(t, fullRelease, unsigned), Extras{})
+	var choices, shown int
+	for _, m := range openTag.FindAllStringSubmatch(page, -1) {
+		if !strings.Contains(m[2], "data-choice") {
+			continue
+		}
+		choices++
+		hidden := regexp.MustCompile(`\bhidden\b`).MatchString(m[2])
+		switch {
+		case strings.Contains(m[2], `data-choice="all"`):
+			shown++
+			if hidden {
+				t.Error("the choice that needs no script is hidden")
+			}
+		case !hidden:
+			t.Errorf("a choice only the script can make is shown without it: <%s%s>", m[1], m[2])
+		}
+	}
+	// One for every system's package (a Mac, two of Windows, two of Linux), the phone's sentence and the list.
+	if choices != 7 || shown != 1 {
+		t.Errorf("%d choices, %d shown without the script; want 7 and 1", choices, shown)
+	}
+	all := regexp.MustCompile(`(?s)<[a-z]+[^>]*data-choice="all".*?<a[^>]*href="#downloads"`)
+	if !all.MatchString(page) {
+		t.Error("the choice without a script has no link to the list of downloads")
+	}
+	if got := len(downloadLinks(table(t, page))); got != 31 {
+		t.Errorf("the table has %d plain links, want 31", got)
+	}
+	if strings.Contains(page, "<noscript") {
+		t.Error("the page has a <noscript>: it is to be whole without one")
+	}
+}
+
+func TestOnlyAStableRelease(t *testing.T) {
+	_, err := LoadRelease("testdata/release-prerelease.json", unsigned)
+	if err == nil || !strings.Contains(err.Error(), "pre-release") || !strings.Contains(err.Error(), "v0.1.0-rc.1") {
+		t.Errorf("a pre-release gave %v, want a refusal that names it", err)
+	}
+	draft := filepath.Join(t.TempDir(), "draft.json")
+	if err := os.WriteFile(draft, []byte(`{"tagName":"v0.2.0","isDraft":true,"isPrerelease":false,"assets":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRelease(draft, unsigned); err == nil || !strings.Contains(err.Error(), "draft") {
+		t.Errorf("a draft gave %v, want a refusal", err)
+	}
+}
+
+// A release whose build-info.json is of another version isn't put on the page: the signing notes would
+// be another build's.
+func TestTheBuildInfoIsTheReleases(t *testing.T) {
+	other := filepath.Join(t.TempDir(), "release.json")
+	raw, err := os.ReadFile(fullRelease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, bytes.ReplaceAll(raw, []byte("0.1.0"), []byte("0.2.0")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRelease(other, unsigned); err == nil || !strings.Contains(err.Error(), "0.1.0") {
+		t.Errorf("build-info.json of 0.1.0 with the release v0.2.0 gave %v, want a refusal", err)
+	}
+	for _, tag := range []string{"0.1.0", "v0.1", "v0.1.0/..", `v0.1.0"`} {
+		bad := filepath.Join(t.TempDir(), "release.json")
+		if err := os.WriteFile(bad, []byte(`{"tagName":"`+strings.ReplaceAll(tag, `"`, `\"`)+`","assets":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadRelease(bad, unsigned); err == nil {
+			t.Errorf("the tag %q was taken", tag)
+		}
+	}
+}
+
+func TestPageWithoutARelease(t *testing.T) {
+	page := render(t, nil, Extras{})
+	if links := downloadLinks(page); len(links) != 0 {
+		t.Errorf("the page without a release links %v", links)
+	}
+	if strings.Contains(page, `id="downloads"`) || strings.Contains(page, "<table") {
+		t.Error("the page without a release has a download table")
+	}
+	if strings.Contains(page, "data-choice") {
+		t.Error("the page without a release has downloads to choose from")
+	}
+	source := section(t, page, "source")
+	for _, want := range []string{"git clone https://github.com/srivathsanvenkateswaran/TradeCraft.git", "./start.sh", "go.dev/dl"} {
+		if !strings.Contains(source, want) {
+			t.Errorf("the build-from-source steps lack %q", want)
+		}
+	}
+	if !strings.Contains(text(page), "first release") {
+		t.Error("the page doesn't say that the first release is on its way")
+	}
+	if with := render(t, load(t, fullRelease, unsigned), Extras{}); strings.Contains(with, `id="source"`) {
+		t.Error("the page with a release has the page-without-a-release's steps")
+	}
+}
+
+func TestUnsignedNotesFollowBuildInfo(t *testing.T) {
+	const mac, win = "Open Anyway", "Run anyway"
+	page := render(t, load(t, fullRelease, unsigned), Extras{})
+	for _, c := range []struct {
+		os, note string
+		want     int
+	}{{"macos", mac, 1}, {"windows", win, 2}} {
+		// Each choice runs to the next one; the choices of a system's packages come before the others.
+		var got int
+		for _, choice := range strings.Split(page, "data-choice=")[1:] {
+			head, _, _ := strings.Cut(choice, ">")
+			if strings.Contains(head, `data-os="`+c.os+`"`) && strings.Contains(choice, c.note) {
+				got++
+			}
+		}
+		if got != c.want {
+			t.Errorf("%d of the %s choices carry their first-open steps, want %d", got, c.os, c.want)
+		}
+	}
+	if !strings.Contains(page, "System Settings › Privacy &amp; Security") {
+		t.Error("the Mac's note doesn't say where Open Anyway is")
+	}
+	page = render(t, load(t, fullRelease, signed), Extras{})
+	for _, note := range []string{mac, win, "nsigned"} {
+		if strings.Contains(page, note) {
+			t.Errorf("the signed release's page says %q", note)
+		}
+	}
+}
+
+// The footer says NOTICE's sentences on the project's independence, all of them and nothing else.
+func TestNoticeIsQuotedWhole(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	for _, para := range strings.Split(string(raw), "\n\n") {
+		if strings.HasPrefix(para, "TradeCraft is an independent project.") {
+			want = strings.ReplaceAll(strings.TrimSpace(para), "\n", " ")
+		}
+	}
+	if !strings.HasSuffix(want, `"TradingView" is a trademark of TradingView, Inc.`) {
+		t.Fatalf("NOTICE's sentences weren't found: %q", want)
+	}
+	for name, page := range pages(t) {
+		m := noticeRE.FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("%s: the footer has no notice", name)
+		}
+		if got := html.UnescapeString(m[1]); got != want {
+			t.Errorf("%s: the footer says\n%q\nNOTICE says\n%q", name, got, want)
+		}
+	}
+}
+
+func TestNoReferrer(t *testing.T) {
+	for name, page := range pages(t) {
+		if !strings.Contains(page, `<meta name="referrer" content="no-referrer">`) {
+			t.Errorf("%s: the page would tell GitHub where a download's visitor came from", name)
+		}
+	}
+}
+
+// manifest is site/img/MANIFEST: each picture's SHA-256 by its name.
+func manifest(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(siteDir, "img", "MANIFEST"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if f := strings.Fields(line); len(f) >= 3 && !strings.HasPrefix(line, "#") {
+			out[f[1]] = f[0]
+		}
+	}
+	return out
+}
+
+// built is the files of the site as Build writes them for the full release, by their path.
+func built(t *testing.T) map[string][]byte {
+	t.Helper()
+	out := t.TempDir()
+	if err := Build(siteDir, out, load(t, fullRelease, unsigned), withDocker(t)); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	err := filepath.WalkDir(out, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(out, path)
+		files[filepath.ToSlash(rel)] = raw
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// The name is in NOTICE's sentences in the footer and nowhere else, in what is written and in what is
+// deployed, and the only pictures are the app's own, which MANIFEST lists, and the logo.
+func TestNoTradingViewBranding(t *testing.T) {
+	name := regexp.MustCompile(`(?i)trading\s*view`)
+	for variant, page := range pages(t) {
+		rest := noticeRE.ReplaceAllString(page, "")
+		if rest == page {
+			t.Fatalf("%s: no notice to leave out", variant)
+		}
+		if at := name.FindStringIndex(rest); at != nil {
+			t.Errorf("%s: the page names it outside the footer's notice: …%s…", variant, rest[max(0, at[0]-60):min(len(rest), at[1]+60)])
+		}
+	}
+	listed := manifest(t)
+	files := built(t)
+	want := []string{"index.html", "style.css", "pick.js", "favicon.svg", ".nojekyll"}
+	for img := range listed {
+		want = append(want, "img/"+img)
+	}
+	for path, raw := range files {
+		if !slices.Contains(want, path) {
+			t.Errorf("the site has %s, which is neither the page's nor in MANIFEST", path)
+		}
+		if img, ok := strings.CutPrefix(path, "img/"); ok {
+			sum := sha256.Sum256(raw)
+			if hex.EncodeToString(sum[:]) != listed[img] {
+				t.Errorf("%s isn't the picture MANIFEST lists", path)
+			}
+		}
+		if path != "index.html" && !strings.HasPrefix(path, "img/") && name.Match(raw) {
+			t.Errorf("%s names it", path)
+		}
+	}
+	for _, path := range want {
+		if _, ok := files[path]; !ok {
+			t.Errorf("the site lacks %s", path)
+		}
+	}
+	// What is written, too: the template's own words, the stylesheet, the script and its test.
+	err := filepath.WalkDir(siteDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(filepath.Base(filepath.Dir(path)), "img") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, ".tmpl") {
+			raw = []byte(noticeRE.ReplaceAllString(string(raw), ""))
+		}
+		if name.Match(raw) {
+			t.Errorf("%s names it", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The logo is the one the icons are drawn from.
+	logo, err := os.ReadFile(filepath.Join(repoRoot, "build/release/icons/tradecraft.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(files["favicon.svg"], logo) {
+		t.Error("favicon.svg isn't build/release/icons/tradecraft.svg")
+	}
+}
+
+// The browser asks nobody but the page's own host for anything: every address it loads by itself is
+// relative, the only script is pick.js, nothing is styled or scripted inline, and the page's own policy
+// forbids the rest.
+func TestNoExternalRequests(t *testing.T) {
+	for name, page := range pages(t) {
+		var scripts []string
+		for _, m := range openTag.FindAllStringSubmatch(page, -1) {
+			tag, attrs := m[1], m[2]
+			if tag == "a" {
+				continue // a link is followed by the visitor, not loaded by the page
+			}
+			if tag == "script" {
+				scripts = append(scripts, attrs)
+			}
+			if strings.Contains(attrs, "style=") || regexp.MustCompile(`\bon[a-z]+=`).MatchString(attrs) {
+				t.Errorf("%s: <%s%s> has an inline style or handler", name, tag, attrs)
+			}
+			for _, a := range attrRE.FindAllStringSubmatch(attrs, -1) {
+				if tag == "link" && (strings.Contains(attrs, `rel="canonical"`)) {
+					continue
+				}
+				for _, part := range strings.Split(a[2], ",") {
+					addr := strings.Fields(part + " x")[0]
+					if strings.Contains(addr, ":") || strings.HasPrefix(addr, "/") {
+						t.Errorf("%s: <%s> loads %s, which isn't relative", name, tag, addr)
+					}
+				}
+			}
+		}
+		if len(scripts) != 1 || !strings.Contains(scripts[0], `src="pick.js"`) || !strings.Contains(scripts[0], `type="module"`) {
+			t.Errorf("%s: the scripts are %q, want pick.js alone, as a module", name, scripts)
+		}
+		if strings.Contains(page, "<style") || strings.Contains(page, "<iframe") || strings.Contains(page, "<form") {
+			t.Errorf("%s: the page has a <style>, an <iframe> or a <form>", name)
+		}
+		policy := `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">`
+		if !strings.Contains(page, policy) {
+			t.Errorf("%s: the page lacks its content security policy", name)
+		}
+	}
+	for _, f := range []string{"style.css", "pick.js"} {
+		raw, err := os.ReadFile(filepath.Join(siteDir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{"@import", "url(", "http://", "https://", "//", "fetch(", "XMLHttpRequest", "sendBeacon", "import("} {
+			if f == "pick.js" && bad == "//" {
+				continue // its comments
+			}
+			if strings.Contains(string(raw), bad) {
+				t.Errorf("%s has %q", f, bad)
+			}
+		}
+	}
+}
+
+// A family the release doesn't have is left out: no choice for it, no row, and a sentence for its
+// visitors that sends them to the server.
+func TestAFamilyTheReleaseLacksIsLeftOut(t *testing.T) {
+	page := render(t, load(t, macRelease, unsigned), Extras{})
+	for _, gone := range []string{`data-os="windows"`, `data-os="linux"`, ".msi", ".AppImage", ".deb", "Download for Windows", "Download for Linux", "glibc"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the Mac-only release's page has %q", gone)
+		}
+	}
+	for _, want := range []string{`data-os="macos"`, `data-missing="windows"`, `data-missing="linux"`, `data-missing="any"`, "Download for macOS"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the Mac-only release's page lacks %q", want)
+		}
+	}
+	full := render(t, load(t, fullRelease, unsigned), Extras{})
+	for _, gone := range []string{`data-missing="windows"`, `data-missing="linux"`, `data-missing="macos"`} {
+		if strings.Contains(full, gone) {
+			t.Errorf("the full release's page has %q", gone)
+		}
+	}
+	for _, want := range []string{"Download for Windows", "Download for Linux", "Download for macOS", ".AppImage", ".pkg.tar.zst"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("the full release's page lacks %q", want)
+		}
+	}
+}
+
+// The page says how to run Docker and the systemd unit only once the repository ships the compose file
+// and the unit, and then shows the compose file itself.
+func TestSelfHostingFollowsWhatTheRepositoryShips(t *testing.T) {
+	r := load(t, fullRelease, unsigned)
+	without := section(t, render(t, r, Extras{}), "self-host")
+	for _, gone := range []string{"ocker", "compose", "systemctl", "useradd"} {
+		if strings.Contains(without, gone) {
+			t.Errorf("without the compose file and the unit the page says %q", gone)
+		}
+	}
+	if !strings.Contains(without, "-host 0.0.0.0") {
+		t.Error("the page doesn't say how the server answers other machines")
+	}
+	x := withDocker(t)
+	with := html.UnescapeString(section(t, render(t, r, x), "self-host"))
+	if !strings.Contains(with, strings.TrimSpace(x.Compose)) {
+		t.Error("the page doesn't show the compose file as it is")
+	}
+	for _, want := range []string{"docker compose up -d", "docker compose logs", "sudo useradd --system", "sudo systemctl enable --now tradecraft-server"} {
+		if !strings.Contains(with, want) {
+			t.Errorf("with the compose file and the unit the page lacks %q", want)
+		}
+	}
+	// What the repository ships is what Build finds.
+	got, err := FindExtras(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, composeErr := os.Stat(filepath.Join(repoRoot, composePath))
+	_, unitErr := os.Stat(filepath.Join(repoRoot, unitPath))
+	if (got.Compose != "") != (composeErr == nil) || got.Unit != (unitErr == nil) {
+		t.Errorf("FindExtras found compose %v and unit %v; the files say %v and %v", got.Compose != "", got.Unit, composeErr == nil, unitErr == nil)
+	}
+}
+
+// The page names no exchange and no data provider: they are in the README's list, which it links.
+func TestNoProviderIsNamed(t *testing.T) {
+	names := regexp.MustCompile(`(?i)\b(binance|bybit|blofin|coinbase|kraken|deriv|nasdaq|yahoo|coingecko|forex factory|alpaca|polygon|massive|oanda|finnhub|tiingo|fred|fmp|upstox|angel one|edgar)\b`)
+	for name, page := range pages(t) {
+		if m := names.FindString(text(page)); m != "" {
+			t.Errorf("%s: the page names %s", name, m)
+		}
+		if !strings.Contains(page, `href="https://github.com/srivathsanvenkateswaran/TradeCraft#where-the-data-comes-from"`) {
+			t.Errorf("%s: the page doesn't link the README's list of sources", name)
+		}
+	}
+}
+
+// The page's buttons and links take the logo's colour from one variable, which is the tile's colour in the
+// logo that build/icons draws the icons from.
+func TestTheBrandColourIsTheLogos(t *testing.T) {
+	logo, err := os.ReadFile(filepath.Join(repoRoot, "build/release/icons/tradecraft.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile := regexp.MustCompile(`<rect width="32" height="32" rx="7" fill="(#[0-9a-f]{6})"`).FindSubmatch(logo)
+	if tile == nil {
+		t.Fatal("the logo has no tile")
+	}
+	css, err := os.ReadFile(filepath.Join(siteDir, "style.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brand := regexp.MustCompile(`--brand:\s*(#[0-9a-f]{6});`).FindAllSubmatch(css, -1)
+	if len(brand) != 1 || string(brand[0][1]) != string(tile[1]) {
+		t.Errorf("style.css sets --brand %q; want it once, as the logo's %s", brand, tile[1])
+	}
+	if others := regexp.MustCompile(`(?i)`+string(tile[1])).FindAllIndex(css, -1); len(others) != 1 {
+		t.Errorf("style.css writes the logo's colour %d times; want it once, in --brand", len(others))
+	}
+	for name, page := range pages(t) {
+		if n := strings.Count(page, `fill="`+string(tile[1])+`"`); n != 0 {
+			t.Errorf("%s: the inline logo writes the colour itself %d times and not from --brand", name, n)
+		}
+	}
+}
+
+func TestHumanSizes(t *testing.T) {
+	for size, want := range map[int64]string{265: "265 B", 2871: "2.9 kB", 999_999: "1.0 MB", 9_437_184: "9.4 MB", 41_234_567: "41.2 MB", 1_500_000_000: "1.5 GB"} {
+		if got := human(size); got != want {
+			t.Errorf("human(%d) = %q, want %q", size, got, want)
+		}
+	}
+}
+
+// A file whose name isn't a program, system and kind of a release is still listed, and nothing is offered
+// from it as a system's download.
+func TestAnUnknownFileIsListedOnly(t *testing.T) {
+	r := load(t, macRelease, unsigned)
+	r.Assets = append(r.Assets, parse("tradecraft-0.1.0-haiku-x86_64.hpkg", 123, r.Version), parse("notes.txt", 5, r.Version))
+	page := render(t, r, Extras{})
+	for _, name := range []string{"tradecraft-0.1.0-haiku-x86_64.hpkg", "notes.txt"} {
+		if strings.Count(page, downloads+"v0.1.0/"+name) != 1 {
+			t.Errorf("%s isn't linked once", name)
+		}
+	}
+	_, other, ok := strings.Cut(page, `id="downloads-other"`)
+	if !ok || !strings.Contains(other, "haiku") || !strings.Contains(other, "notes.txt") {
+		t.Error("the two files aren't under Other files, away from the systems' packages")
+	}
+	if _, err := LoadRelease(writeRelease(t, `{"tagName":"v0.1.0","assets":[{"name":"a b<c>.zip","size":1}]}`), unsigned); err == nil {
+		t.Error("a file name with a space and a tag in it was taken")
+	}
+}
+
+func writeRelease(t *testing.T, js string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "release.json")
+	if err := os.WriteFile(path, []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
