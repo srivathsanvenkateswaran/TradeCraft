@@ -24,6 +24,13 @@ func init() {
 					{Class: USStock, Kind: Quotes, Fresh: unknown},
 					{Class: USStock, Kind: Screener, Fresh: unknown},
 					{Class: USStock, Kind: Catalogue},
+					// The panels' (internal/marketinfo): headlines after Finnhub's and Alpaca's, statements after
+					// every keyed source's, the earnings and dividend calendars, and dividend history after
+					// Yahoo's chart events.
+					{Class: USStock, Kind: News, Fresh: unknown},
+					{Class: USStock, Kind: Fundamentals, Fresh: unknown, Rank: 45},
+					{Class: USStock, Kind: Calendar, Fresh: unknown},
+					{Class: USStock, Kind: Actions, Rank: 20},
 				},
 				Limits:      []Limit{{Per: time.Minute, N: 120}}, // (P): undocumented
 				Interactive: true,

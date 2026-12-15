@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"tradecraft/internal/desktop/autostart"
 	"tradecraft/internal/desktop/shell"
@@ -14,13 +15,21 @@ var (
 	autostartEnabled = autostart.Enabled
 	autostartSet     = autostart.Set
 	executablePath   = executable
+	osExecutable     = os.Executable
+	appImageOS       = runtime.GOOS == "linux"
 )
 
 // executable is the path of this program as a login item should name it: absolute, with symbolic links
 // resolved, so that a Homebrew-style link that moves doesn't leave the entry pointing at nothing, and so that
 // Enabled finds it again. Under `go run` it is the temporary build, which a login item can't rely on.
+//
+// An AppImage runs from a mount under /tmp that is gone when it quits, with a new name at each start; its
+// runtime names the image file in $APPIMAGE, so on Linux an absolute $APPIMAGE is the program.
 func executable() (string, error) {
-	exe, err := os.Executable()
+	if img := os.Getenv("APPIMAGE"); appImageOS && filepath.IsAbs(img) {
+		return filepath.Clean(img), nil
+	}
+	exe, err := osExecutable()
 	if err != nil {
 		return "", err
 	}

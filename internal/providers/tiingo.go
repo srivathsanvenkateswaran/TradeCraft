@@ -20,8 +20,9 @@ func init() {
 		id: "tiingo",
 		declare: func(Plan) Declaration {
 			return Declaration{
-				Name:   "Tiingo",
-				Serves: []Capability{{Class: USStock, Kind: Bars, Tf: "daily", Fresh: series.Freshness{Kind: series.EndOfDay}}},
+				Name: "Tiingo",
+				Serves: []Capability{{Class: USStock, Kind: Bars, Tf: "daily", Fresh: series.Freshness{Kind: series.EndOfDay}},
+					{Class: USStock, Kind: Actions, Rank: 30}},
 				// 50 an hour, a burst and what comes after it together.
 				Limits: []Limit{
 					{Per: time.Hour, N: 40, Burst: 10, PerKey: true},

@@ -21,8 +21,8 @@ import (
 // The bar store behind the chains: a chart reads what was kept and asks its source for the rest, and shows
 // the bars it showed without the store.
 
-// withStore puts a store in a new folder behind the chains for the test, writable while writable says so.
-func withStore(t *testing.T, writable *atomic.Bool) *barstore.Store {
+// withBarStore puts a store in a new folder behind the chains for the test, writable while writable says so.
+func withBarStore(t *testing.T, writable *atomic.Bool) *barstore.Store {
 	t.Helper()
 	if writable == nil {
 		writable = &atomic.Bool{}
@@ -75,7 +75,7 @@ func sameBars(t *testing.T, what string, got, want []series.Candle) {
 func TestAStoredChartAsksOnlyForTheNewest(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 9000*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	s := sym("BINANCE", "XUSDT")
@@ -104,7 +104,7 @@ func TestAStoredChartAsksOnlyForTheNewest(t *testing.T) {
 func TestTheFormingBarIsNotStored(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 500*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	ch := chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
@@ -122,7 +122,7 @@ func TestTheFormingBarIsNotStored(t *testing.T) {
 func TestCandlesBeforeReadsTheStore(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	withStore(t, nil)
+	withBarStore(t, nil)
 	born := (time.Now().Unix() - 9000*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	s := sym("BINANCE", "XUSDT")
@@ -145,7 +145,7 @@ func TestCandlesBeforeReadsTheStore(t *testing.T) {
 func TestAStoredPageSaysWhenHistoryEnds(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 700*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	s := sym("BINANCE", "NEWUSDT")
@@ -172,7 +172,7 @@ func TestAStoredPageSaysWhenHistoryEnds(t *testing.T) {
 func TestScrollingBackFillsAHole(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 20000*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	s := sym("BINANCE", "XUSDT")
@@ -200,7 +200,7 @@ func TestScrollingBackFillsAHole(t *testing.T) {
 func TestBinanceUSIsStoredApart(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 500*hour) / hour * hour
 	kl := binanceKlines(born, hour)
 	setHandler(func(r *http.Request) (*http.Response, error) {
@@ -222,7 +222,7 @@ func TestBinanceUSIsStoredApart(t *testing.T) {
 func TestAStandInIsStoredUnderItsOwnSource(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 500*day) / day * day
 	kl := binanceKlines(born, day)
 	setHandler(func(r *http.Request) (*http.Response, error) {
@@ -249,7 +249,7 @@ func TestAStandInIsStoredUnderItsOwnSource(t *testing.T) {
 func TestAnAnswerAfterARemovedKeyIsDropped(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 500*hour) / hour * hour
 	kl := binanceKlines(born, hour)
 	setHandler(func(r *http.Request) (*http.Response, error) {
@@ -270,7 +270,7 @@ func TestOnlyTheLockHolderWrites(t *testing.T) {
 	freshBinance(t)
 	resetState()
 	var writable atomic.Bool
-	st := withStore(t, &writable)
+	st := withBarStore(t, &writable)
 	born := (time.Now().Unix() - 500*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
@@ -284,7 +284,7 @@ func TestOnlyTheLockHolderWrites(t *testing.T) {
 func TestAChangedPastIsFetchedAgain(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 900*hour) / hour * hour
 	kl := binanceKlines(born, hour)
 	var halved atomic.Bool
@@ -354,7 +354,7 @@ func TestOnlyUSStocksAreWantedForTheFill(t *testing.T) {
 func TestAChangedKeyClearsItsBegins(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 300*hour) / hour * hour
 	setHandler(binanceKlines(born, hour))
 	chartOf(t, sym("BINANCE", "NEWUSDT"), "1h", 1000, 0)
@@ -373,7 +373,7 @@ func TestAChangedKeyClearsItsBegins(t *testing.T) {
 // The screener's technicals read a symbol's stored daily bars: the deepest source's, never two mixed.
 func TestStoredDailyIsOneSourcesBars(t *testing.T) {
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	keep := func(source string, from, n int64) {
 		k := barstore.Key{Source: source, Symbol: "AAPL", Interval: "1D"}
 		f, _ := st.Read(k, 0, 1)
@@ -429,7 +429,7 @@ func klinesPriced(born, step int64, close string) func(r *http.Request) (*http.R
 func TestBinanceUSThenGlobalIsNotMixed(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 3000*hour) / hour * hour
 	us, global := klinesPriced(born, hour, "100.2"), klinesPriced(born, hour, "100")
 	var globalUp atomic.Bool
@@ -473,7 +473,7 @@ func TestALateKeyStartsTheFill(t *testing.T) {
 func TestALateSplitIsSeen(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 900*hour) / hour * hour
 	kl := binanceKlines(born, hour)
 	var before atomic.Int64 // bars before this time are halved
@@ -512,7 +512,7 @@ func TestALateSplitIsSeen(t *testing.T) {
 func TestTheCLIDoesNotReadBarsThatChanged(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	SetStoreHeld(st)
 	born := (time.Now().Unix() - 900*hour) / hour * hour
 	kl := binanceKlines(born, hour)

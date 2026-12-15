@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
 )
 
@@ -315,4 +316,133 @@ func encodeURIComponent(s string) string {
 		b.WriteByte(hex[c&15])
 	}
 	return b.String()
+}
+
+// ---------- the panels' news (market.Source) ----------
+
+// News is headlines, the newest first: a symbol's from its class's chain (crypto from the publishers' feeds; US
+// stocks Finnhub's company news with its key, then Alpaca's with its key, then Nasdaq's; forex and futures
+// Finnhub's market news), or a category's ("general", "forex", "merger", "crypto").
+func (l *Local) News(ctx context.Context, q market.NewsQuery) (market.NewsPage, error) {
+	ctx = panel(ctx, providers.PriorityScreener)
+	var page market.NewsPage
+	if q.Symbol == "" {
+		page = categoryNews(ctx, q.Category)
+	} else {
+		sym, class, err := resolve(ctx, q.Symbol)
+		if err != nil {
+			return market.NewsPage{}, err
+		}
+		page = symbolNews(ctx, sym, class, l.now())
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	items := make([]market.NewsItem, 0, min(limit, len(page.Items)))
+	for _, n := range page.Items {
+		if len(items) < limit && (q.Before.IsZero() || n.Time.Before(q.Before)) {
+			items = append(items, n)
+		}
+	}
+	page.Items = items
+	if len(items) == 0 && page.Missing == nil {
+		page.Missing = &market.Missing{What: "Headlines", Why: "There are no headlines for this right now."}
+	}
+	return page, nil
+}
+
+// symbolNews is sym's headlines from its class's chain.
+func symbolNews(ctx context.Context, sym providers.Symbol, class providers.AssetClass, now time.Time) market.NewsPage {
+	t := sym.Ticker
+	switch {
+	case providers.KindOf(sym.ID) == "crypto":
+		n, err := GetNews(ctx, sym.ID)
+		if err != nil {
+			return market.NewsPage{Missing: &market.Missing{What: "Headlines", Why: "The news feeds didn't answer: " + providers.RedactText(err.Error())}}
+		}
+		return market.NewsPage{Items: fromFeed(n.Items), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
+	case class == providers.USStock:
+		return newsPage(class, ask(ctx, chainOf(class, providers.News, true), map[string]func(context.Context) ([]market.NewsItem, error){
+			"finnhub": func(ctx context.Context) ([]market.NewsItem, error) {
+				return refCached(ctx, "finnhub", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
+					return providers.FinnhubNews(ctx, t, now.AddDate(0, 0, -14), now)
+				})
+			},
+			"alpaca": func(ctx context.Context) ([]market.NewsItem, error) {
+				return refCached(ctx, "alpaca", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) { return providers.AlpacaNews(ctx, t, 50) })
+			},
+			"nasdaq": func(ctx context.Context) ([]market.NewsItem, error) {
+				return refCached(ctx, "nasdaq", "news:"+t, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
+					items, err := usNews(ctx, t)
+					return fromFeed(items), err
+				})
+			},
+		}, noItems), "Headlines for "+t, "No source has headlines for "+t+" right now.")
+	case class == providers.INStock:
+		ex := "NSE"
+		if sym.Exchange == "BSE" || strings.HasSuffix(t, ".BO") {
+			ex = "BSE"
+		}
+		return market.NewsPage{Missing: &market.Missing{What: "News for " + ex + " stocks", Why: "No free source has news for Indian stocks yet."}}
+	case class == providers.Forex, class == providers.CMEFutures:
+		return marketNews(ctx, class, "forex")
+	}
+	return market.NewsPage{Missing: &market.Missing{What: "News for " + sym.ID, Why: "No source of this program has news for these symbols."}}
+}
+
+// categoryNews is a category's latest headlines.
+func categoryNews(ctx context.Context, category string) market.NewsPage {
+	switch category {
+	case "crypto":
+		return market.NewsPage{Items: fromFeed(cryptoNews(shared(ctx))), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
+	case "", "general", "merger":
+		return marketNews(ctx, providers.CMEFutures, cmpOr(category, "general"))
+	case "forex":
+		return marketNews(ctx, providers.Forex, "forex")
+	}
+	return market.NewsPage{Missing: &market.Missing{What: "News of " + category, Why: "There is no such category: general, forex, merger and crypto are."}}
+}
+
+// marketNews is Finnhub's market news of category, the only source of forex and futures news.
+func marketNews(ctx context.Context, class providers.AssetClass, category string) market.NewsPage {
+	return newsPage(class, ask(ctx, chainOf(class, providers.News, true), map[string]func(context.Context) ([]market.NewsItem, error){
+		"finnhub": func(ctx context.Context) ([]market.NewsItem, error) {
+			return refCached(ctx, "finnhub", "market-news:"+category, newsAge, func(ctx context.Context) ([]market.NewsItem, error) {
+				return providers.FinnhubMarketNews(ctx, category)
+			})
+		},
+	}, noItems), "Market news", "Only Finnhub has market news, and it needs a free key.")
+}
+
+// newsPage is what a news chain answered as a page, or what is missing.
+func newsPage(class providers.AssetClass, got served[[]market.NewsItem], what, why string) market.NewsPage {
+	if got.by == "" {
+		return market.NewsPage{Missing: got.missing(what, why, "finnhub")}
+	}
+	return market.NewsPage{Items: got.value, Fresh: providers.FreshnessOf(got.by, class, providers.News)}
+}
+
+func noItems(items []market.NewsItem) bool { return len(items) == 0 }
+
+func cmpOr(s, or string) string {
+	if s == "" {
+		return or
+	}
+	return s
+}
+
+// fromFeed is the headlines of today's /api/news as the panels' items.
+func fromFeed(items []NewsItem) []market.NewsItem {
+	out := make([]market.NewsItem, 0, len(items))
+	for _, n := range items {
+		item := market.NewsItem{Title: toString(or(n.Title, "")), Summary: toString(or(n.Summary, "")), Source: toString(or(n.Source, "")), URL: n.URL}
+		if n.Time != nil {
+			item.Time = time.UnixMilli(int64(*n.Time)).UTC()
+		}
+		if item.Title != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

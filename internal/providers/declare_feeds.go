@@ -75,8 +75,10 @@ func alpacaDeclare(p Plan) Declaration {
 		fresh = series.Freshness{Kind: series.Live, Venue: strings.ToUpper(f)}
 	}
 	return Declaration{
-		Name:        "Alpaca",
-		Serves:      []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue}},
+		Name: "Alpaca",
+		Serves: []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue},
+			// Benzinga's headlines, after Finnhub's company news.
+			{Class: USStock, Kind: News, Fresh: series.Freshness{Kind: series.Live}, Rank: 20}},
 		Limits:      []Limit{{Per: time.Minute, N: 150, Burst: 50, PerKey: true}}, // 200 REST calls a minute
 		Interactive: true,
 		Rank:        10,
@@ -100,12 +102,14 @@ func massiveDeclare(p Plan) Declaration {
 	}
 	eod := series.Freshness{Kind: series.EndOfDay}
 	if p["plan"] == "stocks-basic" {
-		d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: eod}}
+		// Its grouped daily bars are the US screener's when Nasdaq's isn't there.
+		d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: eod}, {Class: USStock, Kind: Screener, Fresh: eod, Rank: 40}}
 		d.Limits = []Limit{{Per: time.Minute, N: 3, Burst: 2, PerKey: true}}
 		return d
 	}
 	unknown := series.Freshness{Kind: series.UnknownDelay, Reason: "Massive's delay depends on your plan"}
-	d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: unknown}, {Class: CMEFutures, Kind: Bars, Fresh: unknown}}
+	d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: unknown}, {Class: CMEFutures, Kind: Bars, Fresh: unknown},
+		{Class: USStock, Kind: Screener, Fresh: unknown, Rank: 40}}
 	d.Limits = []Limit{{Per: time.Second, N: 10, PerKey: true}} // (P): paid plans publish no limit
 	d.Interactive = true
 	return d

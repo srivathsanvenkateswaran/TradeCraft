@@ -58,7 +58,7 @@ func TestVisionBarsAreStoredApart(t *testing.T) {
 	freshBinance(t)
 	freshLimiter(t)
 	resetState()
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	born := int64(1546300800) // 1 Jan 2019
 	setHandler(visionFiles(t, born, binanceKlines(born, hour)))
 	s := sym("BINANCE", "XUSDT")
@@ -103,7 +103,7 @@ func slicesHas(urls []string, part string) bool {
 func TestStopDoesNotWaitForVision(t *testing.T) {
 	freshBinance(t)
 	resetState()
-	withStore(t, nil)
+	withBarStore(t, nil)
 	born := int64(1546300800)
 	vf := visionFiles(t, born, binanceKlines(born, hour))
 	setHandler(func(r *http.Request) (*http.Response, error) {
@@ -134,7 +134,7 @@ func TestVisionIsAskedGently(t *testing.T) {
 		t.Fatalf("data.binance.vision's requests wait on %q", got)
 	}
 	resetState()
-	withStore(t, nil)
+	withBarStore(t, nil)
 	setHandler(func(r *http.Request) (*http.Response, error) {
 		<-r.Context().Done() // no download ends while the queue fills
 		return nil, r.Context().Err()
@@ -157,7 +157,7 @@ func TestVisionIsAskedGently(t *testing.T) {
 func TestABusyVisionMonthIsAskedAgain(t *testing.T) {
 	freshLimiter(t)
 	resetState()
-	withStore(t, nil)
+	withBarStore(t, nil)
 	born := int64(1546300800)
 	setHandler(visionFiles(t, born, binanceKlines(born, hour)))
 	for ActiveLimiter().available("binance-vision") >= 1 { // a chart's requests have the limit's tokens

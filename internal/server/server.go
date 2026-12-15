@@ -29,6 +29,8 @@ import (
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/keys"
+	"tradecraft/internal/market"
+	"tradecraft/internal/marketinfo"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -63,6 +65,9 @@ type Config struct {
 	// Bars is the bar store (OpenBars), for a process that holds the data folder's lock; Stop closes it. nil
 	// leaves the charts to ask their sources for all their bars.
 	Bars *barstore.Store
+	// Market is every panel's data (routes_panels.go); nil is a marketinfo.Local of the server's own, which
+	// Server.Market gives the desktop's shells too.
+	Market market.Source
 	// Live is what the hub of the live streams asks the world outside with; nil dials real sockets and asks
 	// the providers. Tests give fakes.
 	Live *hub.Options
@@ -88,6 +93,7 @@ type Server struct {
 
 	sources *Sources      // the keys and the providers that take them (sources.go)
 	bars    barsRun       // the bar store's work in the background (bars.go)
+	market  market.Source // every panel's data (routes_panels.go)
 	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
@@ -154,6 +160,9 @@ func New(cfg Config) *Server {
 	}
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
+	}
+	if s.market = cfg.Market; s.market == nil {
+		s.market = marketinfo.NewLocal()
 	}
 	s.useKeys() // before the areas: the alert checker they start asks the sources
 	s.startBars()

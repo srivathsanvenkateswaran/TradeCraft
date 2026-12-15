@@ -32,7 +32,7 @@ order the hand-written one had.
 | Alpaca (key) | US bars | live from IEX only (volume undercounted), live on `"feed": "sip"` | 200 a minute: 50 at once and 150 a minute after that |
 | Massive (key) | US bars; CME futures on a futures plan | end of day on `"plan": "stocks-basic"`, where it fills the background only; unknown on a key without a plan, which charts use as before | 5 a minute on the free plan: 2 at once and 3 a minute |
 | OANDA (key) | forex, metals, your account's instruments | OANDA's own prices, not exchange data | 100 a second: 30 at once and 70 a second; the stream's 2 new connections a second come with the stream |
-| Finnhub (key) | US quotes, company and market news, the earnings and IPO calendars, basic and reported financials, US holidays; no chart or panel asks yet | live | 60 a minute and 30 a second: 20 and 15 at once, 40 and 15 after that. Its candles, economic calendar, dividends and splits are for paying users and never asked |
+| Finnhub (key) | US quotes, company and market news, the earnings and IPO calendars, basic and reported financials, the company profile, US holidays; the panels ask them (below) | live | 60 a minute and 30 a second: 20 and 15 at once, 40 and 15 after that. Its candles, economic calendar, dividends and splits are for paying users and never asked |
 | Tiingo (key) | US daily bars with dividends and splits, in the background only | end of day | 50 an hour (10 at once and 40 after that), 1,000 a day, 500 distinct symbols and 1,000,000,000 bytes a month. Bars are always asked for up to today and cut here, so that a split after the window adjusts them |
 | FRED (key) | economic series as `FRED:` symbols, search, release dates with the figure published that day | as published | 120 a minute: 30 at once and 90 a minute |
 | SEC EDGAR (a contact) | US companies' filed figures | as filed | 10 a second: 5 at once and 5 a second |
@@ -218,6 +218,64 @@ their daily bars at other hours than the exchange does.
 The classic page has no table of its own. The server sends it the days with the bars (`days=1` in [api.md](api.md)),
 and the two calculations are compared on every exchange by `TestParityWithJS`. The original app in `quant-terminal/`
 has a Node server that knows no hours, so its days are UTC's.
+
+## Every panel's data
+
+`internal/marketinfo.Local` serves the panels (`market.Source`): each feature asks its chain through
+`providers.ChainFor` and stops at the first answer. Nasdaq declares news, fundamentals (after every keyed
+source) and the calendars; Alpaca news after Finnhub's; Finnhub forex and futures news; Yahoo, Nasdaq and
+Tiingo `actions` (dividends and splits, in that order); Massive the US screener after Nasdaq; Upstox, Angel One
+and Yahoo the India screener.
+
+| Panel | US | India | Crypto | Forex, futures |
+|---|---|---|---|---|
+| Details | the chart's price; Finnhub's profile and figures (key), else Nasdaq's summary | the chart's price; no key stats | the chart's price; CoinGecko's figures | the chart's price |
+| News | Finnhub (key), Alpaca (key), Nasdaq | missing | the publishers' feeds | Finnhub's market news (key) |
+| Calendars | economic: Forex Factory's week, with FRED's release dates and actual figures (key); earnings: Finnhub with estimates (key), else Nasdaq; dividends: Nasdaq; IPOs: Finnhub (key) | missing | | |
+| Fundamentals | SEC EDGAR (contact), Finnhub (key), FMP (key), Nasdaq; figures on the chart from SEC EDGAR only, the one source with each report's filing date | missing | CoinGecko | |
+| Screener | Nasdaq's screeners, else Massive's grouped daily bars (key); Alpaca's snapshots over the prices (key) | the Nifty 500 from Upstox (key), else Angel One (key), else the Nifty 100 from Yahoo | Binance's 24-hour tickers, else Kraken's | |
+| Heatmap | the 500 largest by market cap, by sector | the screener's, sized by traded value | CoinGecko's 100 largest, coloured by Binance's change | |
+
+SEC EDGAR has every filing's figures, so one period is in many filings. A period's figure is the latest
+filing's (a restated year takes its restatement), its date and its fiscal label those of its own report, the
+filing whose latest period it is; a period whose own report isn't there (the year before a first 10-K) is
+labelled by counting back from the filing that has it. A quarter is 80 to 120 days, so a 16-week first quarter
+counts. A line
+filed under two concepts (revenue's `Revenues` and `RevenueFromContractWithCustomerExcludingAssessedTax`) is
+one figure a period, the first concept's when one filing has both. Six- and nine-month figures aren't
+quarters, and a fourth quarter that isn't filed on its own is the year as first reported less its first three
+quarters as first reported (so a year recast later isn't set against quarters that weren't), marked `derived`.
+
+FRED's actual figure fills a Forex Factory row only where it is the same figure: the unemployment rate,
+weekly claims and GDP growth. It counts only when the release day is one of the series' vintage dates
+(`/fred/series/vintagedates`): before FRED has the day's release, that day's vintage is the previous one, whose
+newest figure is last month's, and the observation can't say so, as FRED clips its `realtime_start` to the
+window asked. A figure is kept a
+day, a day without one yet five minutes. CPI, PPI, retail sales, industrial production and PCE are an index or a level on
+FRED, not the change Forex Factory's rows have, so their rows keep no actual.
+
+Not confirmed: whether Alpaca's free plan has its news endpoint (`/v1beta1/news`). Its documentation doesn't
+say, and no key was tried; a refusal passes to Nasdaq's headlines. The technical rating follows TradingView's
+help ("Technical Ratings", read 2026-12-16) for the 15 averages and filters, Ichimoku's rule among them on the spans worked out from today's bars, and nine
+of its eleven oscillators: Stochastic RSI and Bull Bear Power need a trend the help doesn't define, and the
+rating's column says they are left out. On Alpaca's free IEX feed the screener takes only the price of a trade
+of today from its snapshots, and only in the regular session; the volume and the previous close stay Nasdaq's.
+
+The panels' requests wait behind the charts on screen: at the screener's priority unless the caller set one,
+the chart's events and dividends at the alerts'. A screen has at most three custom conditions, each with
+`/api/scan`'s limits, and one with a custom condition waits for room as a scan does. The technical columns read a
+`providers.DailyStore`, which nothing sets until the bar store's filler is wired, so until then the
+screener offers no technical columns.
+
+Answers are kept in `data/cache/ref/panels/<provider>/` for the data design's lifetimes (news 5 minutes,
+calendars an hour, fundamentals a day); removing a key deletes its provider's folder.
+
+### The Nifty 500: how to update it
+
+`internal/providers/nifty500.go` is NSE's list of the index, copied on the day `nifty500Date` says from
+https://archives.nseindia.com/content/indices/ind_nifty500list.csv (a plain download; it was not read through
+a browser). NSE reviews the index in March and September. After a review a maintainer downloads the file again,
+writes each row as `SYMBOL|ISIN|Industry|Company name`, and changes `nifty500Date`.
 
 ## Holidays: how to update them each year
 

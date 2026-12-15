@@ -1,0 +1,4 @@
+#!/bin/sh
+# The AppImage's entry: the runtime mounts the image and sets APPDIR to where it is.
+HERE=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+exec "$HERE/usr/bin/tradecraft" "$@"

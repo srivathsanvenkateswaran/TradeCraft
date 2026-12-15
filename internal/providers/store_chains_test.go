@@ -173,7 +173,7 @@ func market(r *http.Request) (*http.Response, error) {
 // and within it. Each is the same series, with the same Reached.
 func TestTheStoreChangesNoChart(t *testing.T) {
 	freshBinance(t)
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	cases := []struct {
 		keys    []string
 		symbol  string

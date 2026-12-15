@@ -7,6 +7,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ func init() {
 					{Class: USStock, Kind: News, Fresh: series.Freshness{Kind: series.Live}},
 					{Class: USStock, Kind: Calendar},
 					{Class: USStock, Kind: Fundamentals},
+					// Market news: the forex and futures panels have no other source.
+					{Class: Forex, Kind: News, Fresh: series.Freshness{Kind: series.Live}},
+					{Class: CMEFutures, Kind: News, Fresh: series.Freshness{Kind: series.Live}},
 				},
 				// 60 a minute and 30 a second, a burst and what comes after it together.
 				Limits:      []Limit{{Per: time.Minute, N: 40, Burst: 20, PerKey: true}, {Per: time.Second, N: 15, Burst: 15, PerKey: true}},
@@ -173,6 +177,13 @@ func finnhubBasics(ctx context.Context, ticker string) ([]Stat, error) {
 	for _, s := range finnhubStats {
 		if v, ok := j.Metric[s.id].(float64); ok {
 			v *= s.times
+			// Finnhub's millions times a million aren't a whole number in floating point: a figure is as precise
+			// as it is meant, whole above a million and to four places below.
+			if math.Abs(v) >= 1e6 {
+				v = math.Round(v)
+			} else {
+				v = math.Round(v*1e4) / 1e4
+			}
 			out = append(out, Stat{Name: s.name, Value: strconv.FormatFloat(v, 'f', -1, 64), Num: v, Unit: s.unit})
 		}
 	}

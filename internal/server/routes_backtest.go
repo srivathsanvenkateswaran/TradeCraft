@@ -46,25 +46,31 @@ func heavyRoute(run func(context.Context, *backtest.Object) (any, error)) APIFun
 		if err != nil {
 			return nil, err
 		}
-		ctx, slots := r.Context(), heavy.host
-		if !fromHost(r) {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, heavyTime)
-			defer cancel()
-			slots = heavy.paired
-		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		case <-ctx.Done():
-			return nil, errOverTime()
-		}
-		v, err := run(ctx, body)
-		if err != nil && ctx.Err() != nil {
-			return nil, errOverTime()
-		}
-		return v, err
+		return heavyRun(r, func(ctx context.Context) (any, error) { return run(ctx, body) })
 	}
+}
+
+// heavyRun runs run once there is room for it, with a context that ends with the request, and for a paired
+// browser after heavyTime.
+func heavyRun(r *http.Request, run func(context.Context) (any, error)) (any, error) {
+	ctx, slots := r.Context(), heavy.host
+	if !fromHost(r) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, heavyTime)
+		defer cancel()
+		slots = heavy.paired
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return nil, errOverTime()
+	}
+	v, err := run(ctx)
+	if err != nil && ctx.Err() != nil {
+		return nil, errOverTime()
+	}
+	return v, err
 }
 
 // errOverTime is the answer to a run that its context ended. Only one that took too long still has a reader.

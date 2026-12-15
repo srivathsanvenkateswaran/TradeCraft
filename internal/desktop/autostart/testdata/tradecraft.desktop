@@ -2,5 +2,6 @@
 Type=Application
 Name=TradeCraft
 Exec="/home/me/Trade Craft/tradecraft-desktop"
+Icon=io.github.srivathsanvenkateswaran.tradecraft
 Terminal=false
 X-GNOME-Autostart-enabled=true

@@ -180,7 +180,7 @@ func TestARowWithoutAPriceStaysAHole(t *testing.T) {
 		}},
 	} {
 		resetState()
-		st := withStore(t, nil)
+		st := withBarStore(t, nil)
 		setHandler(editJSON(t, market, c.edit))
 		s, err := Resolve(t.Context(), c.symbol)
 		if err != nil {
@@ -243,7 +243,7 @@ func TestALimitOfDepthIsNoBegin(t *testing.T) {
 		t.Fatalf("Yahoo's empty window was told to the store: %+v", got)
 	}
 	// Yahoo's minutes, which it keeps for 30 days, aren't kept: a chart of them never reads the store.
-	st := withStore(t, nil)
+	st := withBarStore(t, nil)
 	chartOf(t, sym("YAHOO", "^GSPC"), "1m", 300, 0)
 	FlushStore()
 	if f := stored(t, st, barstore.Key{Source: "yahoo", Symbol: "^GSPC", Interval: "1m"}); len(f.Bars) != 0 {
@@ -271,7 +271,7 @@ func TestYahoosDaysKeepTheirDates(t *testing.T) {
 		for _, season := range []time.Time{time.Date(2025, 7, 1, 12, 0, 0, 0, loc), time.Date(2025, 12, 1, 12, 0, 0, 0, loc)} {
 			_, off := season.Zone()
 			resetState()
-			st := withStore(t, nil)
+			st := withBarStore(t, nil)
 			setHandler(func(r *http.Request) (*http.Response, error) {
 				px := make([]float64, len(stamps))
 				for i := range px {
