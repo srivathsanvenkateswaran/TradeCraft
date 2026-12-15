@@ -46,9 +46,12 @@ public static int Visible(uint pid) {
 }
 '@
 
+# A failed check is noted and the test goes on, so that one run shows everything; it fails at the end.
+$script:failed = @()
 function Assert([bool]$ok, [string]$what) {
-    if (-not $ok) { throw "FAILED: $what" }
-    Write-Host "ok: $what"
+    if ($ok) { Write-Host "ok: $what"; return }
+    Write-Host "FAILED: $what"
+    $script:failed += $what
 }
 
 # Runs msiexec and returns its exit code. A dialog that waits for an answer would hang a silent upgrade, so
@@ -65,19 +68,29 @@ function Invoke-Msi([string]$what, [string]$arguments) {
     $p.ExitCode
 }
 
+# TradeCraft's uninstall entries, each with the hive it is in. Call it as @(Get-Entries).
 function Get-Entries {
-    @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'TradeCraft' })
+    foreach ($key in 'HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft') {
+        foreach ($k in Get-ChildItem "$key\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore) {
+            if ($k.GetValue('DisplayName') -eq 'TradeCraft') {
+                [pscustomobject]@{ Key = $k.Name; Publisher = $k.GetValue('Publisher'); InstallLocation = [string]$k.GetValue('InstallLocation') }
+            }
+        }
+    }
 }
 
 function Assert-Installed([string]$version) {
+    if (-not (Test-Path $exe)) { Assert $false "$exe is installed"; return }
     $said = (& $exe -version | Out-String).Trim()
     Assert ($said -match "(^|\s)$([regex]::Escape($version))(\s|$)") "the installed exe says it is ${version}: $said"
     Assert (Test-Path $shortcut) 'the Start menu has the shortcut'
     $link = (New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut)).ParseName((Split-Path -Leaf $shortcut))
     Assert ($link.ExtendedProperty('System.AppUserModel.ID') -eq $BundleId) "the shortcut's AppUserModelID is $BundleId"
-    $entries = Get-Entries
-    Assert ($entries.Count -eq 1) 'there is one uninstall entry, under HKCU'
+    $entries = @(Get-Entries)
+    $entries | ForEach-Object { Write-Host "uninstall entry: $($_.Key)" }
+    Assert ($entries.Count -eq 1) "there is one uninstall entry ($($entries.Count))"
+    if ($entries.Count -eq 0) { return }
+    Assert ($entries[0].Key.StartsWith('HKEY_CURRENT_USER')) 'it is under HKCU'
     Assert ($entries[0].Publisher -eq 'TradeCraft contributors') 'its publisher is TradeCraft contributors'
     Assert ($entries[0].InstallLocation.TrimEnd('\') -eq $folder) "its InstallLocation is $folder"
     foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt') {
@@ -120,7 +133,9 @@ function Start-App([string]$name) {
 # The app stopped by itself, in order: exit code 0, its lock file's twin gone, the draft and both windows
 # kept. A process that was ended from outside has another exit code and leaves tradecraft-app.json behind.
 function Assert-Stopped($app) {
-    Assert ($app.Process.WaitForExit(15000)) 'the running TradeCraft was closed'
+    $closed = $app.Process.WaitForExit(15000)
+    Assert $closed 'the running TradeCraft was closed'
+    if (-not $closed) { $app.Process.Kill(); return }
     Get-Content (Join-Path $Logs "app-$($app.Name).log") | Out-Host
     Assert ($app.Process.ExitCode -eq 0) "it stopped by itself (exit code $($app.Process.ExitCode))"
     Assert (-not (Test-Path (Join-Path $app.Data 'tradecraft-app.json'))) 'it freed its data folder'
@@ -172,7 +187,7 @@ Assert-Stopped $app
 function Assert-Gone {
     Assert (-not (Test-Path $folder)) 'the program folder is gone'
     Assert (-not (Test-Path $shortcut)) 'the shortcut is gone'
-    Assert ((Get-Entries).Count -eq 0) 'the uninstall entry is gone'
+    Assert (@(Get-Entries).Count -eq 0) 'the uninstall entry is gone'
     Assert (-not (Test-Path 'HKCU:\Software\TradeCraft')) 'the registry key is gone'
     Assert ((Get-Content -Raw $marker) -eq 'keep me') 'the data folder is as it was'
 }
@@ -183,4 +198,52 @@ Assert ((Invoke-Msi 'install-release' "/i `"$Release`" /qn") -eq 0) 'the install
 Assert-Installed $ReleaseVersion
 Assert ((Invoke-Msi 'uninstall-release' "/x `"$Release`" /qn") -eq 0) 'the uninstall succeeds'
 Assert-Gone
+
+# The runner's own user is an administrator. This is the same MSI for one who isn't.
+Write-Host '--- A user without administrator rights'
+$shared = New-Item -ItemType Directory -Force (Join-Path $env:PUBLIC 'tradecraft-test')
+Copy-Item $Release (Join-Path $shared 'tradecraft.msi')
+Set-Content (Join-Path $shared 'as-user.ps1') @'
+param([string]$Shared)
+$ErrorActionPreference = 'Stop'
+$r = [ordered]@{}
+try {
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $r.Admin = $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $msi = Join-Path $Shared 'tradecraft.msi'
+    $log = Join-Path $Shared 'standard-user'
+    $r.Install = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /l*v `"$log-install.log`"").ExitCode
+    $exe = Join-Path $env:LOCALAPPDATA 'Programs\TradeCraft\tradecraft.exe'
+    $r.Version = (& $exe -version | Out-String).Trim()
+    $r.Entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction Ignore |
+        Where-Object { $_.GetValue('DisplayName') -eq 'TradeCraft' }).Count
+    $r.Uninstall = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /l*v `"$log-uninstall.log`"").ExitCode
+    $r.Left = Test-Path $exe
+} catch { $r.Error = "$_" }
+$r | ConvertTo-Json | Set-Content (Join-Path $Shared 'result.json')
+'@
+$user = 'tradecraft-user'
+$password = ConvertTo-SecureString -AsPlainText -Force ('Aa1!' + [guid]::NewGuid().ToString('N'))
+New-LocalUser $user -Password $password | Out-Null
+Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user -ErrorAction Ignore # Users
+icacls $shared /grant "${user}:(OI)(CI)M" | Out-Null
+$p = Start-Process (Get-Process -Id $PID).Path -PassThru -LoadUserProfile -WorkingDirectory $shared `
+    -Credential ([pscredential]::new("$env:COMPUTERNAME\$user", $password)) `
+    -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$shared\as-user.ps1`" -Shared `"$shared`""
+$null = $p.Handle
+if (-not $p.WaitForExit(240000)) { $p.Kill() }
+Copy-Item (Join-Path $shared '*.log') $Logs -ErrorAction Ignore
+$result = Join-Path $shared 'result.json'
+Assert (Test-Path $result) 'the standard user ran the installer'
+if (Test-Path $result) {
+    Get-Content -Raw $result | Write-Host
+    $r = Get-Content -Raw $result | ConvertFrom-Json -AsHashtable
+    Assert ($r['Admin'] -eq $false) 'that user is no administrator'
+    Assert ($r['Install'] -eq 0) 'the install succeeds'
+    Assert ("$($r['Version'])".Contains($ReleaseVersion)) "the installed exe says it is $ReleaseVersion"
+    Assert ($r['Entry'] -eq 1) 'the uninstall entry is under HKCU'
+    Assert ($r['Uninstall'] -eq 0 -and $r['Left'] -eq $false) 'the uninstall succeeds'
+}
+
+if ($script:failed) { throw "FAILED: $($script:failed.Count) checks: $($script:failed -join '; ')" }
 Write-Host 'The install tests passed.'
