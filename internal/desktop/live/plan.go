@@ -39,7 +39,9 @@ var binanceIntervals = map[string]string{
 const (
 	spotHost1   = "wss://stream.binance.com:9443/ws/"
 	spotHost2   = "wss://data-stream.binance.vision/ws/"
-	futuresHost = "wss://fstream.binance.com/ws/"
+	// Binance's futures klines come on the market route. The address without it still opens and takes a
+	// SUBSCRIBE, and sends nothing (checked on 2026-12-15).
+	futuresHost = "wss://fstream.binance.com/market/ws/"
 )
 
 // PlanFor says how to keep symbol on tf up to date, given the provider that served its load. A socket
