@@ -211,7 +211,35 @@ func (s *Shell) toggleItems() []barItem {
 		{key: "keep", group: barToggles, b: keep, click: func() { s.setKeep(!s.shown.Keep) }},
 		s.lockItem(),
 		s.hideItem(),
+		s.syncItem(),
 	}
+}
+
+// syncItem is the globe: where new drawings are kept, set in its menu (H1). TradingView's globe sits in the
+// column's toggles; its click opens the menu here, and is the mode's tooltip (P until [A]).
+func (s *Shell) syncItem() barItem {
+	b := s.bar.button("sync")
+	mode := s.drawingsSync()
+	b.Icon, b.On = icons.Globe, mode != syncOff
+	name := map[string]string{syncOff: "New drawings: not synced", syncLayout: "New drawings: synced in layout",
+		syncGlobal: "New drawings: synced globally"}[mode]
+	b.Tip = kit.Tip{Name: name, Desc: "Where new drawings are kept: on this chart, on every chart of the symbol in the layout, or on every layout."}
+	b.ArrowTip, b.Open = kit.Tip{Name: "Sync drawings"}, s.barMenuOpen("sync")
+	open := func() { s.toggleBarMenu("sync", false, s.syncRows) }
+	return barItem{key: "sync", group: barToggles, b: b, click: open, arrow: open}
+}
+
+// syncRows is the globe's menu: the three modes, the one in use checked.
+func (s *Shell) syncRows() ([]kit.MenuItem, []barMenuRow) {
+	on := scopeGlobal
+	switch s.drawingsSync() {
+	case syncOff:
+		on = scopeChart
+	case syncLayout:
+		on = scopeLayout
+	}
+	set := func(mode string) func() { return func() { s.setDrawingsSync(mode) } }
+	return syncRowsOf(on), []barMenuRow{{pick: set(syncOff)}, {pick: set(syncLayout)}, {pick: set(syncGlobal)}}
 }
 
 // The rows below marked (P) are the drawing-tools spec's section 3 as written: what Lock, Hide and Remove do
@@ -321,10 +349,10 @@ func (s *Shell) keptByRemove(list []state.Drawing, uids []string) []state.Drawin
 	return keptByRemoveAll(list, s.removeLocked(), lockAll, uids)
 }
 
-// paneIndicatorsOf is the indicators of st's pane on screen.
-func paneIndicatorsOf(st *state.State) []state.Indicator {
-	if p := activePane(st); p >= 0 {
-		return st.Panes[p].Indicators
+// paneIndicators is the indicators of the pane of the chart the shell works on, in its layout in st.
+func (s *Shell) paneIndicators(st *state.State) []state.Indicator {
+	if p := paneIn(st, s.layoutID, s.shown.Pane); p != nil {
+		return p.Indicators
 	}
 	return nil
 }
@@ -336,32 +364,31 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 	var changes []drawings.Change
 	var others map[string][]drawings.Change
 	var inds *removedIndicators
+	var scopes map[string]drawScope
+	p := s.shown.Pane
 	s.update(func(st *state.State) {
-		before, _ := drawingsOf(st, sym)
+		before, was, _ := s.readDrawings(st, p, sym)
+		scopes = was
 		defer func() { // the symbol's drawings that this update took, also with their indicator
-			after, _ := drawingsOf(st, sym)
+			after, _, _ := s.readDrawings(st, p, sym)
 			changes = drawings.Diff(before, after)
 		}()
 		if drawingsToo {
-			list, _ := drawingsOf(st, sym)
-			after := s.keptByRemove(list, uidsOf(paneIndicatorsOf(st)))
-			if cs := drawings.Diff(list, after); len(cs) > 0 {
-				if st.Drawings == nil {
-					st.Drawings = state.NewOrdered[[]state.Drawing]()
-				}
-				st.Drawings.Set(sym, after)
+			after := s.keptByRemove(before, uidsOf(s.paneIndicators(st)))
+			if cs := drawings.Diff(before, after); len(cs) > 0 {
+				s.writeDrawings(st, p, sym, after, nil)
 			}
 		}
 		if !indicatorsToo {
 			return
 		}
 		r := &removedIndicators{}
-		if p := activePane(st); p >= 0 && len(st.Panes[p].Indicators) > 0 {
-			r.Inds = cloneIndicators(st.Panes[p].Indicators)
+		if inds := s.paneIndicators(st); len(inds) > 0 {
+			r.Inds = cloneIndicators(inds)
 			for i := range r.Inds {
 				r.At = append(r.At, i)
 			}
-			st.Panes[p].Indicators = []state.Indicator{}
+			s.editPane(st, s.shown.Pane, func(p *state.Pane) { p.Indicators = []state.Indicator{} })
 		}
 		// The volume is an indicator on tradingview.com, which Remove counts and takes (the comparison of
 		// 2026-12-09); the state keeps it as settings.volume.
@@ -384,7 +411,11 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 			inds = r
 		}
 		// The drawings in the removed indicators' panes go with them, on every symbol.
-		_, others = paneDrawingsGone(st, uidsOf(r.Inds), sym)
+		var gone map[string]drawScope
+		_, others, gone = s.paneDrawingsGone(st, uidsOf(r.Inds), sym)
+		for id, sc := range gone {
+			scopes[id] = sc
+		}
 	})
 	if len(changes) == 0 && inds == nil {
 		return
@@ -397,7 +428,7 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		label = "remove all drawings and indicators"
 	}
 	// The selection goes with its drawing when the sync shows the list (showDrawings).
-	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Others: others, Indicators: inds}
+	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Others: others, Indicators: inds, Scopes: scopes}
 	if len(changes) == 0 {
 		e.Symbol = "" // the pane's indicators belong to no symbol
 	}
@@ -417,7 +448,7 @@ func counted(n int, one string) string {
 func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	removeLocked := s.removeLocked()
 	var list []state.Drawing
-	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
+	s.cfg.State.View(func(st *state.State) { list, _, _ = s.readDrawings(st, s.shown.Pane, s.shown.Symbol) })
 	nd := len(list) - len(s.keptByRemove(list, uidsOf(s.shown.Indicators)))
 	ni := len(s.shown.Indicators)
 	if s.shown.Volume || s.studies.volumeRow {

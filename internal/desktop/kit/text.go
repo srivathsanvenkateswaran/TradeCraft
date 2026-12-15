@@ -31,6 +31,7 @@ const (
 	Large                     // 16 sp: a symbol in symbol search's rows
 	Badge                     // 8 sp, bold: a pill with a word in capitals, such as a symbol's type
 	Heavy                     // 14 sp, semi-bold: the name in the head of TradingView's side panel
+	Ten                       // 10 sp: the Save button's second line, which marks unsaved changes
 
 	// The kit's own widgets draw with these.
 	heading // 20 sp, semi-bold: a dialog's title
@@ -63,6 +64,8 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight, size = font.Bold, 8
 	case Heavy:
 		f.Weight, size = font.SemiBold, 14
+	case Ten:
+		size = 10
 	case heading:
 		f.Weight, size = font.SemiBold, 20
 	case lead:

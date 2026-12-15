@@ -37,3 +37,19 @@ func TestSetReplayMigrates(t *testing.T) {
 		t.Errorf("the migration's layout is %+v", l)
 	}
 }
+
+// Save and Don't save keep the entry's replay: a draft has none of its own, and one a file has is ignored.
+func TestSaveAndDiscardKeepTheReplay(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		st := parse(t, strings.Replace(two, `"opened":5}`, `"opened":5,"replay":{"at":3},"draft":{"layout":"2h","replay":{"at":99}}}`, 1))
+		if keep {
+			Save(st, "A", at)
+		} else {
+			Discard(st, "A")
+		}
+		l, _ := st.Layouts.Get("A")
+		if l.Replay == nil || *l.Replay.At != 3 || l.Draft != nil {
+			t.Errorf("save %v: the replay is %+v", keep, l.Replay)
+		}
+	}
+}

@@ -36,19 +36,19 @@ func gridButton(t *testing.T, ts *testShell, id string) image.Rectangle {
 }
 
 // openLayout is the open layout as the state has it.
-func (ts *testShell) openLayout() layouts.Open {
+func (ts *testShell) openLayoutNow() layouts.Open {
 	var o layouts.Open
 	ts.store.View(func(st *state.State) { o = layouts.OpenOf(st, "") })
 	return o
 }
 
-// The button is in the header's right group, 38 × 38, before Settings and its separator (31.1).
+// The button is in the header's right group, 38 × 38, before Save, Manage layouts, a separator and Settings (31.1).
 func TestTheLayoutButtonIsInTheRightGroup(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.w.Frame()
 	r := ts.headerItemRect("layout")
 	settings := button(t, ts.w, settingsName)
-	if r.Dx() != 38 || r.Dy() != 38 || r.Max.X != settings.Min.X-separatorWidth {
+	if r.Dx() != 38 || r.Dy() != 38 || r.Max.X != ts.headerItemRect("save").Min.X || ts.headerItemRect("layouts").Max.X != settings.Min.X-separatorWidth {
 		t.Errorf("Layout setup at %v, Settings at %v", r, settings)
 	}
 	if got := button(t, ts.w, "Layout setup"); got != r {
@@ -157,7 +157,7 @@ func TestPickingAGridWritesOnce(t *testing.T) {
 	if ts.host.IsOpen(&ts.gridMenu.popup) {
 		t.Error("the menu stayed open after a pick")
 	}
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if o.Grid != "2h" || len(o.Panes) != 2 {
 		t.Fatalf("the layout is %q with %d panes", o.Grid, len(o.Panes))
 	}
@@ -194,7 +194,7 @@ func TestTheSyncSwitchesWrite(t *testing.T) {
 			t.Errorf("%s: %d updates", row.flag, *n)
 		}
 	}
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if s := o.Sync; !s.Symbol || !s.Interval || s.Crosshair || !s.Time || !s.DateRange {
 		t.Errorf("the layout's sync is %+v", s)
 	}
@@ -212,7 +212,7 @@ func TestTheSyncSwitchesWrite(t *testing.T) {
 	}
 	ts.w.Click(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
 	ts.w.Frame()
-	if !ts.openLayout().Sync.Crosshair {
+	if !ts.openLayoutNow().Sync.Crosshair {
 		t.Error("a click on Crosshair didn't turn it on")
 	}
 }

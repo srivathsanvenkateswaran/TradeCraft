@@ -197,6 +197,9 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 	return true
 }
 
+// SameLayout reports whether a and b are written as the same JSON.
+func SameLayout(a, b Layout) bool { return sameLayout(a, b) }
+
 func sameLayout(a, b Layout) bool {
 	c := recordCodec[Layout]()
 	x, y := &writer{}, &writer{}

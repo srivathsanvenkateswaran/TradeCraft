@@ -94,8 +94,8 @@ func TestHeaderItemsInTheirGroups(t *testing.T) {
 	if layout.Max.X != settings.Min.X-separatorWidth || layout.Dx() != 38 {
 		t.Errorf("the right group's last at %v, want a separator before Settings at %v", layout, settings)
 	}
-	if setup := ts.headerItemRect("layout"); setup.Max.X != layout.Min.X {
-		t.Errorf("Layout setup at %v, want it before the test's button at %v", setup, layout)
+	if setup := ts.headerItemRect("layouts"); setup.Max.X != layout.Min.X {
+		t.Errorf("Manage layouts at %v, want it before the test's button at %v", setup, layout)
 	}
 }
 

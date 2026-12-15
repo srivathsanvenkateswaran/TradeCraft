@@ -492,7 +492,7 @@ func (s *Shell) writeReplay(id string, r *state.ReplayState) {
 // savedReplay is the open layout's replay, nil when it has none.
 func (s *Shell) savedReplay() *state.ReplayState {
 	var r *state.ReplayState
-	s.cfg.State.View(func(st *state.State) { r = layouts.OpenOf(st, "").Replay })
+	s.cfg.State.View(func(st *state.State) { r = layouts.OpenOf(st, s.layoutID).Replay })
 	return r
 }
 
@@ -505,7 +505,7 @@ func (s *Shell) syncReplay() {
 	var id string
 	var saved *state.ReplayState
 	s.cfg.State.View(func(st *state.State) {
-		o := layouts.OpenOf(st, "")
+		o := layouts.OpenOf(st, s.layoutID)
 		id, saved = o.ID, o.Replay
 		rp.syncAll = st.Settings != nil && st.Settings.SyncReplay != nil && *st.Settings.SyncReplay
 	})
@@ -520,21 +520,10 @@ func (s *Shell) syncReplay() {
 		if rp.layoutID == "" { // the first layout edit made the Unnamed layout: the same charts
 			rp.layoutID = id
 		} else {
-			old, rec := rp.layoutID, (*state.ReplayState)(nil)
-			if rp.has {
-				rec = s.replayRecord(rp.sess.Playing)
-				if rp.known && replayKey(rec) == rp.saved {
-					rec = nil // the layout has it as it is
-				}
-			}
+			// The shell opened, created or copied into another layout, which wrote the old one's replay in that
+			// same update (replayLeaving), or its layout was deleted elsewhere.
 			rp.layoutID, rp.saved, rp.known = id, "", false
 			s.endReplay()
-			rp.later = append(rp.later, func() {
-				if rec != nil {
-					now := s.cfg.Now()
-					s.update(func(st *state.State) { layouts.SetReplay(st, old, now, rec) })
-				}
-			})
 			if saved != nil {
 				s.resumeReplay(saved)
 			}
@@ -560,6 +549,22 @@ func (s *Shell) syncReplay() {
 			}
 		})
 	}
+}
+
+// replayLeaving writes the replay of the layout the shell is leaving into st, in the update that opens,
+// creates or copies into another (H2: leaving the layout saves the replay), unless the layout has it as it is.
+// It runs inside that update, before the shell is bound to the other layout.
+func (s *Shell) replayLeaving(st *state.State, now time.Time) {
+	rp := &s.rp
+	if !rp.has || s.layoutID == "" {
+		return
+	}
+	rec := s.replayRecord(rp.sess.Playing)
+	if rp.known && replayKey(rec) == rp.saved && rp.layoutID == s.layoutID {
+		return
+	}
+	layouts.SetReplay(st, s.layoutID, now, rec)
+	rp.saved, rp.known = replayKey(rec), true
 }
 
 // closeReplay writes the replay as it is when the window closes (H2).

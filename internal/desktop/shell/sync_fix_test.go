@@ -259,7 +259,7 @@ func TestADoubleClickOnTheWatchlistSetsEveryChart(t *testing.T) {
 	ts2.w.Click(centre(r))
 	ts2.w.Frame()
 	waitForAll(t, ts2)
-	for i, p := range ts2.openLayout().Panes {
+	for i, p := range ts2.openLayoutNow().Panes {
 		if p.Symbol == nil || ticker(*p.Symbol) != "SPY" {
 			t.Errorf("pane %d has %v after a double click on SPY", i, p.Symbol)
 		}

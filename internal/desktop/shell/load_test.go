@@ -33,9 +33,13 @@ func waitForCall(t *testing.T, ts *testShell, c candleCall) {
 }
 
 // patch is a change from a browser tab: the server's PATCH of the state.
+//
+// It is today's browser version's PATCH, which names the layout it loaded, the open one, in its header.
 func patch(t *testing.T, ts *testShell, key, js string) {
 	t.Helper()
-	if err := ts.store.Patch("http", map[string]json.RawMessage{key: json.RawMessage(js)}); err != nil {
+	var open string
+	ts.store.View(func(st *state.State) { open, _ = st.OpenLayoutID() })
+	if err := ts.store.PatchFrom("http", open, map[string]json.RawMessage{key: json.RawMessage(js)}); err != nil {
 		t.Fatal(err)
 	}
 }

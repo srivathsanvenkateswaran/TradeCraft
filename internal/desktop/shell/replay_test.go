@@ -73,7 +73,7 @@ func (ts *testShell) cutOf(k int) (int64, bool) {
 // savedReplay is the open layout's replay as the store has it.
 func (ts *testShell) savedReplay() *state.ReplayState {
 	var r *state.ReplayState
-	ts.store.View(func(st *state.State) { r = layouts.OpenOf(st, "").Replay })
+	ts.store.View(func(st *state.State) { r = layouts.OpenOf(st, ts.layoutID).Replay })
 	return r
 }
 
@@ -412,16 +412,20 @@ func TestAGridWithoutTheReplayingChartEndsTheReplay(t *testing.T) {
 	}
 }
 
-// Leaving a layout whose replay is paused, and written as it is, writes nothing more for it.
+// Opening another layout while the replay is paused, and written as it is, writes nothing more for it.
 func TestLeavingAPausedReplayWritesNothingMore(t *testing.T) {
-	ts := replayShell(t, twoLayouts, nil)
+	ts := replayShell(t, replayLayouts, nil)
 	ts.startAt(0, 300)
+	var before *state.ReplayState
+	ts.store.View(func(st *state.State) { before = layouts.OpenOf(st, "A").Replay })
 	writes := ts.replayWrites(t)
-	ts.store.Update("test", func(st *state.State) { id := "B"; st.LayoutID = &id })
+	ts.openLayout("B")
 	ts.w.Frame()
 	waitForAll(t, ts)
-	if *writes != 0 { // the other window's write is of layoutId alone
-		t.Errorf("%d writes of the layouts", *writes)
+	var after *state.ReplayState
+	ts.store.View(func(st *state.State) { after = layouts.OpenOf(st, "A").Replay })
+	if *writes != 1 || replayKey(after) != replayKey(before) { // opening B, and nothing more
+		t.Errorf("%d updates of the layouts, A's replay %+v from %+v", *writes, after, before)
 	}
 }
 
@@ -492,19 +496,23 @@ func TestAReplayIsSavedWhenPaused(t *testing.T) {
 	}
 }
 
-const twoLayouts = `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"layoutId":"A","layouts":{` +
+const replayLayouts = `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"layoutId":"A","layouts":{` +
 	`"A":{"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0},` +
 	`"B":{"layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0}}}`
 
 func TestLeavingTheLayoutSavesIt(t *testing.T) {
-	ts := replayShell(t, twoLayouts, nil)
+	ts := replayShell(t, replayLayouts, nil)
 	ts.startAt(0, 300)
 	ts.togglePlay()
 	ts.w.Frame()
 	ts.w.Advance(3 * time.Second)
 	at := ts.rp.sess.At
-	// Another window opens B.
-	ts.store.Update("test", func(st *state.State) { id := "B"; st.LayoutID = &id })
+	// Opening B writes A's replay in the same update.
+	writes := ts.replayWrites(t)
+	ts.openLayout("B")
+	if *writes != 1 {
+		t.Errorf("opening B took %d updates", *writes)
+	}
 	ts.w.Frame()
 	waitForAll(t, ts)
 	var a *state.ReplayState
@@ -517,9 +525,20 @@ func TestLeavingTheLayoutSavesIt(t *testing.T) {
 	}
 }
 
+// A window is bound to its layout: another window opening another layout leaves its replay as it is.
+func TestAnotherWindowsLayoutLeavesTheReplay(t *testing.T) {
+	ts := replayShell(t, replayLayouts, nil)
+	at := ts.startAt(0, 300)
+	ts.store.Update("test", func(st *state.State) { id := "B"; st.LayoutID = &id })
+	ts.w.Frame()
+	if !ts.rp.has || ts.rp.sess.At != at || ts.savedReplay() == nil {
+		t.Errorf("another window's layout ended the replay: has %v", ts.rp.has)
+	}
+}
+
 func TestReopeningTheLayoutResumesPaused(t *testing.T) {
 	at := replay.End(openBars[250].Time, "1h")
-	js := strings.Replace(twoLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
+	js := strings.Replace(replayLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
 	ts := replayShell(t, js, nil)
 	waitReplay(t, ts)
 	if !ts.rp.has || ts.rp.sess.Playing || ts.rp.sess.At != at {
@@ -550,7 +569,7 @@ func TestJumpToRealTimeRemovesIt(t *testing.T) {
 // still takes it out of the layout.
 func TestJumpToRealTimeRemovesAResumedPlayingReplay(t *testing.T) {
 	at := replay.End(openBars[300].Time, "1h")
-	js := strings.Replace(twoLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
+	js := strings.Replace(replayLayouts, `"active":0},"B"`, `"active":0,"replay":{"at":`+itoa(at)+`,"mode":"one","chart":0,"playing":true}},"B"`, 1)
 	ts := replayShell(t, js, nil)
 	waitReplay(t, ts)
 	if !ts.rp.has || ts.rp.sess.Playing {

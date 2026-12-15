@@ -26,7 +26,18 @@ const (
 	menuUnlock   = "Unlock"
 	menuRemove   = "Remove"
 	menuSettings = "Settings…"
+	menuSync     = "Sync"
 )
+
+// syncRowsOf is the rows of the scopes, in the drawing's Sync submenu and the globe's menu, with the one
+// checked that on is (P until [A]: TradingView's words for them weren't read signed in).
+func syncRowsOf(on drawScope) []kit.MenuItem {
+	rows := []kit.MenuItem{{Label: "Don't sync"}, {Label: "Sync in layout"}, {Label: "Sync globally"}}
+	for i := range rows {
+		rows[i].Radio, rows[i].Checked = true, drawScope(i) == on
+	}
+	return rows
+}
 
 // openDrawingMenu opens drawing id's menu at at, a place in the chart in px.
 func (s *Shell) openDrawingMenu(id string, at image.Point) {
@@ -45,6 +56,8 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 		{Label: lock},
 		{Label: menuRemove, Keys: kit.Shortcut{Key: string(key.NameDeleteBackward)}},
 		{},
+		{Label: menuSync, Sub: syncRowsOf(s.drawingScope(id))},
+		{},
 		{Label: menuSettings},
 	}}
 	p := s.rect.Min.Add(at)
@@ -54,6 +67,13 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 // drawMenuEvents does what a row of the menu was picked for.
 func (s *Shell) drawMenuEvents(gtx layout.Context) {
 	m := &s.dmenu
+	for {
+		_, sub, ok := m.menu.SubPicked(gtx)
+		if !ok {
+			break
+		}
+		s.setDrawingScope(s.slot, m.id, drawScope(sub))
+	}
 	for {
 		i, ok := m.menu.Picked(gtx)
 		if !ok {

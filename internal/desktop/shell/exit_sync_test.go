@@ -11,7 +11,7 @@ import (
 func TestExitSync(t *testing.T) {
 	ts := gridShell(t, fourCharts)
 	flags := func() [5]bool {
-		f := ts.openLayout().Sync
+		f := ts.openLayoutNow().Sync
 		return [5]bool{f.Symbol, f.Interval, f.Crosshair, f.Time, f.DateRange}
 	}
 	if got := flags(); got != [5]bool{false, false, true, false, false} {
@@ -91,11 +91,11 @@ func TestExitSync(t *testing.T) {
 	// A shell on the same store has the switches and the tags as they were left.
 	want := flags()
 	again := gridShell(t, string(ts.store.Raw()))
-	f := again.openLayout().Sync
+	f := again.openLayoutNow().Sync
 	if got := [5]bool{f.Symbol, f.Interval, f.Crosshair, f.Time, f.DateRange}; got != want || want != [5]bool{false, false, false, true, false} {
 		t.Errorf("reloaded switches %v, were %v", got, want)
 	}
-	o := again.openLayout()
+	o := again.openLayoutNow()
 	for i, tag := range []bool{false, false, true, true} {
 		if got := o.Panes[i].SyncGroup != nil && *o.Panes[i].SyncGroup == "🔵"; got != tag {
 			t.Errorf("reloaded: chart %d tagged %v, want %v", i, got, tag)

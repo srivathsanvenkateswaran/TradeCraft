@@ -401,3 +401,17 @@ func TestNewPaneTakesActivesSymbolAndIntervalAndFirstsIndicators(t *testing.T) {
 		t.Errorf("a pane from nothing is %+v", p)
 	}
 }
+
+func TestAnEditThatChangesNothingWritesNothing(t *testing.T) {
+	for _, autosave := range []bool{true, false} {
+		st := parse(t, two)
+		st.Settings = &state.Settings{Autosave: ptr(autosave)}
+		before := text(t, st)
+		if id := Edit(st, "B", at, func(l *state.Layout) { l.Panes[0].Symbol = ptr("B1") }); id != "B" {
+			t.Errorf("autosave %v: the edit returned %q", autosave, id)
+		}
+		if text(t, st) != before {
+			t.Errorf("autosave %v: an edit that changed nothing wrote\n%s", autosave, text(t, st))
+		}
+	}
+}

@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"tradecraft/internal/desktop/layouts"
 )
 
 //go:embed dist
@@ -82,7 +84,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch name := r.URL.Path; {
-	case name == "/app" || name == "/app/":
+	case name == "/app" || name == "/app/" || chartPage(name):
 		h.file(w, r, "index.html", "text/html; charset=utf-8")
 	case name == "/app/app.wasm":
 		h.program(w, r)
@@ -91,6 +93,16 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		notFound(w)
 	}
+}
+
+// chartPage is whether path is a layout's page, /app/chart/<id>/ with or without its last slash (decision 24):
+// the page itself, which reads the id from its address. An id is 1 to 32 letters and digits.
+func chartPage(path string) bool {
+	id, ok := strings.CutPrefix(path, "/app/chart/")
+	if !ok {
+		return false
+	}
+	return layouts.ValidID(strings.TrimSuffix(id, "/"))
 }
 
 func notFound(w http.ResponseWriter) {

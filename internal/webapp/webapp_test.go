@@ -222,3 +222,21 @@ func TestTheCommittedPageHasItsParts(t *testing.T) {
 		}
 	}
 }
+
+func TestTheChartPathServesThePage(t *testing.T) {
+	h := Handler(files())
+	for _, target := range []string{"/app/chart/AbCd1234/", "/app/chart/AbCd1234", "/app/chart/AbCd1234/?symbol=X"} {
+		if w := get(h, target); w.Code != 200 || !strings.Contains(w.Body.String(), "<title>TradeCraft") || w.Header().Get("Content-Security-Policy") != Policy {
+			t.Errorf("%s: %d %q", target, w.Code, w.Body.String())
+		}
+	}
+	for _, target := range []string{"/app/chart/../x", "/app/chart/", "/app/chart/a-b/", "/app/chart/ab/cd", "/app/chart/" + strings.Repeat("a", 33)} {
+		r := httptest.NewRequest("GET", "/app", nil)
+		r.URL.Path = target // as a server gives it: not cleaned
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 404 {
+			t.Errorf("%s: %d", target, w.Code)
+		}
+	}
+}

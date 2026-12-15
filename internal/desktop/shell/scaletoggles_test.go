@@ -221,7 +221,7 @@ func TestScaleFromTheState(t *testing.T) {
 		{`{"scale":"dollars"}`, scale.Normal, false},
 		{`{"scale":7,"inverted":0}`, scale.Normal, false},
 	} {
-		v := viewOf(parse(t, `{"panes":[`+tc.pane+`]}`))
+		v := viewOf(parse(t, `{"panes":[`+tc.pane+`]}`), "")
 		if v.mode() != tc.mode || v.Inverted != tc.inverted {
 			t.Errorf("%s: mode %v, inverted %v; want %v and %v", tc.pane, v.mode(), v.Inverted, tc.mode, tc.inverted)
 		}

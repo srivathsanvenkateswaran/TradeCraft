@@ -41,6 +41,7 @@ import (
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/state"
 )
 
 // loadTimeout bounds one chart load; 50 pages of 1m bars take 10 to 15 s.
@@ -65,7 +66,18 @@ type Config struct {
 	// Initial is the chart that a page's address asks for, "" for what it leaves out: New puts it in the
 	// state, as if it had been chosen, when the state has another. The interval may be spelled in any way
 	// that the change-interval box takes, tradingview.com's "240" and "D" among them.
-	Initial struct{ Symbol, TF string }
+	//
+	// Layout is the layout id of a page's address /app/chart/<id>/, "" for none: the shell is bound to it, and
+	// it is opened, when the state has it.
+	Initial struct{ Symbol, TF, Layout string }
+	// OnAddress is told the page's address when the layout its shell shows isn't the one the address names:
+	// "/app/chart/<id>/", or "/app/" for a state without layouts. The page shows it with history.replaceState.
+	// nil on the desktop.
+	OnAddress func(path string)
+	// LayoutID is the layout this shell shows and edits: a desktop tab's (PR 11). "" is the one open when it
+	// starts (the state's layoutId); the shell is bound to it from then on, and only opening another layout
+	// in this shell rebinds it (layoutbook.go).
+	LayoutID string
 	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
@@ -100,6 +112,10 @@ type Shell struct {
 	active  int
 	slotSeq uint64
 	depth   int // how many withins are running
+	// layoutID is the layout the shell is bound to: the one it shows and edits, "" while the state has no
+	// layouts (layoutbook.go). book is the layouts' menu and dialogs.
+	layoutID string
+	book     book
 	// queue runs the charts' loads, four at a time (loadqueue.go); maximized is the chart that fills the grid's
 	// place, nil for none (splitter.go).
 	queue     loadQueue
@@ -125,8 +141,9 @@ type Shell struct {
 	told       toldTitle  // title.go
 	titleQuote titleQuote // title.go
 	titlePrice titlePrice // title.go
-	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
-	badInitial string
+	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none, and
+	// badLayout the one about its layout.
+	badInitial, badLayout string
 
 	// themeShown is the theme that ShowTheme asks for instead of the state's (showtheme.go).
 	themeShown shownTheme
@@ -209,6 +226,7 @@ func New(cfg Config) *Shell {
 		cfg.OpenURL = func(string) {}
 	}
 	s := &Shell{cfg: cfg, prefs: openPrefs(cfg.Prefs)}
+	cfg.State.View(func(st *state.State) { s.layoutID = boundLayout(st, cfg.LayoutID) })
 	s.onDigit(s.typedInterval) // a digit or "," opens the change-interval box
 	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
 	// system's fonts.
@@ -231,8 +249,10 @@ func New(cfg Config) *Shell {
 	s.initDesktopSettings()
 	s.initLayoutMenu()
 	s.initReplay()
+	s.initSaveButton()
 	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
+	s.openInitialLayout()
 	s.openInitial()
 	if !s.synced {
 		s.sync() // the theme, and the first load
@@ -261,9 +281,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		if s.applyLoad() {
 			s.loading = false
 			s.loaded = true
-			if s.badInitial != "" {
-				s.Toast(s.badInitial, kit.Failure, 0)
-				s.badInitial = ""
+			for _, bad := range []*string{&s.badLayout, &s.badInitial} {
+				if *bad != "" {
+					s.Toast(*bad, kit.Failure, 0)
+					*bad = ""
+				}
 			}
 		}
 	})
@@ -274,6 +296,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		s.applyLive(gtx)
 		s.takeStudies()
+		s.giveHeights()
 		s.chart.Loading = s.loading
 		s.showSyncIcon()
 	})

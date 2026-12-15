@@ -873,6 +873,7 @@ func TestTheBrowserReadsWhatTheShellWrites(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(ts.store.Raw()), uid, newUIDInFile)), &st); err != nil {
 		t.Fatal(err)
 	}
+	dropLayouts(st)
 	labels := map[string]string{}
 	for _, s := range ts.chart.Studies() {
 		id := s.ID
