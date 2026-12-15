@@ -169,36 +169,39 @@ func Earnings(ctx context.Context, days float64) []Earning {
 		return []Earning{}
 	}
 	ctx = context.WithoutCancel(ctx)
-	return perDay(calendarDays(days), func(date string) ([]Earning, error) {
-		return cached("earnings:"+date, 30*time.Minute, func() ([]Earning, error) {
-			j, err := getJSON(ctx, NasdaqAPI+"/api/calendar/earnings?date="+date, providers.NQ)
+	return perDay(calendarDays(days), func(date string) ([]Earning, error) { return earningsOn(ctx, date) })
+}
+
+// earningsOn is the companies Nasdaq lists as reporting on date (YYYY-MM-DD).
+func earningsOn(ctx context.Context, date string) ([]Earning, error) {
+	return cached("earnings:"+date, 30*time.Minute, func() ([]Earning, error) {
+		j, err := getJSON(ctx, NasdaqAPI+"/api/calendar/earnings?date="+date, providers.NQ)
+		if err != nil {
+			return nil, err
+		}
+		return rowsOf(opt(j, "data", "rows"), func(r any) (Earning, error) {
+			f, err := fields(r, "symbol", "name", "time", "marketCap", "epsForecast", "fiscalQuarterEnding", "lastYearEPS")
 			if err != nil {
-				return nil, err
+				return Earning{}, err
 			}
-			return rowsOf(opt(j, "data", "rows"), func(r any) (Earning, error) {
-				f, err := fields(r, "symbol", "name", "time", "marketCap", "epsForecast", "fiscalQuarterEnding", "lastYearEPS")
-				if err != nil {
-					return Earning{}, err
-				}
-				when := "Time not given"
-				switch f[2] {
-				case "time-pre-market":
-					when = "Before the open"
-				case "time-after-hours":
-					when = "After the close"
-				}
-				return Earning{
-					Date:        date,
-					Symbol:      "US:" + toString(f[0]),
-					Ticker:      f[0],
-					Name:        f[1],
-					When:        when,
-					MarketCap:   num(f[3]),
-					EPSForecast: or(f[4], ""),
-					Quarter:     or(f[5], ""),
-					LastYearEPS: or(f[6], ""),
-				}, nil
-			})
+			when := "Time not given"
+			switch f[2] {
+			case "time-pre-market":
+				when = "Before the open"
+			case "time-after-hours":
+				when = "After the close"
+			}
+			return Earning{
+				Date:        date,
+				Symbol:      "US:" + toString(f[0]),
+				Ticker:      f[0],
+				Name:        f[1],
+				When:        when,
+				MarketCap:   num(f[3]),
+				EPSForecast: or(f[4], ""),
+				Quarter:     or(f[5], ""),
+				LastYearEPS: or(f[6], ""),
+			}, nil
 		})
 	})
 }
@@ -224,22 +227,25 @@ func Dividends(ctx context.Context, days float64) []Dividend {
 		return []Dividend{}
 	}
 	ctx = context.WithoutCancel(ctx)
-	return perDay(calendarDays(days), func(date string) ([]Dividend, error) {
-		return cached("dividends:"+date, 30*time.Minute, func() ([]Dividend, error) {
-			j, err := getJSON(ctx, NasdaqAPI+"/api/calendar/dividends?date="+date, providers.NQ)
+	return perDay(calendarDays(days), func(date string) ([]Dividend, error) { return dividendsOn(ctx, date) })
+}
+
+// dividendsOn is the stocks Nasdaq lists as going ex-dividend on date (YYYY-MM-DD).
+func dividendsOn(ctx context.Context, date string) ([]Dividend, error) {
+	return cached("dividends:"+date, 30*time.Minute, func() ([]Dividend, error) {
+		j, err := getJSON(ctx, NasdaqAPI+"/api/calendar/dividends?date="+date, providers.NQ)
+		if err != nil {
+			return nil, err
+		}
+		return rowsOf(opt(j, "data", "calendar", "rows"), func(r any) (Dividend, error) {
+			f, err := fields(r, "symbol", "companyName", "dividend_Ex_Date", "payment_Date", "record_Date", "dividend_Rate", "indicated_Annual_Dividend")
 			if err != nil {
-				return nil, err
+				return Dividend{}, err
 			}
-			return rowsOf(opt(j, "data", "calendar", "rows"), func(r any) (Dividend, error) {
-				f, err := fields(r, "symbol", "companyName", "dividend_Ex_Date", "payment_Date", "record_Date", "dividend_Rate", "indicated_Annual_Dividend")
-				if err != nil {
-					return Dividend{}, err
-				}
-				return Dividend{
-					Date: date, Symbol: "US:" + toString(f[0]), Ticker: f[0], Name: f[1],
-					ExDate: f[2], PayDate: f[3], RecordDate: f[4], Amount: f[5], Annual: f[6],
-				}, nil
-			})
+			return Dividend{
+				Date: date, Symbol: "US:" + toString(f[0]), Ticker: f[0], Name: f[1],
+				ExDate: f[2], PayDate: f[3], RecordDate: f[4], Amount: f[5], Annual: f[6],
+			}, nil
 		})
 	})
 }

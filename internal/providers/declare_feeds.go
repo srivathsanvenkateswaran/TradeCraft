@@ -75,8 +75,10 @@ func alpacaDeclare(p Plan) Declaration {
 		fresh = series.Freshness{Kind: series.Live, Venue: strings.ToUpper(f)}
 	}
 	return Declaration{
-		Name:        "Alpaca",
-		Serves:      []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue}},
+		Name: "Alpaca",
+		Serves: []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue},
+			// Benzinga's headlines, after Finnhub's company news.
+			{Class: USStock, Kind: News, Fresh: series.Freshness{Kind: series.Live}, Rank: 20}},
 		Limits:      []Limit{{Per: time.Minute, N: 150, Burst: 50, PerKey: true}}, // 200 REST calls a minute
 		Interactive: true,
 		Rank:        10,

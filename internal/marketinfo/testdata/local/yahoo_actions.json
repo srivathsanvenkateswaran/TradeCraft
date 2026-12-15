@@ -1,0 +1,1 @@
+{"chart":{"result":[{"meta":{"symbol":"AAPL"},"timestamp":[1704067200],"events":{"dividends":{"1762732800":{"amount":0.26,"date":1762732800},"1754870400":{"amount":0.26,"date":1754870400}},"splits":{"1598832000":{"date":1598832000,"numerator":4,"denominator":1,"splitRatio":"4:1"}}},"indicators":{"quote":[{}]}}],"error":null}}

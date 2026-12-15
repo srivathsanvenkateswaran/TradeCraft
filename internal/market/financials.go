@@ -26,6 +26,8 @@ type MetricSeries struct {
 	Period string           `json:"period"`
 	Points []MetricPoint    `json:"points"`
 	Fresh  series.Freshness `json:"fresh,omitzero"`
+	// Missing says why there are no points: the only source of report dates is SEC EDGAR, which needs a contact.
+	Missing *Missing `json:"missing,omitempty"`
 }
 
 // Statement is an income statement, a balance sheet or a cash flow, a column per period, the newest first.

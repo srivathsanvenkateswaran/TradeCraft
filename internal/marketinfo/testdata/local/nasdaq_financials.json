@@ -1,0 +1,4 @@
+{"data":{"incomeStatementTable":{"headers":{"value1":"Period Ending:","value2":"9/27/2025","value3":"9/28/2024"},
+"rows":[{"value1":"Total Revenue","value2":"$416,161,000","value3":"$391,035,000"},{"value1":"Net Income","value2":"$112,010,000","value3":"--"}]},
+"balanceSheetTable":{"headers":{"value1":"Period Ending:","value2":"9/27/2025"},"rows":[{"value1":"Total Assets","value2":"$359,241,000"}]},
+"cashFlowTable":null,"financialRatiosTable":null}}
