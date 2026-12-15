@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/tabs"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -36,7 +38,9 @@ type closedTab struct {
 const closedMost = 25
 
 // label is the tab's title and whether its layout has unsaved changes, read from the state when it changed.
-// The title is the layout's name and the active chart's symbol (P until TradingView Desktop was looked at).
+// The title is TradingView Desktop's (35.5): the active chart's symbol, then its price and change, then
+// "/ " and the layout's name. The symbol is the state's until the tab's shell has told its own, with the
+// price (OnTab), which stays and is replaced as the chart's symbol changes.
 func (d *desktop) label(t *deskTab) (string, bool) {
 	gen := d.stateGen.Load() + 1
 	if t.labelGen == gen && t.labelFor == t.layout {
@@ -44,27 +48,49 @@ func (d *desktop) label(t *deskTab) (string, bool) {
 	}
 	d.state.View(func(st *state.State) {
 		o := layouts.OpenOf(st, t.layout)
-		t.title, t.name, t.unsaved = o.Name, o.Name, o.Unsaved && !o.Autosave
+		t.name, t.unsaved = o.Name, o.Unsaved && !o.Autosave
+		t.sym = ""
 		if o.Active < len(o.Panes) && o.Panes[o.Active].Symbol != nil {
 			sym := *o.Panes[o.Active].Symbol
 			if i := strings.LastIndex(sym, ":"); i >= 0 {
 				sym = sym[i+1:]
 			}
-			if sym != "" {
-				t.title += " · " + sym
-			}
+			t.sym = sym
+		}
+		t.title = t.name
+		if t.sym != "" {
+			t.title = t.sym + " / " + t.name
 		}
 	})
 	t.labelGen, t.labelFor = gen, t.layout
 	return t.title, t.unsaved
 }
 
+// tabLook is a tab as the strip draws it: the title's parts, with the quote its shell told while it is of the
+// symbol the state has.
+func (d *desktop) tabLook(t *deskTab) tabs.Tab {
+	title, unsaved := d.label(t)
+	out := tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color), Symbol: t.sym, Name: t.name}
+	if q := t.quote.Load(); q != nil && q.Symbol == t.sym {
+		out.Price, out.Change, out.Dir = q.Price, q.Change, q.Dir
+	}
+	return out
+}
+
+// tabMenuColours are the tab menu's row under the pointer and its lines in the dark theme, #2e2e2e and #4a4a4a
+// (35.5); zero, the theme's own, in the light theme, which wasn't measured.
+func tabMenuColours(th *kit.Theme) (hover, line color.NRGBA) {
+	if th.Name == theme.Light.Name {
+		return color.NRGBA{}, color.NRGBA{}
+	}
+	return theme.Hex("#2e2e2e"), theme.Hex("#4a4a4a")
+}
+
 // stripTabs is the window's tabs as the strip draws them.
 func (w *deskWindow) stripTabs() []tabs.Tab {
 	out := make([]tabs.Tab, len(w.tabs))
 	for i, t := range w.tabs {
-		title, unsaved := w.d.label(t)
-		out[i] = tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color)}
+		out[i] = w.d.tabLook(t)
 	}
 	return out
 }
@@ -83,6 +109,7 @@ func (w *deskWindow) layoutStrip(gtx layout.Context, th *kit.Theme) int {
 	if w.host.Modal() {
 		sgtx = sgtx.Disabled() // under the window's question the strip takes no click, as the shell takes none
 	}
+	w.menu.Hover, w.menu.Line = tabMenuColours(th)
 	for _, e := range w.strip.Layout(sgtx, th, w.stripTabs(), w.active, in) {
 		w.stripEvent(gtx, e)
 	}

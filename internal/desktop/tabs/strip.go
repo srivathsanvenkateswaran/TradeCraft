@@ -3,8 +3,9 @@
 // Windows, the window's own minimise, maximise and close buttons at the right. It is desktop only: the shell
 // never imports it.
 //
-// The sizes are TradingView Desktop's, read from its bundle (measurements file, section 22.2). Its colours
-// weren't read, so every colour here is a proposal (P) until the app has been looked at live.
+// The sizes are TradingView Desktop's, read from its bundle (measurements file, section 22.2) and, with the
+// dark theme's colours, measured live (35.5). The light theme's colours weren't measured and stay the
+// theme's own (P).
 package tabs
 
 import (
@@ -24,6 +25,7 @@ import (
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/nativewin"
+	"tradecraft/internal/desktop/theme"
 )
 
 // Sizes in dp. Those without (P) are TradingView Desktop's style sheet's (section 22.2).
@@ -40,25 +42,54 @@ const (
 	plusWidth     = unit.Dp(34)                     // --create-new-tab-button-width
 	dragLeast     = unit.Dp(50)                     // .draggable-area's min-width
 	captionWidth  = unit.Dp(nativewin.CaptionWidth) // .action-button
-	closeBox      = unit.Dp(18)                     // (P) the close button's box
+	closeBox      = unit.Dp(18)                     // (P) the close button's box: no tab showed one
 	closeIcon     = unit.Dp(10)                     // (P)
-	plusBox       = unit.Dp(26)                     // (P) the + button's hover fill
-	plusIcon      = unit.Dp(14)                     // (P)
-	captionIcon   = unit.Dp(12)                     // (P)
-	closeFrom     = unit.Dp(48)                     // (P) a narrower tab that isn't active has no close button
-	dragSlop      = unit.Dp(4)                      // (P) a press becomes a drag after this
-	outSlop       = unit.Dp(20)                     // (P) a tab let go this far above or below the strip leaves it
-	unsavedDot    = unit.Dp(6)                      // (P)
+	plusBox       = unit.Dp(22)                     // the + button's hover fill, in its 34 × 34 (35.5)
+	plusIcon      = unit.Dp(18)
+	captionIcon   = unit.Dp(12) // (P)
+	closeFrom     = unit.Dp(48) // (P) a narrower tab that isn't active has no close button
+	dragSlop      = unit.Dp(4)  // (P) a press becomes a drag after this
+	outSlop       = unit.Dp(20) // (P) a tab let go this far above or below the strip leaves it
+	unsavedDot    = unit.Dp(6)  // (P)
 )
 
 // captionCloseHover is the fill of the window's close button under the pointer (P: the Windows convention).
 var captionCloseHover = color.NRGBA{R: 0xe8, G: 0x11, B: 0x23, A: 0xff}
 
 // Tab is one tab as the strip draws it.
+//
+// With a Symbol the title is drawn as TradingView Desktop's: the symbol in semi-bold, a glyph for the day's
+// direction, the price, the change, and "/ Name" muted (35.5). Without, it is Title in one piece.
 type Tab struct {
 	Title   string
 	Unsaved bool        // its layout has changes that aren't saved: a dot after the title (P)
 	Color   color.NRGBA // its colour tag; zero for none
+
+	Symbol, Price, Change, Name string
+	Dir                         int // the change's direction: -1 down, 1 up, 0 none
+}
+
+// look is the strip's colours. The dark theme's are TradingView Desktop's, measured (35.5); the light theme's
+// are the theme's own (P).
+type look struct {
+	strip, active   color.NRGBA // the strip's fill, and the shown tab's
+	plusHover       color.NRGBA // the + button's fill under the pointer
+	plusIcon        color.NRGBA
+	plusIconHover   color.NRGBA
+	captionHover    color.NRGBA // a window button's fill under the pointer
+	title, nameText color.NRGBA // the symbol and price, and the layout's name
+}
+
+func lookOf(th *kit.Theme) look {
+	if th.Name == theme.Light.Name {
+		return look{strip: th.Page, active: th.Bg, plusHover: th.Hover, plusIcon: th.Text, plusIconHover: th.Text,
+			captionHover: th.Hover, title: th.Text, nameText: th.Muted}
+	}
+	return look{
+		strip: theme.Hex("#1f1f1f"), active: theme.Hex("#0f0f0f"),
+		plusHover: theme.Hex("#4a4a4a"), plusIcon: theme.Hex("#8c8c8c"), plusIconHover: theme.Hex("#dbdbdb"),
+		captionHover: theme.Hex("#3d3d3d"), title: theme.Hex("#dbdbdb"), nameText: theme.Hex("#b8b8b8"),
+	}
 }
 
 // StripKind is what a StripEvent says.
@@ -383,7 +414,8 @@ func (s *Strip) draw(gtx layout.Context, th *kit.Theme, tabs []Tab, active int, 
 	g := &s.geo
 	whole := image.Rectangle{Max: g.size}
 	defer clip.Rect(whole).Push(gtx.Ops).Pop()
-	paint.FillShape(gtx.Ops, th.Page, clip.Rect(whole).Op()) // (P)
+	lk := lookOf(th)
+	paint.FillShape(gtx.Ops, lk.strip, clip.Rect(whole).Op())
 
 	// The empty strip moves the window, where the system's title bar doesn't.
 	if !in.SystemBar {
@@ -421,7 +453,7 @@ func (s *Strip) draw(gtx layout.Context, th *kit.Theme, tabs []Tab, active int, 
 	}
 	for i := range tabs {
 		if !(s.drag.on && i == s.drag.index) {
-			s.drawTab(gtx, th, tabs, i, active, g.tabs[i], hot, hotIndex)
+			s.drawTab(gtx, th, lk, tabs, i, active, g.tabs[i], hot, hotIndex)
 		}
 	}
 	if s.drag.on && s.drag.index < len(tabs) {
@@ -429,24 +461,27 @@ func (s *Strip) draw(gtx layout.Context, th *kit.Theme, tabs []Tab, active int, 
 		x := int(s.pointer.X - s.drag.grab)
 		x = min(max(x, g.left), max(g.left, g.plus.Min.X-g.tabW))
 		off := op.Offset(image.Pt(x-g.tabs[i].Min.X, 0)).Push(gtx.Ops)
-		s.drawTab(gtx, th, tabs, i, active, g.tabs[i], partNone, 0)
+		s.drawTab(gtx, th, lk, tabs, i, active, g.tabs[i], partNone, 0)
 		off.Pop()
 	}
 
 	// The + button.
+	plusCol := lk.plusIcon
 	if hot == partPlus {
 		box := gtx.Dp(plusBox)
 		r := centred(g.plus, box, box)
-		paint.FillShape(gtx.Ops, th.Hover, clip.UniformRRect(r, gtx.Dp(tabRadius)).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, lk.plusHover, clip.UniformRRect(r, gtx.Dp(tabRadius)).Op(gtx.Ops))
+		plusCol = lk.plusIconHover
 	}
-	drawIcon(gtx, icons.Plus, plusIcon, g.plus, th.Text)
+	drawIcon(gtx, icons.Plus, plusIcon, g.plus, plusCol)
 
 	// The window's own buttons.
 	if in.Captions {
 		for i, r := range g.captions {
-			col := th.Text
+			col := lk.plusIcon
 			if hot == partMinimize+part(i) {
-				fill := th.Hover
+				col = lk.plusIconHover
+				fill := lk.captionHover
 				if i == 2 {
 					fill, col = captionCloseHover, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 				}
@@ -467,7 +502,7 @@ func (s *Strip) draw(gtx layout.Context, th *kit.Theme, tabs []Tab, active int, 
 }
 
 // drawTab paints tab i at r.
-func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, tabs []Tab, i, active int, r image.Rectangle, hot part, hotIndex int) {
+func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, lk look, tabs []Tab, i, active int, r image.Rectangle, hot part, hotIndex int) {
 	t := tabs[i]
 	isActive := i == active
 	hovered := (hot == partTab || hot == partClose) && hotIndex == i
@@ -475,7 +510,8 @@ func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, tabs []Tab, i, active
 	shape := clip.RRect{Rect: r, NW: rad, NE: rad}.Op(gtx.Ops)
 	switch {
 	case isActive:
-		paint.FillShape(gtx.Ops, th.Bg, shape) // (P) the header's colour, so that the tab joins what is under it
+		paint.FillShape(gtx.Ops, lk.active, shape)
+		s.drawFeet(gtx, lk, r)
 	case hovered:
 		paint.FillShape(gtx.Ops, th.Hover, shape) // (P)
 	}
@@ -495,26 +531,19 @@ func (s *Strip) drawTab(gtx layout.Context, th *kit.Theme, tabs []Tab, i, active
 		right = closeR.Min.X - gtx.Dp(linkGap)
 	}
 	if !(narrow && isActive) && right > left {
-		col := th.Muted // (P)
+		col := th.Muted // (P): the inactive tabs' text wasn't measured
 		if isActive {
-			col = th.Text
+			col = lk.title
 		}
 		room := right - left
 		if t.Unsaved {
 			room -= gtx.Dp(unsavedDot) + gtx.Dp(linkGap)
 		}
 		if room > 0 {
-			tgtx := gtx
-			tgtx.Constraints = layout.Constraints{Max: image.Pt(room, r.Dy())}
-			size := th.Measure(gtx, t.Title, kit.Body)
-			off := op.Offset(image.Pt(left, (r.Dy()-size.Y)/2)).Push(gtx.Ops)
-			cl := clip.Rect(image.Rectangle{Max: image.Pt(room, size.Y)}).Push(gtx.Ops)
-			d := th.Label(tgtx, t.Title, kit.Body, col)
-			cl.Pop()
-			off.Pop()
+			width := drawTitle(gtx, th, lk, t, isActive, col, image.Pt(left, 0), image.Pt(room, r.Dy()))
 			if t.Unsaved {
 				dot := gtx.Dp(unsavedDot)
-				x := left + min(d.Size.X, room) + gtx.Dp(linkGap)
+				x := left + min(width, room) + gtx.Dp(linkGap)
 				c := image.Rect(x, (r.Dy()-dot)/2, x+dot, (r.Dy()+dot)/2)
 				paint.FillShape(gtx.Ops, col, clip.Ellipse(c).Op(gtx.Ops))
 			}
@@ -548,3 +577,78 @@ func drawIcon(gtx layout.Context, ic *icons.Icon, size unit.Dp, r image.Rectangl
 	defer op.Offset(centred(r, px, px).Min).Push(gtx.Ops).Pop()
 	ic.Draw(gtx, size, col)
 }
+
+// titleGap is between the parts of a title (35.5: a space of the 13 sp text, about).
+const titleGap = unit.Dp(4)
+
+// drawTitle draws a tab's title with its top left at at, within box, and returns how wide it is. A tab with a
+// Symbol has the parts of TradingView Desktop's: the symbol in semi-bold, the change's arrow and the price,
+// the change in semi-bold, and "/ Name" in the layout name's colour (35.5); the rest is cut off at box's right.
+func drawTitle(gtx layout.Context, th *kit.Theme, lk look, t Tab, active bool, col color.NRGBA, at, box image.Point) int {
+	defer clip.Rect(image.Rectangle{Min: at, Max: at.Add(box)}).Push(gtx.Ops).Pop()
+	x := 0
+	put := func(text string, st kit.TextStyle, c color.NRGBA) {
+		if text == "" || x >= box.X {
+			return
+		}
+		size := th.Measure(gtx, text, st)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(box.X-x, box.Y)}
+		off := op.Offset(image.Pt(at.X+x, at.Y+(box.Y-size.Y)/2)).Push(gtx.Ops)
+		d := th.Label(g, text, st, c)
+		off.Pop()
+		x += d.Size.X + gtx.Dp(titleGap)
+	}
+	if t.Symbol == "" {
+		put(t.Title, kit.Body, col)
+		return max(0, x-gtx.Dp(titleGap))
+	}
+	dirCol := th.Muted
+	switch {
+	case t.Dir < 0:
+		dirCol = th.Down
+	case t.Dir > 0:
+		dirCol = th.Up
+	}
+	name := lk.nameText
+	if !active {
+		name = col
+	}
+	put(t.Symbol, kit.Emphasis, col)
+	switch {
+	case t.Dir < 0:
+		put("▼", kit.Body, dirCol)
+	case t.Dir > 0:
+		put("▲", kit.Body, dirCol)
+	}
+	put(t.Price, kit.Body, col)
+	put(t.Change, kit.Emphasis, dirCol)
+	if t.Name != "" {
+		put("/ "+t.Name, kit.Body, name)
+	}
+	return max(0, x-gtx.Dp(titleGap))
+}
+
+// drawFeet draws the shown tab's two concave feet: 6 × 6 corners in its fill at the strip's bottom, one at each
+// side of the tab, that curve the strip into the tab (35.5).
+func (s *Strip) drawFeet(gtx layout.Context, lk look, r image.Rectangle) {
+	e := float32(gtx.Dp(feet))
+	y := float32(r.Max.Y)
+	foot := func(x, dir float32) {
+		// x is the tab's edge and dir -1 for the left foot, 1 for the right: the square beside the edge,
+		// without the quarter disc whose centre is its far top corner.
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(x, y-e))
+		p.LineTo(f32.Pt(x, y))
+		p.LineTo(f32.Pt(x+dir*e, y))
+		p.QuadTo(f32.Pt(x, y), f32.Pt(x, y-e))
+		p.Close()
+		paint.FillShape(gtx.Ops, lk.active, clip.Outline{Path: p.End()}.Op())
+	}
+	foot(float32(r.Min.X), -1)
+	foot(float32(r.Max.X), 1)
+}
+
+// feet is the size of the shown tab's concave feet (35.5).
+const feet = unit.Dp(6)

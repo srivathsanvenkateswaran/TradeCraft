@@ -77,6 +77,9 @@ func (it *MenuItem) separator() bool { return it.Label == "" && it.Icon == nil &
 // went to. Esc and a press beside the menu close it.
 type Menu struct {
 	Items []MenuItem
+	// Hover and Line are the fill of the row under the pointer and the colour of the lines, when they aren't
+	// the theme's: the desktop's tab menu has #2e2e2e and #4a4a4a (measurements 35.5). Zero is the theme's.
+	Hover, Line color.NRGBA
 	// Flyout is a toolbar's flyout: rows with icons, to the right of what it hangs from with its first row
 	// level with it (the card's top is menuInset above it), and a shortcut's keys printed with a space
 	// between them on a Mac ("⌥ T"), as tradingview.com's drawing column has them (24.4).
@@ -823,7 +826,11 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 
 // rule draws a line as wide as the rows, y below the origin. TradingView's doesn't reach the card's edges.
 func (m *Menu) rule(gtx layout.Context, th *Theme, y, rowWidth int) {
-	Fill(gtx, image.Rect(0, y, rowWidth, y+max(1, gtx.Dp(1))), 0, th.Border)
+	col := th.Border
+	if m.Line.A != 0 {
+		col = m.Line
+	}
+	Fill(gtx, image.Rect(0, y, rowWidth, y+max(1, gtx.Dp(1))), 0, col)
 }
 
 // header draws a section's header: a line above it, unless it is the first item, and its name in capitals.
@@ -885,6 +892,9 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		keys = theme.ForLinearBlend(theme.RGBA(keys.R, keys.G, keys.B, disabledAlpha), fill)
 	case m.hot == i, m.subOpen() && m.subOf == i:
 		fill = th.Hover
+		if m.Hover.A != 0 {
+			fill = m.Hover
+		}
 	}
 	area := clip.Rect(rect).Push(gtx.Ops)
 	semantic.Button.Add(gtx.Ops)

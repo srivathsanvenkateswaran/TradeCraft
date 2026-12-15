@@ -91,8 +91,11 @@ type deskTab struct {
 	extra         map[string]json.RawMessage // its keys in desktop.json that this build doesn't know
 
 	// title and unsaved are what the strip shows of its layout, as of state change labelGen (tabactions.go).
-	title    string
-	name     string // the layout's name alone, for the window's title
+	title string
+	name  string // the layout's name alone, for the window's title
+	sym   string // the active chart's symbol without its exchange
+	// quote is what the tab's shell told of its chart's price (OnTab), nil before a price.
+	quote    atomic.Pointer[shell.TabTitle]
 	unsaved  bool
 	labelGen uint64
 	labelFor string
@@ -336,8 +339,19 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 			w := t.win.Load()
 			return w != nil && visible.Visible(w.view.Load())
 		},
-		DataDir:  d.home.DataDir,
-		Desktop:  d.hooks(),
+		DataDir: d.home.DataDir,
+		Desktop: d.hooks(),
+		OnTab: func(p shell.TabTitle) {
+			var next *shell.TabTitle
+			if p.Price != "" {
+				next = &p
+			}
+			if was := t.quote.Swap(next); (was == nil) != (next == nil) || was != nil && *was != *next {
+				if w := t.win.Load(); w != nil {
+					w.h.Invalidate() // the strip is drawn before the shell: it shows the new price in the next frame
+				}
+			}
+		},
 		LayoutID: t.layout,
 		Link:     d.link, LinkColor: t.color,
 	})

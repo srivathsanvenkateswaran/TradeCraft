@@ -81,7 +81,7 @@ type quoteFeed struct {
 }
 
 func (f *quoteFeed) init(cfg Config) {
-	f.data, f.wake, f.ticker, f.visible, f.title = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible, cfg.OnTitle != nil
+	f.data, f.wake, f.ticker, f.visible, f.title = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible, cfg.OnTitle != nil || cfg.OnTab != nil
 	if f.ticker == nil {
 		f.ticker = realTicker
 	}

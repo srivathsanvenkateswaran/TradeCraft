@@ -3,6 +3,7 @@
 package tabs
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"testing"
@@ -38,6 +39,33 @@ func TestATabShowsItsColourTag(t *testing.T) {
 	}
 }
 
+// In the dark theme the strip is #1f1f1f, the shown tab #0f0f0f and the + button's fill under the pointer
+// #4a4a4a (35.5).
+func TestTheDarkFills(t *testing.T) {
+	s := newStrip(t, 1280, 1, macInsets, "One", "Two")
+	hex := func(c color.NRGBA) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+	if got := hex(pixel(t, s, 600, 5)); got != "#1f1f1f" {
+		t.Errorf("the strip is %s", got)
+	}
+	r := s.strip.TabRect(0)
+	if got := hex(pixel(t, s, r.Min.X+4, 4)); got != "#0f0f0f" {
+		t.Errorf("the shown tab is %s", got)
+	}
+	// The concave foot beside the shown tab: its corner is the tab's fill, its far corner the strip's.
+	if got := hex(pixel(t, s, r.Min.X-1, r.Max.Y-1)); got != "#0f0f0f" {
+		t.Errorf("the foot's corner is %s", got)
+	}
+	if got := hex(pixel(t, s, r.Min.X-6, r.Max.Y-6)); got != "#1f1f1f" {
+		t.Errorf("the foot's hollow is %s", got)
+	}
+	x, y := mid(s.strip.PlusRect())
+	s.w.Move(x, y)
+	s.w.Frame()
+	if got := hex(pixel(t, s, int(x)-9, int(y))); got != "#4a4a4a" {
+		t.Errorf("the + button under the pointer is %s", got)
+	}
+}
+
 const goldenDir = "testdata/golden"
 
 // The strip with three tabs, the second shown and tagged, the third with unsaved changes and the pointer on
@@ -58,7 +86,7 @@ func TestGolden(t *testing.T) {
 					size := image.Pt(int(760*scale), int(34*scale))
 					th := kit.NewTheme(tk, shaper)
 					var strip Strip
-					tabs := []Tab{{Title: "Unnamed · BTCUSDT"}, {Title: "Swing · AAPL", Color: red}, {Title: "Scalp · ETHUSDT", Unsaved: true}}
+					tabs := []Tab{{Title: "BTCUSDT / Unnamed", Symbol: "BTCUSDT", Price: "47,447.47", Change: "0.04%", Dir: 1, Name: "Unnamed"}, {Title: "Swing · AAPL", Color: red}, {Title: "Scalp · ETHUSDT", Unsaved: true}}
 					w := kittest.New(t, size, scale, func(gtx layout.Context) { strip.Layout(gtx, th, tabs, 1, sys.in) })
 					w.Frame()
 					x, y := mid(strip.TabRect(2))

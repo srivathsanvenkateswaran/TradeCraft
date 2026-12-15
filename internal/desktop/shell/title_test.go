@@ -684,3 +684,21 @@ func TestClassicVersionEntry(t *testing.T) {
 		}
 	}
 }
+
+// OnTab is told the title's parts when the title changes: the symbol, the price, the change and its direction
+// (35.5).
+func TestTabTitleOf(t *testing.T) {
+	p := tabTitleOf("NSE:NIFTY", 2, 24538.2, 24800)
+	if p.Symbol != "NIFTY" || p.Price != "24,538.20" || p.Change != "1.06%" || p.Dir != -1 {
+		t.Errorf("a falling chart gives %+v", p)
+	}
+	if p = tabTitleOf("X:ONE", 0, 12, 10); p.Dir != 1 || p.Change != "20%" {
+		t.Errorf("a rising one gives %+v", p)
+	}
+	if p = tabTitleOf("X:ONE", 0, math.NaN(), 10); p.Symbol != "ONE" || p.Price != "" || p.Change != "" {
+		t.Errorf("without a price: %+v", p)
+	}
+	if p = tabTitleOf("X:ONE", 0, 10, 10); p.Change != "0%" || p.Dir != 0 {
+		t.Errorf("an unchanged price: %+v", p)
+	}
+}

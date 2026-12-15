@@ -89,6 +89,10 @@ type Config struct {
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
 	OnTitle func(title string)
+	// OnTab is told the parts of that title for a desktop tab, which writes the symbol, the change's arrow, the
+	// price and the change in colours of their own (measurements 35.5): at the same times as OnTitle, and with
+	// the same limits.
+	OnTab func(TabTitle)
 	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
 	// (desktopsettings.go). nil in the page, which shows none of it.
 	Desktop *DesktopHooks
