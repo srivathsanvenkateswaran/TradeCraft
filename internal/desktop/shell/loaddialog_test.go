@@ -41,16 +41,16 @@ func TestTheLoadDialogListsTheLayouts(t *testing.T) {
 		t.Fatalf("the rows are %q", got)
 	}
 	b := ts.book.load.rows[0]
-	if b.charts != "ONE, TWO" || ts.modifiedText(b.updated) != "6 Jan 2026 12:00" {
+	if b.charts != "ONE, TWO" || ts.modifiedText(b.updated) != "Jan 6, 2026, 12:00" {
 		t.Errorf("Beta's row has %q and %q", b.charts, ts.modifiedText(b.updated))
 	}
-	for _, s := range []string{"Beta", "ONE, TWO", "6 Jan 2026 12:00", "Alpha", "gamma"} {
+	for _, s := range []string{"Beta", "ONE, TWO, 1D (Jan 6, 2026, 12:00)", "Alpha", "gamma"} {
 		if _, ok := ts.w.Find(s); !ok {
 			t.Errorf("the dialog doesn't show %q", s)
 		}
 	}
-	if ts.book.load.table.Selected != 1 {
-		t.Errorf("the selected row is %d, want Alpha's", ts.book.load.table.Selected)
+	if ts.book.load.list.Selected != 1 {
+		t.Errorf("the selected row is %d, want Alpha's", ts.book.load.list.Selected)
 	}
 }
 
@@ -88,10 +88,17 @@ func TestTheLoadDialogSorts(t *testing.T) {
 	if kept != loadSortNameDesc {
 		t.Errorf("the sort kept is %q", kept)
 	}
-	// A title's click sorts too.
-	r, ok := ts.w.Find("Modified")
+	// The header's sort button opens a menu of the two sorts, and a row of it sorts.
+	r, ok := ts.w.FindButton("Sort")
 	if !ok {
-		t.Fatal("no Modified title")
+		t.Fatal("no sort button")
+	}
+	ts.w.Click(centre(r))
+	ts.w.Frame()
+	ts.w.Advance(100 * time.Millisecond)
+	r, ok = ts.w.Find("Date changed")
+	if !ok {
+		t.Fatal("the sort button's menu has no Date changed")
 	}
 	ts.w.Click(centre(r))
 	ts.w.Frame()
@@ -148,5 +155,45 @@ func TestEscClosesWithoutOpening(t *testing.T) {
 	ts.w.Frame()
 	if ts.book.load.dialog.IsOpen(&ts.host) || ts.layoutID != "A" || n.Load() != 0 {
 		t.Errorf("Esc left the dialog open %v, the window on %q, %d updates", ts.book.load.dialog.IsOpen(&ts.host), ts.layoutID, n.Load())
+	}
+}
+
+// The dialog is TradingView Desktop's Layouts: 480 wide and 540 high, one column "Layout name", rows of 48
+// with the symbols, interval and time under the name, and the open layout's row selected (35.3).
+func TestTheLayoutsDialogLooksLikeTradingViews(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"utc":true},`+threeLayouts[1:])
+	ts.openLoad(t)
+	d := &ts.book.load
+	if d.dialog.Title != "Layouts" {
+		t.Errorf("the title is %q", d.dialog.Title)
+	}
+	if r := d.dialog.Rect(); r.Dx() != 480 || r.Dy() != 540 {
+		t.Errorf("the card is %v", r)
+	}
+	if _, ok := ts.w.Find("LAYOUT NAME"); !ok {
+		t.Error("no column title")
+	}
+	for _, c := range []string{"Charts", "Modified"} {
+		if _, ok := ts.w.Find(c); ok {
+			t.Errorf("the dialog still has a %q column", c)
+		}
+	}
+	card := d.dialog.Rect()
+	a, _ := findIn(ts.w, card, "Alpha")
+	b, _ := findIn(ts.w, card, "Beta")
+	if dy := a.Min.Y - b.Min.Y; dy != 48 {
+		t.Errorf("rows are %d apart, want 48 (Alpha %v, Beta %v)", dy, a, b)
+	}
+	if _, ok := ts.w.Find("ONE, 1h (Jan 5, 2026, 12:00)"); !ok {
+		t.Error("Alpha's second line is missing")
+	}
+	// The open layout's row is selected: a click on it closes the dialog and changes nothing.
+	if d.list.Selected != 1 || !d.rows[d.list.Selected].open {
+		t.Fatalf("selected row %d", d.list.Selected)
+	}
+	ts.w.Click(centre(a))
+	ts.w.Frame()
+	if d.dialog.IsOpen(&ts.host) || ts.layoutID != "A" {
+		t.Errorf("a click on the open layout left the dialog open %v on %q", d.dialog.IsOpen(&ts.host), ts.layoutID)
 	}
 }
