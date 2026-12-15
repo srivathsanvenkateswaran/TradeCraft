@@ -13,6 +13,7 @@
 package quant
 
 import (
+	"context"
 	"errors"
 	"math"
 	"regexp"
@@ -530,6 +531,7 @@ type Checks struct {
 type Options struct {
 	MCRuns  int             // Monte Carlo runs; 2000 when 0
 	SubBars []series.Candle // lower-timeframe bars for the magnifier
+	Ctx     context.Context // ends the checks early, with its error; nil never does
 }
 
 func nullable(v float64, ok bool) jsonx.F {
@@ -545,7 +547,7 @@ func QuantChecks(bars []series.Candle, strategy any, opt Options) (*Checks, erro
 	if opt.MCRuns == 0 {
 		opt.MCRuns = 2000
 	}
-	bo := backtest.Options{SubBars: opt.SubBars}
+	bo := backtest.Options{SubBars: opt.SubBars, Ctx: opt.Ctx}
 	ppy := periodsPerYear(bars)
 	ann := math.Sqrt(ppy)
 	base, err := backtest.Backtest(bars, strategy, bo)
