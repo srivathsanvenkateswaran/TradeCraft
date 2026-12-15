@@ -400,7 +400,7 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
 	d.Shift = s.zoneShift(d)
 	if old := s.chart.Data(); old != nil && old.Symbol == d.Symbol && old.Tf == d.Tf {
-		d.Bars = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
+		d.Bars, _ = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
 	}
 	s.chart.ReplaceSeries(d)
 	s.live.moved = false
@@ -442,20 +442,27 @@ func (s *Shell) forgetPrice(symbol string) { delete(s.prices, symbol) }
 // draws the chart's symbol's new price from it, and the indicators are computed again (onLiveBars).
 func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }
 
-// sameWithin is how far two sources' prices of one bar may be apart, as a share of the price, to count as
-// the same: a last trade seen a moment apart, not a split or an adjusted price.
-const sameWithin = 0.002
+// sameWithin is how far apart two sources' prices of the same bars may be, as a share of the price, to be
+// the same stock at the same adjustment. Yahoo and Nasdaq are within a percent on a bar, also on its first
+// minute; the smallest ordinary split, three for two, is a third.
+const sameWithin = 0.05
 
-// keepOlder is got, a reload's answer, with the chart's bars from before its first in front, when got is
-// another source's shorter answer for the same US stock; otherwise got. Nasdaq, which answers while Yahoo
-// rests, has today's intraday bars only, and without this a chart of 1,500 bars became one of a few.
+// keepOlder is got, a reload's answer, with the chart's bars from before its first in front, when got is a
+// shorter answer for the same US stock; otherwise got. Nasdaq, which answers while Yahoo rests, has
+// today's intraday bars only, and without this a chart of 1,500 bars became one of a few.
 //
 // Only symbols of "US:" are joined: their sources all serve the stock itself, where another exchange's
-// symbol may be answered by a stand-in whose bars are another instrument's. And only when the two agree
-// where they overlap: of the bars both have, nine in ten must be within sameWithin, by their closes, and by
-// its open for the chart's last bar, which was still forming. Sources that differ by a split or by adjusted
-// prices fail that, and the answer replaces the chart as before; why then says so.
-func keepOlder(symbol string, old, got []series.Candle) (bars []series.Candle, why string) {
+// symbol may be answered by a stand-in whose bars are another instrument's. And only when the two agree:
+// the median difference of the bars both have is within sameWithin, by their closes, and for the chart's
+// last bar, which was still forming, by the nearer of its open and its close. When no bar is at the same
+// time in both (an hour's bars start at half past at Yahoo and on the hour at Nasdaq), the two last closes
+// are compared. A split or adjusted prices on one side fail that, and the answer replaces the chart as
+// before; why then says so.
+//
+// step is the interval in seconds, 0 when it isn't known. A bar of the chart's that starts before the
+// answer's first and reaches into it goes too, so that no time is covered by two bars. On an hourly chart
+// the bars before the seam then start at half past and those after it on the hour.
+func keepOlder(symbol string, step int64, old, got []series.Candle) (bars []series.Candle, why string) {
 	if !strings.HasPrefix(symbol, "US:") || len(old) == 0 || len(got) == 0 {
 		return got, ""
 	}
@@ -464,7 +471,8 @@ func keepOlder(symbol string, old, got []series.Candle) (bars []series.Candle, w
 		return got, ""
 	}
 	k := sort.Search(len(old), func(i int) bool { return old[i].Time >= first })
-	both, same := 0, 0
+	apart := func(a, b float64) float64 { return math.Abs(a/b - 1) }
+	var off []float64
 	for i, j := k, 0; i < len(old) && j < len(got); {
 		a, b := old[i], got[j]
 		switch {
@@ -473,34 +481,44 @@ func keepOlder(symbol string, old, got []series.Candle) (bars []series.Candle, w
 		case a.Time > b.Time:
 			j++
 		default:
-			x, y := a.Close, b.Close
-			if i == len(old)-1 {
-				x, y = a.Open, b.Open
+			d := apart(a.Close, b.Close)
+			if i == len(old)-1 { // it was still forming
+				d = min(d, apart(a.Open, b.Open))
 			}
-			if both++; math.Abs(x-y) <= sameWithin*math.Abs(y) {
-				same++
-			}
+			off = append(off, d)
 			i, j = i+1, j+1
 		}
 	}
-	switch {
-	case both == 0:
-		return got, "none of their bars are at the same times"
-	case same*10 < both*9:
-		return got, fmt.Sprintf("their prices differ in %d of the %d bars both have", both-same, both)
+	if len(off) == 0 {
+		off = []float64{apart(old[len(old)-1].Close, got[len(got)-1].Close)}
+	}
+	slices.Sort(off)
+	if m := off[len(off)/2]; !(m <= sameWithin) {
+		return got, fmt.Sprintf("their prices are %.1f%% apart", m*100)
+	}
+	if step > 0 && step < 86400 {
+		for k > 0 && old[k-1].Time+step > first {
+			k--
+		}
 	}
 	return slices.Concat(old[:k], got), ""
 }
 
-// keepOlderOf is keepOlder for a reload that another source answered than the one whose bars were there,
-// with a line in the log when the two didn't agree.
-func keepOlderOf(symbol, tf, was, now string, old, got []series.Candle) []series.Candle {
-	if was == now {
-		return got
+// keepOlderOf is keepOlder for a reload of a chart whose bars were from the source was and are now from
+// now, with a line in the log when the two didn't agree. The same source's answer replaces the chart when
+// it is no shorter: a chart that was joined says the second source, whose next answer is short again.
+// joined is whether the older bars were kept.
+func keepOlderOf(symbol, tf, was, now string, old, got []series.Candle) (bars []series.Candle, joined bool) {
+	if was == now && len(got) >= len(old) {
+		return got, false
 	}
-	bars, why := keepOlder(symbol, old, got)
+	var step int64
+	if t, err := series.ParseTf(tf); err == nil {
+		step = t.Seconds
+	}
+	bars, why := keepOlder(symbol, step, old, got)
 	if why != "" {
 		logf("%s on %s: %s answers with %d bars where %s gave %d, and %s: the older bars go", symbol, tf, now, len(got), was, len(old), why)
 	}
-	return bars
+	return bars, len(bars) > len(got)
 }

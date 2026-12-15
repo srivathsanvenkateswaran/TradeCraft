@@ -46,9 +46,12 @@ type cmpItem struct {
 	sym      string
 	key      cmpKey
 	bars     []series.Candle // its own, on the chart's interval, ascending
-	provider string          // where the load's bars came from, which its feed and its pages go by
-	err      error           // why its latest load failed
-	loaded   bool            // its bars came
+	provider string          // where the load's bars came from, which its feed goes by
+	// older is where its oldest bars came from, which its pages go by: provider, or the source before it
+	// when that one's older bars were kept in front of a shorter answer (keepOlder).
+	older  string
+	err    error // why its latest load failed
+	loaded bool  // its bars came
 	// exhausted is whether the source has no bars older than the first.
 	exhausted bool
 	// given is the copy of bars the chart holds: a change of the bars makes it nil, and the next showCompares
@@ -154,7 +157,7 @@ func (s *Shell) resetCompare(it *cmpItem) {
 		cs.older.stop()
 		cs.paging = nil
 	}
-	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider, it.refreshing = nil, nil, nil, false, false, "", false
+	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider, it.older, it.refreshing = nil, nil, nil, false, false, "", "", false
 }
 
 // startCompareLoad asks the queue for the item's bars on its key's interval, as many as the chart asked for.
@@ -335,9 +338,14 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if it.moved && !other && it.feed != nil {
 			again = append(again, it)
 		}
+		older := l.data.Provider
 		if refresh {
-			l.data.Bars = keepOlderOf(it.sym, it.key.tf, it.provider, l.data.Provider, it.bars, l.data.Bars)
+			var joined bool
+			if l.data.Bars, joined = keepOlderOf(it.sym, it.key.tf, it.provider, l.data.Provider, it.bars, l.data.Bars); joined {
+				older = it.older
+			}
 		}
+		it.older = older
 		it.bars, it.given, it.provider, it.err, it.loaded, it.moved = l.data.Bars, nil, l.data.Provider, nil, true, false
 		if other {
 			// Another source answered than the one whose bars the compare had: its feed starts again for
@@ -484,7 +492,7 @@ func (s *Shell) pageCompares(gtx layout.Context) bool {
 				// It doesn't end where the bars start now: joined, it would leave a hole. It is asked again below,
 				// also when its source had nothing older than what is dropped here.
 				delete(cs.older.ranOut, p.series)
-			case it.provider != "" && p.provider != "" && p.provider != it.provider:
+			case it.older != "" && p.provider != "" && p.provider != it.older:
 				it.exhausted = true // another source's bars aren't a continuation
 			default:
 				page, _ := cleanBars(slices.Clone(p.bars))

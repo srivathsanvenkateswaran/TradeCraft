@@ -1,8 +1,15 @@
 package shell
 
 import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
 	"image"
+	"os"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,9 +35,9 @@ func TestKeepOlder(t *testing.T) {
 		offset[i].Time += 60
 	}
 	onlyForming := tail(1)
-	oneOff, oneOffOfMany := tail(7), tail(20)
-	oneOff[2].Close *= 1.05
-	oneOffOfMany[2].Close *= 1.05
+	oneOff := tail(7)
+	oneOff[2].Close *= 1.2
+	premarket := append([]series.Candle{{Time: old[493].Time - 1800, Open: 101, High: 101, Low: 101, Close: 101}}, tail(7)...)
 	for _, c := range []struct {
 		name   string
 		symbol string
@@ -43,20 +50,22 @@ func TestKeepOlder(t *testing.T) {
 		{"with a bar the chart didn't have", "US:AAPL", newer, 501, true, false},
 		{"the forming bar differs", "US:AAPL", forming, 500, true, false},
 		{"a rounding apart", "US:AAPL", scaled(tail(7), 1.0004), 500, true, false},
+		{"a first minute's price apart", "US:AAPL", scaled(tail(7), 0.99), 500, true, false},
 		{"a split between the two", "US:AAPL", scaled(tail(7), 0.5), 7, false, true},
-		{"adjusted prices", "US:AAPL", scaled(tail(7), 0.99), 7, false, true},
-		{"no bar at the same time", "US:AAPL", offset, 7, false, true},
-		{"only the forming bar at the same time, with its open", "US:AAPL", onlyForming, 500, true, false},
-		{"only the forming bar, with another open", "US:AAPL", scaled(tail(1), 0.5), 1, false, true},
-		{"one bar in seven is off", "US:AAPL", oneOff, 7, false, true},
-		{"one bar in twenty is off", "US:AAPL", oneOffOfMany, 500, true, false},
+		{"a three for two split", "US:AAPL", scaled(tail(7), 2.0/3), 7, false, true},
+		{"no bar at the same time", "US:AAPL", offset, 500, true, false}, // the chart's bar that reaches into the answer's first goes
+		{"no bar at the same time, and a split", "US:AAPL", scaled(slices.Clone(offset), 0.5), 7, false, true},
+		{"only the forming bar at the same time", "US:AAPL", onlyForming, 500, true, false},
+		{"only the forming bar, at half the price", "US:AAPL", scaled(tail(1), 0.5), 1, false, true},
+		{"one bar in seven is off", "US:AAPL", oneOff, 500, true, false},
+		{"a bar that starts inside the chart's last older one", "US:AAPL", premarket, 500, true, false},
 		{"bars that don't reach the chart's", "US:AAPL", apart, 7, false, false},
 		{"as many bars as the chart has", "US:AAPL", slices.Clone(old), 500, false, false},
 		{"more bars than the chart has", "US:AAPL", testBars(600, testStart), 600, false, false},
 		{"an exchange that another may stand in for", "BINANCE:BTCUSDT", tail(7), 7, false, false},
 		{"an Indian stock", "NSE:RELIANCE", tail(7), 7, false, false},
 	} {
-		got, why := keepOlder(c.symbol, old, c.got)
+		got, why := keepOlder(c.symbol, 3600, old, c.got)
 		joined := len(got) > 0 && got[0].Time == old[0].Time && len(got) > len(c.got)
 		if len(got) != c.want || joined != c.joined || (why != "") != c.why {
 			t.Errorf("%s: %d bars, joined %v, reason %q; want %d, %v", c.name, len(got), joined, why, c.want, c.joined)
@@ -65,9 +74,12 @@ func TestKeepOlder(t *testing.T) {
 			if !slices.IsSortedFunc(got, func(a, b series.Candle) int { return int(a.Time - b.Time) }) || !slices.Equal(got[len(got)-len(c.got):], c.got) {
 				t.Errorf("%s: the joined bars aren't the older ones and then the answer's", c.name)
 			}
+			if i := len(got) - len(c.got); got[i].Time < got[i-1].Time+3600 {
+				t.Errorf("%s: at the seam the bars at %d and %d cover the same time", c.name, got[i-1].Time, got[i].Time)
+			}
 		}
 	}
-	if got, why := keepOlder("US:AAPL", nil, tail(3)); len(got) != 3 || why != "" {
+	if got, why := keepOlder("US:AAPL", 3600, nil, tail(3)); len(got) != 3 || why != "" {
 		t.Errorf("without older bars: %d, %q", len(got), why)
 	}
 }
@@ -130,5 +142,125 @@ func TestAUSCompareKeepsItsHistoryWhenAnotherSourceAnswers(t *testing.T) {
 	}
 	if next := ts.feedOf("US:AAPL"); next == f || next.provider != "Nasdaq" {
 		t.Error("the compare's feed doesn't follow the source that answered")
+	}
+}
+
+// usBars reads bars of Yahoo and Nasdaq as they were on 2026-12-15, 22 and 28 minutes after the US open:
+// for each chart, Yahoo's bars as [time, open, high, low, close] and Nasdaq's answer at the same moment.
+func usBars(t *testing.T, path string) map[string][2][]series.Candle {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var small map[string]struct{ Yahoo, Nasdaq [][5]float64 }
+	out := map[string][2][]series.Candle{}
+	if json.Unmarshal(b, &small) == nil {
+		bars := func(rows [][5]float64) (out []series.Candle) {
+			for _, r := range rows {
+				out = append(out, series.Candle{Time: int64(r[0]), Open: r[1], High: r[2], Low: r[3], Close: r[4]})
+			}
+			return
+		}
+		for k, v := range small {
+			out[k] = [2][]series.Candle{bars(v.Yahoo), bars(v.Nasdaq)}
+		}
+		return out
+	}
+	var whole map[string][2][]series.Candle // the reviewer's files: every bar, as the server sends them
+	if err := json.Unmarshal(b, &whole); err != nil {
+		t.Fatal(err)
+	}
+	return whole
+}
+
+// Real bars: every chart keeps its history when Nasdaq answers for Yahoo, and the seam has neither a bar
+// twice nor two bars that cover the same time. The excerpt in testdata has the charts that lost their
+// history under the first rule: an hour's bars start at half past at Yahoo and at the hour at Nasdaq, and
+// Nasdaq's forming bar opens at its first minute's price. TRADECRAFT_US_BARS names files with whole sets.
+func TestKeepOlderOnRealBars(t *testing.T) {
+	paths := []string{"testdata/us-bars.json"}
+	if more := os.Getenv("TRADECRAFT_US_BARS"); more != "" {
+		paths = strings.Split(more, ",")
+	}
+	for _, path := range paths {
+		for name, v := range usBars(t, path) {
+			yahoo, nasdaq := v[0], v[1]
+			tf := series.MustParseTf(name[strings.LastIndex(name, " ")+1:])
+			got, why := keepOlder("US:AAPL", tf.Seconds, yahoo, nasdaq)
+			if why != "" || len(got) <= len(nasdaq) || got[0] != yahoo[0] {
+				t.Errorf("%s %s: %d of Yahoo's bars and %d of Nasdaq's became %d: %s", path, name, len(yahoo), len(nasdaq), len(got), why)
+				continue
+			}
+			if !slices.Equal(got[len(got)-len(nasdaq):], nasdaq) {
+				t.Errorf("%s %s: the chart doesn't end with Nasdaq's bars", path, name)
+			}
+			for i := 1; i < len(got); i++ {
+				if got[i].Time < got[i-1].Time+tf.Seconds {
+					t.Errorf("%s %s: the bars at %s and %s cover the same time", path, name,
+						time.Unix(got[i-1].Time, 0).UTC().Format("15:04"), time.Unix(got[i].Time, 0).UTC().Format("15:04"))
+				}
+			}
+		}
+	}
+}
+
+// A chart that was joined says Nasdaq. The next reload, which Nasdaq answers with today's bars again (a tab
+// that was hidden and is shown), keeps the history too: the same source's answer replaces the chart only
+// when it is no shorter.
+func TestAJoinedChartKeepsItsHistoryAtTheNextReload(t *testing.T) {
+	old := testBars(500, testStart)
+	today := slices.Clone(old[493:])
+	if got, joined := keepOlderOf("US:AAPL", "1h", "Nasdaq", "Nasdaq", old, today); !joined || len(got) != 500 {
+		t.Errorf("Nasdaq's shorter answer for a chart that says Nasdaq: %d bars, joined %v", len(got), joined)
+	}
+	if got, joined := keepOlderOf("US:AAPL", "1h", "Yahoo", "Yahoo", old, testBars(600, testStart)); joined || len(got) != 600 {
+		t.Errorf("the same source's longer answer: %d bars, joined %v", len(got), joined)
+	}
+	if got, joined := keepOlderOf("US:AAPL", "1h", "Yahoo", "Yahoo", old, slices.Clone(old)); joined || len(got) != 500 {
+		t.Errorf("the same source's answer of the same length: %d bars, joined %v", len(got), joined)
+	}
+}
+
+// A compare that was joined with Nasdaq's bars pages back: its older bars are the first source's, and that
+// source's pages continue them.
+func TestAJoinedComparePagesBack(t *testing.T) {
+	var open atomic.Bool
+	ts := compareShell(t, `{"panes":[{"symbol":"X:A","tf":"1h","compare":["US:AAPL"]}]}`, map[string][]series.Candle{"US:AAPL": openBars[200:]}, func(f *fakeData) {
+		f.older = func(_ context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+			if !open.Load() {
+				return series.Chart{}, errors.New("the source is busy")
+			}
+			i, _ := slices.BinarySearchFunc(openBars, end, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+			n := min(limit, i)
+			return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: slices.Clone(openBars[i-n : i]), Reached: n == i}, nil
+		}
+	})
+	quiet(t)
+	if n := len(compareOf(t, ts, "US:AAPL").Bars); n != 300 {
+		t.Fatalf("the compare starts with %d bars", n)
+	}
+	f := ts.feedOf("US:AAPL")
+	today := slices.Clone(openBars[len(openBars)-7:])
+	ts.data.mu.Lock()
+	ts.data.provider = "Nasdaq"
+	ts.data.answer = bySymbol(map[string][]series.Candle{"US:AAPL": today})
+	ts.data.mu.Unlock()
+	f.out(live.Update{Bars: today[2:], State: live.Polling, Poll: true, Source: "Nasdaq"})
+	ts.w.Frame()
+	waitCompares(t, ts)
+	someFrames(ts, 2)
+	if n := len(compareOf(t, ts, "US:AAPL").Bars); n != 300 {
+		t.Fatalf("joined with Nasdaq's bars the compare has %d bars", n)
+	}
+	open.Store(true)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(compareOf(t, ts, "US:AAPL").Bars) < 500 && time.Now().Before(deadline) {
+		ts.w.Advance(time.Minute)
+		ts.w.Frame()
+		waitCompares(t, ts)
+	}
+	if n := len(compareOf(t, ts, "US:AAPL").Bars); n != 500 {
+		t.Errorf("after its older bars could be had the compare has %d bars, want the chart's 500", n)
 	}
 }
