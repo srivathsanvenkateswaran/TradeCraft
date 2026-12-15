@@ -99,8 +99,12 @@ Until the owner has an Apple Developer account the ad-hoc path is the one that r
 - **The `UpgradeCode` never changes**, and neither do the components' GUIDs. Windows Installer knows TradeCraft by them.
 - **The version is `x.y.z`.** Windows Installer has no place for `-rc.1`, so a candidate and its final release are the same version to it, and the MSI allows an upgrade between them.
 - **A running TradeCraft is closed by Windows Installer's Restart Manager**, which sends the app's windows the messages of a session's end. `internal/desktop/quit` answers them: the app stops as for a quit but asks nothing, and Windows gets its answer once the state is saved, or after 4.5 seconds. A logout and a shutdown take the same way.
+- **The MSI never restarts the PC.** It sets `REBOOT=ReallySuppress`, so a silent install that finds a file in use doesn't end in a restart.
+- **The uninstall entry is under `HKLM`**, though the files and the shortcut are the user's own. Windows Installer puts it there for an administrator and for a standard user alike.
 
-`install-test.ps1` installs a candidate, installs the final release over it with `/qn`, refuses an older version, upgrades once more with `/passive` (as the ArtCraft launcher does) and uninstalls. TradeCraft runs during both upgrades and the uninstall, with two windows and an unsaved layout, and has to stop by itself with the draft kept. Then the release's own MSI is installed and removed. The script refuses to run outside GitHub Actions, since it installs into the profile of whoever runs it. Its logs are the `msi-logs-*` artifacts.
+`install-test.ps1` installs a candidate, installs the final release over it with `/qn`, refuses an older version, upgrades once more with `/passive` (as the ArtCraft launcher does) and uninstalls. TradeCraft runs during both upgrades and the uninstall, with two windows and an unsaved layout, and has to stop by itself with the draft kept. Then the release's own MSI is installed and removed, on the arm64 runner also by a standard user. The x64 runner is a Windows Server, whose default policy lets only administrators install an MSI, so that part is skipped there. The script refuses to run outside GitHub Actions, since it installs into the profile of whoever runs it. Its logs are the `msi-logs-*` artifacts.
+
+Before each `msiexec` the test waits until nothing but TradeCraft has used the installed files for 20 seconds. GitHub's runner has a monitor, `provjobd.exe`, that now and then reads a started program for a second or two. The Restart Manager closes every program that uses the files, the monitor included, and the job then hangs until its time limit with no log. A `msi-test` job that ends that way has most likely met this.
 
 ## Signing on Windows
 
