@@ -40,7 +40,10 @@ type MenuItem struct {
 	Checked  bool     // a tick at the left (an on/off entry)
 	Picked   bool     // the chosen one of a pick-one menu: the dark row
 	Disabled bool
-	Header   string // when set, the item is a section's header and nothing else
+	// Detail is a second line under the label, 12 sp in the keys' colour, which makes the row 48 dp high: the
+	// symbol and interval of a layout in the Manage layouts menu (measurements 35.2).
+	Detail string
+	Header string // when set, the item is a section's header and nothing else
 	Tip      Tip    // shown to the right of the menu while the pointer is on the row
 	// Trailing is a star or a switch at the row's right end, and On whether the star is filled or the
 	// switch is on. The menu reports a toggle with Toggled and stays open; the caller changes On.
@@ -174,6 +177,7 @@ const (
 	menuTickGap   unit.Dp = 10 // after it: the label is 42 dp from the card's edge, as in TradingView's time zone menu (9.1)
 	menuKeysGap   unit.Dp = 24 // (P) between the label and the keys or the trailing control, at least
 	menuHeader    unit.Dp = 24 // a section's header
+	menuDetailRow unit.Dp = 48 // a row with a Detail line
 	menuLine      unit.Dp = 13 // a line with 6 dp above and below it, as wide as the rows
 	menuThumb     unit.Dp = 4  // (P) the mark that shows how far a long menu is scrolled
 
@@ -734,6 +738,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 			r.height = gtx.Dp(menuLine)
 		default:
 			r.height = rowHeight
+			if it.Detail != "" {
+				r.height = gtx.Dp(menuDetailRow)
+				width = max(width, labelX+th.Measure(gtx, it.Detail, menuKeysStyle).X+right)
+			}
 			w := labelX + th.Measure(gtx, it.Label, style).X + right
 			if r.keys != "" {
 				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, menuKeysStyle).X
@@ -960,7 +968,16 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	}
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right-labelX), 1<<20)}
 	height := th.Measure(gtx, "", style).Y
-	at := op.Offset(image.Pt(labelX, (r.size.Y-height)/2)).Push(gtx.Ops)
+	y := (r.size.Y - height) / 2
+	if it.Detail != "" {
+		// Two lines, 18 and 16 high, in the middle of the row (35.2).
+		sub := th.Measure(gtx, "", menuKeysStyle).Y
+		y = (r.size.Y - height - sub) / 2
+		d := op.Offset(image.Pt(labelX, y+height)).Push(gtx.Ops)
+		th.Label(lgtx, it.Detail, menuKeysStyle, keys)
+		d.Pop()
+	}
+	at := op.Offset(image.Pt(labelX, y)).Push(gtx.Ops)
 	th.Label(lgtx, it.Label, style, content)
 	at.Pop()
 	area.Pop()

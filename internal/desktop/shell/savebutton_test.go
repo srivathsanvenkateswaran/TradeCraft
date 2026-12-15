@@ -5,7 +5,11 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
 )
 
@@ -44,16 +48,21 @@ func (ts *testShell) layoutsMenuRows() (out []string) {
 	return out
 }
 
-// The Save button is right of Layout setup, 65 × 38 with its word, and the Manage layouts chevron, 24 × 38,
-// right of it (31.1). A layout with a name shows its name (P until [A]).
+// The Save button is right of Layout setup, 38 high, and the Manage layouts chevron, 24 × 38, right of it
+// (31.1). It shows the layout's name, "Unnamed" too, in a box of at least 54 with 5 and 6 around it (35.1).
 func TestTheSaveButton(t *testing.T) {
 	ts, _ := bookShell(t, `{"panes":[{"symbol":"A:ONE"}]}`)
 	grid, save, more := ts.headerItemRect("layout"), ts.headerItemRect("save"), ts.headerItemRect("layouts")
-	if save.Min.X != grid.Max.X || save.Dx() != 65 || save.Dy() != 38 || more.Min.X != save.Max.X || more.Dx() != 24 || more.Dy() != 38 {
+	if save.Min.X != grid.Max.X || save.Dy() != 38 || more.Min.X != save.Max.X || more.Dx() != 24 || more.Dy() != 38 {
 		t.Errorf("Layout setup %v, Save %v, Manage layouts %v", grid, save, more)
 	}
-	if got := ts.itemTexts("save"); !slices.Equal(got, []string{"Save"}) {
+	if got := ts.itemTexts("save"); !slices.Equal(got, []string{"Unnamed"}) {
 		t.Errorf("an Unnamed layout's button says %q", got)
+	}
+	// Its width is the name's own plus 11, without the 12 that TradeCraft's guess added: TradingView's is 73.1.
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	if want := ts.th.Measure(gtx, "Unnamed", kit.Roomy).X + 11; save.Dx() != want {
+		t.Errorf("the Unnamed button is %d px wide, want %d", save.Dx(), want)
 	}
 	ts, _ = bookShell(t, twoLayouts)
 	if got := ts.itemTexts("save"); !slices.Equal(got, []string{"Alpha"}) {
@@ -94,7 +103,7 @@ func TestTheMenuRows(t *testing.T) {
 	if !ts.book.button.menu.IsOpen(&ts.host) {
 		t.Fatal("the chevron didn't open the menu")
 	}
-	want := []string{menuSaveLayout, menuRename, menuCopy, "", menuAutosave, "", menuNewLayout, "", menuOpenLayout}
+	want := []string{menuSaveLayout, menuAutosave, menuCopy, menuRename, "", menuNewLayout, "# " + menuRecent, "Unnamed", "", menuOpenLayout}
 	if got := ts.layoutsMenuRows(); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}
@@ -138,7 +147,7 @@ func TestRecentlyUsedInTheMenu(t *testing.T) {
 	ts, _ := bookShell(t, `{"layoutId":"A","layouts":{"A":{"name":"Alpha","opened":9},"B":{"name":"Beta","opened":5},"C":{"opened":7}}}`)
 	ts.clickItem(t, "layouts")
 	rows := ts.layoutsMenuRows()
-	if i := slices.Index(rows, "# "+menuRecent); i < 0 || !slices.Equal(rows[i+1:], []string{"Unnamed", "Beta"}) {
+	if i := slices.Index(rows, "# "+menuRecent); i < 0 || !slices.Equal(rows[i+1:], []string{"Alpha", "Unnamed", "Beta", "", menuOpenLayout}) {
 		t.Fatalf("the menu has %q", rows)
 	}
 	r, _ := ts.w.FindButtonIn("Beta", ts.book.button.menu.Rect())
@@ -181,5 +190,63 @@ func TestTheKeysNotInAField(t *testing.T) {
 	ts.w.Frame()
 	if ts.book.load.dialog.IsOpen(&ts.host) || n.Load() != 0 {
 		t.Errorf("in a field the keys opened Load %v and wrote %d times", ts.book.load.dialog.IsOpen(&ts.host), n.Load())
+	}
+}
+
+// The Save button's tooltip follows its state: "All changes saved" while nothing is unsaved, else "Save layout"
+// with ⌘S (35.1).
+func TestTheSaveTooltipFollowsTheState(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"autosave":false},`+twoLayouts[1:])
+	if tip := ts.book.button.save.Tip; tip.Name != "All changes saved" || tip.Keys != (kit.Shortcut{}) {
+		t.Errorf("saved, the tip is %+v", tip)
+	}
+	ts.setTf("4h")
+	ts.w.Frame()
+	ts.w.Frame()
+	if tip := ts.book.button.save.Tip; tip.Name != "Save layout" || tip.Keys != saveKeys {
+		t.Errorf("unsaved, the tip is %+v", tip)
+	}
+	ts.clickItem(t, "save")
+	if tip := ts.book.button.save.Tip; tip.Name != "All changes saved" {
+		t.Errorf("after Save the tip is %+v", tip)
+	}
+}
+
+// Save layout is dimmed while all changes are saved and live while there are some (35.2).
+func TestSaveLayoutIsDimmedWhileSaved(t *testing.T) {
+	ts, _ := bookShell(t, `{"settings":{"autosave":false},`+twoLayouts[1:])
+	ts.clickItem(t, "layouts")
+	if !ts.book.button.menu.Items[0].Disabled {
+		t.Error("Save layout is live with nothing to save")
+	}
+	ts.clickItem(t, "layouts")
+	ts.setTf("4h")
+	ts.w.Frame()
+	ts.clickItem(t, "layouts")
+	if ts.book.button.menu.Items[0].Disabled {
+		t.Error("Save layout is dimmed with changes to save")
+	}
+}
+
+// The menu's Recently used lists the open layout too, selected, with its symbol and interval under its name
+// (35.2).
+func TestTheOpenLayoutIsASelectedRow(t *testing.T) {
+	ts, _ := bookShell(t, twoLayouts)
+	ts.clickItem(t, "layouts")
+	var picked, rows int
+	for _, it := range ts.book.button.menu.Items {
+		if it.Detail == "" {
+			continue
+		}
+		rows++
+		if it.Picked {
+			picked++
+			if it.Label != "Alpha" || it.Detail != "ONE, 1h" {
+				t.Errorf("the selected row is %q under %q", it.Label, it.Detail)
+			}
+		}
+	}
+	if picked != 1 || rows != 2 {
+		t.Errorf("%d selected rows of %d", picked, rows)
 	}
 }

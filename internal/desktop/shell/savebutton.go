@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"strings"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -14,20 +15,20 @@ import (
 )
 
 // The Save button and the Manage layouts chevron, after Layout setup in the header's right group, and the
-// chevron's menu. Measured as a visitor (measurements 31.1, 31.8); what a signed-in account shows, [A], wasn't
-// measured, and what comes from it is marked (P).
+// chevron's menu. Measured as a visitor (measurements 31.1, 31.8) and signed in (35.1, 35.2); what the second
+// pass didn't reach is marked (P).
 const (
 	// Save is 65 × 38 for its word: padding 0 6 0 5 around a box of at least 54 with the label in its middle.
+	// A longer name has the box at its own width: "Unnamed" is 73.1 wide (35.1).
 	saveButtonPadL = 5
 	saveButtonPadR = 6
 	saveLabelMin   = 54
-	saveLabelPad   = 12  // around a longer name in the box (P)
 	saveLabelMax   = 160 // a longer name is cut off with "…" (P)
 	// The Manage layouts chevron is 24 × 38; its fill under the pointer 20 × 34 (barInset).
 	layoutsButtonWidth = 24
 	// The menu is 200.9 wide for a visitor's rows; rows are 32 high (31.8).
 	layoutsMenuWidth = 201
-	// recentRows is how many layouts the menu's Recently used lists (P until [A]).
+	// recentRows is how many layouts the menu's Recently used lists (P: the account measured had one).
 	recentRows = 5
 )
 
@@ -40,8 +41,8 @@ var (
 	loadKeys = kit.Shortcut{Key: "."}
 )
 
-// The menu's rows (31.8 for a visitor's; the others P until [A]). TradingView's "Download chart data…" has no
-// counterpart yet.
+// The menu's rows (31.8 for a visitor's, 35.2 signed in). TradingView's "Download chart data…" and "Share
+// layout" have no counterpart.
 const (
 	menuSaveLayout = "Save layout"
 	menuRename     = "Rename…"
@@ -65,7 +66,7 @@ type saveButton struct {
 func (s *Shell) initSaveButton() {
 	b := &s.book.button
 	b.save.Label = "Save"
-	b.save.Tip = kit.Tip{Name: "Save layout", Keys: s.keysOf(saveKeys)}
+	b.save.Tip = s.saveTip()
 	b.more.Label, b.more.Tip = "Manage layouts", kit.Tip{Name: "Manage layouts"}
 	b.menu.MinWidth, b.menu.Flush, b.menu.Gap = layoutsMenuWidth, true, 2 // its top at 40 (31.8)
 	s.addHeaderItem(headerItem{ID: "save", Group: rightGroup, Order: 1, Width: s.saveButtonWidth, Layout: s.layoutSaveButton})
@@ -78,13 +79,19 @@ func (s *Shell) initSaveButton() {
 	s.addBinding(binding{Name: key.Name(loadKeys.Key), Web: true, Do: s.openLoadDialog})
 }
 
-// saveLabel is the Save button's first line: the layout's name, or "Save" for an Unnamed one, as a visitor's
-// page shows it (P until [A]).
-func saveLabel(o layouts.Open) string {
-	if o.Named {
-		return o.Name
+// saveLabel is the Save button's first line: the layout's name, "Unnamed" included (35.1).
+func saveLabel(o layouts.Open) string { return o.Name }
+
+// The Save button's tooltip: "All changes saved" while nothing is unsaved, else the button's label and ⌘ S
+// (35.1).
+const saveTipSaved = "All changes saved"
+
+// saveTip is the Save button's tooltip for the state it is in.
+func (s *Shell) saveTip() kit.Tip {
+	if !s.unsaved() {
+		return kit.Tip{Name: saveTipSaved}
 	}
-	return "Save"
+	return kit.Tip{Name: "Save layout", Keys: s.keysOf(saveKeys)}
 }
 
 // unsaved is whether the shell's layout has changes that aren't saved: autosave is off and it has a draft.
@@ -96,7 +103,7 @@ func (s *Shell) unsaved() bool {
 // saveButtonWidth is the Save button's width for its label, in px.
 func (s *Shell) saveButtonWidth(gtx layout.Context, _ bool) int {
 	w := s.th.Measure(gtx, saveLabel(s.book.open), kit.Roomy).X
-	box := min(max(gtx.Dp(saveLabelMin), w+gtx.Dp(saveLabelPad)), gtx.Dp(saveLabelMax))
+	box := min(max(gtx.Dp(saveLabelMin), w), gtx.Dp(saveLabelMax))
 	return gtx.Dp(saveButtonPadL) + box + gtx.Dp(saveButtonPadR)
 }
 
@@ -116,7 +123,7 @@ func (s *Shell) layoutSaveButton(gtx layout.Context, r image.Rectangle, _ bool) 
 	if !unsaved {
 		barLabel(gtx, th, box, label)
 	} else {
-		// Two lines, 18 and 10 high, in the middle of the button (P until [A]).
+		// Two lines, 18 and 10 high, in the middle of the button (P).
 		mark := th.Measure(gtx, "Save", kit.Ten)
 		y := (size.Y - top.Y - mark.Y) / 2
 		t := op.Offset(image.Pt(box.Min.X+(box.Dx()-top.X)/2, y)).Push(gtx.Ops)
@@ -132,6 +139,7 @@ func (s *Shell) layoutSaveButton(gtx layout.Context, r image.Rectangle, _ bool) 
 	if b.save.Label != label {
 		b.save.Label = label
 	}
+	b.save.Tip = s.saveTip()
 	b.save.Layout(gtx, th, size, barRadius)
 }
 
@@ -149,45 +157,64 @@ func (s *Shell) layoutLayoutsButton(gtx layout.Context, r image.Rectangle, _ boo
 	b.more.Layout(gtx, th, size, barRadius)
 }
 
-// layoutsMenuItems is the menu's rows for what the state has now, with what each does.
+// layoutsMenuItems is the menu's rows for what the state has now, with what each does, in TradingView's order
+// (35.2): Save layout, which is dimmed while nothing is unsaved, Autosave, Make a copy…, Rename…, Create new
+// layout…, Recently used with the open layout's row selected, and Open layout….
 func (s *Shell) layoutsMenuItems() ([]kit.MenuItem, []func(), int) {
 	o := s.shownLayout()
 	items := []kit.MenuItem{
-		{Label: menuSaveLayout, Keys: s.keysOf(saveKeys)},
-		{Label: menuRename},
-		{Label: menuCopy},
-		{},
+		{Label: menuSaveLayout, Keys: s.keysOf(saveKeys), Disabled: !s.unsaved()},
 		{Label: menuAutosave, Trailing: kit.TrailingSwitch, On: o.Autosave},
+		{Label: menuCopy},
+		{Label: menuRename},
 		{},
 		{Label: menuNewLayout},
-		{},
-		{Label: menuOpenLayout, Keys: loadKeys},
 	}
 	acts := []func(){
 		s.saveLayout,
-		func() { s.askLayoutName(nameRenameLayout) },
-		s.copyLayout,
-		nil, nil, nil,
-		func() { s.askLayoutName(nameNewLayout) },
 		nil,
-		s.openLoadDialog,
+		s.copyLayout,
+		func() { s.askLayoutName(nameRenameLayout) },
+		nil,
+		func() { s.askLayoutName(nameNewLayout) },
 	}
-	var recent []layouts.Open
+	// The header draws the line above itself. The open layout is listed, selected, among the others by the
+	// time each was opened.
+	items = append(items, kit.MenuItem{Header: menuRecent})
+	acts = append(acts, nil)
+	listed := 0
 	for _, r := range s.recentLayouts(0) {
-		if r.ID != o.ID && len(recent) < recentRows {
-			recent = append(recent, r)
+		if listed == recentRows {
+			break
 		}
+		listed++
+		id := r.ID
+		items = append(items, kit.MenuItem{Label: r.Name, Detail: layoutDetail(r, false), Picked: id == o.ID})
+		acts = append(acts, func() {
+			if id != s.layoutID {
+				s.beforeLeaving(func() { s.openLayout(id) })
+			}
+		})
 	}
-	if len(recent) > 0 {
-		items = append(items, kit.MenuItem{Header: menuRecent})
+	if listed == 0 { // a state that has no layouts yet: the open one is the Unnamed layout
+		items = append(items, kit.MenuItem{Label: o.Name, Detail: layoutDetail(o, false), Picked: true})
 		acts = append(acts, nil)
-		for _, r := range recent {
-			id := r.ID
-			items = append(items, kit.MenuItem{Label: r.Name})
-			acts = append(acts, func() { s.beforeLeaving(func() { s.openLayout(id) }) })
-		}
 	}
-	return items, acts, 4
+	items = append(items, kit.MenuItem{}, kit.MenuItem{Label: menuOpenLayout, Keys: loadKeys})
+	acts = append(acts, nil, s.openLoadDialog)
+	return items, acts, 1
+}
+
+// layoutDetail is the second line of a layout's row: its charts' symbols and its interval, "NIFTY, D" in the
+// menu and "NIFTY, 1D" in the Layouts dialog, which spells a one-unit interval out (35.2, 35.3).
+func layoutDetail(o layouts.Open, long bool) string {
+	tf := slotViewOf(o.Panes, o.Active).TF
+	if short := tfLabel(tf); !long {
+		tf = short
+	} else if len(short) == 1 && strings.Contains("DWM", short) {
+		tf = "1" + short
+	}
+	return chartsOf(o) + ", " + tf
 }
 
 // toggleLayoutsMenu opens the Manage layouts menu under its chevron, or closes it.
