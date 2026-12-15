@@ -372,7 +372,17 @@ func SwatchLine(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width u
 	return swatch(gtx, th, b, c, max(width, 1))
 }
 
+// SwatchStyled is SwatchLine for a line with a style: dash 1 shows dashes of 5 dp with 3 between (measurements
+// 8.3, a dashed level), dash 2 dots as long as the line is thick (P); 0 is solid.
+func SwatchStyled(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp, dash int) layout.Dimensions {
+	return swatchDashed(gtx, th, b, c, max(width, 1), dash)
+}
+
 func swatch(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp) layout.Dimensions {
+	return swatchDashed(gtx, th, b, c, width, 0)
+}
+
+func swatchDashed(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.Dp, dash int) layout.Dimensions {
 	b.read(gtx, th)
 	size := image.Pt(gtx.Dp(swatchBox), gtx.Dp(swatchBox))
 	if width > 0 {
@@ -396,7 +406,20 @@ func swatch(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.
 	if width > 0 {
 		x, w := gtx.Dp(swatchLineAt), gtx.Dp(width)
 		y := (size.Y - w) / 2
-		Fill(gtx, image.Rect(x, y, x+gtx.Dp(swatchLine), y+w), 0, c)
+		on, off := gtx.Dp(swatchLine), 0
+		switch dash {
+		case 1:
+			on, off = gtx.Dp(5), gtx.Dp(3)
+		case 2:
+			on, off = w, gtx.Dp(3)
+		}
+		end := x + gtx.Dp(swatchLine)
+		for at := x; at < end; at += on + off {
+			Fill(gtx, image.Rect(at, y, min(at+on, end), y+w), 0, c)
+			if off == 0 {
+				break
+			}
+		}
 	}
 	b.ring(gtx, th, radius)
 	area.Pop()

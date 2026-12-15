@@ -11,6 +11,8 @@ import (
 	"gioui.org/f32"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+
+	"tradecraft/internal/desktop/chart/dash"
 )
 
 // dotRadius is the radius of a DotsSeries' dots in dp, web/js/chart.js's pointMarkersRadius.
@@ -59,9 +61,22 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 	width := s.width() * float32(f.ratio)
 	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
 	start := 0 // of the piece in b.line
+	dashed := len(s.Dash) > 0
+	var pattern dash.Pattern
+	if dashed {
+		pattern = make(dash.Pattern, len(s.Dash))
+		for i, v := range s.Dash {
+			pattern[i] = v * f.ratio
+		}
+		b.dashQuads = b.dashQuads[:0]
+	}
 	end := func() {
 		if run := b.line[start:]; len(run) > 1 {
-			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width, contourPieces, float32(nearLine*f.ratio))
+			if dashed {
+				b.dashQuads = c.dashedRun(b.dashQuads, run, pattern, float64(width))
+			} else {
+				b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width, contourPieces, float32(nearLine*f.ratio))
+			}
 		}
 		start = len(b.line)
 	}
@@ -76,7 +91,26 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 		}
 	}
 	end()
+	if dashed {
+		fillQuads(ops, f, b.dashQuads, width, c.Theme.onBg(s.Color))
+		return
+	}
 	fillPieces(ops, f, b.pieces, width, solid(f.plot.Dy(), c.Theme.onBg(s.Color)))
+}
+
+// dashedRun appends to dst the quads of the dashes of the line through run, whose pattern goes on across its
+// bends: each dash is butt ended and width px thick. The points go from left to right.
+func (c *Chart) dashedRun(dst [][4]dash.Pt, run []f32.Point, pattern dash.Pattern, width float64) [][4]dash.Pt {
+	b := &c.batch
+	phase := 0.0
+	for k := 1; k < len(run); k++ {
+		b.segs, phase = dash.Split(b.segs[:0], dash.Pt{X: float64(run[k-1].X), Y: float64(run[k-1].Y)},
+			dash.Pt{X: float64(run[k].X), Y: float64(run[k].Y)}, pattern, phase)
+		for _, sg := range b.segs {
+			dst = append(dst, dash.Quad(sg, width))
+		}
+	}
+	return dst
 }
 
 // studyDots draws a dot on each of a DotsSeries' values, as drawMarkers does on each close.

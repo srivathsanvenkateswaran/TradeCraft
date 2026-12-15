@@ -25,8 +25,28 @@ func sameIndicators(a, b []state.Indicator) bool {
 		str := func(p, q *string) bool { return p == nil && q == nil || p != nil && q != nil && *p == *q }
 		hid := func(p *bool) bool { return p != nil && *p }
 		return str(x.UID, y.UID) && str(x.ID, y.ID) && str(x.TF, y.TF) && hid(x.Hidden) == hid(y.Hidden) &&
-			bytes.Equal(x.Params, y.Params) && bytes.Equal(x.Colors, y.Colors)
+			bytes.Equal(x.Params, y.Params) && bytes.Equal(x.Colors, y.Colors) && sameStyles(x.Styles, y.Styles)
 	})
+}
+
+// sameStyles is whether a and b give each output the same line width and style.
+func sameStyles(a, b *state.Ordered[state.LineStyle]) bool {
+	ka, kb := a.Keys(), b.Keys()
+	if !slices.Equal(ka, kb) {
+		return false
+	}
+	for _, k := range ka {
+		x, _ := a.Get(k)
+		y, _ := b.Get(k)
+		if !samePtr(x.Width, y.Width) || !samePtr(x.Dash, y.Dash) {
+			return false
+		}
+	}
+	return true
+}
+
+func samePtr[T comparable](a, b *T) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // legendEvents does what was clicked in the legend: Hide and Remove change the state, the title opens
@@ -161,6 +181,12 @@ func (s *Shell) toggleIndicator(uid string) {
 // dialog does when it is applied: params and colors are replaced, and tf "" is the chart's, which takes
 // the key away. Its other keys stay.
 func (s *Shell) setIndicator(uid string, params map[string]any, colors map[string]string, tf string) {
+	s.setIndicatorStyled(uid, params, colors, tf, nil, false)
+}
+
+// setIndicatorStyled is setIndicator that also gives the indicator the line styles, when setStyles says so:
+// nil takes them away.
+func (s *Shell) setIndicatorStyled(uid string, params map[string]any, colors map[string]string, tf string, styles *state.Ordered[state.LineStyle], setStyles bool) {
 	p, err := json.Marshal(params)
 	if err != nil || params == nil {
 		p = json.RawMessage(`{}`)
@@ -173,6 +199,9 @@ func (s *Shell) setIndicator(uid string, params map[string]any, colors map[strin
 		for i := range inds {
 			if in := &inds[i]; in.UID != nil && *in.UID == uid {
 				in.Params, in.Colors, in.TF = p, c, nil
+				if setStyles {
+					in.Styles = state.CloneIndicators([]state.Indicator{{Styles: styles}})[0].Styles
+				}
 				if tf != "" {
 					t := tf
 					in.TF = &t
