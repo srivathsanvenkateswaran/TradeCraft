@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"maps"
 	"slices"
 	"time"
@@ -31,6 +32,10 @@ const (
 // loop leaves it, drops its answer, and asks for nothing more until it has returned, so that at most one request
 // is ever under way.
 var tabQuoteTimeout = 10 * time.Second
+
+// tabQuoteStuck is how long a request may be under way before the log says so, once: until it returns no tab gets
+// a price, and nothing else shows it.
+var tabQuoteStuck = time.Minute
 
 // visibleSymbols is the distinct symbols of the tabs of the windows that can be seen, and of the tabs on their way
 // from one window to another, in the order of the windows and tabs. Closed windows have left d.wins.
@@ -76,6 +81,10 @@ func (d *desktop) askQuotes(ctx context.Context, syms []string) (reply map[strin
 	ch := make(chan result, 1)
 	go func() {
 		defer d.quoteBusy.Store(false)
+		stuck := time.AfterFunc(tabQuoteStuck, func() {
+			log.Printf("a quote request for the tabs' prices has had no answer for %v; no tab gets a price until it returns", tabQuoteStuck)
+		})
+		defer stuck.Stop()
 		r, err := d.data.Quotes(rctx, syms)
 		ch <- result{r, err}
 	}()

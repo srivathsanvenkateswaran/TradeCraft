@@ -33,10 +33,8 @@ import (
 	"time"
 
 	"gioui.org/f32"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
@@ -109,6 +107,7 @@ type Config struct {
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
 // when the window goes.
 type Shell struct {
+	inReplay  atomic.Bool            // InReplay
 	tabReplay atomic.Pointer[string] // TabReplayPrice
 	closing   bool                   // PrepareClose: the frame ends with the normal pointer
 	cfg       Config
@@ -298,6 +297,7 @@ func New(cfg Config) *Shell {
 		s.sync() // the theme, and the first load
 	}
 	s.tellTitle(cfg.Now())
+	s.inReplay.Store(s.rp.has)
 	return s
 }
 
@@ -363,10 +363,6 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
-	if s.closing {
-		defer clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops).Pop()
-		pointer.CursorDefault.Add(gtx.Ops) // over what the charts hid it with
-	}
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
 	s.forEachSlot(func(sl *slot) {
 		if !s.hidden(sl) {
@@ -376,6 +372,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
+	s.inReplay.Store(s.rp.has)
 	if s.cfg.TabPrice && s.publishTabReplay() && !s.rp.sess.Playing {
 		// The strip is drawn before the shell, so it shows the price in the next frame. While playing that is
 		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.

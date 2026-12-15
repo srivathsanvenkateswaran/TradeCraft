@@ -293,7 +293,7 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	w.showTitle(t)
 	if w.closeAfterFrame {
 		w.closeAfterFrame = false
-		w.closeWindow() // the frame has drawn the normal pointer
+		w.closeNow() // the frame has drawn the normal pointer
 		return
 	}
 	if id := sh.LayoutID(); id != t.layout {

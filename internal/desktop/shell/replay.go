@@ -161,19 +161,18 @@ func (s *Shell) startPicking() {
 // Picking is whether the charts wait for a pick of the replay's start.
 func (s *Shell) Picking() bool { return s.rp.picking }
 
-// PrepareClose makes the next frame one that leaves no hidden pointer behind: the charts stop picking, and the
-// frame ends with the normal pointer over the whole window. Gio hides the pointer for the whole process, and a
-// window that goes while it is hidden may leave it so. It says whether anything was hidden, so that the next
+// PrepareClose makes the next frame one that leaves no hidden pointer behind: the charts stop picking and the
+// Eraser goes, and the pointer is the system's arrow over them. Gio hides the pointer for the whole process, and
+// a window that goes while it is hidden may leave it so. It says whether anything was hiding it, so that the next
 // frame is needed. It is for the window's goroutine.
 func (s *Shell) PrepareClose() bool {
-	hidden := s.rp.picking
-	if hidden {
+	hidden := s.rp.picking || s.bar.eraser
+	if s.rp.picking {
 		s.endPicking()
 	}
-	if s.chart != nil {
-		if c := s.chart.Cursor(); c == chart.CursorDot || c == chart.CursorEraser {
-			hidden = true
-		}
+	s.bar.eraser = false
+	if s.chart != nil && s.chart.Cursor() == chart.CursorDot {
+		hidden = true
 	}
 	s.closing = hidden
 	return hidden

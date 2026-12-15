@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"log"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -195,6 +198,45 @@ func TestClosingNeverWaitsForAQuoteRequest(t *testing.T) {
 	}
 }
 
+// A request that has had no answer for the stuck limit says so in the log, once.
+func TestAStuckQuoteRequestIsLoggedOnce(t *testing.T) {
+	data := &hangData{quoteData: quoteData{prices: map[string]shell.Quote{"A:ONE": {Price: 100}, "B:ONE": {Price: 200}}}, release: make(chan struct{})}
+	d, _, _ := deskOn(t, deskLayouts, twoWindows, data, mainScreen, sideScreen)
+	d.stopTabQuotes()
+	for data.started.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	defer close(data.release)
+	var buf syncBuffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	old := tabQuoteStuck
+	tabQuoteStuck = 30 * time.Millisecond
+	defer func() { tabQuoteStuck = old }()
+	// The first request was made with the old limit (a minute); the next one is started once it returns.
+	data.release <- struct{}{}
+	for d.quoteBusy.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	go d.refreshQuotes(context.Background())
+	time.Sleep(200 * time.Millisecond)
+	if n := strings.Count(buf.String(), "quote request"); n != 1 {
+		t.Errorf("the log says it %d times: %q", n, buf.String())
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
 // A request that outlasts its timeout isn't followed by another until it returns: at most one is under way.
 func TestAtMostOneQuoteRequestIsUnderWay(t *testing.T) {
 	data := &hangData{quoteData: quoteData{prices: map[string]shell.Quote{"A:ONE": {Price: 100}, "B:ONE": {Price: 200}}}, release: make(chan struct{})}
@@ -264,21 +306,24 @@ func TestTheLoopAsksAgainWhenAWindowComesBackAndKeepsItsGap(t *testing.T) {
 	if n := len(data.requests()); n != 0 {
 		t.Fatalf("%d requests with every window covered", n)
 	}
-	covered.Store(false)
-	d.pokeQuotes()
+	covered.Store(false) // no poke: the loop looks by itself, as macOS sends no event for a window uncovered
 	waitFor("a request after the windows came into view", func() bool { return len(data.requests()) >= 1 })
 	waitFor("the prices", func() bool { return d.tabLook(d.wins[0].tabs[1]).Price != "" })
 	// A flurry of changes of the symbols: one request each gap at most.
 	before := len(data.requests())
 	start := time.Now()
-	for i := range 30 {
+	for i := range 30 { // every poke finds other symbols: a window seen and not seen in turn
+		d.mu.Lock()
+		d.wins[0].minimized = i%2 == 1
+		d.mu.Unlock()
 		d.pokeQuotes()
 		time.Sleep(time.Millisecond)
-		_ = i
 	}
 	time.Sleep(120 * time.Millisecond)
 	if n, max := len(data.requests())-before, int(time.Since(start)/(40*time.Millisecond))+1; n > max {
 		t.Errorf("%d requests in %v, gap 40 ms", n, time.Since(start))
+	} else if n == 0 {
+		t.Error("the changed symbols were never asked for")
 	}
 	stopQuotes(d)
 }

@@ -97,9 +97,11 @@ func (d *desktop) tabLook(t *deskTab) tabs.Tab {
 			out.Price = price
 			return out
 		}
-	}
-	if t.replays {
-		return out // a replay's price is the cut's, and its shell hasn't said it; the live price would be a lie
+		if t.sh.InReplay() {
+			return out // the cut isn't known yet (loading): the live price would be a lie
+		}
+	} else if t.replays {
+		return out // no shell to say, and the saved replay cuts the chart
 	}
 	if q := d.tabQuote.Load(); q != nil {
 		if p, ok := (*q)[t.symFull]; ok {
@@ -343,12 +345,19 @@ func (w *deskWindow) closeTabNow(i int) {
 
 // closeWindow closes the window with its tabs.
 func (w *deskWindow) closeWindow() {
-	// A pointer that the charts hid (picking a replay's start) is shown again by a frame before the window goes.
-	if sh := w.shell(); sh != nil && !w.closeAfterFrame && sh.PrepareClose() {
+	// A pointer that the charts hid (picking a replay's start, the Dot, the Eraser) is shown again by a frame
+	// before the window goes. A window that draws no frame (minimised, covered) goes at once.
+	sh := w.shell()
+	if sh != nil && !w.closeAfterFrame && !w.h.Minimized() && w.d.visibleView(w.view.Load()) && sh.PrepareClose() {
 		w.closeAfterFrame = true
 		w.h.Invalidate()
 		return
 	}
+	w.closeNow()
+}
+
+// closeNow closes the window without another frame.
+func (w *deskWindow) closeNow() {
 	w.d.windowClosed(w)
 	w.h.Close()
 }

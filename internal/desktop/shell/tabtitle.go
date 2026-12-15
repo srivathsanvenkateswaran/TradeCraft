@@ -55,6 +55,10 @@ func (s *Shell) TabReplayPrice() (string, bool) {
 	return *p, true
 }
 
+// InReplay is whether the shell is in a replay, from the moment it is made: a saved replay that is still loading
+// counts. It is for the desktop's strip, which is drawn before the shell.
+func (s *Shell) InReplay() bool { return s.inReplay.Load() }
+
 // publishTabReplay sets what TabReplayPrice answers, and asks for a frame when it changed, which draws the
 // strip with it.
 func (s *Shell) publishTabReplay() bool {
