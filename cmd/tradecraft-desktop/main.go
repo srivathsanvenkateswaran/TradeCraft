@@ -62,6 +62,7 @@ import (
 )
 
 func main() {
+	attachConsole(os.Args) // before anything is printed
 	o, err := parseFlags(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		os.Exit(0)

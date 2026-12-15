@@ -19,3 +19,6 @@ quant-terminal/custom/signal-*.js
 /internal/webapp/dist/app.wasm.gz
 /internal/webapp/dist/wasm_exec.js
 /internal/webapp/dist/build.json
+
+# The Windows exe's resources: go tool go-winres make, in cmd/tradecraft-desktop
+/cmd/tradecraft-desktop/*.syso
