@@ -68,7 +68,9 @@ function Invoke-Msi([string]$what, [string]$arguments) {
     $p.ExitCode
 }
 
-# TradeCraft's uninstall entries, each with the hive it is in. Call it as @(Get-Entries).
+# TradeCraft's uninstall entries, each with the hive it is in. Call it as @(Get-Entries). Windows Installer
+# lists a per-user package under HKLM when an elevated administrator installs it, as the runner's user is,
+# and under HKCU for a user without those rights, which the last part of the test checks.
 function Get-Entries {
     foreach ($key in 'HKCU:\Software\Microsoft', 'HKLM:\Software\Microsoft', 'HKLM:\Software\WOW6432Node\Microsoft') {
         foreach ($k in Get-ChildItem "$key\Windows\CurrentVersion\Uninstall" -ErrorAction Ignore) {
@@ -90,7 +92,6 @@ function Assert-Installed([string]$version) {
     $entries | ForEach-Object { Write-Host "uninstall entry: $($_.Key)" }
     Assert ($entries.Count -eq 1) "there is one uninstall entry ($($entries.Count))"
     if ($entries.Count -eq 0) { return }
-    Assert ($entries[0].Key.StartsWith('HKEY_CURRENT_USER')) 'it is under HKCU'
     Assert ($entries[0].Publisher -eq 'TradeCraft contributors') 'its publisher is TradeCraft contributors'
     Assert ($entries[0].InstallLocation.TrimEnd('\') -eq $folder) "its InstallLocation is $folder"
     foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt') {
@@ -104,16 +105,16 @@ function Assert-Installed([string]$version) {
 function Start-App([string]$name) {
     $appHome = Join-Path ([IO.Path]::GetTempPath()) "tradecraft-$name-$PID"
     $data = New-Item -ItemType Directory -Force (Join-Path $appHome 'data')
-    Set-Content -NoNewline (Join-Path $data 'state.json') @'
+    [IO.File]::WriteAllText((Join-Path $data 'state.json'), @'
 {"settings":{"autosave":false},"layoutId":"A","layouts":{
 "A":{"name":"Alpha","layout":"s","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0,"opened":9},
 "B":{"name":"Beta","layout":"s","panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}],"active":0,"opened":5,
 "draft":{"layout":"s","panes":[{"symbol":"BINANCE:SOLUSDT","tf":"1h"}],"active":0}}}}
-'@
-    Set-Content -NoNewline (Join-Path $data 'desktop.json') @'
+'@)
+    [IO.File]::WriteAllText((Join-Path $data 'desktop.json'), @'
 {"windows":[{"frame":[40,40,700,500],"mode":"windowed","tabs":[{"layout":"A"}],"active":0},
 {"frame":[120,120,700,500],"mode":"windowed","tabs":[{"layout":"B"}],"active":0}]}
-'@
+'@)
     $p = Start-Process $exe -PassThru -ArgumentList "-home `"$appHome`" -port 0" `
         -RedirectStandardError (Join-Path $Logs "app-$name.log") -RedirectStandardOutput (Join-Path $Logs "app-$name.out.log")
     $null = $p.Handle
