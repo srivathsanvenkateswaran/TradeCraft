@@ -80,7 +80,7 @@ func (d *desktop) unsavedAlone(t *deskTab) bool {
 	return !d.shownElsewhere(t, t.layout)
 }
 
-// shownElsewhere is whether a tab of the app other than t shows layout id.
+// shownElsewhere is whether a tab of the app other than t shows layout id, also one on its way to another window.
 func (d *desktop) shownElsewhere(t *deskTab, id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -89,6 +89,11 @@ func (d *desktop) shownElsewhere(t *deskTab, id string) bool {
 			if o != t && o.layout == id {
 				return true
 			}
+		}
+	}
+	for o := range d.moving {
+		if o != t && o.layout == id {
+			return true
 		}
 	}
 	return false

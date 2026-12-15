@@ -231,7 +231,16 @@ func TestATabOnItsWayIsNotLost(t *testing.T) {
 	second.gone = false
 	second.dead.Store(false)
 	first.dragOut(slices.Index(first.tabs, tab), image.Pt(1600-100+300, 100-80+10), 1)
+	// It still shows its layout, so that another tab that leaves the layout needs to ask nothing.
 	d.mu.Lock()
+	was := tab.layout
+	tab.layout = "only here"
+	d.mu.Unlock()
+	if !d.shownElsewhere(first.tabs[0], "only here") || d.shownElsewhere(tab, "only here") {
+		t.Error("the tab on its way doesn't count among those that show its layout")
+	}
+	d.mu.Lock()
+	tab.layout = was
 	shells := len(d.shellsLocked())
 	_, moving := d.moving[tab]
 	d.mu.Unlock()
