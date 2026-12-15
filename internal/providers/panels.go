@@ -158,6 +158,16 @@ func FREDReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error
 	return fredReleases(ctx, from, to)
 }
 
+// FREDReleaseDates is the US releases between two days, without their figures.
+func FREDReleaseDates(ctx context.Context, from, to time.Time) ([]ReleaseDate, error) {
+	return fredReleaseDates(ctx, from, to)
+}
+
+// FREDActual is the figure series published on day, nil before FRED has that day's release.
+func FREDActual(ctx context.Context, series string, day time.Time) (*float64, error) {
+	return fredActual(ctx, series, day)
+}
+
 // CoinMarkets is a page of 250 coins, the largest first, kept ten minutes.
 func CoinMarkets(ctx context.Context, page int) ([]CoinRow, error) {
 	return coingeckoMarkets(ctx, page)

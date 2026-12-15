@@ -134,9 +134,29 @@ func economic(ctx context.Context, from, to time.Time) market.CalendarPage {
 	}
 	fred := ask(ctx, chainOf(providers.Economic, providers.Calendar, true), map[string]func(context.Context) ([]providers.ReleaseDate, error){
 		"fred": func(ctx context.Context) ([]providers.ReleaseDate, error) {
-			return refCached("fred", "releases:"+from.Format("2006-01-02")+":"+to.Format("2006-01-02"), calendarAge, func() ([]providers.ReleaseDate, error) {
-				return providers.FREDReleases(ctx, from, to.AddDate(0, 0, -1))
+			dates, err := refCached("fred", "releases:"+from.Format("2006-01-02")+":"+to.Format("2006-01-02"), calendarAge, func() ([]providers.ReleaseDate, error) {
+				return providers.FREDReleaseDates(ctx, from, to.AddDate(0, 0, -1))
 			})
+			if err != nil {
+				return nil, err
+			}
+			// The figures aren't kept with the dates: one not out yet is asked again within minutes.
+			dates = slices.Clone(dates)
+			now := time.Now()
+			var wg sync.WaitGroup
+			for i := range dates {
+				r := &dates[i]
+				if _, followed := fredReleases[r.ID]; !followed || r.Series == "" || r.Date.After(now) {
+					continue
+				}
+				wg.Go(func() {
+					if v, err := providers.FREDActual(ctx, r.Series, r.Date); err == nil {
+						r.Actual = v
+					}
+				})
+			}
+			wg.Wait()
+			return dates, nil
 		},
 	}, nil)
 	if fred.by != "" {

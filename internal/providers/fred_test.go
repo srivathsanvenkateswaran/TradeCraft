@@ -171,3 +171,32 @@ func TestFredsNotice(t *testing.T) {
 		t.Errorf("the notice is %q", got)
 	}
 }
+
+// Before FRED has the day's release, the day's vintage is the one before it: its newest figure is last month's,
+// which mustn't show as the new actual. A miss is asked again within minutes, not kept for the day.
+func TestFredActualIsTheDaysOwnVintage(t *testing.T) {
+	withFred(t)
+	vintage := "2026-11-07"
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		return jsonResp(r, 200, map[string]any{"observations": []map[string]string{
+			{"realtime_start": vintage, "realtime_end": "2026-12-04", "date": "2026-10-01", "value": "4.4"}}}), nil
+	})
+	v, err := FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if err != nil || v != nil {
+		t.Fatalf("the vintage before the release gave %v, %v", v, err)
+	}
+	if n := len(callList()); n != 1 {
+		t.Fatalf("%d requests", n)
+	}
+	FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if n := len(callList()); n != 1 {
+		t.Errorf("a miss asked again at once: %d requests", n)
+	}
+	// Once it is published, the next ask after the few minutes a miss is kept finds it.
+	httpx.Shared.ForgetPrefix("fred:asked:")
+	vintage = "2026-12-04"
+	v, err = FREDActual(context.Background(), "UNRATE", ymd("2026-12-04"))
+	if err != nil || v == nil || *v != 4.4 {
+		t.Errorf("published: %v, %v", v, err)
+	}
+}

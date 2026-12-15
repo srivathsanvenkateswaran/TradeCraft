@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"tradecraft/internal/httpx"
 
 	"tradecraft/internal/series"
 )
@@ -159,8 +160,8 @@ var fredHeadlines = map[int]string{
 	180: "ICSA",            // Unemployment Insurance Weekly Claims
 }
 
-// fredReleases is the releases between two days, with what those already out published.
-func fredReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error) {
+// fredReleaseDates is the releases between two days, without their figures.
+func fredReleaseDates(ctx context.Context, from, to time.Time) ([]ReleaseDate, error) {
 	var j struct {
 		Dates []struct {
 			ID   int    `json:"release_id"`
@@ -178,6 +179,15 @@ func fredReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error
 			out = append(out, ReleaseDate{Date: t, ID: d.ID, Name: d.Name, Series: fredHeadlines[d.ID]})
 		}
 	}
+	return out, nil
+}
+
+// fredReleases is the releases between two days, with what those already out published.
+func fredReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error) {
+	out, err := fredReleaseDates(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
 	var wg sync.WaitGroup
 	now := time.Now()
 	for i := range out {
@@ -186,26 +196,46 @@ func fredReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error
 			continue
 		}
 		wg.Go(func() {
-			// As FRED had it on the day: a later revision isn't what was announced.
-			on := ymdOf(r.Date)
-			v, err := cached("fred:actual:"+r.Series+":"+on, 24*time.Hour, func() (*float64, error) {
-				var j fredObservations
-				err := fred(ctx, &j, "/series/observations", "series_id", r.Series, "realtime_start", on, "realtime_end", on,
-					"sort_order", "desc", "limit", "1")
-				if err != nil || len(j.Observations) == 0 {
-					return nil, err
-				}
-				v, err := strconv.ParseFloat(j.Observations[0].Value, 64)
-				if err != nil {
-					return nil, nil // "."
-				}
-				return &v, nil
-			})
-			if err == nil {
+			if v, err := fredActual(ctx, r.Series, r.Date); err == nil {
 				r.Actual = v
 			}
 		})
 	}
 	wg.Wait()
 	return out, nil
+}
+
+// fredMissAge is how long a release day without its figure yet is kept before FRED is asked again.
+const fredMissAge = 5 * time.Minute
+
+// fredActual is the figure series published on day, as FRED had it that day; nil before FRED has the day's
+// release. Until then, the day's vintage is the one before it, whose newest figure is the previous one: an
+// observation counts only when its vintage starts on day. A figure is kept a day, a miss a few minutes.
+func fredActual(ctx context.Context, series string, day time.Time) (*float64, error) {
+	on := ymdOf(day)
+	return cached("fred:asked:"+series+":"+on, fredMissAge, func() (*float64, error) {
+		key := "fred:actual:" + series + ":" + on
+		v, err := cached(key, 24*time.Hour, func() (*float64, error) {
+			var j struct {
+				Observations []struct {
+					RealtimeStart string `json:"realtime_start"`
+					Value         string
+				}
+			}
+			err := fred(ctx, &j, "/series/observations", "series_id", series, "realtime_start", on, "realtime_end", on,
+				"sort_order", "desc", "limit", "1")
+			if err != nil || len(j.Observations) == 0 || j.Observations[0].RealtimeStart != on {
+				return nil, err
+			}
+			v, err := strconv.ParseFloat(j.Observations[0].Value, 64)
+			if err != nil {
+				return nil, nil // "."
+			}
+			return &v, nil
+		})
+		if v == nil {
+			httpx.Shared.ForgetPrefix(key) // not kept for the day
+		}
+		return v, err
+	})
 }
