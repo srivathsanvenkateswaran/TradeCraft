@@ -58,3 +58,51 @@ func TestPrefsFileMode(t *testing.T) {
 		t.Errorf("desktop.json has mode %v, want -rw-------", m)
 	}
 }
+
+// A desktop.json that doesn't parse is in desktop.json.bad-<time> before the first change is saved over it.
+func TestAnUnreadablePrefsFileIsKept(t *testing.T) {
+	dir := t.TempDir()
+	const bad = `{"sideW":400,"windows":[{"tabs":[{"layout":"A"}]}],}`
+	if err := os.WriteFile(filepath.Join(dir, prefsName), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := shell.OpenSharedPrefs(prefsFile{dir: dir})
+	kept := func() []string {
+		names, err := filepath.Glob(filepath.Join(dir, prefsName+".bad-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	if n := kept(); len(n) != 0 {
+		t.Errorf("a launch alone made %v", n)
+	}
+	p.Change(func(p *shell.Prefs) bool { p.SideW = 300; return true })
+	p.Close()
+	names := kept()
+	if len(names) != 1 {
+		t.Fatalf("the copies are %v", names)
+	}
+	if b, err := os.ReadFile(names[0]); string(b) != bad || err != nil {
+		t.Errorf("the copy is %q, %v", b, err)
+	}
+	if fi, err := os.Stat(names[0]); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("the copy's mode is %v, %v: it can hold a proxy password", fi.Mode(), err)
+	}
+	if b, _ := (prefsFile{dir: dir}).Load(); string(b) != `{"sideW":300}` {
+		t.Errorf("desktop.json is %s", b)
+	}
+}
+
+// Two copies in one second have a name each.
+func TestKeepBadTakesAFreeName(t *testing.T) {
+	f := prefsFile{dir: t.TempDir()}
+	for _, s := range []string{"one", "two"} {
+		if err := f.KeepBad([]byte(s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names, _ := filepath.Glob(filepath.Join(f.dir, prefsName+".bad-*")); len(names) != 2 {
+		t.Errorf("the copies are %v", names)
+	}
+}
