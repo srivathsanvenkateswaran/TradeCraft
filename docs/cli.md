@@ -11,7 +11,7 @@ Like the app, it reads data and runs research. Nothing in it places an order, ar
 
 ## Headless or connected
 
-**Headless** is the default. The CLI runs the app's own Go packages in its own process and uses the same data folder: `QT_DATA_DIR` if set, otherwise `data/` in the TradeCraft folder. Your feed keys (`data/feeds.json`), CSV imports, watchlists, alerts and `custom/*.js` indicators all apply. The app doesn't need to be running.
+**Headless** is the default. The CLI runs the app's own Go packages in its own process and uses the same data folder: `QT_DATA_DIR` if set, otherwise `data/` in the TradeCraft folder. Your data keys (`tradecraft-cli keys`), CSV imports, watchlists, alerts and `custom/*.js` indicators all apply. The app doesn't need to be running.
 
 The TradeCraft folder is found in this order:
 
@@ -68,6 +68,7 @@ Every command prints a table by default. Add `--json` for JSON; for most command
 | `alerts add <symbol> --when 'L OP R' [--tf 1m] [--trigger once] [--message] [--webhook]` | Adds an alert. Repeat `--when` for up to 5 conditions; `--match any` fires on any of them; `--watchlist NAME` instead of a symbol watches a whole list; `--file` takes the JSON body `POST /api/alerts` takes |
 | `alerts rm <id>...` | Deletes alerts |
 | `pairing` / `pairing revoke <id>` / `pairing revoke all` / `pairing resume` | The code that pairs a browser on another machine with a TradeCraft started with `-host 0.0.0.0`, the paired browsers and any pause after wrong codes; revoke unpairs them, resume lifts the pauses. It asks the app on this data folder; with none running it lists and changes `pairing.json` under the folder's lock. Not an MCP tool |
+| `keys list` / `keys set <source>` / `keys remove <source>` / `keys test <source>` / `keys login <source>` | Your own data keys: which are set (masked), whether they work and where they are from. `set` asks for the key without showing it, or reads standard input when that isn't a terminal: one line per field, in the order `keys list --json` has them, an empty line to leave one as it is. A key is never an argument. `login` is the daily login of Upstox and Angel One. The same as `tradecraft keys`. With an app on the data folder they go to it; without one, `set`, `remove` and `login` write under the folder's lock. Not an MCP tool |
 | `mcp` | Runs the MCP server on stdin and stdout |
 | `version` (or `--version`) | The version and the commit it was built from: `tradecraft-cli 0.1.0 (a1b2c3d4e5f6)`, or `0.1.0-dev` from a build without the release's flags |
 

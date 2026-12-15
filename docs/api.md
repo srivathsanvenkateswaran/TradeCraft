@@ -85,6 +85,28 @@ These answer requests from this computer only (`403` otherwise). `tradecraft-cli
 
 `/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers.
 
+## Data keys
+
+Your own keys for the sources that take one (README, "Your own data feed"). No answer has a key in it: a field comes back as `masked`, the first two and last four characters, or eight dots for one under 12 characters.
+
+| Request | Does |
+|---|---|
+| `GET /api/sources` | `{ backend, host, rows }`. `backend` is where keys are kept: `keychain`, `credential-manager`, `secret-service` or `file`. `host` is whether the caller may enter keys. Each row is `{ id, name, group, adds, signUp, fields, state, message, until, usage, perKey, personalOnly, attribution, login }` |
+| `PUT /api/sources/<id>` | Body `{ "fields": { "key": "..." } }`. Stores the fields given, tries the key with one request and returns the row. A key the source refuses is stored too, and its row says `refused`. `409` when an environment variable sets the field |
+| `POST /api/sources/<id>/test` | Tries the stored key again and returns the row |
+| `DELETE /api/sources/<id>` | Deletes the data the key fetched, then the key, and returns the row |
+| `POST /api/sources/<id>/login` | A daily login. Upstox: `{}` returns `{ url, listening }`, the page to log in on (it has your app's API key, which Upstox takes there) and whether TradeCraft waits for the browser on `127.0.0.1:3790`, for ten minutes; `{ "paste": "..." }` takes the address the browser was sent to instead. Angel One: `{ "totp": "123456" }`. Both end with `{ row }` |
+| `PUT /api/sources/sec/contact` | Body `{ "contact": "..." }`: what the SEC is told of who asks. An empty one stops asking the SEC |
+
+- `fields`: `[{ name, label, secret, options, masked, from, env }]`. `from` is `env`, `store` or `feeds.json`, left out when the field isn't set; `env` is the variable that sets it. A field with `options` is a setting, shown as it is.
+- `state`: `works`, `not-set`, `not-tested` (stored, and the source hasn't answered since TradeCraft started; `message` says why when it couldn't be asked), `refused`, `expired` (the daily login is over or missing) or `resting` (until `until`).
+- `usage`: `{ today, month, limits: [{ n, per, what }] }`, `per` in seconds and `what` one of `requests`, `bytes` and `symbols`.
+- `login`: `{ kind, redirect, expires }`, `kind` being `browser` or `code`.
+
+`PUT`, `DELETE` and `login` answer `403` to everything but the computer TradeCraft runs on, paired browsers included, because the key would cross the network as plain text. The event stream has a `sources` event when a login finished in the browser.
+
+`/api/health` has `keyStore: { backend, error }`, with `error` when the store couldn't be read.
+
 ## Alerts and webhooks
 
 Alerts run inside the app every 15 seconds, as long as it's running.
