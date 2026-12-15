@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,6 +66,9 @@ type alpacaKey struct {
 }
 type polygonKey struct {
 	APIKey string `json:"apiKey"`
+	// Plan is Massive's plan: "stocks-basic" (the free one) keeps it out of charts (declare_feeds.go); empty,
+	// as in a file from before it was asked, charts use it as they always have.
+	Plan string `json:"plan"`
 }
 type oandaKey struct {
 	Token   string `json:"token"`
@@ -175,24 +179,33 @@ type rest struct {
 	status int
 }
 
-// A provider that rate limits or refuses the key is skipped for a minute, so every chart on
-// screen doesn't hit it again; the public sources carry the charts meanwhile.
+// resting is every source's rest by provider id but Yahoo's (limit.go). A provider that rate limits or
+// refuses the key rests a minute, so every chart on screen doesn't hit it again; the public sources carry
+// the charts meanwhile.
 var (
 	restMu  sync.Mutex
 	resting = map[string]rest{}
 )
 
+// feedIDs are the key providers' ids by the names their charts show.
+var feedIDs = map[string]string{"Alpaca": "alpaca", "Polygon": "massive", "OANDA": "oanda"}
+
 func feedError(status int, msg string) error {
-	return &httpx.Error{Msg: msg, Status: status, Upstream: true}
+	return &httpx.Error{Msg: RedactText(msg), Status: status, Upstream: true}
 }
 
 // getFeed asks a key provider. Keys only ever travel in headers.
 func getFeed(ctx context.Context, name, rawURL string, headers map[string]string, out any) error {
-	restMu.Lock()
-	r, ok := resting[name]
-	restMu.Unlock()
-	if ok && time.Now().Before(r.until) {
+	id := feedIDs[name]
+	if r, ok := restOf(id, ""); ok {
 		return feedError(r.status, r.why)
+	}
+	l := ActiveLimiter()
+	if err := l.Wait(ctx, id, 1); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", name, ctx.Err())
+		}
+		return err
 	}
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
@@ -214,6 +227,8 @@ func getFeed(ctx context.Context, name, rawURL string, headers map[string]string
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
+	l.Observe(id, res.Header, res.StatusCode)
+	l.Received(id, len(body))
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		// Plain words for the chart; the provider's own message stays out of it.
 		var why string
@@ -228,9 +243,12 @@ func getFeed(ctx context.Context, name, rawURL string, headers map[string]string
 			why = name + " returned an error"
 		}
 		if res.StatusCode == 401 || res.StatusCode == 429 {
-			restMu.Lock()
-			resting[name] = rest{time.Now().Add(time.Minute), why, res.StatusCode}
-			restMu.Unlock()
+			// A minute, or longer when the provider says so.
+			d, ok := retryAfter(res.Header.Get("Retry-After"), time.Now())
+			if !ok || d < time.Minute {
+				d = time.Minute
+			}
+			restFor(id, "", time.Now().Add(d), why, res.StatusCode)
 		}
 		return feedError(res.StatusCode, why)
 	}
@@ -488,23 +506,11 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 	return finish(out, base, tf, limit), nil
 }
 
-// stockChain is the sources to try before the public ones for a US stock, in this order.
+// stockChain is the sources to try before the public ones for a US stock, in this order: the links of the
+// US stock chain (chain.go) that ask your own keys.
 func stockChain(ctx context.Context, ticker, tf string, limit int, end int64) []link {
-	c := feedConfig()
-	var chain []link
-	if c.alpaca != nil {
-		chain = append(chain, link{name: alpacaName(c.alpaca), fn: func() ([]series.Candle, error) {
-			return alpacaCandles(ctx, c.alpaca, ticker, tf, limit, end)
-		}})
-	}
-	if c.polygon != nil {
-		// Never for bars before a time: the free plan's 5 requests a minute would run out after a few pages of
-		// replay or compare, and the data design keeps Massive out of interactive loads.
-		chain = append(chain, link{name: "Polygon", noEnd: true, fn: func() ([]series.Candle, error) {
-			return polygonCandles(ctx, c.polygon, ticker, tf, limit)
-		}})
-	}
-	return chain
+	chain := barsChain(barsAsk{ctx: ctx, s: sym("US", ticker), class: USStock, tf: tf, limit: limit, end: end})
+	return slices.DeleteFunc(chain, func(l link) bool { return !isKeyProvider(l.name) })
 }
 
 // ---------- Polygon / Massive (CME futures) ----------

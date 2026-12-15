@@ -179,4 +179,7 @@ type Chart struct {
 	// had as many as were asked for. False says nothing: a source that sends a fixed number of bars at
 	// most, or doesn't say where it ends, leaves it so.
 	Reached bool `json:"reached,omitempty"`
+	// Freshness is how current the bars are, from the serving source's declaration. Left out when zero, so a
+	// chart nobody said anything about reads as it did before.
+	Freshness Freshness `json:"freshness,omitzero"`
 }

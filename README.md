@@ -6,6 +6,35 @@ The server is a single Go binary. The UI is plain HTML, CSS and JavaScript serve
 
 There is also a desktop app (preview): the same data folder in a native window drawn in Go, with the look of TradingView Desktop. See [Desktop app](#desktop-app-preview) below. The same window also runs in your browser, at `/app`: see [The same app in the browser](#the-same-app-in-the-browser-preview).
 
+## Download
+
+Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub's own runners and listed on the [releases page](https://github.com/srivathsanvenkateswaran/TradeCraft/releases). Until the first one is published, build from source as under "Run it". For now a release holds the server and the command line, which need no Go, no cgo and no installer; the desktop app's packages come in later pull requests.
+
+| File | What it is |
+|---|---|
+| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
+| `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
+| `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
+| `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
+
+`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The programs are not signed or notarised yet, so macOS and Windows warn before the first run.
+
+### Verify a download
+
+In the folder you downloaded into, check the file against the list:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+(on a Mac, `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`). To check that GitHub's workflow, from this repository, built the file:
+
+```bash
+gh attestation verify tradecraft-server-<version>-linux-x86_64.tar.gz --repo srivathsanvenkateswaran/TradeCraft
+```
+
+The workflow attests every file of a tagged release; a build from a pull request is a dry run and writes none. [docs/releasing.md](docs/releasing.md) is how a release is cut and checked.
+
 ## Run it
 
 You need [Go](https://go.dev/dl/) 1.27 or newer.
@@ -337,6 +366,10 @@ All free and public, with automatic fallbacks:
 
 The status dot at the top right of the app, or `GET /api/probe`, shows which sources work from your connection.
 
+Each source has a rate limit that TradeCraft keeps below the provider's own (Binance's request weight, Coinbase's 8 a second and the others in [docs/data-sources.md](docs/data-sources.md#the-registry)). When a source runs short, a chart on screen goes first, then the desktop app's live updates, watchlist quotes, the alert checker and the screener; background work waits or stops. A source that refuses (a 429 with a time to wait, Binance's 418, Yahoo's rate limit) rests for that time, at least ten minutes for Yahoo, while the next source in the list serves, and `GET /api/health` lists it under `providers` with `resting`, the time it comes back. Binance rests one host at a time: when its main host refuses, its market-data mirror and Binance.US still serve, and `restingHosts` lists each host that rests. Deriv's socket and the news feeds aren't limited yet. Requests counted by the day or the month are kept in `data/usage.json`, so a restart doesn't reset them; the command line's headless mode writes that file only while no app holds the data folder.
+
+Every chart says how current it is in a `freshness` field beside its `provider`: live, live from one venue (Alpaca's IEX), delayed with the minutes (`delayMin`), end of day, a broker's own prices (OANDA), unknown delay, or a stand-in for another instrument (Coinbase's BTC-USD for Binance's BTCUSDT, PAXG for gold), with the reason and, where one exists, the provider whose key would make it better. Yahoo's and Nasdaq's stocks say unknown delay until stage 4 measures them; Yahoo's CME futures say delayed 10 minutes. A chart without one (your CSV files, the offline fixture) has no `freshness` field.
+
 Bars older than a chart's load, which bar replay and compare ask for, come from Binance (spot and futures), Bybit, Coinbase, Yahoo (daily bars back to the first trade, hourly 730 days, 2 to 30 minutes 60 days, 1 minute 30 days), your own Alpaca and OANDA keys, and your CSV imports: `GET /api/candles?…&end=<seconds>` in the server, `Data.CandlesBefore` in the desktop app and in the page at `/app`. They come only from the symbol's own source, never from a fallback that charts another instrument (Coinbase's BTC-USD while Binance is down), and an end before the first bar is an empty answer that says so. [docs/data-sources.md](docs/data-sources.md) has how far back each source goes and how that was checked.
 
 In the desktop app, the chart stays up to date once its bars have loaded. A Binance symbol that Binance itself served gets Binance's kline stream on every interval Binance streams (1s to 1M; Binance futures from 1m). A spot stream is tried on Binance's main host first, then on its market-data mirror. Everything else asks for the last five bars every 3 seconds on a crypto exchange (Binance, Coinbase, Kraken, Bybit, BloFin) and every 10 seconds otherwise. A poll goes through the data sources' cache, which keeps an answer for 1.5 seconds below 1m, 4 seconds from 1m, 15 seconds from 1h and a minute from 1D up, so a polled chart can be that much older than the poll: a polled 1h chart moves about every 15 seconds, a daily one about once a minute. A stream that drops is opened again 3 seconds later. While no stream opens, after a drop or from the start, the chart polls and the stream is tried again after 3, 6, 12 seconds and so on, up to once a minute. Each time a stream opens, the last five bars are asked for once, so the bar that was forming when it dropped gets its close. A stream that says nothing for a minute is pinged, and counts as dropped if no answer comes within 10 seconds. After the computer wakes from sleep, the stream is opened again at once. Bars missed while the connection was down are loaded again, at most every 30 seconds, instead of being drawn as a jump. The status dot is the data sources' answer to a check made after each load and each time the live connection changes; while the chart polls, the first poll that brings bars also turns a red dot green. Renko, line break, range bars, Kagi and point & figure redraw every brick from all the bars on each update, so they take live bars at most once a second. They and Heikin Ashi do that work off the thread that draws the window. A poll that brings nothing new redraws nothing.
@@ -348,7 +381,7 @@ The public sources need no account. If you have a market data key, add it and ch
 | Provider | Covers | What it costs |
 |---|---|---|
 | Alpaca | US stocks and ETFs, any timeframe | A free account at alpaca.markets gives live prices on the IEX feed. Alpaca's paid plan adds the full market feed (`"feed": "sip"`) |
-| Polygon (now called Massive) | US stocks, any timeframe | The free plan is end-of-day only, 5 requests a minute. Paid plans are 15-minute delayed or live |
+| Polygon (now called Massive) | US stocks, any timeframe | The free plan is end-of-day only, 5 requests a minute. Paid plans are 15-minute delayed or live. With `"plan": "stocks-basic"` (the free plan) in its entry, charts leave it out, as its 5 requests a minute would run out after a few symbol changes; without a plan, charts use it as before |
 | Polygon futures | NQ, MNQ, ES and MES, 1m to 1D | A Polygon futures plan; the Advanced plan is live. Charts the front contract (NQZ6 and so on), which moves to the next one 8 days before expiry |
 | OANDA | Forex and metals (EURUSD, XAUUSD), and anything your account lists as `OANDA:XAU_USD` or `OANDA:NAS100_USD`, 1m to 1D | A token from a free demo account or a real one. These are OANDA's own prices, not exchange data, so `NAS100_USD` is OANDA's index CFD price and not CME futures. What you can chart depends on your account and country |
 
@@ -517,6 +550,7 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `internal/webapp` | Builds the page (`go generate`) and serves it under `/app`, compressed and embedded in the server |
 | `build/webbench` | A server with 50,000 bars for measuring the page in a browser |
 | `internal/version` | The one version and commit every binary prints with `-version`, set by the release build with `-ldflags "-X tradecraft/internal/version.Version=… -X tradecraft/internal/version.Commit=…"` |
+| `build/release`, `.github/workflows/release.yml` | The release: asset names, the expected list, checksums and `build-info.json` (`build/release`), and the workflow that builds, checks and drafts it ([docs/releasing.md](docs/releasing.md)) |
 | `build/notices`, `internal/notices` | The generator of the third-party licences and the package that embeds what it writes |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
@@ -546,6 +580,7 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - No broker connection. Paper trading only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - Older bars before a chart's load can't come from Kraken, BloFin, Nasdaq, Deriv or a Polygon key (its free plan's 5 requests a minute would run out after a few pages); a symbol served only by those has just the bars one load brings, up to 50,000.
+- The freshness of a chart is in its JSON only: neither the desktop app nor the pages show a badge for delayed or stand-in data yet (stage 4 adds TradingView's). Quotes and panels don't carry one yet. Yahoo's and Nasdaq's delays are "unknown" until they are measured. Limits marked as ours in [docs/data-sources.md](docs/data-sources.md#the-registry) aren't published by the source.
 - No social feed, no mobile app, no cloud sync.
 - The desktop app's replay toolbar is TradeCraft's own proposal of TradingView's: where it sits, its buttons' order, labels and menus, and how the picking line looks haven't been checked against tradingview.com signed in yet. Its first available date and random bar are taken from the bars the chart has, not from the symbol's whole history.
 - The desktop app's Compare dialog, its three scales, the legend rows' buttons and the compare's settings follow the measurements of tradingview.com where there are any (the dialog's size, the pills, the colours and the percent base), and are TradeCraft's own proposal elsewhere: what New price scale and New pane draw, the settings dialog and what More does were not seen. The compares you added last are remembered for the dialog until the window closes, and the dialog's default symbols are Yahoo's nearest indices.

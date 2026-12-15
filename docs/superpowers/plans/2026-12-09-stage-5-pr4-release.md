@@ -10,11 +10,18 @@
 
 **Spec:** desktop design ("Packaging": asset names, checksums, tags built by GitHub Actions); parity design ("Delivery: … the release workflow build[s] it first"); stage 1c W11; overview Global Constraints, decisions 6, 11, 12, 20, "The launcher's rules, checked".
 
+> **Refreshed 2026-12-15** against `main` at `eb48466e`. What changed:
+>
+> - Nothing blocks this pull request any more.
+> - `dist/` has two committed files (`boot.js`, `index.html`); `app.wasm.gz`, `wasm_exec.js` and `build.json` are made by `go generate` and ignored by git, so a server built without the page artifact still compiles and answers `/app` with a page that says how to build it. The job has to check for the page itself.
+> - CI lists packages by name, so `build/release` is added to the `core` job's list.
+> - `THIRD_PARTY_NOTICES.txt` in the archives is a copy of `internal/notices/THIRD_PARTY_NOTICES.txt`.
+
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-4-release`, cut from `main` once stage 1c (#19, `internal/webapp`) and this stage's PR 1 (`internal/version`, the notices) have merged. The Docker image and the server archive's `README.txt` and systemd unit come later, in PR 3.
+- Branch `app/stage-5-4-release`, cut from `main`: stage 1c (#19, `internal/webapp`) and this stage's PR 1 (#40, `internal/version`, the notices) have merged, so it can start now. The Docker image and the server archive's `README.txt` and systemd unit come later, in PR 3.
 - **Every name comes from `build/release`.** Scripts ask it (`go run ./build/release name …`) instead of spelling a name.
 - **A dry run never publishes:** on `pull_request` the workflow uploads artifacts and runs `check`, and creates no release, pushes no image and writes no attestation.
 - **No credentials or caches carried between jobs:** every `actions/checkout` has `persist-credentials: false` and every `actions/setup-go` has `cache: false`, so a tag build never restores a cache written by a branch.
@@ -69,14 +76,14 @@ The launcher's rules in `launcher.go`, with the source and date in a comment: `<
 
 **Files:**
 - Create: `.github/workflows/release.yml`, `.github/workflows/publish.yml`, `build/release/server/package.sh`
-- Modify: `.github/workflows/desktop.yml` (an `actionlint` and `shellcheck` job over `.github/workflows/` and `build/release/`)
+- Modify: `.github/workflows/desktop.yml` (`./build/release/...` joins the `core` job's `PACKAGES`, where `build/notices` and `build/webbench` are; an `actionlint` and `shellcheck` job over `.github/workflows/` and `build/release/`)
 
 Jobs of `release.yml`:
 
 | Job | Runs on | Needs | Does |
 |---|---|---|---|
 | `version` | ubuntu-24.04 | | checks the tag's form; outputs `version` (`0.0.0-pr.<run>` on `pull_request`), `prerelease`, `commit` |
-| `page` | ubuntu-24.04 | version | `go generate ./internal/webapp`; uploads `internal/webapp/dist` as `page` |
+| `page` | ubuntu-24.04 | version | `go generate ./internal/webapp`, then `TRADECRAFT_REQUIRE_PAGE=1 go test ./internal/webapp/...` (its 8 MB limit), as `desktop.yml`'s `wasm` job does; uploads `internal/webapp/dist` as `page` |
 | `server` | ubuntu-24.04, matrix of the seven platforms | page | downloads `page` into `internal/webapp/dist`; `CGO_ENABLED=0` (and `GOARM=7` for `linux-armv7`) builds `./cmd/tradecraft` as `tradecraft-server` and `./cmd/tradecraft-cli` as `tradecraft-cli` with the Global Constraints' flags; `package.sh` makes each archive (a top folder named after the asset; the binary, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt`); uploads `assets-server-<token>` and the bare Linux binaries as `docker-bin` for PR 3 |
 | `collect` | ubuntu-24.04 | every build job | downloads `assets-*` into `out/`; `build/release info`; `check`; `sums`; uploads `out/` as `release` |
 | `attest` | ubuntu-24.04 | collect | on a tag only: `actions/attest-build-provenance` on every file in `release`; permissions `id-token: write`, `attestations: write`, `contents: read` |
@@ -104,5 +111,5 @@ The macOS server and CLI zips are made here unsigned; PR 5 moves them into its m
 
 ## Self-review notes
 
-- **Checked on `origin/web/stage-1c`:** `internal/webapp/gen` writes `dist/build.json` with `sha256` of `app.wasm.gz`, and the server serves `build.json` under `/app/`.
+- **Checked on `main`** (2026-12-15): `internal/webapp/gen` writes `dist/build.json` with `sha256` of `app.wasm.gz`, and the server serves `build.json` under `/app/`.
 - The expected list's count, 29, is one `.dmg`, 4 Windows files, 10 Linux files, 7 server and 7 CLI archives; `check` holds it, so a later change to the list is a change to `Expected` and its test.

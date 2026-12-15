@@ -239,7 +239,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raiseOrOpen,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Raise: d.raiseOrOpen,
 		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
