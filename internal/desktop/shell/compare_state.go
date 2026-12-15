@@ -56,6 +56,8 @@ type cmpItem struct {
 	given []series.Candle
 	// resume is whether a hidden tab stopped its feed: it starts again when the tab is shown.
 	resume bool
+	// refreshing is whether the load under way loads a compare that has bars again (refreshCompare).
+	refreshing bool
 	// reloadAt is when bars found missing last loaded the compare again.
 	reloadAt time.Time
 	load     loader.Loader[*loaded]
@@ -146,12 +148,25 @@ func (s *Shell) resetCompare(it *cmpItem) {
 		cs.older.stop()
 		cs.paging = nil
 	}
-	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider = nil, nil, nil, false, false, ""
+	it.bars, it.given, it.err, it.loaded, it.exhausted, it.provider, it.refreshing = nil, nil, nil, false, false, "", false
 }
 
 // startCompareLoad asks the queue for the item's bars on its key's interval, as many as the chart asked for.
 func (s *Shell) startCompareLoad(it *cmpItem) {
-	it.err, it.loaded = nil, false
+	it.err, it.loaded, it.refreshing = nil, false, false
+	s.queueCompareLoad(it)
+}
+
+// refreshCompare loads a compare that has bars again, which its tab shown again or bars found missing ask for.
+// The bars, the feed and the compare's state stay as they are until the new bars come; a refresh that fails is
+// logged and changes nothing, so that the next gap or the next show tries again, and the line stays.
+func (s *Shell) refreshCompare(it *cmpItem) {
+	it.refreshing = true
+	s.queueCompareLoad(it)
+}
+
+// queueCompareLoad asks the queue for the item's load.
+func (s *Shell) queueCompareLoad(it *cmpItem) {
 	sl, q := s.slot, &s.queue
 	sym, tf, bars := it.sym, it.key.tf, it.key.bars
 	if bars <= 0 {
@@ -206,7 +221,7 @@ func (s *Shell) resumeCompares() {
 			continue
 		}
 		s.startCompareFeed(it)
-		s.startCompareLoad(it) // the bars on screen stay until the new ones come
+		s.refreshCompare(it)
 	}
 }
 
@@ -277,6 +292,12 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if !ok || r.Label != it.sym+" "+it.key.tf {
 			continue
 		}
+		refresh := it.refreshing && it.loaded
+		it.refreshing = false
+		if r.Err != nil && refresh {
+			logf("compare %s on %s wasn't loaded again: %v", it.sym, it.key.tf, r.Err)
+			continue
+		}
 		changed = true
 		if r.Err != nil {
 			it.err = r.Err
@@ -289,7 +310,7 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if l.dropped > 0 {
 			logf("%s on %s: %d bars without a price were left out", it.sym, it.key.tf, l.dropped)
 		}
-		if len(it.bars) > 0 {
+		if len(it.bars) > 0 && it.feed == nil {
 			s.startCompareFeed(it)
 		}
 	}
@@ -317,8 +338,8 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 	queue := it.queue
 	it.queue = nil
 	it.mu.Unlock()
-	if !it.loaded || len(queue) == 0 || len(it.bars) == 0 {
-		return false
+	if !it.loaded || it.refreshing || len(queue) == 0 || len(it.bars) == 0 {
+		return false // while it loads again, what the feed brought is in what comes
 	}
 	tf, tfErr := series.ParseTf(it.key.tf)
 	changed := false
@@ -336,7 +357,7 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem) bool {
 				return changed
 			}
 			it.reloadAt = gtx.Now
-			s.startCompareLoad(it) // the bars on screen stay until the new ones come
+			s.refreshCompare(it)
 			return changed
 		}
 		for _, b := range kept {
