@@ -338,7 +338,9 @@ type budgeted struct {
 	room bool
 }
 
-func (b *budgeted) Room(symbol, reason string) bool { return b.room || reason == "chart" || reason == "watchlist" }
+func (b *budgeted) Room(symbol, reason string) bool {
+	return b.room || reason == "chart" || reason == "watchlist"
+}
 
 // A source's budget kept for charts isn't spent on the screener's or backtests' symbols.
 func TestTheScreenerLeavesRoomInTheBudget(t *testing.T) {
