@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, `layoutsById` when saving one layout leaves the others, and `stateChanges` when it takes `settingsChanged`, `panesChanged` and `layoutsFrom` (see Saved charts, lists and drawings) |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, stateChanges, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, `layoutsById` when saving one layout leaves the others, and `stateChanges` when it takes `settingsChanged`, `panesChanged` and `layoutsFrom` (see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
@@ -136,10 +136,18 @@ A symbol's list is replaced whole, so a client that sends one made from an old c
 | Key | Value | Does |
 |---|---|---|
 | `settingsChanged` | `{ "theme": "light", "bars": null }` | Sets these members of `settings` and removes the ones that are `null`. The other members stay |
-| `panesChanged` | `{ "0": { "tf": "4h", "log": null } }` | By a chart's index in `panes`: sets these fields of that chart and removes the ones that are `null`. The chart's other fields and the other charts stay. The index after the last chart adds one; an index further on, or one that isn't a whole number, changes nothing. No chart is ever removed or moved. On a state with layouts the fields go into the layout named in `X-TradeCraft-Layout`, as whole `panes` do (see Layouts) |
+| `panesChanged` | `{ "0": { "tf": "4h", "log": null } }` | By a chart's index in `panes`: sets these fields of that chart and removes the ones that are `null`. The chart's other fields and the other charts stay. The index after the last chart adds one, and its fields must then have a `symbol`. No chart is ever removed or moved. On a state with layouts the fields go into the layout named in `X-TradeCraft-Layout`, as whole `panes` do (see Layouts) |
 | `layoutsFrom` | `{ "<id>": [ <layout>, ... ] }` | For a layout that the same body has under `layouts`: the copies of it that yours is an edit of, usually the one you last read. The stored layout isn't replaced but merged, see below |
 
 The server tells the two forms apart by the key and by nothing else: `settings` is always whole and `settingsChanged` always a list of changes, and one body can have both (the whole value first, then the changes). Ask `/api/health` for `stateChanges` before you send these keys: a server from before them stores them as keys it doesn't know.
+
+A body in which one of these keys has the wrong shape is answered with 400 and changes nothing, none of its other keys either:
+
+- `settingsChanged`, `panesChanged` or `layoutsFrom` that isn't an object, or `layouts` that is neither an object nor `null`.
+- In `panesChanged`, a key that isn't a chart's index written as a plain whole number (`"0"`, `"1"`, not `"01"`, `"1e0"` or `"-1"`), or an entry that isn't an object of fields.
+- In `layoutsFrom`, an entry that isn't a list of objects and `null`s, or one for a layout that the body has as something other than an object or `null`.
+
+A `panesChanged` entry for an index beyond the one after the last chart, or one that would add a chart without a `symbol`, is answered with 409 and `staleLayout`, like charts that can't be put anywhere (see Layouts): the sender's list of charts is not the one the server has. The body of a `PATCH` may have up to 20 MB; a larger one is answered with 413.
 
 A layout with `layoutsFrom` is merged in one step, with the layout the server has at that moment, so there is nothing to read first and no revision to send:
 
@@ -148,11 +156,19 @@ A layout with `layoutsFrom` is merged in one step, with the layout the server ha
 - A chart's own `drawings`, and each symbol's list under the layout's `drawings`, are merged drawing by drawing, by id: a drawing that either side added is there, one that either side removed is gone, and a drawing that you changed stays as you have it.
 - `draft` is merged as the working copy it is. An edit of a layout that had no draft yet also goes into a draft that someone else started meanwhile.
 - When the server no longer has the layout, it was deleted, and stays deleted: your edit is dropped and the rest of the `PATCH` is taken. Put `null` among the copies for a layout that you made yourself and that the server may never have had; then it is made.
-- Several copies are for a `PATCH` that got no answer: the layout is then an edit of what the server had before it or of what it sent, and with both in the list what you took back since is taken back either way.
+- Several copies are for a `PATCH` that got no answer: the layout is then an edit of what the server had before it or of what it sent, and with both in the list what you took back since is taken back either way. The first copy is the oldest. With several, the server can't tell "my `PATCH` never arrived, so this drawing is new" from "it arrived, and someone deleted the drawing since": a drawing that only the later copies and your layout have is kept, so one that was deleted elsewhere after an unanswered `PATCH` comes back. A change that someone else made to a drawing after the oldest copy stays when your layout has the drawing as one of the later copies does.
+- A drawing that one side moved from a chart's own list to the layout's, or back, while the other side changed it where it was, is in both lists afterwards, with the same id: the lists are merged one by one.
+- `indicators` and `compare` are fields like any other, each a whole list: when two clients change the same chart's indicators at the same time, the later list stays.
+- `opened` is the later of the two times, whoever sent it.
+
+The copies cost little when they are sent packed, which the page at `/app` does and any client may:
+
+- A top-level field of the layout that it and all its copies have alike can be left out of all of them, and so can a symbol's list under `drawings`. A field that neither the layout nor any copy has counts as not changed by you. Don't leave anything out while the layout or a copy has a `draft`, or when a copy is `null`.
+- In a copy's list of drawings (a chart's own, or a symbol's under the layout's `drawings`, in the layout or its `draft`), a run of drawings that your layout has in the list at the same place can be written as `{ "same": [from, count] }`: `count` drawings of that list from index `from` on. A run that the layout's list doesn't have is answered with 400.
 
 A layout without `layoutsFrom` replaces the stored one, as before.
 
-A client that still sends `settings` or `panes` whole and no `x-tc-client` header is taken for a browser tab that read the state once and never heard of later changes. From such a request the stored `settings.autosave` and `settings.drawingsSync` stay, and for each chart, by index, its stored `drawings`, `heights`, `compareOpts` and `syncGroup`: today's browser version never edits those, so what it would send for them is only as old as its tab. To set them, use `settingsChanged`, `panesChanged` or `layouts`, or send `x-tc-client`.
+A request that still sends `settings` or `panes` whole, has no `x-tc-client` header and has an `Origin` header is taken for a browser tab that read the state once and never heard of later changes. A browser sends `Origin` with every `PATCH`; a script normally doesn't, and its whole `settings` and `panes` are stored as it sent them. From such a request the stored `settings.autosave` and `settings.drawingsSync` stay, and for each chart, by index, its stored `drawings`, `heights`, `compareOpts` and `syncGroup`: today's browser version never edits those, so what it would send for them is only as old as its tab. To set them from a browser, use `settingsChanged`, `panesChanged` or `layouts`, or send `x-tc-client`.
 
 ### Layouts
 
