@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -40,7 +41,10 @@ type Config struct {
 	CustomDir string       // folder of custom indicator .js files
 	Root      string       // project folder, reported by /api/health
 	State     *state.Store // the process's state; nil makes New open one on store.DataDir
-	Raise     func() bool  // brings the app's window forward; nil when there is none
+	// Usage is data/usage.json (OpenUsage), for a process that holds the data folder's lock; Stop closes it. nil
+	// counts the sources' requests in memory only, and the server never writes the file.
+	Usage *providers.Usage
+	Raise func() bool // brings the app's window forward; nil when there is none
 	// CustomChanged is called after a custom indicator was saved or deleted, on the request's goroutine:
 	// the desktop app's window then lists it without a restart. nil does nothing.
 	CustomChanged func()
@@ -68,8 +72,6 @@ type Server struct {
 
 	pairing *Pairing // the browsers on other machines that may use the server
 
-	usage *providers.Usage // data/usage.json, the sources' daily and monthly counts; nil when unreadable
-
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
 }
@@ -84,6 +86,19 @@ func register(f func(*Server)) {
 	areaMu.Lock()
 	areas = append(areas, f)
 	areaMu.Unlock()
+}
+
+// OpenUsage opens the sources' daily and monthly counts in store.DataDir for Config.Usage, nil when they
+// can't be read. The caller holds the folder's lock: it is the only one writing the file, and what a crash
+// left of a write goes.
+func OpenUsage() *providers.Usage {
+	u, err := providers.OpenUsage(filepath.Join(store.DataDir, "usage.json"))
+	if err != nil {
+		log.Printf("couldn't read usage.json, so the sources' daily and monthly counts start from zero: %v", err)
+		return nil
+	}
+	u.Sweep()
+	return u
 }
 
 // New builds a server with every registered area wired in. It starts the alert checker, which writes
@@ -155,8 +170,8 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	case <-checker:
 	case <-ctx.Done():
 	}
-	if s.usage != nil {
-		if err := s.usage.Close(); err != nil {
+	if s.cfg.Usage != nil {
+		if err := s.cfg.Usage.Close(); err != nil {
 			log.Printf("couldn't save the sources' counts in usage.json: %v", err)
 		}
 	}
