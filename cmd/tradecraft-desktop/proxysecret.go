@@ -258,6 +258,7 @@ func (p *desktopProxy) start() (says string) {
 // late is called when the user has unlocked the store: a proxy that is asked without its password gets it.
 func (p *desktopProxy) late() {
 	p.changing.Lock()
+	defer p.changing.Unlock()
 	p.mu.Lock()
 	raw, over := p.raw, p.over
 	p.mu.Unlock()
@@ -266,7 +267,6 @@ func (p *desktopProxy) late() {
 			p.apply(withPassword(raw, password))
 		}
 	}
-	p.changing.Unlock()
 	p.move()
 }
 
@@ -275,7 +275,16 @@ func (p *desktopProxy) ready(prefs *shell.SharedPrefs) {
 	p.mu.Lock()
 	p.prefs = prefs
 	p.mu.Unlock()
-	go p.move()
+	// The turn is taken here, so that an Ok in the dialog from now on is told to try again and doesn't come first,
+	// where the window would wait for the store.
+	mine := p.turn()
+	go func() {
+		if !mine {
+			p.changing.Lock()
+		}
+		defer p.changing.Unlock()
+		p.move()
+	}()
 }
 
 // close ends what would reach the window. A password on its way to the store then stays in desktop.json too, and the
@@ -289,9 +298,8 @@ func (p *desktopProxy) close() {
 // move takes the password that desktop.json has into the store, and then out of the file. The store has read it back
 // before the file changes, so a crash between the two leaves it in both, and the next launch finishes. When the store
 // refuses, the file stays as it is and the proxy keeps working. The two items of an earlier build become the one.
+// The caller holds changing.
 func (p *desktopProxy) move() {
-	p.changing.Lock()
-	defer p.changing.Unlock()
 	p.mu.Lock()
 	prefs, over := p.prefs, p.over
 	p.mu.Unlock()

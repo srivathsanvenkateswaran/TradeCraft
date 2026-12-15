@@ -135,14 +135,16 @@ func TestKeysRemoveForgets(t *testing.T) {
 	var forgot []string
 	var had bool
 	defer providers.OnForget(func(p string) error {
-		forgot = append(forgot, p)
-		_, _, had = providers.KeyValue("oanda", "token") // the key goes after its data
+		if forgot = append(forgot, p); len(forgot) == 1 {
+			_, _, had = providers.KeyValue("oanda", "token") // the key goes after its data
+		}
 		return nil
 	})()
 	if _, errOut, code := runKeysAt(dir, "", "remove", "oanda"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if !slices.Equal(forgot, []string{"oanda"}) || !had {
+	// Once more when it is gone, for what was fetched meanwhile.
+	if !slices.Equal(forgot, []string{"oanda", "oanda"}) || !had {
 		t.Errorf("forgot %v, the key there meanwhile: %v", forgot, had)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, keys.File)); strings.Contains(string(b), madeUp) {
