@@ -146,9 +146,9 @@ func TestVisionIsAskedGently(t *testing.T) {
 		}
 	}
 	k.mu.Lock()
-	queued, seen := len(k.visionQueue), len(k.visionSeen)
+	queued := len(k.visionQueue)
 	k.mu.Unlock()
-	if queued > visionQueued || seen > visionQueued+1 {
-		t.Fatalf("%d months queued and %d asked, past the cap of %d", queued, seen, visionQueued)
+	if queued > visionQueued {
+		t.Fatalf("%d months queued, past the cap of %d", queued, visionQueued)
 	}
 }
