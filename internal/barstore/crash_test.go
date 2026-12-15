@@ -211,6 +211,11 @@ func (d *testDisk) rename(from, to string) error {
 	}
 	d.mu.Unlock()
 	old, oldErr := os.ReadFile(to)
+	if oldErr == nil {
+		d.mu.Lock()
+		delete(d.unsaved, to) // that file is gone, and what wasn't synced of it
+		d.mu.Unlock()
+	}
 	if err := d.osDisk.rename(from, to); err != nil {
 		return err
 	}
@@ -525,7 +530,7 @@ func TestACrashAtAnyStep(t *testing.T) {
 								if err != nil {
 									t.Fatal(err)
 								}
-								begin := s.Begins(k)
+								begin := beginOf(s, k)
 								maps.DeleteFunc(got, func(t int64, c *series.Candle) bool { return t < begin && c == nil })
 								m.was[k] = &model{k: k, step: seconds[k.Interval], known: got, begins: begin}
 								if err := m.keep(s, k, walk(nov+86400, 9, seconds[k.Interval], 8), 1); err != nil {
@@ -643,7 +648,7 @@ func TestReadersAndAWriter(t *testing.T) {
 		case 2:
 			err = s.ForgetSymbol(k.Source, k.Symbol)
 		case 3:
-			err = s.SetBegins(k, from, ticket(s, k))
+			s.SetBegins(k, from, ticket(s, k)) // refused while that bar isn't stored
 		case 4, 5:
 			err = keep(s, k, v, live)
 		default:

@@ -35,21 +35,25 @@ func TestAnswers(t *testing.T) {
 		wantsErr bool
 	}{
 		{"all of it", Answer{From: h(0), To: h(48), Bars: bars, Newest: h(48)}, 0, 48, "", false},
-		{"no bars at all", Answer{From: h(0), To: h(48), Newest: h(48)}, 0, 0, "", false},
-		{"the last one forms", Answer{From: h(0), Bars: bars, Newest: h(47)}, 0, 47, "47-48", false},
-		{"no newest", Answer{From: h(0), To: h(48), Bars: bars}, 0, 0, "0-48", true},
-		{"the last N, no start", Answer{Bars: bars[30:], Newest: h(47)}, 30, 47, "0-30 47-48", false},
-		{"the last N before an end", Answer{To: h(40), Bars: bars[30:40], Newest: h(48)}, 30, 40, "0-30 40-48", false},
+		{"no bars at all", Answer{From: h(0), To: h(48), Newest: h(48)}, 0, 0, "0-48", false},
+		{"the last one forms", Answer{From: h(0), NoEnd: true, Bars: bars}, 0, 47, "47-48", false},
+		{"a newest from before the last", Answer{From: h(0), To: h(48), Bars: bars, Newest: h(3)}, 0, 47, "47-48", false},
+		{"no bars sent for the end", Answer{From: h(0), To: h(48), Bars: bars[:40], Newest: h(48)}, 0, 40, "40-48", false},
+		{"not what was asked for", Answer{Bars: bars}, 0, 0, "0-48", true},
+		{"no end, and not said", Answer{From: h(0), Bars: bars}, 0, 0, "0-48", true},
+		{"no start, and neither said", Answer{Bars: bars, NoStart: true}, 0, 0, "0-48", true},
+		{"the last N, no start", Answer{NoStart: true, NoEnd: true, Bars: bars[30:]}, 30, 47, "0-30 47-48", false},
+		{"the last N before an end", Answer{NoStart: true, To: h(40), Bars: bars[30:40], Newest: h(48)}, 30, 40, "0-30 40-48", false},
 		{"a full page", Answer{From: h(0), To: h(48), Bars: bars[20:], Newest: h(48), CutOld: true}, 20, 48, "0-20", false},
 		{"a short page", Answer{From: h(0), To: h(48), Bars: bars[20:], Newest: h(48)}, 20, 48, "", false},
 		{"a page from the old end", Answer{From: h(0), To: h(48), Bars: bars[:20], Newest: h(48), CutNew: true}, 0, 20, "20-48", false},
 		{"cut, and empty", Answer{From: h(0), To: h(48), Newest: h(48), CutOld: true}, 0, 0, "0-48", false},
 		{"cut at the new end, and empty", Answer{From: h(0), To: h(48), Newest: h(48), CutNew: true}, 0, 0, "0-48", false},
-		{"more than was asked for", Answer{From: h(10), To: h(20), Bars: bars, Newest: h(48)}, 10, 20, "0-10 20-48", false},
-		{"two without a price", Answer{From: h(0), To: h(48), Bars: bars[:0], Newest: h(48), NoPrice: []int64{h(7), h(5)}}, 0, 0, "5-6 7-8", false},
+		{"more than was asked for", Answer{From: h(10), To: h(20), Bars: bars}, 10, 20, "0-10 20-48", false},
+		{"two without a price", Answer{From: h(0), To: h(48), NoPrice: []int64{h(7), h(5)}}, 0, 0, "5-6 7-48", false},
 		{"without a price, then with", Answer{From: h(0), To: h(48), Bars: bars, Newest: h(48), NoPrice: []int64{h(7)}}, 0, 48, "", false},
 		{"a cut page that starts without a price", Answer{From: h(0), To: h(48), Bars: bars[20:], Newest: h(48), NoPrice: []int64{h(19)}, CutOld: true}, 20, 48, "0-20", false},
-		{"the newest is the first", Answer{From: h(0), To: h(48), Bars: bars[:1], Newest: h(0)}, 0, 0, "0-48", false},
+		{"one bar, which forms", Answer{From: h(0), To: h(48), Bars: bars[:1]}, 0, 0, "0-48", false},
 	} {
 		t.Run(x.what, func(t *testing.T) {
 			s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
@@ -85,12 +89,12 @@ func TestNothingIsKnownAheadOfTheClock(t *testing.T) {
 	// Up to now when the last minute has just ended: there is nothing more to ask for.
 	check(t, s, btc, now-300, now, bars[:5])
 	far := append(walk(at("2026-12-01 00:00"), 10, 86400, 1), walk(at("2046-01-01 00:00"), 1, 60, 1)...)
-	if err := s.Keep(day, Answer{Ticket: ticket(s, day), From: far[0].Time, Bars: far, Newest: far[10].Time}); !errors.Is(err, ErrBadBar) {
+	if err := s.Keep(day, Answer{Ticket: ticket(s, day), From: far[0].Time, NoEnd: true, Bars: far, Newest: far[10].Time}); !errors.Is(err, ErrBadBar) {
 		t.Error("a bar of 2046 was taken", err)
 	}
 	// A clock that is a week behind costs the week, and no more.
 	*clock = clock.Add(-7 * 24 * time.Hour)
-	if err := s.Keep(hour, Answer{Ticket: ticket(s, hour), Bars: walk(now-86400*10, 24*4, 3600, 1), Newest: now}); err != nil {
+	if err := s.Keep(hour, Answer{Ticket: ticket(s, hour), NoStart: true, NoEnd: true, Bars: walk(now-86400*10, 24*4, 3600, 1), Newest: now}); err != nil {
 		t.Fatal(err)
 	}
 	*clock = clock.Add(7 * 24 * time.Hour)
@@ -109,6 +113,8 @@ func TestALaterAnswerReplacesItsSpan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	put(t, s, day, walk(b, 1, 86400, 9)) // so that a month's end without bars is known for one
+	put(t, s, hour, walk(b, 1, 3600, 9))
 	first, moved := walk(a, 25, 86400, 1), walk(a+3600, 25, 86400, 1)
 	write(day, a, b, first)
 	write(day, a, b, moved)
@@ -143,15 +149,223 @@ func TestABeginAfterABarIsRefused(t *testing.T) {
 	hole := [2]int64{a[9].Time + 22*3600, dec}
 	check(t, s, day, jun, dec+86400*9, slices.Concat(a, b[:9]), hole)
 	// Nor one after a time that was asked about, and a gap.
-	if err := s.Keep(hour, Answer{Ticket: ticket(s, hour), From: jun, To: jun + 86400, Newest: dec}); err != nil {
+	put(t, s, hour, walk(dec, 10, 3600, 1))
+	if err := s.Keep(hour, Answer{Ticket: ticket(s, hour), From: jun, To: jun + 86400}); err != nil {
 		t.Fatal(err)
 	}
 	if s.SetBegins(hour, dec, ticket(s, hour)) == nil {
 		t.Error("a begin after a gap was taken")
 	}
+	put(t, s, hour, walk(jun+86400, 10, 3600, 1))
 	begins(t, s, hour, jun+86400) // the empty day before it agrees with it
 	check(t, s, hour, jun-86400, jun+86400, nil)
-	check(t, s, hour, jun, jun+2*86400, nil, [2]int64{jun + 86400, jun + 2*86400})
+}
+
+// A begin is a bar's time, and the bar is there: said of nothing, it would hide all there is to ask for.
+func TestABeginNeedsItsBar(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	dec := at("2026-12-01 00:00")
+	if s.SetBegins(hour, dec, ticket(s, hour)) == nil {
+		t.Error("a begin was taken with nothing stored")
+	}
+	put(t, s, hour, walk(dec, 10, 3600, 1))
+	for _, x := range []int64{dec - 3600, dec + 1, dec + 3600} {
+		if s.SetBegins(hour, x, ticket(s, hour)) == nil {
+			t.Errorf("a begin %d s after the first bar was taken", x-dec)
+		}
+	}
+	begins(t, s, hour, dec)
+	// January 1st 1970 is a day like others.
+	put(t, s, day, walk(0, 10, 86400, 1))
+	if _, ok := s.Begins(day); ok {
+		t.Error("it begins, and nobody said so")
+	}
+	begins(t, s, day, 0)
+	if x, ok := s.Begins(day); x != 0 || !ok {
+		t.Errorf("begins %d, %v", x, ok)
+	}
+	check(t, s, day, -86400*9, 86400*9, walk(0, 9, 86400, 1))
+}
+
+// Every file of a long history is evicted in turn, and the holes that this makes are asked for as they are.
+// One of them ends on January 1st 1970, and the next one starts there.
+func TestEveryEvictedDecadeIsFilled(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	s.disk = newTestDisk(t)
+	from := at("1900-01-01 00:00")
+	now := at("2026-12-15 00:00")
+	bars := walk(from, int((now-from)/86400), 86400, 1)
+	put(t, s, day, bars)
+	end := bars[len(bars)-1].Time + 1
+	p, _ := day.place()
+	for x := p.partOf(now); x >= p.partOf(from); x-- {
+		s.writing.Lock()
+		err := s.drop(p.dir, x)
+		s.writing.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := s.Read(day, from, end)
+		if err != nil || len(found.Holes) != 1 {
+			t.Fatalf("%s: holes %v, %v", p.name(x), found.Holes, err)
+		}
+		h := found.Holes[0]
+		if err := s.Keep(day, Answer{Ticket: found.Ticket, From: h[0], To: h[1], Bars: span{h[0], h[1]}.within(bars), Newest: now}); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, day, from, end, bars)
+	}
+}
+
+// Pages that overlap by a bar have it twice in a row, and the later one counts.
+func TestATimeSentTwice(t *testing.T) {
+	from := at("2026-12-01 00:00")
+	want := walk(from, 5, 3600, 1)
+	older := want[2]
+	older.Close++
+	for _, i := range []int{0, 1, 2} {
+		s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+		put(t, s, hour, slices.Insert(slices.Clone(want), i, older))
+		check(t, s, hour, from, from+5*3600, want)
+	}
+}
+
+// What comes after the last bar that a source sent may be late, also when the question was for all up to now.
+// A later bar settles it, sent or stored.
+func TestALateSourceLeavesAHole(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	now := at("2026-12-15 12:00")
+	from := now - 3600
+	bars := walk(from, 45, 60, 1)
+	ask := func(a Answer) {
+		t.Helper()
+		a.Ticket = ticket(s, btc)
+		if err := s.Keep(btc, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []Answer{{From: from, To: now, Newest: now}, {From: from, To: now + 600, Newest: now}, {From: from, NoEnd: true, Newest: now}} {
+		a.Bars = bars
+		ask(a)
+		check(t, s, btc, from, now, bars, [2]int64{now - 900, now})
+		ask(Answer{From: now - 900, To: now, Newest: now}) // nothing yet
+		check(t, s, btc, from, now, bars, [2]int64{now - 900, now})
+	}
+	last := walk(now-120, 1, 60, 1)
+	put(t, s, btc, last)
+	check(t, s, btc, from, now, append(slices.Clone(bars), last...), [2]int64{now - 900, now - 120}, [2]int64{now - 60, now})
+	ask(Answer{From: now - 900, To: now - 120})
+	check(t, s, btc, from, now, append(slices.Clone(bars), last...), [2]int64{now - 60, now})
+}
+
+// A source that fails by sending an empty list costs no stored bar. The holes in what was asked for are
+// filled.
+func TestAnEmptyAnswerOnlyFillsHoles(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	from := at("2026-11-20 00:00")
+	bars := walk(from, 24*20, 3600, 1)
+	put(t, s, hour, bars[:100])
+	put(t, s, hour, bars[200:400])
+	want := slices.Concat(bars[:100], bars[200:400])
+	outside := []series.Candle{bars[0], bars[399]}
+	for _, a := range []Answer{{}, {Bars: outside}} {
+		a.Ticket, a.From, a.To = ticket(s, hour), bars[1].Time, bars[399].Time
+		if err := s.Keep(hour, a); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, hour, from, bars[400].Time, want)
+	}
+}
+
+// Two processes that write at once lose bars, so one without the lock doesn't write.
+func TestWritingNeedsTheLock(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+	bars := walk(at("2026-12-01 00:00"), 5, 3600, 1)
+	put(t, s, hour, bars)
+	begins(t, s, hour, bars[0].Time)
+	s.mayWrite = func() bool { return false }
+	tk := ticket(s, hour)
+	for what, err := range map[string]error{"Keep": keep(s, hour, bars[:2], live), "SetBegins": s.SetBegins(hour, bars[0].Time, tk),
+		"ClearBegins": s.ClearBegins("tiingo"), "Forget": s.Forget("tiingo"), "ForgetSymbol": s.ForgetSymbol("tiingo", "US:AAPL"), "Evict": s.Evict(),
+		"KeepVisionMonth": s.KeepVisionMonth("X", "1h", time.Unix(at("2026-11-01 00:00"), 0), walk(at("2026-11-01 00:00"), 2, 3600, 1), live, ticket(s, Key{VisionSource, "X", "1h"}))} {
+		if !errors.Is(err, ErrNotWriter) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	check(t, s, hour, bars[0].Time, bars[4].Time+3600, bars)
+	// Lost between two files, it stops there.
+	n := 0
+	s.mayWrite = func() bool { n++; return n < 3 }
+	if err := keep(s, hour, walk(at("2026-09-01 00:00"), 24*80, 3600, 2), live); !errors.Is(err, ErrNotWriter) {
+		t.Error(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+	yes := func() bool { return true }
+	for _, x := range []struct {
+		cap int64
+		may func() bool
+	}{{0, yes}, {-1, yes}, {DefaultCap, nil}} {
+		if _, err := Open(dir, x.cap, x.may); err == nil {
+			t.Errorf("opened with a cap of %d, and with who may write %v", x.cap, x.may != nil)
+		}
+	}
+}
+
+// The file that says when something was last forgotten is made again when it can't be read, and no ticket from
+// before counts. It never has more than one text.
+func TestForgetsThatCannotBeRead(t *testing.T) {
+	bars := walk(at("2026-12-01 00:00"), 5, 3600, 1)
+	for what, spoil := range map[string]func(name string) error{
+		"a folder": func(name string) error { return os.MkdirAll(filepath.Join(name, "x"), 0o700) },
+		"too long": func(name string) error { return os.WriteFile(name, make([]byte, 1<<20), 0o600) },
+		"cut":      func(name string) error { return os.WriteFile(name, []byte("12"), 0o600) },
+		"empty":    func(name string) error { return os.WriteFile(name, nil, 0o600) },
+	} {
+		dir := t.TempDir()
+		s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+		put(t, s, hour, bars)
+		name := filepath.Join(dir, forgetsFile)
+		old := ticket(s, hour)
+		if err := spoil(name); err != nil {
+			t.Fatal(err)
+		}
+		other, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+		if err := s.Keep(hour, Answer{Ticket: old, NoStart: true, NoEnd: true, Bars: bars}); !errors.Is(err, ErrForgotten) {
+			t.Errorf("%s: %v", what, err)
+		}
+		put(t, s, hour, bars)
+		keep(other, hour, bars, live) // finds that something happened, and goes on
+		put(t, other, hour, bars)
+		check(t, s, hour, bars[0].Time, bars[4].Time+3600, bars)
+		for range 20 {
+			if err := s.Forget("nobody"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st, err := os.Lstat(name); err != nil || st.Size() != epochLen {
+			t.Errorf("%s: %v, %v", what, st, err)
+		}
+		if got := files(t, dir); len(got) != 2 {
+			t.Errorf("%s: left %v", what, got)
+		}
+	}
+}
+
+// Two processes before the store has a folder: the key is removed while the first bars are on their way.
+func TestAForgetBeforeThereIsAFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bars")
+	a, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+	b, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+	asked := ticket(a, hour)
+	if err := b.Forget("tiingo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Keep(hour, Answer{Ticket: asked, NoStart: true, NoEnd: true, Bars: walk(at("2026-12-01 00:00"), 5, 3600, 1)}); !errors.Is(err, ErrForgotten) {
+		t.Error(err)
+	}
 }
 
 // Should a begin after stored bars be in the folder all the same, it hides no hole.
@@ -193,7 +407,7 @@ func TestBeginsCanBeCleared(t *testing.T) {
 	if err := s.ClearBegins("tiingo"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Begins(hour) != 0 || s.Begins(Key{"tiingo", "US:MSFT", "1D"}) != 0 || s.Begins(other) != from {
+	if beginOf(s, hour) != 0 || beginOf(s, Key{"tiingo", "US:MSFT", "1D"}) != 0 || beginOf(s, other) != from {
 		t.Error("the wrong begins are left")
 	}
 	check(t, s, hour, from-3600, from+3*3600, walk(from, 3, 3600, 1), [2]int64{from - 3600, from})
@@ -261,6 +475,9 @@ func TestVisionMonthsAreWhole(t *testing.T) {
 	k := Key{VisionSource, "BINANCE:X", "1h"}
 	if s.KeepVisionMonth(k.Symbol, k.Interval, time.Unix(dec, 0), walk(dec, 5, 3600, 1), live, ticket(s, k)) == nil {
 		t.Error("a month that isn't over was taken")
+	}
+	if s.KeepVisionMonth(k.Symbol, k.Interval, time.Unix(nov, 0), nil, live, ticket(s, k)) == nil {
+		t.Error("a month without bars was taken")
 	}
 	if s.KeepVisionMonth(k.Symbol, k.Interval, time.Unix(nov, 0), walk(dec-3600, 2, 3600, 1), live, ticket(s, k)) == nil {
 		t.Error("another month's bar was taken")
@@ -385,6 +602,19 @@ func TestLinksAreNotFollowed(t *testing.T) {
 	}
 }
 
+// Bars behind a link aren't read, however whole their files are.
+func TestBarsBehindALinkAreNotRead(t *testing.T) {
+	theirs, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	bars := walk(at("2026-12-01 00:00"), 5, 3600, 1)
+	put(t, theirs, hour, bars)
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	if err := os.Symlink(filepath.Join(theirs.dir, "tiingo"), filepath.Join(s.dir, "tiingo")); err != nil {
+		t.Skip(err) // Windows, for users who may not
+	}
+	from, to := bars[0].Time, bars[4].Time+3600
+	check(t, s, hour, from, to, nil, [2]int64{from, to})
+}
+
 func TestOnlyItsOwnLeftoversAreDeleted(t *testing.T) {
 	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
 	put(t, s, hour, walk(at("2026-12-01 00:00"), 5, 3600, 1))
@@ -440,18 +670,36 @@ func (m *model) keep(a Answer, now int64) {
 		sent[c.Time] = &c
 		first, last = min(first, c.Time), max(last, c.Time)
 	}
-	to := a.To
-	if to == 0 {
+	// The latest bar that the source is known to have.
+	latest := last
+	for t, c := range m.known {
+		if c != nil {
+			latest = max(latest, t)
+		}
+	}
+	from, to := a.From, a.To
+	if a.NoEnd {
 		to = now + 10*m.step
 	}
-	from := a.From
-	if from == 0 || a.CutOld {
-		from = max(from, first)
+	if a.NoStart || a.CutOld {
+		from = first
+		if !a.NoStart {
+			from = max(a.From, first)
+		}
 	}
+	kept := map[int64]*series.Candle{}
+	some := false
 	for t := from; t < to; t += m.step {
 		c := sent[t]
-		if t >= a.Newest || t+m.step > now || a.CutNew && t > last || c == nil && slices.Contains(a.NoPrice, t) {
+		if t >= max(latest, a.Newest) || t+m.step > now || a.CutNew && t > last || c == nil && (t >= latest || slices.Contains(a.NoPrice, t)) {
 			continue
+		}
+		kept[t] = c
+		some = some || c != nil
+	}
+	for t, c := range kept {
+		if m.known[t] != nil && !some && len(a.NoPrice) == 0 {
+			continue // an answer with nothing in it takes nothing away
 		}
 		m.known[t] = c
 		if c != nil && t < m.begins {
@@ -563,11 +811,17 @@ func TestRandomAnswers(t *testing.T) {
 				if n := len(ans.Bars); r.IntN(2) == 0 && ans.CutOld {
 					ans.Bars = ans.Bars[n/2:]
 				}
+				switch r.IntN(12) {
+				case 0:
+					ans.Bars, ans.NoPrice = nil, nil
+				case 1:
+					ans.Bars = ans.Bars[:len(ans.Bars)/2] // the rest is late
+				}
 				if r.IntN(5) == 0 {
-					ans.From = 0
+					ans.NoStart = true
 				}
 				if r.IntN(5) == 0 && b > now {
-					ans.To = 0
+					ans.NoEnd = true
 				}
 				r.Shuffle(len(ans.Bars), func(i, j int) { ans.Bars[i], ans.Bars[j] = ans.Bars[j], ans.Bars[i] })
 				log = append(log, fmt.Sprintf("  answer of %d bars, %d without a price, newest %d, cut %v %v", len(ans.Bars), len(ans.NoPrice), ans.Newest, ans.CutOld, ans.CutNew))
@@ -583,6 +837,13 @@ func TestRandomAnswers(t *testing.T) {
 				fail(s.Keep(x.m.k, x.a))
 				x.m.keep(x.a, now)
 			case op < 15:
+				if r.IntN(2) == 0 { // the first bar there is
+					for t, c := range m.known {
+						if c != nil && (m.known[a] == nil || t < a) {
+							a = t
+						}
+					}
+				}
 				allowed, gap := true, false
 				for t := low - 4000*m.step; t < a; t += m.step {
 					c, known := m.known[t]
@@ -590,6 +851,7 @@ func TestRandomAnswers(t *testing.T) {
 					allowed = allowed && c == nil && (known || !gap)
 				}
 				err := s.SetBegins(m.k, a, ticket(s, m.k))
+				allowed = allowed && m.known[a] != nil
 				if (err == nil) != allowed {
 					fail(fmt.Errorf("a begin at %d: %v, want it taken: %v", a, err, allowed))
 				}

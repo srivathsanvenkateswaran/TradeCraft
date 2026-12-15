@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"hash/crc32"
 	"io"
 	"math"
 	"os"
@@ -200,6 +201,7 @@ func TestALaterVersionsFileIsLeftAlone(t *testing.T) {
 	nov, dec := at("2026-11-01 00:00"), at("2026-12-01 00:00")
 	raw := header(p, p.partOf(nov), 0)
 	raw[8]++
+	le.PutUint32(raw[44:], crc32.Checksum(raw[:44], castagnoli))
 	raw = append(raw, "something else from here"...)
 	var gz bytes.Buffer
 	z := gzip.NewWriter(&gz)
@@ -227,6 +229,34 @@ func TestALaterVersionsFileIsLeftAlone(t *testing.T) {
 			t.Errorf("%s: the files are %v", ext, got)
 		}
 		sizeIsRight(t, s)
+	}
+}
+
+// A damaged version number is damage, and not a later version: the time is a hole that is filled.
+func TestADamagedVersionIsNoLaterOne(t *testing.T) {
+	bars := walk(at("2026-12-01 00:00"), 9, 3600, 1)
+	for bit := range 16 {
+		s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+		s.disk = newTestDisk(t)
+		put(t, s, hour, bars)
+		name := monthFile(s, hour, "2026-12.bin")
+		b := readFile(t, name)
+		b[8+bit/8] ^= 1 << (bit % 8)
+		if err := os.WriteFile(name, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s, hour, bars[0].Time, bars[8].Time+3600, nil, [2]int64{bars[0].Time, bars[8].Time + 3600})
+		put(t, s, hour, bars)
+		check(t, s, hour, bars[0].Time, bars[8].Time+3600, bars)
+	}
+}
+
+// The names in the stored freshness are part of the format: files that have them must stay readable.
+func TestTheFreshnessKeepsItsNames(t *testing.T) {
+	f := series.Freshness{Kind: "delayed", DelayMin: 15, Venue: "IEX", Source: "Alpaca", Reason: "why", Fix: "alpaca"}
+	b, err := freshRows(f)
+	if want := `{"kind":"delayed","delayMin":15,"venue":"IEX","source":"Alpaca","reason":"why","fix":"alpaca"}`; err != nil || strings.TrimSpace(string(b)) != want {
+		t.Errorf("stored as %s, %v. Files that are there already have %s", b, err, want)
 	}
 }
 

@@ -31,6 +31,20 @@ import (
 //
 // append is where in the file the write began that the block is of. All blocks of one were on the disk before
 // the next began.
+//
+// What has to stay, whatever else a later version changes: the header's magic, its version and its checksum are
+// where they are, and the checksum is of the 44 bytes before it. An earlier version tells by them a later one's
+// file, which it leaves alone, from a damaged one, which it sets aside.
+//
+// A day's bar is stamped with midnight, UTC, of its trading date. The store takes what it is given, as a file
+// can't say otherwise, so stamping days in another way needs another version.
+//
+// The freshness is series.Freshness in JSON, by the names that its fields have there ("kind", "delayMin",
+// "venue", "source", "reason", "fix"). Renamed, they would be lost from every file there is, without an error.
+//
+// Damage is seen, and makes a hole, with one exception. When the last write to a .bin is lost (the file ends
+// where it began) or its head is damaged, the file shows the state before that write, as after a crash: nothing
+// in it tells the two apart.
 const (
 	recordLen = 48
 	version   = 1
@@ -73,6 +87,8 @@ func checkHeader(row []byte, p place, x part) (n int, err error) {
 	switch {
 	case [8]byte(row) != fileMagic:
 		return 0, errForeign
+	case crc32.Checksum(row[:44], castagnoli) != le.Uint32(row[44:]):
+		return 0, errForeign // also one whose damage looks like a later version
 	case le.Uint16(row[8:]) > version:
 		return 0, errNewer
 	case string(row) != string(header(p, x, n)):

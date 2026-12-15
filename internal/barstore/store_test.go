@@ -54,7 +54,10 @@ func walk(from int64, n int, step int64, seed uint64) []series.Candle {
 // openAt is a store whose clock stands at now, which the test may move.
 func openAt(t testing.TB, dir string, capBytes int64, now string) (*Store, *time.Time) {
 	t.Helper()
-	s, err := Open(dir, capBytes)
+	if capBytes == 0 {
+		capBytes = DefaultCap
+	}
+	s, err := Open(dir, capBytes, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +79,7 @@ func keep(s *Store, k Key, bars []series.Candle, f series.Freshness) error {
 			last = c.Time
 		}
 	}
-	return s.Keep(k, Answer{Ticket: ticket(s, k), Bars: bars, Newest: last + max(seconds[k.Interval], 1), CutOld: true, CutNew: true, Fresh: f})
+	return s.Keep(k, Answer{Ticket: ticket(s, k), NoStart: true, NoEnd: true, Bars: bars, Newest: last + max(seconds[k.Interval], 1), CutNew: true, Fresh: f})
 }
 
 func put(t testing.TB, s *Store, k Key, bars []series.Candle) {
@@ -151,7 +154,7 @@ func TestNothingIsMadeBeforeAWrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "bars")
 	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
 	check(t, s, btc, 60, 120, nil, [2]int64{60, 120})
-	if s.Size() != 0 || s.Begins(btc) != 0 || s.Forget("binance") != nil || s.Evict() != nil || s.Close() != nil {
+	if s.Size() != 0 || beginOf(s, btc) != 0 || s.Evict() != nil || s.Close() != nil {
 		t.Error("an empty store isn't empty")
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -162,7 +165,7 @@ func TestNothingIsMadeBeforeAWrite(t *testing.T) {
 	}
 	file := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(file, nil, 0o600)
-	if _, err := Open(file, 0); err == nil {
+	if _, err := Open(file, DefaultCap, func() bool { return true }); err == nil {
 		t.Error("a file was opened as a store")
 	}
 }
@@ -317,7 +320,7 @@ func TestBadBarsAreRefused(t *testing.T) {
 	} {
 		bars := slices.Clone(good)
 		change(&bars[1])
-		if err := s.Keep(btc, Answer{Ticket: ticket(s, btc), Bars: bars, Newest: good[2].Time + 60}); !errors.Is(err, ErrBadBar) {
+		if err := s.Keep(btc, Answer{Ticket: ticket(s, btc), NoStart: true, NoEnd: true, Bars: bars, Newest: good[2].Time + 60}); !errors.Is(err, ErrBadBar) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -378,6 +381,15 @@ func TestFreshnessIsKeptPerMonth(t *testing.T) {
 	}
 }
 
+// beginOf is s.Begins, and 0 for none.
+func beginOf(s *Store, k Key) int64 {
+	t, ok := s.Begins(k)
+	if !ok {
+		return 0
+	}
+	return t
+}
+
 func begins(t testing.TB, s *Store, k Key, begin int64) {
 	t.Helper()
 	if err := s.SetBegins(k, begin, ticket(s, k)); err != nil {
@@ -394,17 +406,17 @@ func TestBeginsIsKept(t *testing.T) {
 	check(t, s, btc, first-600, first+6000, bars, [2]int64{first - 600, first})
 	begins(t, s, btc, first)
 	s, _ = openAt(t, dir, 0, "2026-12-15 12:00")
-	if got := s.Begins(btc); got != first {
+	if got := beginOf(s, btc); got != first {
 		t.Fatalf("begins %d, want %d", got, first)
 	}
 	check(t, s, btc, first-600, first+6000, bars)
 	check(t, s, btc, first-600, first-60, nil)
-	if s.Begins(Key{"binance", "BINANCE:BTCUSDT", "1h"}) != 0 {
+	if beginOf(s, Key{"binance", "BINANCE:BTCUSDT", "1h"}) != 0 {
 		t.Error("another interval begins too")
 	}
 	// Older bars after all: the begin was wrong.
 	put(t, s, btc, walk(first-120, 1, 60, 1))
-	if got := s.Begins(btc); got != 0 {
+	if got := beginOf(s, btc); got != 0 {
 		t.Errorf("begins %d after an older bar", got)
 	}
 	begins(t, s, btc, first-120)
@@ -418,7 +430,7 @@ func TestBeginsIsKept(t *testing.T) {
 	b, _ := os.ReadFile(name)
 	b[17]++
 	os.WriteFile(name, b, 0o600)
-	if got := s.Begins(btc); got != 0 {
+	if got := beginOf(s, btc); got != 0 {
 		t.Errorf("a damaged begin reads %d", got)
 	}
 }
@@ -444,7 +456,7 @@ func TestForgetASource(t *testing.T) {
 	gone := func(k Key) {
 		t.Helper()
 		check(t, s, k, from, to, nil, [2]int64{from, to})
-		if s.Begins(k) != 0 {
+		if beginOf(s, k) != 0 {
 			t.Errorf("%v still begins", k)
 		}
 	}
@@ -481,8 +493,12 @@ func TestModesAreTheOwnersOnly(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.Chmod(dir, 0o755)
 	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
-	put(t, s, Key{"binance", "BINANCE:BTCUSDT", "1h"}, walk(at("2026-09-20 00:00"), 1800, 3600, 1))
-	begins(t, s, btc, at("2026-09-20 00:00"))
+	k := Key{"binance", "BINANCE:BTCUSDT", "1h"}
+	put(t, s, k, walk(at("2026-09-20 00:00"), 1800, 3600, 1))
+	begins(t, s, k, at("2026-09-20 00:00"))
+	if err := s.Forget("nobody"); err != nil {
+		t.Fatal(err)
+	}
 	n := 0
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		st, err := d.Info()

@@ -5,8 +5,10 @@
 // Read tells what the store lacks as holes. The caller asks the source for them and gives its answer to Keep,
 // with the ticket that Read gave: bars that were on their way while their source was forgotten are refused.
 //
-// Only the process that holds the data folder's lock may call what changes the store: Keep, KeepVisionMonth,
-// SetBegins, ClearBegins, Forget, ForgetSymbol, Evict and Close. Any process may read at the same time.
+// Only the process that holds the data folder's lock may change the store: two at once lose bars that were
+// acknowledged, and bring older ones back. So the lock is held around the whole of a Keep, KeepVisionMonth,
+// SetBegins, ClearBegins, Forget, ForgetSymbol, Evict or Close, and Open is told how to see that it is. Any
+// process may read at the same time.
 package barstore
 
 import (
@@ -39,6 +41,8 @@ var (
 	// ErrForgotten is the error for an answer whose bars were forgotten since its ticket was given. It is no
 	// fault: there is nothing to do, and nothing to tell the user.
 	ErrForgotten = errors.New("the bars were forgotten while the source was asked for them")
+	// ErrNotWriter is the error for a change while this process doesn't hold the data folder's lock.
+	ErrNotWriter = errors.New("the bar store can't be changed without the data folder's lock")
 )
 
 var errClosed = errors.New("the bar store is closed: TradeCraft is stopping")
@@ -49,6 +53,8 @@ type Store struct {
 	cap  int64
 	disk disk
 	now  func() time.Time
+	// mayWrite is whether this process holds the data folder's lock.
+	mayWrite func() bool
 
 	writing sync.Mutex // held by whatever changes files, and taken before mu
 	closed  bool
@@ -88,23 +94,26 @@ type stamp struct {
 	at   time.Time
 }
 
-// Open is the store in dir, which is made by the first write. It looks at none of the bars yet, and changes nothing.
-// capBytes is the size it is kept to, DefaultCap for 0 or less.
-func Open(dir string, capBytes int64) (*Store, error) {
+// Open is the store in dir, which is made by the first change. It looks at none of the bars yet, and changes
+// nothing. capBytes is the size it is kept to (DefaultCap, if the user didn't say). mayWrite is asked at every
+// change, and while bars are being written, whether this process holds the data folder's lock.
+func Open(dir string, capBytes int64, mayWrite func() bool) (*Store, error) {
+	if capBytes <= 0 {
+		return nil, fmt.Errorf("the bar store can't be kept to %d bytes", capBytes)
+	}
+	if mayWrite == nil {
+		return nil, errors.New("the bar store needs to know who holds the data folder's lock")
+	}
 	if st, err := os.Stat(dir); err == nil && !st.IsDir() {
 		return nil, fmt.Errorf("%s is a file, and the bar store needs a folder there", dir)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if capBytes <= 0 {
-		capBytes = DefaultCap
-	}
-	s := &Store{dir: dir, cap: capBytes, disk: osDisk{}, now: time.Now, tails: map[string]*tail{},
+	s := &Store{dir: dir, cap: capBytes, disk: osDisk{}, now: time.Now, mayWrite: mayWrite, tails: map[string]*tail{},
 		pins: map[string]int{}, read: map[string]int64{}, said: map[string]bool{}, gens: map[string]uint64{}}
 	s.free.L = &s.mu
-	var err error
-	s.epoch, err = s.readEpoch()
-	return s, err
+	s.epoch, _ = s.readEpoch()
+	return s, nil
 }
 
 // ---------- who uses which files ----------

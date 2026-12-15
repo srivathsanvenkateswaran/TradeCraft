@@ -245,8 +245,8 @@ func (s *Store) Size() int64 {
 func (s *Store) Evict() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	if s.closed {
-		return errClosed
+	if err := s.writable(); err != nil {
+		return err
 	}
 	if err := s.seeForgets(); err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,7 +46,7 @@ func (s *Store) Read(k Key, from, to int64) (Found, error) {
 	if from >= to {
 		return out, nil
 	}
-	parts, begins := s.load(p, from, to, scan{from: from, to: to})
+	parts, lo := s.load(p, from, to, scan{from: from, to: to})
 	var spans []span
 	n := 0
 	for _, d := range parts {
@@ -62,9 +63,9 @@ func (s *Store) Read(k Key, from, to int64) (Found, error) {
 		}
 		spans = append(spans, d.spans...)
 	}
-	lo := from
-	if begins != 0 && begins > from && (len(out.Bars) == 0 || out.Bars[0].Time >= begins) {
-		lo = begins
+	// A begin after a stored bar is wrong, and hides nothing.
+	if lo < from || len(out.Bars) > 0 && out.Bars[0].Time < lo {
+		lo = from
 	}
 	holes := holesIn(span{lo, to}, join(spans), out.Bars, p.apart)
 	// A short hole at an end of what is read may be one of those between two bars that are no holes, when
@@ -128,14 +129,15 @@ func (s *Store) Freshness(k Key, from, to int64) series.Freshness {
 	return f
 }
 
-// load reads the parts of p that [from, to) touches, several at a time, and the time p begins.
+// load reads the parts of p that [from, to) touches, several at a time, and the time p begins, which is
+// math.MinInt64 when that isn't known.
 func (s *Store) load(p place, from, to int64, want scan) ([]stored, int64) {
 	dir := filepath.Join(s.dir, p.dir)
 	s.pin(dir)
 	defer s.unpin(dir)
 	if err := s.own(p.dir); err != nil {
 		s.say(dir, err)
-		return nil, 0
+		return nil, math.MinInt64
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -175,7 +177,10 @@ func (s *Store) load(p place, from, to int64, want scan) ([]stored, int64) {
 		})
 	}
 	wg.Wait()
-	begins := s.begins(p)
+	begins, ok := s.begins(p)
+	if !ok {
+		begins = math.MinInt64
+	}
 	now := s.now().UnixNano()
 	s.mu.Lock()
 	defer s.mu.Unlock()

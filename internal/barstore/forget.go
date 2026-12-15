@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -32,32 +33,30 @@ func beginsRow(p place, t int64) []byte {
 	return b
 }
 
-// begins is the stored begin, 0 for none or one that can't be read. The caller has pinned the file or holds
+// begins is the stored begin, if there is one that can be read. The caller has pinned the file or holds
 // writing.
-func (s *Store) begins(p place) int64 {
+func (s *Store) begins(p place) (t int64, ok bool) {
 	if s.own(p.dir) != nil {
-		return 0
+		return 0, false
 	}
 	f, err := s.disk.open(filepath.Join(s.dir, p.dir, beginsFile))
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, recordLen+1))
 	if err != nil || len(b) != recordLen {
-		return 0
+		return 0, false
 	}
-	if t := int64(le.Uint64(b[16:])); string(b) == string(beginsRow(p, t)) {
-		return t
-	}
-	return 0
+	t = int64(le.Uint64(b[16:]))
+	return t, string(b) == string(beginsRow(p, t))
 }
 
-// Begins is the time before which k's source has no bars, as SetBegins was told, or 0.
-func (s *Store) Begins(k Key) int64 {
+// Begins is the time before which k's source has no bars, if SetBegins was told one.
+func (s *Store) Begins(k Key) (begin int64, ok bool) {
 	p, err := k.place()
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	name := filepath.Join(s.dir, p.dir, beginsFile)
 	s.pin(name)
@@ -74,8 +73,9 @@ func (s *Store) Begins(k Key) int64 {
 //     a fault or a plan that doesn't reach back;
 //   - the first bar of an answer that was cut, or whose source sends its last N bars only and sent N (Kraken).
 //
-// So what providers.ranOut reports isn't enough by itself. A begin that comes after a stored bar, or after a
-// time that the store knows about and a gap, is refused. Keep forgets a begin when an older bar comes, and
+// So what providers.ranOut reports isn't enough by itself. A begin is refused unless a stored bar opens then:
+// keep the answer that has the first bar, and then this. It is refused too when it comes after another stored
+// bar, or after a time that the store knows about and a gap. Keep forgets a begin when an older bar comes, and
 // ClearBegins a source's begins when the user's plan changes. t is the ticket of the Read from before the
 // source was asked, as Keep's.
 func (s *Store) SetBegins(k Key, begin int64, t Ticket) error {
@@ -83,7 +83,7 @@ func (s *Store) SetBegins(k Key, begin int64, t Ticket) error {
 	if err != nil {
 		return err
 	}
-	if begin == 0 || begin < firstTime || begin > s.now().Unix() {
+	if begin < firstTime || begin > s.now().Unix() {
 		return fmt.Errorf("no bars begin at %d", begin)
 	}
 	if t.dir != p.dir {
@@ -97,16 +97,25 @@ func (s *Store) SetBegins(k Key, begin int64, t Ticket) error {
 	if t.gen != s.gen(p) {
 		return ErrForgotten
 	}
-	if s.begins(p) == begin {
+	if b, ok := s.begins(p); ok && b == begin {
 		return nil
 	}
-	before, _ := s.load(p, math.MinInt64, begin, scan{from: math.MinInt64, to: begin})
+	parts, _ := s.load(p, math.MinInt64, begin+1, scan{from: math.MinInt64, to: begin + 1})
 	var spans []span
-	for _, d := range before {
-		if len(d.bars) > 0 {
+	there := false
+	for _, d := range parts {
+		if len(d.bars) > 0 && d.bars[0].Time < begin {
 			return fmt.Errorf("%s doesn't begin at %d: there is a bar at %d", p.dir, begin, d.bars[0].Time)
 		}
-		spans = append(spans, d.spans...)
+		there = there || len(d.bars) > 0
+		for _, x := range d.spans {
+			if x.to = min(x.to, begin); x.from < x.to {
+				spans = append(spans, x)
+			}
+		}
+	}
+	if !there {
+		return fmt.Errorf("%s can't be said to begin at %d: no bar is stored that opens then", p.dir, begin)
 	}
 	spans = join(spans)
 	for i, x := range spans {
@@ -123,26 +132,28 @@ func (s *Store) SetBegins(k Key, begin int64, t Ticket) error {
 	return s.setBegins(p, begin)
 }
 
-// setBegins writes the begin, or with 0 deletes it.
 func (s *Store) setBegins(p place, t int64) error {
 	dir := filepath.Join(s.dir, p.dir)
 	name := filepath.Join(dir, beginsFile)
-	if t != 0 {
-		if err := s.makeDir(dir); err != nil {
-			return err
-		}
+	if err := s.makeDir(dir); err != nil {
+		return err
 	}
 	s.hold(name, true)
 	defer s.release()
-	var err error
-	if t == 0 {
-		if err = s.disk.remove(name); errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-	} else {
-		err = s.replace(name, func(w io.Writer) error { _, err := w.Write(beginsRow(p, t)); return err })
+	if err := s.replace(name, func(w io.Writer) error { _, err := w.Write(beginsRow(p, t)); return err }); err != nil {
+		return err
 	}
-	if err != nil {
+	return s.disk.syncDir(dir)
+}
+
+func (s *Store) removeBegins(p place) error {
+	dir := filepath.Join(s.dir, p.dir)
+	name := filepath.Join(dir, beginsFile)
+	s.hold(name, true)
+	defer s.release()
+	if err := s.disk.remove(name); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	return s.disk.syncDir(dir)
@@ -167,7 +178,7 @@ func (s *Store) ClearBegins(source string) error {
 	var errs []error
 	s.eachFile(func(p place, f fs.DirEntry) {
 		if under(p.dir, dir) && f.Name() == beginsFile && f.Type().IsRegular() {
-			errs = append(errs, s.setBegins(p, 0))
+			errs = append(errs, s.removeBegins(p))
 		}
 	})
 	return errors.Join(errs...)
@@ -175,9 +186,12 @@ func (s *Store) ClearBegins(source string) error {
 
 // ---------- tickets ----------
 
-// forgetsFile has a new text after every Forget, so that a process that asked a source while another one
-// forgot it (the command line removing a key) knows when it has the lock.
-const forgetsFile = ".forgets"
+// forgetsFile has a new text after every Forget, in the place of the last one, so that a process that asked a
+// source while another one forgot it (the command line removing a key) knows when it has the lock.
+const (
+	forgetsFile = ".forgets"
+	epochLen    = 32
+)
 
 // gen is how often p was forgotten, by itself or with others.
 func (s *Store) gen(p place) uint64 {
@@ -192,41 +206,66 @@ func (s *Store) raise(dir string) error {
 	s.mu.Lock()
 	s.gens[dir]++
 	s.mu.Unlock()
-	if _, err := os.Stat(s.dir); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	return s.newEpoch()
+}
+
+// newEpoch writes another text. It makes the store's folder where there is none yet: the first bars may be on
+// their way to another process.
+func (s *Store) newEpoch() error {
+	if err := s.makeDir(s.dir); err != nil {
+		return err
 	}
-	b := make([]byte, 16)
+	b := make([]byte, epochLen/2)
 	rand.Read(b)
 	text := hex.EncodeToString(b)
-	err := s.replace(filepath.Join(s.dir, forgetsFile), func(w io.Writer) error { _, err := io.WriteString(w, text); return err })
-	if err == nil {
-		s.epoch = text
-		err = s.disk.syncDir(s.dir)
-	}
-	return err
-}
-
-func (s *Store) readEpoch() (string, error) {
-	b, err := os.ReadFile(filepath.Join(s.dir, forgetsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	return string(b), err
-}
-
-// seeForgets makes all tickets void when another process forgot something since this one last looked. The
-// caller holds writing.
-func (s *Store) seeForgets() error {
-	text, err := s.readEpoch()
-	if err != nil || text == s.epoch {
+	if err := s.replace(filepath.Join(s.dir, forgetsFile), func(w io.Writer) error { _, err := io.WriteString(w, text); return err }); err != nil {
 		return err
 	}
 	s.epoch = text
+	return s.disk.syncDir(s.dir)
+}
+
+// readEpoch is forgetsFile's text, "" when it isn't there, and not ok when it is there and has none.
+func (s *Store) readEpoch() (text string, ok bool) {
+	name := filepath.Join(s.dir, forgetsFile)
+	st, err := os.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", true
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() != epochLen {
+		return "", false
+	}
+	b, err := os.ReadFile(name)
+	return string(b), err == nil && len(b) == epochLen
+}
+
+// seeForgets makes all tickets void when another process forgot something since this one last looked, or when
+// there is no telling. What can't be read is then replaced. The caller holds writing.
+func (s *Store) seeForgets() error {
+	text, ok := s.readEpoch()
+	if ok && text == s.epoch {
+		return nil
+	}
+	s.epoch = text
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.gens[""]++
 	s.recount = true
-	return nil
+	s.mu.Unlock()
+	if ok {
+		return nil
+	}
+	log.Printf("bar store: %s can't be read, so it is made again", filepath.Join(s.dir, forgetsFile))
+	trash := s.trash()
+	if err := s.disk.rename(filepath.Join(s.dir, forgetsFile), trash); err != nil {
+		return err
+	}
+	s.housekeep(s.disk.removeAll(trash))
+	return s.newEpoch()
+}
+
+// trash is a new name for what is to be deleted.
+func (s *Store) trash() string {
+	return filepath.Join(s.dir, fmt.Sprintf("%s%d-%d", trashMark, s.now().UnixNano(), tempSeq.Add(1)))
 }
 
 // ---------- forgetting ----------
@@ -260,15 +299,12 @@ func (s *Store) forget(rel string) error {
 	}
 	// First, and whether or not there are bars: the first ones may be on their way.
 	raised := s.raise(rel)
-	if _, err := os.Lstat(s.dir); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	s.prepare()
 	path := filepath.Join(s.dir, rel)
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return raised
 	}
-	trash := filepath.Join(s.dir, fmt.Sprintf("%s%d-%d", trashMark, s.now().UnixNano(), tempSeq.Add(1)))
+	trash := s.trash()
 	s.hold(path, true)
 	err := s.disk.rename(path, trash)
 	for base := range s.tails {

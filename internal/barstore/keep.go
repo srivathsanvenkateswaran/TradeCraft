@@ -21,20 +21,28 @@ import (
 // Answer is what a source sent for a question, as it sent it: before bars are built to a longer interval,
 // before a limit of the app's cuts them, and with the forming bar. From it the store works out for which time
 // it knows all bars there are. Whatever the caller isn't sure of, it should say the more careful way: that
-// costs another request, and the other way hides bars for good.
+// costs another request, and the other way hides bars.
+//
+// That there are no bars is believed only for time before a bar that the source is known to have, in this
+// answer or stored from an earlier one: a source can be a quarter of an hour late, and what comes after its
+// last bar may be bars that it doesn't have yet. So the time from the last bar on stays a hole, however quiet
+// the market is.
 type Answer struct {
 	// Ticket is from the Read before the source was asked. An answer without one is refused.
 	Ticket Ticket
-	// The question was for the bars that open in [From, To). From 0 is a question without a start ("the last
-	// 1,000 bars"), To 0 one without an end.
-	From, To int64
+	// The question was for the bars that open in [From, To). With NoStart it had no start ("the last 1,000
+	// bars") and From isn't looked at; with NoEnd it had no end, and To isn't. No time stands for either: 0 is
+	// January 1st 1970, where a hole can end.
+	From, To       int64
+	NoStart, NoEnd bool
 	// Bars needn't be in order; of two with one time the later in the list counts. Those outside [From, To)
-	// aren't kept.
+	// aren't kept. An answer that has none, and no NoPrice, fills holes only: a source with a fault sends such
+	// ones too, and no stored bar goes for them.
 	Bars []series.Candle
-	// Newest is the open of the latest bar that the source has been seen to have, which may be forming: the
-	// last bar of this answer, or of one for newer bars. Only bars before it are kept, as the next one's open
-	// is what says that a bar is closed, and the time from it on stays unknown. It is required, and one that
-	// is too early does no harm.
+	// Newest is the open of a bar that the source was seen to have, where that is later than every bar of this
+	// answer and every stored one. Only bars before the latest of all these are kept, as the next one's open is
+	// what says that a bar is closed. Left out, the last bar waits for the next answer, and no harm is done. It
+	// has to be a bar's time, and never the clock's: a source that is late would have its forming bar kept.
 	Newest int64
 	// CutOld: there may be older bars in [From, To) than the source sent, because it sends the newest N, its
 	// pages weren't all asked for, or it has nothing from before some day. CutNew: there may be newer ones.
@@ -55,62 +63,73 @@ type piece struct {
 // opens on the evening before in some markets.
 const slack = 2 * 86400
 
-// pieces is what a says of p's bars at now, in order and apart.
-func (a Answer) pieces(p place, now int64) ([]piece, error) {
-	if a.Newest == 0 {
-		return nil, errors.New("an answer needs the time of the source's newest bar")
-	}
-	if a.To == 0 {
-		a.To = math.MaxInt64
-	}
-	if a.From == 0 {
-		a.From, a.CutOld = firstTime, true
+// times is the first and the last time that the source sent anything for, or last before first for nothing.
+func (a Answer) times() (first, last int64) {
+	first, last = math.MaxInt64, math.MinInt64
+	for _, t := range a.NoPrice {
+		first, last = min(first, t), max(last, t)
 	}
 	for _, c := range a.Bars {
-		if c.Time < firstTime || c.Time > now+slack || c.Time <= 0 && !p.decades() {
-			return nil, fmt.Errorf("%w: its time is %d", ErrBadBar, c.Time)
+		first, last = min(first, c.Time), max(last, c.Time)
+	}
+	return first, last
+}
+
+// bounded is a with its From and To as times, or why it can't be kept.
+func (a Answer) bounded(p place, now int64) (Answer, error) {
+	if a.NoStart {
+		a.From, a.CutOld = firstTime, true
+	}
+	if a.NoEnd {
+		a.To = math.MaxInt64
+	}
+	if a.From >= a.To || a.To <= 0 && !p.decades() {
+		return a, fmt.Errorf("an answer needs what was asked for, and no bars open from %d to %d (NoStart and NoEnd say that there was no limit)", a.From, a.To)
+	}
+	a.From = max(a.From, firstTime)
+	if first, last := a.times(); first <= last {
+		for _, t := range [...]int64{first, last} {
+			if t < firstTime || t > now+slack || t <= 0 && !p.decades() {
+				return a, fmt.Errorf("%w: its time is %d", ErrBadBar, t)
+			}
 		}
 	}
+	return a, nil
+}
+
+// pieces is what a, which is bounded, says of p's bars at now, in order and apart. known is the latest bar that
+// the source is known to have, of those in a and those stored.
+func (a Answer) pieces(p place, now, known int64) ([]piece, error) {
+	first, last := a.times()
 	bars := a.Bars
-	if !slices.IsSortedFunc(bars, func(a, b series.Candle) int { return cmp.Or(cmp.Compare(a.Time, b.Time), 1) }) {
+	if !slices.IsSortedFunc(bars, func(a, b series.Candle) int { return cmp.Or(cmp.Compare(a.Time, b.Time), -1) }) {
 		bars = inOrder(slices.Clone(bars))
 	}
 	none := slices.Sorted(slices.Values(a.NoPrice))
 
-	// The first and the last time that the source sent anything for.
-	first, last := int64(math.MaxInt64), int64(math.MinInt64)
-	for _, t := range none {
-		first, last = min(first, t), max(last, t)
-	}
-	if n := len(bars); n > 0 {
-		first, last = min(first, bars[0].Time), max(last, bars[n-1].Time)
-	}
 	// A bar is closed when the source has a later one, and when its time is over by the clock too.
-	all := span{max(a.From, firstTime), min(a.To, a.Newest, now-p.sec+1)}
+	newest := max(known, a.Newest)
+	all := span{a.From, min(a.To, newest, now-p.sec+1)}
 	if a.CutOld {
 		all.from = max(all.from, first)
+	}
+	bars = all.within(bars)
+	if err := realNumbers(bars); err != nil {
+		return nil, err
+	}
+	all.to = min(all.to, known)
+	if n := len(bars); n > 0 { // no other comes so soon after the last. It ends with the file, so that a bar doesn't start the next
+		t := bars[n-1].Time
+		all.to = max(all.to, min(t+p.apart, p.start(p.partOf(t)+1), a.To, newest))
 	}
 	if a.CutNew {
 		if last < firstTime {
 			return nil, nil
 		}
-		// No other bar comes so soon after the last. It ends with the file, so that a bar doesn't start the next.
 		all.to = min(all.to, last+p.apart, p.start(p.partOf(last)+1))
 	}
 	if all.from >= all.to {
 		return nil, nil
-	}
-	bars = all.within(bars)
-	if n := len(bars); n > 0 { // nor does one come so soon after the last that is closed by the clock
-		t := bars[n-1].Time
-		all.to = max(all.to, min(t+p.apart, p.start(p.partOf(t)+1), a.To, a.Newest))
-	}
-	for _, c := range bars {
-		for _, v := range [...]float64{c.Open, c.High, c.Low, c.Close, c.Volume} {
-			if math.IsNaN(v) || math.IsInf(v, 0) {
-				return nil, fmt.Errorf("%w: the one at %d has the number %v", ErrBadBar, c.Time, v)
-			}
-		}
 	}
 	var unknown []span
 	for _, t := range none {
@@ -133,6 +152,18 @@ func (a Answer) pieces(p place, now int64) ([]piece, error) {
 		out = append(out, piece{s, in})
 	}
 	return out, nil
+}
+
+// realNumbers is ErrBadBar when a bar has a number that isn't one.
+func realNumbers(bars []series.Candle) error {
+	for _, c := range bars {
+		for _, v := range [...]float64{c.Open, c.High, c.Low, c.Close, c.Volume} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("%w: the one at %d has the number %v", ErrBadBar, c.Time, v)
+			}
+		}
+	}
+	return nil
 }
 
 // inOrder sorts cs by time in place, and of the bars of one time keeps the last.
@@ -160,11 +191,65 @@ func (s *Store) Keep(k Key, a Answer) error {
 	if err != nil {
 		return err
 	}
-	pieces, err := a.pieces(p, s.now().Unix())
-	if err != nil {
+	now := s.now().Unix()
+	if a, err = a.bounded(p, now); err != nil {
 		return err
 	}
-	return s.keep(p, a.Ticket, pieces, a.Fresh)
+	return s.keep(p, a.Ticket, a.Fresh, func() ([]piece, error) {
+		_, known := a.times()
+		if a.To > known {
+			known = s.lastBar(p, known)
+		}
+		pieces, err := a.pieces(p, now, known)
+		for _, x := range pieces {
+			if len(x.bars) > 0 || len(a.NoPrice) > 0 {
+				return pieces, err
+			}
+		}
+		return s.unknown(p, pieces), err
+	})
+}
+
+// lastBar is the time of the latest stored bar of p, or after when none is later.
+func (s *Store) lastBar(p place, after int64) int64 {
+	dir := filepath.Join(s.dir, p.dir)
+	var parts []part
+	for _, e := range list(dir) {
+		if x, ext, ok := p.parse(e.Name()); ok && (ext == rawExt || ext == gzExt) && p.start(x+1) > after {
+			parts = append(parts, x)
+		}
+	}
+	slices.Sort(parts)
+	for _, x := range slices.Backward(slices.Compact(parts)) {
+		base := p.path(dir, x)
+		if t := s.tails[base]; t != nil && t.all.to <= after+1 {
+			raw, rerr := s.stamp(base + rawExt)
+			if gz, gerr := s.stamp(base + gzExt); rerr == nil && gerr == nil && t.raw == raw && t.gz == gz {
+				continue // as for a chart's every new bar
+			}
+		}
+		// What can't be read has no bars that count.
+		d, _, _ := readPart(s.disk, base, p, x, scan{from: after + 1, to: math.MaxInt64})
+		if n := len(d.bars); n > 0 {
+			return d.bars[n-1].Time
+		}
+	}
+	return after
+}
+
+// unknown is what of pieces, which have no bars, the store doesn't know yet.
+func (s *Store) unknown(p place, pieces []piece) (out []piece) {
+	for _, x := range pieces {
+		parts, _ := s.load(p, x.from, x.to, scan{from: x.from, to: x.to})
+		var spans []span
+		for _, d := range parts {
+			spans = append(spans, d.spans...)
+		}
+		for _, h := range minus(x.span, join(spans)) {
+			out = append(out, piece{span: h})
+		}
+	}
+	return out
 }
 
 // VisionSource is the source that Binance Vision's bars are kept under.
@@ -183,17 +268,21 @@ func (s *Store) KeepVisionMonth(symbol, interval string, month time.Time, bars [
 	if all.to > s.now().Unix() {
 		return errors.New("the month isn't over")
 	}
+	if len(bars) == 0 {
+		return errors.New("the month has no bars")
+	}
+	bars = inOrder(slices.Clone(bars))
 	if len(all.within(bars)) != len(bars) {
 		return errors.New("the bars aren't all of that month")
 	}
-	pieces, err := Answer{From: all.from, To: all.to, Bars: bars, Newest: all.to}.pieces(p, s.now().Unix())
-	if err != nil {
+	if err := realNumbers(bars); err != nil {
 		return err
 	}
-	return s.keep(p, t, pieces, f)
+	return s.keep(p, t, f, func() ([]piece, error) { return []piece{{all, bars}}, nil })
 }
 
-func (s *Store) keep(p place, t Ticket, pieces []piece, f series.Freshness) error {
+// keep writes what work says, which is asked when nobody else can change the store.
+func (s *Store) keep(p place, t Ticket, f series.Freshness, work func() ([]piece, error)) error {
 	if t.dir != p.dir {
 		return errors.New("an answer needs the ticket of a Read of the same bars, from before its source was asked")
 	}
@@ -205,17 +294,18 @@ func (s *Store) keep(p place, t Ticket, pieces []piece, f series.Freshness) erro
 	if t.gen != s.gen(p) {
 		return ErrForgotten
 	}
-	if len(pieces) == 0 {
-		return nil
+	pieces, err := work()
+	if err != nil || len(pieces) == 0 {
+		return err
 	}
 	s.prepare()
 	dir := filepath.Join(s.dir, p.dir)
 	if err := s.makeDir(dir); err != nil {
 		return err
 	}
-	if b := s.begins(p); b != 0 && slices.ContainsFunc(pieces, func(x piece) bool { return len(x.bars) > 0 && x.bars[0].Time < b }) {
+	if b, ok := s.begins(p); ok && slices.ContainsFunc(pieces, func(x piece) bool { return len(x.bars) > 0 && x.bars[0].Time < b }) {
 		// Off before the bars are there: in between the store only knows less.
-		if err := s.setBegins(p, 0); err != nil {
+		if err := s.removeBegins(p); err != nil {
 			return err
 		}
 	}
@@ -232,6 +322,9 @@ func (s *Store) keep(p place, t Ticket, pieces []piece, f series.Freshness) erro
 		}
 		if len(own) == 0 {
 			continue
+		}
+		if !s.mayWrite() {
+			return ErrNotWriter
 		}
 		r, err := s.writePart(p, dir, x, own, f)
 		renamed = renamed || r
@@ -257,13 +350,24 @@ func (s *Store) keep(p place, t Ticket, pieces []piece, f series.Freshness) erro
 // begin starts a change of p's files: it is an error when there can't be one, and it takes note of what other
 // processes forgot. The caller holds writing.
 func (s *Store) begin(p place) error {
-	if s.closed {
-		return errClosed
+	if err := s.writable(); err != nil {
+		return err
 	}
 	if err := s.seeForgets(); err != nil {
 		return err
 	}
 	return s.own(p.dir)
+}
+
+// writable is an error when this process isn't to change the store.
+func (s *Store) writable() error {
+	if s.closed {
+		return errClosed
+	}
+	if !s.mayWrite() {
+		return ErrNotWriter
+	}
+	return nil
 }
 
 // housekeep logs what went wrong after the bars were safe. The next change tries it again.
@@ -652,7 +756,9 @@ func (s *Store) Close() error {
 	defer s.writing.Unlock()
 	if !s.closed {
 		s.closed = true
-		s.flush()
+		if s.mayWrite() {
+			s.flush()
+		}
 	}
 	return nil
 }
