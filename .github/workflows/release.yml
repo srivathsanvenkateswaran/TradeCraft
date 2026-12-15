@@ -99,6 +99,7 @@ jobs:
 
   # tradecraft-server and tradecraft-cli for seven platforms, none of them with cgo.
   server:
+    name: server ${{ matrix.token }}
     needs: [version, page]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -140,19 +141,21 @@ jobs:
           COMMIT: ${{ needs.version.outputs.commit }}
           OS: ${{ matrix.os }}
           ARCH: ${{ matrix.arch }}
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          CGO_ENABLED: "0"
+          # Not GOOS and GOARCH: package.sh runs `go run ./build/release` on the runner, and those would
+          # compile it for the target.
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+          TARGET_GOARM: ${{ matrix.goarm }}
         run: |
           set -euo pipefail
           ext=""
-          if [ "$GOOS" = windows ]; then ext=.exe; fi
+          if [ "$TARGET_GOOS" = windows ]; then ext=.exe; fi
           mkdir -p bin out
           for pair in tradecraft-server:./cmd/tradecraft tradecraft-cli:./cmd/tradecraft-cli; do
             app=${pair%%:*}
             pkg=${pair#*:}
-            go build -trimpath -buildvcs=true \
+            CGO_ENABLED=0 GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH GOARM=$TARGET_GOARM \
+              go build -trimpath -buildvcs=true \
               -ldflags "-s -w -X tradecraft/internal/version.Version=$VERSION -X tradecraft/internal/version.Commit=$COMMIT" \
               -o "bin/$app$ext" "$pkg"
             build/release/server/package.sh "$app" "$VERSION" "$OS" "$ARCH" "bin/$app$ext" out
