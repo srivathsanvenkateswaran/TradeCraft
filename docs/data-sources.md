@@ -118,6 +118,8 @@ documentation, as no key was at hand.
 | Polygon (Massive, the user's key) | not asked | | | The free plan allows 5 requests a minute, which a few pages of replay use up; the data design keeps Massive out of interactive loads |
 | Kraken, BloFin, Nasdaq, Deriv, a Polygon future's front contract | not asked | what one load brings | | Kraken sends its last 720 bars; the others page differently or not at all |
 
+Yahoo stamps its daily, weekly and monthly bars at local midnight for futures, forex and every symbol's weekly and monthly bars, and at the open for stocks, with `gmtoffset` being the exchange's offset on the day of the request. Checked on 15 Dec 2026 for NQ=F, EURUSD=X, AAPL, VOD.L, BHP.AX, 7203.T, RELIANCE.NS, SAP.DE and ^GSPC: a bar of the other half of the year was a day early with that offset, so TradeCraft dates each bar by the offset of its own day in `exchangeTimezoneName` (a zone Go or Node doesn't know keeps `gmtoffset`).
+
 Older bars come only from the symbol's own sources, never from a stand-in for another instrument, whose
 prices and volume differ: with Binance down, a Binance chart's older page is an error, not Coinbase's
 BTC-USD. A symbol whose sources are all stand-ins keeps the first, which serves its charts: spot gold and

@@ -92,6 +92,7 @@ type yahooChart struct {
 		Result []struct {
 			Meta struct {
 				Gmtoffset            float64  `json:"gmtoffset"`
+				ExchangeTimezoneName string   `json:"exchangeTimezoneName"`
 				FirstTradeDate       *float64 `json:"firstTradeDate"`
 				RegularMarketTime    *float64 `json:"regularMarketTime"`
 				CurrentTradingPeriod struct {
@@ -270,6 +271,13 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 		q.Open, q.High, q.Low, q.Close, q.Volume = x.Open, x.High, x.Low, x.Close, x.Volume
 	}
 	off := int64(r.Meta.Gmtoffset)
+	// A daily bar's date is the exchange's own at the bar's stamp. gmtoffset is the zone's offset on the day
+	// of the request, so with it alone a bar of the other half of the year, stamped at local midnight, fell
+	// on the day before. A zone Go doesn't know keeps that offset.
+	var zone *time.Location
+	if n := r.Meta.ExchangeTimezoneName; n != "" {
+		zone, _ = time.LoadLocation(n)
+	}
 	daily := !series.IsIntraday(tf)
 	// Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
 	// on the grid of the session start (US hourly bars open at :30).
@@ -285,17 +293,22 @@ func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
 			continue
 		}
 		t := int64(ts)
-		var time int64
+		var at int64
 		if daily {
-			time = int64(math.Floor(float64(t+off)/86400)) * 86400
+			o := off
+			if zone != nil {
+				_, zo := time.Unix(t, 0).In(zone).Zone()
+				o = int64(zo)
+			}
+			at = int64(math.Floor(float64(t+o)/86400)) * 86400
 		} else {
-			time = t - (((t-anchor)%secs)+secs)%secs
+			at = t - (((t-anchor)%secs)+secs)%secs
 		}
 		vol := cell(q.Volume, i).v
 		if math.IsNaN(vol) {
 			vol = 0
 		}
-		out = append(out, series.Candle{Time: time, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
+		out = append(out, series.Candle{Time: at, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
 	}
 	return dedupe(out), nil
 }

@@ -763,6 +763,21 @@ async function yahooCandles(symbol, tf, limit, { fresh = false } = {}) {
   return barsFor(out, base, tf, limit);
 }
 
+// zoneOffset is the offset in seconds of the IANA zone at t (UTC seconds), or null for a zone Node doesn't know.
+function zoneOffset(zone, t) {
+  try {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric",
+        day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+      }).formatToParts(new Date(t * 1000)).map((x) => [x.type, x.value]),
+    );
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(t);
+  } catch {
+    return null;
+  }
+}
+
 export function parseYahoo(j, tf) {
   const r = j?.chart?.result?.[0];
   if (!r)
@@ -771,6 +786,10 @@ export function parseYahoo(j, tf) {
     );
   const q = r.indicators?.quote?.[0] || {};
   const off = r.meta?.gmtoffset || 0;
+  // A daily bar's date is the exchange's own at the bar's stamp: gmtoffset is the zone's offset on the day
+  // of the request, so a bar of the other half of the year, stamped at local midnight, fell on the day
+  // before. A zone Node doesn't know keeps that offset.
+  const zone = r.meta?.exchangeTimezoneName;
   const daily = !isIntraday(tf);
   // Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
   // on the grid of the session start (US hourly bars open at :30).
@@ -780,7 +799,7 @@ export function parseYahoo(j, tf) {
   (r.timestamp || []).forEach((t, i) => {
     if (q.close?.[i] == null || q.open?.[i] == null) return;
     const time = daily
-      ? Math.floor((t + off) / 86400) * 86400
+      ? Math.floor((t + (zone ? zoneOffset(zone, t) ?? off : off)) / 86400) * 86400
       : t - ((((t - anchor) % secs) + secs) % secs);
     out.push({
       time,

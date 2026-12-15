@@ -301,3 +301,20 @@ test("Yahoo's forming intraday bar keeps its bar's open time, so live updates la
   const h = P.parseYahoo(hourly, "1h");
   assert.deepEqual(h.map((b) => [b.time, b.close]), [[start, 1], [start + 3600, 3]]);
 });
+
+test("a daily Yahoo bar's date follows the offset of its own day in the exchange's zone", () => {
+  // Seen on 15 Dec 2026: bars at local midnight, with the offset of the day of the request in gmtoffset.
+  const bars = (zone, gmtoffset, stamps, tf) => {
+    const meta = zone ? { gmtoffset, exchangeTimezoneName: zone } : { gmtoffset };
+    const p = stamps.map(() => 100);
+    const q = { open: p, high: p, low: p, close: p, volume: p };
+    return P.parseYahoo({ chart: { result: [{ meta, timestamp: stamps, indicators: { quote: [q] } }] } }, tf)
+      .map((b) => new Date(b.time * 1000).toISOString().slice(0, 10));
+  };
+  assert.deepEqual(bars("America/New_York", -18000, [1741579200, 1797224400], "1D"), ["2025-03-10", "2026-12-14"]);
+  assert.deepEqual(bars("America/New_York", -18000, [1743480000, 1796101200], "1M"), ["2025-04-01", "2026-12-01"]);
+  assert.deepEqual(bars("Europe/London", 0, [1743375600, 1797206400], "1D"), ["2025-03-31", "2026-12-14"]);
+  assert.deepEqual(bars("Australia/Sydney", 36000, [1736082000], "1W"), ["2025-01-06"]);
+  assert.deepEqual(bars("Mars/Olympus", -18000, [1797224400], "1D"), ["2026-12-14"]);
+  assert.deepEqual(bars("", -18000, [1797224400], "1D"), ["2026-12-14"]);
+});
