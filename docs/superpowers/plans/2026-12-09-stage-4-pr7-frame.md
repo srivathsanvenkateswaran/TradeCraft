@@ -23,7 +23,7 @@
 > - The legend's title row is in `legend.go` and recorded under a key; trade marks, events and values stop at a replay's cut, and values cover compares.
 > - `godbus` is a direct dependency already (stage 3's PR 2).
 >
-> **For the owner:** Closing the last window on Windows and Linux quits the app on `main` (`windowClosed`), as decision 9's proposal says, so alerts and fills stop with it there until the next launch; TM3 still has to say what TradingView Desktop does. Stage 3's PR 9 (templates) changes `settings.go`, `chartmenu.go` and the legend's menu, the files T26 turns into registries, and isn't merged: PR 7 must wait for it.
+> **Ruled by the orchestrator, 2026-12-15:** this PR waits for stage 3's PRs 9 (templates, which changes `settings.go`, `chartmenu.go` and the legend's menu) and 12. Decision 9 stays: closing the last window on Windows and Linux quits the app, as `windowClosed` does on `main`, and alerts and fills stop with it; TM3 still confirms what TradingView Desktop does.
 
 ## Global Constraints
 

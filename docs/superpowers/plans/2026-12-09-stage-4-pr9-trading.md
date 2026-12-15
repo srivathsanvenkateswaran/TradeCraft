@@ -18,13 +18,13 @@
 > - `lastClose` reads past the replay's cut, so the chart's menus would name limit and stop by a future price in replay; T38 changes it.
 > - "Create limit order" needs a toolbar control that does something (PR 8's), and ⌥⇧B in a page needs `PageHasAltShift`. T38.
 >
-> **For the owner:** there is one `replayPaper` in the state, and since tabs each layout can have a replay of its own. Two tabs that replay at different moments trade on one practice account, and a fill in one shows in the other. The plan keeps the one account, as today's browser has it; an account per layout would be a change of decision 13.
+> **Ruled by the orchestrator, 2026-12-15:** one replay paper account stays (decision 13): two tabs that replay at different moments trade on the same one, and a fill in one shows in the other. This PR doesn't start before TM2 has settled where the Trading panel goes (decision 3).
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-9-trading`, cut from `main` once PR 8 has merged (track A).
+- Branch `app/stage-4-9-trading`, cut from `main` once PR 8 has merged (track A) **and TM2's row for the Trading panel's place is settled** in section [A4] (ruled by the orchestrator, 2026-12-15). The plan has the panel at the bottom; if TM2 finds it at the right, T36 and decision 3 change before any code.
 - **The shell never fills the live account.** It shows what the engine says; a placed order shows as working until the engine's answer.
 - **Replay trading is the shell's:** fills at the replayed bar's path, written to `replayPaper` only, one `State.Update` per fill.
 - Quantities are in units; prices in the symbol's decimals (the series' `decimals`).
@@ -89,7 +89,7 @@ The overview's apply. For this PR:
 - From stage 2's code: the chart's right-click menu (`internal/desktop/shell/chartmenu.go`, 16 rows) and the + button's menu (`internal/desktop/chart/plusbutton.go`) already show the order rows ("Buy 1 X @ P limit" or "Sell 1 X @ P limit", the stop row, "Add order on X at P…" ⇧T), disabled. Both menus are built in `chartmenu.go`. This task enables those rows; it doesn't add them again.
 - `positionToolbar` leaves "Create limit order" out (`tool_positions.go` says it is stage 4's); a `Control` only writes a key of the drawing, so it is PR 8's control that does something (T33).
 - Each slot gets its own symbol's lines, in `forEachSlot`, and the events are read per slot, as PR 8's alert lines. A chart that replays shows the replay account's lines and not the live account's.
-- `lastClose` is the last of `Chart.Data`'s bars, which in replay is a bar after the cut: the menus' limit and stop words and the ticket's price take the last bar shown instead (`s.chart.Replay()`: its `Forming`, else the bar at `End`).
+- **A bug on `main`, found 2026-12-15 and being fixed on its own:** the chart's right-click and + menus read `lastClose` past a replay's cut, so they word limit and stop by a future price. The rows are disabled, so only the words are wrong. If the fix has merged, this task keeps its test and drops the change. `lastClose` is the last of `Chart.Data`'s bars, which in replay is a bar after the cut: the menus' limit and stop words and the ticket's price take the last bar shown instead (`s.chart.Replay()`: its `Forming`, else the bar at `End`).
 - `key` reads the added bindings before the letters, so ⇧T doesn't open symbol search. In a page ⌥⇧B and ⌥⇧S need `PageHasAltShift`, which knows only the drawing tools' keys.
 - Produces: `func (s *Shell) orderLines(sl *slot) []chart.PriceLine`, `type buySell struct{ /* the two buttons with bid and ask */ }`.
 

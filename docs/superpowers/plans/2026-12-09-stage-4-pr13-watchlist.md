@@ -16,13 +16,15 @@
 > - No right click reaches a watchlist row on `main`: the kit's list has to report one. Click and double click have their meaning since stage 3. T57.
 > - `addCompare` takes the slot and a scale. T57.
 > - `###` sections sit beside All lists' headings in `wlSec`, and `internal/desktop/watch` moves entries as symbols; T58 names what changes.
+>
+> **Ruled by the orchestrator, 2026-12-15:** the watchlist moves off its 5-second polling onto the hub's slots. It is T77 below, a new task.
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
 - Branch `app/stage-4-13-watchlist`, cut from `main` once PR 12 has merged (track C).
-- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler, the CLI); the shell's quotes (`rebuildWatchlist`'s `syms` and `all`) and `Data.Resolve` calls through it too.
+- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler); the shell's quotes (`rebuildWatchlist`'s `syms` and `all`) and `Data.Resolve` calls through it too.
 - **Today's browser version keeps working on the lists:** it skips `###` entries (a one-line patch in `web/js/watchlist.js` and the quotes it asks for) and keeps `watchlistFlags`, which it doesn't know.
 - A flag, a section, a move between sections, an import: one `State.Update` each.
 - The details pane asks nothing while it is collapsed or the page isn't shown, or while its tab is hidden (`Shell.Hidden`): each desktop tab has its own pane.
@@ -120,12 +122,36 @@ func Of(bars []series.Candle, years int) Result
 
 ---
 
+### Task T77: The watchlist's prices from the hub
+
+Added by the orchestrator's ruling of 2026-12-15: PR 3 hands out slots to watchlist rows, and nothing subscribed them.
+
+**Files:**
+- Create: `internal/hub/quote.go`, `quote_test.go`
+- Modify: `internal/hub/hub.go` (`Sub.Kind` "quote"), `internal/server/routes_live.go` and `routes_live_test.go` (the kind in a subscribe, a `quote` in the `live` event), `internal/desktop/shell/data.go` (`Data.LiveQuotes`), `quotes.go` and `quotes_test.go` (`quoteFeed` subscribes in place of `fetchLoop`'s ticker), `cmd/tradecraft-desktop/data.go`, `measured.go` (none: nil), `internal/webclient/live.go`, `docs/api.md`
+
+**Interfaces:**
+- Consumes: `hub.Subscribe` at `providers.PriorityWatchlist`, `Slots`, `providers.GetQuotes`.
+- Produces: `LiveQuotes(symbols []string, out func(map[string]Quote)) Feed` on `shell.Data`; nil for a `Data` without live updates, and then `quoteFeed` polls `Data.Quotes` as today.
+
+The numbers stay those of `Data.Quotes`: a price and the day's change as its source counts it. So a row doesn't take its change from a bar. On Binance it is the symbol's 24-hour ticker stream, on the hub's combined connection. A symbol of a key provider with a slot takes the price from that provider's stream and the change from the last quote's previous close. Every other symbol is polled by the hub, one `GetQuotes` for all such symbols of all subscribers every 5 seconds, so two windows and a page ask once. A row that loses its slot is polled and says so in its freshness.
+
+What `quoteFeed` does now stays: only the symbols on screen are subscribed, none while the panel is closed, the window can't be seen (`Config.Visible`) or the tab is hidden; texts are made off the interface's thread; a price that didn't change wakes nothing; the digits' colour comes 500 ms later. Updates are gathered for at most 250 ms (P), so that a busy list doesn't ask for a frame per tick. `Data.Quotes` stays for the title, the details pane and positions off the charts.
+
+- [ ] **Step 1: Write the failing tests:** `hub`: `TestAQuoteIsGetQuotes` (the recorded 24-hour ticker and `GetQuotes`' answer for BTCUSDT: the same price and change); `TestQuotesArePolledInOneBatch` (two shells and a page with 30 Nasdaq symbols between them: one request every 5 seconds); `TestRowsTakeTheSlotsLeft` (PR 3's order, with real rows); `shell`: `TestTheWatchlistDoesntPoll` (with `LiveQuotes`, no `Data.Quotes` call for the rows in a minute of the fake clock); `TestRowsOffScreenAreUnsubscribed`; `TestAHiddenTabsRowsAreUnsubscribed`; `TestTicksAreGathered` (100 updates in a second: at most 4 frames, besides the digits'); `TestWithoutLiveQuotesItPolls`; `webclient`: `TestQuotesComeOnTheEventStream`.
+- [ ] **Step 2: Run** `go test ./internal/hub/ ./internal/server/ ./internal/desktop/shell/ ./internal/webclient/ -run 'QuoteIsGetQuotes|PolledInOneBatch|RowsTakeTheSlots|WatchlistDoesntPoll|RowsOffScreen|HiddenTabsRows|TicksAreGathered|WithoutLiveQuotes|QuotesComeOn'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the four packages with `-race`, `go test ./cmd/tradecraft-desktop/...`, the wasm build and `build/wasm-imports.sh`. Expected: PASS, the script silent.
+- [ ] **Step 5: Commit** `git commit -m "Watchlist: prices from the hub's streams and its one batch poll"`
+
+---
+
 ### Task T59a: The README
 
 **Files:**
 - Modify: `README.md` ("Desktop app (preview)": the watchlist; "What's in it": Seasonals)
 
-- [ ] **Step 1: Write** the details pane, flags, sections, the row's and list's menus, Upload list… and Export list… with the file's format, seasonals.
+- [ ] **Step 1: Write** the details pane, flags, sections, the row's and list's menus, Upload list… and Export list… with the file's format, seasonals; that the list's prices come from the app's shared streams, and from one shared request every 5 seconds where a source has none.
 - [ ] **Step 2: Check** each on a temp `-home` and `-port 0`; import a list exported from TradingView if the owner has one at hand.
 - [ ] **Step 3: Commit** `git commit -m "README: the watchlist's details, flags, sections, import and export"`
 

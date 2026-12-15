@@ -18,13 +18,13 @@
 > - The server opens `usage.json` in `routes_market.go` and closes it in `Stop` on PR 1's branch; the store follows it. The CLI's half is `internal/cli/local.go` (`setupLimiter`, `withLock`).
 > - Binance's link may be answered by Binance.US, which is another exchange.
 >
-> **For the owner:** The stored intervals are 1s, 1m, 1h and 1D, with longer ones built from them. Today a 4h or weekly chart asks the source's own 4h or weekly bars (`series.NativeBase` over `binanceNative`), so through the store a first 4h chart asks four times the bars, and a week or a session built here may not be the source's own. `TestTheStoreChangesNoChart` would fail on a source where they differ. The plan keeps the decision and has T15 leave such an interval to the source; storing the native intervals too would be the other way.
+> **Ruled by the orchestrator, 2026-12-15:** 4h and weekly bars stay the source's own. T15 leaves such an interval to the source, as written; the store doesn't build it from shorter bars where the two differ.
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-4-bar-store`, cut from `main` once PR 2 has merged; it runs beside PR 3 (they share only `internal/server/server.go`'s start, for the controller to merge).
+- Branch `app/stage-4-4-bar-store`, cut from `main` once PR 3 has merged: both change `internal/providers/registry.go` and `internal/server/server.go`, so they don't run side by side (the owner's rule of 2026-12-15).
 - **Closed bars only.** The forming bar is never written; a bar is closed when its open time plus its interval is before the source's latest bar's open.
 - **Per source, never mixed.** A stand-in's bars go under the stand-in's source and its own instrument (`link.source`, `link.instrument`). Binance.US is inside Binance's link (`binanceGet`'s last host, declared `Within: "binance"`) and is another exchange with its own prices: bars it answered go under `binance-us`, so `binanceGet` has to say which host answered.
 - **Only the lock holder writes;** the CLI's `Local` mode writes through `withLock` (`internal/cli/local.go`, T4), else keeps the bars in memory.

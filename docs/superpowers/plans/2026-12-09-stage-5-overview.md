@@ -17,7 +17,7 @@
 > - Stage 3 put Launch at login and Proxy… in the main menu and not in a section of the Settings dialog. PR 2's rows follow them there.
 > - The desktop now has windows, each with tabs and a shell per tab (`cmd/tradecraft-desktop/windows.go`). What PR 2 adds once per app (the update check, native notifications, the first-run screen) belongs to `desktop`, not to a shell.
 >
-> **For the owner:** "The two-track limit counts both stages" no longer matches your ruling of 2026-12-15 (as many tracks as quality allows). The chain PR 4, 5, 6, 7, 3 still runs one after another, because each edits `release.yml`. PR 2's import into a running app needs a ruling; see its file.
+> **Ruled by the orchestrator, 2026-12-15:** the two-track limit is replaced by the owner's rule of 2026-12-15 ("Order"); PRs 4, 5, 6, 7 and 3 stay in order because of `release.yml`. The import is offered on the first run only (PR 2). Decision 5's switch is in the main menu.
 
 Claims about code were checked against `main` at `ddcf4df` and `origin/web/stage-1c` at `84713eb` on 2026-12-09, and again against `main` at `eb48466e` on 2026-12-15. Each task's first reading step checks them again against what has merged by then; stage 4 changes several of the files named here.
 
@@ -59,7 +59,7 @@ Each is the plan's call, stated so that the owner can overrule it. "Cost" is wha
 2. **One universal macOS `.dmg`,** no per-architecture disk images. The launcher looks for `macos-universal` first on both Mac architectures, and a visitor's browser can't reliably tell Apple silicon from Intel, so one file serves both. The server and CLI zips are per architecture, since they are bare binaries. Cost: two more `.dmg` jobs.
 3. **Linux packages:** AppImage, `.deb`, `.rpm`, `.pkg.tar.zst` (nFPM makes the last three from one file) and the tarball, for x86_64 and aarch64. The launcher picks the distribution's own format, then the AppImage; inside its own Flatpak it unpacks the tarball. No `.flatpak` bundle or Snap: each needs its own build system and runtime, and the tarball covers the launcher's sandbox. Cost: a Flatpak manifest and a job.
 4. **Windows arm64 and Linux aarch64 ship from the first release** (the desktop design's decision 4 left this open). Windows arm64 is a cross-compile without cgo; Linux aarch64 uses the free `ubuntu-22.04-arm` runner. Cost: two matrix rows.
-5. **No self-replacing auto-update.** The desktop app checks GitHub's latest release at most once a day and shows "TradeCraft X.Y.Z is available" with a link to the landing page; Settings turns it off; the server never checks. Replacing a running signed app safely needs an update framework per OS (Sparkle, MSI repair, AppImageUpdate) and signing keys the project doesn't have; the launcher, package managers and the notice cover updates. TradingView Desktop updates itself; this is a stated difference. Cost: a per-OS updater.
+5. **No self-replacing auto-update.** The desktop app checks GitHub's latest release at most once a day and shows "TradeCraft X.Y.Z is available" with a link to the landing page; a "Check for updates" switch in the main menu, with the desktop's other settings, turns it off (ruled by the orchestrator, 2026-12-15); the server never checks. Replacing a running signed app safely needs an update framework per OS (Sparkle, MSI repair, AppImageUpdate) and signing keys the project doesn't have; the launcher, package managers and the notice cover updates. TradingView Desktop updates itself; this is a stated difference. Cost: a per-OS updater.
 6. **First version `v0.1.0`,** the number `server.Version` and `cli.Version` already carry. Release candidates are `v0.1.0-rc.N`, kept as draft pre-releases that the repository's members download with `gh`, and deleted once `v0.1.0` is out; nothing is public before the owner publishes `v0.1.0`. Cost: none.
 7. **Linux builds on Ubuntu 22.04** (glibc 2.35), so the binaries run on Debian 12, Ubuntu 22.04 and later, Fedora 36 and later. That rules out RHEL, Rocky and AlmaLinux 9 (glibc 2.34), Debian 11 and Ubuntu 20.04 (2.31) and older systems; the `.rpm` declares `glibc >= 2.35` so they are refused at install, and the README and page send them to `tradecraft-server` (static, no glibc) and the browser. Cost: none until 22.04 runners retire.
 8. **Installed copies keep their bar cache in the OS's cache folder** (`os.UserCacheDir()/TradeCraft`: `~/Library/Caches/TradeCraft`, `%LocalAppData%\TradeCraft`, `~/.cache/TradeCraft`), not in the data folder: the default cap is 2 GB, and `%AppData%` roams with Windows profiles while `~/Library/Caches` stays out of Time Machine. Checkouts, portable copies and `TRADECRAFT_ROOT` keep `data/cache`. Cost: one field in `paths.Home`.
@@ -132,6 +132,7 @@ Unchanged from the desktop design's rules (`internal/paths`), stated here becaus
 | Unsigned (macOS: ad-hoc) downloads until the owner provides signing | Owner's list, 1 and 2 |
 | The About dialog lists open-source licences and data notices | Licences and the data design's terms |
 | A server-only download and a Docker image | TradeCraft serves its web version itself (parity design) |
+| An earlier folder can be imported on the first run only, not into an app that has data | The state, the server and the lock are open on the folder while the app runs (ruled by the orchestrator, 2026-12-15) |
 
 ## Review Focus
 
@@ -184,12 +185,11 @@ after stage 4:                         track B: PR 2 ── PR 8 (needs PR 0, PR
 after both tracks:                     PR 9
 ```
 
-- **The two-track limit counts both stages.** While stage 4 runs two tracks, stage 5 waits; with one stage 4 track running, one stage 5 track runs beside it.
+- **The owner's rule of 2026-12-15: as many tracks at once as quality allows, across all stages, as long as they share no files beyond `README.md`, the generated icons (`icons_gen.go`) and the golden images;** each agent in its own worktree, one agent at a time on the owner's Chrome or TradingView Desktop (ruled by the orchestrator, 2026-12-15). PRs 4, 5, 6, 7 and 3 stay in this order because each edits `release.yml`. A file that the lines below name as shared with stage 4 means the second of the two waits.
 - **Files stage 5 shares with stage 4 and stage 1c,** a few lines each at a named place, for the controller to merge when the second lands: `internal/server/server.go` (PR 1's version line, PR 3's `HostPairing` and context mark; stage 4's PRs 3 and 4 add start-up lines, stage 1c changes it too); `internal/server/pairing.go` (PR 3; stage 4's PR 12 adds pairing rows through routes); `cmd/tradecraft/main.go` (PR 1's `-version`, PR 3's flags; stage 4's PR 2 adds `keys`, stage 1c changes start-up); `internal/cli/commands.go` (PR 1's `version`; stage 4's PR 2 adds `keys`); the providers' `TradeCraft/<version>` User-Agent (PR 1's `version.UserAgent()`; stage 4's PR 1 declares the headers); `internal/desktop/shell/golden_test.go` and the golden images (PR 0; stage 2's later PRs and stage 3 and 4 add cases). PR 0 no longer touches `internal/providers`: the file names stay.
 - **Track A is one PR after another** because PRs 4 to 7 and then 3 each add jobs to `release.yml`. PR 0 is in track B because it waits for the open stage 1c, 2 and 3 pull requests, not for stage 5's.
 - **Files both tracks change,** a few lines each: `README.md`; `NOTICE` (PR 0's fixture sentence, PR 1's notices line); `.github/workflows/desktop.yml` (PR 0's fixture check in the macOS job, PR 1's notices check, PR 3's `docker` job, PR 4's `actionlint`).
 - **Comparing with TradingView** happens only in R7 (the About window, on TradingView Desktop through Computer Use). Nothing else in stage 5 has a TradingView counterpart.
-- **When quota is tight,** track B waits for track A; the order inside each track stays.
 
 ## File map
 

@@ -19,7 +19,7 @@
 > - The CLI's `keys set` and `keys remove` follow the one-writer rule: through the running app when there is one.
 > - `hostOnly`'s message is about custom indicators only; T10 changes it. `go-keyring` needs the third-party notices regenerated, which CI has checked since stage 5's PR 1.
 >
-> **For the owner:** the README says of the desktop proxy's password that "TradeCraft will move it to the credential store that stage 4 adds", and no task in stage 4 does it. It is either a small addition to T6 or a line to take out of the README.
+> **Ruled by the orchestrator, 2026-12-15:** the desktop proxy's password moves to the credential store. It is T76 below.
 
 ## Global Constraints
 
@@ -32,7 +32,7 @@ The overview's apply. For this PR:
 - Every new provider's requests carry `TradeCraft/<version>` as User-Agent (data design, "Terms"), except SEC's, which adds the contact the user typed.
 - Removing a key calls `forget` hooks (the bar store's in PR 4, the reference cache's here) before the key goes.
 - **Only the process that holds the data folder's lock writes there** (`instance.Acquire`): `secrets.json`, the import's rename and `data/cache/ref/` included. `server.New`'s callers hold it; the CLI takes it for one write (`Local.withLock`) and, while an app runs, sends the change to the app.
-- One process has one key store. The desktop app's windows and tabs each have a shell (`desktop.newShell`), and all of them reach keys through the one server in their process.
+- One process has one key store (the desktop opens it before its server, T76). The desktop app's windows and tabs each have a shell (`desktop.newShell`), and all of them reach keys through the one server in their process.
 - A new provider registers from its own file's `init` with PR 1's `source` struct (`declare`, `fields`, `probe`, `keySet`, `plan`, `bars`); its place in a chain is its `Rank`, never a list in `candles.go`. Every dependency added needs `go run ./build/notices` and the regenerated `internal/notices/THIRD_PARTY_NOTICES.txt` committed, or the `core` job fails.
 
 ## Review Focus
@@ -260,6 +260,42 @@ func angelQuotes(ctx context.Context, tokens []string) (map[string]Quote, error)
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/providers/... ./internal/server/...`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Providers: FMP for fundamentals and Angel One for India, with its daily TOTP login"`
+
+---
+
+### Task T76: The proxy's password in the credential store
+
+Added by the orchestrator's ruling of 2026-12-15: the README promises it and no task did it.
+
+**Files:**
+- Create: `cmd/tradecraft-desktop/proxysecret.go`, `proxysecret_test.go`
+- Modify: `cmd/tradecraft-desktop/run.go` (`open` opens the key store before `applySavedProxy`, which runs before `server.New`, and hands it on), `proxy.go` (`applySavedProxy` and `applyProxy` put the stored password into the URL), `desktopmenu.go` (the `SetProxy` hook), `internal/server/server.go` (`Config.Keys *keys.Keys`; nil makes the server open its own, as `Config.State` does) and `routes_market.go` (uses it), `internal/desktop/shell/desktopsettings.go` (the dialog), `README.md`
+
+**Interfaces:**
+- Consumes: `keys.Keys` (T5), `prefsFile`, `redactProxy`.
+- Produces:
+
+```go
+// The password is field "password" of "proxy" in the key store. "proxy" isn't a registered provider, so
+// /api/sources and `tradecraft keys list` don't show it.
+// splitProxy takes the password out of a proxy's URL: what desktop.json keeps, and what the store keeps.
+func splitProxy(raw string) (keep, password string, has bool)
+// migrateProxy moves the password of the URL that desktop.json has into the store, and then writes
+// desktop.json without it. When the store refuses, the file stays as it is and the proxy keeps working.
+func migrateProxy(dir string, k *keys.Keys) error
+// DesktopHooks.SetProxy gives back the URL to save, which has no password.
+SetProxy func(raw string) (keep string, err error)
+```
+
+`desktop.json` keeps the URL with its user and without the password. The migration runs in `open`, under the folder's lock and before `OpenSharedPrefs` reads the file: the store is written and read back first, and the file after it, through `prefsFile.Save`, so that a crash between the two leaves the password in the file and the next launch moves it. A password that someone writes into the file by hand later is moved the same way. Without an OS store the password goes to `secrets.json` (0600), as keys do.
+
+The dialog shows the saved URL without the password and says under the field that one is saved. Ok with the same user and host and no password keeps it (P); another user or host, or an empty field, removes it.
+
+- [ ] **Step 1: Write the failing tests** (`keyring.MockInit()`): `TestTheProxysPasswordMovesOnce` (a `desktop.json` with `socks5://me:secret@host:1080`: the store has it, the proxy used has it, a second launch writes nothing); `TestNoCopyOfThePasswordIsLeft` (no file of the data folder holds it, `desktop.json`'s unknown keys kept); `TestARefusedStoreKeepsTheFile`; `TestACrashBeforeTheFileIsWritten` (the next launch finishes); `TestTheDialogShowsNoPassword`; `TestOkWithoutAPasswordKeepsIt`; `TestAnotherHostDropsThePassword`; `TestAnEmptyProxyRemovesThePassword`; `TestTheProxyIsNoSource` (not in `/api/sources`); the tests of `proxy_secret_test.go` unchanged.
+- [ ] **Step 2: Run** `go test ./cmd/tradecraft-desktop/ ./internal/desktop/shell/ ./internal/server/ -run 'ProxysPassword|NoCopyOfThePassword|RefusedStore|CrashBefore|DialogShowsNo|WithoutAPassword|AnotherHostDrops|EmptyProxy|ProxyIsNoSource'`. Expected: FAIL.
+- [ ] **Step 3: Implement,** and change the README: "Theme, launch at login and proxy" and "Limits" both say the password is in plain text in `desktop.json`.
+- [ ] **Step 4: Run** the three packages and `build/wasm-imports.sh`. Expected: PASS, the script silent.
+- [ ] **Step 5: Commit** `git commit -m "Desktop: the proxy's password in the credential store, moved out of desktop.json once"`
 
 ---
 

@@ -235,7 +235,7 @@ Each has its own branch, cut from `main` when what it needs has merged ("Order")
 
 ### Order, and what can run side by side
 
-The owner's rule (2026-12-09): run every independent piece at once while quota is plentiful, each agent in its own worktree, one agent on the browser at a time; fall back to two tracks when quota is tight.
+**The owner's rule of 2026-12-15: as many tracks at once as quality allows, across all stages, as long as they share no files beyond `README.md`, the generated icons (`icons_gen.go`) and the golden images;** each agent in its own worktree, one agent at a time on the owner's Chrome or TradingView Desktop (ruled by the orchestrator, 2026-12-15). It replaces the rule of 2026-12-09, which fell back to two tracks when quota was tight.
 
 ```
 while stage 2 is built:    PR 0 (browser) ‖ PR 1 (data) ‖ PR 2 (desktop settings)

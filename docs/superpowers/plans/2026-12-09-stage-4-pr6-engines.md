@@ -19,7 +19,7 @@
 > - The engines are the process's: every tab's shell and every page see the one alert manager and the one account. Order of stopping in `Server.Stop` is written down.
 > - Ids are ours (`US:MSFT`, not `NASDAQ:MSFT`), so the NYSE, NASDAQ and AMEX rule asks `market.Details` for the exchange.
 >
-> **For the owner:** Decisions 7a and 11 name `State.Update` as the write a fill waits for. It is asynchronous and reports nothing, so the plan uses `Store.Patch` for the engine's writes; the rule (written, then shown) is unchanged. Decision 36 gives the CLI's watchlist reads as a user of `state.Symbols`; there are none.
+> **Ruled by the orchestrator, 2026-12-15:** the engine's writes use `Store.Patch` (decisions 7a and 11 say so now), and decision 36 no longer names the CLI.
 
 ## Global Constraints
 
