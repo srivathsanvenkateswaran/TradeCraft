@@ -7,6 +7,7 @@
 #   cmd/tradecraft-desktop/perf.sh drawings     the whole window with 200 and 1,000 generated drawings, about 4 minutes
 #   cmd/tradecraft-desktop/perf.sh grid         the whole window with 16 charts of the fixture, about 3 minutes
 #   cmd/tradecraft-desktop/perf.sh replay       the whole window with 16 charts replaying at 10x, about 2 minutes
+#   cmd/tradecraft-desktop/perf.sh tabs         the whole window with one tab of 4 charts and with 5, about 2 minutes
 #
 # It opens one window after another, each of which comes to the front. Leave them uncovered, keep the
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
@@ -32,9 +33,15 @@
 #
 # With grid it measures the app's whole window (-shell -grid 16c4) with 16 charts, each on its own 3,000 bars
 # of the fixture: idle (footprint at 20 s and 29 s, CPU and frames over 10 s), and panning the active one
-# with 1,280 bars on screen while the other 15 stay still. The pointer moving over one chart with the
-# crosshair synced is PR 6's; until then the shell's TestGridOpBuildBudget times the pointer over one chart
-# (docs/desktop-perf.md, "Stage 3: many charts").
+# with 1,280 bars on screen while the other 15 stay still; and with time sync on (-sync-click), a click on
+# the last chart in every other frame for 10 s, each moving the other 15 to its moment, the charts on the
+# same stretch of time. The shell's TestGridOpBuildBudget times the pointer over one chart (docs/desktop-perf.md,
+# "Stage 3: many charts").
+#
+# With tabs it measures the window with tabs of 4 charts each (-tabs), each on its own 3,000 bars of the
+# fixture: the footprint 20 s and 29 s after the window has shown every tab once and gone back to the first,
+# with one tab and with five. The difference over four is what a hidden tab costs (docs/desktop-perf.md,
+# "Stage 3: an inactive tab").
 #
 # With replay it measures the app's whole window (-shell -grid 16c4 -replay 10) with 16 charts replaying together
 # from 20,000 bars back, each asking for its own window and pages: the time until every chart has its window, and from the first step shown after that, for 10 s, each
@@ -81,6 +88,10 @@ if [ "${1:-}" = shell ]; then
 elif [ "${1:-}" = grid ]; then
 	[ $# -eq 1 ] || die "grid measures the whole window and takes no chart types"
 	section=grid
+	shift
+elif [ "${1:-}" = tabs ]; then
+	[ $# -eq 1 ] || die "tabs measures the whole window and takes no chart types"
+	section=tabs
 	shift
 elif [ "${1:-}" = replay ]; then
 	[ $# -eq 1 ] || die "replay measures the whole window and takes no chart types"
@@ -292,6 +303,53 @@ shell_replay() {
 	row "$name" "$ready ms" "$steps of $expected" "$builds" "$build ms" "$n ms" "$peak"
 }
 
+# shell_sync_click measures the clicks of -sync-click: the run's name, then the flags besides -shell, -fixture
+# and -sync-click. The app ends by itself 10 s after the first click.
+shell_sync_click() {
+	name=$1
+	shift
+	start -shell -fixture "$fixture" -sync-click "$@"
+	peak=0
+	while running; do
+		if sample '^BENCH sync-click' && [ "$mb" -gt "$peak" ]; then
+			peak=$mb
+		fi
+		sleep 0.8
+	done
+	finish
+	said '^BENCH sync-click' || die "the app ended before it measured the clicks"
+	[ "$peak" -gt 0 ] || die "no footprint while it clicked"
+	number 'BENCH sync-click .* clicks=@ .*'
+	clicks=$n
+	number 'BENCH sync-click .* builds-per-chart-click=@ .*'
+	builds=$n
+	number 'BENCH build.* p99=@ms .*'
+	build=$n
+	number 'BENCH frame.* p99=@ms .*'
+	row "$name" "$clicks clicks, $builds body builds per chart and click" "$build ms" "$n ms" - "$peak" - -
+}
+
+# shell_tabs measures the footprint of the window with -tabs $2, 20 s and 29 s after it has shown every tab and
+# gone back to the first: the run's name, then the number of tabs. The app ends by itself 30 s after that.
+shell_tabs() {
+	name=$1 count=$2
+	start -shell -fixture "$fixture" -tabs "$count"
+	tries=0
+	until said '^BENCH tabs ready'; do
+		running || die "the app ended before it had shown its tabs"
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || die "the tabs weren't shown after 60 s"
+		sleep 0.1
+	done
+	sleep 20
+	sample '^BENCH tabs end' || die "the app ended before the first sample"
+	first=$mb
+	sleep 9
+	sample '^BENCH tabs end' || die "the app ended before the second sample"
+	finish
+	row "$name" "$first at 20 s, $mb at 29 s"
+}
+
 # shell_idle measures a window idle: the run's name, then the flags.
 shell_idle() {
 	name=$1
@@ -306,6 +364,14 @@ if [ "$section" = grid ]; then
 	row --- ---: ---: ---: ---: ---: ---: ---:
 	shell_idle 'Shell, 16 charts of 3,000 bars, idle' -shell -fixture "$fixture" -grid 16c4
 	shell_pan 'Shell, 16 charts, panning one with 1,280 bars' -grid 16c4 -bench-bars 1280
+	shell_sync_click 'Shell, 16 charts, time sync, a click in every other frame' -grid 16c4
+	exit 0
+fi
+if [ "$section" = tabs ]; then
+	row 'Run' 'Footprint, MB'
+	row --- ---:
+	shell_tabs 'Shell, one tab of 4 charts' 1
+	shell_tabs 'Shell, 5 tabs of 4 charts, the first shown' 5
 	exit 0
 fi
 if [ "$section" = replay ]; then
