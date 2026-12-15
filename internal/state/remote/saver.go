@@ -236,6 +236,13 @@ func (s *Store) beginRead() (*flight, error) {
 		s.deferred = true
 		return nil, errDeferred
 	}
+	if len(s.open) > 0 {
+		// Leave sent the page's lists while an earlier round's PATCH was under way, and has no answer yet.
+		// What the server has of them isn't known, so its lists can't be merged with the page's now, and
+		// the page's own would go with the new revision as they are. The end of that PATCH saves again.
+		s.dirty = true
+		return nil, nil
+	}
 	s.reading = true
 	flights, from := s.flights, s.tick
 	s.mu.Unlock()
@@ -246,7 +253,7 @@ func (s *Store) beginRead() (*flight, error) {
 		s.fetch()
 		return nil, err
 	}
-	if s.flights != flights {
+	if s.flights != flights || len(s.open) > 0 {
 		// Leave sent the page's lists meanwhile, and the answer may be from before the server took them.
 		// The next save looks at what is left.
 		s.dirty = true

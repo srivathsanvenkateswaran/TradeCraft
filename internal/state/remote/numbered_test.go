@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -142,4 +143,34 @@ func TestADrawingChangedElsewhereAfterALostAnswer(t *testing.T) {
 		}
 		same(t, how+": the page", view(s), srv.Stored())
 	}
+}
+
+// A save's PATCH with drawings is under way when the page leaves, which sends the lists again, whole. The
+// desktop app erases a drawing, so the save's PATCH is refused for its revision, and the save reads the
+// drawings again. The leaving PATCH has no answer yet, so the page can't say what the server has of its
+// lists, took in nothing of what it read, and sent its own list with the new revision: the erased drawing
+// was back. The save waits for the leaving PATCH's end, and then merges.
+func TestASaveReadsNoDrawingsWhileALeavingPatchHasNoAnswer(t *testing.T) {
+	s, srv, c, _ := page(t, `{"layout":"1","drawings":{"S":[{"id":"x"}]}}`)
+	draw := func(id string) {
+		s.Update("page", func(st *state.State) {
+			list, _ := st.Drawings.Get("S")
+			st.Drawings.Set("S", append(slices.Clone(list), state.Drawing{ID: ptr(id)}))
+		})
+	}
+	draw("a")
+	c.Advance(400 * ms)
+	draw("b")
+	s.Leave()
+	if got := srv.Patches(); len(got) != 2 {
+		t.Fatalf("the PATCHes are %q", got)
+	}
+	srv.Set(`{"drawings":{"S":[]}}`) // the desktop app erases x
+	srv.Let(1)                       // the save's PATCH: refused, the drawings changed
+	srv.Fail(1, errors.New("gone"))  // the leaving PATCH never arrives
+	settle(srv, c)
+	if got := srv.Stored(); got != `{"layout":"1","drawings":{"S":[{"id":"a"},{"id":"b"}]}}` {
+		t.Errorf("the server is %s\nthe PATCHes: %q", got, srv.Patches())
+	}
+	same(t, "the page", view(s), srv.Stored())
 }
