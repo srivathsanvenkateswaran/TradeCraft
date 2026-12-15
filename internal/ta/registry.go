@@ -261,25 +261,30 @@ func (p Params) String(key string) string {
 	return s
 }
 
-// stepKey is where ComputeOn keeps the bars' interval in a calc's Params. No input can have the name, and a
+// onKey is where ComputeOn keeps what it was told of the bars in a calc's Params. No input can have the name, and a
 // custom indicator's p doesn't show it.
-const stepKey = "\x00step"
+const onKey = "\x00on"
+
+// On is what whoever asked for the indicator said of the bars.
+func (p Params) On() On {
+	on, _ := p[onKey].(On)
+	return on
+}
 
 // Step is the interval of the bars a calc was given, in seconds, as whoever asked for the indicator said. It is 0
 // when nobody did.
 func (p Params) Step() int64 {
-	s, _ := p[stepKey].(int64)
-	return s
+	return p.On().step()
 }
 
-// Inputs is p without what isn't an input: the interval.
+// Inputs is p without what isn't an input: what is said of the bars.
 func (p Params) Inputs() Params {
-	if _, ok := p[stepKey]; !ok {
+	if _, ok := p[onKey]; !ok {
 		return p
 	}
 	out := make(Params, len(p))
 	for k, v := range p {
-		if k != stepKey {
+		if k != onKey {
 			out[k] = v
 		}
 	}
@@ -405,21 +410,14 @@ func defaultsOf(d Def) Params {
 // Compute runs indicator id on bars. params override the defaults; unknown keys pass through to calc.
 // It fails for an unknown id, and when calc fails or panics (where JS calc would throw).
 //
-// Compute doesn't say what interval the bars have, and the few indicators that go by it infer it from them.
-// Whoever knows it calls ComputeOn: the times of Renko and range bars don't tell.
+// Compute doesn't say whose bars they are or what interval they have. The few indicators that go by the interval infer
+// it from them, and days are UTC's. Whoever knows calls ComputeOn: the times of Renko and range bars don't tell.
 func Compute(id string, bars []series.Candle, params map[string]any) (*Result, error) {
-	return ComputeStep(id, bars, params, 0)
+	return ComputeOn(id, bars, params, On{})
 }
 
-// ComputeOn is Compute on bars of the interval tf, "4h" for one: the chart's also where the chart draws Renko
-// or another type made from its bars. A tf that can't be read counts as none.
-func ComputeOn(id string, bars []series.Candle, params map[string]any, tf string) (*Result, error) {
-	t, _ := series.ParseTf(tf)
-	return ComputeStep(id, bars, params, t.Seconds)
-}
-
-// ComputeStep is ComputeOn with the interval in seconds, 0 when it isn't known.
-func ComputeStep(id string, bars []series.Candle, params map[string]any, step int64) (res *Result, err error) {
+// ComputeOn is Compute on bars of which on says the symbol and the interval.
+func ComputeOn(id string, bars []series.Candle, params map[string]any, on On) (res *Result, err error) {
 	d, ok := Get(id)
 	if !ok {
 		return nil, fmt.Errorf("Unknown indicator: %s", id)
@@ -430,9 +428,9 @@ func ComputeStep(id string, bars []series.Candle, params map[string]any, step in
 			p[k] = v
 		}
 	}
-	delete(p, stepKey)
-	if step > 0 {
-		p[stepKey] = step
+	delete(p, onKey)
+	if on != (On{}) {
+		p[onKey] = on
 	}
 	if res, err = runCalc(d.Calc, bars, p); err == nil && !strings.HasPrefix(id, "custom:") {
 		// A built-in that divides by nothing has no value there: an infinity would count as a number in an

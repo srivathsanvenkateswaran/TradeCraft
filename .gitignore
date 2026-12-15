@@ -32,3 +32,6 @@ quant-terminal/custom/signal-*.js
 /cmd/tradecraft-desktop/tradecraft-desktop.exe
 /cmd/tradecraft-web/tradecraft-web
 /cmd/tradecraft-web/tradecraft-web.exe
+
+# The landing page as go run ./build/site writes it
+/_site/

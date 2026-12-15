@@ -149,7 +149,8 @@ func TestAReadThatWaitsHoldsNobodyUp(t *testing.T) {
 // A store that doesn't answer is waited for once: undoing what it didn't do isn't waited for as well.
 func TestASetThatTimesOutWaitsOnce(t *testing.T) {
 	f := withFake(t)
-	waits(t, 200*time.Millisecond, 200*time.Millisecond)
+	// A wait long enough that waiting twice can't be taken for a slow runner's once.
+	waits(t, time.Second, time.Second)
 	answered := make(chan struct{})
 	defer close(answered)
 	hang := func(string) error { <-answered; return errLocked }
@@ -157,8 +158,8 @@ func TestASetThatTimesOutWaitsOnce(t *testing.T) {
 	k := open(t, t.TempDir())
 	start := time.Now()
 	k.Set("alpaca", map[string]string{"keyId": "a", "secretKey": "b", "feed": "iex"})
-	if d := time.Since(start); d > 350*time.Millisecond {
-		t.Errorf("it took %v, with a wait of 200ms", d)
+	if d := time.Since(start); d > 1600*time.Millisecond {
+		t.Errorf("it took %v, with a wait of 1s", d)
 	}
 }
 

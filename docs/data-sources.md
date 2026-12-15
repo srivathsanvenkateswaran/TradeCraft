@@ -118,6 +118,8 @@ documentation, as no key was at hand.
 | Polygon (Massive, the user's key) | not asked | | | The free plan allows 5 requests a minute, which a few pages of replay use up; the data design keeps Massive out of interactive loads |
 | Kraken, BloFin, Nasdaq, Deriv, a Polygon future's front contract | not asked | what one load brings | | Kraken sends its last 720 bars; the others page differently or not at all |
 
+Yahoo stamps its daily, weekly and monthly bars at local midnight for futures, forex and every symbol's weekly and monthly bars, and at the open for stocks, with `gmtoffset` being the exchange's offset on the day of the request. Checked on 15 Dec 2026 for NQ=F, EURUSD=X, AAPL, VOD.L, BHP.AX, 7203.T, RELIANCE.NS, SAP.DE and ^GSPC: a bar of the other half of the year was a day early with that offset, so TradeCraft dates each bar by the offset of its own day in `exchangeTimezoneName` (a zone Go or Node doesn't know keeps `gmtoffset`). Its weekly and monthly answers end with the period's bar, which has the trades up to the day before, and a second bar stamped with the time of the last trade (`regularMarketTime`), which has that day's: AAPL, NQ=F, EURUSD=X and RELIANCE.NS on 15 Dec 2026, where the monthly bar of AAPL stopped at Friday 11 Dec and left Monday out. TradeCraft joins the two into one bar at the period's stamp (the period bar's open, the highest high, the lowest low, the last trade's close, the volumes added); a last trade alone in its period takes the Monday's or the first of the month's stamp, and a futures week that opens on Sunday evening is the week of the Monday after. Daily bars come one to a day and are not joined.
+
 Older bars come only from the symbol's own sources, never from a stand-in for another instrument, whose
 prices and volume differ: with Binance down, a Binance chart's older page is an error, not Coinbase's
 BTC-USD. A symbol whose sources are all stand-ins keeps the first, which serves its charts: spot gold and
@@ -138,6 +140,50 @@ stops at 2005.
 These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
 one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
 loads out of the cache. Keeping them on disk is the data design's bar store, later.
+
+## Trading days in indicators
+
+VWAP, TWAP, pivots, the previous day's high and low and session profiles begin anew with the exchange's trading
+day, from `internal/sessions`, on the chart, in alerts, backtests, the CLI, MCP and custom indicators.
+`internal/ta/days.go` decides which day a bar is in:
+
+| Bars | Their day |
+|---|---|
+| Crypto, an imported file, a custom feed, an index without hours | UTC's |
+| Stocks | The exchange's date. Pre-market bars are in the day they come before, post-market bars in the day they follow, also past midnight UTC |
+| Futures, forex | From 17:00 the evening before, Chicago and New York time |
+| Daily and longer bars | The date they have |
+| A bar that opens with the market shut and runs past the next opening (NSE's 4h bar of 00:00 UTC) | The day that opens in it |
+| A stock's bar at a time the tables say is shut (a special session they don't have) | The date on the exchange's clock |
+| A future's or forex bar from after the week's last close | The last trade date |
+
+Pivots are of regular-session prices. A day no table covers (`Unknown`) goes by the regular week. For a future
+that leaves a difference on US holidays with a short session: TradingView joins that session with the next day's, and
+TradeCraft begins a new day until CME's table is filled in.
+
+A stock's daily, weekly or monthly value counts from the exchange's final price in its last session, and only when
+every day in question is known; otherwise from midnight UTC. Where a closing auction follows continuous trading, that
+is a few minutes after the close. VWAP and pivots keep the close itself.
+
+| Exchange | Final price, local time | Half day | Where it was read |
+|---|---|---|---|
+| US | 16:00 | 13:00 | NYSE's hours page, Nasdaq's alert 2026-69 |
+| NSE | 15:30; 15:35 from 2026-08-03; 15:40 from 2026-12-07 | | SEBI's circular of 2026-01-16; the last step from NSE's FAQ through a search index |
+| BSE | as NSE | | The same circular; the last step is unconfirmed |
+| London | 16:36 | 12:36, unconfirmed | The exchange's guide MIT201, with the length of the random end from a search index |
+| Xetra | 17:36 | 14:06 | Deutsche Börse's trading parameters and notice; the minute for the random end is unconfirmed |
+| Tokyo | 15:30 | | JPX's releases through a search index, unconfirmed |
+| Sydney | 16:11 | 14:11 | ASX's hours page and its Christmas schedule |
+
+The addresses and the day of reading are beside each table in `internal/sessions/holidays.go`. The charts ask for the
+daily bar a minute after that time plus the source's delay (20 minutes where it doesn't say), and once more half an
+hour later, in case the first answer was too early. A source that fails is asked again after 1, 2, 4 and 8 minutes,
+then every 15. A refresh that fails while live bars come keeps the bars there were, so the close is still asked for. Futures and forex also wait for midnight UTC, as the sources cut
+their daily bars at other hours than the exchange does.
+
+The classic page has no table of its own. The server sends it the days with the bars (`days=1` in [api.md](api.md)),
+and the two calculations are compared on every exchange by `TestParityWithJS`. The original app in `quant-terminal/`
+has a Node server that knows no hours, so its days are UTC's.
 
 ## Holidays: how to update them each year
 
