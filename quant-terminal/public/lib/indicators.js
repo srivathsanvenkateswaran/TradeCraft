@@ -650,13 +650,16 @@ function maOf(bars, src, type, n) {
   return sma(s, n);
 }
 
+// The lengths TradingView's help pages give; 20 where they give none.
+const MA_LENGTHS = { sma: 9, ema: 9, alma: 9, smma: 9, lsma: 25 };
+
 function maDef(id, name, fn, extraInputs = []) {
   return {
     id,
     name,
     group: "Moving averages",
     overlay: true,
-    inputs: [len(id === "ema" ? 9 : 20), src, ...extraInputs],
+    inputs: [len(MA_LENGTHS[id] ?? 20), src, ...extraInputs],
     outputs: [line("value", name, MA_COLORS)],
     calc: (bars, p) => ({
       value: fn(source(bars, p.source), p.length, p, bars),

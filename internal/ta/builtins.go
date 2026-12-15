@@ -89,9 +89,13 @@ func barsf(bars []series.Candle, f func(i int, b series.Candle) float64) []float
 }
 
 func maDef(id, name string, fn func(s []float64, n int, p Params, bars []series.Candle) []float64, extra ...Input) Def {
+	// The lengths TradingView's help pages give; 20 where they give none.
 	l := 20.0
-	if id == "ema" {
+	switch id {
+	case "sma", "ema", "alma", "smma":
 		l = 9
+	case "lsma":
+		l = 25
 	}
 	return Def{
 		ID: id, Name: name, Group: "Moving averages", Overlay: true,

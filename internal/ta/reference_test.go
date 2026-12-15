@@ -328,7 +328,7 @@ func (d *refData) refs() map[string]func() refSet {
 		})
 	}
 	refs = map[string]func() refSet{
-		"sma": func() refSet { return refSet{"value": rSMA(C, 20)} },
+		"sma": func() refSet { return refSet{"value": rSMA(C, 9)} },
 		"ema": func() refSet { return refSet{"value": rEMA(C, 9)} },
 		"wma": func() refSet { return refSet{"value": rWMA(C, 20)} },
 		"vwma": func() refSet {
@@ -349,9 +349,9 @@ func (d *refData) refs() map[string]func() refSet {
 			e3 := rEMA(e2, 20)
 			return refSet{"value": radd(rmul(rsub(e1, e2), 3), e3)}
 		},
-		"smma": func() refSet { return refSet{"value": rRMA(C, 20)} },
+		"smma": func() refSet { return refSet{"value": rRMA(C, 9)} },
 		"alma": func() refSet {
-			n, m, s := 20, 0.85*19, 20.0/6
+			n, m, s := 9, 0.85*8, 9.0/6
 			return refSet{"value": rmap(C, func(i int, _ float64) float64 {
 				if i < n-1 {
 					return math.NaN()
@@ -367,17 +367,17 @@ func (d *refData) refs() map[string]func() refSet {
 		},
 		"lsma": func() refSet {
 			return refSet{"value": rmap(C, func(i int, _ float64) float64 {
-				w := rwin(C, i, 20)
+				w := rwin(C, i, 25)
 				if w == nil {
 					return math.NaN()
 				}
-				mx, my := 9.5, rsum(w)/20
+				mx, my := 12.0, rsum(w)/25
 				num, den := 0.0, 0.0
 				for k, y := range w {
 					num += (float64(k) - mx) * (y - my)
 					den += (float64(k) - mx) * (float64(k) - mx)
 				}
-				return my + (num/den)*(19-mx)
+				return my + (num/den)*(24-mx)
 			})}
 		},
 		"macross": func() refSet { return refSet{"fast": rSMA(C, 9), "slow": rSMA(C, 21)} },

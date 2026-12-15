@@ -139,7 +139,7 @@ const chopAngle = () => {
 
 // ---- TradingView's formulas, one per indicator ----
 const REF = {
-  sma: () => ({ value: SMA(C, 20) }),
+  sma: () => ({ value: SMA(C, 9) }),
   ema: () => ({ value: EMA(C, 9) }),
   wma: () => ({ value: WMA(C, 20) }),
   vwma: () => {
@@ -159,9 +159,9 @@ const REF = {
       e3 = EMA(e2, 20);
     return { value: add(mul(sub(e1, e2), 3), e3) };
   },
-  smma: () => ({ value: RMA(C, 20) }),
+  smma: () => ({ value: RMA(C, 9) }),
   alma: () => {
-    const n = 20,
+    const n = 9,
       m = 0.85 * (n - 1),
       s = n / 6;
     return {
@@ -180,11 +180,11 @@ const REF = {
   },
   lsma: () => ({
     value: C.map((_, i) => {
-      const w = win(C, i, 20);
+      const w = win(C, i, 25);
       if (!w) return NaN;
       const xs = w.map((__, k) => k),
-        mx = 9.5,
-        my = w.reduce((a, b) => a + b) / 20;
+        mx = 12,
+        my = w.reduce((a, b) => a + b) / 25;
       let num = 0,
         den = 0;
       xs.forEach((x, k) => {
@@ -192,7 +192,7 @@ const REF = {
         den += (x - mx) ** 2;
       });
       const slope = num / den;
-      return my + slope * (19 - mx);
+      return my + slope * (24 - mx);
     }),
   }),
   macross: () => ({ fast: SMA(C, 9), slow: SMA(C, 21) }),
