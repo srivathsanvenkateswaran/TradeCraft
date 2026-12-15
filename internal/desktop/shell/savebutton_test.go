@@ -203,7 +203,7 @@ func TestTheSaveTooltipFollowsTheState(t *testing.T) {
 	ts.setTf("4h")
 	ts.w.Frame()
 	ts.w.Frame()
-	if tip := ts.book.button.save.Tip; tip.Name != "Save layout" || tip.Keys != saveKeys {
+	if tip := ts.book.button.save.Tip; tip.Name != "Save layout" || tip.Keys != ts.keysOf(saveKeys) {
 		t.Errorf("unsaved, the tip is %+v", tip)
 	}
 	ts.clickItem(t, "save")
