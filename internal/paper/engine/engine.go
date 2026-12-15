@@ -210,15 +210,37 @@ func with(bars []series.Candle, now series.Candle) []series.Candle {
 	return append(bars, now)
 }
 
-// update fills what an update of symbol's stream reaches.
+// update fills what an update of symbol's stream reaches. The bars missed in a gap or while the app was
+// stopped are asked for without mu, so that the routes and Stop don't wait for the source.
 func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.stopped || e.subs[symbol] != s {
+		e.mu.Unlock()
 		return
 	}
 	if len(u.Bars) == 0 {
+		// A change of the stream's state: the price held may be old by the next order, which asks the
+		// source for one instead.
 		s.gapNext = s.gapNext || u.Gap
+		s.price = 0
+		e.mu.Unlock()
+		return
+	}
+	since := int64(-1)
+	switch {
+	case s.missed > 0:
+		since = s.missed
+	case (u.Gap || s.gapNext) && s.last.Time != 0:
+		since = s.last.Time * 1000
+	}
+	e.mu.Unlock()
+	var loaded []series.Candle
+	if since >= 0 {
+		loaded = e.bars(symbol, since)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped || e.subs[symbol] != s {
 		return
 	}
 	now := u.Bars[len(u.Bars)-1]
@@ -228,11 +250,11 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	switch {
 	case s.missed > 0:
 		// The first update since the engine started: the bars it didn't see, by their path.
-		ex = work.OnBars(symbol, with(e.bars(symbol, s.missed), now), u.Fresh, true)
+		ex = work.OnBars(symbol, with(loaded, now), u.Fresh, true)
 	case (u.Gap || s.gapNext) && s.last.Time != 0:
 		// The stream was down: the rest of the bar last seen, from where it was, then the bars after it,
 		// each by its path. None of it fills at the price from before the gap.
-		missed := with(e.bars(symbol, s.last.Time*1000), now)
+		missed := with(loaded, now)
 		if len(missed) > 0 && missed[0].Time == s.last.Time {
 			ex = work.OnForming(symbol, s.last, missed[0], missed[0].Time*1000, u.Fresh)
 			for i := range ex {
