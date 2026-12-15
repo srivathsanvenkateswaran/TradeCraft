@@ -271,7 +271,7 @@ func New(cfg Config) *Shell {
 	s.titleQuote.feed.init(cfg)
 	if cfg.Link != nil {
 		s.link.color = cfg.LinkColor
-		s.link.leave = cfg.Link.join(s)
+		s.link.leave = cfg.Link.join(s, cfg.LinkColor)
 	}
 	s.openInitialLayout()
 	s.openInitial()

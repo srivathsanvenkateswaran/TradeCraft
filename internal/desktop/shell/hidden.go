@@ -97,3 +97,23 @@ func (s *Shell) NewTabLayout() string {
 	})
 	return id
 }
+
+// EnsureLayout gives a state without layouts its charts as a layout, which the shell is bound to, and
+// returns the id of the shell's layout. With layouts it writes nothing. The desktop calls it before a
+// second tab is made beside this one (Duplicate tab), so that no two tabs wait for a layout to bind to. It
+// is for the goroutine that lays the shell out.
+func (s *Shell) EnsureLayout() string {
+	if s.layoutID != "" {
+		return s.layoutID
+	}
+	now := s.cfg.Now()
+	s.update(func(st *state.State) {
+		if !st.HasLayouts() {
+			s.boundOrDropped(layouts.Ensure(st, now))
+		}
+	})
+	if s.layoutID == "" {
+		s.cfg.State.View(func(st *state.State) { s.layoutID = boundLayout(st, "") })
+	}
+	return s.layoutID
+}

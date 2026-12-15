@@ -73,8 +73,8 @@ func (s *Shell) writePanes(targets []int, put func(i int, p *state.Pane)) {
 // sym loses it there. Choosing the symbol on screen again is a retry, as ever.
 func (s *Shell) syncSymbol(sym string) {
 	same := sym == s.shown.Symbol
-	s.linkSend(linkEvent{Kind: linkSymbol, Symbol: sym})
 	s.syncPanes(s.grid.Sync.Symbol, func(p *state.Pane) { putSymbol(p, sym) })
+	s.linkSend(linkEvent{Kind: linkSymbol, Symbol: sym}) // after the write: the tabs that follow see it saved
 	if same {
 		s.retry()
 	}
@@ -101,8 +101,8 @@ func (s *Shell) setSymbolEverywhere(sym string) {
 // syncInterval does the same for an interval.
 func (s *Shell) syncInterval(tf string) {
 	same := tf == s.shown.TF
-	s.linkSend(linkEvent{Kind: linkInterval, Interval: tf})
 	s.syncPanes(s.grid.Sync.Interval, func(p *state.Pane) { p.TF = &tf })
+	s.linkSend(linkEvent{Kind: linkInterval, Interval: tf})
 	if same {
 		s.retry()
 	}

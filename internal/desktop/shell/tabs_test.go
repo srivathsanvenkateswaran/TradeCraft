@@ -123,3 +123,17 @@ func TestNewTabLayout(t *testing.T) {
 		t.Errorf("the new layout is %s", b.layoutJSON(t, id))
 	}
 }
+
+// EnsureLayout gives a state without layouts one, binds the shell to it and writes once; with layouts it
+// writes nothing.
+func TestEnsureLayout(t *testing.T) {
+	ts, n := bookShell(t, `{"panes":[{"symbol":"X:OLD","tf":"1D"}]}`)
+	n.Store(0)
+	id := ts.EnsureLayout()
+	if id == "" || ts.LayoutID() != id || n.Load() != 1 || stateLayoutID(ts) != id {
+		t.Fatalf("after %d updates the shell is on %q, layoutId %q", n.Load(), ts.LayoutID(), stateLayoutID(ts))
+	}
+	if again := ts.EnsureLayout(); again != id || n.Load() != 1 {
+		t.Errorf("a second call gave %q after %d updates", again, n.Load())
+	}
+}

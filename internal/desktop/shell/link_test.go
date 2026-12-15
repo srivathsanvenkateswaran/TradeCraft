@@ -306,3 +306,40 @@ func TestTheLinkIsSafeOnManyGoroutines(t *testing.T) {
 		t.Errorf("the linked tab shows %s", sym)
 	}
 }
+
+// A tagged tab that is first shown after its group changed takes the group's last symbol and interval in
+// its first frame; an untagged one, and one whose colour's switch is off, takes nothing.
+func TestATabShownLaterTakesItsGroupsLast(t *testing.T) {
+	lt := newLinkedTabs(t, LinkPrefs{Symbol: true, Interval: true})
+	lt.a.setSymbol("X:ONE")
+	lt.a.setSymbol("X:TWO")
+	lt.a.setTf("4h")
+	lt.frames()
+	late := func(id, color string) *testShell {
+		ts := openShellOn(t, lt.a.store, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) {
+			c.Prefs, c.SharedPrefs, c.Link, c.LinkColor, c.LayoutID = nil, lt.prefs, lt.link, color, id
+		})
+		ts.w.Frame()
+		return ts
+	}
+	if d := late("C", "Red"); d.shown.Symbol != "X:TWO" || d.shown.TF != "4h" {
+		t.Errorf("the tab shown later is on %s %s, want X:TWO 4h", d.shown.Symbol, d.shown.TF)
+	}
+	lt.c.setSymbol("C:BACK") // lt.c is untagged: it shares layout C with the late tab and puts it back
+	lt.frames()
+	if d := late("C", ""); d.shown.Symbol != "C:BACK" {
+		t.Errorf("an untagged tab shown later is on %s", d.shown.Symbol)
+	}
+	lt.switches(func(l *LinkPrefs) { l.Symbol = false })
+	if d := late("C", "Red"); d.shown.Symbol != "C:BACK" || d.shown.TF != "4h" {
+		t.Errorf("with the symbol's switch off the late tab is on %s %s", d.shown.Symbol, d.shown.TF)
+	}
+}
+
+// A Go to time before 1970 crosses the link.
+func TestALinkedRangeBefore1970(t *testing.T) {
+	w := goToWait{ranged: true, from: -86400, to: 86400}
+	if got := linkRangeOf(w); got != "-86400:86400" {
+		t.Errorf("the range is carried as %q", got)
+	}
+}

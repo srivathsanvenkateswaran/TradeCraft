@@ -48,6 +48,9 @@ type Prefs struct {
 	// CrosshairAcrossWindows is TradingView Desktop's "Sync crosshair across windows", on when nil:
 	// "crosshairAcrossWindows".
 	CrosshairAcrossWindows *bool
+	// SeenLayout is the state's open layout (layoutId) as the desktop last saw it: "seenLayout". At a launch
+	// a layout that was opened elsewhere since gets a tab; one whose tab was closed doesn't come back.
+	SeenLayout string
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -82,6 +85,8 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &p.Links)
 		case "crosshairAcrossWindows":
 			return readValue(v, &p.CrosshairAcrossWindows)
+		case "seenLayout":
+			return readValue(v, &p.SeenLayout)
 		}
 		return false
 	})
@@ -338,6 +343,9 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 	}
 	if p.CrosshairAcrossWindows != nil {
 		known = append(known, member{"crosshairAcrossWindows", *p.CrosshairAcrossWindows})
+	}
+	if p.SeenLayout != "" {
+		known = append(known, member{"seenLayout", p.SeenLayout})
 	}
 	return writeObject(known, p.Extra)
 }

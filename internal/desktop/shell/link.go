@@ -16,10 +16,15 @@ import (
 type Link struct {
 	mu   sync.Mutex
 	subs map[*Shell]struct{}
+	// last is the last symbol, interval and date range each colour's group was told. A tab's shell is made
+	// when the tab is first shown, so a tagged tab that wasn't shown yet takes them when it joins.
+	last map[string]*[linkKinds]*linkEvent
 }
 
 // NewLink makes the link of a process.
-func NewLink() *Link { return &Link{subs: map[*Shell]struct{}{}} }
+func NewLink() *Link {
+	return &Link{subs: map[*Shell]struct{}{}, last: map[string]*[linkKinds]*linkEvent{}}
+}
 
 // linkKind is what a linkEvent carries.
 type linkKind uint8
@@ -47,16 +52,31 @@ type linkEvent struct {
 	Color    string // the sender's tag; "" for the crosshair across windows, which every shown tab takes
 	Symbol   string
 	Interval string
-	Range    string         // a range tab's label, or a time or range of Go to as "from-to" in seconds, to 0 for a time
+	Range    string         // a range tab's label, or a time or range of Go to as "from:to" in seconds, to 0 for a time
 	Time     int64          // the clicked moment, for time sync (P: the Time switch's tooltip and a user's guide, 33.6)
 	Cross    *linkCrosshair // nil hides
 }
 
-// join makes s one of the link's shells.
-func (l *Link) join(s *Shell) (leave func()) {
+// join makes s, a tab with the colour tag color, one of the link's shells. It gets what its colour's group
+// was told last, to take in its first frame as if it had been there, by the group's switches as they are
+// then: the symbol, the interval and the date range, not a clicked moment or a crosshair.
+func (l *Link) join(s *Shell, color string) (leave func()) {
 	l.mu.Lock()
 	l.subs[s] = struct{}{}
+	var missed []linkEvent
+	if last := l.last[color]; color != "" && last != nil {
+		for _, k := range []linkKind{linkSymbol, linkInterval, linkRange} {
+			if e := last[k]; e != nil {
+				missed = append(missed, *e)
+			}
+		}
+	}
 	l.mu.Unlock()
+	for _, e := range missed {
+		s.link.mu.Lock()
+		s.link.inbox[e.Kind] = &e
+		s.link.mu.Unlock()
+	}
 	return func() {
 		l.mu.Lock()
 		delete(l.subs, s)
@@ -67,6 +87,13 @@ func (l *Link) join(s *Shell) (leave func()) {
 // publish hands e to every shell but the one it came from. Nothing comes back to that one.
 func (l *Link) publish(e linkEvent) {
 	l.mu.Lock()
+	if e.Color != "" && e.Kind != linkCross && e.Kind != linkTime {
+		if l.last[e.Color] == nil {
+			l.last[e.Color] = &[linkKinds]*linkEvent{}
+		}
+		kept := e
+		l.last[e.Color][e.Kind] = &kept
+	}
 	to := make([]*Shell, 0, len(l.subs))
 	for s := range l.subs {
 		if s != e.From {
@@ -255,7 +282,7 @@ func linkRangeOf(w goToWait) string {
 	if w.ranged {
 		to = w.to
 	}
-	return strconv.FormatInt(w.from, 10) + "-" + strconv.FormatInt(to, 10)
+	return strconv.FormatInt(w.from, 10) + ":" + strconv.FormatInt(to, 10)
 }
 
 // linkRangeApply shows the date range another tab chose: a range tab by its label, or a time or range of Go
@@ -267,7 +294,7 @@ func (s *Shell) linkRangeApply(r string) {
 			return
 		}
 	}
-	a, b, ok := strings.Cut(r, "-")
+	a, b, ok := strings.Cut(r, ":") // a time before 1970 is negative, so the two aren't joined with "-"
 	from, err1 := strconv.ParseInt(a, 10, 64)
 	to, err2 := strconv.ParseInt(b, 10, 64)
 	if !ok || err1 != nil || err2 != nil {
