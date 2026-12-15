@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -300,6 +303,50 @@ func TestACopyThatUnpacksToTooMuchIsRefused(t *testing.T) {
 	}
 }
 
+// What the copies stand for is counted over the whole patch: every layout's copy, in the body and in every
+// body under "after". Each of these copies stands for 15 MB, which one copy may, and there are eight of
+// them, in the cases of one patch or beside each other in one body.
+func TestCopiesThatUnpackToTooMuchTogetherAreRefused(t *testing.T) {
+	d := strings.Repeat("x", 50000)
+	run := strings.TrimSuffix(strings.Repeat(`{"same":[0,1]},`, 300), ",")
+	layout := `{"drawings":{"X":[{"id":"a","text":"` + d + `"}]}}`
+	copied := `[{"drawings":{"X":[` + run + `]}}]`
+	one := `"layouts":{"A":` + layout + `},"layoutsFrom":{"A":` + copied + `}`
+	var cases, layouts, from []string
+	for i := 1; i <= 8; i++ {
+		cases = append(cases, `"`+strconv.Itoa(i)+`":{`+one+`}`)
+		layouts = append(layouts, `"L`+strconv.Itoa(i)+`":`+layout)
+		from = append(from, `"L`+strconv.Itoa(i)+`":`+copied)
+	}
+	for what, body := range map[string]string{
+		"one copy":      `{` + one + `}`,
+		"eight cases":   `{"tally":"a","after":{` + strings.Join(cases, ",") + `}}`,
+		"eight layouts": `{"layouts":{` + strings.Join(layouts, ",") + `},"layoutsFrom":{` + strings.Join(from, ",") + `}}`,
+	} {
+		var p patch
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			t.Fatal(err)
+		}
+		var a, z runtime.MemStats
+		runtime.ReadMemStats(&a)
+		err := checkCases(Sender{Client: "p", Number: 9}, p)
+		runtime.ReadMemStats(&z)
+		mb := (z.TotalAlloc - a.TotalAlloc) >> 20
+		if what == "one copy" {
+			if err != nil {
+				t.Errorf("%s, of 15 MB: %v", what, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrBadPatch) {
+			t.Errorf("%s: a body of %d KB that stands for 120 MB: %v", what, len(body)>>10, err)
+		}
+		if mb > 64 {
+			t.Errorf("%s: checking it allocated %d MB", what, mb)
+		}
+	}
+}
+
 // A patch that brings a state without layouts its first ones makes the store keep the charts it had as a
 // layout of its own. The answer names it, since its sender gets no event for a change of its own.
 func TestTheAnswerNamesLayoutsThatTheStoreMade(t *testing.T) {
@@ -336,5 +383,43 @@ func TestTheTakenNumbersAreTheirOwners(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v, %v", name, info.Mode().Perm(), err)
 		}
+	}
+}
+
+// The file with the numbers is on the disk before a numbered patch is answered, as the state is, and so is
+// the folder that has both names: after a power cut the numbers aren't older than the state they are of.
+func TestTheTakenNumbersAreSynced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder can't be synced there")
+	}
+	delay(t, time.Hour)
+	dir := t.TempDir()
+	st := open(t, dir)
+	var synced []string
+	setVar(t, &syncFile, func(f *os.File) error {
+		name := filepath.Base(f.Name())
+		if info, err := f.Stat(); err == nil && info.IsDir() {
+			name = "the folder"
+		} else if strings.HasSuffix(name, ".tmp") {
+			name = strings.SplitN(name, ".", 2)[0] + "." + strings.Split(name, ".")[1]
+		}
+		synced = append(synced, name)
+		return f.Sync()
+	})
+	if _, err := numbered(t, st, "p", 1, `{"tally":"1"}`); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"state.json", "state.taken", "the folder"}; !slices.Equal(synced, want) {
+		t.Errorf("a numbered patch synced %q; want %q", synced, want)
+	}
+	// A folder that can't be synced, as on some network drives, is no reason to refuse or to shout.
+	setVar(t, &syncFile, func(f *os.File) error {
+		if info, err := f.Stat(); err == nil && info.IsDir() {
+			return syscall.EINVAL
+		}
+		return f.Sync()
+	})
+	if taken, err := numbered(t, st, "p", 2, `{"tally":"2"}`); err != nil || len(taken.Patches) != 2 {
+		t.Errorf("with a folder that can't be synced: %+v, %v", taken, err)
 	}
 }

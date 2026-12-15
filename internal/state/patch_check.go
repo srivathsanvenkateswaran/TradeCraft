@@ -23,7 +23,11 @@ const MaxPatchBytes = 20e6
 //   - "layoutsFrom" is an object of lists, each of objects and nulls. A layout that the patch has for one of
 //     its ids is an object, or null to remove it. A part of a copy's list of drawings that is given as a part
 //     of the layout's list (see PackLayout) is one that the layout's list has.
-func checkPatch(patch map[string]json.RawMessage) error {
+func checkPatch(patch map[string]json.RawMessage) error { return checkPatchWithin(patch, new(int)) }
+
+// checkPatchWithin is checkPatch for one of the bodies of a patch. unpacked counts what the copies of all
+// of them stand for (see countCopy).
+func checkPatchWithin(patch map[string]json.RawMessage, unpacked *int) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrBadPatch}, a...)...)
 	}
@@ -81,7 +85,7 @@ func checkPatch(patch map[string]json.RawMessage) error {
 				return bad("%q has a copy of layout %q that is neither an object nor null", keyLayoutsFrom, id)
 			}
 			if c.object() && mine.object() {
-				if _, err := unpackCopy(c, mine); err != nil {
+				if err := countCopy(c, mine, unpacked); err != nil {
 					return bad("a copy of layout %q: %v", id, err)
 				}
 			}
@@ -358,32 +362,50 @@ func packList(list, mine *node) json.RawMessage {
 	return append(out, ']')
 }
 
+// countCopy is unpackCopy's error, without the copy: for a run that the layout's list doesn't have, and for
+// runs that come to too much. What they come to is counted before anything is copied, since a small copy
+// can name the layout's whole list thousands of times, and it is counted over all the copies that came
+// together: unpacked is the bytes that the runs of the ones before this came to, and gets this one's. All
+// the copies of a patch, in every body under its "after" too, may stand for no more than a patch may have
+// (MaxPatchBytes). Each alone within that limit, eight bodies with a few layouts each would still come to
+// gigabytes.
+func countCopy(c, mine *node, unpacked *int) error {
+	if !bytes.Contains(c.raw, []byte(`"`+sameKey+`"`)) {
+		return nil
+	}
+	var bad error
+	mapLists(c, mine, func(list, mine *node) json.RawMessage {
+		for _, e := range list.vals {
+			from, n, ok := sameRun(e)
+			if !ok || bad != nil {
+				continue
+			}
+			if !mine.list() || from+n > len(mine.vals) {
+				bad = fmt.Errorf("%s names drawings that the layout's list doesn't have", e.raw)
+				return nil
+			}
+			for _, d := range mine.vals[from : from+n] {
+				if *unpacked += len(d.raw) + 1; *unpacked > MaxPatchBytes {
+					bad = errors.New("the drawings of the patch's copies come to more than a patch may have")
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	return bad
+}
+
 // unpackCopy is a copy of a layout as its sender had it: with the drawings that PackLayout wrote as runs of
 // the layout's own lists. The error is for a run that the layout's list doesn't have.
 func unpackCopy(c, mine *node) (json.RawMessage, error) {
 	if !bytes.Contains(c.raw, []byte(`"`+sameKey+`"`)) {
 		return c.raw, nil
 	}
-	var bad error
-	// What the runs come to is counted before anything is copied: a small copy can name the layout's
-	// whole list thousands of times.
-	size := 0
-	mapLists(c, mine, func(list, mine *node) json.RawMessage {
-		for _, e := range list.vals {
-			if from, n, ok := sameRun(e); ok && mine.list() && from+n <= len(mine.vals) {
-				for _, d := range mine.vals[from : from+n] {
-					if size += len(d.raw) + 1; size > MaxPatchBytes {
-						bad = errors.New("the copy's drawings come to more than a patch may have")
-						return nil
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if bad != nil {
-		return nil, bad
+	if err := countCopy(c, mine, new(int)); err != nil {
+		return nil, err
 	}
+	var bad error
 	out := mapLists(c, mine, func(list, mine *node) json.RawMessage {
 		text, some := []byte{'['}, false
 		for i, e := range list.vals {

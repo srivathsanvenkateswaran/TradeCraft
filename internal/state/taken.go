@@ -6,8 +6,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"syscall"
 )
 
 // A page numbers its patches, 1, 2, 3 and so on for as long as it lives, and the store remembers which of
@@ -30,7 +32,7 @@ import (
 // did. With several numbers, the highest one that was taken counts.
 //
 // The numbers are kept beside the state, in TakenFile, so that a store that is started again still knows
-// them. Only a process that ends between writing the state and writing them leaves a patch that was taken
+// them. The file is on the disk, and the folder with its name, before the patch is answered. Only a process that ends between writing the state and writing them leaves a patch that was taken
 // and isn't known to be; a page that asks is then told that nothing is known of it (Taken.Unknown).
 
 // TakenFile is the file with the numbers of the patches that the store took, by sender.
@@ -122,15 +124,38 @@ func (l *ledger) write(file string) {
 		out.Senders = append(out.Senders, sender{id, *l.by[id]})
 	}
 	b, _ := json.Marshal(out) // no error: numbers and strings
+	// On the disk before the patch is answered, as the state is (writeNew), and then the folder, which
+	// has the new names of both: numbers that a power cut leaves older than the state are numbers that
+	// the store doesn't know after all.
 	tmp := file + "." + strconv.Itoa(os.Getpid()) + ".tmp"
-	err := os.WriteFile(tmp, b, 0o600)
+	err := writeNew(tmp, b, os.O_TRUNC)
 	if err == nil {
 		err = renameSoon(tmp, file)
+	}
+	if err == nil {
+		err = syncFolder(filepath.Dir(file))
 	}
 	if err != nil {
 		os.Remove(tmp)
 		log.Printf("couldn't write %s: %v. A page whose change got no answer may send it again after a restart", filepath.Base(file), err)
 	}
+}
+
+// syncFolder waits until the disk has the folder's names, after a rename in it. Windows has no such call,
+// and some network and FUSE folders can't and say so.
+func syncFolder(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syncFile(f); err != nil && !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	return nil
 }
 
 // seen notes a patch's number. The error is ErrLate.
@@ -240,6 +265,9 @@ func checkCases(by Sender, patch map[string]json.RawMessage) error {
 			rest[k] = v
 		}
 	}
+	// What the copies stand for is counted over all the bodies: the store reads every one of them, whichever
+	// it applies.
+	unpacked := new(int)
 	for k, c := range cases {
 		if n, err := strconv.ParseUint(k, 10, 64); err != nil || n == 0 || n >= by.Number || strconv.FormatUint(n, 10) != k {
 			return bad("has " + strconv.Quote(k) + ", which is no earlier number")
@@ -247,11 +275,11 @@ func checkCases(by Sender, patch map[string]json.RawMessage) error {
 		if _, nested := c[keyAfter]; nested || c == nil {
 			return bad("has a patch that is none")
 		}
-		if err := checkPatch(c); err != nil {
+		if err := checkPatchWithin(c, unpacked); err != nil {
 			return err
 		}
 	}
-	return checkPatch(rest)
+	return checkPatchWithin(rest, unpacked)
 }
 
 // madeLayouts is the ids of the layouts that written has and that neither parts, the state before the patch,
