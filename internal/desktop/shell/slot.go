@@ -126,10 +126,7 @@ func (s *Shell) closeSlot(sl *slot) {
 	// The Settings dialog stays through another window's change of the active chart, editing the chart it was
 	// opened for; it closes only with that chart.
 	if d := &s.chartSettings; d.previewing && d.slot == sl {
-		// Its OnClose writes nothing and syncs nothing: this runs inside a sync, whose views have the state's look
-		// again in place of the dialog's preview.
-		d.previewing = false
-		d.dialog.Close(&s.host)
+		s.closeChartSettings()
 	}
 	s.queue.drop(sl)
 	s.within(sl, func() {
@@ -244,4 +241,12 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 		s.cmenu.menu.Close(&s.host)
 		s.dmenu.menu.Close(&s.host)
 	}
+}
+
+// closeChartSettings closes the Settings dialog without writing and without a sync of its own: it runs inside
+// a sync, whose views have the state's look again in place of the dialog's preview.
+func (s *Shell) closeChartSettings() {
+	d := &s.chartSettings
+	d.previewing = false
+	d.dialog.Close(&s.host)
 }

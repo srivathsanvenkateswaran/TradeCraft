@@ -291,7 +291,7 @@ func TestAChartTemplateKeepsSymbolLabelsAndUnknownKeys(t *testing.T) {
 
 // Undo of an applied template puts back the symbol and interval it set, and leaves an indicators key that
 // wasn't there absent.
-func TestUndoRestoresTheSymbolAndIntervalAndAnAbsentKey(t *testing.T) {
+func TestUndoLeavesTheSymbolAndIntervalAndAnAbsentKey(t *testing.T) {
 	ts, _ := tplShell(t)
 	ts.saveIndicatorTemplate("Both", true, true)
 	id, _ := ts.onlyTemplate(t)
@@ -299,8 +299,8 @@ func TestUndoRestoresTheSymbolAndIntervalAndAnAbsentKey(t *testing.T) {
 	ts.applyIndicatorTemplate(id)
 	ts.undoKey()
 	p := ts.panes()[2]
-	if str0(p.Symbol) != "US:AAPL" || str0(p.TF) != "1D" {
-		t.Errorf("after undo the chart shows %q on %q", str0(p.Symbol), str0(p.TF))
+	if str0(p.Symbol) != "BINANCE:BTCUSDT" || str0(p.TF) != "1h" {
+		t.Errorf("after undo the chart shows %q on %q, want what the template set", str0(p.Symbol), str0(p.TF))
 	}
 	if p.Indicators != nil {
 		t.Errorf("the indicators key is %v, want it absent", p.Indicators)
@@ -338,4 +338,132 @@ func TestDotsHaveNoThicknessOrStyle(t *testing.T) {
 	if ts.settings.palette.Line {
 		t.Error("a Parabolic SAR's popup has a thickness and a style")
 	}
+}
+
+// Settings left open when the window goes to another layout, or its layout is deleted in another window, is
+// closed without writing, and the next layout's charts show no preview of it.
+func TestSettingsClosesWhenTheWindowLeavesItsLayout(t *testing.T) {
+	for _, how := range []string{"open another layout", "layout deleted elsewhere"} {
+		t.Run(how, func(t *testing.T) {
+			ts, _ := bookShell(t, twoLayoutsWithPanes)
+			ts.openSettingsFor(t)
+			ts.draftIs(func(v *settingsValues) { v.MarginTop = 40 })
+			if how == "open another layout" {
+				ts.openLayout("B")
+			} else {
+				ts.store.Update("other", func(st *state.State) { st.Layouts.Delete("A") })
+			}
+			ts.w.Frame()
+			ts.w.Frame()
+			if ts.layoutID != "B" {
+				t.Fatalf("the shell is on %q", ts.layoutID)
+			}
+			if ts.chartSettings.dialog.IsOpen(&ts.host) {
+				t.Error("the Settings dialog is still open")
+			}
+			if ts.chartSettings.previewing {
+				t.Error("the dialog still previews")
+			}
+			if l := ts.paneLook(0); l != nil && l.MarginTop != nil {
+				t.Errorf("layout B's chart has margin %d", *l.MarginTop)
+			}
+		})
+	}
+}
+
+const addedToLayout = `{"layout":"2h","active":0,"panes":[` +
+	`{"symbol":"X:A","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{"length":9}}]},` +
+	`{"symbol":"X:B","tf":"1h","indicators":[{"uid":"o1","id":"sma","params":{}}]}]}`
+
+// Undo and redo of Add this indicator to the entire layout leave a change made since to an indicator the
+// chart already had, here or in another window.
+func TestUndoOfAddToLayoutKeepsLaterChangesToTheChartsOwnIndicators(t *testing.T) {
+	ts := gridShell(t, addedToLayout)
+	ts.addIndicatorToLayout("e1")
+	id := ts.openID()
+	ts.store.Update("other", func(st *state.State) {
+		layouts.Edit(st, id, time.Now(), func(l *state.Layout) {
+			l.Panes[1].Indicators[0].Params = json.RawMessage(`{"length":50}`)
+		})
+	})
+	ts.w.Frame()
+	length := func() string {
+		for _, in := range ts.panes()[1].Indicators {
+			if in.UID != nil && *in.UID == "o1" {
+				return string(in.Params)
+			}
+		}
+		return "gone"
+	}
+	ts.undoKey()
+	if got := length(); got != `{"length":50}` {
+		t.Errorf("after ⌘Z o1 has %s", got)
+	}
+	if got := idsOf(ts.panes()[1].Indicators); !slices.Equal(got, []string{"sma"}) {
+		t.Errorf("after ⌘Z chart 1 has %v", got)
+	}
+	ts.redoKey()
+	if got := length(); got != `{"length":50}` {
+		t.Errorf("after ⌘Y o1 has %s", got)
+	}
+	if got := idsOf(ts.panes()[1].Indicators); !slices.Equal(got, []string{"sma", "ema"}) {
+		t.Errorf("after ⌘Y chart 1 has %v", got)
+	}
+}
+
+// Undo then redo of an applied template keeps a later change to one of its indicators.
+func TestRedoOfAnApplyKeepsALaterChangeToItsIndicator(t *testing.T) {
+	ts, _ := tplShell(t)
+	ts.saveIndicatorTemplate("Mine", false, false)
+	id, _ := ts.onlyTemplate(t)
+	ts.applyIndicatorTemplate(id)
+	lay := ts.openID()
+	uid := *ts.panes()[0].Indicators[0].UID
+	ts.store.Update("other", func(st *state.State) {
+		layouts.Edit(st, lay, time.Now(), func(l *state.Layout) {
+			l.Panes[0].Indicators[0].Params = json.RawMessage(`{"length":77}`)
+		})
+	})
+	ts.w.Frame()
+	ts.undoKey()
+	ts.redoKey()
+	for _, in := range ts.panes()[0].Indicators {
+		if in.UID != nil && *in.UID == uid {
+			if string(in.Params) != `{"length":77}` {
+				t.Errorf("after undo and redo the indicator has %s", in.Params)
+			}
+			return
+		}
+	}
+	t.Error("the indicator is gone")
+}
+
+// A chart template saved from a chart takes the browser-only keys from settings.look, where the browser
+// writes them, and not from the copy an earlier apply left in the chart's look.
+func TestChartTemplateTakesBrowserKeysFromTheSettingsLook(t *testing.T) {
+	ts := lookShell(t, lookCharts)
+	id := ts.openID()
+	ts.store.Update("setup", func(st *state.State) {
+		layouts.Edit(st, id, time.Now(), func(l *state.Layout) {
+			l.Panes[0].Look = &state.Look{Extra: map[string]json.RawMessage{"candleUp": json.RawMessage(`"#111111"`)}}
+		})
+		st.Settings.Look.Extra = map[string]json.RawMessage{"candleUp": json.RawMessage(`"#222222"`)}
+	})
+	ts.w.Frame()
+	ts.openSettingsFor(t)
+	ts.saveChartTemplate("Mine")
+	if got := ts.tplsOf(t, "chartTemplates"); len(got) != 1 {
+		t.Fatalf("templates: %v", got)
+	}
+	if got := templateLook(t, ts); !strings.Contains(got, "#222222") || strings.Contains(got, "#111111") {
+		t.Errorf("the template's look is %s", got)
+	}
+}
+
+func templateLook(t *testing.T, ts *testShell) string {
+	t.Helper()
+	for _, v := range ts.tplsOf(t, "chartTemplates") {
+		return string(v["look"])
+	}
+	return ""
 }

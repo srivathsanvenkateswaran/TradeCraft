@@ -99,11 +99,11 @@ func (s *Shell) saveChartTemplate(name string) {
 	}
 	s.update(func(st *state.State) {
 		extra := map[string]json.RawMessage{}
-		if st.Settings != nil && st.Settings.Look != nil {
-			maps.Copy(extra, st.Settings.Look.Extra)
-		}
 		if p := paneIn(st, s.layoutID, s.shown.Pane); p != nil && p.Look != nil {
-			maps.Copy(extra, p.Look.Extra) // the chart's own unknown keys win
+			maps.Copy(extra, p.Look.Extra) // the chart's own unknown keys
+		}
+		if st.Settings != nil && st.Settings.Look != nil {
+			maps.Copy(extra, st.Settings.Look.Extra) // where the browser writes its keys now: they win
 		}
 		maps.Copy(extra, carried)
 		t := state.ChartTemplate{Name: &name, Look: templateLookJSON(v, extra)}

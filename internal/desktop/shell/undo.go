@@ -426,7 +426,7 @@ func (s *Shell) tryDrawings(st *state.State, p int, sym string, cs []drawings.Ch
 }
 
 // applyPart takes back or does again what an apply did to one chart, inside the update st: its indicators by
-// uid, so that one added or changed since stays, the symbol and interval it set, and its drawings. A chart
+// uid, so that one added or changed since stays, and its drawings. A chart
 // that is gone has its part skipped.
 func (s *Shell) applyPart(st *state.State, part *appliedPart, back bool) (done, stopped int) {
 	sl := s.slotByID(part.Slot)
@@ -440,10 +440,14 @@ func (s *Shell) applyPart(st *state.State, part *appliedPart, back bool) (done, 
 			return
 		}
 		out, in := part.After, part.Before
-		sym, tf := part.SymBefore, part.TFBefore
 		if !back {
 			out, in = part.Before, part.After
-			sym, tf = part.SymAfter, part.TFAfter
+		}
+		// What the change put in is kept as it is now, so that redo brings back a later change to it.
+		for i := range out {
+			if j := slices.IndexFunc(pane.Indicators, func(x state.Indicator) bool { return sameIndicator(x, out[i]) }); j >= 0 {
+				out[i] = cloneIndicators(pane.Indicators[j : j+1])[0]
+			}
 		}
 		list, changed := swapByUID(pane.Indicators, out, in)
 		if changed {
@@ -452,19 +456,6 @@ func (s *Shell) applyPart(st *state.State, part *appliedPart, back bool) (done, 
 			}
 			s.editPane(st, p, func(pn *state.Pane) { pn.Indicators = list })
 			done++
-		}
-		if sym != "" || tf != "" {
-			s.editPane(st, p, func(pn *state.Pane) {
-				if sym != "" && str0(pn.Symbol) != sym {
-					putSymbol(pn, sym)
-					done++
-				}
-				if tf != "" && str0(pn.TF) != tf {
-					v := tf
-					pn.TF = &v
-					done++
-				}
-			})
 		}
 		n, b := 0, 0
 		if len(part.Changes) > 0 {
