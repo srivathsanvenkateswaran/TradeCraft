@@ -335,6 +335,9 @@ func (s *Shell) applyCompares(gtx layout.Context) {
 		if it.moved && !other && it.feed != nil {
 			again = append(again, it)
 		}
+		if refresh {
+			l.data.Bars = keepOlderOf(it.sym, it.key.tf, it.provider, l.data.Provider, it.bars, l.data.Bars)
+		}
 		it.bars, it.given, it.provider, it.err, it.loaded, it.moved = l.data.Bars, nil, l.data.Provider, nil, true, false
 		if other {
 			// Another source answered than the one whose bars the compare had: its feed starts again for

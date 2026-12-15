@@ -3,8 +3,11 @@ package shell
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -396,6 +399,9 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	}
 	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
 	d.Shift = s.zoneShift(d)
+	if old := s.chart.Data(); old != nil && old.Symbol == d.Symbol && old.Tf == d.Tf {
+		d.Bars = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
+	}
 	s.chart.ReplaceSeries(d)
 	s.live.moved = false
 	s.live.mu.Lock()
@@ -435,3 +441,66 @@ func (s *Shell) forgetPrice(symbol string) { delete(s.prices, symbol) }
 // onBars has fn called in each frame that applied new bars to the chart, live or reloaded: the watchlist
 // draws the chart's symbol's new price from it, and the indicators are computed again (onLiveBars).
 func (s *Shell) onBars(fn func()) { s.barHooks = append(s.barHooks, fn) }
+
+// sameWithin is how far two sources' prices of one bar may be apart, as a share of the price, to count as
+// the same: a last trade seen a moment apart, not a split or an adjusted price.
+const sameWithin = 0.002
+
+// keepOlder is got, a reload's answer, with the chart's bars from before its first in front, when got is
+// another source's shorter answer for the same US stock; otherwise got. Nasdaq, which answers while Yahoo
+// rests, has today's intraday bars only, and without this a chart of 1,500 bars became one of a few.
+//
+// Only symbols of "US:" are joined: their sources all serve the stock itself, where another exchange's
+// symbol may be answered by a stand-in whose bars are another instrument's. And only when the two agree
+// where they overlap: of the bars both have, nine in ten must be within sameWithin, by their closes, and by
+// its open for the chart's last bar, which was still forming. Sources that differ by a split or by adjusted
+// prices fail that, and the answer replaces the chart as before; why then says so.
+func keepOlder(symbol string, old, got []series.Candle) (bars []series.Candle, why string) {
+	if !strings.HasPrefix(symbol, "US:") || len(old) == 0 || len(got) == 0 {
+		return got, ""
+	}
+	first := got[0].Time
+	if old[0].Time >= first || old[len(old)-1].Time < first {
+		return got, ""
+	}
+	k := sort.Search(len(old), func(i int) bool { return old[i].Time >= first })
+	both, same := 0, 0
+	for i, j := k, 0; i < len(old) && j < len(got); {
+		a, b := old[i], got[j]
+		switch {
+		case a.Time < b.Time:
+			i++
+		case a.Time > b.Time:
+			j++
+		default:
+			x, y := a.Close, b.Close
+			if i == len(old)-1 {
+				x, y = a.Open, b.Open
+			}
+			if both++; math.Abs(x-y) <= sameWithin*math.Abs(y) {
+				same++
+			}
+			i, j = i+1, j+1
+		}
+	}
+	switch {
+	case both == 0:
+		return got, "none of their bars are at the same times"
+	case same*10 < both*9:
+		return got, fmt.Sprintf("their prices differ in %d of the %d bars both have", both-same, both)
+	}
+	return slices.Concat(old[:k], got), ""
+}
+
+// keepOlderOf is keepOlder for a reload that another source answered than the one whose bars were there,
+// with a line in the log when the two didn't agree.
+func keepOlderOf(symbol, tf, was, now string, old, got []series.Candle) []series.Candle {
+	if was == now {
+		return got
+	}
+	bars, why := keepOlder(symbol, old, got)
+	if why != "" {
+		logf("%s on %s: %s answers with %d bars where %s gave %d, and %s: the older bars go", symbol, tf, now, len(got), was, len(old), why)
+	}
+	return bars
+}
