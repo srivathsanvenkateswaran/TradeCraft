@@ -443,7 +443,7 @@ func (s *Shell) takeReconnected() {
 // retry loads the chart on screen again when its last load failed or brought no bars and none is in
 // flight.
 func (s *Shell) retry() {
-	if s.emptyLoad && s.loads.Pending() == "" {
+	if s.emptyLoad && !s.loadComing() {
 		s.load(s.shown.Symbol, s.shown.TF, s.shown.Bars)
 	}
 }
@@ -587,7 +587,7 @@ func (s *Shell) syncSlot(v view) {
 // zone is picked. A chart that is still loading, or has nothing, is loaded again in the new zone.
 func (s *Shell) showZone() {
 	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" || s.loadErr != nil {
+	if d == nil || len(d.Bars) == 0 || s.loadComing() || s.loadErr != nil {
 		s.load(s.shown.Symbol, s.shown.TF, s.rangeBars(s.shown.Symbol, s.shown.TF, s.shown.Bars))
 		return
 	}
