@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"tradecraft/internal/desktop/chart/scale"
 
 	"gioui.org/io/key"
 
@@ -197,6 +198,7 @@ func TestAPickStartsTheReplay(t *testing.T) {
 	}
 }
 
+// Esc ends the picking but leaves replay mode and its toolbar (35.4); the toolbar's exit ends it.
 func TestEscWhilePickingEnds(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	press(t, ts.w, replayLabel)
@@ -205,8 +207,54 @@ func TestEscWhilePickingEnds(t *testing.T) {
 	ts.w.Frame()
 	ts.w.Press(key.NameEscape, 0)
 	ts.w.Frame()
-	if ts.rp.on || ts.rp.picking || ts.slots[0].chart.PickingBar() {
-		t.Errorf("Esc left replay mode %v, picking %v", ts.rp.on, ts.slots[0].chart.PickingBar())
+	if !ts.rp.on || ts.rp.picking || ts.slots[0].chart.PickingBar() || ts.rp.bar.rect.Empty() {
+		t.Errorf("after Esc replay mode %v, picking %v, toolbar %v", ts.rp.on, ts.slots[0].chart.PickingBar(), ts.rp.bar.rect)
+	}
+	// Select bar picks again, without opening the start menu.
+	press(t, ts.w, selectBarLabel)
+	ts.w.Frame()
+	if !ts.slots[0].chart.PickingBar() || ts.rp.bar.startMenu.IsOpen(&ts.host) {
+		t.Errorf("Select bar: picking %v, start menu open %v", ts.slots[0].chart.PickingBar(), ts.rp.bar.startMenu.IsOpen(&ts.host))
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	press(t, ts.w, exitReplayLabel)
+	ts.w.Frame()
+	if ts.rp.on || !ts.rp.bar.rect.Empty() {
+		t.Error("the exit left replay mode on")
+	}
+}
+
+// The toolbar is 49 high, its buttons 38 high, and the group is centred (35.4).
+func TestTheReplayToolbarSizes(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if h := ts.rp.bar.rect.Dy(); h != 49 {
+		t.Errorf("the toolbar is %d high", h)
+	}
+	r := ts.rp.bar.rect
+	exit := button(t, ts.w, exitReplayLabel)
+	pick := button(t, ts.w, selectBarLabel)
+	caret := button(t, ts.w, startMenuLabel)
+	for name, b := range map[string]image.Rectangle{"exit": exit, "Select bar": pick, "caret": caret} {
+		if b.Dy() != 38 {
+			t.Errorf("%s is %d high", name, b.Dy())
+		}
+	}
+	if caret.Dx() != 24 || caret.Min.X != pick.Max.X {
+		t.Errorf("the caret is %v after Select bar %v", caret, pick)
+	}
+	real := button(t, ts.w, jumpToRealTime)
+	if real.Dx() != 38 {
+		t.Errorf("Jump to real-time is %d wide", real.Dx())
+	}
+	left, right := pick.Min.X-r.Min.X, r.Max.X-real.Max.X
+	if d := left - right; d < -1 || d > 1 {
+		t.Errorf("the group isn't centred: %d before it and %d after", left, right)
+	}
+	if exit.Max.X > r.Max.X {
+		t.Errorf("the exit %v is outside the toolbar %v", exit, r)
 	}
 }
 
@@ -214,7 +262,7 @@ func TestSelectDateOpensTheCalendar(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	press(t, ts.w, replayLabel)
 	ts.w.Frame()
-	press(t, ts.w, selectBarLabel)
+	press(t, ts.w, startMenuLabel)
 	ts.w.Frame()
 	pressText(t, ts, selectDateLabel)
 	ts.w.Frame()
@@ -336,7 +384,7 @@ func TestExitGoesLive(t *testing.T) {
 	if b := ts.slots[0].chart.Data().Bars[499]; b != last {
 		t.Errorf("a live bar reached the replay: %+v", b)
 	}
-	press(t, ts.w, "Exit replay")
+	press(t, ts.w, exitReplayLabel)
 	ts.w.Frame()
 	waitForAll(t, ts)
 	if _, ok := ts.cutOf(0); ok || ts.rp.on {
@@ -694,4 +742,222 @@ func TestOpeningAnotherLayoutResumesItsOwnReplay(t *testing.T) {
 	if !ts.rp.has || ts.rp.sess.At != bAt {
 		t.Errorf("B's replay isn't resumed: has %v at %d", ts.rp.has, ts.rp.sess.At)
 	}
+}
+
+// In a replay a tab shows the close of the bar the replay is cut at, never the live quote; out of replay it
+// has none to give (35.5).
+func TestTheTabsPriceInReplayIsTheCuts(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.cfg.TabPrice = true
+	if _, ok := ts.TabReplayPrice(); ok {
+		t.Fatal("a price before replay")
+	}
+	ts.startAt(0, 100)
+	ts.w.Frame()
+	d := ts.slots[0].chart.Data()
+	end, _ := ts.cutOf(0)
+	var want float64
+	for _, b := range d.Bars {
+		if b.Time <= end {
+			want = b.Close
+		}
+	}
+	got, ok := ts.TabReplayPrice()
+	if !ok || got != signed(scale.Conv{Fixed: true, Decimals: ts.slots[0].chart.Decimals()}.PriceLabel(want)) {
+		t.Errorf("the tab's price in replay is %q (%v), want the cut's close %v", got, ok, want)
+	}
+	ts.stopReplay()
+	ts.w.Frame()
+	if _, ok := ts.TabReplayPrice(); ok {
+		t.Error("the price stays after replay")
+	}
+}
+
+// In a chart area too narrow for the whole group, the group scrolls with the wheel and stays clear of the exit:
+// Jump to real-time is reachable at the end (35.4).
+func TestEveryReplayButtonIsReachableAtAnyWidth(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	ts.w.Resize(image.Pt(420, 800))
+	ts.w.Frame()
+	r := ts.rp.bar.rect
+	exit := button(t, ts.w, exitReplayLabel)
+	if exit.Max.X > r.Max.X || exit.Min.X < r.Min.X {
+		t.Fatalf("the exit %v is outside the toolbar %v", exit, r)
+	}
+	room := exit.Min.X
+	clear := func(name string) bool {
+		b, ok := ts.w.FindButton(name)
+		return ok && b.Min.X >= r.Min.X && b.Max.X <= room
+	}
+	if clear(jumpToRealTime) {
+		t.Fatalf("the test's window is wide enough for the group: %v", r)
+	}
+	if !clear(selectBarLabel) {
+		t.Errorf("Select bar isn't in view at the start")
+	}
+	for range 10 {
+		ts.w.Scroll(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20), 200, 0)
+		ts.w.Frame()
+	}
+	if !clear(jumpToRealTime) {
+		b, _ := ts.w.FindButton(jumpToRealTime)
+		t.Errorf("after scrolling to the end Jump to real-time is at %v, the exit at %v", b, exit)
+	}
+	// Back at the start, with the wheel the other way.
+	for range 10 {
+		ts.w.Scroll(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20), -200, 0)
+		ts.w.Frame()
+	}
+	if !clear(selectBarLabel) {
+		t.Error("Select bar didn't come back")
+	}
+	// Wide again: the group is centred as before and nothing scrolls.
+	ts.w.Resize(image.Pt(1280, 800))
+	ts.w.Frame()
+	if ts.rp.bar.scroll != 0 || ts.rp.bar.most != 0 {
+		t.Errorf("the bar still scrolls: %d of %d", ts.rp.bar.scroll, ts.rp.bar.most)
+	}
+}
+
+// While playing, the window draws one frame at each step and none between (README, Bar replay), the tab's price
+// included.
+func TestPlayingDrawsOneFramePerStep(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.startAt(0, 300)
+	ts.setReplaySpeed(10)
+	ts.w.Frame()
+	press(t, ts.w, "Play")
+	ts.w.Frame()
+	frames, at := ts.w.Frames(), ts.rp.sess.At
+	for range 50 {
+		ts.w.Advance(ts.stepEvery())
+	}
+	if steps := (ts.rp.sess.At - at) / 3600; steps != 50 {
+		t.Fatalf("%d steps, want 50", steps)
+	}
+	if got := ts.w.Frames() - frames; got != 50 {
+		t.Errorf("50 steps drew %d frames", got)
+	}
+}
+
+// With a tab strip to feed, the price is published at each step and, at a pause, a frame shows it; playing adds none.
+func TestTheTabPriceAddsNoFrameWhilePlaying(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.cfg.TabPrice = true
+	ts.startAt(0, 300)
+	ts.setReplaySpeed(10)
+	ts.w.Frame()
+	press(t, ts.w, "Play")
+	ts.w.Frame()
+	frames := ts.w.Frames()
+	for range 20 {
+		ts.w.Advance(ts.stepEvery())
+	}
+	if got := ts.w.Frames() - frames; got != 20 {
+		t.Errorf("20 steps drew %d frames", got)
+	}
+	press(t, ts.w, "Pause")
+	ts.w.Frame()
+	ts.w.Frame()
+	end, _ := ts.cutOf(0)
+	var want float64
+	for _, b := range ts.slots[0].chart.Data().Bars {
+		if b.Time <= end {
+			want = b.Close
+		}
+	}
+	got, ok := ts.TabReplayPrice()
+	if !ok || got != signed(scale.Conv{Fixed: true, Decimals: ts.slots[0].chart.Decimals()}.PriceLabel(want)) {
+		t.Errorf("after the pause the tab has %q (%v), want the cut's close %v", got, ok, want)
+	}
+}
+
+// Starting the pick disarms a drawing tool, and the click that follows picks the start instead of putting a point.
+func TestPickingDisarmsTheDrawingTool(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	ts.chart.ArmTool("trend")
+	if ts.chart.Tool() != "trend" {
+		t.Fatal("the tool isn't armed")
+	}
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if ts.chart.Tool() != "" {
+		t.Errorf("the tool %q is still armed while picking", ts.chart.Tool())
+	}
+	ts.w.Move(ts.inSlot(0, 0.5, 0.5))
+	ts.w.Frame()
+	ts.w.Click(ts.inSlot(0, 0.5, 0.5))
+	ts.w.Frame()
+	if ts.rp.picking || !ts.rp.has {
+		t.Errorf("the click didn't start the replay: picking %v, has %v", ts.rp.picking, ts.rp.has)
+	}
+}
+
+// The hidden buttons of a narrow toolbar are reached with the vertical wheel, with the arrows the header has, and
+// by Tab, which scrolls the button that has the keyboard into view.
+func TestANarrowReplayBarScrollsInEveryWay(t *testing.T) {
+	setup := func() (*testShell, image.Rectangle) {
+		ts := replayShell(t, oneHourly, nil)
+		press(t, ts.w, replayLabel)
+		ts.w.Frame()
+		ts.w.Resize(image.Pt(700, 800))
+		ts.w.Frame()
+		return ts, ts.rp.bar.rect
+	}
+	inView := func(ts *testShell, name string) bool {
+		r := ts.rp.bar.rect
+		exit := button(t, ts.w, exitReplayLabel)
+		b, ok := ts.w.FindButton(name)
+		return ok && b.Min.X >= r.Min.X && b.Max.X <= exit.Min.X
+	}
+	// The vertical wheel.
+	ts, r := setup()
+	if inView(ts, jumpToRealTime) {
+		t.Fatalf("the window is wide enough for the group: %v", r)
+	}
+	for range 10 {
+		ts.w.Scroll(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20), 0, 200)
+		ts.w.Frame()
+	}
+	if !inView(ts, jumpToRealTime) {
+		t.Errorf("after the vertical wheel the scroll is %d of %d", ts.rp.bar.scroll, ts.rp.bar.most)
+	}
+	// The arrows, which show while the pointer is over the bar and have more behind them.
+	ts, r = setup()
+	ts.w.Move(float32(r.Min.X+r.Dx()/3), float32(r.Min.Y+20))
+	ts.w.Frame()
+	ts.w.Frame()
+	right, ok := ts.w.FindButton("Scroll right")
+	if !ok {
+		t.Fatal("no arrow to scroll right")
+	}
+	if _, ok := ts.w.FindButton("Scroll left"); ok {
+		t.Error("an arrow to scroll left at the start")
+	}
+	for i := 0; i < 5 && !inView(ts, jumpToRealTime); i++ {
+		ts.w.Click(centre(right))
+		ts.w.Frame()
+		ts.w.Frame()
+		right, ok = ts.w.FindButton("Scroll right")
+		if !ok {
+			break
+		}
+	}
+	if !inView(ts, jumpToRealTime) {
+		t.Errorf("the arrow didn't reach Jump to real-time: scroll %d of %d", ts.rp.bar.scroll, ts.rp.bar.most)
+	}
+	// Tab goes through the buttons and shows each: with a replay started, Jump to real-time is enabled.
+	ts, _ = setup()
+	ts.startAt(0, 300)
+	ts.w.Frame()
+	for range 150 {
+		ts.w.Press(key.NameTab, 0)
+		ts.w.Frame()
+		if b, ok := ts.w.FindButton(jumpToRealTime); ok && ts.rp.bar.realtime.Focused() && b.Max.X <= button(t, ts.w, exitReplayLabel).Min.X {
+			return
+		}
+	}
+	t.Errorf("Tab never showed Jump to real-time: scroll %d of %d", ts.rp.bar.scroll, ts.rp.bar.most)
 }

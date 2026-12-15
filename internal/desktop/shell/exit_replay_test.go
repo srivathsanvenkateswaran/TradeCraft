@@ -37,7 +37,7 @@ func TestExitReplay(t *testing.T) {
 	}
 
 	// By a date ten years back: before the loaded bars, so a window of older ones comes.
-	press(t, ts.w, selectBarLabel)
+	press(t, ts.w, startMenuLabel)
 	ts.w.Frame()
 	pressText(t, ts, selectDateLabel)
 	ts.w.Frame()

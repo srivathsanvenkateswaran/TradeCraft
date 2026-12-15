@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -163,6 +164,15 @@ type desktop struct {
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
+	// tabQuote is the tabs' prices by symbol, as the last quote request brought them (tabquotes.go); the map is
+	// never changed once it is stored. quotesStop ends the request loop, which quotesDone says has ended.
+	tabQuote    atomic.Pointer[map[string]shell.TabTitle]
+	quoteBusy   atomic.Bool             // a request for the tabs' prices is under way (tabquotes.go)
+	quoteGap    time.Duration           // the least time between two of them, tabQuoteGap when 0
+	visibleView func(view uintptr) bool // visible.Visible, replaced in tests
+	quotePoke   chan struct{}
+	quotesStop  context.CancelFunc
+	quotesDone  chan struct{}
 
 	raise     raiser
 	quit      atomic.Bool
@@ -238,7 +248,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, state: st, proxy: px, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{},
+	d := &desktop{writer: writer, state: st, proxy: px, data: data, home: home, maker: maker, goos: runtime.GOOS, moving: map[*deskTab]struct{}{}, visibleView: visible.Visible,
 		quitAsked: make(chan struct{}), stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
@@ -268,6 +278,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()
+	d.startTabQuotes(tabQuoteEvery)
 	switch unread, unparsed := d.prefs.Unread(); {
 	case unread != nil:
 		d.shell.Toast(prefsName+" can't be read, so changes to windows and settings won't be kept after you quit.", kit.Failure, 0)
@@ -410,6 +421,7 @@ func (d *desktop) close() error {
 		defer close(d.stopped)
 		d.proxy.close()
 		d.follow.close() // before the shells: the watch's goroutine calls them
+		d.stopTabQuotes()
 		d.stopState()
 		d.mu.Lock()
 		shells := d.shellsLocked()
