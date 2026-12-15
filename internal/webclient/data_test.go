@@ -206,7 +206,7 @@ func TestIndicatorsListsBuiltInsThenCustom(t *testing.T) {
 func TestComputeBuiltInStaysInThePage(t *testing.T) {
 	c := &Client{} // a request would panic
 	bars, params := testBars(30), map[string]any{"length": 5.0}
-	got, err := c.Compute(context.Background(), "ema", bars, params)
+	got, err := c.Compute(context.Background(), "ema", bars, params, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestComputeCustomAsksTheServer(t *testing.T) {
 		{Time: 1_700_000_000, Open: 1, High: 2.5, Low: 0.00000012, Close: 1e6, Volume: 1234567.25},
 		{Time: 1_700_003_600, Open: nan, High: nan, Low: nan, Close: nan, Volume: 0}, // computed on another indicator's line
 	}
-	got, err := c.Compute(context.Background(), "custom:x", bars, map[string]any{"n": 3.0, "source": "close"})
+	got, err := c.Compute(context.Background(), "custom:x", bars, map[string]any{"n": 3.0, "source": "close"}, "4h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestComputeCustomAsksTheServer(t *testing.T) {
 	if !reflect.DeepEqual(got.BarColors, []string{"#fff", "", "#000"}) || got.ExtendBars == nil || *got.ExtendBars != 2 {
 		t.Errorf("%+v", got)
 	}
-	want := `POST /api/indicators/compute {"id":"custom:x","params":{"n":3,"source":"close"},"bars":[[1700000000,1,2.5,1.2e-07,1e+06,1.23456725e+06],[1700003600,null,null,null,null,0]]}`
+	want := `POST /api/indicators/compute {"id":"custom:x","params":{"n":3,"source":"close"},"tf":"4h","bars":[[1700000000,1,2.5,1.2e-07,1e+06,1.23456725e+06],[1700003600,null,null,null,null,0]]}`
 	if len(asked) != 1 || asked[0] != want {
 		t.Errorf("asked %q\nwant  %q", asked, want)
 	}

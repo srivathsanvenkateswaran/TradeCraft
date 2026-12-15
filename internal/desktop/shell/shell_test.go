@@ -101,7 +101,9 @@ type fakeData struct {
 	// tfBars, when set, is what Candles returns for a timeframe it has, instead of bars; gates makes Candles
 	// for a timeframe it has wait until the channel is closed or its context ends.
 	tfBars map[string][]series.Candle
-	gates  map[string]chan struct{}
+	// late is what Candles says of how late its bars of a timeframe are (series.Chart.Late).
+	late  map[string]int64
+	gates map[string]chan struct{}
 	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
 	gateEnded chan error
 	// history is each symbol's bars that CandlesBefore slices; a symbol it hasn't is ErrNoHistory. older,
@@ -151,6 +153,7 @@ type computeCall struct {
 	ID     string
 	Bars   []series.Candle
 	Params map[string]any
+	Tf     string
 }
 
 func (f *fakeData) Indicators(context.Context) ([]ta.Def, error) {
@@ -164,15 +167,15 @@ func (f *fakeData) Indicators(context.Context) ([]ta.Def, error) {
 	return ta.All(), nil
 }
 
-func (f *fakeData) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+func (f *fakeData) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
 	f.mu.Lock()
-	f.computed = append(f.computed, computeCall{id, bars, params})
+	f.computed = append(f.computed, computeCall{id, bars, params, tf})
 	compute := f.compute
 	f.mu.Unlock()
 	if compute != nil {
 		return compute(ctx, id, bars, params)
 	}
-	return ta.Compute(id, bars, params)
+	return ta.ComputeOn(id, bars, params, tf)
 }
 
 // computes is what Compute was asked for so far.
@@ -202,7 +205,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if b, ok := f.tfBars[tf]; ok {
 		bars = b
 	}
-	gate := f.gates[tf]
+	gate, late := f.gates[tf], f.late[tf]
 	switch f.answerTf {
 	case "":
 	case "-":
@@ -232,7 +235,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached, Late: late}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {

@@ -49,3 +49,18 @@ func TestALinesWidthAndDashComeFromTheSpec(t *testing.T) {
 		t.Errorf("without styles value is %d wide, dash %q", plain[0].Width, plain[0].Dash)
 	}
 }
+
+// An output with a dash of its own (the Zig Zag's projected leg) is drawn with it until the person picks another.
+func TestAnOutputsOwnDash(t *testing.T) {
+	d := ta.Def{ID: "x", Outputs: []ta.Output{{Key: "value", Dash: "dashed"}}}
+	res := ta.NewResult().Set("value", []float64{1, 2})
+	for _, c := range []struct {
+		style LineStyle
+		want  string
+	}{{LineStyle{}, "dashed"}, {LineStyle{Width: 3}, "dashed"}, {LineStyle{Dash: "dotted"}, "dotted"}, {LineStyle{Dash: "solid"}, ""}} {
+		ls, _ := lines(d, Spec{Styles: map[string]LineStyle{"value": c.style}}, res, 2)
+		if ls[0].Dash != c.want {
+			t.Errorf("%+v: dash %q, want %q", c.style, ls[0].Dash, c.want)
+		}
+	}
+}

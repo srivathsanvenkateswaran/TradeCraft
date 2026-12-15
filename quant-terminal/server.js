@@ -290,7 +290,7 @@ async function handle(req, res) {
             body.tf || "1D",
             400,
           );
-          const make = conditionFn(candles, body.indicators || {});
+          const make = conditionFn(candles, body.indicators || {}, {}, parseTf(body.tf || "1D").seconds);
           const i = candles.length - 1;
           const passes = rules.map((r) => make(r)(i));
           return {
@@ -326,8 +326,8 @@ async function handle(req, res) {
       }
       let r, q;
       try {
-        r = backtest(candles, strategy, { subBars });
-        if (body.quantChecks) q = quantChecks(candles, strategy, { subBars });
+        r = backtest(candles, strategy, { subBars, step: parseTf(tf).seconds });
+        if (body.quantChecks) q = quantChecks(candles, strategy, { subBars, step: parseTf(tf).seconds });
       } catch (e) {
         throw httpError(400, e.message);
       }

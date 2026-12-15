@@ -286,7 +286,7 @@ func endOr(end int64) time.Time {
 // dayOf: daily bars carry the trading date as UTC midnight, like every other source in the app.
 func dayOf(sec int64) int64 { return floorDiv(sec, 86400) * 86400 }
 
-func finish(bars []series.Candle, base, tf string, limit int) []series.Candle {
+func finish(ctx context.Context, bars []series.Candle, base, tf string, limit int) []series.Candle {
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].Time < bars[j].Time })
 	out := make([]series.Candle, 0, len(bars))
 	for _, b := range bars {
@@ -294,7 +294,7 @@ func finish(bars []series.Candle, base, tf string, limit int) []series.Candle {
 			out = append(out, b)
 		}
 	}
-	return finishTf(out, base, tf, limit)
+	return finishFor(ctx, out, base, tf, limit)
 }
 
 func parseISO(s string) (int64, bool) {
@@ -386,7 +386,7 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 			break
 		}
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // ---------- Polygon / Massive (US stocks) ----------
@@ -466,7 +466,7 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 	if err != nil {
 		return nil, err
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // stockChain is the sources to try before the public ones for a US stock, in this order: the links of the
@@ -563,7 +563,7 @@ func polygonFuturesCandles(ctx context.Context, k *polygonKey, contract, tf stri
 	if err != nil {
 		return nil, err
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // futuresChain is the sources to try before Yahoo's delayed chart for a CME future. The provider
@@ -647,7 +647,7 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int
 		}
 		out = append(out, series.Candle{Time: t, Open: float64(c.Mid.O), High: float64(c.Mid.H), Low: float64(c.Mid.L), Close: float64(c.Mid.C), Volume: c.Volume})
 	}
-	return finish(out, base, tf, limit), nil
+	return finish(ctx, out, base, tf, limit), nil
 }
 
 // fxChain puts your OANDA key in front of the public sources for a forex pair or metal: EURUSD is

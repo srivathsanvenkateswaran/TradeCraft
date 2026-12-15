@@ -694,7 +694,8 @@ func yahooSession(r *http.Request) (*http.Response, error) {
 		}
 	}
 	quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
-	res := map[string]any{"meta": map[string]any{"gmtoffset": 0}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+	open := map[string]any{"regular": map[string]any{"start": 1_700_000_000/day*day + 14*hour + 1800}}
+	res := map[string]any{"meta": map[string]any{"gmtoffset": 0, "currentTradingPeriod": open}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
 	return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
 }
 
@@ -821,6 +822,32 @@ func TestAKeyProviderIsntTheStartOfTheHistory(t *testing.T) {
 		ch := before(t, tc.symbol, "1D", tc.end, 300)
 		if len(ch.Candles) != tc.n || ch.Reached || ch.Provider != tc.provider {
 			t.Errorf("%s: %d bars from %s, reached %v; want %d from %s, not reached", tc.name, len(ch.Candles), ch.Provider, ch.Reached, tc.n, tc.provider)
+		}
+	}
+}
+
+// A stock's 4h bars are built from 1h bars that open at half past, and the chart says how late they are.
+func TestAYahooChartSaysHowLateItsBarsAre(t *testing.T) {
+	for tf, want := range map[string]int64{"1h": 0, "2h": 1800, "4h": 1800, "1D": 0} {
+		resetState()
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			var ts []int64
+			var px []float64
+			for d := time.Now().Unix()/day - 20; d < time.Now().Unix()/day-1; d++ {
+				for h := range int64(7) {
+					if tf != "1D" || h == 0 {
+						ts, px = append(ts, d*day+14*hour+1800+h*hour), append(px, 1.5)
+					}
+				}
+			}
+			quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+			open := map[string]any{"regular": map[string]any{"start": 1_700_000_000/day*day + 14*hour + 1800}}
+			res := map[string]any{"meta": map[string]any{"gmtoffset": 0, "currentTradingPeriod": open}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+			return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+		})
+		ch, err := GetCandles(context.Background(), "YAHOO:^FTSE", tf, 60)
+		if err != nil || ch.Late != want || len(ch.Candles) == 0 {
+			t.Errorf("%s: %d s late, want %d; %d bars, %v", tf, ch.Late, want, len(ch.Candles), err)
 		}
 	}
 }

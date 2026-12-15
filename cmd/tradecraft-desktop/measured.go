@@ -107,8 +107,8 @@ func (fixtureData) Quotes(context.Context, []string) (map[string]shell.Quote, er
 }
 func (fixtureData) Sources(context.Context) (map[string]shell.Source, error) { return nil, nil }
 func (fixtureData) Indicators(context.Context) ([]ta.Def, error)             { return ta.All(), nil }
-func (fixtureData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
-	return ta.Compute(id, bars, params)
+func (fixtureData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any, tf string) (*ta.Result, error) {
+	return ta.ComputeOn(id, bars, params, tf)
 }
 func (fixtureData) Live(string, string, string, func(live.Update)) shell.Feed { return nil }
 
