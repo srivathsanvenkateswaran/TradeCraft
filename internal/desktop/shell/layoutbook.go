@@ -165,13 +165,14 @@ func (s *Shell) saveLayout() {
 
 // saveLayoutAs saves what the shell shows under name, in one update. An Unnamed layout is named where it is,
 // its draft saved: the first save of a state without layouts makes its one entry. A named one is left as it
-// was last saved, and a new layout with its working copy is made, opened and bound.
+// was last saved, and a new layout with its working copy is made, opened and bound. While another tab shows the named
+// one, its draft stays for that tab.
 func (s *Shell) saveLayoutAs(name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return
 	}
-	now := s.cfg.Now()
+	now, elsewhere := s.cfg.Now(), s.layoutElsewhere()
 	s.update(func(st *state.State) {
 		id := s.layoutID
 		if _, ok := st.Layouts.Get(id); !ok || id == "" {
@@ -187,7 +188,9 @@ func (s *Shell) saveLayoutAs(name string) {
 		s.textLeaving(st)
 		s.replayLeaving(st, now) // the replay as it is, which the new layout starts with too
 		l, _ := layouts.WorkingCopy(st, id)
-		layouts.Discard(st, id)
+		if !elsewhere {
+			layouts.Discard(st, id)
+		}
 		s.switchTo(layouts.Create(st, l, name, now))
 	})
 }

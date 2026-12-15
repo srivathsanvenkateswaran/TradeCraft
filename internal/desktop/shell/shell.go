@@ -81,6 +81,10 @@ type Config struct {
 	// starts (the state's layoutId); the shell is bound to it from then on, and only opening another layout
 	// in this shell rebinds it (layoutbook.go).
 	LayoutID string
+	// LayoutElsewhere is whether another tab of the process shows layout id: leaving the layout then asks nothing and
+	// drops no draft, which that tab goes on showing (beforeLeaving). It is called on the goroutine that lays the
+	// shell out, never inside an update. nil for none, as in the page.
+	LayoutElsewhere func(id string) bool
 	// Link is what carries sync between the desktop's tabs, and LinkColor the tab's colour tag at the start
 	// (link.go, SetLinkColor). nil in the page, which has no tabs.
 	Link      *Link
