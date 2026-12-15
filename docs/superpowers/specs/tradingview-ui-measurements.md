@@ -3411,8 +3411,82 @@ The window page `app/window/index.html` and the tab menu page; one tab. Replaces
 | A tab's price in a replay | the replay's last bar's close, with no change, one step behind the chart while playing | the change would have to be read from the day before the cut, which a tab doesn't load |
 | Layouts dialog, the sort button's mark | an arrow with three lines, drawn here | no icon is copied |
 
+---
+
+## 36. TradingView Desktop's alerts and trading panels, looked at (2026-12-15)
+
+19:50–19:53 India time, for stage 4's Task TM2, without saving anything. TradingView Desktop 3.5.1, signed in, free account, dark theme; raw DevTools protocol against the chart page as in section 35; the window 1152 × 830 CSS at pixel ratio 2. One chart, NIFTY (NSE), 1D. Sizes are CSS px, colours computed values.
+
+**The pass stopped before it opened anything.** A full-window upgrade card already covered the page at the first click (36.1). It has no × and no Cancel, and Esc doesn't close it; what's left on it is "Upgrade now", which the pass may not press. No button, menu, panel or dialog under it was reached. The rows below were read from the page behind the card; none of them is the result of a click or a hover. TM2's other rows are in "Not seen".
+
+Left as found: the card still open, the watchlist page open at the right, every other panel closed, the same symbol, interval and layout name. `localStorage` (9 keys) and `sessionStorage` (1 key) had the same key names and value lengths before and after. The Mac's screen was locked and the page counted as hidden, so the protocol's focus emulation was on while a command ran, to let the page draw.
+
+**What this says about the stage 4 plan:**
+
+- **Decision 3, the Trading panel's place: still open, with more pointing to the right.** The signed-in Desktop page has the same closed region between the chart and the side panel that section 32 saw as a visitor, and its own styles give it a head, a row of tabs, a content area and a left edge that drags sideways (36.2). The bottom panel is a separate region, also closed. Which of the two the Trade button opens, and where positions and orders are listed, wasn't seen.
+- No other decision or (P) of the plan is confirmed or overturned.
+
+### 36.1 The upgrade card (CSS, beh)
+
+| What | Measure |
+|---|---|
+| Place | 616 × 674 at 268, 78, centred; radius 16, #131313, shadow 0 2 4 rgba(0,0,0,0.4); over the whole window, header and rail included |
+| Parts | a picture 600 × 308 with a 28 × 28 pause button, a heading, a short text, two plan cards, "Upgrade now" 568 × 56 |
+| Closing | no close button, also after 40 s of drawing; Esc reached the card (it had the focus) and did nothing, four times. The card of 35.2 was 616 × 708 and had a × |
+| Not tried | a click beside the card |
+| What opened it | not known: it was there before the pass's first click |
+
+### 36.2 The Trading panel's region and the bottom panel, both closed (CSS)
+
+| What | Measure |
+|---|---|
+| Trading panel | a region of its own at 806, 42, 0 × 788: from the header to the window's bottom, right of the chart (56 → 802) and left of the side panel (806, 346 wide) |
+| Its grid | one column of three rows: head, tabs, content (the rest of the height); all empty |
+| Its edge | a handle 7 wide, full height, 5 px outside its left side (x 801), `ew-resize` |
+| Its open width, head and tabs | not seen |
+| Bottom panel | a separate region at 56, 830, 746 × 0, the chart's width, hidden. Its markup has a tab bar with a 38 wide menu button, and at its right "Open panel" and "Maximize panel", 38 wide each; no tab is listed |
+
+### 36.3 The header's buttons (CSS)
+
+| What | Measure |
+|---|---|
+| Trade | a box 68.8 × 38 at 995.3, 0; in it one button 60.8 × 28 at 999.3, 5, radius 14, "Trade" 14px/18px #b8b8b8. A split button only in a replay (35.4) |
+| Create alert | 38 × 38 at 399, 0, icon only at this width |
+| Indicators, its chevron | 38 × 38 at 328 and 24 × 38 at 366; the chevron's tooltip "Favorite indicators and indicators templates"; it opens a menu (`aria-haspopup`), not opened |
+| Take a snapshot | 38 × 38 at 919.3, 0 |
+
+### 36.4 Buy and Sell in the legend (CSS)
+
+| What | Measure |
+|---|---|
+| Place | a row of its own between the OHLC row and Volume: 218.7 × 42 at 60, 88.5, padding 4 5 |
+| Sell, Buy | 85.2 × 34 each at 65 and 188.5, y 92.5; radius 6, padding 0 10 2, a 1 px line; Sell first, #f23645, Buy #2962ff, both on black. The width follows the price (65.4 in section 7) |
+| Text | the price 12px/16px 600 over the word 11px/12px 400 in the same colour (the page draws the words in capitals) |
+| Spread | between them, 22.3 wide, 10px/10px #dbdbdb, tooltip "Spread"; 0.00 for this index |
+| State | both enabled with no broker connected; not pressed |
+
+### 36.5 The status pill on a delayed symbol (CSS)
+
+| What | Measure |
+|---|---|
+| Place | after the exchange in the legend's first row: 208.9 × 18 at 272.3, 49 |
+| Market's state | the 18 icon alone, #42bda8, without the word "Open" that 32.1 saw on the site |
+| Data's state | "15 min delayed" 12px/16px #ff9100, then "Get real-time" 86.5 × 18, white on #ff9800, radius 100, padding 0 6 |
+| Tooltip's text (from the attribute, no hover) | "Market open · Data is delayed", at 19:52 India time, after NSE's regular close. The page had been hidden, so the state may have been stale |
+
+### 36.6 The bottom bar (CSS)
+
+| What | Measure |
+|---|---|
+| Place | 746 × 38 at 56, 792 |
+| Contents | the range tabs (64 → 351), a line, "Go to" 38 × 38 at 359.9, and "Timezone" 142.8 × 38 at the right |
+| Extended hours, ADJ | neither is shown for NIFTY at 1D |
+
+---
+
 ## Not seen
 
+- Left over from section 36 (2026-12-15, TradingView Desktop signed in, free account), all for one reason, the upgrade card that the pass couldn't close: what Trade opens, the Trading panel open (place, width or height, head, broker list); the Create alert dialog from the header, the chart, the price scale's +, a legend and a watchlist row, with its conditions, triggers, expiry, Notifications, sounds and buttons; the Alerts page signed in (head, sort and filter menus, empty state, log); the watchlist's list menu and row menu, flag colours and Add section; Take a snapshot's menu signed in; Export chart data's dialog (the Manage layouts row is "Download chart data…", 35.2); the Indicators chevron's menu; the status pill's tooltip and card. For other reasons: the pill in US market hours needs a US symbol on the chart (it holds NIFTY, and the pass may not change it), and the bottom bar's extended-hours and adjustment controls aren't shown for that symbol.
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.
 - Left over from section 32 (2026-12-09, a visitor): the post-market and holiday states of the status pill and their icons' shapes; the pill in the dark theme for the delayed and closed states; ADJ's look when on; the extended-hours control (Settings › Symbol wasn't opened); a split mark (none was on the charts seen); several events on one bar; the economic events' marks on the chart and Events breaks; the place of the earnings, dividends and splits switches that the model keeps (`esdShow…`); the overlay panel's split width by drag and whether it is remembered; the Clone/Copy, Move to and Manage layout drawings menus; a drawing's row in the object tree and its lock; the data window on an intraday interval (a Time row); what "More info", "More seasonals" and the other details buttons open (not clicked, as they may open a tab); a tile's double click and the sector zoom on the heatmap; the heatmaps, the screener page and News Flow in the dark theme (the site's pages follow the theme cookie, which stayed light); the screener's market menu and the Filters panel; a row's right-click menu in the screener; the IPO calendar's list under its top lists; the Trading panel itself (TM2); a toast.
 - Toast notifications.
