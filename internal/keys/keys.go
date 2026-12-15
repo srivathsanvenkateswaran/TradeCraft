@@ -109,6 +109,8 @@ type Keys struct {
 	noOS    bool
 	os      osStore
 
+	writing sync.Mutex // one Set or Remove at a time, taken before mu
+
 	mu      sync.Mutex
 	now     func() time.Time
 	doc     *secrets // secrets.json as it was last read or written
@@ -245,6 +247,8 @@ func (k *Keys) Set(provider string, fields map[string]string) error {
 		}
 		clean[f] = v
 	}
+	k.writing.Lock()
+	defer k.writing.Unlock()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.writable(); err != nil {
@@ -338,13 +342,18 @@ func (k *Keys) setOS(provider string, fields map[string]string) error {
 	return k.write(after)
 }
 
-// osSet stores an item and reads it back: macOS's tool can say it stored one and not have it (caller holds mu).
+// osSet stores an item and reads it back: macOS's tool can say it stored one and not have it. The store may ask
+// the user to unlock it first, so mu is let go meanwhile and the others go on with the keys there are (caller
+// holds writing and mu).
 func (k *Keys) osSet(it, v string) error {
-	delete(k.cache, it)
-	if _, err := within(setWait, func() (string, error) { return "", k.os.Set(k.service, it, v) }); err != nil {
-		return err
+	k.mu.Unlock()
+	_, err := within(setWait, func() (string, error) { return "", k.os.Set(k.service, it, v) })
+	got := ""
+	if err == nil {
+		got, err = within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
 	}
-	got, err := within(getWait, func() (string, error) { return k.os.Get(k.service, it) })
+	k.mu.Lock()
+	delete(k.cache, it)
 	if err != nil {
 		return err
 	}
@@ -357,9 +366,11 @@ func (k *Keys) osSet(it, v string) error {
 
 var errNotKept = errors.New("not kept")
 
-// osDelete removes an item; one that isn't there is removed (caller holds mu).
+// osDelete removes an item; one that isn't there is removed (caller holds writing and mu, as for osSet).
 func (k *Keys) osDelete(it string) error {
+	k.mu.Unlock()
 	_, err := within(setWait, func() (string, error) { return "", k.os.Delete(k.service, it) })
+	k.mu.Lock()
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
 	}
@@ -370,6 +381,8 @@ func (k *Keys) osDelete(it string) error {
 // Remove takes every stored field of provider away, from the store and from the file. One that the store
 // doesn't give up stays listed, and the error says so.
 func (k *Keys) Remove(provider string) error {
+	k.writing.Lock()
+	defer k.writing.Unlock()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if len(k.doc.Store[provider]) == 0 && len(k.doc.Keys[provider]) == 0 && k.broken == nil {

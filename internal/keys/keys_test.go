@@ -362,3 +362,34 @@ func TestTheRealStore(t *testing.T) {
 	}
 	t.Logf("stored, read and removed through %s", k.Backend())
 }
+
+// A Set that waits for the user to unlock the keychain doesn't hold up the charts, which read the keys there are.
+func TestASetThatWaitsHoldsNobodyUp(t *testing.T) {
+	f := withFake(t)
+	k := open(t, t.TempDir())
+	if err := k.Set("finnhub", map[string]string{"key": "made-up"}); err != nil {
+		t.Fatal(err)
+	}
+	asked, unlock := make(chan struct{}), make(chan struct{})
+	f.set = func(string) error { close(asked); <-unlock; return nil }
+	done := make(chan error, 1)
+	go func() { done <- k.Set("tiingo", map[string]string{"token": "made-up-too"}) }()
+	<-asked
+	got := make(chan string, 1)
+	go func() { v, _, _ := k.Get("finnhub", "key"); got <- v }()
+	select {
+	case v := <-got:
+		if v != "made-up" {
+			t.Errorf("Get gives %q", v)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("Get waits for the Set")
+	}
+	close(unlock)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := k.Get("tiingo", "token"); v != "made-up-too" {
+		t.Errorf("then %q", v)
+	}
+}
