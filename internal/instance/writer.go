@@ -118,7 +118,7 @@ func listens(base string) bool {
 // folder, or if it doesn't answer in time, the folder has a writer. Otherwise the record was left by a
 // crash and its pid has gone to another program.
 func TryAcquire(dataDir string) (*Writer, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, folderError(dataDir, err)
 	}
 	unlock, err := filelock.TryLock(filepath.Join(dataDir, LockFile))
@@ -139,6 +139,7 @@ func TryAcquire(dataDir string) (*Writer, error) {
 	if err := removeFile(Path(dataDir)); err != nil {
 		log.Printf("couldn't remove the record of an earlier TradeCraft: %v", err)
 	}
+	makePrivate(dataDir)
 	w := &Writer{dataDir: dataDir, unlock: unlock}
 	writers.Store(w, struct{}{})
 	return w, nil
