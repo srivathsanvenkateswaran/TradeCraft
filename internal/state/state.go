@@ -444,8 +444,9 @@ func rereadMembers[V any](o *Ordered[V], elem codec[V], names []string, texts ma
 // Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
 // any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
 // under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
-// other symbols stay; an object under "layouts" does the same to the layouts, by id. Merge keeps nothing of
-// patch, and derives no mirror (DeriveMirror). On an error s is as it was.
+// other symbols stay; an object under "layouts" does the same to the layouts, by id, and a layout that comes
+// with the copies it is an edit of, under "layoutsFrom", is merged into the one there (withBases). Merge
+// keeps nothing of patch, and derives no mirror (DeriveMirror). On an error s is as it was.
 func (s *State) Merge(patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if v != nil && !json.Valid(v) {
@@ -489,9 +490,18 @@ func (s *State) keyedJSON(key string) (json.RawMessage, error) {
 func (s *State) merge(stored func(key string) json.RawMessage, patch map[string]json.RawMessage) {
 	fields, extra := s.fields()
 	for k, v := range patch {
+		if k == keyLayoutsFrom {
+			continue // not a key of the state: what the patch's layouts are edits of
+		}
 		if v == nil {
 			setMember(fields, extra, k, nil)
 			continue
+		}
+		if from := patch[keyLayoutsFrom]; k == "layouts" && from != nil {
+			v = withBases(stored(k), v, from)
+			if string(v) == "{}" && stored(k) == nil {
+				continue // every edit was of a layout that is gone, and a state without layouts stays without
+			}
 		}
 		if slices.Contains(keyedKeys, k) {
 			v = mergeByKey(stored(k), v)

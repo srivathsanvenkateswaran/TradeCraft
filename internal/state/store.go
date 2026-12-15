@@ -265,20 +265,38 @@ func (s *Store) PatchFrom(origin, layout string, patch map[string]json.RawMessag
 
 // PatchFromIf is PatchFrom with PatchIf's revision of the drawings.
 func (s *Store) PatchFromIf(origin, layout string, patch map[string]json.RawMessage, drawingsRev string) error {
+	return s.PatchBy(Sender{Origin: origin, Layout: layout, DrawingsRev: drawingsRev}, patch)
+}
+
+// Sender is who sends a patch, and what it was made from.
+type Sender struct {
+	Origin      string // the Change.Origin of what the patch changes
+	Layout      string // the id of the layout that the sender loaded (see PatchFrom), or ""
+	DrawingsRev string // the revision of the drawings that the patch was made from (see PatchIf), or ""
+	// OldCopy: the sender doesn't take in what others change, as today's browser version doesn't, which
+	// reads the state once when its tab is loaded. A "settings" or "panes" that it sends whole is as old as
+	// its tab, and the stored values of what that browser never edits stay (keptSettings, keptPaneFields).
+	OldCopy bool
+}
+
+// PatchBy is Patch from this sender. Beside whole keys the patch can have "settingsChanged", "panesChanged"
+// and "layoutsFrom", which say what changed in a key and are not stored (see keySettingsChanged).
+func (s *Store) PatchBy(by Sender, patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if !json.Valid(v) {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
-	if err := s.patch(origin, layout, patch, drawingsRev); err != nil {
+	if err := s.patch(by, patch); err != nil {
 		return err
 	}
 	s.tell()
 	return nil
 }
 
-// patch is PatchFromIf without telling the subscribers. rev is its revision, or empty.
-func (s *Store) patch(origin, layout string, patch map[string]json.RawMessage, rev string) error {
+// patch is PatchBy without telling the subscribers.
+func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
+	origin, rev := by.Origin, by.DrawingsRev
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.mu.Lock()
@@ -296,7 +314,7 @@ func (s *Store) patch(origin, layout string, patch map[string]json.RawMessage, r
 	}
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
-	values, written, err := resolve(parts, layout, patch)
+	values, written, err := resolve(parts, by, patch)
 	if err != nil {
 		return err
 	}
@@ -323,7 +341,7 @@ func (s *Store) patch(origin, layout string, patch map[string]json.RawMessage, r
 		// An Update changed something during the write. The patch is for the state as it is now: its
 		// drawings and layouts are merged into the ones there are, and the mirror is of the layouts now.
 		// The file follows when that Update's timer ends.
-		if values, written, err = resolve(s.parts, layout, patch); err != nil {
+		if values, written, err = resolve(s.parts, by, patch); err != nil {
 			return s.unwrite(err) // the sender's layout is gone since
 		}
 	}
@@ -434,8 +452,9 @@ var mirrorInputs = append([]string{"layouts", "layoutId", "settings"}, mirrorKey
 // A patch that gives a state its first layouts doesn't lose the charts that the top-level keys had: unless
 // its layoutId names one of the layouts, as the app's own migration does, they become a layout of their
 // own, which is the open one (adoptCharts).
-func resolve(parts map[string]json.RawMessage, layout string, patch map[string]json.RawMessage) (*State, map[string]json.RawMessage, error) {
+func resolve(parts map[string]json.RawMessage, by Sender, patch map[string]json.RawMessage) (*State, map[string]json.RawMessage, error) {
 	st := &State{}
+	layout := by.Layout
 	_, sent := patch["layouts"]
 	mirrored := parts["layouts"] != nil || sent
 	if mirrored {
@@ -452,25 +471,69 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 	if !had && sent {
 		charts, adopt = ChartsLayout(st, NowMS())
 	}
-	// What goes into the sender's layout instead of the top level.
-	p, browser := patch, map[string]json.RawMessage{}
-	if st.HasLayouts() && !sent {
-		for _, k := range mirrorKeys {
-			if v, ok := patch[k]; ok {
-				browser[k] = v
-			}
+	// p is the patch as whole keys: the settings with what changed in them, and what an old copy must not
+	// take back put back (see keptSettings).
+	p := maps.Clone(patch)
+	delete(p, keySettingsChanged)
+	delete(p, keyPanesChanged)
+	settings, whole := p["settings"]
+	if whole && by.OldCopy {
+		settings = keepMembers(settings, parts["settings"], keptSettings)
+		p["settings"] = settings
+	}
+	if changed, ok := patch[keySettingsChanged]; ok {
+		if !whole {
+			settings = parts["settings"]
 		}
+		if now := changeMembers(settings, changed); now != nil {
+			p["settings"] = now
+		}
+	}
+	// What goes into the sender's layout instead of the top level.
+	browser := map[string]json.RawMessage{}
+	for _, k := range append([]string{keyPanesChanged}, mirrorKeys...) {
+		if v, ok := patch[k]; ok {
+			browser[k] = v
+		}
+	}
+	switch {
+	case had && !sent:
 		_, has := st.Layouts.Get(layout)
 		if len(browser) > 0 && (layout == "" || !has) {
 			return nil, nil, ErrStaleLayout
 		}
-		if v, ok := patch["settings"]; ok && layout != "" && has {
-			browser["settings"] = v
+		if layout != "" && has {
+			// Its two sync switches are its layout's: the ones it changed, or of whole settings the ones
+			// that differ from the layout's.
+			if v, ok := patch[keySettingsChanged]; ok {
+				browser["settings"] = v
+			} else if v, ok := patch["settings"]; ok {
+				browser["settings"] = v
+			}
 		}
-		p = maps.Clone(patch)
 		for _, k := range mirrorKeys {
 			delete(p, k)
 		}
+	case !had && !sent && len(browser) > 0 && layout != "":
+		// The sender loaded a layout, and the state has none any more: the last one was deleted, and the
+		// charts that stayed in the top-level keys aren't the sender's.
+		return nil, nil, ErrStaleLayout
+	default:
+		// The charts are the top-level ones, or the patch has layouts and the mirror is derived from those.
+		panes, whole := p["panes"]
+		if whole && by.OldCopy {
+			panes = keepPaneFields(panes, parts["panes"])
+			p["panes"] = panes
+		}
+		if changed, ok := patch[keyPanesChanged]; ok {
+			if !whole {
+				panes = parts["panes"]
+			}
+			if now := changePanes(panes, changed); now != nil {
+				p["panes"] = now
+			}
+		}
+		clear(browser)
 	}
 	st.merge(func(key string) json.RawMessage { return parts[key] }, p)
 	if adopt && st.HasLayouts() {
@@ -478,7 +541,7 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 	}
 	if len(browser) > 0 {
 		autosave := st.Settings == nil || st.Settings.Autosave == nil || *st.Settings.Autosave
-		if l, ok := st.Layouts.Get(layout); ok && applyBrowser(&l, browser, autosave) {
+		if l, ok := st.Layouts.Get(layout); ok && applyBrowser(&l, browser, autosave, by.OldCopy) {
 			st.Layouts.Set(layout, l)
 		}
 	}
@@ -496,7 +559,9 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 	now := partsOf(encoded)
 	written := map[string]json.RawMessage{}
 	for k := range p {
-		written[k] = now[k]
+		if k != keyLayoutsFrom {
+			written[k] = now[k]
+		}
 	}
 	if mirrored {
 		for _, k := range mirrorInputs {

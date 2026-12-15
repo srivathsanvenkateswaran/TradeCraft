@@ -141,7 +141,11 @@ func GridOfBrowser(b string) (grid string, splits []float64) {
 //
 // Panes that the layout has beyond the ones the browser sent stay, after them: the browser shows as many
 // charts as its grid has, and saves only those.
-func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bool {
+//
+// The patch has its charts whole, under "panes", or the fields that changed in them, under "panesChanged"
+// (changePanes). Whole charts from a sender with an old copy keep what today's browser never edits as the
+// layout has it (keptPaneFields).
+func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave, oldCopy bool) bool {
 	c := l.clone()
 	if autosave {
 		c.SaveDraft()
@@ -158,10 +162,26 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 	}
 	if v, ok := patch["panes"]; ok {
 		if panes, ok := listCodec(recordCodec[Pane]()).read(v); ok {
+			for i := range panes {
+				if oldCopy && i < len(w.Panes) {
+					had := w.Panes[i].clone()
+					panes[i].Drawings, panes[i].Heights, panes[i].CompareOpts, panes[i].SyncGroup = had.Drawings, had.Heights, had.CompareOpts, had.SyncGroup
+				}
+			}
 			if len(panes) < len(w.Panes) {
 				panes = append(panes, w.Panes[len(panes):]...)
 			}
 			w.Panes = panes
+		}
+	}
+	if v, ok := patch[keyPanesChanged]; ok {
+		list := listCodec(recordCodec[Pane]())
+		was := &writer{}
+		list.write(was, w.Panes)
+		if now := changePanes(was.b, v); was.err == nil && !bytes.Equal(now, was.b) {
+			if panes, ok := list.read(now); ok {
+				w.Panes = panes
+			}
 		}
 	}
 	if v, ok := patch["active"]; ok {
@@ -318,7 +338,7 @@ func SettleMirror(s *State, open string, had bool, before func(key string) json.
 	}
 	if len(edit) > 0 {
 		autosave := s.Settings == nil || s.Settings.Autosave == nil || *s.Settings.Autosave
-		if l, ok := s.Layouts.Get(open); ok && applyBrowser(&l, edit, autosave) {
+		if l, ok := s.Layouts.Get(open); ok && applyBrowser(&l, edit, autosave, false) {
 			s.Layouts.Set(open, l)
 		}
 	}

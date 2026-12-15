@@ -32,6 +32,19 @@ import (
 // header X-TradeCraft-Layout: they go into that layout (see state.Store.PatchFrom). Without the header, or
 // with a layout that is gone, such a patch is refused with 409 and { error, staleLayout: true }.
 //
+// A patch can say what changed in a key instead of sending it whole (see state.Store.PatchBy):
+//
+//	"settingsChanged": {"theme":"light","bars":null}   members of "settings"; null removes one
+//	"panesChanged":    {"0":{"tf":"4h","log":null}}    by chart index, fields of a chart in "panes"
+//	"layoutsFrom":     {"<id>":[<layout>, ...]}        what a layout under "layouts" is an edit of: the
+//	                                                   stored one is merged with it, not replaced
+//
+// Today's browser version sends the first two, and so never takes back what the desktop app put into the
+// settings or a chart since its tab was loaded. A tab from before them still sends "settings" and "panes"
+// whole and without x-tc-client. From such a sender the stored autosave and drawingsSync stay, and each
+// chart's drawings, heights, compareOpts and syncGroup: that browser never edits them, so what it sends for
+// them is only as old as its tab.
+//
 // Every change, whoever made it, is a "state" event on /api/events: { origin, keys }, with
 // ids: { layouts: [...] } when layouts changed. A refused patch changes nothing and is none.
 func init() {
@@ -60,7 +73,11 @@ func init() {
 			if err := ReadBody(r, 20e6, &patch); err != nil {
 				return nil, err
 			}
-			err := s.state.PatchFromIf(originOf(r), layoutOf(r), patch, r.URL.Query().Get("drawingsRev"))
+			// A sender that gives its id is a page that follows the state's events and has what others
+			// changed. One that doesn't, today's browser version, read the state when its tab was loaded.
+			by := state.Sender{Origin: originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
+				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client"))}
+			err := s.state.PatchBy(by, patch)
 			if errors.Is(err, state.ErrDrawingsChanged) {
 				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
 			}
