@@ -145,7 +145,7 @@ func TestStarringAnInterval(t *testing.T) {
 	if _, ok := ts.w.FindButton("1m"); ok || ts.tfItem(t, "1m").On {
 		t.Error("1m still has a button or a filled star")
 	}
-	if r := button(t, ts.w, "5m"); r.Min.X != 197 {
+	if r := button(t, ts.w, "5m"); r.Min.X != 235 {
 		t.Errorf("5m is at %v, want first", r)
 	}
 	// A star that a browser tab takes away goes from the open menu too.

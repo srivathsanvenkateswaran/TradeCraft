@@ -127,6 +127,7 @@ func (s *Shell) closeSlot(sl *slot) {
 		s.loads.Stop()
 		s.stopStudies()
 		s.older.stop()
+		s.stopCompares()
 		s.stopReplayPages()
 		s.chart.Close()
 	})
@@ -222,6 +223,10 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 	}
 	if s.picker.slot == sl && s.picker.dialog.IsOpen(&s.host) {
 		s.picker.dialog.Close(&s.host)
+	}
+	if st := &s.cmpSettings; st.open && st.slot == sl {
+		st.cancelled = true
+		st.dialog.Close(&s.host)
 	}
 	if sl == s.cur() {
 		s.within(sl, func() { s.closeDrawSettings(false) })

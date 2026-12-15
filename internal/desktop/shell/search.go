@@ -124,6 +124,13 @@ type search struct {
 	clear  kit.Area
 
 	pick func(symbol string) // nil: setSymbol
+	// compare is whether the dialog is Compare's (comparedialog.go): its own size, no foot, a row that shows
+	// three pills under the pointer and a list of recent symbols and defaults while the field is empty. pills
+	// are the three buttons of the row under the pointer, in the order of chart.CompareScale.
+	compare bool
+	pills   [3]kit.Area
+	// startFor is what the empty field's list was made from (startKey).
+	startFor string
 	// keep is whether the dialog stays open after a pick, for the next one, as the watchlist's Add symbol
 	// does. has, when set, is whether a symbol is there already, where the picks go: its row says so.
 	keep bool
@@ -152,7 +159,7 @@ func (s *Shell) initSearch() {
 	q := &s.search
 	q.runs.Timeout, q.runs.Wake = searchTimeout, s.cfg.Wake
 	q.dialog = kit.Dialog{
-		HideTitle: true, Fitted: true, Margin: searchMargin, Fit: searchSize,
+		HideTitle: true, Fitted: true, Margin: searchMargin, Fit: s.searchSize,
 		Body: s.layoutSearch, Left: s.layoutSearchHint,
 		// However it closes (a pick, Esc, a click outside), the search in flight stops: it would wake the
 		// window for nothing.
@@ -173,6 +180,9 @@ func (s *Shell) initSearch() {
 func (s *Shell) openSearch(title, initial string, pick func(symbol string), from kit.Anchor) {
 	q := &s.search
 	q.pick, q.keep, q.has, q.slot = pick, false, nil, s.slot
+	q.compare, q.startFor = false, ""
+	q.field.Placeholder = searchPlaceholder
+	q.dialog.Left, q.dialog.Flush = s.layoutSearchHint, false
 	q.results, q.resultsFor, q.list.Selected = nil, "", -1
 	q.runs.Stop()
 	q.field.SetText(initial)
@@ -317,9 +327,16 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 		q.now, q.due = false, gtx.Now
 	}
 	text := strings.TrimSpace(q.field.Text())
-	if text == "" {
+	switch {
+	case text == "" && q.compare:
+		q.runs.Stop()
+		q.due = time.Time{}
+		s.compareStart() // the recent compares and the defaults, as long as the field is empty
+	case text == "":
 		q.runs.Stop()
 		q.due, q.results, q.resultsFor, q.list.Selected = time.Time{}, nil, "", -1
+	case q.startFor != "":
+		q.startFor, q.results, q.resultsFor = "", nil, "" // what was typed over the empty field's list
 	}
 	if !q.due.IsZero() {
 		if gtx.Now.Before(q.due) {
@@ -349,8 +366,15 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 	}
 }
 
-// searchSize is the card's size in a window of window px: tradingview.com's two sizes.
-func searchSize(gtx layout.Context, window image.Point) image.Point {
+// searchSize is the card's size in a window of window px: tradingview.com's two sizes, and Compare's 840 × 565
+// (as wide as the small card in a narrow window).
+func (s *Shell) searchSize(gtx layout.Context, window image.Point) image.Point {
+	if s.search.compare {
+		if window.X <= gtx.Dp(searchNarrow) {
+			return image.Pt(gtx.Dp(searchSmallW), gtx.Dp(compareHeight))
+		}
+		return image.Pt(gtx.Dp(searchWidth), gtx.Dp(compareHeight))
+	}
 	if window.X <= gtx.Dp(searchNarrow) {
 		return image.Pt(gtx.Dp(searchSmallW), gtx.Dp(searchSmallH))
 	}
@@ -375,13 +399,16 @@ func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
 	s.layoutSearchField(gtx, field, cols)
 
 	top := field.Max.Y + dp(searchFieldBottom) + dp(searchListGap) + dp(searchListTop)
+	if q.compare && q.startFor != "" {
+		top += s.layoutCompareHeading(gtx, top)
+	}
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-top))}
 	lth := *th
 	lth.Hover = theme.ForLinearBlend(cols.row, th.Panel) // TradingView's rows have a fill of their own
 	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 	q.list.Layout(lgtx, &lth, q.rows(), func(gtx layout.Context, i int, st kit.RowState) layout.Dimensions {
-		return s.layoutSearchRow(gtx, i, cols)
+		return s.layoutSearchRow(gtx, i, cols, st)
 	})
 	t.Pop()
 	return layout.Dimensions{Size: size}
@@ -431,7 +458,7 @@ func (s *Shell) layoutSearchField(gtx layout.Context, r image.Rectangle, cols se
 
 // layoutSearchRow draws row i of the list: a result, or the row that opens the typed text. The list gives
 // it the row less searchRowPad at each side.
-func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) layout.Dimensions {
+func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours, st kit.RowState) layout.Dimensions {
 	q, th := &s.search, s.th
 	dp := gtx.Dp
 	size := gtx.Constraints.Max
@@ -464,9 +491,16 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) l
 	}
 
 	// While the dialog adds symbols, a row ends with a plus in a box, as on tradingview.com, or with a tick
-	// when the symbol is there already.
+	// when the symbol is there already. Compare's rows have a tick for the ones there, and three pills for
+	// the others under the pointer (comparedialog.go).
 	room := size.X
-	if q.has != nil {
+	full := size
+	taken := q.compare && q.has != nil && q.has(r.ID)
+	if taken {
+		size.X -= dp(searchAddBox) + dp(searchAddGap) // the tick's place, after the exchange
+		room = size.X
+	}
+	if q.has != nil && !q.compare {
 		box := dp(searchAddBox)
 		icon, col := icons.Plus, th.Strong
 		if q.has(r.ID) {
@@ -493,6 +527,9 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) l
 	col := th.Text
 	if query != "" && strings.Contains(strings.ToUpper(tk), strings.ToUpper(query)) {
 		col = th.Accent
+	}
+	if taken { // the chart's own symbol and those compared already are greyed
+		col = th.Muted
 	}
 	at(0, tickerY, func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, tk, kit.Large, col) }, room)
 
@@ -523,7 +560,10 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) l
 			return th.Label(gtx, badge, kit.Badge, cols.badgeText)
 		}, bw)
 	}
-	return layout.Dimensions{Size: size}
+	if q.compare {
+		s.layoutComparePills(gtx, r.ID, full, st.Hovered, taken)
+	}
+	return layout.Dimensions{Size: full}
 }
 
 // matchIn is where q first is in s, ignoring case, in runes from to before to; 0 and 0 when it isn't.

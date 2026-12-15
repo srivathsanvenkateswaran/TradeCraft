@@ -15,6 +15,21 @@ import (
 // price pane, in one update. An indicator added or removed writes nothing; the next drag writes the panes the
 // chart has then.
 
+// compareOwner is whether a pane's owner, as PaneOwners names it, is a compare's pane: the chart names it with
+// a prefix that no indicator's uid has. The pane keeps the share the chart gives it, and none is written.
+func compareOwner(o string) bool { return strings.HasPrefix(o, "\x00compare:") }
+
+// nonCompare is how many of the panes whose owners are own are not a compare's.
+func nonCompare(own []string) int {
+	n := 0
+	for _, o := range own {
+		if !compareOwner(o) {
+			n++
+		}
+	}
+	return n
+}
+
 // paneHeights is what a slot is to give its chart of the layout's heights.
 type paneHeights struct {
 	byOwner map[string]float64 // the object form
@@ -68,11 +83,17 @@ func (s *Shell) giveHeights() {
 				next[i] = x
 			}
 		}
-	case len(h.list) == len(next):
-		for i, x := range h.list {
-			if x > 0 {
+	case len(h.list) == nonCompare(own):
+		// By place among the panes that aren't a compare's: a list from the browser knows no compare panes.
+		j := 0
+		for i, o := range own {
+			if compareOwner(o) || i >= len(next) {
+				continue
+			}
+			if x := h.list[j]; x > 0 {
 				next[i] = x
 			}
+			j++
 		}
 	}
 	if !slices.Equal(next, w) {
@@ -91,7 +112,7 @@ func (h *paneHeights) ready(own []string, inds []state.Indicator) bool {
 		}
 	}
 	if len(h.byOwner) == 0 {
-		return len(h.list) == len(own)
+		return len(h.list) == nonCompare(own)
 	}
 	for k := range h.byOwner {
 		if k == "" || slices.Contains(own, k) {
@@ -112,15 +133,11 @@ func (h *paneHeights) ready(own []string, inds []state.Indicator) bool {
 func (s *Shell) saveHeights() {
 	w, own := s.chart.PaneWeights(), s.chart.PaneOwners()
 	by := state.NewOrdered[float64]()
-	for i, o := range own {
-		if i < len(w) {
-			by.Set(o, w[i])
-		}
-	}
 	h := &s.slot.heights
 	h.byOwner, h.list, h.due = map[string]float64{}, nil, false
 	for i, o := range own {
-		if i < len(w) {
+		if i < len(w) && !compareOwner(o) { // a compare's pane isn't an indicator's: its owner is never saved
+			by.Set(o, w[i])
 			h.byOwner[o] = w[i]
 		}
 	}

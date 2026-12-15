@@ -52,6 +52,7 @@ type loaded struct {
 // The load waits its turn in the window's queue (loadqueue.go), which runs four at once.
 func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
+	defer s.retryCompares() // a compare that failed is tried again with the chart's own load
 	utc := s.shown.UTC
 	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
 	if s.slot == s.cur() {

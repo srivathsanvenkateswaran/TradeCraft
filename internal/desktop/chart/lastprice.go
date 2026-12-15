@@ -42,9 +42,11 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 		volume, volCol = c.volumeLabel(f)
 	}
 	if counting {
-		c.counting = true
 		below = f.countdownHeight()
-		c.askFrame(gtx, gtx.Now.Truncate(time.Second).Add(time.Second))
+		if !c.SymbolLabels { // the name chip doesn't tick
+			c.counting = true
+			c.askFrame(gtx, gtx.Now.Truncate(time.Second).Add(time.Second))
+		}
 	}
 	// The indicators' tags and the volume's give way to the last price, and to each other.
 	b := &c.batch
@@ -71,12 +73,24 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 // or the price is above or below the plot. With the types that are rebuilt it is the raw bar's close
 // that counts. Kagi and point & figure never have one, as on TradingView. Neither has a plot that is too
 // low for both rows, where it would push the price out.
+//
+// With SymbolLabels on the row has the series' symbol name instead, the chip that the labels of the compares
+// have beside it, as long as the last price shows; it needs no frame at each second.
 func (c *Chart) countdown(f *frame) (string, bool) {
-	if c.replay != nil || c.disp.typ == Kagi || c.disp.typ == PointFigure || f.plot.Dy() < f.tagRows(0)+f.px(countdownRow) {
+	if c.disp.typ == Kagi || c.disp.typ == PointFigure || f.plot.Dy() < f.tagRows(0)+f.px(countdownRow) {
 		return "", false
 	}
 	i := len(c.disp.bars) - 1
 	if i < 0 || f.tagIdx != i || !f.labelShows(f.ps.Y(c.disp.bars[i].Close), f.countdownHeight()) {
+		return "", false
+	}
+	if c.SymbolLabels && c.data != nil {
+		if name := compareName(c.data.Symbol); name != "" {
+			return name, true
+		}
+		return "", false // labels on and no name: nothing to say in the row
+	}
+	if c.replay != nil {
 		return "", false
 	}
 	return scale.Countdown(f.now, c.data.Bars[len(c.data.Bars)-1].Time, c.tf)

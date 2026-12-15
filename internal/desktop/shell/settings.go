@@ -516,4 +516,5 @@ func (s *Shell) applyLook(v view) {
 	s.chart.Margins = chart.Margins{Top: float64(v.MarginTop) / 100, Bottom: float64(v.MarginBottom) / 100}
 	s.chart.NoVertGrid, s.chart.NoHorzGrid = !v.VertGrid, !v.HorzGrid
 	s.chart.LegendVolume = v.LegendVolume
+	s.chart.SymbolLabels = v.SymbolLabels
 }

@@ -22,17 +22,32 @@ type loadQueue struct {
 	wake    func()
 }
 
-// queuedLoad is a load waiting its turn: the slot's id and what starts it.
+// queuedLoad is a load waiting its turn: the slot's id and what starts it. A compare's load has the symbol
+// it is for in compare, and waits behind every chart's.
 type queuedLoad struct {
-	slot  uint64
-	start func()
+	slot    uint64
+	compare string
+	isCmp   bool
+	start   func()
 }
 
-// want queues start, a load of slot sl, in the place of one it had waiting, and starts what may start.
+// want queues start, a chart load of slot sl, in the place of one it had waiting, and starts what may start.
 func (q *loadQueue) want(s *Shell, sl *slot, start func()) {
+	q.add(s, queuedLoad{slot: sl.id, start: start})
+}
+
+// wantCompare queues start, the load of compare symbol sym of slot sl, in the place of one for the same
+// symbol, behind the charts' loads.
+func (q *loadQueue) wantCompare(s *Shell, sl *slot, sym string, start func()) {
+	q.add(s, queuedLoad{slot: sl.id, compare: sym, isCmp: true, start: start})
+}
+
+func (q *loadQueue) add(s *Shell, l queuedLoad) {
 	q.mu.Lock()
-	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
-	q.waiting = append(q.waiting, queuedLoad{sl.id, start})
+	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool {
+		return w.slot == l.slot && w.isCmp == l.isCmp && w.compare == l.compare
+	})
+	q.waiting = append(q.waiting, l)
 	held := q.held
 	q.mu.Unlock()
 	if !held {
@@ -40,18 +55,39 @@ func (q *loadQueue) want(s *Shell, sl *slot, start func()) {
 	}
 }
 
-// drop forgets sl's waiting load: its chart is gone, or loads something else.
+// drop forgets sl's waiting loads: its chart is gone, or loads something else.
 func (q *loadQueue) drop(sl *slot) {
 	q.mu.Lock()
 	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
 	q.mu.Unlock()
 }
 
-// waits is whether sl has a load waiting its turn.
+// dropCompare forgets the waiting load of compare symbol sym of sl.
+func (q *loadQueue) dropCompare(sl *slot, sym string) {
+	q.mu.Lock()
+	q.waiting = slices.DeleteFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && w.isCmp && w.compare == sym })
+	q.mu.Unlock()
+}
+
+// waits is whether sl has a chart load waiting its turn.
 func (q *loadQueue) waits(sl *slot) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id })
+	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && !w.isCmp })
+}
+
+// waitsCompare is whether sl has a compare load waiting its turn.
+func (q *loadQueue) waitsCompare(sl *slot) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.ContainsFunc(q.waiting, func(w queuedLoad) bool { return w.slot == sl.id && w.isCmp })
+}
+
+// waitsAny is whether any load waits its turn.
+func (q *loadQueue) waitsAny() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.waiting) > 0
 }
 
 // inFlight is how many loads are running.
@@ -98,6 +134,7 @@ func (q *loadQueue) pump(s *Shell) {
 			q.mu.Unlock()
 			return
 		}
+		// The charts' loads first, then the compares': by the slot's place, the active slot's first.
 		best, bestRank := -1, 0
 		for i, w := range q.waiting {
 			rank := slices.IndexFunc(s.slots, func(sl *slot) bool { return sl.id == w.slot })
@@ -106,6 +143,9 @@ func (q *loadQueue) pump(s *Shell) {
 				rank = 1 << 30 // gone: dropped below
 			case rank == s.active:
 				rank = -1
+			}
+			if w.isCmp && rank != 1<<30 {
+				rank += 1 << 20 // behind every chart's
 			}
 			if best < 0 || rank < bestRank {
 				best, bestRank = i, rank
