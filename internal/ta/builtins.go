@@ -270,12 +270,13 @@ func builtins() []Def {
 				if anchor == "" {
 					anchor = "day"
 				}
+				days := daysOf(bars, p.On())
 				var key int64
 				haveKey, start := false, 0
 				pv, v := 0.0, 0.0
 				breaks := make([]bool, len(bars))
 				val := barsf(bars, func(i int, b series.Candle) float64 {
-					k := periodNum(b.Time, anchor)
+					k := days.period(b.Time, anchor)
 					if !haveKey || k != key {
 						breaks[i] = sessionBreak(haveKey, start, i) // new session: don't join it to yesterday's line
 						key, haveKey, start = k, true, i
@@ -319,12 +320,13 @@ func builtins() []Def {
 				// Plain average of ohlc4 since the period began, volume ignored. Starts over at each new period.
 				s := Source(bars, "ohlc4")
 				anchor := p.String("anchor")
+				days := daysOf(bars, p.On())
 				var key int64
 				haveKey, start := false, 0
 				total, count := 0.0, 0.0
 				breaks := make([]bool, len(bars))
 				val := barsf(bars, func(i int, b series.Candle) float64 {
-					k := periodNum(b.Time, anchor)
+					k := days.period(b.Time, anchor)
 					if !haveKey || k != key {
 						breaks[i] = sessionBreak(haveKey, start, i)
 						key, haveKey, start = k, true, i
@@ -1122,7 +1124,7 @@ func builtins() []Def {
 				lineW("s4", "S4", "#26a69a", 1), lineW("s5", "S5", "#26a69a", 1),
 			},
 			Calc: func(bars []series.Candle, p Params) (*Result, error) {
-				return pivotsOf(bars, p.String("type"), p.String("period"), stepOf(bars, p)), nil
+				return pivotsOf(bars, p.String("type"), p.String("period"), stepOf(bars, p), p.On()), nil
 			},
 		},
 		{
@@ -1521,9 +1523,10 @@ func pdhlCalc(bars []series.Candle, p Params) (*Result, error) {
 	type hl struct{ h, l float64 }
 	var key int64
 	var cur, prev hl
+	days := daysOf(bars, p.On())
 	haveKey, haveCur, havePrev := false, false, false
 	for i, b := range bars {
-		k := periodNum(b.Time, period)
+		k := days.period(b.Time, period)
 		if !haveKey || k != key {
 			prev, havePrev = cur, haveCur
 			cur, haveCur = hl{b.High, b.Low}, true

@@ -1,0 +1,16 @@
+# The landing page's pictures of TradeCraft. Each is the app's own window, drawn without a screen from
+# the generated bars (internal/desktop/chart/fixture) as the symbol DEMO by TestSiteShots
+# (internal/desktop/shell/siteshots_test.go), at 2 device pixels per point. Draw them again with
+#     build/golden/run.sh -shots site/img
+# The .jpg files are the same pictures at JPEG quality 85.
+# Drawn on darwin/arm64.
+#
+# SHA-256, file, what it shows
+47b42b0d93790e3b1a614c793b0170bf6811213263755e68491591df7dcccc81  app-dark.png  one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark
+bef45d279dc682637a62709a8d190cb345c5aef09f5f3c7d8a6fbf488a403263  app-dark.jpg  one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark
+b9e465421f61028c1598864ee7f792f9379288f2e428525902531345329db2be  app-light.png  the same in the light theme
+e7e9afeb59b9350d23a62613a2f60c7620d20ffb680069af98a25177769e6f2b  app-light.jpg  the same in the light theme
+e0deae1e532da5af2f16729bd9bf63fa94a9b56b3cd765db51a2b7251e4e5b35  layout-dark.png  four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark
+5dd093dc118c156e52927ba8f7d49effedf4c30a1345dc4e52306354b7739009  layout-dark.jpg  four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark
+5bbf8625eae37747878c19d27eebeeb3685169bd3934d21f302470b38cb49e38  web.png  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame
+a6abf5ee8ddfc24116cd2f072b2f5ae26cde2a4947a88ded36634c96a7be0267  web.jpg  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame

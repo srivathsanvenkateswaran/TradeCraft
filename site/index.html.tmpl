@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>TradeCraft: charts, indicators and drawing tools on your own computer</title>
+<meta name="description" content="TradeCraft is a free, open-source charting app for macOS, Windows and Linux. It runs on your own computer, with no account and no subscription.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TradeCraft">
+<meta property="og:description" content="Charts, indicators and drawing tools on your own computer. Free and open source.">
+<meta property="og:url" content="{{.Pages}}">
+<meta property="og:image" content="{{.Pages}}img/app-dark.jpg">
+<link rel="canonical" href="{{.Pages}}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="pick.js"></script>
+</head>
+<body>
+{{- define "logo"}}<svg class="logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="tile" width="32" height="32" rx="7"/><g class="glyph"><rect x="6" y="6" width="20" height="4.5" rx="1.5"/><rect x="15" y="9" width="2" height="18" rx="1"/><rect x="12" y="14" width="8" height="8" rx="1.5"/></g></svg>{{end}}
+{{- define "arrow"}}<svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16.5h12"/></svg>{{end}}
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="TradeCraft, to the top of the page">{{template "logo"}}<span>TradeCraft</span></a>
+    <nav aria-label="On this page">
+      {{if .Release}}<a href="#downloads">Download</a>{{else}}<a href="#source">Build it</a>{{end}}
+      <a class="wide-only" href="#web">Web version</a>
+      <a class="wide-only" href="#self-host">Self-host</a>
+      <a href="{{.Repo}}">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="wrap">
+    {{if .Release}}<a class="pill" href="{{.ReleaseURL}}"><span class="dot"></span>Version {{.Release.Version}} is out</a>
+    {{- else}}<span class="pill"><span class="dot"></span>The first release is on its way</span>{{end}}
+    <h1>Charts, indicators and drawing tools on your own computer.</h1>
+    <p class="lead">Free and open source. No account, no subscription.</p>
+
+    {{if .Release}}
+    <div class="picks" data-picks>
+      {{range .Choices}}
+      <div class="choice" data-choice="package" data-os="{{.OS}}" data-arch="{{.Arch}}" hidden>
+        <a class="button" href="{{.File.URL}}">{{template "arrow"}}{{.Button}}</a>
+        <p class="meta">{{.Meta}}</p>
+        {{with .Others}}<p class="others">Also as {{range $i, $l := .}}{{if $i}}, {{end}}<a href="{{$l.URL}}">{{$l.Label}}</a>{{end}}</p>{{end}}
+        {{with .Needs}}<p class="fine">{{.}}</p>{{end}}
+        {{with .Note}}<p class="note">{{.}}</p>{{end}}
+      </div>
+      {{end}}
+      {{range .Missing}}
+      <div class="choice" data-choice="missing" data-missing="{{.OS}}" hidden>
+        <a class="button" href="#downloads">See all downloads</a>
+        <p class="meta">This release has no desktop app for {{.System}} yet.{{if .Server}} The server in the list runs TradeCraft in your browser on {{.System}}.{{end}}</p>
+      </div>
+      {{end}}
+      <div class="choice" data-choice="none" data-missing="any" hidden>
+        <p class="meta strong">TradeCraft runs on a computer{{with .Systems}}: {{.}}{{end}}. Open this page there to download it.</p>
+        <a class="button quiet" href="#downloads">See all downloads</a>
+      </div>
+      <div class="choice" data-choice="all">
+        <a class="button" href="#downloads">{{template "arrow"}}Download TradeCraft</a>
+        <p class="meta">Version {{.Release.Version}}{{with .Systems}} for {{.}}{{end}}</p>
+      </div>
+    </div>
+    <p class="after"><a href="#downloads">All downloads</a><span aria-hidden="true"> · </span><a href="#web">Use it in a browser</a></p>
+    {{else}}
+    <div class="picks">
+      <div class="choice">
+        <a class="button" href="#source">Build it from source</a>
+        <p class="meta">Installers for macOS, Windows and Linux come with the first release. Until then one command builds and starts TradeCraft.</p>
+      </div>
+    </div>
+    {{end}}
+  </div>
+
+  <div class="wrap wide">
+    <figure class="shot">
+      <picture>
+        <source srcset="img/app-light.png" media="(prefers-color-scheme: light)">
+        <img src="img/app-dark.png" width="2880" height="1800" alt="TradeCraft's window: a candlestick chart of the symbol DEMO with volume, a moving average, an RSI pane, a trend line and a Fib retracement, and the watchlist on the right.">
+      </picture>
+    </figure>
+    <p class="caption">The app on generated bars. The DEMO symbols are not real markets.</p>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <h2>What's in it</h2>
+    {{- /* A card's line of the class "where" says that its feature is in the browser version the app serves
+           and not yet in the desktop window (README, "Limits"). Take the line out of a card when the
+           window gets the feature; nothing else of the card changes. */}}
+    <ul class="cards">
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3m0 9v6M17 3v6m0 8v4"/><rect x="4.5" y="6" width="5" height="9" rx="1"/><rect x="14.5" y="9" width="5" height="8" rx="1"/></svg>
+        <h3>Charts</h3>
+        <p>15 chart types, from candles and Heikin Ashi to Renko and point &amp; figure, on any interval from one minute to a month.</p>
+      </li>
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c3 0 3-8 6-8s3 9 6 9 3-6 6-6"/><path d="M3 21h18"/></svg>
+        <h3>Indicators</h3>
+        <p>89 built in, with no limit on how many a chart holds, and your own, written in JavaScript.</p>
+      </li>
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 18.5 13-13"/><circle cx="4.5" cy="19.5" r="1.8"/><circle cx="19.5" cy="4.5" r="1.8"/></svg>
+        <h3>Drawing tools</h3>
+        <p>Trend lines, channels, Fib retracements, long and short positions and notes, with a magnet and undo for every change.</p>
+      </li>
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+        <h3>Alerts</h3>
+        <p>On a price, an indicator or a line you drew. Your computer checks them and tells you with a notification, a sound or a webhook.</p>
+        <p class="where">Today in the browser version the app serves, at <code>http://localhost:3777</code>. The desktop window gets alerts in a later release.</p>
+      </li>
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.2"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.2"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.2"/></svg>
+        <h3>Strategy tester, screener and heatmap</h3>
+        <p>Test rules against history with fees and slippage, filter stocks and crypto by a technical condition, and see a market at a glance.</p>
+        <p class="where">Today in the browser version the app serves, at <code>http://localhost:3777</code>. The desktop window gets them in a later release.</p>
+      </li>
+      <li>
+        <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
+        <h3>Bar replay and paper trading</h3>
+        <p>Play any chart forward from a past bar, one step at a time or at your own speed, and practise with market, limit and stop orders on a paper account.</p>
+        <p class="where">Paper trading is today in the browser version the app serves, at <code>http://localhost:3777</code>. The desktop window gets it in a later release.</p>
+      </li>
+    </ul>
+    <figure class="shot second app-dark">
+      <img src="img/layout-dark.png" width="2880" height="1800" loading="lazy" alt="Four charts of one symbol in one window, on the 1 hour, 2 hour, 4 hour and daily intervals, as candles, Heikin Ashi, an area and hollow candles.">
+    </figure>
+    <p class="caption">Up to 16 charts in a window, with named layouts and compare, and tabs and windows in the desktop app.</p>
+  </div>
+</section>
+
+<section id="data" class="band">
+  <div class="wrap split">
+    <div>
+      <h2>Free data, and your own keys</h2>
+      <p>TradeCraft works with no account and no keys. Crypto prices stream live from public exchange feeds. Stocks, indices, forex and futures come from free public sources: some are delayed by minutes, some are end-of-day. The README lists which source is delayed by how much.</p>
+      <p>A free key from a data provider adds more, such as live US stock prices from one exchange or a broker's own forex prices. You enter a key on your own computer. It stays there, in the operating system's credential store, and is sent only to the provider it belongs to.</p>
+      <p><a href="{{.Repo}}#where-the-data-comes-from">Where the data comes from</a><span aria-hidden="true"> · </span><a href="{{.Repo}}#your-own-data-feed-optional">Adding a key</a></p>
+    </div>
+    <dl class="facts">
+      <div><dt>Crypto</dt><dd>Live, with no key</dd></div>
+      <div><dt>Stocks, indices, forex, futures</dt><dd>Free sources, some delayed</dd></div>
+      <div><dt>With a free key</dt><dd>Live US stock prices from one exchange, and more</dd></div>
+      <div><dt>Your watchlists, drawings and alerts</dt><dd>Plain files on your computer</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="web">
+  <div class="wrap">
+    <h2>The same app in your browser</h2>
+    <p class="narrow">The desktop app also serves the same interface to your browser while it runs, at <code>http://localhost:3777/app</code>, or at the next free port.</p>
+    <figure class="browser app-dark">
+      <div class="chrome" aria-hidden="true"><span class="lights"><i></i><i></i><i></i></span><span class="address">localhost:3777/app</span></div>
+      <img src="img/web.png" width="2560" height="1600" loading="lazy" alt="The same chart, indicators and watchlist in a browser tab.">
+    </figure>
+    {{if and .Release .HasServer -}}
+    <p class="narrow">To use TradeCraft only in a browser, download <a href="#downloads-server"><code>tradecraft-server</code></a> for your system, run it, and open <code>http://localhost:3777/app</code>. It prints the address when it starts.</p>
+    {{- else -}}
+    <p class="narrow">To use TradeCraft only in a browser, <a href="#source">build it from source</a>: the start script builds the server and opens it in your browser.</p>
+    {{- end}}
+  </div>
+</section>
+
+<section id="self-host" class="band">
+  <div class="wrap">
+    <h2>Run it on your own server</h2>
+    <p class="narrow">The server is one program with the web version inside it. It runs on a Raspberry Pi, a home server or any machine with Linux, macOS or Windows, and keeps your data in plain files there.</p>
+    <ol class="steps">
+      <li>
+        <h3>Start it for your network</h3>
+        {{if and .Release .HasServer -}}
+        <p>Download <a href="#downloads-server"><code>tradecraft-server</code></a> for the machine, unpack it, and run:</p>
+        <pre><code>./tradecraft-server -host 0.0.0.0</code></pre>
+        {{- else -}}
+        <p><a href="#source">Build it from source</a> on the machine, then run:</p>
+        <pre><code>bin/tradecraft -host 0.0.0.0</code></pre>
+        {{- end}}
+      </li>
+      <li>
+        <h3>Pair each browser once</h3>
+        <p>Open <code>http://&lt;its address&gt;:3777/app</code> on another computer and type the pairing code the server printed. A code pairs one browser and lasts 15 minutes.</p>
+      </li>
+      <li>
+        <h3>Keep it on a network you trust</h3>
+        <p>TradeCraft speaks plain HTTP. Use it on your home network or a VPN, or put it behind a reverse proxy that does TLS. Data keys can be entered only on the machine the server runs on.</p>
+      </li>
+    </ol>
+    {{if .Unit}}
+    <h3 class="sub">As a service on Linux</h3>
+    <p class="narrow">The Linux server archives carry a systemd unit. It runs TradeCraft as its own user and keeps the data in <code>/var/lib/tradecraft</code>.</p>
+    <pre><code>sudo useradd --system --home-dir /var/lib/tradecraft --shell /usr/sbin/nologin tradecraft
+sudo install -m 755 tradecraft-server /usr/local/bin/
+sudo cp tradecraft-server.service /etc/systemd/system/
+sudo systemctl enable --now tradecraft-server
+sudo journalctl -u tradecraft-server    # the pairing codes are here</code></pre>
+    {{end}}
+    {{with .Compose}}
+    <h3 class="sub">In Docker</h3>
+    <p class="narrow">Save this as <code>compose.yaml</code> and run <code>docker compose up -d</code>.</p>
+    <pre><code>{{.}}</code></pre>
+    <p class="narrow">Open <code>http://localhost:3777/pair</code> and type the host code from <code>docker compose logs</code>, once.</p>
+    {{end}}
+    <p class="narrow"><a href="{{.Repo}}#open-it-from-another-machine">Pairing, proxies and what a paired browser may do</a></p>
+  </div>
+</section>
+
+{{if .Release}}
+<section id="downloads">
+  <div class="wrap">
+    <h2>All downloads</h2>
+    <p class="narrow">Version {{.Release.Version}}, built by GitHub's runners from the tag <a href="{{.ReleaseURL}}"><code>{{.Release.Tag}}</code></a>.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="All downloads">
+      <table>
+        <thead><tr><th scope="col">System</th><th scope="col">File</th><th scope="col">Kind</th><th scope="col" class="num">Size</th></tr></thead>
+        {{range .Groups}}
+        <tbody id="downloads-{{.ID}}">
+          <tr class="group"><th colspan="4" scope="colgroup">{{.Title}}{{with .Note}}<span>{{.}}</span>{{end}}</th></tr>
+          {{range .Rows}}<tr><td>{{.System}}</td><td><a class="file" href="{{.File.URL}}">{{.File.Name}}</a></td><td>{{.What}}</td><td class="num">{{.File.Size}}</td></tr>
+          {{end}}
+        </tbody>
+        {{end}}
+      </table>
+    </div>
+    {{range .Needs}}<p class="fine left">{{.}}</p>
+    {{end}}
+    <h3 class="sub" id="verify">Verify a download</h3>
+    <p class="narrow">In the folder you downloaded into, check the file against {{with .Sums}}<a href="{{.URL}}"><code>{{.Name}}</code></a>{{else}}the release's list of checksums{{end}}. On a Mac the command is <code>shasum -a 256</code> with the same arguments.</p>
+    <pre><code>sha256sum -c SHA256SUMS.txt --ignore-missing</code></pre>
+    <p class="narrow">To check that GitHub's workflow built the file from this repository:</p>
+    <pre><code>gh attestation verify {{.Example}} --repo srivathsanvenkateswaran/TradeCraft</code></pre>
+  </div>
+</section>
+{{else}}
+<section id="source">
+  <div class="wrap">
+    <h2>Build it from source</h2>
+    <p class="narrow">The first release is on its way. Until it is published, TradeCraft builds from source. You need <a href="https://go.dev/dl/">Go</a> 1.27.5 or newer.</p>
+    <pre><code>git clone https://github.com/srivathsanvenkateswaran/TradeCraft.git
+cd TradeCraft
+./start.sh</code></pre>
+    <p class="narrow">The script builds the server and opens it in your browser. On Windows, run <code>start.bat</code>. The desktop app starts from the same folder with <code>go run ./cmd/tradecraft-desktop</code>; the <a href="{{.Repo}}#run-it">README</a> says what it needs on each system.</p>
+  </div>
+</section>
+{{end}}
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="#top" aria-label="TradeCraft, to the top of the page">{{template "logo"}}<span>TradeCraft</span></a>
+      <nav aria-label="The project">
+        <a href="{{.Repo}}">Source</a>
+        <a href="{{.Repo}}/releases">Releases</a>
+        <a href="{{.Repo}}/issues">Issues</a>
+        <a href="{{.Repo}}#licence-and-credits">MIT or Apache-2.0</a>
+      </nav>
+    </div>
+    <p>Nothing on this site or in TradeCraft is financial advice.</p>
+    <p>This page is hosted on GitHub Pages, which keeps server logs; it sets no cookies and runs no analytics.</p>
+    <p id="notice">TradeCraft is an independent project. It is not affiliated with, endorsed by, or connected to TradingView, Inc. or Part-Time Quant. "TradingView" is a trademark of TradingView, Inc.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -358,7 +358,8 @@ func ListImports() []Summary {
 }
 
 // CSVCandles charts CSV:<name> at tf: the most recent limit bars, as slice(-limit) does (0
-// means all of them). It refuses a timeframe shorter than the file's own.
+// means all of them), with Reached when they begin with the file's first. It refuses a timeframe shorter than
+// the file's own.
 func CSVCandles(name, tf string, limit int) (series.Chart, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -372,7 +373,7 @@ func CSVCandles(name, tf string, limit int) (series.Chart, error) {
 	} else if limit < 0 {
 		start = min(len(bars), -limit)
 	}
-	ch.Candles = append([]series.Candle{}, bars[start:]...)
+	ch.Candles, ch.Reached = append([]series.Candle{}, bars[start:]...), start == 0
 	return ch, nil
 }
 

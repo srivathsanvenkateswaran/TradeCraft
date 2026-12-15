@@ -83,6 +83,8 @@ type Manager struct {
 
 	flightMu sync.Mutex
 	flight   *flight
+	edits    uint64           // with m.mu: how often an alert was added, edited or deleted, or all loaded
+	kept     map[string]*kept // by symbol and timeframe; only a check, one at a time, uses it
 
 	loopMu sync.Mutex
 	cancel context.CancelFunc
@@ -125,7 +127,11 @@ func New() *Manager {
 func (m *Manager) Load() {
 	a, l := readList("alerts"), readList("alert-log")
 	m.mu.Lock()
+	for _, x := range m.alerts {
+		x.Set("active", false) // a check that is running may still have it
+	}
 	m.alerts, m.log = a, l
+	m.edits++
 	m.mu.Unlock()
 }
 
@@ -439,8 +445,52 @@ func orNullish(a, b any) any {
 	return a
 }
 
-// Add creates an alert from the request body (a JSON object) and saves it.
-func (m *Manager) Add(input any) (*backtest.Object, error) {
+// Sender is who makes or edits an alert.
+type Sender int
+
+const (
+	// Host is this computer: its pages, the command line and the desktop app.
+	Host Sender = iota
+	// Paired is a browser paired with this computer from another one.
+	Paired
+)
+
+// pairedMark is the key that marks an alert that a paired browser made or edited last. Its webhook messages have
+// a pace of their own (hold), so that they can't hold back the owner's. Only AddAs and UpdateAs set it or take
+// it off, whatever the body sent has.
+const pairedMark = "pairedEdit"
+
+// MaxSize is how large an alert can be as JSON when it is made or edited, in bytes. A generic webhook gets the
+// whole alert.
+const MaxSize = 64 << 10
+
+// tooLarge refuses a that is over MaxSize.
+func tooLarge(a *backtest.Object) error {
+	if n := sizeOf(a); n > MaxSize {
+		return bad("An alert can be up to %d KB, and this one is %d KB", MaxSize>>10, (n+1023)>>10)
+	}
+	return nil
+}
+
+// sizeOf is how large a is as JSON, without lastBars, which the server writes itself, one key for each symbol of
+// a watchlist that fired.
+func sizeOf(a *backtest.Object) int {
+	if a.Has("lastBars") {
+		a = a.Clone()
+		a.Delete("lastBars")
+	}
+	b, err := backtest.Marshal(a)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// Add creates an alert from the request body (a JSON object) and saves it, as the host.
+func (m *Manager) Add(input any) (*backtest.Object, error) { return m.AddAs(input, Host) }
+
+// AddAs creates an alert from the request body (a JSON object) that by sent, and saves it.
+func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 	in, ok := input.(*backtest.Object)
 	if !ok {
 		if mp, isMap := input.(map[string]any); isMap {
@@ -491,20 +541,60 @@ func (m *Manager) Add(input any) (*backtest.Object, error) {
 		"lastBar", nil,
 		"fired", 0.0,
 	)
+	if by == Paired {
+		a.Set(pairedMark, true)
+	}
 	if err := Validate(a); err != nil {
+		return nil, err
+	}
+	if err := tooLarge(a); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.alerts = append(m.alerts, a)
+	m.edits++
 	if err := m.save(); err != nil {
 		return nil, err
 	}
 	return a.Clone(), nil
 }
 
-// Update applies a patch to an alert (its id can't change) and saves it.
+// Update applies a patch to an alert (its id can't change) and saves it, as the host.
 func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, error) {
+	return m.UpdateAs(id, patch, Host)
+}
+
+// onOff is whether patch only switches an alert on or off, as the Stop and Restart buttons do: active, and
+// lastBar and lastBars set to nothing. Such a patch makes an alert no larger than a few bytes.
+func onOff(patch *backtest.Object) bool {
+	for _, k := range patch.Keys() {
+		v := backtest.Prop(patch, k)
+		switch k {
+		case "active":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		case "lastBar":
+			if v != nil {
+				return false
+			}
+		case "lastBars":
+			if o, ok := v.(*backtest.Object); !ok || len(o.Keys()) > 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// UpdateAs applies a patch that by sent to an alert (its id can't change) and saves it. An alert larger than
+// MaxSize is refused when the patch makes it larger, unless it only switches it on or off, so that one saved
+// before there was a limit can be stopped and shortened. lastBars can only be emptied. A paired browser's edit
+// marks the alert, and one of the host's takes the mark off; switching it on or off leaves the mark as it is.
+func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backtest.Object, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var a *backtest.Object
@@ -531,10 +621,26 @@ func (m *Manager) Update(id string, patch *backtest.Object) (*backtest.Object, e
 	if err := validate(merged); err != nil {
 		return nil, err
 	}
+	if v := backtest.Prop(patch, "lastBars"); !backtest.IsNullish(v) {
+		if o, ok := v.(*backtest.Object); !ok || len(o.Keys()) > 0 {
+			return nil, bad("lastBars is written by the server: an edit can only empty it")
+		}
+	}
+	onOff := onOff(patch)
+	if err := tooLarge(merged); err != nil && !onOff && sizeOf(merged) > sizeOf(a) {
+		return nil, err
+	}
+	was := backtest.Prop(a, pairedMark) == true // before the patch, which may have the key too
 	for _, k := range patch.Keys() {
 		a.Set(k, backtest.Clone(backtest.Prop(patch, k)))
 	}
 	a.Set("id", id)
+	m.edits++
+	if onOff && was || !onOff && by == Paired {
+		a.Set(pairedMark, true)
+	} else {
+		a.Delete(pairedMark)
+	}
 	if err := m.save(); err != nil {
 		return nil, err
 	}
@@ -556,9 +662,12 @@ func (m *Manager) Remove(id string) error {
 	for _, a := range m.alerts {
 		if !backtest.StrictEqual(backtest.Prop(a, "id"), id) {
 			kept = append(kept, a)
+		} else {
+			a.Set("active", false) // a check that is running may still have it
 		}
 	}
 	m.alerts = kept
+	m.edits++
 	return m.save()
 }
 
@@ -620,7 +729,7 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 	}
 	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
 		// nothing to send
-	} else if held := m.hold(backtest.String(hook)); held != "" {
+	} else if held := m.hold(backtest.String(hook), paceOf(a)); held != "" {
 		event.Set("webhook", held)
 	} else {
 		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())
@@ -666,14 +775,16 @@ func (m *Manager) Evaluate(ctx context.Context) error {
 	return f.err
 }
 
-func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error) {
+// candles loads the newest limit bars of symbol, with its id as the source has it and whether the source has
+// none before them.
+func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	// Behind a chart on screen, live polls and the watchlist when a source is short.
 	ctx = providers.WithPriority(ctx, providers.PriorityAlerts)
 	if m.Candles != nil {
-		return m.Candles(ctx, symbol, tf, limit)
+		c, err := m.Candles(ctx, symbol, tf, limit)
+		return series.Chart{Symbol: symbol, Candles: c}, err
 	}
-	c, err := providers.GetCandles(ctx, symbol, tf, limit)
-	return c.Candles, err
+	return providers.GetCandles(ctx, symbol, tf, limit)
 }
 
 // UseState says which state has the watchlists. Without one, or with nil, an alert on a watchlist checks
@@ -699,14 +810,47 @@ func (m *Manager) watchlists() any {
 	return v
 }
 
+// group is the alerts that check one symbol on one timeframe, which share its bars.
+type group struct {
+	key, symbol, tf string
+	alerts          []*backtest.Object
+	lists           []string // by alert: the watchlist it checks the symbol for, "" for none
+	needs           []Needs  // by alert
+	want            int      // the bars to load: what the alert that needs the most needs
+	ask             int      // what this check asks for
+	poll            bool     // ask is the newest bars, to add to those kept
+}
+
+// still is whether g's alert i is still active and checks g's symbol and timeframe, as it did when the check
+// began. Call with m.mu held: an edit, or a delete, may have come while the bars loaded or a webhook was sent.
+func (g *group) still(i int) bool {
+	a := g.alerts[i]
+	list := ""
+	if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
+		list = backtest.String(w)
+	}
+	return backtest.Truthy(backtest.Prop(a, "active")) && backtest.String(backtest.Prop(a, "tf")) == g.tf &&
+		list == g.lists[i] && (list != "" || backtest.String(backtest.Prop(a, "symbol")) == g.symbol)
+}
+
+// settled is whether bars give every alert of g the values that a chart with a long history has on the bar it
+// goes by and the one before.
+func (g *group) settled(k *kept) bool {
+	i := len(k.bars) - 1
+	for _, n := range g.needs {
+		n = n.Of(k.id)
+		if !n.settled(k.bars, i, k.first) || !n.settled(k.bars, i-1, k.first) {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Manager) evaluateOnce(ctx context.Context) error {
 	lists := m.watchlists()
-	type group struct {
-		key    string
-		alerts []*backtest.Object
-	}
 	var groups []*group
 	byKey := map[string]*group{}
+	now := m.now()
 	m.mu.Lock()
 	for _, a := range m.alerts {
 		if !backtest.Truthy(backtest.Prop(a, "active")) {
@@ -731,75 +875,202 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 			symbols = []any{backtest.Prop(a, "symbol")}
 		}
 		for _, s := range symbols {
-			k := backtest.String(s) + "|" + backtest.String(backtest.Prop(a, "tf"))
+			symbol, tf := backtest.String(s), backtest.String(backtest.Prop(a, "tf"))
+			k := symbol + "|" + tf
 			g := byKey[k]
 			if g == nil {
-				g = &group{key: k}
+				g = &group{key: k, symbol: symbol, tf: tf, want: MinBars}
 				byKey[k] = g
 				groups = append(groups, g)
 			}
-			g.alerts = append(g.alerts, a)
+			n := NeedsOf(backtest.Prop(a, "indicators"), ConditionsOf(a), symbol, tf)
+			list := ""
+			if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
+				list = backtest.String(w)
+			}
+			g.alerts, g.lists, g.needs = append(g.alerts, a), append(g.lists, list), append(g.needs, n)
+			g.want = max(g.want, n.Load(now))
 		}
 	}
 	m.mu.Unlock()
+	if m.kept == nil {
+		m.kept = map[string]*kept{}
+	}
+	for k := range m.kept {
+		if byKey[k] == nil {
+			delete(m.kept, k) // no alert checks it any more
+		}
+	}
+	// The checks that ask for few bars go first, so that a long load holds back no other alert.
+	for _, g := range groups {
+		t, _ := series.ParseTf(g.tf)
+		g.ask = m.kept[g.key].poll(t.Seconds, now, g.want)
+		if g.poll = g.ask > 0; !g.poll {
+			g.ask = g.want
+		}
+	}
+	slices.SortStableFunc(groups, func(a, b *group) int { return a.ask - b.ask })
 
+	failed := map[*backtest.Object]string{}
+	checked := map[*backtest.Object]bool{}
 	for _, g := range groups {
 		if ctx.Err() != nil {
 			break
 		}
-		parts := strings.Split(g.key, "|")
-		symbol, tf := parts[0], parts[1]
-		if tf == "" {
+		if g.tf == "" {
 			continue // JS getCandles refuses an empty timeframe; Go's would default it to 1D
 		}
-		bars, err := m.candles(ctx, symbol, tf, 400)
-		if err != nil || len(bars) < 3 {
+		k := m.bars(ctx, g)
+		if k == nil {
 			continue
 		}
+		// The conditions are worked out on copies, without m.mu, and again with it for an alert that was added,
+		// edited or deleted meanwhile.
 		m.mu.Lock()
-		for _, a := range g.alerts {
-			if err := m.check(a, bars, symbol, tf); err != nil {
-				a.Set("error", err.Error())
+		edits, copies := m.edits, cloneList(g.alerts)
+		m.mu.Unlock()
+		now := m.now()
+		verdicts := make([]verdict, len(copies))
+		for i, a := range copies {
+			verdicts[i] = judge(a, k, g.needs[i].Of(k.id), now)
+		}
+		m.mu.Lock()
+		for i, a := range g.alerts {
+			if !g.still(i) {
+				continue // stopped, deleted or moved while the check ran
+			}
+			checked[a] = true
+			v := verdicts[i]
+			if m.edits != edits { // fire lets go of m.mu while a webhook is sent
+				v = judge(a, k, g.needs[i].Of(k.id), now)
+			}
+			if err := m.settle(a, v, g.symbol); err != nil && failed[a] == "" {
+				failed[a] = err.Error()
 			}
 		}
 		m.mu.Unlock()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for a := range checked {
+		if msg := failed[a]; msg != "" {
+			a.Set("error", msg)
+		} else {
+			a.Delete("error")
+		}
+	}
 	return m.save()
 }
 
-// check evaluates one alert on one symbol's bars of the interval tf. Call with m.mu held.
-func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol, tf string) error {
-	var inds any
-	if v := backtest.Prop(a, "indicators"); !backtest.IsNullish(v) {
-		inds = v
+// bars are g's bars for this check: those kept from the last one with the newest added, or a full load when
+// there are none, they don't join on, or they are too few for an alert and the source may have more. nil when
+// the source gave none.
+func (m *Manager) bars(ctx context.Context, g *group) *kept {
+	var k *kept
+	now := m.now()
+	if g.poll {
+		k = m.kept[g.key]
+		newer, err := m.candles(ctx, g.symbol, g.tf, g.ask)
+		if err != nil {
+			return nil // the next check tries again, and the bars stay
+		}
+		if k.join(newer.Candles) {
+			k.asked = now
+		} else {
+			k = nil
+		}
 	}
-	build := backtest.ConditionFn(bars, inds, backtest.On(tf))
-	var tests []backtest.Test
+	if k != nil && !k.first && len(k.bars) < g.want && !(k.short && now.Sub(k.loaded) < retryShort) && !g.settled(k) {
+		k = nil
+	}
+	if k == nil {
+		c, err := m.candles(ctx, g.symbol, g.tf, g.want)
+		if err != nil || len(c.Candles) < 3 {
+			delete(m.kept, g.key)
+			return nil
+		}
+		k = &kept{id: c.Symbol, bars: c.Candles, first: c.Reached, short: !c.Reached && len(c.Candles) < g.want, loaded: now, asked: now}
+	}
+	k.trim(g.want)
+	m.kept[g.key] = k
+	return k
+}
+
+// verdict is what an alert's conditions say on the bar that its trigger goes by.
+type verdict struct {
+	bars  []series.Candle // the bars it went by
+	ok    bool
+	err   error // a condition that can't be built or tested
+	short error // why a condition's indicators have no value there
+}
+
+// judge works out a's conditions on the bars that its own indicators need of k's, at now. A condition whose
+// indicators the bars give no value on its bar is neither true nor false: with match "all" the alert doesn't
+// fire, with "any" the others may fire it, and short says why. It only reads a, so it runs on a copy without
+// m.mu: an indicator over many bars takes time, and the API waits while m.mu is held.
+func judge(a *backtest.Object, k *kept, needs Needs, now time.Time) (v verdict) {
+	bars, first := k.bars, k.first
+	if w := needs.Load(now); w < len(bars) {
+		bars, first = bars[len(bars)-w:], false // what this alert needs, not the most of its symbol's alerts
+	}
+	v.bars = bars
+	i := len(bars) - 1
+	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
+		i = len(bars) - 2
+	}
+	var inds any
+	if x := backtest.Prop(a, "indicators"); !backtest.IsNullish(x) {
+		inds = x
+	}
+	tf := backtest.String(backtest.Prop(a, "tf"))
+	build := backtest.ConditionFn(bars, inds, backtest.On(k.id, tf))
+	anyMatch := backtest.Prop(a, "match") == "any"
+	some, all := false, true
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)
 		if err != nil {
-			return err
+			v.err = err
+			return v
 		}
-		tests = append(tests, t)
-	}
-	anyMatch := backtest.Prop(a, "match") == "any"
-	test := func(k int) (bool, error) {
-		for _, t := range tests {
-			ok, err := t(k)
-			if err != nil {
-				return false, err
+		if why := needs.Short(c, bars, i, first, tf); why != "" {
+			if v.short == nil {
+				v.short = errors.New(why)
 			}
-			if anyMatch && ok {
-				return true, nil
-			}
-			if !anyMatch && !ok {
-				return false, nil
-			}
+			all = false
+			continue
 		}
-		return !anyMatch, nil
+		ok, err := t(i)
+		if err != nil {
+			v.err = err
+			return v
+		}
+		some, all = some || ok, all && ok
 	}
+	v.ok = all
+	if anyMatch {
+		v.ok = some
+	}
+	return v
+}
+
+// settle fires a if v holds and its trigger lets it, and returns what a's error is to say. Call with m.mu held.
+func (m *Manager) settle(a *backtest.Object, v verdict, symbol string) error {
+	if v.err != nil {
+		return v.err
+	}
+	fired, err := m.decide(a, v.bars, symbol, func(int) (bool, error) { return v.ok, nil })
+	if err == nil {
+		err = fired
+	}
+	if err == nil {
+		err = v.short
+	}
+	return err
+}
+
+// decide fires a on its bar if test holds there and its trigger lets it. fired is the error of firing. Call with
+// m.mu held.
+func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string, test func(int) (bool, error)) (fired, err error) {
 	trigger := backtest.Prop(a, "trigger")
 	i := len(bars) - 1
 	if trigger == "oncePerBarClose" {
@@ -815,29 +1086,29 @@ func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol, tf str
 		}
 		if trigger == "once" {
 			if last.Has(symbol) {
-				return nil
+				return nil, nil
 			}
 		} else if backtest.StrictEqual(backtest.Prop(last, symbol), barTime) {
-			return nil
+			return nil, nil
 		}
 		if ok, err := test(i); err != nil || !ok {
-			return err
+			return nil, err
 		}
 		last.Set(symbol, barTime)
-		return m.fire(a, bar, symbol)
+		return m.fire(a, bar, symbol), nil
 	}
 	if !backtest.Truthy(backtest.Prop(a, "active")) {
-		return nil
+		return nil, nil
 	}
 	if trigger != "once" && backtest.StrictEqual(backtest.Prop(a, "lastBar"), barTime) {
-		return nil
+		return nil, nil
 	}
 	ok, err := test(i)
 	if err != nil || !ok {
-		return err
+		return nil, err
 	}
 	a.Set("lastBar", barTime)
-	return m.fire(a, bar, backtest.Prop(a, "symbol"))
+	return m.fire(a, bar, backtest.Prop(a, "symbol")), nil
 }
 
 // Start runs Evaluate every interval (15 s in the app), the first time 2 s from now. A second Start

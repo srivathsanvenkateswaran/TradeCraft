@@ -285,6 +285,9 @@ func isCancel(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// keptBars is the most bars of a load that the request cache keeps: a chart's first load is 3,000.
+const keptBars = 5000
+
 // getCandles is GetCandles with end (UTC seconds, 0 for none): with one, the bars that opened before it
 // from the sources that take an end time, ErrNoHistory when none does.
 func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64) (series.Chart, error) {
@@ -329,9 +332,10 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	}
 	ctx, release := sharePriority(ctx, key)
 	defer release()
-	if end > 0 {
-		// A page before a time is seldom asked for twice: callers asking at once share it, and it isn't kept,
-		// where it would push the charts' loads out of the cache.
+	if end > 0 || limit > keptBars {
+		// A page before a time is seldom asked for twice, and a load of many bars is an alert's or a scan's,
+		// which keep what they need themselves: callers asking at once share it, and it isn't kept, where it
+		// would hold its memory and push the charts' loads out of the cache.
 		return httpx.Joined(httpx.Shared, key, func() (series.Chart, error) {
 			return loadCandles(ctx, s, tf, limit, end)
 		})

@@ -328,7 +328,7 @@ func TestSessionProfiles(t *testing.T) {
 			c.syncProfiles()
 			e := &c.profiles.list[0]
 			c.layoutProfile(f, e)
-			sessions := ta.ProfileSessions(bars, v.want)
+			sessions := ta.ProfileSessions(bars, v.want, ta.On{})
 			if len(e.spans) != len(sessions) {
 				t.Fatalf("%s: %d sessions, want %d", v.period, len(e.spans), len(sessions))
 			}
@@ -378,7 +378,7 @@ func TestSessionProfiles(t *testing.T) {
 	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1D", Provider: "test", Bars: profileBars(n)})
 	c.SetStudies([]Study{profileStudy(Profile{Kind: Sessions, Period: "Auto", Rows: 24, Width: 70, ValueArea: 70})})
 	c.syncProfiles()
-	if got, want := len(c.profiles.list[0].spans), len(ta.ProfileSessions(bars, "month")); got != want {
+	if got, want := len(c.profiles.list[0].spans), len(ta.ProfileSessions(bars, "month", ta.On{})); got != want {
 		t.Errorf("Auto on 1D: %d sessions, want %d months", got, want)
 	}
 }
@@ -619,7 +619,7 @@ func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
 		next.Time += 3600
 		c.AppendBar(next, nil)
 		layoutFrame(c, &r, &ops)
-		if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+		if want := ta.ProfileSessions(c.disp.bars, "day", ta.On{}); !slices.Equal(c.profiles.list[0].spans, want) {
 			t.Fatalf("after %d new bars the sessions are %v, want %v", k+1, c.profiles.list[0].spans, want)
 		}
 	}
@@ -632,7 +632,7 @@ func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
 	if c.profiles.splits != splits+1 {
 		t.Errorf("new bars split into sessions %d times", c.profiles.splits-splits)
 	}
-	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+	if want := ta.ProfileSessions(c.disp.bars, "day", ta.On{}); !slices.Equal(c.profiles.list[0].spans, want) {
 		t.Errorf("after new bars the sessions are wrong")
 	}
 	// A rebuilt type has other display bars: Renko's bricks are split anew, and again when a live bar
@@ -643,7 +643,7 @@ func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
 	if c.profiles.splits != splits+2 {
 		t.Errorf("Renko's bricks were split into sessions %d times", c.profiles.splits-splits-1)
 	}
-	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+	if want := ta.ProfileSessions(c.disp.bars, "day", ta.On{}); !slices.Equal(c.profiles.list[0].spans, want) {
 		t.Errorf("Renko's sessions are %v, want %v", c.profiles.list[0].spans, want)
 	}
 	gen, box := c.Generation(), c.disp.box
@@ -659,7 +659,7 @@ func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
 	if c.profiles.splits != splits+3 {
 		t.Errorf("bricks of another box were split %d times", c.profiles.splits-splits-2)
 	}
-	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+	if want := ta.ProfileSessions(c.disp.bars, "day", ta.On{}); !slices.Equal(c.profiles.list[0].spans, want) {
 		t.Errorf("after another box the sessions are %v, want %v", c.profiles.list[0].spans, want)
 	}
 }
@@ -724,5 +724,30 @@ func TestVisibleKeyWithANaN(t *testing.T) {
 	// has to be added there too.
 	if n, m, l := reflect.TypeFor[scale.PriceScale]().NumField(), reflect.TypeFor[scale.Conv]().NumField(), reflect.TypeFor[scale.LogFormula]().NumField(); n != 9 || m != 5 || l != 2 {
 		t.Errorf("PriceScale has %d fields, Conv %d, LogFormula %d: scaleKeyOf knows 9, 5 and 2", n, m, l)
+	}
+}
+
+// A session profile is of the exchange's trading day: a Nasdaq future's begins at 17:00 Chicago, 23:00 UTC in
+// winter, and one that a live bar begins does too.
+func TestSessionProfilesOfAFuturesDays(t *testing.T) {
+	var r input.Router
+	var ops op.Ops
+	c := profileChart(48, profileStudy(Profile{Kind: Sessions, Period: "day", Rows: 24, Width: 70, ValueArea: 70}))
+	bars := profileBars(40)
+	for i := range bars { // from Monday's 17:00, 2026-12-14 23:00 UTC
+		bars[i].Time = 1_797_289_200 + int64(i)*3600
+	}
+	c.SetSeries(&Data{Symbol: "CME:NQ1!", Tf: "1h", Provider: "test", Bars: bars[:24]})
+	c.SetStudies([]Study{profileStudy(Profile{Kind: Sessions, Period: "day", Rows: 24, Width: 70, ValueArea: 70})})
+	layoutFrame(c, &r, &ops)
+	if got, want := c.profiles.list[0].spans, []ta.Span{{From: 0, To: 23}}; !slices.Equal(got, want) {
+		t.Errorf("one day: %v, want %v", got, want)
+	}
+	for _, b := range bars[24:] {
+		c.AppendBar(b, nil)
+		layoutFrame(c, &r, &ops)
+	}
+	if got, want := c.profiles.list[0].spans, []ta.Span{{From: 0, To: 23}, {From: 24, To: 39}}; !slices.Equal(got, want) {
+		t.Errorf("with the next day's bars: %v, want %v", got, want)
 	}
 }
