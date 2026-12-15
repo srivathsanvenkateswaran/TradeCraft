@@ -66,6 +66,9 @@ jobs:
           node-version: 22
       - name: Test the browser UI's saving
         run: node --test "web/test/*.test.mjs"
+      - name: Test quant-terminal, whose indicators the Go ones are compared with
+        working-directory: quant-terminal
+        run: npm test
       # Fails when a dependency changed and the notices weren't regenerated, when a licence can't be named,
       # or when one isn't on the allowed list; the message says what to do. It also downloads every module
       # the releases link, which the notices tests then read without the network.
