@@ -54,6 +54,7 @@ type Store struct {
 	file string
 
 	writing sync.Mutex // held while the file is written, and taken before mu
+	taken   *ledger    // the numbers of the patches that were taken, by sender (taken.go)
 	toKeep  [][]byte   // old states to save under another name before the next write
 	kept    []byte     // the last one that was saved
 	damaged bool       // the file has no whole state: it needs a write whether or not anything changed
@@ -84,7 +85,7 @@ type Store struct {
 // one the state is empty. In both cases the store's first write first keeps the unreadable file as
 // state.json.bad-<unix seconds>. Open logs that, and writes nothing.
 func Open(dataDir string) (*Store, error) {
-	s := &Store{file: filepath.Join(dataDir, File)}
+	s := &Store{file: filepath.Join(dataDir, File), taken: readLedger(filepath.Join(dataDir, TakenFile))}
 	b, err := os.ReadFile(s.file)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !missing {
@@ -277,49 +278,80 @@ type Sender struct {
 	// reads the state once when its tab is loaded. A "settings" or "panes" that it sends whole is as old as
 	// its tab, and the stored values of what that browser never edits stay (keptSettings, keptPaneFields).
 	OldCopy bool
+	// Client is the sender's id and Number the number that it gave this patch, for a page that numbers its
+	// patches (see taken.go); "" and 0 for one that doesn't.
+	Client string
+	Number uint64
 }
 
 // PatchBy is Patch from this sender. Beside whole keys the patch can have "settingsChanged", "panesChanged"
 // and "layoutsFrom", which say what changed in a key and are not stored (see keySettingsChanged).
 func (s *Store) PatchBy(by Sender, patch map[string]json.RawMessage) error {
-	for k, v := range patch {
-		if !json.Valid(v) {
-			return fmt.Errorf("%s isn't valid JSON", k)
-		}
-	}
-	if err := checkPatch(patch); err != nil {
-		return err
-	}
-	if err := s.patch(by, patch); err != nil {
-		return err
-	}
-	s.tell()
-	return nil
+	_, err := s.PatchNumbered(by, patch)
+	return err
 }
 
-// patch is PatchBy without telling the subscribers.
-func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
-	origin, rev := by.Origin, by.DrawingsRev
+// PatchNumbered is PatchBy, and what the store knows of the sender's patches afterwards, also with an
+// error. A sender with a number has its patches taken in the order of their numbers (ErrLate), and its
+// patch can have one body for each of its earlier patches that may have been taken, under "after". An
+// empty patch with a number changes nothing and asks.
+func (s *Store) PatchNumbered(by Sender, patch map[string]json.RawMessage) (Taken, error) {
+	for k, v := range patch {
+		if !json.Valid(v) {
+			return Taken{}, fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	if err := checkCases(by, patch); err != nil {
+		return Taken{}, err
+	}
+	taken, err := s.patch(by, patch)
+	if err == nil {
+		s.tell()
+	}
+	return taken, err
+}
+
+// patch is PatchNumbered without telling the subscribers.
+func (s *Store) patch(by Sender, patch map[string]json.RawMessage) (Taken, error) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
+	var sender *Taken
+	if by.Client != "" && by.Number > 0 {
+		var err error
+		if sender, err = s.taken.seen(by.Client, by.Number); err != nil {
+			return sender.clone(), err
+		}
+		patch = caseOf(patch, sender)
+	}
+	dropped, err := s.patchNow(by, patch)
+	if err == nil && sender != nil && len(patch) > 0 {
+		sender.took(dropped)
+		s.taken.write(filepath.Join(filepath.Dir(s.file), TakenFile))
+	}
+	return sender.clone(), err
+}
+
+// patchNow applies a patch. dropped is the layouts whose edit it dropped. The caller holds writing.
+func (s *Store) patchNow(by Sender, patch map[string]json.RawMessage) (dropped []string, err error) {
+	origin, rev := by.Origin, by.DrawingsRev
 	s.mu.Lock()
 	parts, changes, closed := s.parts, s.changes, s.closed
 	odd, oddKeys := oddMembers(s.state), s.oddKeys()
 	s.mu.Unlock()
 	if closed {
-		return errClosed
+		return nil, errClosed
 	}
 	if rev != "" && drawingsRev(parts["drawings"]) != rev {
-		return ErrDrawingsChanged
+		return nil, ErrDrawingsChanged
 	}
 	if len(patch) == 0 {
-		return nil
+		return nil, nil
 	}
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
 	values, written, err := resolve(parts, by, patch)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	if s.astray || replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) ||
@@ -331,14 +363,17 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 	}
 	s.mu.Unlock()
 	if err := s.write(with(parts, written)); err != nil {
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if rev != "" && !bytes.Equal(s.parts["drawings"], parts["drawings"]) {
-		// An Update changed the drawings during the write, so the patch was made from older ones after
-		// all. The file has it by now: the state in memory, which doesn't, goes over it.
-		return s.unwrite(ErrDrawingsChanged)
+	// stale is whether an Update changed the drawings since the patch's sender read them, so that the
+	// patch was made from older ones after all. It is asked every time mu is taken again: the rounds
+	// below let go of it.
+	stale := func() bool { return rev != "" && !bytes.Equal(s.parts["drawings"], parts["drawings"]) }
+	if stale() {
+		// The file has the patch by now: the state in memory, which doesn't, goes over it.
+		return nil, s.unwrite(ErrDrawingsChanged)
 	}
 	// An Update may have changed something during the write. When that is one of the keys the patch was
 	// made from, the patch is for the state as it is now: its drawings and layouts are merged into the ones
@@ -353,7 +388,7 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 		from = s.parts
 		if round > patchRounds {
 			if values, written, err = resolve(from, by, patch); err != nil {
-				return s.unwrite(err)
+				return nil, s.unwrite(err)
 			}
 			break
 		}
@@ -361,9 +396,13 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 		values, written, err = resolve(from, by, patch)
 		s.mu.Lock()
 		if err != nil {
-			return s.unwrite(err) // the sender's layout is gone since
+			return nil, s.unwrite(err) // the sender's layout is gone since
+		}
+		if stale() {
+			return nil, s.unwrite(ErrDrawingsChanged)
 		}
 	}
+	dropped = droppedLayouts(from, patch)
 	for k := range written {
 		takeMember(s.state, values, k)
 	}
@@ -371,7 +410,7 @@ func (s *Store) patch(by Sender, patch map[string]json.RawMessage) error {
 	s.parts = with(s.parts, written)
 	s.saved = changes
 	s.changed(origin, old)
-	return nil
+	return dropped, nil
 }
 
 // patchRounds is how often a patch is made again without the store's lock when the keys it was made from
@@ -389,12 +428,17 @@ func sameInputs(a, b map[string]json.RawMessage, patch map[string]json.RawMessag
 	}
 	for k := range patch {
 		switch k {
-		case keySettingsChanged:
+		case keySettingsChanged, keySettingsKeysChanged:
 			k = "settings"
 		case keyPanesChanged:
 			k = "panes"
 		case keyLayoutsFrom:
 			k = "layouts"
+		case keyListsChanged:
+			if slices.ContainsFunc(listKeys, func(k string) bool { return !same(k) }) {
+				return false
+			}
+			continue
 		}
 		if !same(k) {
 			return false
@@ -523,17 +567,35 @@ func resolve(parts map[string]json.RawMessage, by Sender, patch map[string]json.
 	// take back put back (see keptSettings).
 	p := maps.Clone(patch)
 	delete(p, keySettingsChanged)
+	delete(p, keySettingsKeysChanged)
 	delete(p, keyPanesChanged)
+	delete(p, keyListsChanged)
+	if _, lists, ok := objectOf(patch[keyListsChanged]); ok {
+		for _, k := range listKeys {
+			changed, ok := lists[k]
+			if !ok {
+				continue
+			}
+			cur, whole := p[k]
+			if !whole {
+				cur = parts[k]
+			}
+			if now := changeLists(cur, changed); now != nil {
+				p[k] = now
+			}
+		}
+	}
 	settings, whole := p["settings"]
 	if whole && by.OldCopy {
 		settings = keepMembers(settings, parts["settings"], keptSettings)
 		p["settings"] = settings
 	}
-	if changed, ok := patch[keySettingsChanged]; ok {
+	changed, keys := patch[keySettingsChanged], patch[keySettingsKeysChanged]
+	if changed != nil || keys != nil {
 		if !whole {
 			settings = parts["settings"]
 		}
-		if now := changeMembers(settings, changed); now != nil {
+		if now := changeSettings(settings, changed, keys); now != nil {
 			p["settings"] = now
 		}
 	}

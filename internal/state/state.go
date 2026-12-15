@@ -447,8 +447,9 @@ func rereadMembers[V any](o *Ordered[V], elem codec[V], names []string, texts ma
 // under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
 // other symbols stay; an object under "layouts" does the same to the layouts, by id, and a layout that comes
 // with the copies it is an edit of, under "layoutsFrom", is merged into the one there (withBases).
-// "settingsChanged" and "panesChanged" change members of "settings" and fields of the charts in "panes"
-// (see keySettingsChanged), and none of the three is a key of the state afterwards. Merge
+// "settingsChanged", "settingsKeysChanged", "panesChanged" and "listsChanged" change members of
+// "settings", fields of the charts in "panes" and the watchlists (see keySettingsChanged), and none of them
+// is a key of the state afterwards. Merge
 // keeps nothing of patch, and derives no mirror (DeriveMirror). On an error s is as it was.
 func (s *State) Merge(patch map[string]json.RawMessage) error {
 	for k, v := range patch {
@@ -456,25 +457,39 @@ func (s *State) Merge(patch map[string]json.RawMessage) error {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
-	// What changed in the settings and the charts is put into the ones there are, as the Store puts it
-	// into the top-level keys of a state without layouts.
-	for changed, key := range map[string]string{keySettingsChanged: "settings", keyPanesChanged: "panes"} {
-		v, ok := patch[changed]
-		if !ok {
-			continue
-		}
+	// What changed in the settings, the charts and the watchlists is put into the ones there are, as the
+	// Store puts it into the top-level keys of a state without layouts.
+	said := []string{keySettingsChanged, keySettingsKeysChanged, keyPanesChanged, keyListsChanged}
+	if slices.ContainsFunc(said, func(k string) bool { _, ok := patch[k]; return ok }) {
+		whole := patch
 		patch = maps.Clone(patch)
-		delete(patch, changed)
-		cur, whole := patch[key]
-		if !whole {
-			cur = encode(s)[key].json
+		cur := func(key string) json.RawMessage {
+			if v, ok := whole[key]; ok {
+				return v
+			}
+			return encode(s)[key].json
 		}
-		now := changeMembers(cur, v)
-		if changed == keyPanesChanged {
-			now = changePanes(cur, v)
+		if c, k := whole[keySettingsChanged], whole[keySettingsKeysChanged]; c != nil || k != nil {
+			if now := changeSettings(cur("settings"), c, k); now != nil {
+				patch["settings"] = now
+			}
 		}
-		if now != nil {
-			patch[key] = now
+		if v, ok := whole[keyPanesChanged]; ok {
+			if now := changePanes(cur("panes"), v); now != nil {
+				patch["panes"] = now
+			}
+		}
+		if _, lists, ok := objectOf(whole[keyListsChanged]); ok {
+			for _, k := range listKeys {
+				if c, ok := lists[k]; ok {
+					if now := changeLists(cur(k), c); now != nil {
+						patch[k] = now
+					}
+				}
+			}
+		}
+		for _, k := range said {
+			delete(patch, k)
 		}
 	}
 	stored := map[string]json.RawMessage{}

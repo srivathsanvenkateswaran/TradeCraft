@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -28,6 +29,17 @@ func checkPatch(patch map[string]json.RawMessage) error {
 	}
 	if v, ok := patch[keySettingsChanged]; ok && !readNode(v).object() {
 		return bad("%q isn't an object", keySettingsChanged)
+	}
+	if v, ok := patch[keySettingsKeysChanged]; ok {
+		n := readNode(v)
+		if !n.object() || slices.ContainsFunc(n.vals, func(m *node) bool { return !m.object() }) {
+			return bad("%q isn't an object of objects", keySettingsKeysChanged)
+		}
+	}
+	if v, ok := patch[keyListsChanged]; ok {
+		if why := checkLists(v); why != "" {
+			return bad("%q %s", keyListsChanged, why)
+		}
 	}
 	if v, ok := patch[keyPanesChanged]; ok {
 		n := readNode(v)
@@ -57,8 +69,8 @@ func checkPatch(patch map[string]json.RawMessage) error {
 	layouts := readNode(patch["layouts"])
 	for i, id := range from.keys {
 		copies := from.vals[i]
-		if !copies.list() {
-			return bad("%q has no list of copies for layout %q", keyLayoutsFrom, id)
+		if !copies.list() || len(copies.vals) != 1 {
+			return bad("%q doesn't have the one copy that layout %q is an edit of", keyLayoutsFrom, id)
 		}
 		mine := layouts.get(id)
 		if mine != nil && !mine.object() && string(mine.raw) != "null" {
@@ -353,6 +365,25 @@ func unpackCopy(c, mine *node) (json.RawMessage, error) {
 		return c.raw, nil
 	}
 	var bad error
+	// What the runs come to is counted before anything is copied: a small copy can name the layout's
+	// whole list thousands of times.
+	size := 0
+	mapLists(c, mine, func(list, mine *node) json.RawMessage {
+		for _, e := range list.vals {
+			if from, n, ok := sameRun(e); ok && mine.list() && from+n <= len(mine.vals) {
+				for _, d := range mine.vals[from : from+n] {
+					if size += len(d.raw) + 1; size > MaxPatchBytes {
+						bad = errors.New("the copy's drawings come to more than a patch may have")
+						return nil
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if bad != nil {
+		return nil, bad
+	}
 	out := mapLists(c, mine, func(list, mine *node) json.RawMessage {
 		text, some := []byte{'['}, false
 		for i, e := range list.vals {

@@ -15,12 +15,17 @@ import (
 //
 //	"settingsChanged": {"theme":"light","bars":null}
 //	    the members of "settings" that the sender changed; null removes one
+//	"settingsKeysChanged": {"look":{"grid":false,"up":null}}
+//	    for a member of "settings" that is an object of settings itself, as the chart look is, the keys
+//	    of it that the sender changed; null removes one
 //	"panesChanged": {"0":{"tf":"4h","log":null}}
 //	    by a chart's index in "panes", the fields that the sender changed; null removes one. The index
 //	    after the last chart adds one
-//	"layoutsFrom": {"<id>":[<layout>, ...]}
-//	    for a layout that the patch has under "layouts", the copies that it is an edit of: the stored
+//	"layoutsFrom": {"<id>":[<layout>]}
+//	    for a layout that the patch has under "layouts", the copy that it is an edit of: the stored
 //	    layout isn't replaced but merged (see withBases)
+//	"listsChanged"
+//	    what changed in the watchlists (see lists_changed.go)
 //
 // The two forms are told apart by the key and by nothing else: no header or parameter that a proxy could
 // drop, and no guess from a value's shape. A sender from before these keys can't send them, and one that
@@ -28,9 +33,10 @@ import (
 // them would store them as keys it doesn't know and change nothing else, so senders ask /api/health first
 // (stateChanges) and don't send them to such a server.
 const (
-	keySettingsChanged = "settingsChanged"
-	keyPanesChanged    = "panesChanged"
-	keyLayoutsFrom     = "layoutsFrom"
+	keySettingsChanged     = "settingsChanged"
+	keySettingsKeysChanged = "settingsKeysChanged"
+	keyPanesChanged        = "panesChanged"
+	keyLayoutsFrom         = "layoutsFrom"
 )
 
 // ErrBadPatch is in PatchBy's error for a patch whose "settingsChanged", "panesChanged" or "layoutsFrom"
@@ -51,9 +57,10 @@ var (
 
 // SettingsChangedKey, PanesChangedKey and LayoutsFromKey are the keys of a patch that say what changed.
 const (
-	SettingsChangedKey = keySettingsChanged
-	PanesChangedKey    = keyPanesChanged
-	LayoutsFromKey     = keyLayoutsFrom
+	SettingsChangedKey     = keySettingsChanged
+	SettingsKeysChangedKey = keySettingsKeysChanged
+	PanesChangedKey        = keyPanesChanged
+	LayoutsFromKey         = keyLayoutsFrom
 )
 
 // objectOf is the members of v by key, with their order. ok is false when v isn't an object.
@@ -280,6 +287,70 @@ func withBases(stored, sent, from json.RawMessage) json.RawMessage {
 // null: what "settingsChanged" does to the settings. nil when there is no object afterwards.
 func ChangeMembers(stored, changed json.RawMessage) json.RawMessage {
 	return changeMembers(stored, changed)
+}
+
+// changeSettings is the settings stored with what a patch's "settingsChanged" and "settingsKeysChanged"
+// have, either of which may be nil. nil when there are no settings afterwards.
+func changeSettings(stored, changed, keys json.RawMessage) json.RawMessage {
+	out := stored
+	if changed != nil {
+		out = changeMembers(out, changed)
+	}
+	ks, ok := members(keys)
+	if !ok {
+		return out
+	}
+	_, vals, _ := objectOf(out)
+	set := map[string]json.RawMessage{}
+	var order []string
+	for _, k := range ks {
+		if now := changeMembers(vals[k.key], k.value); now != nil {
+			set[k.key] = now
+			order = append(order, k.key)
+		}
+	}
+	if len(order) == 0 {
+		return out
+	}
+	return changeMembers(out, joinKeys(order, set))
+}
+
+// ChangeSettings is the settings that a store has, stored, with what a writer did to its own copy:
+// changed and keys are DiffSettings' answers.
+func ChangeSettings(stored, changed, keys json.RawMessage) json.RawMessage {
+	return changeSettings(stored, changed, keys)
+}
+
+// DiffSettings is what a patch has for settings that were sent and are now: under "settingsChanged" the
+// members that differ, null for those that are gone, and under "settingsKeysChanged", for a member that
+// is an object and was one or wasn't there, the keys of it that differ. Either is nil when it has nothing.
+func DiffSettings(sent, now json.RawMessage) (changed, keys json.RawMessage) {
+	order, vals, ok := objectOf(DiffMembers(sent, now))
+	if !ok {
+		return nil, nil
+	}
+	_, was, _ := objectOf(sent)
+	inner := map[string]json.RawMessage{}
+	var innerOrder []string
+	for _, k := range slices.Clone(order) {
+		// Also a member that wasn't there: someone else may have made it meanwhile, with keys of its own.
+		if _, had := was[k]; !readNode(vals[k]).object() || had && !readNode(was[k]).object() {
+			continue
+		}
+		if d := DiffMembers(was[k], vals[k]); d != nil {
+			inner[k] = d
+			innerOrder = append(innerOrder, k)
+		}
+		delete(vals, k)
+		order = slices.DeleteFunc(order, func(o string) bool { return o == k })
+	}
+	if len(order) > 0 {
+		changed = joinKeys(order, vals)
+	}
+	if len(innerOrder) > 0 {
+		keys = joinKeys(innerOrder, inner)
+	}
+	return changed, keys
 }
 
 // SyncMembers are the two members of "settings" that are the open layout's on a state with layouts.

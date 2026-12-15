@@ -87,7 +87,11 @@ type world struct {
 	// the settings with many settings in it, a key of its own, adds symbols of its own to the watchlist Main
 	// and takes them out again, and keeps a list of its own (see listsStep). look, inMain, outOfMain and
 	// ownList have what each writer left there.
-	lists     bool
+	lists bool
+	// said has what each page's OnError was told, and mustSay whether the server dropped an edit of the
+	// page's user, of a layout that was deleted: the page must then have said so.
+	said      [2][]error
+	mustSay   [2]bool
 	look      [3]string
 	inMain    [3][]string
 	outOfMain map[string]bool
@@ -137,6 +141,9 @@ type flown struct {
 	refused                    bool     // it arrived when the drawings had another revision
 	stale                      bool     // it arrived with top-level charts when the server kept its charts in layouts
 	with                       []*flown // the page's PATCHes that had no answer yet when this one was made
+	n                          uint64   // the page's number for it
+	taken                      Taken    // the server's answer
+	late                       bool     // it arrived after a later one of the page's
 }
 
 // asked is a GET with the answer that the server gave when it came.
@@ -161,7 +168,7 @@ func (l link) Health(context.Context) (Health, error) {
 	if l.w.healthDown {
 		return Health{}, errors.New("no server")
 	}
-	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}, nil
+	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, nil
 }
 
 func (l link) State(_ context.Context, keys, layouts []string) ([]byte, error) {
@@ -199,15 +206,16 @@ func (l link) Drawings(context.Context) (string, []byte, error) {
 	return a.rev, drawings, nil
 }
 
-func (l link) Patch(_ context.Context, body []byte, _ bool, rev string) error {
-	f := &flown{page: l.page, body: slices.Clone(body), rev: rev, answer: make(chan error, 1)}
+func (l link) Patch(_ context.Context, body []byte, _ bool, rev string, n uint64) (Taken, error) {
+	f := &flown{page: l.page, body: slices.Clone(body), rev: rev, n: n, answer: make(chan error, 1)}
 	l.w.mu.Lock()
 	f.with = slices.Clone(l.w.open[l.page])
 	l.w.open[l.page] = append(l.w.open[l.page], f)
 	l.w.patches = append(l.w.patches, f)
 	l.w.mu.Unlock()
 	l.w.tr.add(0, 1)
-	return <-f.answer
+	err := <-f.answer
+	return f.taken, err
 }
 
 const randomStart = `{"layout":"a","shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"t","text":"start"}]}}`
@@ -316,7 +324,11 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
 			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}, touched: map[string]bool{}}
-		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
+		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After, OnError: func(err error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.said[i] = append(w.said[i], err)
+		}})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
 		}
@@ -604,6 +616,20 @@ func (w *world) pageUpdate(i int, fn func(*state.State)) {
 			for m, to := range has {
 				if !sameText(to, had[m]) {
 					choose("m:"+m, string(to))
+					var in, was map[string]json.RawMessage
+					json.Unmarshal(had[m], &was)
+					if json.Unmarshal(to, &in) == nil {
+						for key, val := range in {
+							if !sameText(val, was[key]) {
+								choose("mk:"+m+"."+key, string(val))
+							}
+						}
+						for key := range was {
+							if _, ok := in[key]; !ok {
+								choose("mk:"+m+"."+key, "null")
+							}
+						}
+					}
 				}
 			}
 			for m := range had {
@@ -1082,7 +1108,7 @@ func (w *world) drawnAreKept() {
 			// nobody replaced whole: there a chart that one writer removes and another changes meanwhile
 			// stays as the second has it, with the drawings of that writer's copy. And but for a drawing
 			// in a PATCH that arrived and whose page never learnt so: the page sends it again.
-			if text, ok := layouts[in]; ok && w.erasedOne[d] && !w.replaced[in] && strings.Contains(text, `"`+d+`"`) && !w.unanswered[d] {
+			if text, ok := layouts[in]; ok && w.erasedOne[d] && !w.replaced[in] && strings.Contains(text, `"`+d+`"`) {
 				w.fail("the drawing %s is back, and it was erased: %s has %s", d, in, text)
 			}
 			continue
@@ -1172,74 +1198,107 @@ func (w *world) arrive(f *flown, drop bool) {
 	// layouts when its user edited them, and never with layouts. And it sends the settings only as its user
 	// left them, whatever the two sync switches in them are, which follow the open layout.
 	var sentLayouts []string
-	_, withLayouts := patch["layouts"]
 	charts := false
-	for k, val := range patch {
-		if w.layouts && slices.Contains(state.MirrorKeys(), k) {
-			if charts = true; withLayouts || !v.chose["k:"+k][string(val)] {
-				w.fail("page %d sends the mirror key %s: %s", f.page, k, f.body)
-			}
-			continue
-		}
-		if w.layouts && k == "settings" {
-			w.fail("page %d sends its settings whole, with what it never changed: %s", f.page, val)
-		}
-		if k == state.SettingsChangedKey {
-			// Of the settings a page sends the members that its user changed, as the user left them.
-			var members map[string]json.RawMessage
-			if err := json.Unmarshal(val, &members); err != nil {
-				w.fail("changed settings that are no object: %s", val)
-			}
-			for m, to := range members {
-				if !v.chose["m:"+m][string(to)] {
-					w.fail("page %d sends %s for the setting %s, which its user never chose: %s", f.page, to, m, f.body)
+	var checkBody func(patch map[string]json.RawMessage)
+	checkBody = func(patch map[string]json.RawMessage) {
+		_, withLayouts := patch["layouts"]
+		for k, val := range patch {
+			if k == "after" {
+				// One body for each of the page's earlier PATCHes that the server may have taken.
+				var cases map[string]map[string]json.RawMessage
+				if err := json.Unmarshal(val, &cases); err != nil || len(cases) == 0 {
+					w.fail("bodies for the earlier PATCHes that are no object: %s", val)
 				}
-			}
-			continue
-		}
-		if k == "layouts" {
-			var byID map[string]json.RawMessage
-			if err := json.Unmarshal(val, &byID); err != nil {
-				w.fail("layouts that are no object: %s", val)
-			}
-			for id, l := range byID {
-				sentLayouts = append(sentLayouts, id)
-				if string(l) == "null" && !v.chose["l:"+id]["null"] {
-					w.fail("page %d removes the layout %s, which its user never removed", f.page, id)
+				for _, c := range cases {
+					checkBody(c)
 				}
+				continue
 			}
-			continue
-		}
-		if k == state.LayoutsFromKey {
-			continue
-		}
-		if k == "layoutId" && w.late && !v.chose["k:layoutId"][string(val)] {
-			// A page that showed the top-level charts when the state got its first layouts elsewhere opens
-			// the layout that was made of them (keepCharts), which its user didn't choose by name. It does
-			// that only with an edit of those charts that it hadn't sent, which goes into that layout in
-			// the same PATCH: a page without one writes nothing.
-			if !withLayouts {
-				w.fail("page %d opens %s, which its user didn't choose, without an edit: %s", f.page, val, f.body)
+			if k == state.ListsChangedKey {
+				continue // listsAreKept looks at what became of the lists
 			}
-			continue
-		}
-		if k != "drawings" {
-			if !v.chose["k:"+k][string(val)] {
-				w.fail("page %d sends %s for %s, which its user never chose", f.page, val, k)
+			if k == state.SettingsKeysChangedKey {
+				var members map[string]map[string]json.RawMessage
+				if err := json.Unmarshal(val, &members); err != nil {
+					w.fail("changed keys of settings that are no objects: %s", val)
+				}
+				for m, keys := range members {
+					for key, to := range keys {
+						if !v.chose["mk:"+m+"."+key][string(to)] {
+							w.fail("page %d sends %s for %s of the setting %s, which its user never chose: %s", f.page, to, key, m, f.body)
+						}
+					}
+				}
+				continue
 			}
-			continue
-		}
-		var symbols map[string]json.RawMessage
-		if err := json.Unmarshal(val, &symbols); err != nil {
-			w.fail("drawings that are no object: %s", val)
-		}
-		for sym, list := range symbols {
-			same := f.rev != "" && (f.refused || drop || sameText(list, lists[sym]))
-			if !w.many && !v.chose["d:"+sym][string(list)] && !same {
-				w.fail("page %d sends %s for %s, which its user never chose", f.page, list, sym)
+			if w.layouts && slices.Contains(state.MirrorKeys(), k) {
+				if charts = true; withLayouts || !v.chose["k:"+k][string(val)] {
+					w.fail("page %d sends the mirror key %s: %s", f.page, k, f.body)
+				}
+				continue
+			}
+			if w.layouts && k == "settings" {
+				w.fail("page %d sends its settings whole, with what it never changed: %s", f.page, val)
+			}
+			if k == state.SettingsChangedKey {
+				// Of the settings a page sends the members that its user changed, as the user left them.
+				var members map[string]json.RawMessage
+				if err := json.Unmarshal(val, &members); err != nil {
+					w.fail("changed settings that are no object: %s", val)
+				}
+				for m, to := range members {
+					if !v.chose["m:"+m][string(to)] {
+						w.fail("page %d sends %s for the setting %s, which its user never chose: %s", f.page, to, m, f.body)
+					}
+				}
+				continue
+			}
+			if k == "layouts" {
+				var byID map[string]json.RawMessage
+				if err := json.Unmarshal(val, &byID); err != nil {
+					w.fail("layouts that are no object: %s", val)
+				}
+				for id, l := range byID {
+					sentLayouts = append(sentLayouts, id)
+					if string(l) == "null" && !v.chose["l:"+id]["null"] {
+						w.fail("page %d removes the layout %s, which its user never removed", f.page, id)
+					}
+				}
+				continue
+			}
+			if k == state.LayoutsFromKey {
+				continue
+			}
+			if k == "layoutId" && w.late && !v.chose["k:layoutId"][string(val)] {
+				// A page that showed the top-level charts when the state got its first layouts elsewhere opens
+				// the layout that was made of them (keepCharts), which its user didn't choose by name. It does
+				// that only with an edit of those charts that it hadn't sent, which goes into that layout in
+				// the same PATCH: a page without one writes nothing.
+				if !withLayouts {
+					w.fail("page %d opens %s, which its user didn't choose, without an edit: %s", f.page, val, f.body)
+				}
+				continue
+			}
+			if k != "drawings" {
+				if !v.chose["k:"+k][string(val)] {
+					w.fail("page %d sends %s for %s, which its user never chose", f.page, val, k)
+				}
+				continue
+			}
+			var symbols map[string]json.RawMessage
+			if err := json.Unmarshal(val, &symbols); err != nil {
+				w.fail("drawings that are no object: %s", val)
+			}
+			for sym, list := range symbols {
+				same := f.rev != "" && (f.refused || drop || sameText(list, lists[sym]))
+				if !w.many && !v.chose["d:"+sym][string(list)] && !same {
+					w.fail("page %d sends %s for %s, which its user never chose", f.page, list, sym)
+				}
 			}
 		}
 	}
+	checkBody(patch)
+	sender := state.Sender{Origin: v.origin, DrawingsRev: f.rev, Client: fmt.Sprintf("p%d", f.page), Number: f.n}
 	if f.dropped = drop; drop {
 		w.note("PATCH of page %d never arrives: %s", f.page, f.body)
 		return
@@ -1247,6 +1306,17 @@ func (w *world) arrive(f *flown, drop bool) {
 	if f.refused {
 		f.arrived = true
 		w.note("PATCH of page %d is refused, the drawings changed: %s", f.page, f.body)
+		if _, err := w.store.PatchNumbered(sender, patch); !errors.Is(err, state.ErrDrawingsChanged) && !errors.Is(err, state.ErrLate) {
+			w.fail("the server doesn't refuse a PATCH for other drawings: %v", err)
+		}
+		return
+	}
+	if len(patch) == 0 {
+		// The page asks which of its PATCHes the server took.
+		f.arrived = true
+		taken, err := w.store.PatchNumbered(sender, patch)
+		f.taken, f.late = taken, errors.Is(err, state.ErrLate)
+		w.note("question %d of page %d arrives: %+v %v", f.n, f.page, taken, err)
 		return
 	}
 	// A value that the server took and said so isn't sent again over what someone else chose after it,
@@ -1255,9 +1325,12 @@ func (w *world) arrive(f *flown, drop bool) {
 	// at a time can leave there.
 	who, made := fmt.Sprintf("p%d", f.page), slices.Index(w.patches, f)
 	has := tallies(w.store.Raw(), nil)
+	// Of the bodies that the PATCH has for what the server took before, the one that counts.
+	patch = state.CaseOf(patch, w.store.TakenOf(sender.Client))
+	f.body = state.Join(patch)
 	for id, value := range tallies(f.body, nil) {
-		if value == "" {
-			continue
+		if value == "" || f.n <= w.store.TakenOf(sender.Client).Top {
+			continue // nothing, or a PATCH that the server refuses: a later one came first
 		}
 		first := func(at int) bool { return w.firstWith(f.page, id, at) == made }
 		failed, older := slices.ContainsFunc(v.failedAt[id], first), slices.ContainsFunc(v.sawOlder[id], first)
@@ -1278,9 +1351,28 @@ func (w *world) arrive(f *flown, drop bool) {
 		}
 	}
 	f.arrived = true
-	w.note("PATCH of page %d arrives: %s", f.page, f.body)
+	w.note("PATCH %d of page %d arrives: %s", f.n, f.page, f.body)
 	layouts, before := w.layoutsOf(), string(w.store.Raw())
-	err := w.store.PatchIf(v.origin, patch, f.rev)
+	taken, err := w.store.PatchNumbered(sender, patch)
+	f.taken = taken
+	if errors.Is(err, state.ErrLate) {
+		// A later PATCH of the page came first, and had all that this one has.
+		if string(w.store.Raw()) != before {
+			w.fail("the server refuses %s as late, and not whole", f.body)
+		}
+		f.late = true
+		w.note("PATCH %d of page %d is refused: a later one came first", f.n, f.page)
+		return
+	}
+	// The server dropped the page's edit of a layout that was deleted. When that edit had a drawing of
+	// the page's user, the page must say so.
+	for _, p := range taken.Patches {
+		for _, id := range p.Dropped {
+			if p.N == f.n && bytes.Contains(f.body, []byte(fmt.Sprintf(`"%s/p%d-`, id, f.page))) {
+				w.mustSay[f.page] = true
+			}
+		}
+	}
 	if errors.Is(err, state.ErrStaleLayout) {
 		// The page edited the top-level charts before it heard that the state has layouts.
 		if !charts || len(layouts) == 0 || string(w.store.Raw()) != before {
@@ -1350,13 +1442,15 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		err = fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
 	} else if f.stale {
 		err = fmt.Errorf("HTTP 409: %w", ErrStaleLayout)
+	} else if f.late {
+		err = fmt.Errorf("HTTP 409: %w", ErrLate)
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
 	v := w.pages[f.page]
 	w.mu.Lock()
 	w.open[f.page] = slices.DeleteFunc(w.open[f.page], func(g *flown) bool { return g == f })
 	w.mu.Unlock()
-	if lost && f.arrived && !f.refused && !f.stale {
+	if false {
 		for d := range w.drawn {
 			if bytes.Contains(f.body, []byte(`"`+d+`"`)) {
 				w.unanswered[d] = true
@@ -1674,10 +1768,37 @@ func (w *world) check() {
 			}
 		}
 		v.s.mu.Lock()
-		idle := !v.s.dirty && !v.s.failing && !v.s.saving && !v.s.fetching && v.s.underway.all == 0 && len(v.s.held)+len(v.s.want)+len(v.s.doubt) == 0 && !v.s.wantAll
+		idle := !v.s.dirty && !v.s.failing && !v.s.saving && !v.s.fetching && v.s.underway.all == 0 && len(v.s.held)+len(v.s.want)+len(v.s.open) == 0 && !v.s.wantAll
 		v.s.mu.Unlock()
 		if !idle || !v.s.Leave() {
 			w.fail("page %d isn't at rest", i)
+		}
+	}
+	for i := range w.pages {
+		w.mu.Lock()
+		said := slices.Clone(w.said[i])
+		w.mu.Unlock()
+		told := false
+		for _, err := range said {
+			switch {
+			case errors.Is(err, ErrLayoutDeleted):
+				// Only about a layout that someone deleted.
+				told = true
+				if len(w.deleted) == 0 {
+					w.fail("page %d says %q, and nobody deleted a layout", i, err)
+				}
+			case errors.Is(err, ErrChartsDropped):
+				if !w.late {
+					w.fail("page %d says %q on a state that had layouts from the start", i, err)
+				}
+			case errors.Is(err, ErrDrawingsChanged), errors.Is(err, ErrStaleLayout), strings.Contains(err.Error(), "no answer"), strings.Contains(err.Error(), "no server"):
+				// A save that failed, and was tried again.
+			default:
+				w.fail("page %d says %q, which nothing in this run is a reason for", i, err)
+			}
+		}
+		if w.mustSay[i] && !told {
+			w.fail("the server dropped an edit of page %d, of a layout that was deleted, and the page never said so: %v", i, said)
 		}
 	}
 	if n := len(w.pending0()); n > 0 {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"tradecraft/internal/state"
@@ -83,7 +84,16 @@ func init() {
 			// was loaded. A browser sends Origin with every PATCH; a script, which sends neither, is no tab.
 			by := state.Sender{Origin: originOf(r), Layout: layoutOf(r), DrawingsRev: r.URL.Query().Get("drawingsRev"),
 				OldCopy: !clientIDRe.MatchString(r.Header.Get("x-tc-client")) && r.Header.Get("Origin") != ""}
-			err := s.state.PatchBy(by, patch)
+			// A page that numbers its changes (?n=) has them taken in that order, and is told which of
+			// them were taken (state.Taken).
+			if n, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64); err == nil && n > 0 && clientIDRe.MatchString(r.Header.Get("x-tc-client")) {
+				by.Client, by.Number = r.Header.Get("x-tc-client"), n
+			}
+			taken, err := s.state.PatchNumbered(by, patch)
+			if errors.Is(err, state.ErrLate) {
+				b, _ := json.Marshal(map[string]any{"error": err.Error(), "late": true})
+				return Raw{Status: http.StatusConflict, Body: b}, nil
+			}
 			if errors.Is(err, state.ErrBadPatch) {
 				return nil, Errorf(http.StatusBadRequest, "%v", err)
 			}
@@ -96,6 +106,9 @@ func init() {
 			}
 			if err != nil {
 				return nil, err
+			}
+			if by.Number > 0 {
+				return map[string]any{"ok": true, "taken": taken}, nil
 			}
 			return map[string]bool{"ok": true}, nil
 		}

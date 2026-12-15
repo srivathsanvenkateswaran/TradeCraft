@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,25 +128,37 @@ func (c *Client) Drawings(ctx context.Context) (rev string, drawings []byte, err
 // small enough: remote.Store counts them. With drawingsRev the server takes the patch only while its
 // drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged. The 409 of a
 // server that keeps its charts in layouts, for a patch of the top-level charts, wraps remote.ErrStaleLayout.
-// Any other answer from 400 to 499 wraps remote.ErrRefused: the server changed nothing.
-func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error {
-	path := "/api/state"
+// Any other answer from 400 to 499 wraps remote.ErrRefused: the server changed nothing. That is also the
+// answer to a patch that came after a later one of the page's.
+//
+// n is the number that the page gives the patch, and the answer says which of the page's patches the
+// server took.
+func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string, n uint64) (remote.Taken, error) {
+	path := "/api/state?n=" + strconv.FormatUint(n, 10)
 	if drawingsRev != "" {
-		path += "?drawingsRev=" + url.QueryEscape(drawingsRev)
+		path += "&drawingsRev=" + url.QueryEscape(drawingsRev)
 	}
 	r := Request{Method: "PATCH", Path: path, Body: patch, Keepalive: keepalive}
-	var answer json.RawMessage
+	var answer struct {
+		Taken *remote.Taken `json:"taken"`
+	}
 	err := c.do(ctx, r, &answer)
 	var refused statusError
 	switch {
 	case errors.As(err, &refused) && refused.status == 409 && refused.staleLayout:
-		return refusedError{err.Error(), remote.ErrStaleLayout}
+		return remote.Taken{}, refusedError{err.Error(), remote.ErrStaleLayout}
+	case errors.As(err, &refused) && refused.status == 409 && refused.late:
+		return remote.Taken{}, refusedError{err.Error(), remote.ErrLate}
 	case drawingsRev != "" && errors.As(err, &refused) && refused.status == 409:
-		return refusedError{err.Error(), remote.ErrDrawingsChanged}
+		return remote.Taken{}, refusedError{err.Error(), remote.ErrDrawingsChanged}
 	case errors.As(err, &refused) && refused.status >= 400 && refused.status < 500:
-		return refusedError{err.Error(), remote.ErrRefused}
+		return remote.Taken{}, refusedError{err.Error(), remote.ErrRefused}
+	case err == nil && answer.Taken == nil:
+		return remote.Taken{}, errors.New("the server's answer doesn't say which changes it took")
+	case err != nil:
+		return remote.Taken{}, err
 	}
-	return err
+	return *answer.Taken, nil
 }
 
 // refusedError is the server's text for a PATCH it refused, and which of remote's errors that is.
@@ -162,6 +175,7 @@ type statusError struct {
 	status      int
 	text        string
 	staleLayout bool // the answer's staleLayout, of PATCH /api/state
+	late        bool // and its late
 }
 
 func (e statusError) Error() string { return e.text }
@@ -173,12 +187,13 @@ func answerError(status int, body []byte) error {
 	var e struct {
 		NoHistory   bool `json:"noHistory"`
 		StaleLayout bool `json:"staleLayout"`
+		Late        bool `json:"late"`
 	}
 	known := json.Unmarshal(body, &e) == nil
 	if status == 422 && known && e.NoHistory {
 		return noHistoryError{text}
 	}
-	return statusError{status, text, known && e.StaleLayout}
+	return statusError{status, text, known && e.StaleLayout, known && e.Late}
 }
 
 // noHistoryError is the server's text for shell.ErrNoHistory.

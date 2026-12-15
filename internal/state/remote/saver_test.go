@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,8 @@ type request struct {
 	body      string
 	keepalive bool
 	rev       string // of a PATCH: the drawings' revision it is for, or empty
+	n         uint64 // of a PATCH: its number
+	taken     Taken  // what the server knew of the page's PATCHes when it answered
 	reply     []byte // of a GET: what the server had when it was asked
 	answer    chan error
 	answered  bool
@@ -89,6 +92,11 @@ type fakeServer struct {
 	drawingsErr       error
 	reads             []*request // every Drawings call that was answered or waits
 	refused           int        // PATCHes that came with another revision than the drawings had
+	// taken is what the server knows of the page's PATCHes. asks counts the page's questions about them,
+	// which are answered at once, with askErr when that is set, and aren't among patches.
+	taken  Taken
+	asks   int
+	askErr error
 }
 
 func newFakeServer(stored string) *fakeServer {
@@ -96,7 +104,7 @@ func newFakeServer(stored string) *fakeServer {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true}}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true, StateChanges: true, PatchNumbers: true}, taken: Taken{From: 1}}
 }
 
 // wait parks the calling goroutine, which is one of the store's, until the test answers r.
@@ -106,9 +114,15 @@ func (f *fakeServer) wait(r *request) error {
 }
 
 func (f *fakeServer) release(r *request, err error) {
-	r.answered = true
+	f.answered(r)
 	f.tr.add(0, -1)
 	r.answer <- err
+}
+
+// answered notes what the server knows of the page's PATCHes when it answers r.
+func (f *fakeServer) answered(r *request) {
+	r.answered = true
+	r.taken = Taken{From: f.taken.From, Top: f.taken.Top, Patches: slices.Clone(f.taken.Patches)}
 }
 
 func (f *fakeServer) Health(context.Context) (Health, error) {
@@ -229,21 +243,57 @@ func (f *fakeServer) Reads() int {
 	return len(f.reads)
 }
 
-func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool, rev string) error {
-	r := &request{body: string(body), keepalive: keepalive, rev: rev, answer: make(chan error, 1)}
+func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool, rev string, n uint64) (Taken, error) {
+	r := &request{body: string(body), keepalive: keepalive, rev: rev, n: n, answer: make(chan error, 1)}
 	f.mu.Lock()
+	if string(body) == "{}" {
+		defer f.mu.Unlock()
+		f.asks++
+		if f.askErr != nil {
+			return Taken{}, f.askErr
+		}
+		f.take(r)
+		f.answered(r)
+		return r.taken, nil
+	}
 	f.patches = append(f.patches, r)
 	if f.auto {
 		defer f.mu.Unlock()
-		r.answered = true
-		return f.take(r)
+		err := f.take(r)
+		f.answered(r)
+		return r.taken, err
 	}
 	f.mu.Unlock()
-	return f.wait(r)
+	err := f.wait(r)
+	return r.taken, err
 }
 
-// take is the server's Store.PatchIf for a PATCH that reaches it. The caller holds mu.
+// Restart is the server started again without the file of the numbers it took: it knows of no PATCH that
+// came before.
+func (f *fakeServer) Restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.taken = Taken{}
+}
+
+// Asks is how often the page asked which of its PATCHes the server took.
+func (f *fakeServer) Asks() int {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asks
+}
+
+// take is the server's Store.PatchNumbered for a PATCH that reaches it. The caller holds mu.
 func (f *fakeServer) take(r *request) error {
+	if f.taken.Top == 0 && f.taken.From == 0 {
+		f.taken.From = r.n
+	}
+	if r.n <= f.taken.Top {
+		f.refused++
+		return fmt.Errorf("HTTP 409: %w", ErrLate)
+	}
+	f.taken.Top = r.n
 	if rev, _ := f.drawings(); r.rev != "" && r.rev != rev {
 		f.refused++
 		return fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
@@ -251,6 +301,20 @@ func (f *fakeServer) take(r *request) error {
 	// A patch of the top-level charts, without the header that names a layout, on a state with layouts.
 	var patch map[string]json.RawMessage
 	json.Unmarshal([]byte(r.body), &patch)
+	// The body for the latest of the page's earlier PATCHes that was taken.
+	var after map[string]map[string]json.RawMessage
+	json.Unmarshal(patch["after"], &after)
+	delete(patch, "after")
+	best := uint64(0)
+	for k, body := range after {
+		n, _ := strconv.ParseUint(k, 10, 64)
+		if took, _ := f.taken.Took(n); took && n >= best {
+			best, patch = n, body
+		}
+	}
+	if len(patch) == 0 {
+		return nil
+	}
 	if _, knows := patch["layouts"]; f.stored.HasLayouts() && !knows {
 		for _, k := range state.MirrorKeys() {
 			if _, ok := patch[k]; ok {
@@ -259,7 +323,19 @@ func (f *fakeServer) take(r *request) error {
 			}
 		}
 	}
-	f.merge(r.body)
+	// An edit of a layout that the server no longer has is dropped, and the answer says so.
+	var layouts, from map[string]json.RawMessage
+	json.Unmarshal(patch["layouts"], &layouts)
+	json.Unmarshal(patch[state.LayoutsFromKey], &from)
+	var dropped []string
+	for id, l := range layouts {
+		if _, has := f.stored.Layouts.Get(id); !has && string(l) != "null" && from[id] != nil && string(from[id]) != "[null]" {
+			dropped = append(dropped, id)
+		}
+	}
+	slices.Sort(dropped)
+	f.merge(string(state.Join(patch)))
+	f.taken.Patches = append(slices.Clip(f.taken.Patches), state.TakenPatch{N: r.n, Dropped: dropped})
 	return nil
 }
 
