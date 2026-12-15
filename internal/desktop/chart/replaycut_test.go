@@ -178,7 +178,7 @@ func TestPickingLineFollowsThePointerByBars(t *testing.T) {
 	if !ok {
 		t.Fatal("no picking line")
 	}
-	lw := f.lineWidth()
+	lw := f.px(2) // 2 dp wide (35.4)
 	if want := f.px(f.view.X(float64(i))) - lw/2; x != want {
 		t.Errorf("the line is at %d, want bar %d's middle %d", x, i, want)
 	}

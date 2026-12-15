@@ -197,6 +197,7 @@ func TestAPickStartsTheReplay(t *testing.T) {
 	}
 }
 
+// Esc ends the picking but leaves replay mode and its toolbar (35.4); the toolbar's exit ends it.
 func TestEscWhilePickingEnds(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	press(t, ts.w, replayLabel)
@@ -205,8 +206,54 @@ func TestEscWhilePickingEnds(t *testing.T) {
 	ts.w.Frame()
 	ts.w.Press(key.NameEscape, 0)
 	ts.w.Frame()
-	if ts.rp.on || ts.rp.picking || ts.slots[0].chart.PickingBar() {
-		t.Errorf("Esc left replay mode %v, picking %v", ts.rp.on, ts.slots[0].chart.PickingBar())
+	if !ts.rp.on || ts.rp.picking || ts.slots[0].chart.PickingBar() || ts.rp.bar.rect.Empty() {
+		t.Errorf("after Esc replay mode %v, picking %v, toolbar %v", ts.rp.on, ts.slots[0].chart.PickingBar(), ts.rp.bar.rect)
+	}
+	// Select bar picks again, without opening the start menu.
+	press(t, ts.w, selectBarLabel)
+	ts.w.Frame()
+	if !ts.slots[0].chart.PickingBar() || ts.rp.bar.startMenu.IsOpen(&ts.host) {
+		t.Errorf("Select bar: picking %v, start menu open %v", ts.slots[0].chart.PickingBar(), ts.rp.bar.startMenu.IsOpen(&ts.host))
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	press(t, ts.w, exitReplayLabel)
+	ts.w.Frame()
+	if ts.rp.on || !ts.rp.bar.rect.Empty() {
+		t.Error("the exit left replay mode on")
+	}
+}
+
+// The toolbar is 49 high, its buttons 38 high, and the group is centred (35.4).
+func TestTheReplayToolbarSizes(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	press(t, ts.w, replayLabel)
+	ts.w.Frame()
+	if h := ts.rp.bar.rect.Dy(); h != 49 {
+		t.Errorf("the toolbar is %d high", h)
+	}
+	r := ts.rp.bar.rect
+	exit := button(t, ts.w, exitReplayLabel)
+	pick := button(t, ts.w, selectBarLabel)
+	caret := button(t, ts.w, startMenuLabel)
+	for name, b := range map[string]image.Rectangle{"exit": exit, "Select bar": pick, "caret": caret} {
+		if b.Dy() != 38 {
+			t.Errorf("%s is %d high", name, b.Dy())
+		}
+	}
+	if caret.Dx() != 24 || caret.Min.X != pick.Max.X {
+		t.Errorf("the caret is %v after Select bar %v", caret, pick)
+	}
+	real := button(t, ts.w, jumpToRealTime)
+	if real.Dx() != 38 {
+		t.Errorf("Jump to real-time is %d wide", real.Dx())
+	}
+	left, right := pick.Min.X-r.Min.X, r.Max.X-real.Max.X
+	if d := left - right; d < -1 || d > 1 {
+		t.Errorf("the group isn't centred: %d before it and %d after", left, right)
+	}
+	if exit.Max.X > r.Max.X {
+		t.Errorf("the exit %v is outside the toolbar %v", exit, r)
 	}
 }
 
@@ -214,7 +261,7 @@ func TestSelectDateOpensTheCalendar(t *testing.T) {
 	ts := replayShell(t, oneHourly, nil)
 	press(t, ts.w, replayLabel)
 	ts.w.Frame()
-	press(t, ts.w, selectBarLabel)
+	press(t, ts.w, startMenuLabel)
 	ts.w.Frame()
 	pressText(t, ts, selectDateLabel)
 	ts.w.Frame()
@@ -336,7 +383,7 @@ func TestExitGoesLive(t *testing.T) {
 	if b := ts.slots[0].chart.Data().Bars[499]; b != last {
 		t.Errorf("a live bar reached the replay: %+v", b)
 	}
-	press(t, ts.w, "Exit replay")
+	press(t, ts.w, exitReplayLabel)
 	ts.w.Frame()
 	waitForAll(t, ts)
 	if _, ok := ts.cutOf(0); ok || ts.rp.on {

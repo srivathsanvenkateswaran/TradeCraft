@@ -130,12 +130,15 @@ func (c *Chart) PickBarWith(p BarPick) {
 	c.pick = barPick{on: p.On, line: p.On && p.Line, dim: p.On && p.Line && p.DimRight}
 }
 
-// The picking line's look, (P) until measurements [A]: a 1 dp line of TradingView's blue from the top of the
-// price pane to the bottom of the last pane, and what is right of it under the background at 70%, which
-// leaves the bars at 30%.
+// The picking line's look (measurements 35.4): a 2 dp line of TradingView's blue from the top of the price
+// pane to the bottom of the last pane, and what is right of it under the background at 70%, which leaves the
+// bars at about 30%.
 var pickLineColor = color.NRGBA{R: 0x29, G: 0x62, B: 0xff, A: 0xff}
 
 const pickDimAlpha = 179 // 70% of 255
+
+// pickLineDp is the line's width in dp.
+const pickLineDp = 2
 
 // drawPickLine draws the picking line at the bar under the pointer, and dims what is right of it. It is
 // overlay only: the body stays as it was recorded.
@@ -145,7 +148,7 @@ func (c *Chart) drawPickLine(gtx layout.Context, f *frame) {
 	if !c.pick.line || f.hover < 0 || !c.hovering || !c.inPlot(c.hover) {
 		return
 	}
-	lw := f.lineWidth()
+	lw := max(f.lineWidth(), f.px(pickLineDp))
 	i := min(f.cross, f.last)
 	x := f.px(f.view.X(float64(i))) - lw/2
 	b.pickLine = append(b.pickLine, rect{x, 0, x + lw, f.bottom()})

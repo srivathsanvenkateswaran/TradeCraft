@@ -121,7 +121,8 @@ func (s *Shell) stepEvery() time.Duration {
 }
 
 // startReplay is the header's button: out of replay mode, it resumes the layout's saved replay, paused, or
-// starts picking a bar; in it, it exits.
+// goes straight to picking a bar, with no start menu: its entries are behind the toolbar's caret (35.4); in
+// replay mode it exits.
 func (s *Shell) startReplay() {
 	rp := &s.rp
 	if rp.on {
@@ -167,7 +168,8 @@ func (s *Shell) endPicking() {
 }
 
 // replayPicks runs after the charts' Layout while the charts pick: a bar picked on one starts the replay at
-// that bar's end, so that the bar is the last one shown; Esc on one ends the picking and replay mode.
+// that bar's end, so that the bar is the last one shown; Esc on one ends the picking and leaves the toolbar
+// and the replay under way, as TradingView Desktop's does (35.4). The toolbar's exit ends replay mode.
 func (s *Shell) replayPicks() {
 	rp := &s.rp
 	if !rp.picking {
@@ -185,7 +187,7 @@ func (s *Shell) replayPicks() {
 	}
 	for i, sl := range s.slots {
 		if (rp.sess.All || i == rp.pickChart) && !sl.chart.PickingBar() {
-			s.stopReplay()
+			s.endPicking()
 			return
 		}
 	}
@@ -312,7 +314,7 @@ func (s *Shell) stopReplayPages() {
 	}
 }
 
-// stopReplay is the toolbar's exit, the header's button in replay mode, and Esc while picking: the replay is
+// stopReplay is the toolbar's exit and the header's button in replay mode: the replay is
 // written as it is, paused (H2: "Bar Replay automatically saves your current session when you exit"), every
 // chart is live again and the toolbar goes.
 func (s *Shell) stopReplay() {
