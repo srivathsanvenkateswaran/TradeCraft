@@ -8,7 +8,6 @@ globalThis.fetch = () => new Promise(() => {}); // app.js asks for the state whe
 await import("../js/app.js");
 const App = window.app.constructor;
 const { initPanels, operandHtml, webhookAnswer } = await import("../js/panels.js");
-const { knownOrders } = await import("../js/paper.js");
 const { outputColour } = await import("../lib/look.js");
 
 const odd = `"><b id=odd>`; // closes an attribute and begins an element
@@ -115,12 +114,49 @@ test("the alerts", async () => {
   }
 });
 
-test("a working order with another side or type isn't one", () => {
-  const good = [{ side: "buy", type: "limit" }, { side: "sell", type: "stop" }];
-  const acct = { orders: [...good, { side: "both", type: "limit" }, { side: "buy", type: "market" }, { side: "buy" }, null] };
-  assert.deepEqual(knownOrders(acct).orders, good);
-  const orders = acct.orders;
-  assert.equal(knownOrders(acct).orders, orders, "a list that is right stays the same list");
+// Orders of a later version, which this page doesn't know. They are the user's, so they stay.
+const later = () => [
+  { id: "u1", symbol: "X", side: "buy", type: "stop_limit", price: 1, qty: 1, oco: "o" },
+  { id: "u2", symbol: "X", side: "both", type: "limit", price: 1, qty: 1 },
+  { id: "u3", symbol: "X", side: "sell", type: "trailing", price: 1, qty: 1, bracket: true },
+  null,
+];
+const account = () => ({
+  initial: 1000, feePct: 0, cash: 1000, positions: { X: { qty: -1, avg: 1 } }, history: [],
+  orders: [...later(), { id: "k1", symbol: "X", side: "buy", type: "limit", price: 5, qty: 1, oco: "o" }, { id: "k2", symbol: "X", side: "sell", type: "limit", price: 9, qty: 1 }],
+});
+
+test("orders this page doesn't know aren't drawn or filled, and stay", async () => {
+  const app = bareApp({ paper: account() });
+  const before = later();
+  let html = await drawn(app, (p) => p.showBottom("paper"));
+  assert.match(html, /data-cancel="k1"/);
+  assert.doesNotMatch(html, /data-cancel="u|stop_limit|trailing/);
+  await drawn(app, () => app.priceListeners.forEach((f) => f("X", 4)));
+  const { paper } = app.state;
+  assert.deepEqual(paper.history.map((h) => h.side), ["buy"], "only k1 fills");
+  assert.deepEqual(paper.orders.filter((o) => !o?.id.startsWith("k")), before);
+  assert.deepEqual(paper.orders.filter((o) => o?.id.startsWith("k")).map((o) => o.id), ["k2"]);
+});
+
+test("closing a position and cancelling an order leave the others", async () => {
+  const app = bareApp({ paper: account() });
+  await drawn(app, (p, el) => {
+    p.showBottom("paper");
+    const click = (data) => el("#bottomBody").onclick({ target: { closest: (sel) => (sel === `[data-${Object.keys(data)[0]}]` ? { dataset: data } : null) } });
+    click({ cancel: "k2" });
+    click({ close: "X" });
+  });
+  assert.deepEqual(app.state.paper.orders, later());
+});
+
+test("the replay's account keeps them too", async () => {
+  const app = bareApp({ replayPaper: account() });
+  const pane = { cfg: { symbol: "X" }, replay: { index: 0 }, bars: [{ time: 1, open: 4, high: 4, low: 4, close: 4 }], shown: [] };
+  app.active = pane;
+  await drawn(app, (p) => p.onReplayBar(pane, pane.bars[0]));
+  assert.deepEqual(app.state.replayPaper.history.map((h) => h.side), ["buy"]);
+  assert.deepEqual(app.state.replayPaper.orders.slice(0, 4), later());
 });
 
 test("the webhook test's answer", () => {

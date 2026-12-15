@@ -4,15 +4,15 @@
 const isExit = (o) => o.bracket || o.note === "stop loss" || o.note === "take profit";
 
 export function syncBrackets(acct, sym) {
-  const working = new Set(acct.orders.map((o) => o.id));
-  const exits = acct.orders.filter(
+  const working = new Set(acct.orders.map((o) => o?.id));
+  const exits = knownOrders(acct).filter(
     (o) => o.symbol === sym && isExit(o) && !(o.parent && working.has(o.parent)),
   );
   if (!exits.length) return;
   const pos = acct.positions[sym]?.qty || 0;
   const held = Math.abs(pos);
   const closesPos = (o) => held > 0 && (o.side === "sell") === pos > 0;
-  acct.orders = acct.orders.filter((o) => !exits.includes(o) || closesPos(o));
+  dropOrders(acct, (o) => exits.includes(o) && !closesPos(o));
   for (const type of ["stop", "limit"]) {
     const group = exits.filter((o) => o.type === type && closesPos(o));
     const total = group.reduce((a, o) => a + o.qty, 0);
@@ -22,10 +22,13 @@ export function syncBrackets(acct, sym) {
 
 const SIDES = ["buy", "sell"], TYPES = ["limit", "stop"];
 
-// knownOrders takes out of acct the working orders that no page places: one with another side or type, which
-// would otherwise fill as a stop to sell. It returns acct.
-export function knownOrders(acct) {
-  const known = (o) => SIDES.includes(o?.side) && TYPES.includes(o.type);
-  if (!acct.orders.every(known)) acct.orders = acct.orders.filter(known);
-  return acct;
+// known reports whether this page can fill o. An order with another side or type is from a later version, or
+// not from a page at all: it is left in the account, and neither drawn nor filled.
+const known = (o) => SIDES.includes(o?.side) && TYPES.includes(o.type);
+
+export const knownOrders = (acct) => acct.orders.filter(known);
+
+// dropOrders takes the known orders that gone picks out of acct.
+export function dropOrders(acct, gone) {
+  acct.orders = acct.orders.filter((o) => !known(o) || !gone(o));
 }

@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
-import { knownOrders, syncBrackets } from "./paper.js";
+import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
 import {
   backtest,
   tradesCsv,
@@ -1303,8 +1303,8 @@ export function initPanels(app) {
   // fills at the replayed bar's prices, so replay trades never mix with the live paper account.
   const replayPane = () => (app.active?.replay ? app.active : null);
   const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
-  const paper = () => (replayPane() ? knownOrders(app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
-  const livePaper = () => knownOrders(app.state.paper || app.stateDefault("paper", freshAccount()));
+  const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
+  const livePaper = () => app.state.paper || app.stateDefault("paper", freshAccount());
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;
@@ -1313,7 +1313,7 @@ export function initPanels(app) {
   function paperSymbols() {
     const p = app.state.paper;
     return p
-      ? [...Object.keys(p.positions), ...p.orders.map((o) => o.symbol)]
+      ? [...Object.keys(p.positions), ...knownOrders(p).map((o) => o.symbol)]
       : [];
   }
   function fill(sym, side, qty, px, note = "", acct = null) {
@@ -1357,10 +1357,10 @@ export function initPanels(app) {
     );
   }
   function checkOrders(sym, px) {
-    const p = app.state.paper && knownOrders(app.state.paper);
+    const p = app.state.paper;
     if (!p?.orders.length) return;
     let changed = false;
-    for (const o of [...p.orders]) {
+    for (const o of knownOrders(p)) {
       if (o.symbol !== sym || !p.orders.includes(o)) continue;
       const hit =
         o.type === "limit"
@@ -1371,7 +1371,7 @@ export function initPanels(app) {
             ? px >= o.price
             : px <= o.price;
       if (!hit) continue;
-      p.orders = p.orders.filter((x) => x !== o && (!o.oco || x.oco !== o.oco));
+      dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
       fill(
         sym,
         o.side,
@@ -1436,7 +1436,7 @@ export function initPanels(app) {
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${p.orders.map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th></tr></thead><tbody>${p.history
         .slice(0, 100)
         .map(
@@ -1551,13 +1551,13 @@ export function initPanels(app) {
           px2,
           "closed",
         );
-        paper().orders = paper().orders.filter((o) => o.symbol !== close);
+        dropOrders(paper(), (o) => o.symbol === close);
         app.persist();
         renderPaper();
       }
       const cancel = e.target.closest("[data-cancel]")?.dataset.cancel;
       if (cancel) {
-        paper().orders = paper().orders.filter((o) => o.id !== cancel);
+        dropOrders(paper(), (o) => o.id === cancel);
         app.persist();
         renderPaper();
       }
@@ -1668,9 +1668,9 @@ export function initPanels(app) {
 
   // Limit and stop orders in the replay account fill when a replayed bar's range reaches them.
   function checkReplayOrders(pane, bar) {
-    const p = app.state.replayPaper && knownOrders(app.state.replayPaper);
+    const p = app.state.replayPaper;
     if (!p?.orders.length) return;
-    for (const o of [...p.orders]) {
+    for (const o of knownOrders(p)) {
       if (o.symbol !== pane.cfg.symbol) continue;
       let px = null;
       if (o.type === "limit" && o.side === "buy" && bar.low <= o.price) px = Math.min(o.price, bar.open);
@@ -1678,7 +1678,7 @@ export function initPanels(app) {
       if (o.type === "stop" && o.side === "buy" && bar.high >= o.price) px = Math.max(o.price, bar.open);
       if (o.type === "stop" && o.side === "sell" && bar.low <= o.price) px = Math.min(o.price, bar.open);
       if (px == null) continue;
-      p.orders = p.orders.filter((x) => x !== o && (!o.oco || x.oco !== o.oco));
+      dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
       fill(o.symbol, o.side, o.qty, px, o.note || `${o.type} order`);
     }
   }
