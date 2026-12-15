@@ -204,14 +204,17 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
-	// The live streams end without a wait: their sockets are closed, not said goodbye to.
-	s.hub.Close()
-	s.oauth.stop()
-	hs.Shutdown(ctx)
+	// The engines stop before the hub that feeds them, in this order: the alert manager, then the paper
+	// engine. The alert manager's webhooks under way are cancelled, and their log entries say so at the next
+	// start.
 	select {
 	case <-checker:
 	case <-ctx.Done():
 	}
+	// The live streams end without a wait: their sockets are closed, not said goodbye to.
+	s.hub.Close()
+	s.oauth.stop()
+	hs.Shutdown(ctx)
 	if s.cfg.Keys != nil {
 		s.cfg.Keys.Close()
 		providers.SetRefCache("", false)

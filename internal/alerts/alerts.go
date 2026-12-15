@@ -55,6 +55,10 @@ func typeError(msg string) error { return &Error{Status: 500, Msg: msg} }
 // Triggers are how often an alert may fire.
 var Triggers = []string{"once", "oncePerBar", "oncePerBarClose"}
 
+// TriggerOncePerMinute fires an alert at most once a minute while its condition holds: TradingView's Once Per
+// Minute, and its Every Time for a price alert.
+const TriggerOncePerMinute = "oncePerMinute"
+
 // Ops are the operators an alert condition can use.
 var Ops = backtest.Ops
 
@@ -85,6 +89,9 @@ type Manager struct {
 	flight   *flight
 	edits    uint64           // with m.mu: how often an alert was added, edited or deleted, or all loaded
 	kept     map[string]*kept // by symbol and timeframe; only a check, one at a time, uses it
+
+	streamState
+	from string // the data folder that Load read
 
 	loopMu sync.Mutex
 	cancel context.CancelFunc
@@ -120,19 +127,48 @@ func Default() *Manager {
 
 // New returns an empty manager; call Load to read the saved alerts.
 func New() *Manager {
-	return &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
+	m := &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
+	m.hookCtx, m.hookCancel = context.WithCancel(context.Background())
+	return m
 }
 
 // Load (re)reads data/alerts.json and data/alert-log.json, as the Node app does when it starts.
+// A webhook that was pending when the last process stopped is marked NotSent, and never sent.
 func (m *Manager) Load() {
+	defer m.moved()
 	a, l := readList("alerts"), readList("alert-log")
+	pending := false
+	for _, e := range l {
+		if backtest.Prop(e, "webhook") == "pending" {
+			e.Set("webhook", NotSent)
+			pending = true
+		}
+	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, x := range m.alerts {
 		x.Set("active", false) // a check that is running may still have it
 	}
 	m.alerts, m.log = a, l
+	m.from = store.DataDir
 	m.edits++
+	m.gen++ // a webhook under way doesn't write its outcome into this log
+	if pending {
+		if err := writeList("alert-log", l); err != nil {
+			log.Printf("couldn't mark the alert webhooks that weren't sent in alert-log.json: %v", err)
+		}
+	}
+}
+
+// LoadIfMoved is Load when the data folder isn't the one the alerts were read from: a server made on another
+// folder (the tests make many) doesn't check the alerts of the last one.
+func (m *Manager) LoadIfMoved() {
+	m.mu.Lock()
+	moved := m.from != store.DataDir
 	m.mu.Unlock()
+	if moved {
+		m.Load()
+	}
 }
 
 // Files that were there and gave no list when they were read, by their paths. writeList moves a damaged one
@@ -259,7 +295,13 @@ func uuid() string {
 }
 
 // save writes the alerts. Call with m.mu held.
-func (m *Manager) save() error { return writeList("alerts", m.alerts) }
+func (m *Manager) save() error {
+	err := writeList("alerts", m.alerts)
+	if err == nil {
+		m.dirty = false
+	}
+	return err
+}
 
 func cloneList(list []*backtest.Object) []*backtest.Object {
 	out := make([]*backtest.Object, len(list))
@@ -550,6 +592,7 @@ func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 	if err := tooLarge(a); err != nil {
 		return nil, err
 	}
+	defer m.moved()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.alerts = append(m.alerts, a)
@@ -595,6 +638,7 @@ func onOff(patch *backtest.Object) bool {
 // before there was a limit can be stopped and shortened. lastBars can only be emptied. A paired browser's edit
 // marks the alert, and one of the host's takes the mark off; switching it on or off leaves the mark as it is.
 func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backtest.Object, error) {
+	defer m.moved()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var a *backtest.Object
@@ -656,6 +700,7 @@ func same(a, b any) bool {
 
 // Remove deletes an alert (no error when there is none) and saves.
 func (m *Manager) Remove(id string) error {
+	defer m.moved()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	kept := m.alerts[:0:0]
@@ -706,9 +751,21 @@ func Describe(a *backtest.Object, symbol any) string {
 	return backtest.String(symbol) + " " + backtest.String(backtest.Prop(a, "tf")) + ": " + strings.Join(parts, join)
 }
 
-// fire logs one alert firing, sends its webhook and tells the listeners. Call with m.mu held; it
-// lets go of the lock while the webhook is sent.
+// NotSent is what the log says of a webhook that was pending when TradeCraft stopped: it is never sent later,
+// as the alert may have been seen by then.
+const NotSent = "not sent: TradeCraft stopped before sending it"
+
+// fire logs one alert firing, sends its webhook and tells the listeners. Call with m.mu held; it lets go of the
+// lock while the webhook is sent and the listeners run.
 func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error {
+	return m.fireFresh(a, bar, symbol, series.Freshness{})
+}
+
+// fireFresh is fire with the freshness of the price that fired it. What it does is written before it is sent
+// (overview decision 7a): the alert's new state goes to alerts.json first, then the event to alert-log.json with
+// its webhook "pending", and only then is the webhook sent and the listeners told, so that a crash never fires
+// the alert again and a webhook is sent at most once. When either file can't be written nothing is sent.
+func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, fresh series.Freshness) error {
 	price := bar.Close
 	text := "Alert: " + shortened(Describe(a, symbol)) + " (price " + backtest.NumString(price) + ")"
 	event := backtest.NewObject(
@@ -721,36 +778,89 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 		"barTime", float64(bar.Time),
 		"at", isoTime(m.now()),
 	)
+	if fresh.Kind != "" {
+		event.Set("fresh", freshObject(fresh))
+	}
 	at, _ := event.Get("at")
 	a.Set("fired", backtest.Num(backtest.Prop(a, "fired"))+1)
 	a.Set("lastFiredAt", at)
 	if backtest.Prop(a, "trigger") == "once" && !backtest.Truthy(backtest.Prop(a, "watchlist")) {
 		a.Set("active", false)
 	}
-	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
-		// nothing to send
-	} else if held := m.hold(backtest.String(hook), paceOf(a)); held != "" {
-		event.Set("webhook", held)
-	} else {
-		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())
-		m.mu.Unlock()
-		err := m.sendWebhook(backtest.String(hook), text, payload)
-		m.mu.Lock()
-		if err != nil {
-			event.Set("webhook", "failed: "+err.Error())
+	saved := m.save()
+	hook := backtest.Prop(a, "webhook")
+	send := false
+	switch {
+	case !backtest.Truthy(hook):
+	case saved != nil:
+		event.Set("webhook", "not sent: the alert couldn't be saved first")
+	default:
+		if held := m.hold(backtest.String(hook), paceOf(a)); held != "" {
+			event.Set("webhook", held)
 		} else {
-			event.Set("webhook", "sent")
+			event.Set("webhook", "pending")
+			send = true
 		}
 	}
 	m.log = append([]*backtest.Object{event}, m.log...)
 	if len(m.log) > maxLog {
 		m.log = m.log[:maxLog]
 	}
-	err := writeList("alert-log", m.log)
-	for _, fn := range m.listeners {
-		fn(event.Clone()) // also when the log can't be saved
+	logged := writeList("alert-log", m.log)
+	if saved != nil || logged != nil {
+		if send {
+			event.Set("webhook", "not sent: the alert log couldn't be saved first")
+		}
+		return errors.Join(saved, logged)
 	}
+	gen, ctx := m.gen, m.hookCtx
+	listeners := make([]func(*backtest.Object), 0, len(m.listeners))
+	for _, fn := range m.listeners {
+		listeners = append(listeners, fn)
+	}
+	var payload *backtest.Object
+	if send {
+		payload = backtest.NewObject("alert", a.Clone(), "event", event.Clone())
+	}
+	m.mu.Unlock()
+	var err error
+	if send {
+		if e := m.sendWebhook(ctx, backtest.String(hook), text, payload); e != nil {
+			err = errors.New("failed: " + e.Error())
+		}
+	}
+	m.mu.Lock()
+	if send && m.gen == gen { // after Stop or Load the entry stays pending, and the next start says it wasn't sent
+		if err != nil {
+			event.Set("webhook", err.Error())
+		} else {
+			event.Set("webhook", "sent")
+		}
+		err = writeList("alert-log", m.log)
+	} else {
+		err = nil
+	}
+	told := event.Clone()
+	m.mu.Unlock()
+	for _, fn := range listeners {
+		fn(told.Clone())
+	}
+	m.mu.Lock()
 	return err
+}
+
+// freshObject is f as the JSON of an alert's event.
+func freshObject(f series.Freshness) *backtest.Object {
+	o := backtest.NewObject("kind", string(f.Kind))
+	if f.DelayMin > 0 {
+		o.Set("delayMin", float64(f.DelayMin))
+	}
+	for _, kv := range [][2]string{{"venue", f.Venue}, {"source", f.Source}, {"reason", f.Reason}, {"fix", f.Fix}} {
+		if kv[1] != "" {
+			o.Set(kv[0], kv[1])
+		}
+	}
+	return o
 }
 
 // Evaluate checks every active alert once. Overlapping calls share one run: the timer and a manual
@@ -791,8 +901,10 @@ func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) (se
 // nothing.
 func (m *Manager) UseState(st *state.Store) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.state = st
+	m.mu.Unlock()
+	m.watchState()
+	m.moved()
 }
 
 // watchlists is the watchlists as they are now.
@@ -1009,48 +1121,76 @@ type verdict struct {
 // fire, with "any" the others may fire it, and short says why. It only reads a, so it runs on a copy without
 // m.mu: an indicator over many bars takes time, and the API waits while m.mu is held.
 func judge(a *backtest.Object, k *kept, needs Needs, now time.Time) (v verdict) {
+	j := prepare(a, k, needs, now)
+	v.bars = j.bars
+	if j.err != nil {
+		v.err = j.err
+		return v
+	}
+	i := len(j.bars) - 1
+	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
+		i = len(j.bars) - 2
+	}
+	v.ok, v.short, v.err = j.at(i)
+	return v
+}
+
+// judging is an alert's conditions built on the bars that its indicators need, to be worked out on any of them.
+type judging struct {
+	bars  []series.Candle
+	first bool // the source has no bars before bars[0]
+	conds []any
+	tests []func(int) (bool, error)
+	needs Needs
+	tf    string
+	any   bool
+	err   error // a condition that can't be built
+}
+
+// prepare builds a's conditions on the bars that its own indicators need of k's, at now.
+func prepare(a *backtest.Object, k *kept, needs Needs, now time.Time) *judging {
 	bars, first := k.bars, k.first
 	if w := needs.Load(now); w < len(bars) {
 		bars, first = bars[len(bars)-w:], false // what this alert needs, not the most of its symbol's alerts
 	}
-	v.bars = bars
-	i := len(bars) - 1
-	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
-		i = len(bars) - 2
-	}
+	j := &judging{bars: bars, first: first, needs: needs, tf: backtest.String(backtest.Prop(a, "tf")), any: backtest.Prop(a, "match") == "any"}
 	var inds any
 	if x := backtest.Prop(a, "indicators"); !backtest.IsNullish(x) {
 		inds = x
 	}
-	tf := backtest.String(backtest.Prop(a, "tf"))
-	build := backtest.ConditionFn(bars, inds, backtest.On(k.id, tf))
-	anyMatch := backtest.Prop(a, "match") == "any"
-	some, all := false, true
+	build := backtest.ConditionFn(bars, inds, backtest.On(k.id, j.tf))
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)
 		if err != nil {
-			v.err = err
-			return v
+			j.err = err
+			return j
 		}
-		if why := needs.Short(c, bars, i, first, tf); why != "" {
-			if v.short == nil {
-				v.short = errors.New(why)
+		j.conds, j.tests = append(j.conds, c), append(j.tests, t)
+	}
+	return j
+}
+
+// at is whether the conditions hold on bar i. short says why one of them has no value there.
+func (j *judging) at(i int) (ok bool, short, err error) {
+	some, all := false, true
+	for n, c := range j.conds {
+		if why := j.needs.Short(c, j.bars, i, j.first, j.tf); why != "" {
+			if short == nil {
+				short = errors.New(why)
 			}
 			all = false
 			continue
 		}
-		ok, err := t(i)
+		hit, err := j.tests[n](i)
 		if err != nil {
-			v.err = err
-			return v
+			return false, short, err
 		}
-		some, all = some || ok, all && ok
+		some, all = some || hit, all && hit
 	}
-	v.ok = all
-	if anyMatch {
-		v.ok = some
+	if j.any {
+		return some, short, nil
 	}
-	return v
+	return all, short, nil
 }
 
 // settle fires a if v holds and its trigger lets it, and returns what a's error is to say. Call with m.mu held.
@@ -1138,15 +1278,17 @@ func (m *Manager) Start(interval time.Duration) {
 	}()
 }
 
-// Stop ends the loop Start began, waiting for a check in progress to finish.
+// Stop ends the loop Start began, waiting for a check in progress to finish, and the checks as prices arrive
+// that UseHub began: their subscriptions end, a webhook under way is cancelled and its log entry stays pending,
+// and what the checks changed is written.
 func (m *Manager) Stop() {
 	m.loopMu.Lock()
 	cancel, done := m.cancel, m.done
 	m.cancel, m.done = nil, nil
 	m.loopMu.Unlock()
-	if cancel == nil {
-		return
+	if cancel != nil {
+		cancel()
+		<-done
 	}
-	cancel()
-	<-done
+	m.stopFeed()
 }

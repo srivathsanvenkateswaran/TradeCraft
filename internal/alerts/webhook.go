@@ -163,7 +163,7 @@ func Send(client *http.Client, req *http.Request) (*http.Response, error) {
 
 // sendWebhook posts an alert to its webhook. The errors read like the Node app's fetch errors,
 // since they end up in the log ("failed: ...").
-func (m *Manager) sendWebhook(rawURL, text string, payload *backtest.Object) error {
+func (m *Manager) sendWebhook(parent context.Context, rawURL, text string, payload *backtest.Object) error {
 	body, err := WebhookBody(rawURL, text, backtest.Prop(payload, "alert"), backtest.Prop(payload, "event"))
 	if err != nil {
 		return err
@@ -172,7 +172,10 @@ func (m *Manager) sendWebhook(rawURL, text string, payload *backtest.Object) err
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(b))
 	if err != nil {

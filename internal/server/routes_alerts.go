@@ -4,21 +4,21 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 )
 
-// Alerts (internal/alerts): kept and checked on the server every 15 s, so they fire with the tab
-// closed. A fired alert pops up in the browser through the event stream.
+// Alerts (internal/alerts): kept and checked on the server as each price arrives from the hub, so they fire
+// with every window closed. A fired alert pops up in the browser through the event stream.
 func init() {
 	register(func(s *Server) {
 		m := alerts.Default()
+		m.LoadIfMoved()
 		m.UseState(s.state)
 		m.OnFire(func(e *backtest.Object) { s.Events().Broadcast("alert", e) })
 		s.OnHealth(func(h map[string]any) { h["alerts"] = m.ActiveCount() })
-		m.Start(15 * time.Second)
+		m.UseHub(s.hub)
 
 		// Like server.js, these match the path first and the method inside.
 		s.api("/api/alerts", func(r *http.Request) (any, error) {
