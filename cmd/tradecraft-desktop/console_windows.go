@@ -17,13 +17,10 @@ var attachParent = func() bool {
 	return ok != 0
 }
 
-// attachConsole has what the program prints show in the terminal it was started from, when args (os.Args)
-// holds more than the program's name. Started from the Start menu it has no arguments, and needs no
-// terminal. An output that goes to a file or a pipe already stays there.
-func attachConsole(args []string) {
-	if len(args) < 2 {
-		return
-	}
+// attachConsole has what the program prints show in the terminal it was started from. main calls it only
+// for a command line that prints and ends (printsAndExits). An output that goes to a file or a pipe already
+// stays there.
+func attachConsole() {
 	// Asked before the attach: after it a handle without a file behind it may name the new console.
 	out, err := connected(os.Stdout), connected(os.Stderr)
 	if out && err || !attachParent() {

@@ -11,9 +11,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The exe attaches to the terminal it was started from only when it has arguments, and not when what it
-// prints goes to a file or a pipe already.
-func TestArgumentsAttachTheParentConsole(t *testing.T) {
+// The exe doesn't take over a console when what it prints goes to a file or a pipe already. Which command
+// lines attach at all is TestOnlyWhatPrintsAndEndsTakesTheTerminal's.
+func TestAnOutputInAFileStaysThere(t *testing.T) {
 	calls := 0
 	oldAttach, oldOut, oldErr := attachParent, os.Stdout, os.Stderr
 	t.Cleanup(func() { attachParent, os.Stdout, os.Stderr = oldAttach, oldOut, oldErr })
@@ -21,13 +21,9 @@ func TestArgumentsAttachTheParentConsole(t *testing.T) {
 
 	none := os.NewFile(0, "none") // what a GUI program has when it was started in a terminal
 	os.Stdout, os.Stderr = none, none
-	attachConsole([]string{"tradecraft.exe"})
-	if calls != 0 {
-		t.Error("without arguments it attached")
-	}
-	attachConsole([]string{"tradecraft.exe", "-version"})
+	attachConsole()
 	if calls != 1 {
-		t.Errorf("with an argument it attached %d times, want once", calls)
+		t.Errorf("without standard handles it attached %d times, want once", calls)
 	}
 
 	file, err := os.CreateTemp(t.TempDir(), "out")
@@ -36,7 +32,7 @@ func TestArgumentsAttachTheParentConsole(t *testing.T) {
 	}
 	defer file.Close()
 	os.Stdout, os.Stderr = file, file
-	attachConsole([]string{"tradecraft.exe", "-version"})
+	attachConsole()
 	if calls != 1 || os.Stdout != file {
 		t.Error("with its output in a file it attached to a console")
 	}
@@ -48,7 +44,7 @@ const consoleChild = "TRADECRAFT_CONSOLE_CHILD"
 // console of the one that started it. The child is this test binary, detached from its console.
 func TestWhatItPrintsShowsInTheParentsConsole(t *testing.T) {
 	if os.Getenv(consoleChild) != "" {
-		attachConsole([]string{"tradecraft.exe", "-version"})
+		attachConsole()
 		fmt.Fprintln(os.Stdout, "stdout of the child")
 		fmt.Fprintln(os.Stderr, "stderr of the child")
 		os.Exit(0)
