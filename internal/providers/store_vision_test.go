@@ -47,8 +47,16 @@ func visionFiles(t *testing.T, born int64, rest func(*http.Request) (*http.Respo
 
 func init() { visionPause = 10 * time.Millisecond }
 
+// freshLimiter gives the test a limiter that no earlier test has spent.
+func freshLimiter(t *testing.T) {
+	old := ActiveLimiter()
+	SetLimiter(NewLimiter(nil))
+	t.Cleanup(func() { SetLimiter(old) })
+}
+
 func TestVisionBarsAreStoredApart(t *testing.T) {
 	freshBinance(t)
+	freshLimiter(t)
 	resetState()
 	st := withStore(t, nil)
 	born := int64(1546300800) // 1 Jan 2019
@@ -117,5 +125,30 @@ func TestStopDoesNotWaitForVision(t *testing.T) {
 	SetStore(nil)
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("taking the store away waited %v for Vision's queue", d)
+	}
+}
+
+// Vision's downloads wait on a limiter of their own, and only so many months wait for one.
+func TestVisionIsAskedGently(t *testing.T) {
+	if got := sourceFor(t.Context(), "data.binance.vision"); got != "binance-vision" {
+		t.Fatalf("data.binance.vision's requests wait on %q", got)
+	}
+	resetState()
+	withStore(t, nil)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done() // no download ends while the queue fills
+		return nil, r.Context().Err()
+	})
+	k := storeNow.Load()
+	for y := 2018; y < 2026; y++ {
+		for _, sym := range []string{"AUSDT", "BUSDT", "CUSDT", "DUSDT"} {
+			k.vision(sym, "1m", time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(y, 6, 1, 0, 0, 0, 0, time.UTC).Unix())
+		}
+	}
+	k.mu.Lock()
+	queued, seen := len(k.visionQueue), len(k.visionSeen)
+	k.mu.Unlock()
+	if queued > visionQueued || seen > visionQueued+1 {
+		t.Fatalf("%d months queued and %d asked, past the cap of %d", queued, seen, visionQueued)
 	}
 }

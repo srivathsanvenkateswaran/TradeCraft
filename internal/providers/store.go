@@ -687,8 +687,13 @@ func readKeys(s *barstore.Store, k barstore.Key, also []barstore.Key, from, to i
 
 // ---------- Binance Vision's months ----------
 
-// visionMonths is the most months that one page before a time asks Vision for.
-const visionMonths = 4
+// visionMonths is the most months that one page before a time asks Vision for, and visionQueued the most
+// that wait for their download: a browser walking many symbols back doesn't make the server download
+// gigabytes.
+const (
+	visionMonths = 4
+	visionQueued = 8
+)
 
 type visionJob struct {
 	symbol, interval string
@@ -724,6 +729,9 @@ func (k *keeper) vision(symbol, interval string, from, to int64) {
 		k.visionSeen = map[visionJob]bool{}
 	}
 	for _, j := range jobs {
+		if len(k.visionQueue) >= visionQueued {
+			break // a page asked later asks again
+		}
 		if !k.visionSeen[j] {
 			k.visionSeen[j] = true
 			k.visionQueue = append(k.visionQueue, j)

@@ -53,6 +53,25 @@ func init() {
 	})
 }
 
+func init() {
+	// Binance Vision's monthly files (store.go), which fill the store for replay and backtests on the host's
+	// own computer. It publishes no limit; this is ours, gentle for a public file host.
+	Register(&source{
+		id: "binance-vision",
+		declare: func(Plan) Declaration {
+			return Declaration{
+				Name: "Binance Vision",
+				// Deep history for the store, under Binance's link, never a chain of its own.
+				Serves: []Capability{{Class: Crypto, Kind: Bars, Fresh: series.Freshness{Kind: series.EndOfDay}}},
+				Limits: []Limit{{Per: time.Minute, N: 10}}, // (P)
+				Rank:   90,
+				Hosts:  []string{"data.binance.vision"},
+				Within: "binance",
+			}
+		},
+	})
+}
+
 func binanceBars(a barsAsk) []link {
 	t := a.s.Ticker
 	switch {
