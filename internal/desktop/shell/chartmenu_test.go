@@ -5,9 +5,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/series"
 )
 
 // rightClickChart right-clicks the chart's plot a share x across and y down, away from the drawings.
@@ -271,4 +273,31 @@ func TestTheMenusGoByTheReplaysPrice(t *testing.T) {
 	ts.stopReplay()
 	waitForAll(t, ts)
 	check("after it", "Buy")
+}
+
+// In a replay that steps inside a bar, the menus go by the bar that is forming, not by the last whole one.
+func TestTheMenusGoByTheFormingBar(t *testing.T) {
+	day := testStart.Truncate(24 * time.Hour)
+	daily := barsOf("1D", 300, day.Add(-24*time.Hour))
+	hourly := barsOf("1h", 24*300, testStart.Truncate(time.Hour).Add(-time.Hour))
+	ts := replayShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D"}]}`, func(f *fakeData) {
+		f.tfBars["1D"] = daily
+		f.older = olderFrom(map[string][]series.Candle{"1D": daily, "1h": hourly})
+	})
+	ts.startAt(0, 250)
+	ts.setReplayStep("1h")
+	waitReplay(t, ts)
+	for i := range 3 {
+		ts.forward(t)
+		r, ok := ts.slots[0].chart.Replay()
+		if !ok || r.Forming == nil {
+			t.Fatalf("step %d: no bar is forming: %+v", i, r)
+		}
+		if r.Forming.Close == daily[250].Close {
+			t.Fatalf("step %d: the forming bar closes as the whole one before it, which proves nothing", i)
+		}
+		if got := ts.lastClose(); got != r.Forming.Close {
+			t.Errorf("step %d: the last close is %v, the forming bar's is %v", i, got, r.Forming.Close)
+		}
+	}
 }
