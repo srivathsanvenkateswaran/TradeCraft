@@ -3,8 +3,10 @@ package main
 import (
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 
+	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/shell"
 )
@@ -112,4 +114,46 @@ func TestExitTabs(t *testing.T) {
 	if got := savedPrefs(t, d2).Links; !got["Green"].Symbol {
 		t.Errorf("the links are %+v", got)
 	}
+}
+
+// What other goroutines ask of the desktop (the menu bar's thread, the server, the appearance watch) is
+// safe while a window's goroutine opens, closes and moves tabs.
+func TestTheDesktopIsSafeFromOtherGoroutines(t *testing.T) {
+	d, _, screens, _ := twoDesk(t)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				d.menuEnabled(macmenu.Settings)
+				d.menuChecked(macmenu.ThemeDark)
+				d.menuDo(macmenu.Undo)
+				d.canReopen()
+				d.customChanged()
+				d.ShowTheme("dark")
+				d.wake()
+				d.saveWindows()
+			}
+		}()
+	}
+	w := d.wins[0]
+	for range 20 {
+		w.newTab()
+		screens[0].Frame()
+		w.moveTab(0, len(w.tabs)-1)
+		w.show(0)
+		screens[0].Frame()
+		w.closeTab(len(w.tabs) - 1)
+		d.wins[1].config(modeMaximized, true)
+		screens[1].Frame()
+	}
+	close(stop)
+	wg.Wait()
 }

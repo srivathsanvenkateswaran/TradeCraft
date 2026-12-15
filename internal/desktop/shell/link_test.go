@@ -2,6 +2,8 @@ package shell
 
 import (
 	"image"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -275,5 +277,32 @@ func TestTheCrosshairSettingIsInTheMainMenu(t *testing.T) {
 	press(t, ts.w, "Main menu")
 	if _, ok := ts.w.Find("Sync crosshair across windows"); ok {
 		t.Error("a shell without tabs has the setting")
+	}
+}
+
+// The link is told things from other windows' goroutines while a tab lays itself out.
+func TestTheLinkIsSafeOnManyGoroutines(t *testing.T) {
+	lt := newLinkedTabs(t, LinkPrefs{Symbol: true})
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for k := range 100 {
+				lt.link.publish(linkEvent{Kind: linkSymbol, From: lt.a.Shell, Color: "Red", Symbol: "S:" + strconv.Itoa(g*100+k)})
+				lt.link.publish(linkEvent{Kind: linkCross, From: lt.a.Shell, Cross: &linkCrosshair{T: int64(k)}})
+				lt.b.SetLinkColor("Red")
+				lt.prefs.Change(func(p *Prefs) bool { p.SideW = 200 + k; return true })
+			}
+		}()
+	}
+	for range 30 {
+		lt.b.w.Frame()
+		lt.c.w.Frame()
+	}
+	wg.Wait()
+	lt.b.w.Frame()
+	if sym := lt.b.shown.Symbol; len(sym) < 3 || sym[:2] != "S:" {
+		t.Errorf("the linked tab shows %s", sym)
 	}
 }
