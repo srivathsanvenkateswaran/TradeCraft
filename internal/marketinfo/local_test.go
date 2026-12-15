@@ -113,26 +113,28 @@ func (f *fakeNet) askedOf(host string) []string {
 
 // recorded is every answer the tests have; each test takes some of them.
 var recorded = map[string]route{
-	"nasdaq summary":     {host: "api.nasdaq.com", path: "/api/quote/AAPL/summary", file: "nasdaq_summary.json"},
-	"nasdaq historical":  {host: "api.nasdaq.com", path: "/api/quote/AAPL/historical", file: "nasdaq_historical.json"},
-	"nasdaq info":        {host: "api.nasdaq.com", path: "/api/quote/AAPL/info", file: "nasdaq_info.json"},
-	"nasdaq news":        {host: "api.nasdaq.com", path: "/api/news/topic/articlebysymbol", file: "nasdaq_news.json"},
-	"nasdaq earnings":    {host: "api.nasdaq.com", path: "/api/calendar/earnings", query: "date=2026-12-14", file: "nasdaq_earnings_2026-12-14.json"},
-	"nasdaq dividends":   {host: "api.nasdaq.com", path: "/api/calendar/dividends", query: "date=2026-12-14", file: "nasdaq_dividends_2026-12-14.json"},
-	"nasdaq div history": {host: "api.nasdaq.com", path: "/api/quote/AAPL/dividends", file: "nasdaq_dividend_history.json"},
-	"nasdaq surprise":    {host: "api.nasdaq.com", path: "/api/company/AAPL/earnings-surprise", file: "nasdaq_surprise.json"},
-	"finnhub profile":    {host: "finnhub.io", path: "/api/v1/stock/profile2", file: "finnhub_profile2.json"},
-	"finnhub metric":     {host: "finnhub.io", path: "/api/v1/stock/metric", file: "finnhub_metric.json"},
-	"finnhub news":       {host: "finnhub.io", path: "/api/v1/company-news", file: "finnhub_company-news.json"},
-	"finnhub earnings":   {host: "finnhub.io", path: "/api/v1/calendar/earnings", file: "finnhub_earnings.json"},
-	"forex factory":      {host: "nfs.faireconomy.media", path: "/ff_calendar_thisweek.json", file: "ff_week.json"},
-	"fred releases":      {host: "api.stlouisfed.org", path: "/fred/releases/dates", file: "fred_releases.json"},
-	"fred unrate":        {host: "api.stlouisfed.org", path: "/fred/series/observations", query: "series_id=UNRATE", file: "fred_unrate.json"},
-	"fred cpi":           {host: "api.stlouisfed.org", path: "/fred/series/observations", query: "series_id=CPIAUCSL", file: "fred_cpi.json"},
-	"coingecko sol":      {host: "api.coingecko.com", path: "/api/v3/coins/markets", query: "symbols=sol", file: "coingecko_sol.json"},
-	"yahoo actions":      {host: "query1.finance.yahoo.com", path: "/v8/finance/chart/AAPL", query: "events=div", file: "yahoo_actions.json"},
-	"sec tickers":        {host: "www.sec.gov", path: "/files/company_tickers.json", file: "sec_tickers.json"},
-	"sec facts":          {host: "data.sec.gov", path: "/api/xbrl/companyfacts/CIK0000320193.json", file: "sec_facts.json"},
+	"nasdaq summary":      {host: "api.nasdaq.com", path: "/api/quote/AAPL/summary", file: "nasdaq_summary.json"},
+	"nasdaq historical":   {host: "api.nasdaq.com", path: "/api/quote/AAPL/historical", file: "nasdaq_historical.json"},
+	"nasdaq info":         {host: "api.nasdaq.com", path: "/api/quote/AAPL/info", file: "nasdaq_info.json"},
+	"nasdaq news":         {host: "api.nasdaq.com", path: "/api/news/topic/articlebysymbol", file: "nasdaq_news.json"},
+	"nasdaq earnings":     {host: "api.nasdaq.com", path: "/api/calendar/earnings", query: "date=2026-12-14", file: "nasdaq_earnings_2026-12-14.json"},
+	"nasdaq dividends":    {host: "api.nasdaq.com", path: "/api/calendar/dividends", query: "date=2026-12-14", file: "nasdaq_dividends_2026-12-14.json"},
+	"nasdaq div history":  {host: "api.nasdaq.com", path: "/api/quote/AAPL/dividends", file: "nasdaq_dividend_history.json"},
+	"nasdaq surprise":     {host: "api.nasdaq.com", path: "/api/company/AAPL/earnings-surprise", file: "nasdaq_surprise.json"},
+	"finnhub profile":     {host: "finnhub.io", path: "/api/v1/stock/profile2", file: "finnhub_profile2.json"},
+	"finnhub metric":      {host: "finnhub.io", path: "/api/v1/stock/metric", file: "finnhub_metric.json"},
+	"finnhub news":        {host: "finnhub.io", path: "/api/v1/company-news", file: "finnhub_company-news.json"},
+	"finnhub earnings":    {host: "finnhub.io", path: "/api/v1/calendar/earnings", file: "finnhub_earnings.json"},
+	"forex factory":       {host: "nfs.faireconomy.media", path: "/ff_calendar_thisweek.json", file: "ff_week.json"},
+	"fred releases":       {host: "api.stlouisfed.org", path: "/fred/releases/dates", file: "fred_releases.json"},
+	"fred unrate":         {host: "api.stlouisfed.org", path: "/fred/series/observations", query: "series_id=UNRATE", file: "fred_unrate.json"},
+	"fred cpi":            {host: "api.stlouisfed.org", path: "/fred/series/observations", query: "series_id=CPIAUCSL", file: "fred_cpi.json"},
+	"fred unrate vintage": {host: "api.stlouisfed.org", path: "/fred/series/vintagedates", query: "series_id=UNRATE", file: "fred_unrate_vintage.json"},
+	"fred cpi vintage":    {host: "api.stlouisfed.org", path: "/fred/series/vintagedates", query: "series_id=CPIAUCSL", file: "fred_cpi_vintage.json"},
+	"coingecko sol":       {host: "api.coingecko.com", path: "/api/v3/coins/markets", query: "symbols=sol", file: "coingecko_sol.json"},
+	"yahoo actions":       {host: "query1.finance.yahoo.com", path: "/v8/finance/chart/AAPL", query: "events=div", file: "yahoo_actions.json"},
+	"sec tickers":         {host: "www.sec.gov", path: "/files/company_tickers.json", file: "sec_tickers.json"},
+	"sec facts":           {host: "data.sec.gov", path: "/api/xbrl/companyfacts/CIK0000320193.json", file: "sec_facts.json"},
 }
 
 // localWith is a Local on a fake network that answers names (keys of recorded), with keys, at 2026-12-09 15:00
@@ -311,7 +313,7 @@ func TestAPanelSaysWhenASourceRests(t *testing.T) {
 
 func TestEconomicCalendarMergesFRED(t *testing.T) {
 	q := market.CalendarQuery{Kind: market.EconomicCalendar, From: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}
-	l, _ := localWith(t, testKeys{"fred/key": "abcdefabcdefabcdefabcdefabcdefab"}, "forex factory", "fred releases", "fred unrate", "fred cpi")
+	l, _ := localWith(t, testKeys{"fred/key": "abcdefabcdefabcdefabcdefabcdefab"}, "forex factory", "fred releases", "fred unrate", "fred cpi", "fred unrate vintage", "fred cpi vintage")
 	p, err := l.Calendar(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)

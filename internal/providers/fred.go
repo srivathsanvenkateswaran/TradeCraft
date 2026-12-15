@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -209,22 +210,27 @@ func fredReleases(ctx context.Context, from, to time.Time) ([]ReleaseDate, error
 const fredMissAge = 5 * time.Minute
 
 // fredActual is the figure series published on day, as FRED had it that day; nil before FRED has the day's
-// release. Until then, the day's vintage is the one before it, whose newest figure is the previous one: an
-// observation counts only when its vintage starts on day. A figure is kept a day, a miss a few minutes.
+// release. Until then, the day's vintage is the one before it, whose newest figure is the previous one, and the
+// observation can't tell: FRED clips its realtime_start to the window asked. So the figure counts only when day
+// is one of the series' vintage dates. A figure is kept a day, a miss a few minutes.
 func fredActual(ctx context.Context, series string, day time.Time) (*float64, error) {
 	on := ymdOf(day)
 	return cached("fred:asked:"+series+":"+on, fredMissAge, func() (*float64, error) {
 		key := "fred:actual:" + series + ":" + on
 		v, err := cached(key, 24*time.Hour, func() (*float64, error) {
+			var vintages struct {
+				Dates []string `json:"vintage_dates"`
+			}
+			if err := fred(ctx, &vintages, "/series/vintagedates", "series_id", series, "realtime_start", on, "realtime_end", on); err != nil ||
+				!slices.Contains(vintages.Dates, on) {
+				return nil, err
+			}
 			var j struct {
-				Observations []struct {
-					RealtimeStart string `json:"realtime_start"`
-					Value         string
-				}
+				Observations []struct{ Value string }
 			}
 			err := fred(ctx, &j, "/series/observations", "series_id", series, "realtime_start", on, "realtime_end", on,
 				"sort_order", "desc", "limit", "1")
-			if err != nil || len(j.Observations) == 0 || j.Observations[0].RealtimeStart != on {
+			if err != nil || len(j.Observations) == 0 {
 				return nil, err
 			}
 			v, err := strconv.ParseFloat(j.Observations[0].Value, 64)
