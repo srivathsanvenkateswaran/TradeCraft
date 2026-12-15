@@ -395,8 +395,13 @@ func TestAChartInTheQueueWaitsForItsLoad(t *testing.T) {
 	on.Store(true)
 	ts.setSymbolEverywhere("X:NEW")
 	ts.w.Frame()
+	// Every other chart gets the other time zone: among them are some whose load is under way and some in the queue.
 	utc := !ts.shown.UTC
-	ts.setUTC(utc)
+	for i, sl := range ts.slots {
+		if i%2 == 0 {
+			ts.within(sl, func() { ts.setUTC(utc) })
+		}
+	}
 	ts.w.Frame()
 	at := openBars[50].Time
 	ts.goToCharts(goToWait{from: at})
@@ -408,8 +413,12 @@ func TestAChartInTheQueueWaitsForItsLoad(t *testing.T) {
 		if a, b, _ := sl.chart.VisibleSpan(); a > at || at > b {
 			t.Errorf("chart %d shows %d to %d, without the date asked for, %d", i, a, b, at)
 		}
-		if got, want := sl.chart.Data().Shift, ts.slots[0].chart.Data().Shift; got != want {
-			t.Errorf("chart %d's times are moved by %d, the first chart's by %d", i, got, want)
+		want := int64(19800)
+		if utc == (i%2 == 0) {
+			want = 0 // it shows UTC
+		}
+		if got := sl.chart.Data().Shift; got != want {
+			t.Errorf("chart %d's times are moved by %d, want %d", i, got, want)
 		}
 	}
 }
