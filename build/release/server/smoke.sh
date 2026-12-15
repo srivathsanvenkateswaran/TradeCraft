@@ -7,7 +7,7 @@
 #   /app/build.json, which the server sends from the page inside it, has the page job's sha256;
 #   / answers with the classic page.
 #
-# It only reads, and stops the server it started.
+# It starts the server with an empty home of its own, whatever the caller's environment says, and stops it.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -32,7 +32,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-TRADECRAFT_ROOT=$home "$binary" -port 0 >"$log" 2>&1 &
+# The home is empty and its own: QT_DATA_DIR would put the data folder somewhere else, QT_OPEN would open a
+# browser, HOST and PORT would change where it listens, and HOME and XDG_CONFIG_HOME are where a server with no
+# TRADECRAFT_ROOT would look for the person's own folder.
+env -u QT_DATA_DIR -u QT_OPEN -u QT_OFFLINE -u HOST -u PORT -u XDG_CONFIG_HOME -u APPDATA \
+  HOME="$home" TRADECRAFT_ROOT="$home" "$binary" -port 0 >"$log" 2>&1 &
 pid=$!
 url=
 for _ in $(seq 1 100); do
