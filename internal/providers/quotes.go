@@ -70,48 +70,13 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 			resolved[i] = &s
 		}
 	})
-	var binance []string
-	var us []*Symbol
-	for _, r := range resolved {
-		if r == nil {
-			continue
-		}
-		if r.Exchange == "BINANCE" && !strings.HasSuffix(r.Ticker, ".P") {
-			binance = append(binance, r.Ticker)
-		}
-		if r.Exchange == "US" {
-			us = append(us, r)
-		}
-	}
-	if len(binance) > 0 && !httpx.Offline {
-		sort.Strings(binance)
-		list, _ := json.Marshal(binance)
-		raw, err := cached("binance:24h:"+strings.Join(binance, ","), 3*time.Second, func() ([]byte, error) {
-			return binanceGet(ctx, "/api/v3/ticker/24hr?symbols="+encodeURIComponent(string(list)))
-		})
-		if err == nil {
-			var rows []struct {
-				Symbol             string `json:"symbol"`
-				LastPrice          jnum   `json:"lastPrice"`
-				PriceChangePercent jnum   `json:"priceChangePercent"`
-				QuoteVolume        jnum   `json:"quoteVolume"`
-			}
-			if json.Unmarshal(raw, &rows) == nil {
-				for _, r := range rows {
-					out["BINANCE:"+r.Symbol] = Quote{Price: float64(r.LastPrice), ChangePct: float64(r.PriceChangePercent), Volume: float64(r.QuoteVolume)}
-				}
-			}
-		}
-	}
-	if len(us) > 0 && !httpx.Offline {
-		tickers := make([]string, len(us))
-		for i, r := range us {
-			tickers[i] = r.Ticker
-		}
-		if live, err := nasdaqLiveQuotes(ctx, tickers, ""); err == nil {
-			for _, r := range us {
-				if q, ok := live[r.Ticker]; ok {
-					out[r.ID] = q
+	// The batch sources first, in each class's chain order (Binance's tickers, then Nasdaq's watchlist); what
+	// they leave out is each symbol's own daily chart.
+	if !httpx.Offline {
+		for _, class := range []AssetClass{Crypto, USStock} {
+			for _, p := range ChainFor(class, Quotes, true) {
+				if batch := quoteBatches[p.ID()]; batch != nil {
+					batch(ctx, resolved, out)
 				}
 			}
 		}
@@ -147,6 +112,79 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 		mu.Unlock()
 	})
 	return out
+}
+
+// quoteBatches are the sources that quote many symbols in one request, by provider id. Each fills out for the
+// symbols it serves that out doesn't have yet.
+var quoteBatches = map[string]func(ctx context.Context, symbols []*Symbol, out map[string]Quote){
+	"binance": binanceQuotes,
+	"nasdaq":  nasdaqQuotes,
+}
+
+// binanceQuotes is Binance's 24-hour tickers for the spot pairs among symbols.
+func binanceQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote) {
+	var binance []string
+	for _, r := range symbols {
+		if _, done := out[symID(r)]; r == nil || done {
+			continue
+		}
+		if r.Exchange == "BINANCE" && !strings.HasSuffix(r.Ticker, ".P") {
+			binance = append(binance, r.Ticker)
+		}
+	}
+	if len(binance) == 0 {
+		return
+	}
+	sort.Strings(binance)
+	list, _ := json.Marshal(binance)
+	raw, err := cached("binance:24h:"+strings.Join(binance, ","), 3*time.Second, func() ([]byte, error) {
+		return binanceGet(ctx, "/api/v3/ticker/24hr?symbols="+encodeURIComponent(string(list)))
+	})
+	if err != nil {
+		return
+	}
+	var rows []struct {
+		Symbol             string `json:"symbol"`
+		LastPrice          jnum   `json:"lastPrice"`
+		PriceChangePercent jnum   `json:"priceChangePercent"`
+		QuoteVolume        jnum   `json:"quoteVolume"`
+	}
+	if json.Unmarshal(raw, &rows) == nil {
+		for _, r := range rows {
+			out["BINANCE:"+r.Symbol] = Quote{Price: float64(r.LastPrice), ChangePct: float64(r.PriceChangePercent), Volume: float64(r.QuoteVolume)}
+		}
+	}
+}
+
+// nasdaqQuotes is Nasdaq's watchlist quotes for the US stocks among symbols.
+func nasdaqQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote) {
+	var us []*Symbol
+	for _, r := range symbols {
+		if _, done := out[symID(r)]; r != nil && r.Exchange == "US" && !done {
+			us = append(us, r)
+		}
+	}
+	if len(us) == 0 {
+		return
+	}
+	tickers := make([]string, len(us))
+	for i, r := range us {
+		tickers[i] = r.Ticker
+	}
+	if live, err := nasdaqLiveQuotes(ctx, tickers, ""); err == nil {
+		for _, r := range us {
+			if q, ok := live[r.Ticker]; ok {
+				out[r.ID] = q
+			}
+		}
+	}
+}
+
+func symID(s *Symbol) string {
+	if s == nil {
+		return ""
+	}
+	return s.ID
 }
 
 // Spread is a live bid and ask (GET /api/spread).

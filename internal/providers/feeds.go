@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,6 +66,9 @@ type alpacaKey struct {
 }
 type polygonKey struct {
 	APIKey string `json:"apiKey"`
+	// Plan is Massive's plan: "stocks-basic" (the free one) keeps it out of charts (declare_feeds.go); empty,
+	// as in a file from before it was asked, charts use it as they always have.
+	Plan string `json:"plan"`
 }
 type oandaKey struct {
 	Token   string `json:"token"`
@@ -488,23 +492,11 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 	return finish(out, base, tf, limit), nil
 }
 
-// stockChain is the sources to try before the public ones for a US stock, in this order.
+// stockChain is the sources to try before the public ones for a US stock, in this order: the links of the
+// US stock chain (chain.go) that ask your own keys.
 func stockChain(ctx context.Context, ticker, tf string, limit int, end int64) []link {
-	c := feedConfig()
-	var chain []link
-	if c.alpaca != nil {
-		chain = append(chain, link{name: alpacaName(c.alpaca), fn: func() ([]series.Candle, error) {
-			return alpacaCandles(ctx, c.alpaca, ticker, tf, limit, end)
-		}})
-	}
-	if c.polygon != nil {
-		// Never for bars before a time: the free plan's 5 requests a minute would run out after a few pages of
-		// replay or compare, and the data design keeps Massive out of interactive loads.
-		chain = append(chain, link{name: "Polygon", noEnd: true, fn: func() ([]series.Candle, error) {
-			return polygonCandles(ctx, c.polygon, ticker, tf, limit)
-		}})
-	}
-	return chain
+	chain := barsChain(barsAsk{ctx: ctx, s: sym("US", ticker), class: USStock, tf: tf, limit: limit, end: end})
+	return slices.DeleteFunc(chain, func(l link) bool { return !isKeyProvider(l.name) })
 }
 
 // ---------- Polygon / Massive (CME futures) ----------

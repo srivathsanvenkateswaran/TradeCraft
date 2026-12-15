@@ -44,44 +44,60 @@ func CryptoScreener(ctx context.Context) (any, error) {
 		return json.RawMessage(b), nil
 	}
 	return cached("screener:crypto", 20*time.Second, func() (any, error) {
-		rows, err := binanceScreener(ctx)
-		if err == nil {
-			return rows, nil
-		}
-		// Binance blocked: Kraken's ticker (change measured from today's UTC open)
-		var j krakenReply
-		if err := getJSON(ctx, "https://api.kraken.com/0/public/Ticker", nil, &j); err != nil {
-			return nil, err
-		}
-		out := []CryptoRow{}
-		for _, e := range orderedObject(j.Result) {
-			k := e.Key
-			if !usdEndRe.MatchString(k) || krakenSkipRe.MatchString(k) {
-				continue
+		// The crypto screener's chain: Binance's USDT pairs, then Kraken's USD pairs when Binance is blocked.
+		var err error
+		for _, p := range ChainFor(Crypto, Screener, true) {
+			if fn := cryptoScreeners[p.ID()]; fn != nil {
+				var rows []CryptoRow
+				if rows, err = fn(ctx); err == nil {
+					return rows, nil
+				}
 			}
-			var v struct {
-				C []jnum `json:"c"`
-				O jnum   `json:"o"`
-				V []jnum `json:"v"`
-				P []jnum `json:"p"`
-			}
-			v.O = jnum(nan)
-			json.Unmarshal(e.Val, &v)
-			name := strings.TrimSuffix(k, "USD")
-			if len(name) == 4 && name[0] == 'X' && upperThreeRe.MatchString(name[1:]) {
-				name = name[1:]
-			}
-			price := at(v.C, 0)
-			out = append(out, CryptoRow{
-				Ticker: k, Symbol: "KRAKEN:" + k, Name: name,
-				Price:     jsonx.F(price),
-				ChangePct: jsonx.F((price - float64(v.O)) / float64(v.O) * 100),
-				Volume:    jsonx.F(at(v.V, 1) * at(v.P, 1)),
-				Sector:    "Crypto",
-			})
 		}
-		return out, nil
+		return nil, err
 	})
+}
+
+// cryptoScreeners are the crypto screener's sources, by provider id.
+var cryptoScreeners = map[string]func(ctx context.Context) ([]CryptoRow, error){
+	"binance": binanceScreener,
+	"kraken":  krakenScreener,
+}
+
+// krakenScreener is Kraken's USD pairs, the change measured from today's UTC open.
+func krakenScreener(ctx context.Context) ([]CryptoRow, error) {
+	var j krakenReply
+	if err := getJSON(ctx, "https://api.kraken.com/0/public/Ticker", nil, &j); err != nil {
+		return nil, err
+	}
+	out := []CryptoRow{}
+	for _, e := range orderedObject(j.Result) {
+		k := e.Key
+		if !usdEndRe.MatchString(k) || krakenSkipRe.MatchString(k) {
+			continue
+		}
+		var v struct {
+			C []jnum `json:"c"`
+			O jnum   `json:"o"`
+			V []jnum `json:"v"`
+			P []jnum `json:"p"`
+		}
+		v.O = jnum(nan)
+		json.Unmarshal(e.Val, &v)
+		name := strings.TrimSuffix(k, "USD")
+		if len(name) == 4 && name[0] == 'X' && upperThreeRe.MatchString(name[1:]) {
+			name = name[1:]
+		}
+		price := at(v.C, 0)
+		out = append(out, CryptoRow{
+			Ticker: k, Symbol: "KRAKEN:" + k, Name: name,
+			Price:     jsonx.F(price),
+			ChangePct: jsonx.F((price - float64(v.O)) / float64(v.O) * 100),
+			Volume:    jsonx.F(at(v.V, 1) * at(v.P, 1)),
+			Sector:    "Crypto",
+		})
+	}
+	return out, nil
 }
 
 func binanceScreener(ctx context.Context) ([]CryptoRow, error) {
@@ -127,7 +143,21 @@ func StockScreener(ctx context.Context, kind string) (any, error) {
 		}
 		return json.RawMessage(b), nil
 	}
-	return nasdaqScreener(ctx, kind)
+	var v any
+	err := statusError(502, "No source has a US screener")
+	for _, p := range ChainFor(USStock, Screener, true) {
+		if fn := stockScreeners[p.ID()]; fn != nil {
+			if v, err = fn(ctx, kind); err == nil {
+				return v, nil
+			}
+		}
+	}
+	return v, err
+}
+
+// stockScreeners are the US screener's sources, by provider id.
+var stockScreeners = map[string]func(ctx context.Context, kind string) (any, error){
+	"nasdaq": func(ctx context.Context, kind string) (any, error) { return nasdaqScreener(ctx, kind) },
 }
 
 // CalendarEvent is one row of this week's economic calendar. Values pass through as sent.

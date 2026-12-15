@@ -1,7 +1,45 @@
 # Data sources
 
-Where TradeCraft's bars come from is in `internal/providers` (its package comment lists the chains, `loadCandles` builds them) and the README's
-data sources section. This file keeps what was checked against the sources themselves.
+Where TradeCraft's bars come from is in `internal/providers` (its package comment lists the chains, the
+registry below builds them) and the README's data sources section. This file keeps what was checked against
+the sources themselves.
+
+## The registry
+
+Every source is a declared provider (`providers.Register`, one `declare_<source>.go` file per source or
+group). A declaration names what the source serves (an asset class and a kind of data: bars, quotes, the
+screener, the catalogue, the calendar, news), how current its answers are, its limits, its terms, whether it
+may serve a chart on screen (`Interactive`) and its rank. `providers.ChainFor` is the providers serving a class
+and kind, keyless ones and those whose key is set, in rank order; a capability can carry its own rank, and a
+bars capability can be for intraday or daily timeframes only (Nasdaq's daily bars go before Yahoo's, its
+intraday bars after). A chart's chain is that list, each provider adding its links for the symbol: Binance
+has none for a Coinbase symbol, Coinbase a stand-in BTC-USD for Binance's BTCUSDT. The quotes' batch calls,
+the screeners and symbol search ask their chains the same way. `TestChainsAreTodays` pins every chain to the
+order the hand-written one had.
+
+| Provider | Serves | Freshness | Limit kept (published) |
+|---|---|---|---|
+| Binance | crypto bars, quotes, screener; PAXG for gold | live | 5,000 request weight a minute (6,000) |
+| Binance futures | perpetual bars | live | 2,000 weight a minute (2,400) |
+| Bybit | perpetual bars; a stand-in for Binance's | live | 500 per 5 s (600) |
+| BloFin | perpetual bars | live | 10 a second (not checked) |
+| Coinbase | crypto bars; stand-in -USD pairs, PAXG-USD | live | 8 a second (10, bursts to 15) |
+| Kraken | crypto bars, the screener when Binance is blocked; stand-in USD pairs and forex | live | 10 per 10 s (no public number) |
+| Yahoo | US, Indian and world stocks, indices, forex, metals (gold futures stand in), CME futures | unknown delay until stage 4's measurements; CME futures delayed 10 minutes | 120 a minute (undocumented); a 429 rests it 10 minutes |
+| Nasdaq | US bars, batch quotes, screener, lookup | unknown delay until measured | 120 a minute (undocumented) |
+| Deriv | synthetic indices and Deriv's markets | live | 5 a second (not checked) |
+| Alpaca (key) | US bars | live from IEX only (volume undercounted), live on `"feed": "sip"` | 180 a minute (200) |
+| Massive (key) | US bars; CME futures on a futures plan | end of day on `"plan": "stocks-basic"`, where it fills the background only; unknown on a key without a plan, which charts use as before | 5 a minute on the free plan |
+| OANDA (key) | forex, metals, your account's instruments | OANDA's own prices, not exchange data | 90 a second (100); the stream's 2 new connections a second come with the stream |
+| CoinGecko, Forex Factory, the news feeds | coin details, the economic calendar, headlines | minutes | 10 a minute; 2 per 5 minutes; 30 a minute |
+| CSV imports | your files | none said | |
+
+Every chart carries a `freshness` beside `provider` and `notes`: its kind (`live`, `live-partial`, `delayed`
+with `delayMin`, `eod`, `indicative`, `not-exchange`, `unknown-delay`, `stand-in`), the venue, the provider's
+name, our reason and the provider whose key would make it better (`fix`). A stand-in says which instrument
+serves (`"Coinbase's BTC-USD stands in for BTCUSDT"`); a spread takes the worse of its two sides. A chart
+without one (an imported file, the offline fixture) has no `freshness` field, so an older page reads the same
+body as before.
 
 ## History before the loaded bars
 
