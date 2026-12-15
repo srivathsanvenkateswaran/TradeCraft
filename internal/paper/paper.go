@@ -103,12 +103,15 @@ type Account struct {
 	Cash    float64 `json:"cash"`
 	FeePct  float64 `json:"feePct"`
 	// Commission, when set, takes the place of FeePct; nil keeps FeePct, as today's browser does.
-	Commission *Commission                `json:"commission,omitempty"`
-	Positions  map[string]Position        `json:"positions"`
-	Orders     []Order                    `json:"orders"`
-	History    []Execution                `json:"history"`
-	Extra      map[string]json.RawMessage `json:"-"`
-	nulls      []string
+	Commission *Commission         `json:"commission,omitempty"`
+	Positions  map[string]Position `json:"positions"`
+	Orders     []Order             `json:"orders"`
+	History    []Execution         `json:"history"`
+	// CIDs are the client ids of the last orders placed, newest last, so that a retry is known after its
+	// order was filled, cancelled or reset away and the history no longer has it.
+	CIDs  []string                   `json:"cids,omitempty"`
+	Extra map[string]json.RawMessage `json:"-"`
+	nulls []string
 }
 
 // ErrRejected is an order the account refuses: more than its buying power.
@@ -136,7 +139,7 @@ func Fresh(initial float64) *Account {
 // today's browser made keeps its feePct.
 func (a *Account) Reset(initial float64) {
 	f := Fresh(initial)
-	f.FeePct, f.Commission, f.Extra = a.FeePct, a.Commission, a.Extra
+	f.FeePct, f.Commission, f.Extra, f.CIDs = a.FeePct, a.Commission, a.Extra, a.CIDs
 	*a = *f
 }
 
@@ -149,6 +152,7 @@ func (a *Account) Clone() *Account {
 	}
 	c.Extra = cloneExtra(a.Extra)
 	c.nulls = slices.Clone(a.nulls)
+	c.CIDs = slices.Clone(a.CIDs)
 	c.Positions = make(map[string]Position, len(a.Positions))
 	for k, p := range a.Positions {
 		p.Extra, p.nulls = cloneExtra(p.Extra), slices.Clone(p.nulls)
@@ -416,7 +420,7 @@ type accountJSON Account
 
 func (a *Account) UnmarshalJSON(raw []byte) error {
 	*a = Account{}
-	extra, nulls, err := split(raw, (*accountJSON)(a), "initial", "cash", "feePct", "commission", "positions", "orders", "history")
+	extra, nulls, err := split(raw, (*accountJSON)(a), "initial", "cash", "feePct", "commission", "positions", "orders", "history", "cids")
 	if err != nil {
 		return fmt.Errorf("the paper account: %w", err)
 	}

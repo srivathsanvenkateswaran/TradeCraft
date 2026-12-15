@@ -249,8 +249,58 @@ func (a *Account) newID(at int64) string {
 
 // hasCID is whether an order or a fill of the account came from a Place with this client id.
 func (a *Account) hasCID(cid string) bool {
-	return slices.ContainsFunc(a.Orders, func(o Order) bool { return o.CID == cid }) ||
+	return slices.Contains(a.CIDs, cid) || slices.ContainsFunc(a.Orders, func(o Order) bool { return o.CID == cid }) ||
 		slices.ContainsFunc(a.History, func(e Execution) bool { return e.CID == cid })
+}
+
+// maxCIDs is how many client ids an account keeps.
+const maxCIDs = 1000
+
+// seen keeps cid among the account's client ids.
+func (a *Account) seen(cid string) {
+	if cid == "" {
+		return
+	}
+	a.CIDs = append(a.CIDs, cid)
+	if n := len(a.CIDs); n > maxCIDs {
+		a.CIDs = slices.Clone(a.CIDs[n-maxCIDs:])
+	}
+}
+
+// followed is the symbols the account's working orders and positions follow.
+func (a *Account) followed() map[string]bool {
+	out := map[string]bool{}
+	for i := range a.Orders {
+		if o := &a.Orders[i]; o.odd == nil && known(o) {
+			out[o.Symbol] = true
+		}
+	}
+	for s, p := range a.Positions {
+		if p.Qty != 0 {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+// limited refuses an order past MaxWorkingOrders or MaxSymbols.
+func (a *Account) limited(o *Order) error {
+	if f := a.followed(); !f[o.Symbol] && len(f) >= MaxSymbols {
+		return fmt.Errorf("%w: the account follows %d symbols, the most it can", ErrRejected, MaxSymbols)
+	}
+	if o.Type == Market {
+		return nil
+	}
+	n := 0
+	for i := range a.Orders {
+		if x := &a.Orders[i]; x.odd == nil && known(x) {
+			n++
+		}
+	}
+	if n >= MaxWorkingOrders {
+		return fmt.Errorf("%w: the account has %d working orders, the most it can", ErrRejected, MaxWorkingOrders)
+	}
+	return nil
 }
 
 // Place places o, with the brackets it asks for, at time at (Unix ms) while the symbol's last price is
@@ -276,6 +326,9 @@ func (a *Account) Place(o Order, last float64, at int64, f series.Freshness) ([]
 	if err != nil {
 		return nil, err
 	}
+	if err := a.limited(&o); err != nil {
+		return nil, err
+	}
 	if !o.IsBracket {
 		q := a.opening(o.Symbol, o.Side, o.Qty)
 		if cost, bp := q*entry+a.fee(q, entry), a.buyingPower(); q > 0 && cost > bp+1e-9 {
@@ -295,6 +348,7 @@ func (a *Account) Place(o Order, last float64, at int64, f series.Freshness) ([]
 			children[i].OCO = "oco" + o.ID
 		}
 	}
+	a.seen(o.CID)
 	if o.Type == Market {
 		ex := []Execution{a.fill(o.Symbol, o.Side, o.Qty, last, o.Note, o.CID, at, f, false)}
 		if len(children) > 0 {
@@ -341,6 +395,14 @@ func (a *Account) Modify(id string, o Order) error {
 	}
 	if err := check(&m); err != nil {
 		return err
+	}
+	if old := a.Orders[i]; m.Qty > old.Qty && !m.IsBracket {
+		if px, ok := level(&m); ok {
+			q := a.opening(m.Symbol, m.Side, m.Qty) - a.opening(m.Symbol, m.Side, old.Qty)
+			if cost, bp := q*px+a.fee(q, px), a.buyingPower(); q > 0 && cost > bp+1e-9 {
+				return fmt.Errorf("%w: the new quantity needs %.2f more and the account's buying power is %.2f", ErrRejected, cost, bp)
+			}
+		}
 	}
 	if m.Qty != a.Orders[i].Qty {
 		for j := range a.Orders {
@@ -410,3 +472,10 @@ func (a *Account) Marketable(id string, last float64, at int64, f series.Freshne
 	}
 	return a.move(a.Orders[i].Symbol, last, last, atStart, at, f, false, func(x *Order) bool { return x.ID == id || x.Parent == id })
 }
+
+// MaxWorkingOrders and MaxSymbols are how many working orders an account can have, and how many symbols its
+// orders and positions can follow: each followed symbol is a live stream or a poll of the app's.
+const (
+	MaxWorkingOrders = 500
+	MaxSymbols       = 100
+)
