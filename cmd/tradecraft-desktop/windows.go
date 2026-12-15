@@ -153,8 +153,8 @@ func (w *deskWindow) shown() *deskTab {
 // shell is the shown tab's shell, made now if the tab wasn't shown before.
 func (w *deskWindow) shell() *shell.Shell {
 	t := w.shown()
-	if t == nil {
-		return nil
+	if t == nil || w.gone {
+		return nil // a closed window makes no shell
 	}
 	if t.sh == nil {
 		sh := w.d.newShell(t)
@@ -301,6 +301,7 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 		DataDir:  d.home.DataDir,
 		Desktop:  d.hooks(),
 		LayoutID: t.layout,
+		Link:     d.link, LinkColor: t.color,
 	})
 	d.mu.Lock()
 	shown := d.themeShown

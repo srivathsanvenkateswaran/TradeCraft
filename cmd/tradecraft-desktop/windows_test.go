@@ -385,3 +385,6 @@ func TestClosingAWindow(t *testing.T) {
 		t.Errorf("the last window was forgotten: %+v", p.Windows)
 	}
 }
+
+// pointAt is the screen point (x, y) as px of w's content, for a window at 1×.
+func pointAt(w *deskWindow, x, y int) image.Point { return image.Pt(x-w.frame.X, y-w.frame.Y) }

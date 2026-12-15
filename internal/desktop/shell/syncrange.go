@@ -88,6 +88,7 @@ func (s *Shell) syncRangeView(gtx layout.Context) {
 // pickRange shows the tab's range: on the active chart alone, or on every chart of the layout under date
 // range sync, each on the interval the tab gives it. The intervals that change are written in one update.
 func (s *Shell) pickRange(t *rangeTab) {
+	s.linkSend(linkEvent{Kind: linkRange, Range: t.Label})
 	if !s.grid.Sync.DateRange || len(s.slots) < 2 {
 		s.showRange(t)
 		return
@@ -157,6 +158,7 @@ func (s *Shell) applyFollowRange(t *rangeTab) {
 // goToCharts shows the time, or the range, of Go to on the active chart, and under date range sync on the
 // others too.
 func (s *Shell) goToCharts(w goToWait) {
+	s.linkSend(linkEvent{Kind: linkRange, Range: linkRangeOf(w)})
 	s.eachRangeTarget(func(sl *slot) {
 		if sl == s.cur() {
 			s.goToTime(w)

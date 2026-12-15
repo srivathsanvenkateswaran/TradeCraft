@@ -49,17 +49,17 @@ const loadTimeout = 90 * time.Second
 
 // Config is what the shell is made with. Only State and Data are needed; the rest have defaults.
 type Config struct {
-	State   State
-	Data    Data
-	Prefs   PrefsStore       // nil keeps nothing
+	State State
+	Data  Data
+	Prefs PrefsStore // nil keeps nothing
 	// SharedPrefs is the preferences of every shell of a desktop process, used instead of Prefs when set
 	// (sharedprefs.go). The page has none.
 	SharedPrefs *SharedPrefs
-	GOOS    string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
-	Web     bool             // in a browser page: the main menu has the classic version
-	Now     func() time.Time // time.Now when nil
-	Wake    func()           // the window's Invalidate, safe to call from any goroutine
-	OpenURL func(url string) // the system's browser, or a new tab; a path is the server's own page, in the same tab; nil does nothing
+	GOOS        string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
+	Web         bool             // in a browser page: the main menu has the classic version
+	Now         func() time.Time // time.Now when nil
+	Wake        func()           // the window's Invalidate, safe to call from any goroutine
+	OpenURL     func(url string) // the system's browser, or a new tab; a path is the server's own page, in the same tab; nil does nothing
 	// DataDir is the folder that everything is saved in, which the Settings dialog names: the desktop's data
 	// folder, or the server's for a page. Empty leaves the line out.
 	DataDir string
@@ -81,6 +81,10 @@ type Config struct {
 	// starts (the state's layoutId); the shell is bound to it from then on, and only opening another layout
 	// in this shell rebinds it (layoutbook.go).
 	LayoutID string
+	// Link is what carries sync between the desktop's tabs, and LinkColor the tab's colour tag at the start
+	// (link.go, SetLinkColor). nil in the page, which has no tabs.
+	Link      *Link
+	LinkColor string
 	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
@@ -204,7 +208,8 @@ type Shell struct {
 	// nothing.
 	openIndicatorSettings func(uid string)
 
-	tab hiddenTab // hidden.go
+	tab  hiddenTab // hidden.go
+	link linked    // link.go
 
 	closeOnce sync.Once
 }
@@ -264,6 +269,10 @@ func New(cfg Config) *Shell {
 	s.initSaveButton()
 	s.initGridKeys()
 	s.titleQuote.feed.init(cfg)
+	if cfg.Link != nil {
+		s.link.color = cfg.LinkColor
+		s.link.leave = cfg.Link.join(s)
+	}
 	s.openInitialLayout()
 	s.openInitial()
 	if !s.synced {
@@ -283,6 +292,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
+	s.takeLink()
 	s.takeReconnected()
 	s.takeSources()
 	s.takeProbe()
@@ -445,6 +455,9 @@ func (s *Shell) showToasts() {
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
+		if s.link.leave != nil {
+			s.link.leave()
+		}
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
 		for _, sl := range s.slots {
 			s.closeSlot(sl)

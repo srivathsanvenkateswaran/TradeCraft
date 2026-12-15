@@ -73,6 +73,7 @@ func (s *Shell) writePanes(targets []int, put func(i int, p *state.Pane)) {
 // sym loses it there. Choosing the symbol on screen again is a retry, as ever.
 func (s *Shell) syncSymbol(sym string) {
 	same := sym == s.shown.Symbol
+	s.linkSend(linkEvent{Kind: linkSymbol, Symbol: sym})
 	s.syncPanes(s.grid.Sync.Symbol, func(p *state.Pane) { putSymbol(p, sym) })
 	if same {
 		s.retry()
@@ -100,6 +101,7 @@ func (s *Shell) setSymbolEverywhere(sym string) {
 // syncInterval does the same for an interval.
 func (s *Shell) syncInterval(tf string) {
 	same := tf == s.shown.TF
+	s.linkSend(linkEvent{Kind: linkInterval, Interval: tf})
 	s.syncPanes(s.grid.Sync.Interval, func(p *state.Pane) { p.TF = &tf })
 	if same {
 		s.retry()
@@ -178,9 +180,17 @@ func (s *Shell) syncCrosshair(gtx layout.Context) {
 			}
 		}
 	}
+	s.linkCrosshairs(src, t, price)
 	changed := false
 	for _, sl := range s.slots {
 		want := crossShown{}
+		if lc := s.link.cross; lc != nil && src == nil && s.grid.Sync.Crosshair && !s.hidden(sl) && s.syncReady(sl) {
+			// Another tab's crosshair (link.go), while the pointer is on no chart of this one.
+			want = crossShown{on: true, t: lc.T}
+			if sl.shown.Symbol == lc.Symbol {
+				want.price, want.withPrice = lc.Price, true
+			}
+		}
 		if src != nil && sl != src && !s.hidden(sl) && s.syncReady(sl) {
 			want = crossShown{on: true, t: t}
 			if sl.shown.Symbol == src.shown.Symbol {
@@ -220,6 +230,9 @@ func (s *Shell) syncTime(gtx layout.Context) {
 			continue
 		}
 		t, _, ok := src.chart.CrosshairAt()
+		if ok {
+			s.within(s.cur(), func() { s.linkSend(linkEvent{Kind: linkTime, Time: t}) }) // to the tabs of its colour
+		}
 		if !ok || !s.grid.Sync.Time || len(s.slots) < 2 {
 			continue
 		}
@@ -234,7 +247,7 @@ func (s *Shell) syncTime(gtx layout.Context) {
 		if sl.timeAt == nil {
 			continue
 		}
-		if !s.grid.Sync.Time { // switched off while the chart waited for its bars
+		if !s.grid.Sync.Time && !sl.timeLinked { // switched off while the chart waited for its bars
 			sl.timeAt = nil
 			continue
 		}
@@ -242,7 +255,7 @@ func (s *Shell) syncTime(gtx layout.Context) {
 			continue
 		}
 		t := *sl.timeAt
-		sl.timeAt = nil
+		sl.timeAt, sl.timeLinked = nil, false
 		if r, ok := sl.chart.Replay(); ok {
 			t = min(t, r.End)
 		}

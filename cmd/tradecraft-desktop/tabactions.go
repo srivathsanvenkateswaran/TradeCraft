@@ -540,7 +540,54 @@ func (w *deskWindow) layoutOver(gtx layout.Context, th *kit.Theme) {
 // offset is op.Offset pushed, for a deferred Pop.
 func offset(gtx layout.Context, p image.Point) op.TransformStack { return op.Offset(p).Push(gtx.Ops) }
 
-// The switches of a colour's group and what follows a colour's change are the link's (L47).
-func (w *deskWindow) linkSwitchItems(t *deskTab) []kit.MenuItem { return nil }
-func (w *deskWindow) toggleLinkSwitch(t *deskTab, i int)        {}
-func (d *desktop) tabColorChanged(t *deskTab)                   {}
+// linkSwitches is the four switches of a colour's group, in TradingView Desktop's order (section 22.2).
+var linkSwitches = []struct {
+	label string
+	field func(*shell.LinkPrefs) *bool
+}{
+	{"Symbol", func(l *shell.LinkPrefs) *bool { return &l.Symbol }},
+	{"Interval", func(l *shell.LinkPrefs) *bool { return &l.Interval }},
+	{"Time", func(l *shell.LinkPrefs) *bool { return &l.Time }},
+	{"Date range", func(l *shell.LinkPrefs) *bool { return &l.DateRange }},
+}
+
+// linkSwitchItems is the tab menu's rows after the colours: what the tab's colour's group follows. A tab
+// without a tag has none.
+func (w *deskWindow) linkSwitchItems(t *deskTab) []kit.MenuItem {
+	if t.color == "" {
+		return nil
+	}
+	var on shell.LinkPrefs
+	w.d.prefs.View(func(p *shell.Prefs) { on = p.Links[t.color] })
+	items := []kit.MenuItem{{}}
+	for _, sw := range linkSwitches {
+		items = append(items, kit.MenuItem{Label: sw.label, Trailing: kit.TrailingSwitch, On: *sw.field(&on)})
+	}
+	return items
+}
+
+// toggleLinkSwitch turns switch i of the tab's colour's group, counted from the line before them. It is the
+// group's: every tab of the colour follows it.
+func (w *deskWindow) toggleLinkSwitch(t *deskTab, i int) {
+	i-- // the line
+	if t.color == "" || i < 0 || i >= len(linkSwitches) {
+		return
+	}
+	w.d.prefs.Change(func(p *shell.Prefs) bool {
+		if p.Links == nil {
+			p.Links = map[string]shell.LinkPrefs{}
+		}
+		l := p.Links[t.color]
+		f := linkSwitches[i].field(&l)
+		*f = !*f
+		p.Links[t.color] = l
+		return true
+	})
+}
+
+// tabColorChanged tells the tab's shell its colour tag.
+func (d *desktop) tabColorChanged(t *deskTab) {
+	if t.sh != nil {
+		t.sh.SetLinkColor(t.color)
+	}
+}

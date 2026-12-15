@@ -119,6 +119,7 @@ type desktop struct {
 	data   shell.Data
 	home   paths.Home
 	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
+	link   *shell.Link        // what carries sync between the tabs (H6)
 	maker  windowMaker
 	goos   string        // runtime.GOOS; tests set another
 	follow *follower     // the system's appearance, while the theme is "System" (follow.go)
@@ -234,6 +235,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		d.stateGen.Add(1)
 		d.wake() // a tab's title may have changed
 	})
+	d.link = shell.NewLink()
 	d.prefs = shell.OpenSharedPrefs(prefsFile{dir: home.DataDir})
 	d.follow = &follower{sh: d}
 	d.restoreWindows()

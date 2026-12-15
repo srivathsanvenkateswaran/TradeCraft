@@ -105,12 +105,22 @@ func TestTheLastTabClosesTheWindow(t *testing.T) {
 
 // On a Mac the app stays without a window, and New window opens one.
 func TestAMacStaysWithoutAWindow(t *testing.T) {
-	d, m, _, _ := twoDesk(t)
+	d, m, screens, _ := twoDesk(t)
 	d.goos = "darwin"
 	d.wins[1].closeWindow()
 	d.wins[0].closeWindow()
 	if d.quitting() || len(d.wins) != 0 {
 		t.Fatalf("quitting %v with %d windows", d.quitting(), len(d.wins))
+	}
+	// A frame that was on its way to a closed window makes no shell again.
+	for _, s := range screens {
+		s.Frame()
+	}
+	d.mu.Lock()
+	left := len(d.shellsLocked())
+	d.mu.Unlock()
+	if left != 0 || d.shell != nil {
+		t.Fatalf("%d shells are left after every window closed", left)
 	}
 	if !d.menuEnabled(macmenu.NewWindow) || !d.menuEnabled(macmenu.ReopenTab) || d.menuEnabled(macmenu.Settings) {
 		t.Error("without a window New window and Reopen closed tab are the menu's only commands")
