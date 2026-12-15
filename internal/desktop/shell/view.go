@@ -86,10 +86,92 @@ type view struct {
 	Lists      []watchList
 	ActiveList string
 	ShowAll    bool
+	// settingsLook is what settings.look and settings.utc give every chart, and paneLook the chart's own look over
+	// it (H4): setPane puts the second over the first into the fields above.
+	settingsLook lookValues
+	paneLook     state.Look
+	hasLookBase  bool
 	// Drawings is the shown symbol's drawings, a copy, and drawingsAs their JSON, to tell a change. sync fills
 	// them, for the symbol after the data resolved it.
 	Drawings   []state.Drawing
 	drawingsAs string
+}
+
+// lookValues is the settings that a chart's own look may change (H4).
+type lookValues struct {
+	UTC                     bool
+	VertGrid, HorzGrid      bool
+	MarginTop, MarginBottom int
+	LegendVolume            bool
+	SymbolLabels            bool
+}
+
+// look is the view's look fields.
+func (v *view) look() lookValues {
+	return lookValues{v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels}
+}
+
+// useLook gives the view's look fields lv's.
+func (v *view) useLook(lv lookValues) {
+	v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels =
+		lv.UTC, lv.VertGrid, lv.HorzGrid, lv.MarginTop, lv.MarginBottom, lv.LegendVolume, lv.SymbolLabels
+}
+
+// applyPaneLook gives the view's look fields what the settings give, with the pane's own look over it.
+func (v *view) applyPaneLook() {
+	lv := v.settingsLook
+	l := &v.paneLook
+	if l.UTC != nil {
+		lv.UTC = *l.UTC
+	}
+	if l.Grid != nil {
+		lv.VertGrid, lv.HorzGrid = gridLines(*l.Grid)
+	}
+	if l.MarginTop != nil {
+		lv.MarginTop = min(max(*l.MarginTop, 0), maxMarginPercent)
+	}
+	if l.MarginBottom != nil {
+		lv.MarginBottom = min(max(*l.MarginBottom, 0), maxMarginPercent)
+	}
+	if l.LegendVolume != nil {
+		lv.LegendVolume = *l.LegendVolume
+	}
+	if l.SymbolLabels != nil {
+		lv.SymbolLabels = *l.SymbolLabels
+	}
+	v.useLook(lv)
+}
+
+// settingsLookOf is the look that settings.look and settings.utc give a chart without a look of its own. A new
+// state is in UTC, as a new chart on TradingView (30.12); one with charts and no zone saved keeps the local
+// time, as before and as today's browser version reads it.
+func settingsLookOf(s *state.State) lookValues {
+	lv := lookValues{
+		UTC: newState(s), VertGrid: true, HorzGrid: true,
+		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
+		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
+	}
+	st := s.Settings
+	if st == nil {
+		return lv
+	}
+	if st.UTC != nil {
+		lv.UTC = *st.UTC
+	}
+	if look := st.Look; look != nil {
+		if look.Grid != nil {
+			lv.VertGrid, lv.HorzGrid = gridLines(*look.Grid)
+		}
+		lv.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
+		lv.SymbolLabels = look.SymbolLabels != nil && *look.SymbolLabels
+		if look.MarginTop != nil {
+			lv.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
+		}
+		if look.MarginBottom != nil {
+			lv.MarginBottom = min(max(*look.MarginBottom, 0), maxMarginPercent)
+		}
+	}
+	return lv
 }
 
 // slotView is what the window shows of one pane of the open layout, with the defaults filled in.
@@ -165,6 +247,10 @@ func (v *view) setPane(p slotView) {
 	v.Heights, v.HeightsList = p.Heights, p.HeightsList
 	v.Compares, v.CompareOpts = p.Compares, p.CompareOpts
 	v.SyncGroup = p.SyncGroup
+	v.paneLook = p.Look
+	if v.hasLookBase {
+		v.applyPaneLook()
+	}
 }
 
 // watchList is one watchlist of the view.
@@ -175,7 +261,7 @@ type watchList struct {
 
 // newState is whether st has nothing of a chart saved, as a new install's: no panes and no drawings.
 func newState(st *state.State) bool {
-	return st.Panes == nil && (st.Drawings == nil || st.Drawings.Len() == 0)
+	return st.Panes == nil && !st.HasLayouts() && (st.Drawings == nil || st.Drawings.Len() == 0)
 }
 
 // viewOf is the view of s with layout id's active pane in it (layouts.OpenOf: "" is the open layout). It
@@ -209,24 +295,10 @@ func viewOf(s *state.State, id string) view {
 		if st.Bars != nil {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
-		if st.UTC != nil {
-			v.UTC = *st.UTC
-		}
 		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
-		if look := st.Look; look != nil {
-			if look.Grid != nil {
-				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
-			}
-			v.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
-			v.SymbolLabels = look.SymbolLabels != nil && *look.SymbolLabels
-			if look.MarginTop != nil {
-				v.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
-			}
-			if look.MarginBottom != nil {
-				v.MarginBottom = min(max(*look.MarginBottom, 0), maxMarginPercent)
-			}
-		}
 	}
+	v.settingsLook, v.hasLookBase = settingsLookOf(s), true
+	v.applyPaneLook()
 	v.Favourites, v.HasFavourites = favouritesOf(s.Settings)
 	lists := watch.Lists(s) // a copy
 	for _, name := range watch.Order(lists.Keys()) {
@@ -496,9 +568,11 @@ func (s *Shell) sync() {
 		s.sync()
 		return
 	}
-	if s.chartSettings.previewing {
-		for i := range views {
-			s.chartSettings.draft.preview(&views[i]) // what the Settings dialog has, until it closes
+	if d := &s.chartSettings; d.previewing {
+		for i, sl := range s.slots {
+			if sl == d.slot {
+				d.draft.preview(&views[i]) // what the Settings dialog has for its chart, until it closes
+			}
 		}
 	}
 	s.synced = true

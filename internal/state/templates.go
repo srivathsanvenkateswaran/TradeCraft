@@ -75,3 +75,7 @@ func CloneIndicators(is []Indicator) []Indicator { return cloneSlice(is, Indicat
 // CloneStyle is a copy of s that shares nothing with it, the keys the build doesn't know included. nil stays
 // nil.
 func CloneStyle(s *Style) *Style { return s.clone() }
+
+// CloneLook is a copy of l that shares nothing with it, the keys the build doesn't know included. nil stays
+// nil.
+func CloneLook(l *Look) *Look { return l.clone() }

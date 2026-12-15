@@ -227,6 +227,12 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 		s.picker.dialog.Close(&s.host)
 	}
 	s.closeTemplateDialog(sl)
+	if d := &s.chartSettings; d.previewing && d.slot == sl {
+		// Its OnClose writes nothing and syncs nothing: this runs inside a sync, whose views have the state's look
+		// again in place of the dialog's preview.
+		d.previewing = false
+		d.dialog.Close(&s.host)
+	}
 	if st := &s.cmpSettings; st.open && st.slot == sl {
 		st.cancelled = true
 		st.dialog.Close(&s.host)

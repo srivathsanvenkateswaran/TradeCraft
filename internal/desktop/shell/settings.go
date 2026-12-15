@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"image"
 	"strconv"
 	"strings"
@@ -109,6 +110,15 @@ type chartSettingsDialog struct {
 	cancelled  bool // Cancel is closing the dialog
 	was, draft settingsValues
 
+	// slot is the chart the dialog was opened for, which it edits whichever chart is active later (H4). extra
+	// is the keys of a chart template that only the browser reads, kept for settings.look at Ok, and all
+	// the foot's box that has the look go to every chart of the layout at Ok. tplIDs are the ids of the
+	// saved templates the select lists after its two actions, as it listed them last.
+	slot   *slot
+	extra  map[string]json.RawMessage
+	all    kit.Checkbox
+	tplIDs []string
+
 	// dirLine is the line that names the data folder dirFor, made once and not in every frame.
 	dirLine, dirFor string
 }
@@ -122,6 +132,7 @@ func (s *Shell) initChartSettings() {
 	d.template = kit.Select{Label: "Template", Options: []string{"Apply defaults"}, Value: -1, Width: settingsTemplate}
 	d.cancel = kit.Button{Label: "Cancel"}
 	d.ok = kit.Button{Kind: kit.Primary, Label: "Ok"}
+	d.all.Label = "Apply to all"
 	d.zone = kit.Select{Options: []string{zoneUTC: "UTC", zoneLocal: ""}, Width: settingsSelect}
 	// Whole numbers, as TradingView's fields: a point isn't taken.
 	d.bars = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
@@ -158,6 +169,7 @@ func (s *Shell) openChartSettings() {
 	}
 	d.was = chartSettingsOf(s.shown)
 	d.cancelled = false
+	d.slot, d.extra, d.all.Value = s.slot, nil, false
 	d.show(d.was)
 	d.zone.Options[zoneLocal] = "(" + zoneLabel(s.cfg.Now()) + ") " + localZoneName
 	d.previewing = true
@@ -242,47 +254,59 @@ func (s *Shell) chartSettingsClosed() {
 	for _, n := range d.numbers() {
 		n.take()
 	}
-	s.saveSettings(d.was, d.draft)
+	was, now, extra, all := d.was, d.draft, d.extra, d.all.Value
+	if !s.onSlot(d.slot, func() { s.saveSettings(was, now, extra, all) }) {
+		s.saveSettings(was, now, extra, all)
+	}
 }
 
-// saveSettings writes what differs between was and now, in one write, and leaves every other key of the
-// settings and of the chart look as it is. With nothing changed it writes nothing.
-func (s *Shell) saveSettings(was, now settingsValues) {
-	if now == was {
+// saveSettings writes what differs between was and now to the chart the shell works on, in one write. The
+// chart's own look has what differs from settings.look (H4); the number of bars is the one setting that is
+// everyone's. extra are keys of a chart template that only the browser reads, which go to settings.look as they
+// were. With all the chart's look then goes to every chart of the layout. Every other key stays as it is, and
+// with nothing changed nothing is written.
+func (s *Shell) saveSettings(was, now settingsValues, extra map[string]json.RawMessage, all bool) {
+	if now == was && len(extra) == 0 && !all {
 		s.sync()
 		return
 	}
 	s.update(func(st *state.State) {
+		if now.Bars != was.Bars {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			st.Settings.Bars = &now.Bars
+		}
+		if now != was {
+			base := settingsLookOf(st)
+			s.editPane(st, s.shown.Pane, func(p *state.Pane) { writeLook(p, was, now, base) })
+		}
+		s.writeBrowserLook(st, extra)
+		if all {
+			s.copyLook(st)
+		}
+	})
+}
+
+// writeBrowserLook puts the keys of a chart template that the desktop doesn't read into settings.look, where
+// they differ from what it has.
+func (s *Shell) writeBrowserLook(st *state.State, extra map[string]json.RawMessage) {
+	for k, v := range extra {
+		if desktopLookKeys[k] {
+			continue
+		}
 		if st.Settings == nil {
 			st.Settings = &state.Settings{}
 		}
-		set := st.Settings
-		if now.UTC != was.UTC {
-			set.UTC = &now.UTC
+		if st.Settings.Look == nil {
+			st.Settings.Look = &state.Look{}
 		}
-		if now.Bars != was.Bars {
-			set.Bars = &now.Bars
+		l := st.Settings.Look
+		if l.Extra == nil {
+			l.Extra = map[string]json.RawMessage{}
 		}
-		look := func() *state.Look {
-			if set.Look == nil {
-				set.Look = &state.Look{}
-			}
-			return set.Look
-		}
-		if now.LegendVolume != was.LegendVolume {
-			look().LegendVolume = &now.LegendVolume
-		}
-		if now.VertGrid != was.VertGrid || now.HorzGrid != was.HorzGrid {
-			grid := gridName(now.VertGrid, now.HorzGrid)
-			look().Grid = &grid
-		}
-		if now.MarginTop != was.MarginTop {
-			look().MarginTop = &now.MarginTop
-		}
-		if now.MarginBottom != was.MarginBottom {
-			look().MarginBottom = &now.MarginBottom
-		}
-	})
+		l.Extra[k] = v
+	}
 }
 
 // gridName is the browser's name for which of the grid's lines show (web/lib/look.js), and gridLines what
@@ -317,10 +341,21 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	d := &s.chartSettings
 	changed := false
 	if d.template.Changed(gtx) {
+		pick := d.template.Value
 		d.template.Value = -1 // a menu of things to do, not a choice that stays
-		d.show(defaultSettings())
-		changed = true
+		switch {
+		case pick == 0:
+			d.show(defaultSettings())
+			d.extra = nil
+			changed = true
+		case pick == 1:
+			s.askTemplateName("Save chart template", "Save", "", false, s.chartTemplateTaken,
+				func(name string, _, _ bool) { s.saveChartTemplate(name) })
+		case pick-2 < len(d.tplIDs):
+			s.applyChartTemplate(d.tplIDs[pick-2])
+		}
 	}
+	d.all.Changed(gtx)
 	if d.zone.Changed(gtx) {
 		d.draft.UTC, changed = d.zone.Value == zoneUTC, true
 	}
@@ -369,15 +404,34 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	}
 }
 
-// layoutTemplate is the foot's left: the Template menu.
+// layoutTemplate is the foot's left: the Template menu, with Apply defaults, Save as… and the saved templates,
+// and the box that has the look go to every chart (P: where TradingView has Apply to all wasn't measured).
 func (s *Shell) layoutTemplate(gtx layout.Context) layout.Dimensions {
-	return s.chartSettings.template.Layout(gtx, s.th)
+	d := &s.chartSettings
+	if d.slot != nil && d.slot != s.slot {
+		if dims, ok := s.onSlotLayout(d.slot, gtx, s.layoutTemplate); ok {
+			return dims
+		}
+	}
+	ids, names := s.chartTemplateList()
+	d.template.Options = append([]string{"Apply defaults", "Save as…"}, names...)
+	d.tplIDs = ids
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.template.Layout(gtx, s.th) }),
+		layout.Rigid(layout.Spacer{Width: 16}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.all.Layout(gtx, s.th) }),
+	)
 }
 
 // layoutChartSettings is the dialog's body: the sections' column, and right of it the selected section's rows.
 // It is as high as the higher of the two.
 func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 	d, th := &s.chartSettings, s.th
+	if d.slot != nil && d.slot != s.slot {
+		if dims, ok := s.onSlotLayout(d.slot, gtx, s.layoutChartSettings); ok {
+			return dims
+		}
+	}
 	s.chartSettingsEvents(gtx)
 	if !d.dialog.IsOpen(&s.host) {
 		return layout.Dimensions{}

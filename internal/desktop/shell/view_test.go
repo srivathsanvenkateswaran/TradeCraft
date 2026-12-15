@@ -98,6 +98,7 @@ func TestViewDefaults(t *testing.T) {
 	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
 		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8, // TradingView's margins
 		UTC: true} // and its default zone (30.12)
+	want.settingsLook, want.hasLookBase = lookValues{UTC: true, VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8}, true
 	got := v
 	got.Lists = nil // and no indicators: the volume alone, as on tradingview.com
 	// The default list is shown while the state has none.
