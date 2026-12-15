@@ -340,6 +340,9 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	if s.Exchange == "OANDA" && !hasOanda() {
 		return series.Chart{}, badInput("OANDA symbols need your own OANDA token: `tradecraft keys set oanda` adds one. See the README's own data feed section.")
 	}
+	if s.Exchange == "FRED" && !hasKey("fred")() {
+		return series.Chart{}, badInput("FRED's series need a free FRED key: `tradecraft keys set fred` adds one.")
+	}
 	// The chain is the class's providers in rank order (ChainFor), each adding its links for the symbol.
 	class := classOf(s)
 	chain := barsChain(barsAsk{ctx: ctx, s: s, class: class, tf: tf, limit: limit, end: end})

@@ -86,6 +86,8 @@ func classOf(s Symbol) AssetClass {
 		return Crypto
 	case s.Exchange == "DERIV":
 		return Synthetic
+	case s.Exchange == "FRED":
+		return Economic
 	case s.Exchange == "FX" || s.Exchange == "OANDA":
 		return Forex
 	case s.Exchange == "CME" && isFutureTicker(t):

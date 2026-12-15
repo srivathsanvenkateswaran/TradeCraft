@@ -1,0 +1,8 @@
+{"cik":320193,"entityName":"Apple Inc.","facts":{"dei":{},"us-gaap":{
+"Revenues":{"label":"Revenues","units":{"USD":[{"start":"2017-10-01","end":"2018-09-29","val":265595000000,"accn":"a","fy":2018,"fp":"FY","form":"10-K","filed":"2018-11-05"},
+{"start":"2017-10-01","end":"2018-09-29","val":265809000000,"accn":"b","fy":2019,"fp":"FY","form":"10-K","filed":"2019-10-31"}]}},
+"RevenueFromContractWithCustomerExcludingAssessedTax":{"label":"Revenue","units":{"USD":[{"start":"2024-09-29","end":"2025-09-27","val":416161000000,"accn":"c","fy":2025,"fp":"FY","form":"10-K","filed":"2025-10-31"},
+{"start":"2025-06-29","end":"2025-09-27","val":102466000000,"accn":"c","fy":2025,"fp":"FY","form":"10-K","filed":"2025-10-31"},
+{"start":"2017-10-01","end":"2018-09-29","val":265595000000,"accn":"z","fy":2018,"fp":"FY","form":"10-K","filed":"2018-11-05"}]}},
+"Assets":{"label":"Assets","units":{"USD":[{"end":"2025-09-27","val":359241000000,"accn":"c","fy":2025,"fp":"FY","form":"10-K","filed":"2025-10-31"}]}},
+"EarningsPerShareDiluted":{"label":"EPS","units":{"USD/shares":[{"start":"2024-09-29","end":"2025-09-27","val":7.46,"accn":"c","fy":2025,"fp":"FY","form":"10-K","filed":"2025-10-31"}]}}}}}

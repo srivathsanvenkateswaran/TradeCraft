@@ -5,6 +5,7 @@ package providers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 // keyAsk is one request with a key.
 type keyAsk struct {
 	id, name string // the provider's id, and its name in what is shown
+	what     string // what was refused, in what is shown: "key" when empty
 	method   string // GET when empty
 	url      string
 	headers  map[string]string
@@ -92,7 +94,7 @@ func ask(ctx context.Context, a keyAsk, out any) error {
 		why := a.name + " returned an error"
 		switch {
 		case refused:
-			why, status = a.name+" refused your key", 401
+			why, status = a.name+" refused your "+cmp.Or(a.what, "key"), 401
 		case status == 402 || status == 403:
 			why, status = "your "+a.name+" plan doesn't include this", 403
 		case status == 429:
