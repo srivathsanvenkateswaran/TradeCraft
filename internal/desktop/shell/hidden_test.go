@@ -179,3 +179,41 @@ func TestAWaitingReloadGoesWithItsFeed(t *testing.T) {
 		t.Errorf("the requests were %v", seen)
 	}
 }
+
+// A bar that closes while its chart's reload waits its turn keeps its close, also when the reload is answered
+// with bars from before it closed, as the providers' short cache can.
+func TestABarClosedWhileTheReloadWaitsKeepsItsClose(t *testing.T) {
+	quiet(t)
+	gate := make(chan struct{})
+	var on atomic.Bool
+	ts := openTestShellWith(t, eightCharts("X:A"), &memPrefs{}, image.Pt(1600, 1000), 1, func(f *fakeData, _ *Config) {
+		f.answer = func(ctx context.Context, _, _ string, _ int) ([]series.Candle, bool, error) {
+			bars := slices.Clone(openBars)
+			if on.Load() {
+				waitOn(ctx, gate)
+				bars[0].Close = 123 // a bar that only the reload has so
+			}
+			return bars, false, nil
+		}
+	})
+	waitForAll(t, ts)
+	on.Store(true)
+	ts.SetHidden(true)
+	ts.SetHidden(false)
+	someFrames(ts, 5)
+	last, sl := openBars[len(openBars)-1], ts.slots[7]
+	if !ts.queue.waitsReload(sl) {
+		t.Fatal("the last chart's reload doesn't wait its turn")
+	}
+	f := ts.feedOf("X:A7")
+	f.tick(moved(last, 777)) // the bar's last price
+	someFrames(ts, 2)
+	f.tick(afterLast(1, 300))
+	someFrames(ts, 2)
+	close(gate)
+	waitFor(t, ts, "the last chart's reload", func() bool { return sl.chart.Data().Bars[0].Close == 123 })
+	bars := sl.chart.Data().Bars
+	if i := slices.IndexFunc(bars, func(b series.Candle) bool { return b.Time == last.Time }); i != len(bars)-2 || bars[i].Close != 777 {
+		t.Errorf("the closed bar is at %d of %d and closes at %v, want 777", i, len(bars), bars[i].Close)
+	}
+}

@@ -209,7 +209,9 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 	}
 	last := d.Bars[len(d.Bars)-1].Time
 	from := settledBefore(d.Bars, landed)
-	reloading := l.reloads.Busy()
+	// What comes while a reload waits its turn goes on its bars too: the source may answer from what it
+	// answered before that.
+	reloading := l.reloads.Busy() || s.queue.waitsReload(s.slot)
 	var bars []series.Candle
 	for _, u := range updates {
 		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
@@ -318,7 +320,9 @@ func (s *Shell) liveState(u live.Update) {
 // reload loads the chart on screen again, with the same symbol, timeframe and count, which is a range's
 // when a range tab asked for more bars than the settings have, unless one is under
 // way or one started less than reloadEvery ago: then it asks for the frame at which it may. It waits its turn in the
-// window's queue, as a load does. What the feed brings while it waits goes on the chart, and its answer is newer.
+// window's queue, as a load does. What the feed brings from now on goes on the chart and, once the answer is
+// there, on its bars (during): the answer can be older, since the providers keep one for a few seconds and join
+// a request under way.
 func (s *Shell) reload(gtx layout.Context) {
 	l := &s.live
 	if l.reloads.Pending() != "" || s.queue.waitsReload(s.slot) {
@@ -329,12 +333,12 @@ func (s *Shell) reload(gtx layout.Context) {
 		return
 	}
 	l.reloaded = gtx.Now
+	l.mu.Lock()
+	l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
+	l.mu.Unlock()
 	q := &s.queue
 	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
 	q.wantReload(s, s.slot, func() {
-		l.mu.Lock()
-		l.saidIt = false // the bar the chart has is to come again, for during: the reload's may be older
-		l.mu.Unlock()
 		l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
 			defer q.done()
 			return s.fetch(ctx, symbol, tf, bars, utc)
