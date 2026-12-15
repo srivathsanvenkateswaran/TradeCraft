@@ -385,7 +385,14 @@ All free and public, with automatic fallbacks:
 | Indian stocks and indices | Yahoo (type `NSE:RELIANCE`, `BSE:SENSEX`, `NSE:NIFTY` or `YAHOO:TCS.NS`); your own Upstox or Angel One login goes first (below) | Only when Yahoo isn't rate limiting your connection |
 | Indices, other futures, non-US stocks | Yahoo (type `YAHOO:^FTSE`, `YAHOO:GC=F`, `YAHOO:VOD.L`) | Only when Yahoo isn't rate limiting your connection |
 | Deriv synthetic indices (Volatility 75, Boom, Crash, Jump, Step) and Deriv's forex | Deriv's public feed (type `R_75`, `BOOM1000` or `DERIV:frxEURUSD`; search "vol 75") | No account needed. Deriv keeps about a year of daily bars |
-| Economic calendar | Forex Factory's weekly feed | This week only |
+| Economic calendar | Forex Factory's weekly feed, with FRED's release dates and actual figures with your free FRED key | Forex Factory has this week only |
+| News | Crypto: the publishers' feeds. US stocks: Finnhub with your free key, then Alpaca with yours, then Nasdaq. Forex and futures: Finnhub with your key | India has no news yet: no free source has it, and the panel says so |
+| Earnings, dividends, IPOs | Earnings: Finnhub with estimates (your key), else Nasdaq. Dividends: Nasdaq. IPOs: Finnhub (your key) | US only |
+| Fundamentals | SEC EDGAR once you give it a contact, then Finnhub, then FMP with your keys, then Nasdaq. Coins: CoinGecko | India has no fundamentals yet. Financials on the chart need SEC EDGAR's contact |
+| Screener | US: Nasdaq's screeners, else Massive's daily figures (your key), with Alpaca's live prices over them (your key). India: the Nifty 500 with your Upstox or Angel One login, else the Nifty 100 from Yahoo. Crypto: Binance's USDT pairs, else Kraken | Technical columns come from stored daily bars |
+| Heatmap | US: the 500 largest companies by market cap (no free source lists the S&P 500). India: as the screener. Crypto: CoinGecko's 100 largest coins, coloured by Binance's change | CoinGecko is asked every 10 minutes at most |
+
+The news, calendars, fundamentals, screener and heatmap rows are what the new panels read (stage 4), through the routes in [docs/api.md](docs/api.md#every-panels-data); today's browser panels still read the older routes. Every answer says which source served it and how current it is, and an empty one says why: a source resting until a given time, or the free key that would fill it.
 
 The status dot at the top right of the app, or `GET /api/probe`, shows which sources work from your connection.
 

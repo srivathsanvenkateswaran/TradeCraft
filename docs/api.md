@@ -33,6 +33,26 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
 
+### Every panel's data
+
+The routes the desktop app's and `/app`'s panels read (`market.Source`). Each answer has `fresh`, how current
+it is and which source served it, and when it is empty or partial `missing`: `{ what, why, provider?, until? }`,
+where `provider` is the source whose free key would fill it and `until` when a resting source comes back. A
+source that rests or fails is passed over and the next one in its chain serves. Times are RFC 3339 or
+YYYY-MM-DD; the chart's events take UTC seconds. Lists are comma-separated. The routes above answer as before.
+
+| Request | Returns |
+|---|---|
+| `GET /api/details?symbol=AAPL` | `{ symbol, name, exchange, type, currency, sector, industry, price, change, changePct, volume, avgVolume30, status, nextChange, stats: [{ name, value, num, unit }], fresh, missing?, attribution? }`. `status` is `Open`, `PreMarket`, `PostMarket`, `Closed`, `Holiday` or `Unknown` |
+| `GET /api/news/list?symbol=AAPL&category=&before=&limit=30` | `{ items: [{ id, title, summary, source, url, time, symbols }], fresh, missing? }`. Without `symbol`, a `category`: `general`, `forex`, `merger` (Finnhub's, with its key) or `crypto` |
+| `GET /api/calendars/{kind}?from=&to=&countries=US,IN&minImpact=2&symbols=` | `{ rows: [{ time, country, title, symbol, impact, actual, forecast, previous, epsEstimate, epsActual, revenueEstimate, revenueActual, amount, exDate, payDate, price, shares }], fresh, missing? }` for `economic`, `earnings`, `dividends` or `ipo`; this week by default, 31 days at most |
+| `POST /api/screen` | Body: `{ market, filters: [{ column, op, value, value2, text, rules }], columns, sort, desc, offset, limit }`, at most 64 KB. `market` is `us`, `us-etf`, `india` or `crypto-pairs`; `op` is `>`, `>=`, `<`, `<=`, `=`, `!=`, `between`, or `is` for a text column; `rules` is the custom condition, `{ indicators, rules }` as `POST /api/scan` takes them. Returns `{ columns: [{ id, title, unit, kind }], rows: [{ symbol, name, values, texts }], total, fresh, missing? }`; `limit` is 100 by default and 1000 at most |
+| `GET /api/heatmap?market=us&sizeBy=&colorBy=` | `{ tiles: [{ symbol, name, group, size, change }], fresh, missing?, attribution? }` for `us`, `india` or `crypto` |
+| `GET /api/metrics?symbol=AAPL` | `[{ id, name, category, unit }]`: the figures a US company's chart can draw |
+| `GET /api/metrics/series?symbol=AAPL&metric=total_revenue&period=FQ` | `{ metric, period, points: [{ time, value, label }], fresh, missing? }`, `period` `FQ`, `FY` or `TTM`, each point at the date its report was filed |
+| `GET /api/financials/v2?symbol=AAPL&period=FY` | `{ symbol, statements: [{ name, period, columns, rows: [{ metric, values }] }], stats, fresh, missing?, attribution? }`, `period` `FY` or `FQ` |
+| `GET /api/chart-events?symbol=AAPL&from=&to=&kinds=earnings,dividend` | `[{ kind, time, title, detail, url, impact, value }]`, oldest first: `earnings`, `dividend`, `split`, `economic`, `headline`; every kind without `kinds` |
+
 ## Backtests
 
 `POST /api/backtest` runs the strategy tester on the server. The strategy is the same JSON the tester's "Edit as JSON" shows (the README's Strategy format section):
