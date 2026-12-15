@@ -39,8 +39,12 @@ type world struct {
 	tr    *track
 	clock *clock
 	store *state.Store
-	pages []*visitor
-	log   []string // what happened, for a seed that fails
+	dir   string // the server's data folder
+	// restarts: the server is started again now and then, as the desktop app is, with the same data folder
+	// (see restart). Every fourth seed.
+	restarts bool
+	pages    []*visitor
+	log      []string // what happened, for a seed that fails
 
 	// many is for TestManyDrawingsConverge: every edit adds, removes or changes one drawing of the symbol
 	// S:many, each with an id of its own, so that the pages merge lists of several drawings.
@@ -65,11 +69,6 @@ type world struct {
 	ownSetting string
 	ownField   map[string]string
 	drafted    map[string]bool
-	// unanswered has the drawings that a PATCH had which reached the server and whose page was told
-	// nothing, or an error: that page can't tell it from a PATCH that never arrived, and sends the drawing
-	// again when it was erased elsewhere since (see drawnAreKept). And those of a PATCH that was made while
-	// an earlier one with the drawing was under way, which is the same doubt for as long as that lasts.
-	unanswered map[string]bool
 	// oldTab has the layouts into which the browser tab saved its charts whole, as a tab from before this
 	// version does: of such a chart the server keeps what the browser never edits, and no more.
 	oldTab map[string]bool
@@ -119,14 +118,8 @@ type visitor struct {
 	chose map[string]map[string]bool
 	last  map[string]string
 	// For the tally parts, whose values are never chosen twice. acked has "<part>=<value>" for the values
-	// that a PATCH brought to the server and that were answered with ok. failedAt has, for a part of every
-	// PATCH that got an error, how many PATCHes there were by then: the next one may send the part again
-	// without knowing better. sawOlder has the same counts for a part of which answers from the server had
-	// an older value of the page's own: the next PATCH may put the newer one there again. Both have every
-	// count, since the PATCH that one allows may still be on its way when the next comes.
-	acked    map[string]bool
-	failedAt map[string][]int
-	sawOlder map[string][]int
+	// that a PATCH brought to the server and that were answered with ok.
+	acked map[string]bool
 	// touched has the ids of the drawings of S:many that the user added or changed (see TestManyDrawingsConverge).
 	touched map[string]bool
 }
@@ -289,6 +282,9 @@ func tallies(text []byte, keys []string) map[string]string {
 func newWorld(t *testing.T, seed uint64, mode string) *world {
 	dir := t.TempDir()
 	start := randomStart
+	if mode == "" && seed%5 == 2 {
+		start = "{}" // a new data folder
+	}
 	if mode == "layouts" || mode == "fields" || mode == "lists" {
 		// Every other seed with autosave off, so that the browser tab's charts go into a draft.
 		start = fmt.Sprintf(layoutsStart, []string{"", `,"autosave":false`}[seed%2])
@@ -306,13 +302,14 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
-	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
+	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, dir: dir, opening: true}
+	t.Cleanup(func() { w.store.Close() })
+	w.restarts = seed%4 == 3
 	w.lists = mode == "lists"
 	w.fields = mode == "fields" || w.lists
 	w.outOfMain = map[string]bool{}
 	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts" || w.fields, "LS"
-	w.ownField, w.drafted, w.unanswered, w.oldTab = map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	w.ownField, w.drafted, w.oldTab = map[string]string{}, map[string]bool{}, map[string]bool{}
 	w.erasedOne, w.replaced = map[string]bool{}, map[string]bool{}
 	w.drawn, w.erased, w.deleted = map[string]string{}, map[string]bool{}, map[string]bool{}
 	w.late = w.layouts && seed%3 == 0
@@ -323,7 +320,7 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 	t.Cleanup(func() { state.NowMS = now })
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
-			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}, touched: map[string]bool{}}
+			acked: map[string]bool{}, touched: map[string]bool{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After, OnError: func(err error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -336,15 +333,38 @@ func newWorld(t *testing.T, seed uint64, mode string) *world {
 		w.pages = append(w.pages, v)
 	}
 	w.opening = false
-	// The server's event stream: every change goes to the pages whose stream is open.
-	store.Subscribe(func(c state.Change) {
+	w.listen()
+	return w
+}
+
+// listen is the server's event stream: every change goes to the pages whose stream is open.
+func (w *world) listen() {
+	w.store.Subscribe(func(c state.Change) {
 		for _, v := range w.pages {
 			if v.up {
 				v.events = append(v.events, c)
 			}
 		}
 	})
-	return w
+}
+
+// restart ends the server and starts it again on the same data folder, as when the desktop app is closed
+// and opened. The streams end. A PATCH that is on its way arrives at the new server, which has the numbers
+// that the old one took from the file beside the state.
+func (w *world) restart() {
+	w.note("the server is started again")
+	if err := w.store.Close(); err != nil {
+		w.t.Fatal(err)
+	}
+	store, err := state.Open(w.dir)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.store = store
+	w.listen()
+	for _, v := range w.pages {
+		v.up, v.events = false, nil
+	}
 }
 
 // stamp is the time that the server gives a layout it writes for the browser tab, which no run has twice.
@@ -1320,10 +1340,8 @@ func (w *world) arrive(f *flown, drop bool) {
 		return
 	}
 	// A value that the server took and said so isn't sent again over what someone else chose after it,
-	// unless the page has reason to: a PATCH with the part failed since, so that nobody knows what the
-	// server will have, or the server's own answer showed an older value of the page's, which two PATCHes
-	// at a time can leave there.
-	who, made := fmt.Sprintf("p%d", f.page), slices.Index(w.patches, f)
+	// whatever failed since: the page knows what the server took.
+	who := fmt.Sprintf("p%d", f.page)
 	has := tallies(w.store.Raw(), nil)
 	// Of the bodies that the PATCH has for what the server took before, the one that counts.
 	patch = state.CaseOf(patch, w.store.TakenOf(sender.Client))
@@ -1332,23 +1350,12 @@ func (w *world) arrive(f *flown, drop bool) {
 		if value == "" || f.n <= w.store.TakenOf(sender.Client).Top {
 			continue // nothing, or a PATCH that the server refuses: a later one came first
 		}
-		first := func(at int) bool { return w.firstWith(f.page, id, at) == made }
-		failed, older := slices.ContainsFunc(v.failedAt[id], first), slices.ContainsFunc(v.sawOlder[id], first)
-		if v.acked[id+"="+value] && !failed && !older && has[id] != value && !by(has[id], who) {
+		if v.acked[id+"="+value] && has[id] != value && !by(has[id], who) {
 			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
 		}
 	}
 	if w.many && f.rev != "" {
 		w.noneBack(f, lists["S:many"])
-	}
-	// A PATCH that was made while an earlier one with the same drawing had no answer yet says of that
-	// drawing "new, unless the earlier one arrived", and the server can't tell which.
-	for _, g := range f.with {
-		for d := range w.drawn {
-			if q := []byte(`"` + d + `"`); bytes.Contains(f.body, q) && bytes.Contains(g.body, q) {
-				w.unanswered[d] = true
-			}
-		}
 	}
 	f.arrived = true
 	w.note("PATCH %d of page %d arrives: %s", f.n, f.page, f.body)
@@ -1423,17 +1430,6 @@ func (w *world) noneBack(f *flown, stored json.RawMessage) {
 	}
 }
 
-// firstWith is the place in w.patches of a page's first PATCH from place at on that has the tally part id:
-// the one in which the page sends the part again after what it learned then.
-func (w *world) firstWith(page int, id string, at int) int {
-	for i := at; i < len(w.patches); i++ {
-		if f := w.patches[i]; f.page == page && tallies(f.body, nil)[id] != "" {
-			return i
-		}
-	}
-	return -1
-}
-
 func (w *world) answerPatch(f *flown, lost bool) {
 	var err error
 	if f.dropped || lost {
@@ -1450,18 +1446,10 @@ func (w *world) answerPatch(f *flown, lost bool) {
 	w.mu.Lock()
 	w.open[f.page] = slices.DeleteFunc(w.open[f.page], func(g *flown) bool { return g == f })
 	w.mu.Unlock()
-	if false {
-		for d := range w.drawn {
-			if bytes.Contains(f.body, []byte(`"`+d+`"`)) {
-				w.unanswered[d] = true
-			}
-		}
-	}
 	for id, value := range tallies(f.body, nil) {
 		switch {
 		case value == "":
 		case err != nil:
-			v.failedAt[id] = append(v.failedAt[id], len(w.patches))
 		case f.arrived && !f.refused:
 			v.acked[id+"="+value] = true
 		}
@@ -1478,13 +1466,6 @@ func (w *world) answerGet(a *asked, fails bool) {
 		err = errors.New("no server")
 	}
 	w.note("GET of page %d is answered: %s %v", a.page, a.reply, err)
-	if v := w.pages[a.page]; err == nil {
-		for id, value := range tallies(a.reply, a.keys) {
-			if by(value, fmt.Sprintf("p%d", a.page)) && value != v.last[id] {
-				v.sawOlder[id] = append(v.sawOlder[id], len(w.patches))
-			}
-		}
-	}
 	a.answered = true
 	w.tr.add(0, -1)
 	a.answer <- err
@@ -1642,6 +1623,8 @@ func (w *world) step() {
 			w.note("%s is back after a minute", v.origin)
 			v.s.Returned(60 * sec)
 		}
+	case n == 97 && w.restarts:
+		w.restart()
 	case n < 98:
 		// A stream ends: the server was too far ahead, or the connection is gone. What was on it is lost.
 		if v := w.pages[w.rng.IntN(2)]; v.up {

@@ -221,18 +221,18 @@ func keepPaneFields(sent, stored json.RawMessage) json.RawMessage {
 	return joinList(list)
 }
 
-// withBases is the layouts of a patch, sent, with each one that comes with the copies it is an edit of
+// withBases is the layouts of a patch, sent, with each one that comes with the copy it is an edit of
 // (from, keyLayoutsFrom) merged into the stored layout of its id: what the sender did to the layout since
-// those copies is put over the stored one, field by field (MergeLayouts). So an edit of one field takes back
+// that copy is put over the stored one, field by field (MergeLayouts). So an edit of one field takes back
 // nothing that another writer did to the layout since the sender last heard of it, however long ago that
-// is. A sender has more than one copy after a PATCH that got no answer: the layout is then an edit of the
-// one before that PATCH or of the one it sent, and with both, what the sender took back since is taken back
-// whichever the server has. The layout and its copies come without most of what they have in common
-// (PackLayout).
+// is. The copy is one, which checkPatch has seen to: a sender that numbers its patches knows which of them
+// the store took (taken.go), and so which layout the store last had from it. The layout and its copy come
+// without most of what they have in common (PackLayout).
 //
-// A layout that the state no longer has was deleted here, and stays deleted: its edit is dropped. null
-// among the copies says that the sender made the layout and the state may never have had it; then it is
-// made. A layout without copies replaces the stored one as before, which a page from before this sends.
+// A layout that the state no longer has was deleted here, and stays deleted: its edit is dropped, and the
+// sender is told (droppedLayouts). null as the copy says that the sender made the layout and the state
+// may never have had it; then it is made. A layout without a copy replaces the stored one as before, which
+// a page from before this sends.
 //
 // No revision is asked for, as the drawings have one (PatchIf): the merge is made against the layouts as
 // the store has them when it takes the patch, and is made again when they changed meanwhile (Store.patch),

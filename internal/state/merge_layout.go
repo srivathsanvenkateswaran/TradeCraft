@@ -29,13 +29,6 @@ import (
 // never moves a chart to another index. The merged list has the charts that both sides have, and beyond
 // those every chart up to the last one that either side added or changed: a chart that one side removed is
 // gone only when the other side did nothing to it or to a chart after it.
-//
-// MergeLayouts is the same for a writer that doesn't know which of several copies the stored layout was
-// when its own was made from it, as after a PATCH that got no answer: bases has what the server had before
-// that PATCH and what the PATCH would have left there. The writer changed what differs from any of them,
-// and the other side what differs from all of them. When theirs is one of them, nothing happened elsewhere
-// and the merged layout is mine as it is: so an edit that the writer took back after such a PATCH is taken
-// back whether the PATCH arrived or not.
 func MergeLayout(base, mine, theirs json.RawMessage) (merged json.RawMessage, ok bool) {
 	if !readNode(base).object() {
 		return nil, false
@@ -43,9 +36,10 @@ func MergeLayout(base, mine, theirs json.RawMessage) (merged json.RawMessage, ok
 	return MergeLayouts([]json.RawMessage{base}, mine, theirs)
 }
 
-// MergeLayouts is MergeLayout for a layout that may be an edit of any of several copies. ok is false when
-// mine or theirs isn't an object. A copy that isn't one is left out, and without copies mine counts as an
-// edit of an empty layout.
+// MergeLayouts is MergeLayout with the copy as a patch has it, in a list. ok is false when mine or theirs
+// isn't an object. A copy that isn't one is left out, and without a copy mine counts as an edit of an empty
+// layout. The rules are written for a list of copies, of which a patch has had one since its sender knows
+// what the store took from it: the writer changed what differs from the copy, and the other side too.
 func MergeLayouts(bases []json.RawMessage, mine, theirs json.RawMessage) (merged json.RawMessage, ok bool) {
 	return merger{}.layouts(bases, mine, theirs)
 }
@@ -396,10 +390,6 @@ func drawnOf(n *node) (d drawn, ok bool) {
 //     elsewhere.
 //   - One that only the writer has is in the list when a copy doesn't have it, which is the writer adding
 //     it, or when the writer changed it. Else it was erased elsewhere, and the writer did nothing to it.
-//
-// With several copies a drawing that one of them has and another doesn't, that the writer has and theirs
-// doesn't, is back: the server can't tell a PATCH that added it and never arrived from one that arrived
-// before the drawing was erased elsewhere.
 //
 // The order is theirs, and a drawing that only the writer has goes before the one it is in front of in the
 // writer's list, or to the end.

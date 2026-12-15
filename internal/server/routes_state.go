@@ -37,8 +37,15 @@ import (
 //
 //	"settingsChanged": {"theme":"light","bars":null}   members of "settings"; null removes one
 //	"panesChanged":    {"0":{"tf":"4h","log":null}}    by chart index, fields of a chart in "panes"
-//	"layoutsFrom":     {"<id>":[<layout>, ...]}        what a layout under "layouts" is an edit of: the
+//	"layoutsFrom":     {"<id>":[<layout>]}             what a layout under "layouts" is an edit of: the
 //	                                                   stored one is merged with it, not replaced
+//	"settingsKeysChanged": {"look":{"grid":"none"}}    keys of a member of "settings" that is an object
+//	"listsChanged":    {"watchlists":{"Main":{"from":[..],"to":[..]},"Old":null}}
+//	                                                   a watchlist as the sender had it and has it
+//
+// A page that numbers its patches (?n= with x-tc-client) has them taken in that order and is told in every
+// answer which of them were taken: { ok, taken }. One that comes after a later one gets 409 with
+// { error, late: true }. See state.Taken.
 //
 // Today's browser version sends the first two, and so never takes back what the desktop app put into the
 // settings or a chart since its tab was loaded. A tab from before them still sends "settings" and "panes"
@@ -47,7 +54,7 @@ import (
 // heights, compareOpts and syncGroup: that browser never edits them, so what it sends for them is only as
 // old as its tab. A script sends no Origin, and what it sets whole is what it means.
 //
-// A patch whose "settingsChanged", "panesChanged" or "layoutsFrom" isn't what that key holds is refused
+// A patch in which one of those keys isn't what that key holds is refused
 // with 400, and one whose "panesChanged" names a chart that isn't there with the 409 of a stale layout.
 // Neither changes anything.
 //
