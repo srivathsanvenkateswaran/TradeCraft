@@ -70,6 +70,10 @@ func (s *Shell) legendEvent(e chart.LegendEvent) {
 		if e.Study != chart.LegendVolume && s.openIndicatorSettings != nil {
 			s.openIndicatorSettings(e.Study)
 		}
+	case chart.ActMore:
+		if e.Study != chart.LegendVolume {
+			s.openIndicatorMore(e.Study)
+		}
 	}
 }
 

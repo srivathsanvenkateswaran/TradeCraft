@@ -35,6 +35,9 @@ type undoEntry struct {
 	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
 	// takes again, in the update of the drawings.
 	Indicators *removedIndicators
+	// Applied is an indicator template's or the layout rows' replacement of a chart's indicators (PR 9), which
+	// undo puts back as it was and redo does again.
+	Applied *appliedIndicators
 	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
 	// that went (paneDrawingsGone).
 	Others map[string][]drawings.Change
@@ -380,6 +383,14 @@ func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
 				sl.studies.volumeRow = back // the sync after the update shows the row, or takes it
 				done++
 			}
+		}
+		if a := e.Applied; a != nil && pane >= 0 && paneIn(st, s.layoutID, pane) != nil {
+			to := a.After
+			if back {
+				to = a.Before
+			}
+			s.editPane(st, pane, func(p *state.Pane) { p.Indicators = cloneIndicators(to) })
+			done++
 		}
 		p := sl.shown.Pane
 		apply := func(sym string, cs []drawings.Change) {

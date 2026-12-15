@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -239,36 +238,8 @@ func viewOf(s *state.State, id string) view {
 	return v
 }
 
-// cloneIndicators is a copy of is that shares nothing with it.
-func cloneIndicators(is []state.Indicator) []state.Indicator {
-	if is == nil {
-		return nil
-	}
-	ptr := func(p *string) *string {
-		if p == nil {
-			return nil
-		}
-		v := *p
-		return &v
-	}
-	out := make([]state.Indicator, len(is))
-	for i, in := range is {
-		c := state.Indicator{UID: ptr(in.UID), ID: ptr(in.ID), Params: bytes.Clone(in.Params), TF: ptr(in.TF),
-			Colors: bytes.Clone(in.Colors)}
-		if in.Hidden != nil {
-			h := *in.Hidden
-			c.Hidden = &h
-		}
-		if in.Extra != nil {
-			c.Extra = maps.Clone(in.Extra)
-			for k, raw := range c.Extra {
-				c.Extra[k] = bytes.Clone(raw)
-			}
-		}
-		out[i] = c
-	}
-	return out
-}
+// cloneIndicators is a copy of is that shares nothing with it, every key of each entry kept.
+func cloneIndicators(is []state.Indicator) []state.Indicator { return state.CloneIndicators(is) }
 
 // update changes the state with fn and shows the change at once. What else is subscribed hears of it
 // as of any change.

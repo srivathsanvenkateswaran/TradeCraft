@@ -102,6 +102,8 @@ func (s *Shell) newSlot() *slot {
 	c.ToolStyle = s.withToolStyle
 	// On a Mac a Ctrl-click is a right click: it opens a drawing's menu (drawmenu.go).
 	c.CtrlClickMenu = s.cfg.GOOS == "darwin"
+	// An indicator's legend row has More, whose menu adds the indicator to the layout's other charts (H7).
+	c.StudyMore = true
 	s.prefs.view(func(p *Prefs) { c.LegendCollapsed = p.LegendCollapsed })
 	sl.chart = c
 	sl.loads.Timeout, sl.loads.Wake = loadTimeout, s.cfg.Wake
@@ -224,6 +226,7 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 	if s.picker.slot == sl && s.picker.dialog.IsOpen(&s.host) {
 		s.picker.dialog.Close(&s.host)
 	}
+	s.closeTemplateDialog(sl)
 	if st := &s.cmpSettings; st.open && st.slot == sl {
 		st.cancelled = true
 		st.dialog.Close(&s.host)
