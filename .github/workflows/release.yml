@@ -3,7 +3,9 @@ name: release
 # A tag vX.Y.Z (or vX.Y.Z-rc.N) builds every file of a release and, after the builds all passed, puts them
 # in a draft GitHub release. A pull request that changes the release's files runs the same builds as a dry
 # run: it uploads artifacts and checks them, and creates no release, writes no attestation and pushes no
-# image. Publishing the draft and approving the `release` environment are the owner's own clicks.
+# image. Publishing the draft and approving the `release` environment are the owner's own clicks. A tag's
+# macOS job runs in the `release` environment, which holds the Apple secrets; a pull request's dry run
+# names no environment, so it needs no approval and sees no secret.
 # docs/releasing.md says how.
 
 on:
@@ -16,7 +18,9 @@ on:
       - build/release/**
       - cmd/tradecraft/**
       - cmd/tradecraft-cli/**
+      - cmd/tradecraft-desktop/**
       - cmd/tradecraft-web/**
+      - build/icons/**
       - internal/webapp/**
       - internal/version/**
       - internal/notices/**
@@ -35,9 +39,9 @@ permissions:
   contents: read
 
 env:
-  # The families `check` holds the release to. Later pull requests add the desktop app's: macos, windows,
-  # linux.
-  FAMILIES: server,cli
+  # The families `check` holds the release to. Later pull requests add the desktop app's on Windows and
+  # Linux: windows, linux.
+  FAMILIES: server,cli,macos
 
 jobs:
   version:
@@ -110,7 +114,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # tradecraft-server and tradecraft-cli for seven platforms, none of them with cgo.
+  # tradecraft-server and tradecraft-cli for the five platforms that need no Apple tools, none of them with
+  # cgo. The two Mac builds are in the macos job, which signs them with the app.
   server:
     name: server ${{ matrix.token }}
     needs: [version, page]
@@ -123,8 +128,6 @@ jobs:
           - { token: linux-x86_64, os: linux, arch: x86_64, goos: linux, goarch: amd64 }
           - { token: linux-aarch64, os: linux, arch: aarch64, goos: linux, goarch: arm64 }
           - { token: linux-armv7, os: linux, arch: armv7, goos: linux, goarch: arm, goarm: "7" }
-          - { token: macos-arm64, os: macos, arch: arm64, goos: darwin, goarch: arm64 }
-          - { token: macos-x86_64, os: macos, arch: x86_64, goos: darwin, goarch: amd64 }
           - { token: windows-x64, os: windows, arch: x64, goos: windows, goarch: amd64 }
           - { token: windows-arm64, os: windows, arch: arm64, goos: windows, goarch: arm64 }
     steps:
@@ -200,9 +203,195 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The universal TradeCraft.app in a disk image, and the Mac builds of the server and the command line,
+  # from one macOS runner. With all six Apple secrets set, everything is signed with the Developer ID and
+  # the hardened runtime and notarised; with none, the app is ad-hoc signed and build-info.json says so; a
+  # half-set stops the job. On a tag the job runs in the `release` environment, which the owner approves;
+  # otherwise it names none. The logic is in build/release/macos, with tests that stand in for the Apple
+  # tools.
+  macos:
+    needs: [version, page]
+    # Pinned: the SDK and Rosetta come with the image, and macos-latest moves.
+    runs-on: macos-26
+    # The app, the image and the programs are each sent to Apple once, and each answer may take 30 minutes.
+    timeout-minutes: 150
+    environment: ${{ needs.version.outputs.release == 'true' && 'release' || '' }}
+    outputs:
+      signed: ${{ steps.decide.outputs.signed }}
+    env:
+      # The id the launcher and the login item know the app by (internal/desktop/autostart.ID); a test
+      # keeps the two equal.
+      BUNDLE_ID: io.github.srivathsanvenkateswaran.tradecraft
+      # The oldest macOS that Go 1.27.1's linker targets by default.
+      MIN_MACOS: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page
+          path: internal/webapp/dist
+      - name: Check that the page is whole
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' internal/webapp/dist/build.json | head -1)
+          test -n "$want"
+          echo "$want  internal/webapp/dist/app.wasm.gz" | shasum -a 256 -c -
+          test -s internal/webapp/dist/wasm_exec.js
+      # Whether to sign: only for a tag's release, and then by which of the six Apple secrets are set. This step
+      # is given only whether each is set, never a value.
+      - name: Decide whether to sign
+        id: decide
+        env:
+          RELEASE: ${{ needs.version.outputs.release }}
+          HAVE_MACOS_CERTIFICATE_P12: ${{ needs.version.outputs.release == 'true' && secrets.MACOS_CERTIFICATE_P12 != '' }}
+          HAVE_MACOS_CERTIFICATE_PASSWORD: ${{ needs.version.outputs.release == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+          HAVE_APPLE_TEAM_ID: ${{ needs.version.outputs.release == 'true' && secrets.APPLE_TEAM_ID != '' }}
+          HAVE_APPLE_API_KEY_P8: ${{ needs.version.outputs.release == 'true' && secrets.APPLE_API_KEY_P8 != '' }}
+          HAVE_APPLE_API_KEY_ID: ${{ needs.version.outputs.release == 'true' && secrets.APPLE_API_KEY_ID != '' }}
+          HAVE_APPLE_API_ISSUER_ID: ${{ needs.version.outputs.release == 'true' && secrets.APPLE_API_ISSUER_ID != '' }}
+        run: build/release/macos/secrets.sh
+      # Every binary is built before anything else is written into the checkout, so that none of them says
+      # the checkout was modified. The two slices of the app, and both programs for both Mac architectures.
+      - name: Build the app's two slices and both programs for both architectures
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          flags=(-trimpath -buildvcs=true)
+          ldflags="-s -w -X tradecraft/internal/version.Version=$VERSION -X tradecraft/internal/version.Commit=$COMMIT"
+          mkdir -p bin/arm64 bin/x86_64
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
+            CGO_CFLAGS="-O2 -g -mmacosx-version-min=$MIN_MACOS" CGO_LDFLAGS="-mmacosx-version-min=$MIN_MACOS" \
+            go build "${flags[@]}" -ldflags "$ldflags -X gioui.org/app.ID=$BUNDLE_ID" -o bin/arm64/tradecraft ./cmd/tradecraft-desktop
+          CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" \
+            CGO_CFLAGS="-O2 -g -mmacosx-version-min=$MIN_MACOS" CGO_LDFLAGS="-mmacosx-version-min=$MIN_MACOS" \
+            go build "${flags[@]}" -ldflags "$ldflags -X gioui.org/app.ID=$BUNDLE_ID" -o bin/x86_64/tradecraft ./cmd/tradecraft-desktop
+          for pair in arm64:arm64 x86_64:amd64; do
+            dir=${pair%%:*}
+            goarch=${pair#*:}
+            for prog in tradecraft-server:./cmd/tradecraft tradecraft-cli:./cmd/tradecraft-cli; do
+              CGO_ENABLED=0 GOOS=darwin GOARCH=$goarch \
+                go build "${flags[@]}" -ldflags "$ldflags" -o "bin/$dir/${prog%%:*}" "${prog#*:}"
+            done
+          done
+          build/release/server/verify-stamp.sh "$COMMIT" bin/arm64/* bin/x86_64/*
+      - name: Join the slices into TradeCraft.app, signed ad hoc
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          build/release/macos/bundle.sh "$VERSION" bin/arm64/tradecraft bin/x86_64/tradecraft stage
+      - name: Set up a temporary keychain with the Developer ID certificate
+        if: steps.decide.outputs.signed == 'true'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: build/release/macos/sign.sh setup
+      - name: Sign the app and both programs with the Developer ID
+        if: steps.decide.outputs.signed == 'true'
+        run: |
+          set -euo pipefail
+          build/release/macos/sign.sh app stage/TradeCraft.app
+          build/release/macos/sign.sh binary bin/arm64/tradecraft-server bin/arm64/tradecraft-cli bin/x86_64/tradecraft-server bin/x86_64/tradecraft-cli
+      - name: Notarise and staple the app
+        if: steps.decide.outputs.signed == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: build/release/macos/notarize.sh stage/TradeCraft.app
+      - name: Make the disk image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          dmg=$(go run ./build/release name -app tradecraft -os macos -arch universal -kind dmg -version "$VERSION")
+          build/release/macos/dmg.sh stage/TradeCraft.app "out/$dmg"
+          echo "DMG=out/$dmg" >>"$GITHUB_ENV"
+      - name: Sign the disk image
+        if: steps.decide.outputs.signed == 'true'
+        run: build/release/macos/sign.sh dmg "$DMG"
+      - name: Notarise and staple the disk image
+        if: steps.decide.outputs.signed == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: build/release/macos/notarize.sh "$DMG"
+      - name: Pack the server and the command line
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for pair in arm64:arm64 x86_64:x86_64; do
+            for app in tradecraft-server tradecraft-cli; do
+              build/release/server/package.sh "$app" "$VERSION" macos "${pair%%:*}" "bin/${pair#*:}/$app" out
+            done
+          done
+      # Bare programs can't carry a ticket, so Gatekeeper checks them online. All four go to Apple in one
+      # submission; the release zips hold these same signed binaries.
+      - name: Notarise the server and command-line programs
+        if: steps.decide.outputs.signed == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/programs.zip"
+          rm -rf "$zip" "$RUNNER_TEMP/programs"
+          for arch in arm64 x86_64; do
+            mkdir -p "$RUNNER_TEMP/programs/$arch"
+            cp "bin/$arch/tradecraft-server" "bin/$arch/tradecraft-cli" "$RUNNER_TEMP/programs/$arch/"
+          done
+          (cd "$RUNNER_TEMP/programs" && zip -q -r "$zip" arm64 x86_64)
+          build/release/macos/notarize.sh "$zip"
+      - name: Check the app and the disk image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SIGNED: ${{ steps.decide.outputs.signed }}
+          APPLE_TEAM_ID: ${{ steps.decide.outputs.signed == 'true' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$SIGNED" = true ]; then args+=(--signed); fi
+          if [ "$SIGNED" = true ]; then
+            args+=(bin/arm64/tradecraft-server bin/arm64/tradecraft-cli bin/x86_64/tradecraft-server bin/x86_64/tradecraft-cli)
+          fi
+          build/release/macos/verify.sh "$VERSION" stage/TradeCraft.app "$DMG" ${args[@]+"${args[@]}"}
+          {
+            echo "### macOS"
+            if [ "$SIGNED" = true ]; then
+              echo "Developer ID signed with the hardened runtime, notarised and stapled."
+            else
+              echo "Ad-hoc signed: no Apple secrets were set. A download is blocked on first opening until the person allows it."
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets-macos
+          path: out
+          if-no-files-found: error
+          retention-days: 14
+      # The keychain and the secret files are deleted whatever happened above.
+      - name: Remove the keychain and the secret files
+        if: always()
+        run: build/release/macos/sign.sh cleanup
+
   # Every build job is in needs, so that a failed one means no release at all.
   collect:
-    needs: [version, page, server]
+    needs: [version, page, server, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -226,9 +415,12 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           COMMIT: ${{ needs.version.outputs.commit }}
+          MAC_SIGNED: ${{ needs.macos.outputs.signed }}
         run: |
           set -euo pipefail
-          go run ./build/release info -out out/build-info.json -version "$VERSION" -commit "$COMMIT" -page page/build.json
+          args=()
+          if [ "$MAC_SIGNED" = true ]; then args+=(-mac-signed); fi
+          go run ./build/release info -out out/build-info.json -version "$VERSION" -commit "$COMMIT" -page page/build.json ${args[@]+"${args[@]}"}
           go run ./build/release sums out
           go run ./build/release check -version "$VERSION" -families "$FAMILIES" out
           (cd out && sha256sum -c SHA256SUMS.txt)
