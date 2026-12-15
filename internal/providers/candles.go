@@ -314,9 +314,14 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	}
 	key := "candles:" + s.ID + ":" + tf + ":" + strconv.Itoa(limit)
 	if end > 0 {
+		key += ":before:" + strconv.FormatInt(end, 10)
+	}
+	ctx, release := sharePriority(ctx, key)
+	defer release()
+	if end > 0 {
 		// A page before a time is seldom asked for twice: callers asking at once share it, and it isn't kept,
 		// where it would push the charts' loads out of the cache.
-		return httpx.Joined(httpx.Shared, key+":before:"+strconv.FormatInt(end, 10), func() (series.Chart, error) {
+		return httpx.Joined(httpx.Shared, key, func() (series.Chart, error) {
 			return loadCandles(ctx, s, tf, limit, end)
 		})
 	}

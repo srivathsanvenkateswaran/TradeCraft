@@ -28,7 +28,7 @@ func ChainForTf(class AssetClass, kind Kind, tf string, interactive bool) []Prov
 			continue
 		}
 		d := declared(p)
-		if interactive && !d.Interactive {
+		if d.Within != "" || interactive && !d.Interactive {
 			continue
 		}
 		c, ok := capabilityOf(d, class, kind, tf)

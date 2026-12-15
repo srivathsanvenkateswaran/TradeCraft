@@ -197,7 +197,7 @@ func feedError(status int, msg string) error {
 // getFeed asks a key provider. Keys only ever travel in headers.
 func getFeed(ctx context.Context, name, rawURL string, headers map[string]string, out any) error {
 	id := feedIDs[name]
-	if r, ok := restOf(id); ok {
+	if r, ok := restOf(id, ""); ok {
 		return feedError(r.status, r.why)
 	}
 	l := ActiveLimiter()
@@ -248,7 +248,7 @@ func getFeed(ctx context.Context, name, rawURL string, headers map[string]string
 			if !ok || d < time.Minute {
 				d = time.Minute
 			}
-			restFor(id, time.Now().Add(d), why, res.StatusCode)
+			restFor(id, "", time.Now().Add(d), why, res.StatusCode)
 		}
 		return feedError(res.StatusCode, why)
 	}

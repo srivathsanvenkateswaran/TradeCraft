@@ -92,6 +92,8 @@ type HealthEntry struct {
 	// Resting is when a source that is resting comes back, and RestingWhy why it rests (limit.go).
 	Resting    string `json:"resting,omitempty"`
 	RestingWhy string `json:"restingWhy,omitempty"`
+	// RestingHost is the one host that rests, when the source's other hosts still serve.
+	RestingHost string `json:"restingHost,omitempty"`
 }
 
 var (
@@ -130,7 +132,10 @@ func Health() map[string]HealthEntry {
 		if !ok {
 			e = HealthEntry{OK: false, At: isoNow()}
 		}
-		e.Resting, e.RestingWhy = isoTime(r.Until), r.Why
+		if e.Resting != "" && e.RestingHost == "" {
+			continue // the whole source rests; a host's own rest says less
+		}
+		e.Resting, e.RestingWhy, e.RestingHost = isoTime(r.Until), r.Why, r.Host
 		out[r.Source] = e
 	}
 	return out

@@ -65,6 +65,8 @@ type waiter struct {
 // sourceState is one source's buckets, budgets and queue.
 type sourceState struct {
 	id, name string
+	hosts    int       // how many hosts the source declares: with more than one, a refusal rests its host only
+	checked  time.Time // when the declaration was last read
 	limits   []Limit
 	buckets  []*bucket
 	budgets  []Limit
@@ -113,12 +115,16 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 	if p == nil {
 		return nil
 	}
-	d := declared(p)
 	st := l.sources[source]
+	if st != nil && now.Sub(st.checked) < time.Second && !now.Before(st.checked) {
+		return st // the declaration is read again at most once a second (a key's plan reads data/feeds.json)
+	}
+	d := declared(p)
 	if st != nil && slices.Equal(st.limits, d.Limits) {
+		st.checked = now
 		return st
 	}
-	next := &sourceState{id: source, name: d.Name, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
+	next := &sourceState{id: source, name: d.Name, hosts: len(d.Hosts), checked: now, limits: slices.Clone(d.Limits), kick: make(chan struct{})}
 	for _, lim := range d.Limits {
 		if lim.Per <= 0 || lim.N <= 0 {
 			continue
@@ -140,11 +146,16 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 // Wait blocks until a request of weight to source may go, or ctx ends. A source that is resting, or whose
 // budget is used up, is an error at once, so the chain's next source is asked instead.
 func (l *Limiter) Wait(ctx context.Context, source string, weight int) error {
+	return l.wait(ctx, source, "", weight)
+}
+
+// wait is Wait for a request to host, which may rest on its own while the source's other hosts serve.
+func (l *Limiter) wait(ctx context.Context, source, host string, weight int) error {
 	if weight < 1 {
 		weight = 1
 	}
-	if r, ok := restOf(source); ok {
-		return restError(source, r)
+	if r, ok := restOf(source, host); ok {
+		return restError(source, host, r)
 	}
 	p := PriorityOf(ctx)
 	l.mu.Lock()
@@ -160,17 +171,17 @@ func (l *Limiter) Wait(ctx context.Context, source string, weight int) error {
 	}
 	l.seq++
 	w := &waiter{p: p, seq: l.seq}
-	at, _ := slices.BinarySearchFunc(st.queue, w, func(a, b *waiter) int {
-		if a.p != b.p {
-			return int(a.p) - int(b.p)
-		}
-		return int(a.seq) - int(b.seq)
-	})
+	at, _ := slices.BinarySearchFunc(st.queue, w, byPriority)
 	st.queue = slices.Insert(st.queue, at, w)
 	st.wake() // a new first waiter sets its own timer
 	for {
 		now = l.clock.Now()
 		st = l.state(source, now)
+		// A chart that joined this request's shared fetch raises its priority (priorityBox).
+		if np := PriorityOf(ctx); np < w.p {
+			w.p, p = np, np
+			slices.SortStableFunc(st.queue, byPriority)
+		}
 		var timer <-chan time.Time
 		if st.queue[0] == w {
 			var d time.Duration
@@ -218,6 +229,22 @@ func (l *Limiter) Wait(ctx context.Context, source string, weight int) error {
 	}
 }
 
+func byPriority(a, b *waiter) int {
+	if a.p != b.p {
+		return int(a.p) - int(b.p)
+	}
+	return int(a.seq) - int(b.seq)
+}
+
+// wakeAll has every waiter look at its priority again.
+func (l *Limiter) wakeAll() {
+	l.mu.Lock()
+	for _, st := range l.sources {
+		st.wake()
+	}
+	l.mu.Unlock()
+}
+
 // overBudget is the error for a request st's daily or monthly budget has no room for; backfill stops at 90%
 // of a budget, leaving the rest for charts (caller holds mu).
 func (l *Limiter) overBudget(st *sourceState, p Priority, now time.Time) error {
@@ -240,8 +267,12 @@ func (l *Limiter) overBudget(st *sourceState, p Priority, now time.Time) error {
 func budgetError(name string, b Limit, now time.Time) error {
 	now = now.UTC()
 	what, per, next := "requests", "a day", time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
-	if b.Per >= 28*24*time.Hour {
+	switch {
+	case b.Per >= 28*24*time.Hour:
 		per, next = "a month", time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	case b.Per != 24*time.Hour:
+		// Usage counts by the UTC day and month: a budget of another length under a month is counted by the day.
+		per = "a day (counted by the day for a budget of " + b.Per.String() + ")"
 	}
 	if b.Bytes {
 		what = "bytes"
@@ -261,7 +292,10 @@ func thousands(n int) string {
 
 // Observe reads what a source's answer says of its limits: Retry-After on a 429, Binance's 418 (a ban, two
 // minutes when it doesn't say), Binance's used weight, and a provider's own count of a quota.
-func (l *Limiter) Observe(source string, h http.Header, status int) {
+func (l *Limiter) Observe(source string, h http.Header, status int) { l.observe(source, "", h, status) }
+
+// observe is Observe for an answer from host: a source with more than one host rests that host only.
+func (l *Limiter) observe(source, host string, h http.Header, status int) {
 	l.mu.Lock()
 	now := l.clock.Now()
 	st := l.state(source, now)
@@ -270,6 +304,9 @@ func (l *Limiter) Observe(source string, h http.Header, status int) {
 		return
 	}
 	name := st.name
+	if st.hosts < 2 {
+		host = ""
+	}
 	if v := h.Get("X-Mbx-Used-Weight-1m"); v != "" {
 		if used, err := strconv.Atoi(v); err == nil {
 			for _, b := range st.buckets {
@@ -305,7 +342,10 @@ func (l *Limiter) Observe(source string, h http.Header, status int) {
 	if status == 418 {
 		why = name + " has banned this address for a while (HTTP 418)"
 	}
-	restFor(source, now.Add(d), why, status)
+	if host != "" {
+		why = host + ": " + why
+	}
+	restFor(source, host, now.Add(d), why, status)
 }
 
 // retryAfter reads a Retry-After value: seconds, or an HTTP date.
@@ -331,7 +371,9 @@ func (l *Limiter) Received(source string, n int) {
 }
 
 // Rest has source refuse requests until until, saying why; a time already past ends a rest.
-func (l *Limiter) Rest(source string, until time.Time, why string) { restFor(source, until, why, 429) }
+func (l *Limiter) Rest(source string, until time.Time, why string) {
+	restFor(source, "", until, why, 429)
+}
 
 // available is the fewest tokens any of source's buckets holds now.
 func (l *Limiter) available(source string) float64 {
@@ -371,12 +413,12 @@ func init() {
 		if src == "" {
 			return nil
 		}
-		return ActiveLimiter().Wait(ctx, src, weightOf(src, req))
+		return ActiveLimiter().wait(ctx, src, req.URL.Hostname(), weightOf(src, req))
 	}
 	httpx.After = func(ctx context.Context, req *http.Request, res *http.Response, n int) {
 		if src := sourceFor(ctx, req.URL.Hostname()); src != "" {
 			l := ActiveLimiter()
-			l.Observe(src, res.Header, res.StatusCode)
+			l.observe(src, req.URL.Hostname(), res.Header, res.StatusCode)
 			l.Received(src, n)
 		}
 	}
@@ -415,7 +457,7 @@ func sourceFor(ctx context.Context, host string) string {
 // every other.
 func weightOf(source string, req *http.Request) int {
 	switch source {
-	case "binance":
+	case "binance", "binance-us":
 		q := req.URL.Query()
 		switch req.URL.Path {
 		case "/api/v3/klines", "/api/v3/ticker/bookTicker":
@@ -438,7 +480,18 @@ func weightOf(source string, req *http.Request) int {
 		}
 	case "binance-futures":
 		if req.URL.Path == "/fapi/v1/klines" {
-			return 5
+			// By the bars asked for (Binance's futures documentation): under 100, 1; under 500, 2; up to 1,000, 5.
+			switch n, err := strconv.Atoi(req.URL.Query().Get("limit")); {
+			case err != nil:
+				return 5
+			case n < 100:
+				return 1
+			case n < 500:
+				return 2
+			case n <= 1000:
+				return 5
+			}
+			return 10
 		}
 	}
 	return 1
@@ -446,67 +499,82 @@ func weightOf(source string, req *http.Request) int {
 
 // ---------- rests ----------
 
-// Rest is a source refusing requests until a time.
+// Rest is a source, or one host of it, refusing requests until a time.
 type Rest struct {
 	Source, Why string
+	Host        string // the one host that rests; "" when the whole source does
 	Until       time.Time
 }
 
-// restFor rests source until until (resting, in feeds.go, holds every source's rest but Yahoo's, which is
-// yahooDownUntil as before).
-func restFor(source string, until time.Time, why string, status int) {
-	if source == "yahoo" {
+// restKey is where resting keeps source's rest, or its host's.
+func restKey(source, host string) string {
+	if host == "" {
+		return source
+	}
+	return source + "@" + host
+}
+
+// restFor rests source, or only its host when host isn't "", until until (resting, in feeds.go, holds every
+// rest but Yahoo's whole-source one, which is yahooDownUntil as before). A time already past ends the rest.
+func restFor(source, host string, until time.Time, why string, status int) {
+	if source == "yahoo" && host == "" {
 		yahooDownUntil.Store(until.UnixMilli())
 		return
 	}
 	restMu.Lock()
 	defer restMu.Unlock()
 	if !until.After(time.Now()) {
-		delete(resting, source)
+		delete(resting, restKey(source, host))
 		return
 	}
-	resting[source] = rest{until, why, status}
+	resting[restKey(source, host)] = rest{until, why, status}
 }
 
-// restOf is source's rest, if it rests now.
-func restOf(source string) (rest, bool) {
+// restOf is the rest a request to source's host meets now: the whole source's, else that host's alone
+// (host "" asks for the whole source's only).
+func restOf(source, host string) (rest, bool) {
 	if source == "yahoo" {
 		if until := yahooDownUntil.Load(); time.Now().UnixMilli() < until {
 			return rest{time.UnixMilli(until), "Yahoo is rate limiting this address", 429}, true
 		}
-		return rest{}, false
 	}
 	restMu.Lock()
 	defer restMu.Unlock()
-	r, ok := resting[source]
-	if ok && time.Now().Before(r.until) {
-		return r, true
+	now := time.Now()
+	for _, k := range []string{source, restKey(source, host)} {
+		if r, ok := resting[k]; ok && now.Before(r.until) && (k == source || host != "") {
+			return r, true
+		}
 	}
 	return rest{}, false
 }
 
-func restError(source string, r rest) error {
+func restError(source, host string, r rest) error {
 	name := source
 	if p := lookup(source); p != nil {
 		name = declared(p).Name
 	}
+	if host != "" {
+		name += " (" + host + ")"
+	}
 	return httpx.Upstream(r.status, "%s is resting until %s (%s)", name, r.until.UTC().Format("15:04:05 UTC"), r.why)
 }
 
-// Resting is every source resting now, with the time it comes back.
+// Resting is every source and host resting now, with the time it comes back.
 func Resting() []Rest {
 	var out []Rest
-	if r, ok := restOf("yahoo"); ok {
-		out = append(out, Rest{"yahoo", r.why, r.until})
+	if until := yahooDownUntil.Load(); time.Now().UnixMilli() < until {
+		out = append(out, Rest{Source: "yahoo", Why: "Yahoo is rate limiting this address", Until: time.UnixMilli(until)})
 	}
 	restMu.Lock()
 	now := time.Now()
-	for id, r := range resting {
+	for k, r := range resting {
 		if now.Before(r.until) {
-			out = append(out, Rest{id, r.why, r.until})
+			id, host, _ := strings.Cut(k, "@")
+			out = append(out, Rest{Source: id, Host: host, Why: r.why, Until: r.until})
 		}
 	}
 	restMu.Unlock()
-	slices.SortFunc(out, func(a, b Rest) int { return strings.Compare(a.Source, b.Source) })
+	slices.SortFunc(out, func(a, b Rest) int { return strings.Compare(a.Source+"@"+a.Host, b.Source+"@"+b.Host) })
 	return out
 }

@@ -1,6 +1,10 @@
 package providers
 
-import "context"
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+)
 
 // Priority is how urgent a request is when its source is short of requests (the data design's order).
 type Priority int
@@ -22,12 +26,62 @@ func WithPriority(ctx context.Context, p Priority) context.Context {
 	return context.WithValue(ctx, priorityKey{}, p)
 }
 
-// PriorityOf is ctx's priority, PriorityChart when unset.
+// PriorityOf is ctx's priority, PriorityChart when unset. A fetch shared through the cache has the highest
+// priority of the callers waiting for it (sharePriority).
 func PriorityOf(ctx context.Context) Priority {
+	if b, ok := ctx.Value(boxKey{}).(*priorityBox); ok {
+		return Priority(b.p.Load())
+	}
 	if p, ok := ctx.Value(priorityKey{}).(Priority); ok {
 		return p
 	}
 	return PriorityChart
+}
+
+// priorityBox is the priority of one shared fetch, raised by each caller that joins it.
+type priorityBox struct{ p atomic.Int32 }
+
+type boxKey struct{}
+
+var (
+	boxMu sync.Mutex
+	boxes = map[string]*priorityBox{}
+)
+
+// sharePriority is ctx for the fetch of key, which callers asking for key at the same time share through
+// the cache: the first caller's fetch carries a box with its priority, and each later caller raises the box
+// to its own when that is higher, so a chart joining a watchlist's fetch doesn't wait at the watchlist's
+// priority. release ends the first caller's box.
+func sharePriority(ctx context.Context, key string) (_ context.Context, release func()) {
+	p := PriorityOf(ctx)
+	boxMu.Lock()
+	b, joined := boxes[key]
+	if !joined {
+		b = &priorityBox{}
+		b.p.Store(int32(p))
+		boxes[key] = b
+	}
+	boxMu.Unlock()
+	if joined {
+		for {
+			old := b.p.Load()
+			if int32(p) >= old {
+				break
+			}
+			if b.p.CompareAndSwap(old, int32(p)) {
+				ActiveLimiter().wakeAll()
+				break
+			}
+		}
+		return ctx, func() {}
+	}
+	return context.WithValue(ctx, boxKey{}, b), func() {
+		boxMu.Lock()
+		if boxes[key] == b {
+			delete(boxes, key)
+		}
+		boxMu.Unlock()
+	}
 }
 
 // orPriority is ctx with priority p unless it has one already.

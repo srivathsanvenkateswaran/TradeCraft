@@ -98,6 +98,9 @@ type Declaration struct {
 	// Hosts are the provider's API hosts, so that a request made without the provider on its context (a
 	// symbol list fetched while resolving, a panel's request) still waits on the provider's limiter.
 	Hosts []string
+	// Within names the provider whose link asks this one's hosts (Binance.US inside Binance's): it has its
+	// own limits but no place of its own in a chain.
+	Within string
 }
 
 // Provider is one data source.

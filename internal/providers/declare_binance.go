@@ -29,10 +29,26 @@ func init() {
 				Limits:      []Limit{{Per: time.Minute, N: 5000, Weight: true}},
 				Interactive: true,
 				Rank:        10,
-				Hosts:       []string{"api.binance.com", "data-api.binance.vision", "api.binance.us"},
+				Hosts:       []string{"api.binance.com", "data-api.binance.vision"},
 			}
 		},
 		bars: binanceBars,
+	})
+	// Binance.US, the last of the Binance link's hosts (binanceGet), is a separate exchange with its own
+	// prices and its own limit, so it has its own bucket; it is no chain of its own.
+	Register(&source{
+		id: "binance-us",
+		declare: func(Plan) Declaration {
+			return Declaration{
+				Name:        "Binance.US",
+				Serves:      []Capability{{Class: Crypto, Kind: Bars, Fresh: live}},
+				Limits:      []Limit{{Per: time.Minute, N: 1200, Weight: true}},
+				Interactive: true,
+				Rank:        10,
+				Hosts:       []string{"api.binance.us"},
+				Within:      "binance",
+			}
+		},
 	})
 }
 

@@ -57,7 +57,11 @@ func YahooAvailable() bool { return time.Now().UnixMilli() > yahooDownUntil.Load
 // yahooFailed rests Yahoo for ten minutes after a 429.
 func yahooFailed(err error) {
 	if errStatus(err) == 429 {
-		restFor("yahoo", time.Now().Add(10*time.Minute), "Yahoo is rate limiting this address", 429)
+		// Ten minutes, or longer when Yahoo's Retry-After (read by the limiter as the answer came) said so.
+		until := time.Now().Add(10 * time.Minute)
+		if yahooDownUntil.Load() < until.UnixMilli() {
+			restFor("yahoo", "", until, "Yahoo is rate limiting this address", 429)
+		}
 	}
 }
 
