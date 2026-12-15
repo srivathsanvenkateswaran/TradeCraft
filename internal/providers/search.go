@@ -185,6 +185,10 @@ func Search(ctx context.Context, q string) []SearchResult {
 		for _, f := range found {
 			results = append(results, f...)
 		}
+		// Then what the providers of the user's keys list.
+		for _, c := range Catalogues() {
+			results = append(results, c.search(ctx, query)...)
+		}
 	}
 	seen := map[string]bool{}
 	out := results[:0]

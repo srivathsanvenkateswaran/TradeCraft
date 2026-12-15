@@ -73,7 +73,7 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 	// The batch sources first, in each class's chain order (Binance's tickers, then Nasdaq's watchlist); what
 	// they leave out is each symbol's own daily chart.
 	if !httpx.Offline {
-		for _, class := range []AssetClass{Crypto, USStock} {
+		for _, class := range []AssetClass{Crypto, USStock, INStock} {
 			for _, p := range ChainFor(class, Quotes, true) {
 				if batch := quoteBatches[p.ID()]; batch != nil {
 					batch(ctx, resolved, out)
@@ -119,6 +119,7 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 var quoteBatches = map[string]func(ctx context.Context, symbols []*Symbol, out map[string]Quote){
 	"binance": binanceQuotes,
 	"nasdaq":  nasdaqQuotes,
+	"upstox":  indiaBatch("upstox", upstoxQuotes),
 }
 
 // binanceQuotes is Binance's 24-hour tickers for the spot pairs among symbols.

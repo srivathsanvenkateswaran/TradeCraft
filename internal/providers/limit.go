@@ -43,9 +43,17 @@ type bucket struct {
 
 func (b *bucket) refill(now time.Time) {
 	if el := now.Sub(b.at); el > 0 {
-		b.tokens = math.Min(float64(b.lim.N), b.tokens+float64(b.lim.N)*el.Seconds()/b.lim.Per.Seconds())
+		b.tokens = math.Min(b.lim.room(), b.tokens+float64(b.lim.N)*el.Seconds()/b.lim.Per.Seconds())
 	}
 	b.at = now
+}
+
+// room is how many tokens l's bucket holds.
+func (l Limit) room() float64 {
+	if l.Burst > 0 {
+		return float64(l.Burst)
+	}
+	return float64(l.N)
 }
 
 // until is how long until the bucket holds w tokens.
@@ -132,7 +140,7 @@ func (l *Limiter) state(source string, now time.Time) *sourceState {
 		if lim.Budget {
 			next.budgets = append(next.budgets, lim)
 		} else {
-			next.buckets = append(next.buckets, &bucket{lim: lim, tokens: float64(lim.N), at: now})
+			next.buckets = append(next.buckets, &bucket{lim: lim, tokens: lim.room(), at: now})
 		}
 	}
 	if st != nil {
@@ -192,11 +200,11 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 			}
 			for _, b := range st.buckets {
 				b.refill(now)
-				d = max(d, b.until(math.Min(float64(weight), float64(b.lim.N))+reserve))
+				d = max(d, b.until(math.Min(float64(weight)+reserve, b.lim.room())))
 			}
 			if d == 0 {
 				for _, b := range st.buckets {
-					b.tokens -= math.Min(float64(weight), float64(b.lim.N))
+					b.tokens -= math.Min(float64(weight), b.lim.room())
 				}
 				st.remove(w)
 				u := l.usage

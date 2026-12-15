@@ -432,6 +432,13 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
 	}
+	if class == INStock && res.served.source == "yahoo" {
+		for _, p := range loginProviders() {
+			if st := KeyStateOf(p); st.State == StateExpired {
+				notes = append(notes, st.Message+". Until then this chart uses Yahoo.")
+			}
+		}
+	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
 	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached,

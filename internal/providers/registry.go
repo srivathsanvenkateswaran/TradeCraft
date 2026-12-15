@@ -68,7 +68,10 @@ type Limit struct {
 	Budget bool // kept across restarts in usage.json (a day's or a month's)
 	// Symbols: N counts the distinct symbols asked for in the month (Tiingo's 500), as withSymbol names them.
 	Symbols bool
-	Bytes   bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
+	// Burst is the most requests at once, N when zero. A source that rejects whatever is over its published
+	// number in any window has N and Burst add up to it: the bucket lets a burst through and N more after it.
+	Burst int
+	Bytes bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
 }
 
 // Terms are what the provider's terms ask of the app.
@@ -137,8 +140,9 @@ type source struct {
 	login *dailyLogin
 }
 
-// dailyLogin is a login that a provider asks for every day.
+// dailyLogin is a login that a provider asks for every day (logins.go).
 type dailyLogin struct {
+	DailyLogin
 	expires func() time.Time // when the last one ends, zero when there was none
 	ask     string           // what to do once it has
 }

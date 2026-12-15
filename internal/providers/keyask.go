@@ -129,7 +129,7 @@ func ask(ctx context.Context, a keyAsk, out any) error {
 // asked nothing without its key.
 func askNew(ctx context.Context, a keyAsk, out any) error {
 	p := lookup(a.id)
-	if p == nil || !keyPresent(p) {
+	if p == nil || !usable(p) {
 		return feedError(401, "No "+a.name+" key is set")
 	}
 	h := map[string]string{"User-Agent": version.UserAgent()}

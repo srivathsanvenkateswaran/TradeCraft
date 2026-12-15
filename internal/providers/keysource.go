@@ -84,6 +84,15 @@ func keyPresent(p Provider) bool {
 	return len(fields) > 0
 }
 
+// usable is whether p can be asked with the key there is: all of its fields, or a daily login that holds (a
+// server may be given the day's token alone, in the environment).
+func usable(p Provider) bool {
+	if s, ok := p.(*source); ok && s.login != nil && loginNow().Before(s.login.expires()) {
+		return true
+	}
+	return keyPresent(p)
+}
+
 // KeyChanged is called after a provider's key was set or removed: what rested because of the old key is asked
 // again, and no answer it gave is shown from memory.
 func KeyChanged(id string) {
@@ -94,6 +103,9 @@ func KeyChanged(id string) {
 	hostSources.Store(nil)
 	httpx.Shared.ForgetPrefix("candles:")
 	httpx.Shared.ForgetPrefix(id + ":")
+	if c := catalogues[id]; c != nil {
+		c.forgetMemory()
+	}
 }
 
 // ---------- removing a key ----------
@@ -176,13 +188,13 @@ func noteKey(id, state, message string) {
 // KeyStateOf is how p's key is doing, from what it answered last.
 func KeyStateOf(p Provider) KeyState {
 	id := p.ID()
-	if !keyPresent(p) {
+	if !keyPresent(p) && !usable(p) {
 		return KeyState{State: StateNotSet}
 	}
 	var st KeyState
 	if s, ok := p.(*source); ok && s.login != nil {
 		st.Login = s.login.expires()
-		if !time.Now().Before(st.Login) {
+		if !loginNow().Before(st.Login) {
 			st.State, st.Message = StateExpired, s.login.ask
 			return st
 		}

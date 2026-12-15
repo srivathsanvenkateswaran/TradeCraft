@@ -76,7 +76,7 @@ func alpacaDeclare(p Plan) Declaration {
 	}
 	return Declaration{
 		Name:        "Alpaca",
-		Serves:      []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}},
+		Serves:      []Capability{{Class: USStock, Kind: Bars, Fresh: fresh}, {Class: USStock, Kind: Catalogue}},
 		Limits:      []Limit{{Per: time.Minute, N: 180, PerKey: true}}, // 200 REST calls a minute
 		Interactive: true,
 		Rank:        10,
@@ -138,7 +138,7 @@ func oandaDeclare(Plan) Declaration {
 	broker := series.Freshness{Kind: series.NotExchange, Reason: "OANDA's own prices, not an exchange's"}
 	return Declaration{
 		Name:   "OANDA",
-		Serves: []Capability{{Class: Forex, Kind: Bars, Fresh: broker, Rank: 5}},
+		Serves: []Capability{{Class: Forex, Kind: Bars, Fresh: broker, Rank: 5}, {Class: Forex, Kind: Catalogue}},
 		// 100 requests a second on an open connection. The other published limit, 2 new connections a second,
 		// is for the price stream, which a later pull request opens.
 		Limits:      []Limit{{Per: time.Second, N: 90, PerKey: true}},

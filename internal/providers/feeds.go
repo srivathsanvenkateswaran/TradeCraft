@@ -193,7 +193,7 @@ func alpacaName(k *alpacaKey) string {
 	return "Alpaca (" + strings.ToUpper(feed) + ")"
 }
 
-var keyProviderRe = regexp.MustCompile(`^(Alpaca|Polygon|OANDA)\b`)
+var keyProviderRe = regexp.MustCompile(`^(Alpaca|Polygon|OANDA|Upstox|Angel One|FRED)\b`)
 
 // isKeyProvider: every name a key provider can show on a chart, so fallback notes can say "your key".
 func isKeyProvider(name string) bool { return keyProviderRe.MatchString(name) }
