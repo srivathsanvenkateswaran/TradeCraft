@@ -14,13 +14,19 @@
 package alerts
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +50,9 @@ func bad(format string, a ...any) error { return &Error{Status: 400, Msg: fmt.Sp
 
 // typeError is a JS TypeError: no status, so the server answers 500.
 func typeError(msg string) error { return &Error{Status: 500, Msg: msg} }
+
+// Triggers are how often an alert may fire.
+var Triggers = []string{"once", "oncePerBar", "oncePerBarClose"}
 
 // Ops are the operators an alert condition can use.
 var Ops = backtest.Ops
@@ -81,7 +90,8 @@ type Manager struct {
 	Candles func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, error)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-	// Client sends webhooks; one with the app's transport and a 10 s timeout when nil.
+	// Client sends webhooks, without following redirects; one with the app's transport and a 10 s timeout
+	// when nil.
 	Client *http.Client
 }
 
@@ -117,17 +127,47 @@ func (m *Manager) Load() {
 	m.mu.Unlock()
 }
 
+// Files that were there and gave no list when they were read, by their paths. writeList moves a damaged one
+// out of the way before it saves the list that takes its place, and saves nothing over one that couldn't be
+// read at all.
+var (
+	damaged = map[string]bool{}
+	unread  = map[string]error{}
+)
+
+// readList reads a list of objects. A file that can't be used is said in the log and stays as it is: the
+// next save keeps it as <file>.bad-<unix seconds>, as state.json's does.
 func readList(name string) []*backtest.Object {
+	fileMu.Lock()
+	defer fileMu.Unlock()
 	out := []*backtest.Object{}
-	raw := store.ReadRaw(name)
-	if raw == nil {
+	file := store.Path(name)
+	raw, err := os.ReadFile(file)
+	delete(damaged, file)
+	delete(unread, file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out
+	}
+	if err != nil {
+		unread[file] = err
+		log.Printf("couldn't read %s: %v. The file stays as it is, and nothing is saved there until TradeCraft is started again and can read it", file, err)
+		return out
+	}
+	raw = bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\ufeff")))
+	if len(raw) == 0 {
+		log.Printf("%s is empty", file)
 		return out
 	}
 	v, err := backtest.Decode(raw)
+	list, ok := v.([]any)
+	if err == nil && !ok {
+		err = errors.New("it isn't a list")
+	}
 	if err != nil {
+		damaged[file] = true
+		log.Printf("%s can't be used: %v. TradeCraft starts without what it has. The next save keeps the file as %s.bad-<time>", file, err, filepath.Base(file))
 		return out
 	}
-	list, _ := v.([]any)
 	for _, e := range list {
 		if o, ok := e.(*backtest.Object); ok {
 			out = append(out, o)
@@ -136,10 +176,33 @@ func readList(name string) []*backtest.Object {
 	return out
 }
 
+// keepDamaged renames a file that readList couldn't use to a name that is free. The caller holds fileMu.
+func keepDamaged(file string) error {
+	if unread[file] != nil {
+		return fmt.Errorf("%s couldn't be read when TradeCraft started, so nothing is saved there", filepath.Base(file))
+	}
+	if !damaged[file] {
+		return nil
+	}
+	for at := time.Now().Unix(); ; at++ {
+		to := fmt.Sprintf("%s.bad-%d", file, at)
+		if _, err := os.Lstat(to); err == nil {
+			continue
+		}
+		if err := os.Rename(file, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("couldn't keep the %s that can't be read, so nothing is saved over it: %w", filepath.Base(file), err)
+		}
+		os.Chmod(to, 0o600)
+		delete(damaged, file)
+		log.Printf("the %s that couldn't be read is now %s", filepath.Base(file), to)
+		return nil
+	}
+}
+
 var fileMu sync.Mutex
 
 // writeList saves a list the way the Node app's store.write does: JSON.stringify(value, null, 2),
-// through a temp file.
+// through a temp file. The file is its owner's only: a webhook's address is often a secret.
 func writeList(name string, list []*backtest.Object) error {
 	vals := make([]any, len(list))
 	for i, o := range list {
@@ -152,13 +215,20 @@ func writeList(name string, list []*backtest.Object) error {
 	fileMu.Lock()
 	defer fileMu.Unlock()
 	file := store.Path(name)
+	if err := keepDamaged(file); err != nil {
+		return err
+	}
 	tmp := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
-	if err := os.WriteFile(tmp, text, 0o644); err != nil {
+	os.Remove(tmp) // a crash may have left one, with its own mode
+	if err := os.WriteFile(tmp, text, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		os.Remove(tmp)
-		return os.WriteFile(file, text, 0o644)
+		if err := os.WriteFile(file, text, 0o600); err != nil {
+			return err
+		}
+		return os.Chmod(file, 0o600)
 	}
 	return nil
 }
@@ -258,7 +328,7 @@ func isOp(v any) bool {
 	return false
 }
 
-// Validate refuses an alert with a bad symbol, watchlist, match, webhook, operator or operand. Every
+// Validate refuses an alert with a bad symbol, watchlist, match, trigger, webhook, operator or operand. Every
 // condition is tried on Probe, so an unknown operand or indicator is caught up front.
 func Validate(a *backtest.Object) error {
 	if a.Has("watchlist") {
@@ -280,6 +350,9 @@ func Validate(a *backtest.Object) error {
 	match := orValue(backtest.Prop(a, "match"), "all")
 	if match != "all" && match != "any" {
 		return bad(`match must be "all" or "any"`)
+	}
+	if t, _ := backtest.Prop(a, "trigger").(string); !slices.Contains(Triggers, t) {
+		return bad("Unknown trigger %q. Use one of %s", backtest.String(backtest.Prop(a, "trigger")), strings.Join(Triggers, ", "))
 	}
 	if w := backtest.Prop(a, "webhook"); backtest.Truthy(w) && !webhookRe.MatchString(backtest.String(w)) {
 		return bad("Webhook must be an http(s) URL")
@@ -506,13 +579,11 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 	if len(m.log) > maxLog {
 		m.log = m.log[:maxLog]
 	}
-	if err := writeList("alert-log", m.log); err != nil {
-		return err
-	}
+	err := writeList("alert-log", m.log)
 	for _, fn := range m.listeners {
-		fn(event.Clone())
+		fn(event.Clone()) // also when the log can't be saved
 	}
-	return nil
+	return err
 }
 
 // Evaluate checks every active alert once. Overlapping calls share one run: the timer and a manual

@@ -33,6 +33,14 @@ func WebhookBody(rawURL, text string, alert, event any) (*backtest.Object, error
 	return backtest.NewObject("text", text, "content", text, "alert", alert, "event", event), nil
 }
 
+// Send sends a webhook's request with client, and follows no redirect: the address that was set is the one
+// that gets the message. The answer is the redirect then.
+func Send(client *http.Client, req *http.Request) (*http.Response, error) {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c.Do(req)
+}
+
 // sendWebhook posts an alert to its webhook. The errors read like the Node app's fetch errors,
 // since they end up in the log ("failed: ...").
 func (m *Manager) sendWebhook(rawURL, text string, payload *backtest.Object) error {
@@ -55,7 +63,7 @@ func (m *Manager) sendWebhook(rawURL, text string, payload *backtest.Object) err
 	if client == nil {
 		client = &http.Client{Transport: httpx.Client.Transport}
 	}
-	res, err := client.Do(req)
+	res, err := Send(client, req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 			return errors.New("The operation was aborted due to timeout")
