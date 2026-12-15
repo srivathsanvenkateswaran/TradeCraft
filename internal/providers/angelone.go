@@ -32,6 +32,7 @@ func init() {
 					{Class: INStock, Kind: Bars, Fresh: live},
 					{Class: INStock, Kind: Quotes, Fresh: live},
 					{Class: INStock, Kind: Catalogue},
+					{Class: INStock, Kind: Screener, Fresh: live}, // the Nifty 500's quotes
 				},
 				// Reported, not confirmed: 3 a second, 180 a minute, 5,000 an hour. A burst and what follows it
 				// stay at those together, as for Upstox.

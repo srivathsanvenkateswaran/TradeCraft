@@ -35,6 +35,7 @@ func init() {
 					// Dividends and splits from its chart events, first of the sources that have them.
 					{Class: USStock, Kind: Actions, Rank: 10},
 					{Class: INStock, Kind: Actions, Rank: 10},
+					{Class: INStock, Kind: Screener, Fresh: yahooUnknown}, // the Nifty 100's spark quotes
 				},
 				// (P): undocumented. A 429 rests it ten minutes (yahoo.go), as before the limiter.
 				Limits:      []Limit{{Per: time.Minute, N: 120}},

@@ -28,7 +28,9 @@ type Local struct {
 var _ market.Source = (*Local)(nil)
 
 // NewLocal is a Local on the wall clock. One serves a whole process: the server's routes and every shell.
-func NewLocal() *Local { return &Local{Now: time.Now} }
+func NewLocal() *Local {
+	return &Local{Now: time.Now, Screener: providers.Screen, Heatmaps: providers.Heatmap}
+}
 
 // Screen is a page of a market's screener.
 func (l *Local) Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error) {

@@ -101,12 +101,14 @@ func massiveDeclare(p Plan) Declaration {
 	}
 	eod := series.Freshness{Kind: series.EndOfDay}
 	if p["plan"] == "stocks-basic" {
-		d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: eod}}
+		// Its grouped daily bars are the US screener's when Nasdaq's isn't there.
+		d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: eod}, {Class: USStock, Kind: Screener, Fresh: eod, Rank: 40}}
 		d.Limits = []Limit{{Per: time.Minute, N: 3, Burst: 2, PerKey: true}}
 		return d
 	}
 	unknown := series.Freshness{Kind: series.UnknownDelay, Reason: "Massive's delay depends on your plan"}
-	d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: unknown}, {Class: CMEFutures, Kind: Bars, Fresh: unknown}}
+	d.Serves = []Capability{{Class: USStock, Kind: Bars, Fresh: unknown}, {Class: CMEFutures, Kind: Bars, Fresh: unknown},
+		{Class: USStock, Kind: Screener, Fresh: unknown, Rank: 40}}
 	d.Limits = []Limit{{Per: time.Second, N: 10, PerKey: true}} // (P): paid plans publish no limit
 	d.Interactive = true
 	return d
