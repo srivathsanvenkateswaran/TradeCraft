@@ -52,10 +52,12 @@ type Output struct {
 	Kind      string `json:"kind,omitempty"` // line or histogram
 	Color     string `json:"color,omitempty"`
 	LineWidth int    `json:"lineWidth,omitempty"`
+	Dash      string `json:"dash,omitempty"` // dashed or dotted; "" is solid
 	Dots      bool   `json:"dots,omitempty"` // drawn as dots (Parabolic SAR)
 }
 
-// CalcFunc computes an indicator. p holds every input, defaults already merged in.
+// CalcFunc computes an indicator. p holds every input, defaults already merged in, and the interval of the bars
+// (Params.Step).
 type CalcFunc func(bars []series.Candle, p Params) (*Result, error)
 
 // Result mirrors the object a JS calc returns: { outputKey: number[], markers?, colors?, barColors?,
@@ -259,6 +261,31 @@ func (p Params) String(key string) string {
 	return s
 }
 
+// stepKey is where ComputeOn keeps the bars' interval in a calc's Params. No input can have the name, and a
+// custom indicator's p doesn't show it.
+const stepKey = "\x00step"
+
+// Step is the interval of the bars a calc was given, in seconds, as whoever asked for the indicator said. It is 0
+// when nobody did.
+func (p Params) Step() int64 {
+	s, _ := p[stepKey].(int64)
+	return s
+}
+
+// Inputs is p without what isn't an input: the interval.
+func (p Params) Inputs() Params {
+	if _, ok := p[stepKey]; !ok {
+		return p
+	}
+	out := make(Params, len(p))
+	for k, v := range p {
+		if k != stepKey {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // truthy is JS truthiness for a numeric param: 0, NaN and missing are false.
 func (p Params) truthy(key string) bool {
 	switch v := p[key].(type) {
@@ -377,7 +404,22 @@ func defaultsOf(d Def) Params {
 
 // Compute runs indicator id on bars. params override the defaults; unknown keys pass through to calc.
 // It fails for an unknown id, and when calc fails or panics (where JS calc would throw).
-func Compute(id string, bars []series.Candle, params map[string]any) (res *Result, err error) {
+//
+// Compute doesn't say what interval the bars have, and the few indicators that go by it infer it from them.
+// Whoever knows it calls ComputeOn: the times of Renko and range bars don't tell.
+func Compute(id string, bars []series.Candle, params map[string]any) (*Result, error) {
+	return ComputeStep(id, bars, params, 0)
+}
+
+// ComputeOn is Compute on bars of the interval tf, "4h" for one: the chart's also where the chart draws Renko
+// or another type made from its bars. A tf that can't be read counts as none.
+func ComputeOn(id string, bars []series.Candle, params map[string]any, tf string) (*Result, error) {
+	t, _ := series.ParseTf(tf)
+	return ComputeStep(id, bars, params, t.Seconds)
+}
+
+// ComputeStep is ComputeOn with the interval in seconds, 0 when it isn't known.
+func ComputeStep(id string, bars []series.Candle, params map[string]any, step int64) (res *Result, err error) {
 	d, ok := Get(id)
 	if !ok {
 		return nil, fmt.Errorf("Unknown indicator: %s", id)
@@ -388,7 +430,22 @@ func Compute(id string, bars []series.Candle, params map[string]any) (res *Resul
 			p[k] = v
 		}
 	}
-	return runCalc(d.Calc, bars, p)
+	delete(p, stepKey)
+	if step > 0 {
+		p[stepKey] = step
+	}
+	if res, err = runCalc(d.Calc, bars, p); err == nil && !strings.HasPrefix(id, "custom:") {
+		// A built-in that divides by nothing has no value there: an infinity would count as a number in an
+		// alert or a rule, and stretch the scale.
+		for _, s := range res.Series {
+			for i, v := range s {
+				if math.IsInf(v, 0) {
+					s[i] = nan
+				}
+			}
+		}
+	}
+	return res, err
 }
 
 // runCalc calls calc, turning a panic into an error.

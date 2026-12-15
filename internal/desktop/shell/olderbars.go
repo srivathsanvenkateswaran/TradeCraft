@@ -34,6 +34,7 @@ type olderPage struct {
 	bars      []series.Candle
 	exhausted bool
 	provider  string
+	late      int64 // series.Chart.Late of bars
 
 	series string // the symbol and interval it was for
 	end    int64  // and the end it was asked before
@@ -105,7 +106,7 @@ func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) bool {
 		if err != nil {
 			return p, err
 		}
-		p.bars, p.exhausted, p.provider = ch.Candles, ch.Reached, ch.Provider
+		p.bars, p.exhausted, p.provider, p.late = ch.Candles, ch.Reached, ch.Provider, ch.Late
 		return p, nil
 	})
 	return true

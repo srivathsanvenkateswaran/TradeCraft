@@ -258,5 +258,5 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 		return nil, err
 	}
 	mark("deriv", true, nil)
-	return finishTf(out, base, tf, limit), nil
+	return finishFor(ctx, out, base, tf, limit), nil
 }

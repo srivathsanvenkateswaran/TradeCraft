@@ -21,6 +21,7 @@ import path from "node:path";
 import {
   parseTf,
   resample,
+  barsFor,
   nativeBase,
   isIntraday,
   MAX_BARS,
@@ -432,7 +433,7 @@ async function binanceCandles(ticker, tf, limit, futures = false) {
     endTime = rows[0][0] - 1;
     if (rows.length < n) break;
   }
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Crypto perpetual futures ----------
@@ -482,7 +483,7 @@ async function bybitCandles(ticker, tf, limit) {
     if (rows.length < n) break;
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // BloFin's public market data. Pairs are written BTC-USDT; volume is taken in coins, not contracts.
@@ -511,7 +512,7 @@ async function blofinCandles(pair, tf, limit) {
     after = rows.at(-1)[0];
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Coinbase ----------
@@ -557,7 +558,7 @@ async function coinbaseCandles(product, tf, limit) {
     throw e;
   }
   out = dedupe(out);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 // ---------- Kraken ----------
@@ -618,7 +619,7 @@ async function krakenCandles(pair, tf, limit) {
       volume: +r[6],
     }));
     mark("kraken", true);
-    return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+    return barsFor(out, base, tf, limit);
   } catch (e) {
     mark("kraken", false, e);
     throw e;
@@ -710,7 +711,7 @@ async function derivCandles(ticker, tf, limit) {
     }
     out = dedupe(out);
     mark("deriv", true);
-    return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+    return barsFor(out, base, tf, limit);
   } catch (e) {
     mark("deriv", false, e);
     throw e;
@@ -759,7 +760,7 @@ async function yahooCandles(symbol, tf, limit, { fresh = false } = {}) {
   const lastBar = j.chart.result[0].timestamp?.at(-1);
   if (fresh && isIntraday(tf) && traded && lastBar && traded - lastBar > 3600)
     throw new Error("Yahoo's chart stopped updating while the price kept moving");
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return barsFor(out, base, tf, limit);
 }
 
 export function parseYahoo(j, tf) {
@@ -1181,6 +1182,7 @@ async function spreadCandles(sym, tf, limit) {
     tf,
     provider: from,
     candles: candles.slice(-limit),
+    ...(ra.late || rb.late ? { late: Math.max(ra.late || 0, rb.late || 0) } : {}),
     notes: ["Spread built from both symbols' bars at matching times."],
   };
 }
@@ -1324,6 +1326,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       tf,
       provider: res.provider,
       candles: res.candles,
+      ...(res.candles.late ? { late: res.candles.late } : {}),
       notes,
     };
   });

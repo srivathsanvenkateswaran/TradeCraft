@@ -758,7 +758,7 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		}
 		m.mu.Lock()
 		for _, a := range g.alerts {
-			if err := m.check(a, bars, symbol); err != nil {
+			if err := m.check(a, bars, symbol, tf); err != nil {
 				a.Set("error", err.Error())
 			}
 		}
@@ -769,13 +769,13 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 	return m.save()
 }
 
-// check evaluates one alert on one symbol's bars. Call with m.mu held.
-func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol string) error {
+// check evaluates one alert on one symbol's bars of the interval tf. Call with m.mu held.
+func (m *Manager) check(a *backtest.Object, bars []series.Candle, symbol, tf string) error {
 	var inds any
 	if v := backtest.Prop(a, "indicators"); !backtest.IsNullish(v) {
 		inds = v
 	}
-	build := backtest.ConditionFn(bars, inds, nil)
+	build := backtest.ConditionFn(bars, inds, backtest.On(tf))
 	var tests []backtest.Test
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)

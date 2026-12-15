@@ -51,7 +51,7 @@ func TestParamsLabel(t *testing.T) {
 		{sma, "5 on RSI 14 14"},
 		{rsiDay, "14 14 (1D)"},
 		{rsiSame, "14 14"},
-		{orphan, "20 on (missing)"},
+		{orphan, "9 on (missing)"},
 		{onGone, "9 on (missing)"},
 		{gone, ""},
 		{frac, "20 2.5"},
@@ -76,7 +76,7 @@ func TestALabelCycleReadsOneRound(t *testing.T) {
 	}{
 		{a, "5 on SMA 7 on SMA"},
 		{b, "7 on SMA 5 on SMA"},
-		{self, "20 on SMA"},
+		{self, "9 on SMA"},
 	} {
 		if got := ParamsLabel(Registry{}, c.sp, all, "1h"); got != c.want {
 			t.Errorf("ParamsLabel(%s) = %q, want %q", c.sp.UID, got, c.want)
@@ -144,5 +144,15 @@ func TestPrecision(t *testing.T) {
 	}
 	if got := Precision(ta.Def{ID: "custom:mine"}); got != 0 {
 		t.Errorf("a custom indicator's precision is %d, want the symbol's", got)
+	}
+}
+
+// What 365 becomes on weekly charts is in the settings, not in the legend.
+func TestTheLabelOfHistoricalVolatility(t *testing.T) {
+	for want, params := range map[string]map[string]any{"10 365": nil, "20 365": {"length": 20.0, "weekly": "365"}} {
+		sp := spec("h", "hv", params)
+		if got, args := ParamsLabel(Registry{}, sp, nil, "1W"), LegendArgs(Registry{}, sp, nil, "1W"); got != want || args != want {
+			t.Errorf("%q and %q, want %q", got, args, want)
+		}
 	}
 }

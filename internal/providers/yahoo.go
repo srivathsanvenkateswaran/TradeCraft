@@ -155,7 +155,7 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 	if yahooRanOut(base, out, time.Now()) {
 		ranOut(ctx)
 	}
-	return finishTf(out, base, tf, limit), nil
+	return finishFor(ctx, out, base, tf, limit), nil
 }
 
 // yahooBefore is yahooCandles' bars of the native interval base before end, in windows from period1 to
@@ -220,7 +220,7 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 	// A day's bar is stamped at its date in the exchange's time, which east of UTC is the end's own date for
 	// a bar Yahoo sent before period2: left out before the last limit are taken.
 	out := slices.DeleteFunc(dedupe(joinPages(pages)), func(c series.Candle) bool { return c.Time >= end })
-	return finishTf(out, base, tf, limit), nil
+	return finishFor(ctx, out, base, tf, limit), nil
 }
 
 // yahooNoData is whether err is Yahoo's 400 "Data doesn't exist for startDate = …, endDate = …", which it

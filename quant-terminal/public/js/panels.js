@@ -833,8 +833,9 @@ export function initPanels(app) {
           subBars = r.candles.filter((c) => c.time >= bars[0].time && c.time < bars.at(-1).time + sec);
         }
       }
-      const r = backtest(bars, strat, { subBars });
-      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars };
+      const step = parseTf(p.cfg.tf).seconds;
+      const r = backtest(bars, strat, { subBars, step });
+      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step };
       p.extraMarkers = r.trades.flatMap((t) => [
         {
           time: t.entryTime,

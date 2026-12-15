@@ -1,19 +1,25 @@
 package indicators
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
 )
+
+var none = math.NaN()
 
 func TestMapToChart(t *testing.T) {
 	const h = 3600
 	hb := []series.Candle{{Time: 0}, {Time: 4 * h}, {Time: 8 * h}}
 	var cb []series.Candle
-	for i := range 12 {
+	for i := range 11 {
 		cb = append(cb, series.Candle{Time: int64(i) * h})
 	}
 	ext := 2
@@ -27,13 +33,31 @@ func TestMapToChart(t *testing.T) {
 		VolumeProfile: &ta.VolumeProfileSettings{Rows: 24},
 		Extra:         map[string]any{"state": []any{"a", "b", "c"}, "note": "kept"},
 	}
-	got := MapToChart(res, hb, "4h", cb, "1h")
+	// It is 10:30: the 4h bar from 8 is forming, and so is the hour from 10.
+	const now = 10*h + h/2
+	on := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, true, now)
+	// Hour 3 closes the first 4h bar and hour 7 the second. The line goes through the others.
+	if want := []float64{none, none, none, 10, none, none, none, 20, none, none, none}; !sameFloats(on.Shown.Series["value"], want) {
+		t.Errorf("waiting: %v, want %v", on.Shown.Series["value"], want)
+	}
+	if want := []bool{true, true, true, false, true, true, true, false, true, true, true}; !slices.Equal(on.Through, want) {
+		t.Errorf("the line goes through %v", on.Through)
+	}
+	if want := []float64{none, none, none, 10, 10, 10, 10, 20, 20, 20, 20}; !sameFloats(on.Known.Series["value"], want) {
+		t.Errorf("waiting, what was known: %v, want %v", on.Known.Series["value"], want)
+	}
+	if want := []bool{false, false, false, true, false, false, false, true, false, false, false}; !slices.Equal(on.Shown.Breaks, want) {
+		t.Errorf("waiting, breaks %v", on.Shown.Breaks)
+	}
 
-	// Hours 0-2 see nothing, 3-6 the first 4h bar (it ends with hour 3), 7 the second, and from hour 8
-	// on, inside the newest 4h bar, the newest.
-	nan := math.NaN()
-	if want := []float64{nan, nan, nan, 10, 10, 10, 10, 20, 30, 30, 30, 30}; !sameFloats(got.Series["value"], want) {
+	live := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, false, now)
+	got := live.Shown
+	// Without waiting the hours hold the last closed value, and the newest alone has the forming one.
+	if want := []float64{none, none, none, 10, 10, 10, 10, 20, 20, 20, 30}; !sameFloats(got.Series["value"], want) {
 		t.Errorf("value %v, want %v", got.Series["value"], want)
+	}
+	if live.Through != nil || live.Known != got {
+		t.Errorf("without waiting the line goes through %v", live.Through)
 	}
 	if !slices.Equal(got.Series["short"], []float64{1, 2}) {
 		t.Errorf("a series shorter than the bars is kept as it is: %v", got.Series["short"])
@@ -41,19 +65,20 @@ func TestMapToChart(t *testing.T) {
 	if got.Markers != nil {
 		t.Errorf("markers kept: %v", got.Markers)
 	}
-	if want := []string{"", "", "", "#a", "#a", "#a", "#a", "#b", "#c", "#c", "#c", "#c"}; !slices.Equal(got.Colors, want) {
+	if want := []string{"", "", "", "#a", "#a", "#a", "#a", "#b", "#b", "#b", "#c"}; !slices.Equal(got.Colors, want) {
 		t.Errorf("colours %v", got.Colors)
 	}
-	if want := []string{"", "", "", "", "", "", "", "#y", "#z", "#z", "#z", "#z"}; !slices.Equal(got.BarColors, want) {
+	if want := []string{"", "", "", "", "", "", "", "#y", "#y", "#y", "#z"}; !slices.Equal(got.BarColors, want) {
 		t.Errorf("bar colours %v", got.BarColors)
 	}
-	if want := []bool{false, false, false, true, true, true, true, true, false, false, false, false}; !slices.Equal(got.Breaks, want) {
+	// A break is where the value arrives, not on each bar that holds it.
+	if want := []bool{false, false, false, true, false, false, false, true, false, false, false}; !slices.Equal(got.Breaks, want) {
 		t.Errorf("breaks %v", got.Breaks)
 	}
 	if got.ExtendBars != res.ExtendBars || got.VolumeProfile != res.VolumeProfile {
 		t.Errorf("the settings that aren't per bar weren't kept")
 	}
-	if st, _ := got.Extra["state"].([]any); len(st) != 12 || st[2] != nil || st[3] != "a" || st[11] != "c" {
+	if st, _ := got.Extra["state"].([]any); len(st) != 11 || st[2] != nil || st[3] != "a" || st[10] != "c" {
 		t.Errorf("extra array %v", got.Extra["state"])
 	}
 	if got.Extra["note"] != "kept" {
@@ -62,16 +87,135 @@ func TestMapToChart(t *testing.T) {
 	if !slices.Equal(res.Series["value"], []float64{10, 20, 30}) || res.Markers == nil {
 		t.Errorf("MapToChart changed its input")
 	}
+
+	// The last 4h bar has closed only when its bars came after its end.
+	cb = append(cb, series.Candle{Time: 11 * h})
+	for at, want := range map[int64]float64{12*h - 1: none, 12 * h: 30} {
+		if v := MapToChart(res, Bars{List: hb, Tf: "4h"}, Bars{List: cb, Tf: "1h"}, true, at).Shown.Series["value"][11]; !sameFloats([]float64{v}, []float64{want}) {
+			t.Errorf("as of %d the hour that closes the 4h bar has %v, want %v", at, v, want)
+		}
+	}
 }
 
+// A stock's day ends with its last bar, and a month with its own last day.
 func TestMapToChartWithGaps(t *testing.T) {
-	// Daily bars with a weekend gap under 1h bars: a daily bar ends where the next one starts.
-	const d = 86400
-	hb := []series.Candle{{Time: 0}, {Time: d}, {Time: 4 * d}}
-	cb := []series.Candle{{Time: d - 3600}, {Time: 2*d + 5*3600}, {Time: 4*d - 3600}, {Time: 4*d + 3600}}
-	res := ta.NewResult().Set("value", []float64{1, 2, 3})
-	got := MapToChart(res, hb, "1D", cb, "1h")
-	if want := []float64{1, 1, 2, 3}; !sameFloats(got.Series["value"], want) {
-		t.Errorf("value %v, want %v", got.Series["value"], want)
+	at := func(m time.Month, d, h int) int64 { return time.Date(2024, m, d, h, 0, 0, 0, time.UTC).Unix() }
+	bars := func(ts ...int64) []series.Candle {
+		out := make([]series.Candle, len(ts))
+		for i, x := range ts {
+			out[i].Time = x
+		}
+		return out
+	}
+	day := ta.NewResult().Set("value", []float64{1, 2, 3})
+	// Thursday, Friday and Monday, three hours each.
+	hb := bars(at(1, 4, 14), at(1, 5, 14), at(1, 8, 14))
+	cb := bars(at(1, 4, 14), at(1, 4, 15), at(1, 4, 16), at(1, 5, 14), at(1, 5, 15), at(1, 5, 16), at(1, 8, 14), at(1, 8, 15))
+	for _, c := range []struct {
+		wait bool
+		want []float64
+	}{{true, []float64{none, none, 1, none, none, 2, none, none}}, {false, []float64{none, none, 1, 1, 1, 2, 2, 3}}} {
+		if got := MapToChart(day, Bars{List: hb, Tf: "1D"}, Bars{List: cb, Tf: "1h"}, c.wait, at(1, 8, 15)+60).Shown.Series["value"]; !sameFloats(got, c.want) {
+			t.Errorf("days, wait %v: %v, want %v", c.wait, got, c.want)
+		}
+	}
+	// January has 31 days and February 29.
+	hb = bars(at(1, 1, 0), at(2, 1, 0), at(3, 1, 0))
+	cb = bars(at(1, 30, 0), at(1, 31, 0), at(2, 1, 0), at(2, 28, 0), at(2, 29, 0), at(3, 1, 0))
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1M"}, Bars{List: cb, Tf: "1D"}, true, at(3, 1, 12)).Shown.Series["value"], []float64{none, 1, none, none, 2, none}; !sameFloats(got, want) {
+		t.Errorf("months: %v, want %v", got, want)
+	}
+	if got, want := MapToChart(day, Bars{List: hb[:2], Tf: "1M"}, Bars{List: cb[:5], Tf: "1D"}, true, at(2, 29, 23)).Shown.Series["value"], []float64{none, 1, none, none, none}; !sameFloats(got, want) {
+		t.Errorf("the last day of February isn't over: %v, want %v", got, want)
+	}
+	// The day the clocks go back has 25 hours: its value isn't known in the 24th.
+	hb = bars(at(11, 2, 4), at(11, 3, 4), at(11, 4, 5))
+	cb = bars(at(11, 4, 2), at(11, 4, 3), at(11, 4, 4), at(11, 4, 5))
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1D"}, Bars{List: cb, Tf: "1h"}, true, at(11, 4, 6)).Shown.Series["value"], []float64{none, none, 2, none}; !sameFloats(got, want) {
+		t.Errorf("a day of 25 hours: %v, want %v", got, want)
+	}
+	// A chart without a bar inside the higher one has the value on its next.
+	hb = bars(0, 3600, 7200)
+	cb = bars(0, 1800, 7200)
+	if got, want := MapToChart(day, Bars{List: hb, Tf: "1h"}, Bars{List: cb, Tf: "30m"}, false, 7300).Shown.Series["value"], []float64{none, 1, 3}; !sameFloats(got, want) {
+		t.Errorf("a hole: %v, want %v", got, want)
+	}
+}
+
+// grouped are bars put together n at a time from the bar at the start of a group on.
+func grouped(bars []series.Candle, n int) []series.Candle {
+	var out []series.Candle
+	for i, b := range bars {
+		if i%n == 0 {
+			out = append(out, b)
+			continue
+		}
+		g := &out[len(out)-1]
+		g.High, g.Low, g.Close, g.Volume = math.Max(g.High, b.High), math.Min(g.Low, b.Low), b.Close, g.Volume+b.Volume
+	}
+	return out
+}
+
+// No bar's value ever comes from a bar after it: what a chart shows on a bar once it has closed is what it showed
+// with no bar after it, in every one of its past moments. That goes for an indicator built on it too.
+func TestAHigherTimeframeNeverLooksAhead(t *testing.T) {
+	start := int64(1_700_006_400)
+	bars := testBars(150, start, 3600)
+	for _, live := range []bool{false, true} {
+		rsi := spec("r", "rsi", map[string]any{"length": 5.0})
+		rsi.TF, rsi.Live = "4h", live
+		st := spec("t", "supertrend", nil)
+		st.TF, st.Live = "4h", live
+		child := spec("s", "ema", map[string]any{"length": 3.0, "source": "ind:r:value"})
+		at := func(n int) []Result {
+			now := start + int64(n)*3600
+			res, err := RunAsOf(context.Background(), Registry{}, []Spec{rsi, st, child}, bars[:n], "1h",
+				func(string) ([]series.Candle, error, bool) { return grouped(bars[:n], 4), nil, true }, Times{AsOf: func(string) int64 { return now }}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		last := at(len(bars))
+		seen := 0
+		for n := 40; n < len(bars); n++ {
+			for k, r := range at(n) {
+				for _, l := range r.Lines {
+					then, now := l.Values[:n-1], lineOf(t, last[k], l.Key).Values[:n-1]
+					if !sameFloats(then, now) {
+						i := 0
+						for j := range then {
+							if !sameFloats(then[j:j+1], now[j:j+1]) {
+								i = j
+								break
+							}
+						}
+						t.Fatalf("live %v: %s.%s with %d bars: bar %d had %v and has %v later", live, r.Spec.ID, l.Key, n, i, then[i], now[i])
+					}
+					// The newest bar has the forming value only when it isn't waited for.
+					if v := l.Values[n-1]; !math.IsNaN(v) {
+						seen++
+						if !live && r.Spec.TF != "" && n%4 != 0 {
+							t.Fatalf("%s.%s: the 4h bar of bar %d isn't closed, and it has %v", r.Spec.ID, l.Key, n-1, v)
+						}
+					}
+				}
+			}
+		}
+		if seen == 0 {
+			t.Error("no value at all")
+		}
+	}
+}
+
+func TestTheWaitForTimeframeClosesIsReadFromTheState(t *testing.T) {
+	for js, live := range map[string]bool{``: false, `,"tfWait":true`: false, `,"tfWait":false`: true} {
+		st, err := state.Parse([]byte(fmt.Sprintf(`{"panes":[{"indicators":[{"uid":"a","id":"rsi","tf":"4h"%s}]}]}`, js)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := SpecsOf(st.Panes[0].Indicators)[0].Live; got != live {
+			t.Errorf("%q: live %v", js, got)
+		}
 	}
 }
