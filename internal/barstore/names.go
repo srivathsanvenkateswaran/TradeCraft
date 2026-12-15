@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,34 +87,61 @@ func isDevice(s string) bool {
 	return len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '0' && base[3] <= '9'
 }
 
-// month is a calendar month in UTC, counted from year 0.
-type month int32
+// part is the time that one file has: a calendar month in UTC, counted from year 0, or for daily bars a
+// decade, counted the same way. Thirty years of days are four files so, not 360 of which each fills a quarter
+// of a disk block. Its place says which of the two it is.
+type part int32
 
-func monthOf(t int64) month {
+func (p place) partOf(t int64) part {
 	y, m, _ := time.Unix(t, 0).UTC().Date()
-	return month(y*12 + int(m) - 1)
+	if p.decades() {
+		return part(y / 10)
+	}
+	return part(y*12 + int(m) - 1)
 }
 
-// start is the month's first second, and the end of the one before.
-func (m month) start() int64 {
-	return time.Date(int(m)/12, time.Month(int(m)%12+1), 1, 0, 0, 0, 0, time.UTC).Unix()
+func (p place) decades() bool { return p.sec == 86400 }
+
+// start is the part's first second, and the end of the one before.
+func (p place) start(x part) int64 {
+	if p.decades() {
+		return time.Date(int(x)*10, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	}
+	return time.Date(int(x)/12, time.Month(int(x)%12+1), 1, 0, 0, 0, 0, time.UTC).Unix()
 }
 
-func (m month) String() string { return fmt.Sprintf("%04d-%02d", int(m)/12, int(m)%12+1) }
+// name is how the part's files start: "2026-03", or "2020s".
+func (p place) name(x part) string {
+	if p.decades() {
+		return fmt.Sprintf("%04ds", int(x)*10)
+	}
+	return fmt.Sprintf("%04d-%02d", int(x)/12, int(x)%12+1)
+}
 
-// The endings of a month's files. Both can be there: the raw one then has what was written since the other was.
+// path is the part's files in the series' folder dir, without their endings.
+func (p place) path(dir string, x part) string { return filepath.Join(dir, p.name(x)) }
+
+// The endings of a part's files. Both can be there: the raw one then has what was written since the other was.
 const (
 	rawExt = ".bin"
 	gzExt  = ".bin.gz"
 )
 
-// parseFile is the month and the ending of a file that the store made.
-func parseFile(name string) (m month, ext string, ok bool) {
+// parse is the part and the ending of a file that the store made in p's folder, whatever the ending is.
+func (p place) parse(name string) (x part, ext string, ok bool) {
 	stem, ext, _ := strings.Cut(name, ".")
-	ext = "." + ext
-	t, err := time.Parse("2006-01", stem)
-	if err != nil || len(stem) != 7 {
-		return 0, "", false
+	if p.decades() {
+		y, err := strconv.Atoi(strings.TrimSuffix(stem, "s"))
+		x = part(y / 10)
+		ok = err == nil && y > 0
+	} else if t, err := time.Parse("2006-01", stem); err == nil {
+		x, ok = p.partOf(t.Unix()), true
 	}
-	return monthOf(t.Unix()), ext, true
+	return x, "." + ext, ok && p.name(x) == stem
+}
+
+// folderPlace is the place of a series known by its folder below the store's, without the key's hash.
+func folderPlace(dir string) (p place, ok bool) {
+	p = place{dir: dir, sec: seconds[filepath.Base(dir)]}
+	return p, p.sec != 0
 }

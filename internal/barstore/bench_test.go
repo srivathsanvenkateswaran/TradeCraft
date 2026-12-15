@@ -18,9 +18,9 @@ func BenchmarkReadAYearOfMinutes(b *testing.B) {
 	}
 	b.ReportMetric(float64(s.Size())/(1<<20), "MB-on-disk")
 	for b.Loop() {
-		bars, holes, err := s.Read(btc, from, to)
-		if err != nil || len(bars) != 525600 || holes != nil {
-			b.Fatal(len(bars), holes, err)
+		f, err := s.Read(btc, from, to)
+		if err != nil || len(f.Bars) != 525600 || f.Holes != nil {
+			b.Fatal(len(f.Bars), f.Holes, err)
 		}
 	}
 }
@@ -31,20 +31,20 @@ func BenchmarkReadADayOfMinutes(b *testing.B) {
 	from, to := at("2026-11-01 00:00"), at("2026-12-15 00:00")
 	put(b, s, btc, walk(from, int(to-from)/60, 60, 1))
 	for b.Loop() {
-		if bars, _, _ := s.Read(btc, to-86400, to); len(bars) != 1440 {
-			b.Fatal(len(bars))
+		if f, _ := s.Read(btc, to-86400, to); len(f.Bars) != 1440 {
+			b.Fatal(len(f.Bars))
 		}
 	}
 }
 
-// All of a symbol's daily bars, as a chart reads them: 360 files.
+// All of a symbol's daily bars, as a chart reads them: four files.
 func BenchmarkReadThirtyYearsOfDays(b *testing.B) {
 	s, _ := openAt(b, b.TempDir(), 0, "2026-12-15 00:00")
 	k, from := Key{"tiingo", "US:AAPL", "1D"}, at("1996-12-15 00:00")
 	put(b, s, k, walk(from, 30*365, 86400, 1))
 	for b.Loop() {
-		if bars, _, _ := s.Read(k, from, at("2026-12-15 00:00")); len(bars) != 30*365 {
-			b.Fatal(len(bars))
+		if f, _ := s.Read(k, from, at("2026-12-15 00:00")); len(f.Bars) != 30*365 {
+			b.Fatal(len(f.Bars))
 		}
 	}
 }
@@ -64,7 +64,7 @@ func BenchmarkAppendAMinute(b *testing.B) {
 	}
 }
 
-// Thirty years of daily bars, a background fill's answer: 360 files.
+// Thirty years of daily bars, a background fill's answer: four files.
 func BenchmarkWriteThirtyYearsOfDays(b *testing.B) {
 	s, _ := openAt(b, b.TempDir(), 0, "2026-12-15 00:00")
 	bars := walk(at("1996-12-15 00:00"), 30*365, 86400, 1)
@@ -85,7 +85,7 @@ func TestTheIndexIsSmall(t *testing.T) {
 		most            uint64
 	}{
 		{"2 GB of minutes", 85, 24, 1 << 20, 300 << 10},
-		{"2,000 symbols' days", 2000, 360, 1 << 10, 40 << 20},
+		{"2,000 symbols' days", 2000, 4, 64 << 10, 2 << 20},
 	} {
 		var before, after runtime.MemStats
 		runtime.GC()
@@ -95,7 +95,7 @@ func TestTheIndexIsSmall(t *testing.T) {
 		for i := range x.symbols {
 			p, _ := Key{"binance", fmt.Sprintf("BINANCE:SYM%dUSDT", i), "1m"}.place()
 			for m := range x.months {
-				idx.set(p.dir, month(24000+m), x.size, time.Now().UnixNano())
+				idx.set(p.dir, part(24000+m), x.size, time.Now().UnixNano())
 			}
 		}
 		runtime.GC()

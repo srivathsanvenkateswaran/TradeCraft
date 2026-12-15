@@ -98,10 +98,10 @@ func TestVisionMonth(t *testing.T) {
 			t.Errorf("%s: %d bars, want %d, or other ones", name, len(got), len(want))
 		}
 
-		// Kept as the month's whole answer, the hours Binance was down are no hole.
+		// Kept as the whole month, the hours Binance was down are no hole.
 		s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
 		k := Key{"binance-vision", "BINANCE:" + x.symbol, x.interval}
-		if err := s.WriteSpan(k, start, end, got, live); err != nil {
+		if err := s.KeepVisionMonth(k.Symbol, x.interval, month, got, live, ticket(s, k)); err != nil {
 			t.Fatal(err)
 		}
 		check(t, s, k, start, end, want)

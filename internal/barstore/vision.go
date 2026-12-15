@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -36,21 +37,20 @@ func VisionFile(symbol, interval string, month time.Time) (string, error) {
 // what its .CHECKSUM file says: "<sha256 in hex>  <name of the file>". An error means that nothing of the
 // file should be used: it isn't the one the checksum is for, or a row isn't a bar of that month.
 //
-// The month can lack bars (Binance was down) and is complete otherwise, so WriteSpan of the whole month is
-// how to keep it.
+// The month can lack bars (Binance was down) and is complete otherwise: KeepVisionMonth stores it so.
 func ParseVision(zipped, checksum []byte, symbol, interval string, month time.Time) ([]series.Candle, error) {
 	name, err := VisionFile(symbol, interval, month)
 	if err != nil {
 		return nil, err
 	}
-	bars, err := parseVision(zipped, checksum, name, seconds[interval], monthOf(month.Unix()))
+	bars, err := parseVision(zipped, checksum, name, seconds[interval], month.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("Binance Vision's %s: %w", name, err)
 	}
 	return bars, nil
 }
 
-func parseVision(zipped, checksum []byte, name string, sec int64, m month) ([]series.Candle, error) {
+func parseVision(zipped, checksum []byte, name string, sec int64, month time.Time) ([]series.Candle, error) {
 	fields := strings.Fields(string(checksum))
 	if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != name {
 		return nil, errors.New("the checksum isn't this file's")
@@ -71,7 +71,8 @@ func parseVision(zipped, checksum []byte, name string, sec int64, m month) ([]se
 	}
 	defer f.Close()
 
-	start, end := m.start(), (m + 1).start()
+	y, m, _ := month.Date()
+	start, end := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(y, m+1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	most := (end - start) / sec
 	r := csv.NewReader(io.LimitReader(f, (most+1)*400)) // a row has some 150 bytes
 	r.ReuseRecord = true
@@ -126,6 +127,10 @@ func visionBar(row []string) (c series.Candle, err error) {
 			return c, err
 		}
 	}
-	_, err = checked(place{sec: 1}, []series.Candle{c})
-	return c, err
+	for _, v := range [...]float64{c.Open, c.High, c.Low, c.Close, c.Volume} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return c, fmt.Errorf("%w: it has the number %v", ErrBadBar, v)
+		}
+	}
+	return c, nil
 }

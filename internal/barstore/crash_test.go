@@ -65,10 +65,16 @@ func (d *testDisk) closed(op, name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for open, n := range d.readers {
-		if n > 0 && within(open, name) {
+		if n > 0 && under(open, name) {
 			d.t.Errorf("%s of %s while it is read", op, name)
 		}
 	}
+}
+
+// patch is what stood in a file where something was written over it.
+type patch struct {
+	at  int64
+	old []byte
 }
 
 type testFile struct {
@@ -77,6 +83,8 @@ type testFile struct {
 	name     string
 	synced   int64
 	written  int64
+	at       int64
+	over     []patch // what was written into the synced part since
 	toRead   bool
 	isClosed bool
 }
@@ -127,7 +135,27 @@ func (f *testFile) Write(b []byte) (int, error) {
 		return n, errFull
 	}
 	f.written += int64(len(b))
-	return f.file.Write(b)
+	if n := min(f.synced-f.at, int64(len(b))); n > 0 {
+		old := make([]byte, n)
+		r, err := os.Open(f.name)
+		if err == nil {
+			_, err = r.ReadAt(old, f.at)
+			r.Close()
+		}
+		if err != nil {
+			return 0, err
+		}
+		f.over = append(f.over, patch{f.at, old})
+	}
+	n, err := f.file.Write(b)
+	f.at += int64(n)
+	return n, err
+}
+
+func (f *testFile) Seek(to int64, whence int) (int64, error) {
+	at, err := f.file.Seek(to, whence)
+	f.at = at
+	return at, err
 }
 
 func (f *testFile) Truncate(n int64) error {
@@ -146,7 +174,7 @@ func (f *testFile) Sync() error {
 	if err != nil {
 		return err
 	}
-	f.synced = st.Size()
+	f.synced, f.over = st.Size(), nil
 	return nil // the test's "disk" is the file itself
 }
 
@@ -258,7 +286,21 @@ func (d *testDisk) touch(name string, at time.Time) error {
 func (d *testDisk) cut(names string) {
 	for name, f := range d.unsaved {
 		st, err := os.Stat(name)
-		if err != nil || st.Size() <= f.synced {
+		if err != nil {
+			continue
+		}
+		if len(f.over) > 0 {
+			b, _ := os.ReadFile(name)
+			for i, p := range f.over { // each by itself, and none, half or all of it
+				for j := range p.old {
+					if at := int(p.at) + j; at < len(b) && (d.torn == 0 || d.torn == 1 && j >= len(p.old)/2 || d.torn == 2 && i%2 == 0 || d.torn == 3 && i%2 == 1) {
+						b[at] = p.old[j]
+					}
+				}
+			}
+			os.WriteFile(name, b, 0o600)
+		}
+		if st.Size() <= f.synced {
 			continue
 		}
 		size := st.Size()
@@ -270,6 +312,22 @@ func (d *testDisk) cut(names string) {
 		case 2:
 			os.Truncate(name, f.synced)
 			os.Truncate(name, size)
+		default: // each sector by itself is there, or zeros or junk
+			b, _ := os.ReadFile(name)
+			r := rand.New(rand.NewPCG(uint64(size), uint64(d.torn)))
+			for i := f.synced; i < size; {
+				end := min(i/512*512+512, size)
+				switch r.IntN(3) {
+				case 0:
+					clear(b[i:end])
+				case 1:
+					for ; i < end; i++ {
+						b[i] = byte(r.Uint32())
+					}
+				}
+				i = end
+			}
+			os.WriteFile(name, b, 0o600)
 		}
 	}
 	for _, undo := range d.undo {
@@ -288,70 +346,79 @@ func (d *testDisk) cut(names string) {
 	}
 }
 
-// model is what a store may answer: for each key and time the bar that was acknowledged, and those that a
-// write that didn't finish may have brought.
-type model struct {
-	safe  map[Key]map[int64]series.Candle
-	maybe map[Key]map[int64][]series.Candle
-	loose map[Key]bool // an eviction or a forget may have taken bars of it
+// acked is what a store may say after a crash: of each step of a series' time what it said before the change
+// that the crash cut off, or what it would have said after it.
+type acked struct {
+	was, will map[Key]*model
+	loose     map[Key]bool // an eviction or a forget may have taken any of it
 }
 
-func newModel() *model {
-	return &model{map[Key]map[int64]series.Candle{}, map[Key]map[int64][]series.Candle{}, map[Key]bool{}}
-}
+func newAcked() *acked { return &acked{map[Key]*model{}, map[Key]*model{}, map[Key]bool{}} }
 
 func (m *model) clone() *model {
-	c := newModel()
-	for k := range m.safe {
-		c.safe[k], c.maybe[k] = maps.Clone(m.safe[k]), maps.Clone(m.maybe[k])
+	c := *m
+	c.known = maps.Clone(m.known)
+	return &c
+}
+
+func (m *acked) clone() *acked {
+	c := newAcked()
+	for k := range m.was {
+		c.was[k], c.will[k] = m.was[k].clone(), m.will[k].clone()
 	}
 	return c
 }
 
-func (m *model) write(s *Store, k Key, bars []series.Candle) error {
-	if m.safe[k] == nil {
-		m.safe[k], m.maybe[k] = map[int64]series.Candle{}, map[int64][]series.Candle{}
+// keep gives s an answer for all the time that bars span, and n steps without a bar after them.
+func (m *acked) keep(s *Store, k Key, bars []series.Candle, n int) error {
+	if m.was[k] == nil {
+		m.was[k] = &model{k: k, step: seconds[k.Interval], known: slots{}}
 	}
-	for _, c := range bars {
-		m.maybe[k][c.Time] = append(m.maybe[k][c.Time], c)
-	}
-	err := s.Write(k, bars, live)
+	to := bars[len(bars)-1].Time + int64(n+1)*seconds[k.Interval]
+	a := Answer{Ticket: ticket(s, k), From: bars[0].Time, To: to, Bars: bars, Newest: to}
+	return m.change(k, func(w *model) { w.keep(a, s.now().Unix()) }, func() error { return s.Keep(k, a) })
+}
+
+func (m *acked) change(k Key, will func(*model), do func() error) error {
+	m.will[k] = m.was[k].clone()
+	will(m.will[k])
+	err := do()
 	if err == nil {
-		for _, c := range bars {
-			m.safe[k][c.Time] = c
-			m.maybe[k][c.Time] = nil
-		}
+		m.was[k] = m.will[k].clone()
 	}
 	return err
 }
 
-func (m *model) check(s *Store) error {
-	for k, safe := range m.safe {
-		got, holes, err := s.Read(k, 1, at("2027-01-01 00:00"))
+// inTurn runs changes until one fails.
+func inTurn(steps ...func() error) error {
+	for _, f := range steps {
+		if err := f(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *acked) check(s *Store) error {
+	from, to := at("2026-10-01 00:00"), at("2026-12-15 12:00")
+	for k, was := range m.was {
+		got, err := was.read(s, from, to)
 		if err != nil {
 			return err
 		}
-		times := map[int64]bool{}
-		for i, c := range got {
-			if i > 0 && got[i-1].Time >= c.Time {
-				return fmt.Errorf("%v: out of order at %d", k, c.Time)
+		for t := from; t < to; t += was.step {
+			c, known := got[t]
+			// A begin that an older bar disproves goes before the bar comes.
+			ok := !known && (m.loose[k] || t < was.begins && m.will[k].begins == 0)
+			for _, x := range []*model{was, m.will[k]} {
+				w, wk := x.known[t]
+				if t < x.begins && !wk {
+					wk = true
+				}
+				ok = ok || wk == known && same(w, c)
 			}
-			if c != safe[c.Time] && !slices.Contains(m.maybe[k][c.Time], c) {
-				return fmt.Errorf("%v: a wrong bar at %d: %v, want %v", k, c.Time, c, safe[c.Time])
-			}
-			times[c.Time] = true
-		}
-		inHole := func(t int64) bool {
-			return slices.ContainsFunc(holes, func(h [2]int64) bool { return h[0] <= t && t < h[1] })
-		}
-		for t := range safe {
-			if !times[t] && (!m.loose[k] || !inHole(t)) {
-				return fmt.Errorf("%v: the bar at %d is lost", k, t)
-			}
-		}
-		for t := range m.maybe[k] {
-			if !times[t] && !inHole(t) && t >= s.Begins(k) {
-				return fmt.Errorf("%v: the bar at %d is neither there nor missing", k, t)
+			if !ok {
+				return fmt.Errorf("%v at %d: known %v, %v, want %v or %v", k, t, known, c, was.known[t], m.will[k].known[t])
 			}
 		}
 	}
@@ -361,53 +428,70 @@ func (m *model) check(s *Store) error {
 // TestACrashAtAnyStep stops each change of the store before each of its steps, takes back what the disk needn't
 // have kept, and opens the store again.
 func TestACrashAtAnyStep(t *testing.T) {
-	hour := Key{"tiingo", "US:AAPL", "1h"}
+	days := Key{"tiingo", "US:AAPL", "1D"}
 	other := Key{"binance", "BINANCE:ETHUSDT", "1h"}
 	nov, dec := at("2026-11-01 00:00"), at("2026-12-01 00:00")
-	setup := func(s *Store, m *model) error { // November raw over compressed, December raw
-		return errors.Join(m.write(s, hour, walk(nov, 720, 3600, 1)), m.write(s, hour, walk(nov+36000, 30, 3600, 2)),
-			m.write(s, other, walk(dec, 20, 3600, 3)), s.SetBegins(hour, nov))
+	// November raw over compressed, December raw, and days.
+	setup := func(s *Store, m *acked) error {
+		return errors.Join(m.keep(s, hour, walk(nov, 720, 3600, 1), 0), m.keep(s, hour, walk(nov+36000, 30, 3600, 2), 4),
+			m.keep(s, other, walk(dec, 20, 3600, 3), 0), m.keep(s, days, walk(nov, 40, 86400, 3), 0),
+			m.change(hour, func(w *model) { w.begins = nov }, func() error { return s.SetBegins(hour, nov, ticket(s, hour)) }))
 	}
-	for name, change := range map[string]func(s *Store, m *model) error{
-		"first write": func(s *Store, m *model) error {
-			return m.write(s, Key{"new", "X", "1h"}, walk(nov-86400, 800, 3600, 4))
+	big := walk(dec-5*86400, 5000, 60, 7) // two blocks, the first under the second's append
+	for name, change := range map[string]func(s *Store, m *acked) error{
+		"first write": func(s *Store, m *acked) error {
+			return m.keep(s, Key{"new", "X", "1h"}, walk(nov-86400, 800, 3600, 4), 0)
 		},
-		"append":        func(s *Store, m *model) error { return m.write(s, hour, walk(nov+72000, 40, 3600, 4)) },
-		"older bars":    func(s *Store, m *model) error { return m.write(s, hour, walk(nov-7200, 40, 3600, 4)) },
-		"compress":      func(s *Store, m *model) error { return m.write(s, hour, walk(dec, 24, 3600, 4)) },
-		"a whole month": func(s *Store, m *model) error { return m.write(s, hour, walk(nov, 720, 3600, 4)) },
-		"compress twice": func(s *Store, m *model) error {
-			return errors.Join(m.write(s, hour, walk(nov, 720, 3600, 4)), m.write(s, hour, walk(nov+3600, 9, 3600, 5)), s.Evict())
+		"append":         func(s *Store, m *acked) error { return m.keep(s, other, walk(dec+72000, 40, 3600, 4), 0) },
+		"correct":        func(s *Store, m *acked) error { return m.keep(s, hour, walk(nov+72000, 40, 3600, 4), 9) },
+		"correct a day":  func(s *Store, m *acked) error { return m.keep(s, days, walk(nov+86400, 9, 86400, 4), 2) },
+		"take bars away": func(s *Store, m *acked) error { return m.keep(s, hour, walk(nov+3600, 1, 3600, 4), 600) },
+		"older bars":     func(s *Store, m *acked) error { return m.keep(s, hour, walk(nov-7200, 40, 3600, 4), 0) },
+		"compress":       func(s *Store, m *acked) error { return m.keep(s, hour, walk(dec, 24, 3600, 4), 0) },
+		"a whole month":  func(s *Store, m *acked) error { return m.keep(s, hour, walk(nov, 720, 3600, 4), 0) },
+		"many blocks over older bars": func(s *Store, m *acked) error {
+			k := Key{"b", "X", "1m"}
+			return inTurn(func() error { return m.keep(s, k, big[:4500], 0) }, func() error { return m.keep(s, k, walk(big[9].Time, 4400, 60, 8), 0) },
+				func() error { return m.keep(s, k, walk(big[0].Time, 3, 60, 9), 0) })
 		},
-		"evict": func(s *Store, m *model) error {
-			m.loose[hour], m.loose[other] = true, true
+		"compress twice": func(s *Store, m *acked) error {
+			return inTurn(func() error { return m.keep(s, hour, walk(nov, 720, 3600, 4), 0) },
+				func() error { return m.keep(s, hour, walk(nov+3600, 9, 3600, 5), 0) }, s.Evict)
+		},
+		"evict": func(s *Store, m *acked) error {
+			m.loose[hour], m.loose[other], m.loose[days] = true, true, true
 			s.cap = 1
 			return s.evictNow()
 		},
-		"forget": func(s *Store, m *model) error {
-			m.loose[hour] = true
+		"forget": func(s *Store, m *acked) error {
+			m.loose[hour], m.loose[days] = true, true
 			return s.Forget("tiingo")
 		},
-		"forget a symbol, and fetch it again": func(s *Store, m *model) error {
-			m.loose[hour] = true
+		"forget a symbol, and fetch it again": func(s *Store, m *acked) error {
+			m.loose[hour], m.loose[days] = true, true
 			if err := s.ForgetSymbol("tiingo", "US:AAPL"); err != nil {
 				return err
 			}
-			delete(m.safe, hour)
+			delete(m.was, hour)
 			m.loose[hour] = false
-			return m.write(s, hour, walk(nov+36000, 30, 3600, 6))
+			return m.keep(s, hour, walk(nov+36000, 30, 3600, 6), 0)
 		},
-		"begin": func(s *Store, m *model) error { return errors.Join(s.SetBegins(hour, nov), s.SetBegins(hour, 0)) },
+		"begin": func(s *Store, m *acked) error {
+			none := func(w *model) { w.begins = 0 }
+			return inTurn(func() error { return m.change(hour, none, func() error { return s.ClearBegins("tiingo") }) }, func() error {
+				return m.change(other, func(w *model) { w.begins = dec }, func() error { return s.SetBegins(other, dec, ticket(s, other)) })
+			})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			start, startModel := t.TempDir(), newModel()
+			start, startAcked := t.TempDir(), newAcked()
 			s, _ := openAt(t, start, 0, "2026-12-15 12:00")
 			s.disk = newTestDisk(t)
-			if err := setup(s, startModel); err != nil {
+			if err := setup(s, startAcked); err != nil {
 				t.Fatal(err)
 			}
 			for _, names := range []string{"none lost", "all lost", "last kept", "last lost"} {
-				for torn := range 3 {
+				for torn := range 5 {
 					if torn > 0 && names != "none lost" {
 						break // what is in a file and which names are lost don't meet
 					}
@@ -416,7 +500,7 @@ func TestACrashAtAnyStep(t *testing.T) {
 						if err := os.CopyFS(dir, os.DirFS(start)); err != nil {
 							t.Fatal(err)
 						}
-						m := startModel.clone()
+						m := startAcked.clone()
 						s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
 						d := newTestDisk(t)
 						s.disk = d
@@ -433,18 +517,27 @@ func TestACrashAtAnyStep(t *testing.T) {
 							t.Fatalf("%s: %v", where, err)
 						}
 						s.disk = newTestDisk(t) // which doesn't wait for the real one
-						// It goes on from there: all that was lost comes again, and nothing is left over.
+						// It goes on from there: what comes next is kept, and nothing is left over.
 						if n%3 == 0 || !crashed {
-							for k := range m.safe {
-								if err := m.write(s, k, walk(nov+3600, 50, 3600, 8)); err != nil {
+							for k := range m.was {
+								// What the crash left is now as it was read.
+								got, err := m.was[k].read(s, at("2026-10-01 00:00"), at("2026-12-15 12:00"))
+								if err != nil {
+									t.Fatal(err)
+								}
+								begin := s.Begins(k)
+								maps.DeleteFunc(got, func(t int64, c *series.Candle) bool { return t < begin && c == nil })
+								m.was[k] = &model{k: k, step: seconds[k.Interval], known: got, begins: begin}
+								if err := m.keep(s, k, walk(nov+86400, 9, seconds[k.Interval], 8), 1); err != nil {
 									t.Fatalf("%s: %v", where, err)
 								}
 							}
+							clear(m.loose)
 							if err := errors.Join(m.check(s), s.Evict(), m.check(s)); err != nil {
 								t.Fatalf("%s, and after the next write: %v", where, err)
 							}
 							for _, f := range files(t, dir) {
-								if isTemp(f) || isTrash(f) || strings.Contains(f, badMark) {
+								if strings.Contains(f, tempMark) || strings.Contains(f, trashMark) || strings.Contains(f, badMark) {
 									t.Fatalf("%s: %s is left", where, f)
 								}
 							}
@@ -470,7 +563,7 @@ func (s *Store) evictNow() error {
 	s.prepare()
 	// The last month used stays, so one more is made the last.
 	s.mu.Lock()
-	s.idx.set("none", 0, 1, math.MaxInt64)
+	s.idx.set("x/none/1h", 0, 1, math.MaxInt64)
 	s.mu.Unlock()
 	return s.evict()
 }
@@ -507,11 +600,12 @@ func TestReadersAndAWriter(t *testing.T) {
 				a := r.IntN(n - 1)
 				b := a + 1 + r.IntN(n-a-1)
 				lo, hi := from+int64(a)*3600, from+int64(b)*3600
-				got, holes, err := s.Read(k, lo, hi)
+				found, err := s.Read(k, lo, hi)
 				if err != nil {
 					t.Error(err)
 					return
 				}
+				got, holes := found.Bars, found.Holes
 				missing := int64(b - a)
 				for _, c := range got {
 					j := int(c.Time-from) / 3600
@@ -549,11 +643,11 @@ func TestReadersAndAWriter(t *testing.T) {
 		case 2:
 			err = s.ForgetSymbol(k.Source, k.Symbol)
 		case 3:
-			err = s.SetBegins(k, from)
+			err = s.SetBegins(k, from, ticket(s, k))
 		case 4, 5:
-			err = s.Write(k, v, live)
+			err = keep(s, k, v, live)
 		default:
-			err = s.Write(k, v[a:min(n, a+200)], live)
+			err = keep(s, k, v[a:min(n, a+200)], live)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -590,9 +684,9 @@ func TestAnotherProcessReads(t *testing.T) {
 				return
 			default:
 			}
-			got, _, _ := other.Read(k, from, from+700*3600)
-			if !slices.Equal(got, bars[:700]) {
-				t.Errorf("%d bars of 700", len(got))
+			got, _ := other.Read(k, from, from+700*3600)
+			if !slices.Equal(got.Bars, bars[:700]) {
+				t.Errorf("%d bars of 700", len(got.Bars))
 				return
 			}
 		}

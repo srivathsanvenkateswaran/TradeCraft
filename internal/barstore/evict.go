@@ -14,117 +14,126 @@ import (
 	"time"
 )
 
-// index is the size of every stored month and when it was last used (read or written), by its series' folder.
-// The files keep the second as their time of change. A nil index takes every note and knows nothing.
+// index is what every stored part takes on the disk and when it was last used (read or written), by its series'
+// folder. The files keep the second as their time of change. A nil index takes every note and knows nothing.
 type index struct {
-	series map[string][]info // by place.dir, in order of months
+	series map[string][]info // by place.dir, in order of parts
 	bad    map[string]int64  // files that were set aside, by path, and their sizes
 	size   int64
 	clean  bool // what crashes left was deleted when it was made
 }
 
 type info struct {
-	month month
-	size  int64
-	used  int64 // Unix nanoseconds
+	part part
+	size int64
+	used int64 // Unix nanoseconds
 }
 
-func (x *index) find(dir string, m month) (int, bool) {
-	return slices.BinarySearchFunc(x.series[dir], m, func(i info, m month) int { return cmp.Compare(i.month, m) })
+// onDisk is what a file of n bytes takes: disks give whole blocks, of 4 KB on nearly all of them.
+func onDisk(n int64) int64 { return (n + 4095) &^ 4095 }
+
+func (ix *index) find(dir string, x part) (int, bool) {
+	return slices.BinarySearchFunc(ix.series[dir], x, func(i info, x part) int { return cmp.Compare(i.part, x) })
 }
 
-// set notes a month's size, 0 for one that is gone.
-func (x *index) set(dir string, m month, size, used int64) {
-	if x == nil {
+// set notes a part's size, 0 for one that is gone.
+func (ix *index) set(dir string, x part, size, used int64) {
+	if ix == nil {
 		return
 	}
-	i, ok := x.find(dir, m)
-	list := x.series[dir]
+	i, ok := ix.find(dir, x)
+	list := ix.series[dir]
 	if ok {
-		x.size -= list[i].size
+		ix.size -= list[i].size
 	}
-	x.size += size
+	ix.size += size
 	switch {
 	case size == 0 && ok:
 		list = slices.Delete(list, i, i+1)
 	case size != 0 && ok:
-		list[i] = info{m, size, used}
+		list[i] = info{x, size, used}
 	case size != 0:
-		list = slices.Insert(list, i, info{m, size, used})
+		list = slices.Insert(list, i, info{x, size, used})
 	}
-	if x.series[dir] = list; len(list) == 0 {
-		delete(x.series, dir)
-	}
-}
-
-func (x *index) setBad(name string, size int64) {
-	if x != nil {
-		x.size += size - x.bad[name]
-		x.bad[name] = size
+	if ix.series[dir] = list; len(list) == 0 {
+		delete(ix.series, dir)
 	}
 }
 
-func (x *index) use(dir string, m month, now int64) {
-	if x == nil {
+func (ix *index) setBad(name string, size int64) {
+	if ix != nil {
+		ix.size += size - ix.bad[name]
+		ix.bad[name] = size
+	}
+}
+
+func (ix *index) use(dir string, x part, now int64) {
+	if ix == nil {
 		return
 	}
-	if i, ok := x.find(dir, m); ok {
-		x.series[dir][i].used = now
+	if i, ok := ix.find(dir, x); ok {
+		ix.series[dir][i].used = now
 	}
 }
 
-func (x *index) used(dir string, m month) int64 {
-	if x != nil {
-		if i, ok := x.find(dir, m); ok {
-			return x.series[dir][i].used
+func (ix *index) used(dir string, x part) int64 {
+	if ix != nil {
+		if i, ok := ix.find(dir, x); ok {
+			return ix.series[dir][i].used
 		}
 	}
 	return 0
 }
 
 // forget drops what is under rel, whose path is path.
-func (x *index) forget(rel, path string) {
-	if x == nil {
+func (ix *index) forget(rel, path string) {
+	if ix == nil {
 		return
 	}
-	for dir, list := range x.series {
-		if within(dir, rel) {
+	for dir, list := range ix.series {
+		if under(dir, rel) {
 			for _, i := range list {
-				x.size -= i.size
+				ix.size -= i.size
 			}
-			delete(x.series, dir)
+			delete(ix.series, dir)
 		}
 	}
-	for name, size := range x.bad {
-		if within(name, path) {
-			x.size -= size
-			delete(x.bad, name)
+	for name, size := range ix.bad {
+		if under(name, path) {
+			ix.size -= size
+			delete(ix.bad, name)
 		}
 	}
 }
 
 // walk makes the index from the files there are. clean deletes what crashes left, which only a process that
-// may write does.
+// may write does: folders at the top that the store itself named as trash, and unfinished files by the names
+// it gives them. Nothing else is touched, and no link is followed.
 func (s *Store) walk(clean bool) *index {
-	x := &index{series: map[string][]info{}, bad: map[string]int64{}, clean: clean}
-	drop := func(path string) {
-		if clean {
-			s.housekeep(s.disk.removeAll(path))
+	ix := &index{series: map[string][]info{}, bad: map[string]int64{}, clean: clean}
+	if clean {
+		for _, e := range list(s.dir) {
+			path := filepath.Join(s.dir, e.Name())
+			if e.IsDir() && trashName.MatchString(e.Name()) {
+				s.housekeep(s.disk.removeAll(path))
+			} else if rest, ok := strings.CutPrefix(e.Name(), forgetsFile); ok && e.Type().IsRegular() && tempTail.MatchString(rest) {
+				s.housekeep(s.disk.remove(path))
+			}
 		}
 	}
-	for _, source := range list(s.dir) {
-		if isTrash(source.Name()) {
-			drop(filepath.Join(s.dir, source.Name()))
-		}
-	}
-	s.eachFile(func(dir string, f fs.DirEntry) {
-		path := filepath.Join(s.dir, dir, f.Name())
-		if isTemp(f.Name()) {
-			drop(path)
+	s.eachFile(func(p place, f fs.DirEntry) {
+		if !f.Type().IsRegular() {
 			return
 		}
-		m, ext, ok := parseFile(f.Name())
-		if !ok || !f.Type().IsRegular() {
+		path := filepath.Join(s.dir, p.dir, f.Name())
+		if isTemp(p, f.Name()) {
+			if clean {
+				s.housekeep(s.disk.remove(path))
+			}
+			return
+		}
+		x, ext, ok := p.parse(f.Name())
+		if !ok {
 			return
 		}
 		st, err := f.Info()
@@ -132,30 +141,36 @@ func (s *Store) walk(clean bool) *index {
 			return // gone since
 		}
 		switch {
-		case strings.Contains(ext, badMark):
-			x.setBad(path, st.Size())
+		case strings.HasPrefix(ext, rawExt+badMark) || strings.HasPrefix(ext, gzExt+badMark):
+			ix.setBad(path, onDisk(st.Size()))
 		case ext == rawExt || ext == gzExt:
-			size, used := st.Size(), st.ModTime().UnixNano()
-			if i, ok := x.find(dir, m); ok {
-				size, used = size+x.series[dir][i].size, max(used, x.series[dir][i].used)
+			size, used := onDisk(st.Size()), st.ModTime().UnixNano()
+			if i, ok := ix.find(p.dir, x); ok {
+				size, used = size+ix.series[p.dir][i].size, max(used, ix.series[p.dir][i].used)
 			}
-			x.set(dir, m, size, used)
+			ix.set(p.dir, x, size, used)
 		}
 	})
-	return x
+	return ix
 }
 
-// eachFile calls fn with every file in a series' folder, and that folder below the store's.
-func (s *Store) eachFile(fn func(dir string, f fs.DirEntry)) {
+// eachFile calls fn with every entry of every series' folder. It follows no links.
+func (s *Store) eachFile(fn func(p place, f fs.DirEntry)) {
 	for _, source := range list(s.dir) {
-		if isTrash(source.Name()) {
+		if !source.IsDir() || strings.HasPrefix(source.Name(), ".") {
 			continue
 		}
 		for _, symbol := range list(filepath.Join(s.dir, source.Name())) {
+			if !symbol.IsDir() {
+				continue
+			}
 			for _, interval := range list(filepath.Join(s.dir, source.Name(), symbol.Name())) {
-				dir := filepath.Join(source.Name(), symbol.Name(), interval.Name())
-				for _, f := range list(filepath.Join(s.dir, dir)) {
-					fn(dir, f)
+				p, ok := folderPlace(filepath.Join(source.Name(), symbol.Name(), interval.Name()))
+				if !ok || !interval.IsDir() {
+					continue
+				}
+				for _, f := range list(filepath.Join(s.dir, p.dir)) {
+					fn(p, f)
 				}
 			}
 		}
@@ -170,14 +185,19 @@ func list(path string) []fs.DirEntry {
 
 // reindex takes the walk's index in, with the reads since the files' times were set.
 func (s *Store) reindex(clean bool) {
-	x := s.walk(clean)
+	ix := s.walk(clean)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.idx = x
+	s.idx, s.recount = ix, false
 	for base, at := range s.read {
 		rel, err := filepath.Rel(s.dir, base)
-		if m, _, ok := parseFile(filepath.Base(base)); err == nil && ok {
-			x.use(filepath.Dir(rel), m, at)
+		if err != nil {
+			continue
+		}
+		if p, ok := folderPlace(filepath.Dir(rel)); ok {
+			if x, _, ok := p.parse(filepath.Base(base)); ok {
+				ix.use(p.dir, x, at)
+			}
 		}
 	}
 }
@@ -186,7 +206,7 @@ func (s *Store) reindex(clean bool) {
 // folder the owner's. The caller holds writing.
 func (s *Store) prepare() {
 	s.mu.Lock()
-	ready := s.idx != nil && s.idx.clean
+	ready := s.idx != nil && s.idx.clean && !s.recount
 	s.mu.Unlock()
 	if ready {
 		return
@@ -197,83 +217,89 @@ func (s *Store) prepare() {
 	s.reindex(true)
 }
 
-// Size is how many bytes the store's files have.
+// Size is what the store's bars take on the disk, in whole blocks.
 func (s *Store) Size() int64 {
-	s.mu.Lock()
-	ready := s.idx != nil
-	s.mu.Unlock()
-	if !ready {
-		s.writing.Lock()
+	size := func() (int64, bool) {
 		s.mu.Lock()
-		ready = s.idx != nil
-		s.mu.Unlock()
-		if !ready {
-			s.reindex(false)
+		defer s.mu.Unlock()
+		if s.idx == nil {
+			return 0, false
 		}
-		s.writing.Unlock()
+		return s.idx.size, true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.idx.size
+	n, ok := size()
+	if !ok {
+		s.writing.Lock()
+		defer s.writing.Unlock()
+		if n, ok = size(); !ok {
+			s.reindex(false)
+			n, _ = size()
+		}
+	}
+	return n
 }
 
-// Evict looks through the whole folder, compresses the months that are over, and deletes the least recently
-// used ones until the store is as small as its cap. Write keeps to the cap by itself; this is for a start, and
-// for now and then.
+// Evict looks through the whole folder, compresses the parts that are over, and when the store is over its
+// cap deletes the least recently used ones. Keep keeps to the cap by itself; this is for a start, and for now
+// and then.
 func (s *Store) Evict() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	if s.closed {
 		return errClosed
 	}
+	if err := s.seeForgets(); err != nil {
+		return err
+	}
 	s.flush()
 	s.mu.Lock()
-	s.idx = nil
+	s.recount = true
 	s.mu.Unlock()
 	s.prepare()
 	return errors.Join(s.compressAll(), s.evict())
 }
 
-// compressAll compresses every month that is over and has a raw file.
+// compressAll compresses every part that is over and has a raw file.
 func (s *Store) compressAll() error {
 	type job struct {
 		p place
-		m month
+		x part
 	}
 	var jobs []job
-	s.eachFile(func(dir string, f fs.DirEntry) {
-		m, ext, ok := parseFile(f.Name())
-		if !ok || ext != rawExt || (m+1).start() > s.now().Unix() {
+	s.eachFile(func(p place, f fs.DirEntry) {
+		x, ext, ok := p.parse(f.Name())
+		if !ok || ext != rawExt || !f.Type().IsRegular() || p.start(x+1) > s.now().Unix() {
 			return
 		}
-		if p, ok := placeOf(s.disk, dir, filepath.Join(s.dir, dir, f.Name())); ok {
-			jobs = append(jobs, job{p, m})
+		if s.readID(&p, filepath.Join(s.dir, p.dir, f.Name())) {
+			jobs = append(jobs, job{p, x})
 		}
 	})
 	var errs []error
 	for _, j := range jobs {
-		errs = append(errs, s.merge(j.p, filepath.Join(s.dir, j.p.dir), j.m))
+		errs = append(errs, s.merge(j.p, filepath.Join(s.dir, j.p.dir), j.x, false))
 	}
 	return errors.Join(errs...)
 }
 
-// placeOf is the place of a series known only by its folder, with the key's hash from one of its files.
-func placeOf(dk disk, dir, name string) (p place, ok bool) {
-	f, err := dk.open(name)
+// readID gives p, known by its folder, the key's hash from one of its files.
+func (s *Store) readID(p *place, name string) bool {
+	f, err := s.disk.open(name)
 	if err != nil {
-		return p, false
+		return false
 	}
 	defer f.Close()
 	b := make([]byte, recordLen)
 	if _, err := io.ReadFull(f, b); err != nil || [8]byte(b) != fileMagic {
-		return p, false
+		return false
 	}
-	p = place{dir: dir, id: [16]byte(b[24:40]), sec: seconds[filepath.Base(dir)]}
-	return p, p.sec != 0
+	p.id = [16]byte(b[24:40])
+	return true
 }
 
-// evict deletes months, the least recently used first, until the store is within its cap. The last month
-// stays, and so does one that is being read. Files that were set aside go before any month.
+// evict deletes parts when the store is over its cap, the least recently used first, until it has a twentieth
+// of the cap to spare: looking for them takes a while where there are many, and so isn't done at every write.
+// The last part used stays, and so does one that is being read. Files that were set aside go before any part.
 func (s *Store) evict() error {
 	s.mu.Lock()
 	if s.idx.size <= s.cap {
@@ -297,12 +323,12 @@ func (s *Store) evict() error {
 	s.mu.Unlock()
 	slices.Sort(bad)
 	slices.SortFunc(refs, func(a, b ref) int {
-		return cmp.Or(cmp.Compare(a.used, b.used), cmp.Compare(a.month, b.month), cmp.Compare(a.dir, b.dir))
+		return cmp.Or(cmp.Compare(a.used, b.used), cmp.Compare(a.part, b.part), cmp.Compare(a.dir, b.dir))
 	})
 	full := func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.idx.size > s.cap
+		return s.idx.size > s.cap-s.cap/20
 	}
 	var errs []error
 	for _, name := range bad {
@@ -322,44 +348,34 @@ func (s *Store) evict() error {
 		if !full() {
 			break
 		}
-		if err := s.drop(r.dir, r.month); err != nil {
-			errs = append(errs, fmt.Errorf("%s of %s couldn't be evicted: %w", r.month, r.dir, err))
+		if err := s.drop(r.dir, r.part); err != nil {
+			errs = append(errs, fmt.Errorf("a part of %s couldn't be evicted: %w", r.dir, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// drop deletes a month unless it is being read. The .bin goes last and only when the disk knows that the
-// .bin.gz is gone: alone, the .bin.gz would show the older of two bars.
-func (s *Store) drop(rel string, m month) error {
+// drop deletes a part unless it is being read.
+func (s *Store) drop(rel string, x part) error {
+	p, ok := folderPlace(rel)
+	if !ok {
+		return nil
+	}
+	if err := s.own(rel); err != nil {
+		return err
+	}
 	dir := filepath.Join(s.dir, rel)
-	base := filepath.Join(dir, m.String())
+	base := p.path(dir, x)
 	if !s.hold(base, false) {
 		return nil
 	}
 	defer s.release()
-	raw, err := s.stamp(base + rawExt)
-	if err != nil {
-		return err
-	}
 	delete(s.tails, base)
-	err = s.disk.remove(base + gzExt)
-	if gone := errors.Is(err, fs.ErrNotExist); err == nil || gone {
-		err = nil
-		if raw != (stamp{}) {
-			if !gone {
-				err = s.disk.syncDir(dir)
-			}
-			if err == nil {
-				err = s.disk.remove(base + rawExt)
-			}
-		}
-	}
-	if err != nil {
+	if err := s.removePart(dir, base); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.idx.set(rel, m, 0, 0)
+	s.idx.set(rel, x, 0, 0)
 	delete(s.read, base)
 	s.mu.Unlock()
 	// Folders that this left empty go too; the first that isn't empty ends it.

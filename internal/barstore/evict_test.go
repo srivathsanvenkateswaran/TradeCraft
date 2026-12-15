@@ -1,6 +1,7 @@
 package barstore
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -62,7 +63,7 @@ func TestEvictionTakesTheLeastRecentlyRead(t *testing.T) {
 func TestEvictionSparesWhatIsRead(t *testing.T) {
 	s, clock := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
 	keys, bars := fill(t, s, clock, 4)
-	s.cap = s.Size()/4 + 100
+	s.cap = s.Size() / 4 * 11 / 10
 	d := newTestDisk(t)
 	s.disk = d
 	reading, goOn := make(chan bool), make(chan bool)
@@ -75,8 +76,8 @@ func TestEvictionSparesWhatIsRead(t *testing.T) {
 	}
 	done := make(chan []series.Candle)
 	go func() {
-		got, _, _ := s.Read(keys[0], bars[0].Time, bars[0].Time+720*3600)
-		done <- got
+		got, _ := s.Read(keys[0], bars[0].Time, bars[0].Time+720*3600)
+		done <- got.Bars
 	}()
 	<-reading
 	if err := s.Evict(); err != nil {
@@ -108,7 +109,7 @@ func TestTheCapHoldsAfterEveryWrite(t *testing.T) {
 		*clock = clock.Add(time.Minute)
 		k := Key{"tiingo", fmt.Sprintf("US:S%d", i%3), "1h"}
 		put(t, s, k, walk(at("2026-01-01 00:00"), 24*31*(i%4+1), 3600, uint64(i)))
-		if s.Size() > s.cap+month {
+		if s.Size() > s.cap {
 			t.Errorf("write %d: %d bytes with a cap of %d", i, s.Size(), s.cap)
 		}
 		sizeIsRight(t, s)
@@ -170,4 +171,102 @@ func TestCompressingKeepsTheTimeOfReading(t *testing.T) {
 	if !st.ModTime().Equal(read) {
 		t.Errorf("the file's time is %v, want %v", st.ModTime(), read)
 	}
+}
+
+// At the cap a write deletes some months at once, so that most writes needn't look for any.
+func TestEvictionMakesRoomForMore(t *testing.T) {
+	s, clock := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	d := newTestDisk(t)
+	s.disk = d
+	s.cap = 200 * 4096
+	from := at("2026-11-01 00:00")
+	write := func(i int) int {
+		*clock = clock.Add(time.Second)
+		before := len(files(t, s.dir))
+		put(t, s, Key{"b", fmt.Sprint(i), "1h"}, walk(from, 2, 3600, 1))
+		return before + 1 - len(files(t, s.dir))
+	}
+	for i := range 199 {
+		write(i)
+	}
+	evictions, most := 0, 0
+	for i := range 100 {
+		if n := write(200 + i); n > 0 {
+			evictions++
+			most = max(most, n)
+		}
+		if s.Size() > s.cap {
+			t.Fatalf("%d bytes, over the cap", s.Size())
+		}
+	}
+	if evictions > 12 || evictions == 0 || most > 12 {
+		t.Errorf("%d of 100 writes deleted something, %d files at most", evictions, most)
+	}
+}
+
+// Windows doesn't rename a folder in which another process reads a file. Then the files go one by one, and
+// when one can't, nothing older is shown for it, the caller is told, and can try again.
+func TestForgetWhileAnotherProcessReads(t *testing.T) {
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	k := Key{"binance", "BINANCE:BTCUSDT", "1h"}
+	nov, dec := at("2026-11-01 00:00"), at("2026-12-01 00:00")
+	older, newer := walk(nov, 720, 3600, 1), walk(nov, 400, 3600, 2)
+	put(t, s, k, older)
+	put(t, s, k, newer)
+	put(t, s, k, walk(dec, 9, 3600, 1))
+	old := ticket(s, k)
+	for _, ext := range []string{rawExt, gzExt} {
+		s.disk = &heldDisk{newTestDisk(t), monthFile(s, k, "2026-11"+ext)}
+		if s.Forget("binance") == nil {
+			t.Fatal("no error")
+		}
+		found, _ := s.Read(k, nov, dec+9*3600)
+		for _, c := range found.Bars {
+			if c.Time >= dec || c.Time < nov+400*3600 && c != newer[(c.Time-nov)/3600] {
+				t.Fatalf("%s is held: the bar at %d is shown", ext, c.Time)
+			}
+		}
+		if err := s.Keep(k, Answer{Ticket: old, From: nov, To: dec, Bars: older, Newest: dec}); !errors.Is(err, ErrForgotten) {
+			t.Error(err)
+		}
+		// Held again, for the other file.
+		s.disk = newTestDisk(t)
+		put(t, s, k, older)
+		put(t, s, k, newer)
+		put(t, s, k, walk(dec, 9, 3600, 1))
+	}
+	if err := s.Forget("binance"); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(t, s.dir); !slices.Equal(got, []string{forgetsFile}) {
+		t.Errorf("%v are left", got)
+	}
+	sizeIsRight(t, s)
+}
+
+// heldDisk is a disk on which another process has a file open.
+type heldDisk struct {
+	disk
+	held string
+}
+
+func (d *heldDisk) rename(from, to string) error {
+	if under(d.held, from) || d.held == to {
+		return errors.New("in use")
+	}
+	return d.disk.rename(from, to)
+}
+
+func (d *heldDisk) remove(name string) error {
+	if name == d.held {
+		return errors.New("in use")
+	}
+	return d.disk.remove(name)
+}
+
+func (d *heldDisk) removeAll(name string) error {
+	if under(d.held, name) {
+		return errors.New("in use")
+	}
+	return d.disk.removeAll(name)
 }

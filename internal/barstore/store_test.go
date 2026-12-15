@@ -63,19 +63,36 @@ func openAt(t testing.TB, dir string, capBytes int64, now string) (*Store, *time
 	return s, &clock
 }
 
+func ticket(s *Store, k Key) Ticket {
+	found, _ := s.Read(k, 0, 0)
+	return found.Ticket
+}
+
+// keep stores bars as all there are from the first to the last, which is closed.
+func keep(s *Store, k Key, bars []series.Candle, f series.Freshness) error {
+	last := int64(0)
+	for i, c := range bars {
+		if i == 0 || c.Time > last {
+			last = c.Time
+		}
+	}
+	return s.Keep(k, Answer{Ticket: ticket(s, k), Bars: bars, Newest: last + max(seconds[k.Interval], 1), CutOld: true, CutNew: true, Fresh: f})
+}
+
 func put(t testing.TB, s *Store, k Key, bars []series.Candle) {
 	t.Helper()
-	if err := s.Write(k, bars, live); err != nil {
+	if err := keep(s, k, bars, live); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func check(t testing.TB, s *Store, k Key, from, to int64, want []series.Candle, holes ...[2]int64) {
 	t.Helper()
-	got, gotHoles, err := s.Read(k, from, to)
+	found, err := s.Read(k, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got, gotHoles := found.Bars, found.Holes
 	if !slices.Equal(got, want) {
 		t.Fatalf("read %d bars, want %d: not the ones written", len(got), len(want))
 	}
@@ -120,11 +137,11 @@ func TestWriteThenRead(t *testing.T) {
 	if got := files(t, dir); !slices.Equal(got, want) {
 		t.Errorf("files %v, want %v", got, want)
 	}
-	if _, _, err := s.Read(Key{"binance", "X", "4h"}, 0, 1); err == nil {
+	if _, err := s.Read(Key{"binance", "X", "4h"}, 0, 1); err == nil {
 		t.Error("a 4h series was read: those are the source's own")
 	}
 	for _, k := range []Key{{"", "X", "1m"}, {"binance", "", "1m"}, {"binance", "X", "../1m"}, {"binance", "X", "1M"}} {
-		if s.Write(k, bars, live) == nil {
+		if keep(s, k, bars, live) == nil {
 			t.Errorf("%v was written", k)
 		}
 	}
@@ -140,7 +157,7 @@ func TestNothingIsMadeBeforeAWrite(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("the folder was made")
 	}
-	if err := s.Write(btc, walk(at("2026-12-01 00:00"), 1, 60, 1), live); err == nil {
+	if err := keep(s, btc, walk(at("2026-12-01 00:00"), 1, 60, 1), live); err == nil {
 		t.Error("written after Close")
 	}
 	file := filepath.Join(t.TempDir(), "file")
@@ -196,14 +213,14 @@ func sizeIsRight(t testing.TB, s *Store) {
 	t.Helper()
 	var n int64
 	for _, f := range files(t, s.dir) {
-		if strings.HasSuffix(f, beginsFile) {
+		if strings.HasSuffix(f, beginsFile) || f == forgetsFile {
 			continue
 		}
 		st, err := os.Stat(filepath.Join(s.dir, f))
 		if err != nil {
 			t.Fatal(err)
 		}
-		n += st.Size()
+		n += onDisk(st.Size())
 	}
 	if s.Size() != n {
 		t.Errorf("Size is %d, the files have %d", s.Size(), n)
@@ -217,7 +234,7 @@ func TestRepeatedBarsAreRewritten(t *testing.T) {
 	for range 40 {
 		put(t, s, btc, bars)
 	}
-	if max := int64(4 * 5000 * recordLen); s.Size() > max {
+	if max := int64(5 * 5000 * recordLen); s.Size() > max {
 		t.Errorf("%d bytes after 40 writes of 5,000 bars, want at most %d", s.Size(), max)
 	}
 	check(t, s, btc, bars[0].Time, bars[0].Time+5000*60, bars)
@@ -246,7 +263,7 @@ func TestHolesAreReported(t *testing.T) {
 	from, to := day("2026-10-06").Time+22*3600, late[0].Time
 	all := slices.Concat(week, []series.Candle{day("2026-10-06")}, late)
 	check(t, s, k, week[0].Time, late[1].Time+1, all, [2]int64{from, to})
-	if err := s.WriteSpan(k, from, to, nil, live); err != nil {
+	if err := s.Keep(k, Answer{Ticket: ticket(s, k), From: from, To: to, Newest: to}); err != nil {
 		t.Fatal(err)
 	}
 	check(t, s, k, week[0].Time, late[1].Time+1, all)
@@ -257,27 +274,10 @@ func TestADayThatOpensAnHourEarlierIsStillAskedFor(t *testing.T) {
 	k := Key{"yahoo", "US:AAPL", "1D"}
 	mon, tue := at("2026-03-09 14:30"), at("2026-03-10 13:30")
 	put(t, s, k, walk(mon, 1, 1, 1))
-	_, holes, _ := s.Read(k, mon, tue+3600)
-	if len(holes) != 1 || holes[0][0] > tue {
-		t.Errorf("holes %v don't have the bar at %d", holes, tue)
+	found, _ := s.Read(k, mon, tue+3600)
+	if holes := found.Holes; len(holes) != 1 || holes[0][0] > tue {
+		t.Errorf("holes %v don't have the bar at %d", found.Holes, tue)
 	}
-}
-
-func TestWriteSpanLeavesOutWhatCanStillCome(t *testing.T) {
-	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
-	now := at("2026-12-15 12:00")
-	bars := walk(now-600, 5, 60, 1)
-	if err := s.WriteSpan(btc, now-600, now+3600, bars, live); err != nil {
-		t.Fatal(err)
-	}
-	check(t, s, btc, now-600, now+60, bars, [2]int64{now - 59, now + 60})
-	if err := s.WriteSpan(btc, now-500, now, bars, live); err == nil {
-		t.Error("bars before their span were written")
-	}
-	if err := s.WriteSpan(btc, now+7200, now+9000, nil, live); err != nil {
-		t.Error(err)
-	}
-	check(t, s, btc, now+7200, now+9000, nil, [2]int64{now + 7200, now + 9000})
 }
 
 func TestDuplicatesReplace(t *testing.T) {
@@ -308,28 +308,25 @@ func TestBadBarsAreRefused(t *testing.T) {
 	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
 	good := walk(at("2026-12-01 00:00"), 3, 60, 1)
 	for name, change := range map[string]func(*series.Candle){
-		"NaN":           func(c *series.Candle) { c.Close = math.NaN() },
-		"infinite":      func(c *series.Candle) { c.Volume = math.Inf(1) },
-		"time 0":        func(c *series.Candle) { c.Time = 0 },
-		"negative time": func(c *series.Candle) { c.Time = -60 },
-		"milliseconds":  func(c *series.Candle) { c.Time *= 1000 },
+		"NaN":             func(c *series.Candle) { c.Close = math.NaN() },
+		"infinite":        func(c *series.Candle) { c.Volume = math.Inf(1) },
+		"time 0":          func(c *series.Candle) { c.Time = 0 },
+		"negative time":   func(c *series.Candle) { c.Time = -60 },
+		"milliseconds":    func(c *series.Candle) { c.Time *= 1000 },
+		"twenty years on": func(c *series.Candle) { c.Time = at("2046-01-01 00:00") },
 	} {
 		bars := slices.Clone(good)
 		change(&bars[1])
-		if err := s.Write(btc, bars, live); !errors.Is(err, ErrBadBar) {
+		if err := s.Keep(btc, Answer{Ticket: ticket(s, btc), Bars: bars, Newest: good[2].Time + 60}); !errors.Is(err, ErrBadBar) {
 			t.Errorf("%s: %v", name, err)
-		}
-		if err := s.WriteSpan(btc, 1, good[2].Time+1, bars, live); !errors.Is(err, ErrBadBar) {
-			t.Errorf("%s in a span: %v", name, err)
 		}
 	}
 	if got := files(t, dir); got != nil {
-		t.Errorf("a refused write left %v", got)
+		t.Errorf("a refused answer left %v", got)
 	}
-	// Daily bars are older than 1970.
+	// Daily bars are older than 1970, and one is of its first day.
 	k := Key{"tiingo", "US:GE", "1D"}
 	old := walk(at("1962-01-02 00:00"), 3000, 86400, 1)
-	old = slices.DeleteFunc(old, func(c series.Candle) bool { return c.Time == 0 })
 	put(t, s, k, old)
 	check(t, s, k, old[0].Time, old[len(old)-1].Time+1, old)
 }
@@ -343,7 +340,7 @@ func TestFreshnessIsKeptPerMonth(t *testing.T) {
 	nov, dec := at("2026-11-01 00:00"), at("2026-12-01 00:00")
 	write := func(from int64, n int, f series.Freshness) {
 		t.Helper()
-		if err := s.Write(k, walk(from, n, 3600, 1), f); err != nil {
+		if err := keep(s, k, walk(from, n, 3600, 1), f); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -376,8 +373,15 @@ func TestFreshnessIsKeptPerMonth(t *testing.T) {
 	long.Reason = strings.Repeat("x", 2*freshMax)
 	write(dec+3*86400, 1, long)
 	long.Source = long.Reason
-	if s.Write(Key{"alpaca", "US:X", "1h"}, walk(dec, 1, 3600, 1), long) == nil {
+	if keep(s, Key{"alpaca", "US:X", "1h"}, walk(dec, 1, 3600, 1), long) == nil {
 		t.Error("a freshness too long to keep was taken")
+	}
+}
+
+func begins(t testing.TB, s *Store, k Key, begin int64) {
+	t.Helper()
+	if err := s.SetBegins(k, begin, ticket(s, k)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -388,9 +392,7 @@ func TestBeginsIsKept(t *testing.T) {
 	bars := walk(first, 100, 60, 1)
 	put(t, s, btc, bars)
 	check(t, s, btc, first-600, first+6000, bars, [2]int64{first - 600, first})
-	if err := s.SetBegins(btc, first); err != nil {
-		t.Fatal(err)
-	}
+	begins(t, s, btc, first)
 	s, _ = openAt(t, dir, 0, "2026-12-15 12:00")
 	if got := s.Begins(btc); got != first {
 		t.Fatalf("begins %d, want %d", got, first)
@@ -405,19 +407,13 @@ func TestBeginsIsKept(t *testing.T) {
 	if got := s.Begins(btc); got != 0 {
 		t.Errorf("begins %d after an older bar", got)
 	}
-	if err := s.SetBegins(btc, first-120); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetBegins(btc, 0); err != nil || s.Begins(btc) != 0 {
-		t.Error("the begin wasn't forgotten", err)
-	}
-	if s.SetBegins(btc, math.MaxInt64) == nil {
-		t.Error("a begin after every bar was kept")
+	begins(t, s, btc, first-120)
+	for _, bad := range []int64{0, math.MaxInt64, at("2027-01-01 00:00")} {
+		if s.SetBegins(btc, bad, ticket(s, btc)) == nil {
+			t.Errorf("a begin at %d was kept", bad)
+		}
 	}
 	// One that can't be read is none.
-	if err := s.SetBegins(btc, first); err != nil {
-		t.Fatal(err)
-	}
 	name := filepath.Join(dir, "binance", "BINANCE%3ABTCUSDT", "1m", beginsFile)
 	b, _ := os.ReadFile(name)
 	b[17]++
@@ -440,9 +436,7 @@ func TestForgetASource(t *testing.T) {
 			step = 3600
 		}
 		put(t, s, k, walk(from, 10, step, 1))
-		if err := s.SetBegins(k, from); err != nil {
-			t.Fatal(err)
-		}
+		begins(t, s, k, from)
 	}
 	if err := s.ForgetSymbol("tiingo", "US:AAPL"); err != nil {
 		t.Fatal(err)
@@ -488,9 +482,7 @@ func TestModesAreTheOwnersOnly(t *testing.T) {
 	os.Chmod(dir, 0o755)
 	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
 	put(t, s, Key{"binance", "BINANCE:BTCUSDT", "1h"}, walk(at("2026-09-20 00:00"), 1800, 3600, 1))
-	if err := s.SetBegins(btc, at("2026-09-20 00:00")); err != nil {
-		t.Fatal(err)
-	}
+	begins(t, s, btc, at("2026-09-20 00:00"))
 	n := 0
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		st, err := d.Info()
@@ -579,20 +571,28 @@ func FuzzNames(f *testing.F) {
 	})
 }
 
-func TestMonths(t *testing.T) {
-	for _, d := range []string{"1970-01-01", "1969-12-31", "1962-02-28", "2024-02-29", "1800-01-01", "9999-12-31"} {
+func TestParts(t *testing.T) {
+	for d, names := range map[string][2]string{"1970-01-01": {"1970-01", "1970s"}, "1969-12-31": {"1969-12", "1960s"},
+		"2024-02-29": {"2024-02", "2020s"}, "1800-01-01": {"1800-01", "1800s"}, "9999-12-31": {"9999-12", "9990s"}} {
 		x := at(d + " 12:00")
-		m := monthOf(x)
-		if m.String() != d[:7] || m.start() > x || (m+1).start() <= x {
-			t.Errorf("%s is in %s, from %d to %d", d, m, m.start(), (m + 1).start())
-		}
-		if got, ext, ok := parseFile(m.String() + gzExt); got != m || ext != gzExt || !ok {
-			t.Errorf("%s reads back as %s %s %v", m, got, ext, ok)
+		for i, p := range []place{{sec: 60}, {sec: 86400}} {
+			m := p.partOf(x)
+			if p.name(m) != names[i] || p.start(m) > x || p.start(m+1) <= x || p.partOf(p.start(m)) != m || p.partOf(p.start(m)-1) != m-1 {
+				t.Errorf("%s is in %s, from %d to %d", d, p.name(m), p.start(m), p.start(m+1))
+			}
+			if got, ext, ok := p.parse(p.name(m) + gzExt); got != m || ext != gzExt || !ok {
+				t.Errorf("%s reads back as %s %s %v", p.name(m), p.name(got), ext, ok)
+			}
+			if _, _, ok := (place{sec: 86460 - p.sec}).parse(p.name(m) + rawExt); ok {
+				t.Errorf("%s is taken for another interval's", p.name(m))
+			}
 		}
 	}
-	for _, n := range []string{"begins", "2026-13.bin", "2026-1.bin", ".bin", "x2026-01.bin"} {
-		if _, _, ok := parseFile(n); ok {
-			t.Errorf("%s is taken for a month", n)
+	for _, n := range []string{"begins", "2026-13.bin", "2026-1.bin", ".bin", "x2026-01.bin", "2025s.bin", "2020.bin", "0s.bin", "-020s.bin"} {
+		for _, p := range []place{{sec: 60}, {sec: 86400}} {
+			if _, _, ok := p.parse(n); ok {
+				t.Errorf("%s is taken for a part", n)
+			}
 		}
 	}
 	if !reflect.DeepEqual(join([]span{{5, 6}, {1, 3}, {3, 4}, {2, 3}}), []span{{1, 4}, {5, 6}}) {
