@@ -44,15 +44,19 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
   # Published releases only: the image from the release's own three Linux server archives, after they are
-  # checked against the release's SHA256SUMS.txt and its build provenance. It is pushed to GitHub's registry
-  # as ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version>, and as latest for a release that isn't
-  # a pre-release, and attested there. The release workflow's docker job built and ran the same image from
+  # checked against the release's SHA256SUMS.txt and its build provenance from release.yml on its tag. It is
+  # pushed to GitHub's registry as ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version>, and as
+  # latest when it is the highest published stable release (latest.sh), and attested there. One image job
+  # runs at a time, whichever release started it, so two publishes can't race for latest. The release workflow's docker job built and ran the same image from
   # the same archives before the draft was made. The packages, id-token and attestations rights are this
   # job's only.
   image:
     if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -86,7 +90,8 @@ jobs:
             f=tradecraft-server-$version-linux-$arch.tar.gz
             test -f "$f" || { echo "::error::The release has no $f."; exit 1; }
             grep -q "  $f\$" SHA256SUMS.txt || { echo "::error::SHA256SUMS.txt doesn't list $f."; exit 1; }
-            gh attestation verify "$f" --repo srivathsanvenkateswaran/TradeCraft
+            gh attestation verify "$f" --repo srivathsanvenkateswaran/TradeCraft \
+              --signer-workflow srivathsanvenkateswaran/TradeCraft/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
           done
           sha256sum -c --ignore-missing SHA256SUMS.txt
           echo "version=$version" >>"$GITHUB_OUTPUT"
@@ -99,12 +104,14 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           tags=(-t "$IMAGE:$VERSION")
-          if [ "$PRERELEASE" != true ]; then tags+=(-t "$IMAGE:latest"); fi
+          if [ "$(build/release/docker/latest.sh "$VERSION" "$PRERELEASE")" = true ]; then tags+=(-t "$IMAGE:latest"); fi
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker buildx create --name tradecraft --driver docker-container --use >/dev/null
+          build/release/docker/builder.sh tradecraft
           docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg VERSION="$VERSION" \
             "${tags[@]}" --push --metadata-file "$RUNNER_TEMP/image.json" "$RUNNER_TEMP/image"
           digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image.json")

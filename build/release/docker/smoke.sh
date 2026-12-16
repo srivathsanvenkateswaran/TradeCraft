@@ -11,7 +11,7 @@
 # Host: localhost and a proxy's header. The browser that posts the host code is the host (the pairing API
 # answers it, and it may enter keys); a second browser with the same code gets nothing; one paired with the
 # ordinary code is not the host and can't get a host code. docker exec … pairing host-code gives a new one.
-# The volume's data folder belongs to 65532 and pairing.json is readable by it only. Everything it starts,
+# The volume belongs to 65532, its data folder is 0700 and pairing.json 0600. Everything it starts,
 # the volume included, is removed at the end.
 set -euo pipefail
 
@@ -150,7 +150,8 @@ ok "docker exec … tradecraft-server pairing host-code gives a new host code"
 vol=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/tradecraft"}}{{.Name}}{{end}}{{end}}' "$cid")
 stats=$(docker run --rm --user 0 -v "$vol:/v:ro" --entrypoint stat "$probe" -c '%u %a %n' /v /v/data /v/data/pairing.json)
 grep -q '^65532 [0-7]* /v$' <<<"$stats" || fail "the volume: $stats"
+grep -q '^65532 700 /v/data$' <<<"$stats" || fail "the data folder: $stats"
 grep -q '^65532 600 /v/data/pairing.json$' <<<"$stats" || fail "pairing.json: $stats"
-ok "the volume belongs to 65532 and pairing.json is 0600"
+ok "the volume belongs to 65532, its data folder is 0700 and pairing.json 0600"
 
 echo "the image works"

@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # TradeCraft's server image. It compiles nothing: stage.sh puts the release's own Linux server binaries and
 # their licence files beside this file, and Buildx picks the binary of each platform:
 #

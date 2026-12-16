@@ -119,7 +119,10 @@ func TestTheUnitAndTheReadme(t *testing.T) {
 	unit := string(raw)
 	for _, line := range []string{"User=tradecraft", "StateDirectory=tradecraft", "Environment=TRADECRAFT_ROOT=/var/lib/tradecraft",
 		"ExecStart=/usr/local/bin/tradecraft-server -host 0.0.0.0 -host-pairing", "Restart=on-failure", "NoNewPrivileges=yes",
-		"ProtectSystem=strict", "ProtectHome=yes", "WantedBy=multi-user.target"} {
+		"ProtectSystem=strict", "ProtectHome=yes", "WantedBy=multi-user.target", "CapabilityBoundingSet=", "PrivateDevices=yes",
+		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes",
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK", "RestrictNamespaces=yes", "LockPersonality=yes",
+		"SystemCallArchitectures=native", "UMask=0077"} {
 		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(line) + `$`).MatchString(unit) {
 			t.Errorf("the unit lacks %q", line)
 		}
@@ -140,7 +143,7 @@ func TestTheUnitAndTheReadme(t *testing.T) {
 		}
 		at = i
 	}
-	for _, s := range []string{"./tradecraft-server", "/pair", "host code", "tradecraft-server keys set", "tradecraft-server pairing host-code",
+	for _, s := range []string{"./tradecraft-server", "/pair", "host code", "systemd-journal", "adm", "systemctl restart tradecraft-server", "tradecraft-server keys set", "tradecraft-server pairing host-code",
 		"https://srivathsanvenkateswaran.github.io/TradeCraft/"} {
 		if !strings.Contains(readme, s) {
 			t.Errorf("the README doesn't say %q", s)
@@ -245,5 +248,59 @@ func TestStageLaysOutTheArchives(t *testing.T) {
 	cli := strings.Replace(archives[0], "tradecraft-server-", "tradecraft-cli-", 1)
 	if out, err := stage(cli); err == nil || !strings.Contains(out, "isn't a Linux server archive") {
 		t.Errorf("a command-line archive: %v %s", err, out)
+	}
+}
+
+// Every image the build pulls is pinned by digest: the base, and the BuildKit builder, which every
+// `buildx create` takes from builder.sh. The Dockerfile names no frontend of its own to pull.
+func TestTheBuildPullsOnlyPinnedImages(t *testing.T) {
+	df, _ := os.ReadFile(filepath.Join("docker", "Dockerfile"))
+	if regexp.MustCompile(`(?mi)^#\s*syntax\s*=`).Match(df) {
+		t.Error("the Dockerfile pulls a frontend: drop its # syntax= line")
+	}
+	builder, err := os.ReadFile(filepath.Join("docker", "builder.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^buildkit=moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}$`).Match(builder) ||
+		!strings.Contains(string(builder), `--driver-opt "image=$buildkit"`) {
+		t.Error("builder.sh doesn't pin BuildKit by digest")
+	}
+	for _, f := range []string{filepath.Join("docker", "build.sh"), filepath.Join("..", "..", ".github", "workflows", "publish.yml"),
+		filepath.Join("..", "..", ".github", "workflows", "release.yml"), filepath.Join("..", "..", ".github", "workflows", "docker.yml")} {
+		raw, _ := os.ReadFile(f)
+		if strings.Contains(string(raw), "buildx create") {
+			t.Errorf("%s creates a builder of its own: use builder.sh", f)
+		}
+	}
+}
+
+// latest.sh says whether a published version is to be tagged latest: a stable version that is the highest
+// of the published stable releases, whatever order they were published in.
+func TestLatestOnlyForTheHighestStableRelease(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	bin := t.TempDir()
+	// A fake gh that lists the published stable releases' tags, as gh release list --json tagName -q does.
+	fake := "#!/usr/bin/env bash\nprintf '%s\\n' v0.2.1 v0.10.0 v0.3.0 v0.9.9\n"
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(fake), 0o755)
+	for _, c := range []struct {
+		version, prerelease, want string
+	}{
+		{"0.10.0", "false", "true"},
+		{"0.9.9", "false", "false"},  // published after 0.10.0
+		{"0.2.1", "false", "false"},  // a patch of an old line
+		{"0.11.0-rc.1", "true", "false"},
+		{"0.10.0-rc.1", "false", "false"}, // a candidate published without the pre-release box
+		{"0.10.0", "true", "false"},
+	} {
+		cmd := exec.Command("bash", filepath.Join("build", "release", "docker", "latest.sh"), c.version, c.prerelease)
+		cmd.Dir = filepath.Join("..", "..")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != c.want {
+			t.Errorf("%s (pre-release %s): %q %v, want %s", c.version, c.prerelease, out, err, c.want)
+		}
 	}
 }

@@ -645,6 +645,8 @@ The browser that types it on `/pair` is paired as the host, wherever it connects
 
 A host browser is marked Host in the list of paired browsers, and revoking it there, or with `tradecraft-server pairing revoke <id>`, ends its rights at once, open pages included. It stays the host after a restart with `-host-pairing`; without `-host-pairing` it is an ordinary paired browser. Whoever reads the server's log can make themselves the host, so keep the log to yourself.
 
+A host browser holds its pairing in a cookie for `localhost`, and browsers send a `localhost` cookie to every port there. Another web service you open at `http://localhost:<other port>` receives it and could use it as the host. Open only services you trust on `localhost` in that browser, or use TradeCraft as the host under another name (a `-host-name` such as `tradecraft.localhost`, which gets its own cookie).
+
 ### As a service on Linux
 
 The Linux archives carry `tradecraft-server.service`. It runs the server as the system user `tradecraft`, with its data in `/var/lib/tradecraft`, on every interface and with `-host-pairing`, and with the rest of the file system read-only to it. From the unpacked folder:
@@ -657,11 +659,13 @@ sudo systemctl enable --now tradecraft-server
 sudo journalctl -u tradecraft-server    # the pairing code and the host code
 ```
 
+Members of the `adm` and `systemd-journal` groups can read the journal, and with it the host code; on a Raspberry Pi the first user is in `adm`. The unit answers on every interface: on a server with a public address that means the whole internet, so put a firewall or a VPN in front of it there. To upgrade, put the new `tradecraft-server` in `/usr/local/bin` the same way and run `sudo systemctl restart tradecraft-server`. Back up `/var/lib/tradecraft` while the service is stopped; it holds your keys in `data/secrets.json`, so keep the backup as private as the folder.
+
 Keys go in with `sudo -u tradecraft env TRADECRAFT_ROOT=/var/lib/tradecraft /usr/local/bin/tradecraft-server keys set finnhub`, and a new host code comes from the same with `pairing host-code`.
 
 ### In Docker
 
-The image is `ghcr.io/srivathsanvenkateswaran/tradecraft-server`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a Raspberry Pi 2 or newer), tagged with each release's version, and `latest` for the latest one that isn't a pre-release. It holds the release's own `tradecraft-server` on a distroless base, with no shell, and runs as user 65532. Save this as `compose.yaml` (it is [build/release/docker/compose.yaml](build/release/docker/compose.yaml)):
+The image is `ghcr.io/srivathsanvenkateswaran/tradecraft-server`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a Raspberry Pi 2 or newer), tagged with each release's version, and `latest` for the highest version that isn't a pre-release. It holds the release's own `tradecraft-server` on a distroless base, with no shell, and runs as user 65532. Save this as `compose.yaml` (it is [build/release/docker/compose.yaml](build/release/docker/compose.yaml)):
 
 ```yaml
 services:
@@ -678,11 +682,15 @@ volumes:
 
 `image` is the server, `ports` publishes its port 3777 on this computer's loopback only, the `tradecraft` volume holds everything it keeps, and `restart` starts it again after a crash or a reboot. Run `docker compose up -d`, then `docker compose logs` for the host code, and type it at `http://localhost:3777/pair`. That browser is the host from then on. `docker compose exec tradecraft tradecraft-server pairing host-code` prints a new one, and `docker compose ps` shows the health check's verdict.
 
-For the other machines on your network, use [build/release/docker/compose.network.yaml](build/release/docker/compose.network.yaml) instead (`docker compose -f compose.network.yaml up -d`). It publishes the port on every interface and sets `TC_HOST_NAME` to the name or address other machines type for this computer, such as `pi.local` or `192.168.1.5`; any other name gets 403. Each browser there pairs with the ordinary code from `docker compose logs`, and can't enter keys.
+For the other machines on your network, use [build/release/docker/compose.network.yaml](build/release/docker/compose.network.yaml) instead (`docker compose -f compose.network.yaml up -d`). It publishes the port on every interface and sets `TC_HOST_NAME` to the name or address other machines type for this computer, such as `pi.local` or `192.168.1.5`; any other name gets 403. Each browser there pairs with the ordinary code from `docker compose logs`, and can't enter keys. Every interface means the pairing page, over plain HTTP, is open to whatever reaches this computer: on a server with a public address, the internet. Docker publishes ports past ufw and firewalld, whose rules don't apply to them, so use the network file only where your router or the provider's firewall keeps others out, or behind a VPN.
 
 The volume is `/tradecraft` in the container: `data/` (charts, alerts, `pairing.json`, the bar cache) and `custom/` (your indicators). There is no credential store in a container, so keys are kept in `data/secrets.json`, readable by user 65532 only: enter them in the host browser's Settings › Data, or with `docker compose exec tradecraft tradecraft-server keys set finnhub`. `TC_KEY_<SOURCE>_<FIELD>` variables under `environment:` set them too and win over stored ones. A folder of yours mounted at `/tradecraft` instead of the volume has to belong to 65532 (`sudo chown -R 65532:65532 <folder>`).
 
-Each image is attested by the release workflow: `gh attestation verify oci://ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version> --repo srivathsanvenkateswaran/TradeCraft` checks that it was built from this repository's release.
+**Upgrades.** `docker compose pull && docker compose up -d` moves to the newest `latest`; the volume stays. To choose when you upgrade, put a version in `image:` instead (`tradecraft-server:0.2.0`) and change it when you want the next one. A version doesn't go back to an older one on its own: `latest` only ever moves to a higher release.
+
+**Backups.** Everything is in the volume. With the container stopped, `docker run --rm -v <project>_tradecraft:/v:ro -v "$PWD":/out busybox tar -czf /out/tradecraft-backup.tar.gz -C /v .` writes it to the current folder (`docker volume ls` names the volume). The backup holds `data/secrets.json`, your keys, so keep it as private as the volume.
+
+Each image is attested when it is pushed, by the `publish` workflow, from the release's own archives: `gh attestation verify oci://ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version> --repo srivathsanvenkateswaran/TradeCraft` checks that it was built here.
 
 ## Commands
 

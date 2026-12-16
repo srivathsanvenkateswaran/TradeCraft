@@ -4,7 +4,7 @@
 #
 #   build.sh <context-dir> <version> <tag>
 #
-# Buildx's docker-container builder builds every platform: nothing runs in the Dockerfile, so no emulator
+# Buildx's docker-container builder (builder.sh) builds every platform: nothing runs in the Dockerfile, so no emulator
 # is needed. Each platform's root file system is exported, and its tradecraft-server has to be a binary of
 # that platform. A multi-platform image can't be loaded without the containerd image store, hence the
 # second build of linux/amd64 alone. The loaded image has to say <version> to -version.
@@ -19,7 +19,7 @@ ctx=$1 version=$2 tag=$3
 builder=tradecraft-$$
 rootfs=$(mktemp -d)
 trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true; rm -rf "$rootfs"' EXIT
-docker buildx create --name "$builder" --driver docker-container >/dev/null
+"$(dirname "$0")/builder.sh" "$builder"
 
 docker buildx build --builder "$builder" --platform linux/amd64,linux/arm64,linux/arm/v7 \
   --build-arg VERSION="$version" --output "type=local,dest=$rootfs" "$ctx"

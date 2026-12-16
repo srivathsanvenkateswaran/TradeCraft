@@ -23,7 +23,8 @@ Other machines
 answers every machine on your network. Each browser there pairs once: open http://<this computer's
 address>:3777/pair and type the pairing code the server printed. A code pairs one browser and lasts 15
 minutes; a new one is printed when it is needed. TradeCraft speaks plain HTTP, so use it on a network you
-trust or behind a reverse proxy that does TLS. A name other than this computer's addresses, such as
+trust or behind a reverse proxy that does TLS. -host 0.0.0.0 answers on every interface: on a server with
+a public address that is the whole internet, so put a firewall or a VPN in front of it there. A name other than this computer's addresses, such as
 pi.local, has to be listed: -host-name pi.local (or TC_HOST_NAME=pi.local).
 
 Only this computer may enter data keys, change custom indicators, pair and revoke browsers and stop the
@@ -59,10 +60,20 @@ interface and prints a host code. As root:
     sudo systemctl enable --now tradecraft-server
     sudo journalctl -u tradecraft-server
 
-The last shows the pairing code and the host code. Keys for the service:
+The last shows the pairing code and the host code. Members of the adm and systemd-journal groups can read
+the journal too (on a Raspberry Pi the first user is in adm), and whoever has the host code can make their
+browser the host: keep those groups to people you trust. Keys for the service:
 
     sudo -u tradecraft env TRADECRAFT_ROOT=/var/lib/tradecraft /usr/local/bin/tradecraft-server keys set finnhub
 
 and a new host code:
 
     sudo -u tradecraft env TRADECRAFT_ROOT=/var/lib/tradecraft /usr/local/bin/tradecraft-server pairing host-code
+
+To upgrade, put the new tradecraft-server in place and restart the service; the data stays:
+
+    sudo install -m 755 tradecraft-server /usr/local/bin/
+    sudo systemctl restart tradecraft-server
+
+Back up /var/lib/tradecraft while the service is stopped. It holds data/secrets.json, your keys, so keep
+the backup as private as the folder.
