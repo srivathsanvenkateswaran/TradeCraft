@@ -21,7 +21,7 @@ type hiddenTab struct {
 // title ask for no quotes, and nothing of it asks the window for a frame: a load that ends meanwhile waits.
 // Each chart keeps its bars and its view. Shown again, it asks for one frame, in which every chart that had
 // a feed starts one and loads its bars again under what it shows, without moving. It is for the window's
-// goroutine, as Layout is; the page never calls it.
+// goroutine, as Layout is. The browser page calls it while one of stage 4's pages shows in the chart's place.
 func (s *Shell) SetHidden(hidden bool) {
 	if s.tab.hidden.Load() == hidden {
 		return

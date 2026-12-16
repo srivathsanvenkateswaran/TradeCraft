@@ -298,6 +298,20 @@ What arrives in a tab then follows that tab's own Sync in layout switches, so a 
 
 Not built: pinned tabs, tab groups, Customize tab title and Copy link from TradingView Desktop's tab menu. A double click on the empty strip doesn't zoom the window on a Mac.
 
+### Notifications and sounds
+
+When an alert fires or a paper order fills, the desktop app tells you once, whatever windows are open: a notification of the system, a sound, and a message in the window that has the keyboard. It does so with every window closed too, for as long as the app runs, which on a Mac is until you quit it.
+
+- **macOS and Linux** show the system's notification (Notification Centre on a Mac; on Linux through the desktop's notification service, `org.freedesktop.Notifications`). On a Mac it comes from Script Editor's name until the app is signed. **Windows** plays the sound and shows the message in the window; its system notification comes with a later release.
+- **The sounds are TradeCraft's own**, a dozen short ones synthesized by the program itself: Bell, Chime, Pulse, Ping, Glass, Ripple, Beacon, Cascade, Droplet, Marimba, Rise and Sonar. An alert plays the sound its `notify.sound` names (see [the API](docs/api.md)), at the alert volume of `settings.alerts.volume` (0 to 100, full when unset). A newer sound takes the place of one that is still playing.
+- Three tabs on the same alert are still one notification: the app's one process sends it, not the tabs.
+
+The dialogs that set an alert's sound and the alert volume come with the alerts panel, which isn't built yet; until then alerts are made in the browser version or through the API.
+
+### Pages in a tab
+
+A tab can hold a page instead of a layout's charts: the screener, a heatmap, News Flow or a symbol's financials, once those are built. Such a tab has the page's title, no colour tag and no unsaved changes; it is kept in `desktop.json` with the other tabs, comes back at the next launch, and can be duplicated, moved to another window, closed and reopened like any tab. While it is shown, the menu bar's commands go to the chart tab that was shown before it in that window, and a symbol clicked on the page shows there. No page is built yet, so nothing opens one for now.
+
 ### Theme, launch at login and proxy
 
 These three are the desktop app's own. The browser version and the page at `/app` have none of them.
@@ -380,6 +394,8 @@ The page needs a browser with WebAssembly and WebGL. It loads about 5.9 MB once;
 - If the server stops, the page says it couldn't save and keeps trying. Once the server is back, the change is saved and a chart that couldn't load meanwhile loads.
 - If the saved state can't be read when the page starts, the page says so and saves nothing, so your file stays as it was.
 - The main menu's "Classic version" opens today's version in the same tab.
+- Pages that aren't the chart have their own addresses under `/app`, TradingView's paths: `/app/screener/`, `/app/heatmap/stock/`, `/app/news-flow/`, `/app/symbols/NASDAQ-AAPL/financials-overview/`. Opening one is a step in the browser's history, so Back returns to the chart. None of them is built yet: an address under `/app` that has no page says so and offers the chart.
+- Notifications and sounds: when the desktop app runs on the same computer as the page, it tells about alerts and fills itself and the page stays quiet. A page whose server runs without the desktop app, or a page opened from another computer, tells you itself: it asks once for the browser's permission to notify, the first time something wants to, and plays TradeCraft's sounds. A browser plays no sound before your first click or key on the page; the first sound waits for it, and the page says so once.
 
 ### What it can't do yet
 

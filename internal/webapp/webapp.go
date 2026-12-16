@@ -92,7 +92,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch name := r.URL.Path; {
-	case name == "/app" || name == "/app/" || chartPage(name):
+	case name == "/app" || name == "/app/" || chartPage(name) || pagePath(name):
 		h.file(w, r, "index.html", "text/html; charset=utf-8")
 	case name == "/app/app.wasm":
 		h.program(w, r)
@@ -111,6 +111,30 @@ func chartPage(path string) bool {
 		return false
 	}
 	return layouts.ValidID(strings.TrimSuffix(id, "/"))
+}
+
+// pagePath is whether path is the address of a page that isn't the chart, /app/screener/ or
+// /app/symbols/NASDAQ-AAPL/financials-overview/ (stage 4's overview, decision 2): up to five parts of
+// letters, digits, "-" and "_", the first of which isn't "chart". The page itself shows the page at its
+// address, or says that there is none, so an address of a later version is the page too.
+func pagePath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/app/")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSuffix(rest, "/")
+	parts := strings.Split(rest, "/")
+	if rest == "" || len(parts) > 5 || parts[0] == "chart" {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || len(p) > 64 || strings.ContainsFunc(p, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func notFound(w http.ResponseWriter) {

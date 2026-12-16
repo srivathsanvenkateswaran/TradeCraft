@@ -174,7 +174,9 @@ func TestNothingElseIsServed(t *testing.T) {
 	if w := get(h, "/app/build.json"); w.Code != 200 || w.Body.String() != `{"go":"go1.27"}` || w.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("/app/build.json: %d %q", w.Code, w.Body.String())
 	}
-	for _, target := range []string{"/app/../web/index.html", "/app/gen/main.go", "/app/x", "/app/app.wasm.gz", "/app/index.html",
+	// "/app/x" was here until stage 4: a word under /app is a page's address now, which the page itself
+	// answers (TestTheServerServesPageAddresses).
+	for _, target := range []string{"/app/../web/index.html", "/app/gen/main.go", "/app/app.wasm.gz", "/app/index.html",
 		"/app/boot.js/", "/application", "/app/%2e%2e/index.html", "/app//boot.js"} {
 		r := httptest.NewRequest("GET", "/app", nil)
 		r.URL.Path = strings.ReplaceAll(target, "%2e", ".") // as a server gives it: not cleaned
