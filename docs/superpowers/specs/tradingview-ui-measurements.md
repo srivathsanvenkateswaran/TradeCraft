@@ -3451,6 +3451,33 @@ confirmed against TradingView Desktop, signed in.
 | Legend marks and buttons | Marks 18 high after the title, on a tint of 15 % (light) or 20 % (dark); buttons 22 high after the values | section 32.1's pill; the buttons need an account |
 | A toast for an event | In the shown tab of the window that had the keyboard last, and in no other | not measured |
 
+## 38. Settings › Data and freshness on screen (stage 4's PR 12, 2026-12-16)
+
+This pull request measured nothing: its worker was not to use TradingView's apps or the owner's account. Settings › Data
+is TradeCraft's own screen, which TradingView has none of, drawn in the measured style of its Settings dialog
+(section 23); the freshness pill, the watchlist's letter, the market's item and ADJ follow sections 6.1, 9 and 32.1
+where they have a number. Everything else below is a proposal (P), in the code's comments too.
+
+### 38.1 Settings › Data
+
+| Part | What it is | From |
+|---|---|---|
+| The section | "Data", last in the sections' column, with an icon of ours (a cylinder in the 28 box); listed only where the binary wires the keys | section 23.3's tabs; (P) for the place, after TradingView's own |
+| Headings | US STOCKS, INDIA, FOREX, CRYPTO, FUNDAMENTALS AND ECONOMICS, STORED HISTORY, NETWORK: 11 sp capitals in a row of 32, a blank row of 16 between two parts | section 23.4 |
+| A provider's row | its name 14 sp semi-bold in a line of 28, at the right a dot of 8 and the state's words in 13 sp; under it what the key adds in the hints' 13 sp; 20 between two providers | (P); the hint's text is section 23.4's |
+| The state's dot | the up colour for Works and a login that holds, the down colour for Refused, #f7a600 for Expired, Resting and Not tested, a ring in the muted colour for Not set and while something is under way | (P); the amber is the header's status dot's |
+| A field's row | 50 high: the label at the left in 14 sp, wrapped before the control, and a field or a select 240 wide and 34 high at the section's right edge | section 23.4's row and controls; (P) for the 240 and the right edge |
+| A key's field | shows the stored key masked as its placeholder; what is typed is drawn as dots and isn't copied or cut | (P), as a browser's password field |
+| Buttons | the dialog's 34 high buttons in a row of 50, 8 apart: Save (the main button's fill) while something is typed or no key is set, else Test; Remove; for a daily login Log in, Log in again or Finish login | section 23.5's buttons; (P) for which show when |
+| Remove | asks in the row itself, "Remove Tiingo's key from this computer, and the data it fetched?" with Remove in the down colour and Keep | (P) |
+| "Get a free key ↗" | a 28 high outlined button under what the key adds, while no key is set | (P) |
+| The quota | "312 of 1,000 today" in 13 sp over a bar 4 high with corners 2, the accent colour on the border colour, amber from 90 % | (P) |
+| Notes | the personal-use note, the shared-limits note, the provider's attribution and the SEC's sentence in the hints' 13 sp | section 23.4's hint |
+| A paired page | the same rows without a field or a button: a set field's label and masked value in a line of 28, and a sentence at the top that keys are added on the host | data design, "The web page never holds a key" |
+| Stored history | "Keep up to (2) GB", the dialog's number field of 100 with its unit 9 after it; taken at Ok, as the number of bars is | section 23.4's number; (P) for the row |
+| Network | the pairing code in 14 sp semi-bold with "until 14:05" 12 after it; each paired browser's name over when it was last seen, with a 28 high Revoke at the right, in a row of 50 | (P) |
+| The sections' column | stays where it is while a long section scrolls in the card | section 23.2 ("the section scrolls inside it") |
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.
