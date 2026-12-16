@@ -3594,6 +3594,35 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
 | A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol. On a browser paired from another machine no link: the line ends ". A key for Upstox is added on the computer TradeCraft runs on." | 14.2 for the card; (P) for the words and the link |
 
+## 41. The watchlist's details, flags, sections and menus (stage 4's PR 13, 2026-12-16)
+
+This pull request measured nothing: its worker was not to use TradingView's apps or the owner's account. What it
+puts on screen follows sections 6.1, 6.2, 6.4, 6.5 and 32.8 where they have a number, and these proposals where they
+don't; each is (P) in the code's comments too. [A4] (flags, sections and the list menu signed in, the list's file)
+and TM1's details rows will confirm or overturn them.
+
+| Part | What it is | From |
+|---|---|---|
+| The split handle | 5 high, `ns-resize`, the page's colour; at 378 of a panel of 758 and at that share of any other; the details keep 148 at least (the head and 100), the list its head, titles and two rows | 6.4 for 5, the cursor and 378; (P) for the share and the limits |
+| Collapsing the details | a button of 38 in the details' head, at the + button's place, a chevron down ("Collapse details") and up ("Show details"); collapsed, only the head of 48 shows and nothing is asked | (P): TradingView's head has three buttons that weren't opened |
+| The details' column | 16 in; the name · exchange 12/22, the type 12/17 #8c8c8c, sector · industry 12/17 #9c9c9c, a gap of 8, the price 600 28/36 with the currency 12/16 4 after it, the change 600 16/24 ("+1.25  +0.66%", up #22ab94, down the theme's), the session 13/18 | 6.4 and 32.8 for the sizes; (P) for the gap and the change's two spaces |
+| The session's words | "Market open" #089981, "Pre-market" #fb8c00, "Post-market" #2962ff, "Market closed" #8c8c8c (also on a holiday), from the market's tables now, as the legend's market item | 6.4, 32.8 for the first two; (P) for the others |
+| Volume | Volume and Avg. volume (30D) side by side, labels 12/16 muted over values 13/18; 51.23M from a million, 18.25K from a thousand | 6.4 for the type; (P) for the K |
+| Key stats | "Key stats" 600 13/17, then a row of 24 for each figure the source has: the name 13/18 at the left, the value 600 at the right | 32.8 |
+| Headlines | "News" 600 13/17; up to three rows of the title 600 13/18 over "Source · 2 hours ago" 12/16 muted, 8 apart, the row's fill under the pointer with radius 6; "More news" 21 high, 12/17, accent, centred | 32.8 for "More …" buttons; (P) for the rows. A click opens the publisher's page (decision 19), not TradingView's News view |
+| Seasonals | "Seasonals" 600 13/17, the last three years' names (accent, #ff9800, #9c27b0, newest first) and "Average" in 12/20, a chart 120 high of their paths and the average's (muted), a zero line; a click on the chart shows a table of the months, 20 a row: the month, its average change (coloured) and "N% up" | 32.8 confirms the section and the three years; (P) for the rest. Its bars are asked for once the section comes into view after the figures came |
+| A missing section | the kit's missing view, 120 high, with what is missing, why, and a link to the key that would fill it | the data design's "Missing data" |
+| The row menu | 252 wide at the pointer, rows of 32: Flag/Unflag X ⌥↵ · Flag colour › · a line · Add X to watchlist › · Add X to compare · (PR 8's Add alert on X…) · a line · Add section… · Add symbol. Submenus 180 wide at least | 6.2 for the rows; (P) for the colours as a submenu, where TradingView has a row of seven discs, and the 180 |
+| The flag colours | Red #f23645, Orange #ff9800, Green #089981, Blue #2962ff, Purple #9c27b0, Cyan #00bcd4, Pink #e91e63, in TradingView's order; ⌥↵ flags in the colour picked last, red at first | (P): signed in only |
+| The flag's mark | our flag icon filled in its colour, 12 square, 2 from the row's left, in the middle of the row | (P): the titles' 12 × 13 sort-by-flag mark is the only size seen (6.4) |
+| Selected rows | ⌘ (Ctrl) and a click selects or deselects a row, ⇧ and a click the rows from the last clicked; their fill is a selected row's (#142e61 / #bbd9fb); a right-clicked row has it while its menu is open; a plain click selects none | 6.1 for the fill; (P) for the keys |
+| Flagged lists | "Red list" and so on in the list menu after the lists, with the colour's swatch, for each colour that has a flag; the remove button there takes the flag off; not kept | (P) |
+| A section's heading | a row of 30 with a line on top, a chevron in an 18 box at 16 (#808080), down while open and right while collapsed, the name at 42 in 11/16 capitals, muted; it stays at the top while its rows scroll; collapsing isn't kept | 6.4 for the chevron, 42 and the type; (P) for 30, where TradingView's is 37 (36 stuck), and for collapsing |
+| The list menu | Make a copy… · Rename · Add section… · Clear list · Delete list · a line · Create new list… · Upload list… · Export list… · a line · the lists · flagged lists · All lists | 6.4's order for the first; (P) for Export's place |
+| The list's file | comma-separated entries, `###NAME` for a section, named `<list>.txt`; an upload is a new list named after the file, numbered when the name is taken; a symbol that doesn't resolve is kept as written | (P) until TM2 |
+| Sorted lists | show no sections: the list's symbols sorted together | (P) |
+| Live prices of the rows | a Binance symbol's 24-hour ticker stream, every other symbol in one request every 5 s for all subscribers; gathered for 250 ms | the plan's T77; (P) for the 250 |
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.
