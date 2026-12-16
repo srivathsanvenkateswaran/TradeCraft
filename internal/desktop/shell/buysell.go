@@ -31,7 +31,7 @@ func init() {
 	}
 }
 
-// The buttons' colours, as measured on TradingView Desktop in the dark theme (measurements 46.2): Sell's red
+// The buttons' colours, as measured on TradingView Desktop in the dark theme (measurements 47.2): Sell's red
 // and Buy's blue, not the candles' green. The light theme's weren't seen and are the same (P).
 var (
 	buySellSell = theme.Hex("#f23645")

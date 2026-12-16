@@ -24,7 +24,7 @@ import (
 // whether TradingView keeps it). An empty section's heading stays. A row dragged onto a section's rows goes
 // among them, and onto its heading's lower half to its top (6.5).
 //
-// The heading is 36 high over rows of 30, as tradingview.com's (6.4) and TradingView Desktop's (46.4) is: a line
+// The heading is 36 high over rows of 30, as tradingview.com's (6.4) and TradingView Desktop's (47.4) is: a line
 // of 1, 6 of room, then 30 with the chevron and the name in their middle, the last pixel of which is the next
 // row's line. All lists' headings are as high.
 //
@@ -36,7 +36,7 @@ const (
 	wlSectionChevron = 16 // the chevron's box starts here
 	wlSectionName    = 42 // and the name here
 	wlSectionIcon    = 18 // the chevron's box
-	wlSectionHeight  = 36 // the heading in the list (46.4)
+	wlSectionHeight  = 36 // the heading in the list (47.4)
 	wlSectionInner   = 30 // the part the chevron and the name are in the middle of, which ends 1 under the heading
 )
 

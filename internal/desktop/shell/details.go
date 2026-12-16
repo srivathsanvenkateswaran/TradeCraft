@@ -64,7 +64,7 @@ const (
 	detailsButton  = 38 // the head's button (6.4: three of 38)
 	detailsGap     = 16 // between two parts of the column (P)
 	detailsStatRow = 24 // a key stat's row (32.8: 24 apart)
-	// As measured on TradingView Desktop (46.3): the session's icon, and the volume bar, 6 high with round
+	// As measured on TradingView Desktop (47.3): the session's icon, and the volume bar, 6 high with round
 	// ends, 4 under the values and 4 over what follows.
 	detailsSessionIcon  = 18
 	detailsVolumeBarH   = 6
@@ -86,7 +86,7 @@ const (
 	detailsMoreNews     = "More news"
 )
 
-// The volume's labels and bar, as measured on TradingView Desktop in the dark theme (46.3): the labels #707070
+// The volume's labels and bar, as measured on TradingView Desktop in the dark theme (47.3): the labels #707070
 // (section 6.4 has #8c8c8c for the light theme), the bar #26c6da with the day's part #3179f5. The bar's light
 // colours weren't seen and are the same (P).
 var (
@@ -582,7 +582,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 	if ok {
 		last := watch.FormatPrice(price)
 		w := s.detailsBig(gtx, x, y, last, 28, font.SemiBold, th.Text, 36).X
-		// After the price, two lines of 16: the data's letter over the currency (46.3).
+		// After the price, two lines of 16: the data's letter over the currency (47.3).
 		cx := x + w + dp(4)
 		if letter, show := pages.FreshMark(fresh); show {
 			s.detailsLine(gtx, cx, y, letter, kit.Small, theme.Hex("#ff9800"), 16)
@@ -598,14 +598,14 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		case chg < 0 || chg == 0 && pct < 0:
 			col = th.Down
 		}
-		// The amount and the percent, 8 apart (46.3).
+		// The amount and the percent, 8 apart (47.3).
 		cw := s.detailsBig(gtx, x, y, detailsMinus(watch.FormatChangeAs(chg, last)), 16, font.SemiBold, col, 24).X
 		s.detailsBig(gtx, x+cw+dp(8), y, detailsMinus(watch.FormatPct(pct)), 16, font.SemiBold, col, 24)
 		y += dp(24)
 	}
 	// The session, as the market's tables say now: the legend's market item's (marketstatus.go).
 	if st, _ := s.statusFor(sym, s.cfg.Now()); detailsSessionWords[st].word != "" {
-		// The market item's icon in a box of 18, then the words (46.3).
+		// The market item's icon in a box of 18, then the words (47.3).
 		w := detailsSessionWords[st]
 		if ic := marketLooks[st].icon; ic != nil {
 			t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
@@ -626,7 +626,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 	}
 
 	// Volume at the left and Avg. volume (30D) at the right edge, each over its value, and under them a bar
-	// of how the volume compares with the average (46.3). Then the key stats.
+	// of how the volume compares with the average (47.3). Then the key stats.
 	p.volumeBar = image.Rectangle{}
 	if d.Volume != 0 || d.AvgVolume30 != 0 {
 		y += dp(detailsGap)
@@ -713,7 +713,7 @@ func detailsTypeWord(t string) string {
 }
 
 // detailsVolume is a volume in the pane: "51.23 M" from a million up, with TradingView's narrow space before the
-// letter (46.3: "117.29 M"), "18.25 K" from a thousand, the number below (P for the K).
+// letter (47.3: "117.29 M"), "18.25 K" from a thousand, the number below (P for the K).
 func detailsVolume(v float64) string {
 	switch a := math.Abs(v); {
 	case a >= 1e6:
@@ -729,7 +729,7 @@ func detailsVolume(v float64) string {
 }
 
 // detailsVolumeShare is how much of the volume bar is the day's volume: its share of the volume and the
-// average together, as TradingView's is (46.3: 66.6 of 268 for 117.29 M and an average of 354.46 M).
+// average together, as TradingView's is (47.3: 66.6 of 268 for 117.29 M and an average of 354.46 M).
 func detailsVolumeShare(volume, avg float64) float64 {
 	if volume <= 0 {
 		return 0

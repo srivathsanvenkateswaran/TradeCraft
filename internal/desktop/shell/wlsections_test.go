@@ -68,7 +68,7 @@ func TestAddSectionAsksItsName(t *testing.T) {
 
 // A section's heading has a chevron at 16 and its name in capitals at 42, and stays at the top while its rows
 // scroll under it (6.4). It is 36 high where a row is 30, as measured on tradingview.com (6.4) and on TradingView
-// Desktop (46.4): a line, 6 of room, then the chevron and the name in the middle of 30, whose last pixel is the
+// Desktop (47.4): a line, 6 of room, then the chevron and the name in the middle of 30, whose last pixel is the
 // next row's line.
 func TestTheSectionHeading(t *testing.T) {
 	var syms []string

@@ -10,7 +10,7 @@ import (
 
 // Buy and Sell are two buttons in the chart's status line, each with the last price, while Settings ›
 // Trading's Buy/sell buttons is on (its start). A click opens the ticket on that side; with One-click
-// trading it places a market order at once. Sell is red and Buy blue, TradingView Desktop's (measurements 46.2).
+// trading it places a market order at once. Sell is red and Buy blue, TradingView Desktop's (measurements 47.2).
 func TestBuySellButtonsInTheStatusLine(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)

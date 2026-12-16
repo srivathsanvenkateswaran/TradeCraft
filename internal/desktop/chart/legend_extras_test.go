@@ -71,7 +71,7 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 			last = max(last, d.r.Max.X)
 		}
 	}
-	// TradingView Desktop's buttons (measurements 46.2): 4 under the values' line, 34 high, the first where the
+	// TradingView Desktop's buttons (measurements 47.2): 4 under the values' line, 34 high, the first where the
 	// title's text starts, the next 8 after it.
 	sell, buy := extraHit(t, c, "sell"), extraHit(t, c, "buy")
 	px := c.last.px
@@ -175,7 +175,7 @@ func TestTheSameTradeMarksBuildNoBody(t *testing.T) {
 	}
 }
 
-// The rows under the symbol's start 4 under the buttons, as TradingView Desktop's do (measurements 46.2), and
+// The rows under the symbol's start 4 under the buttons, as TradingView Desktop's do (measurements 47.2), and
 // without buttons where they always did.
 func TestLegendRowsStartUnderTheButtons(t *testing.T) {
 	c, m := legendMouse(emaStudy(2000))
