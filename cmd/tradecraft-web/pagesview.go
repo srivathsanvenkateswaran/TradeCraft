@@ -145,6 +145,13 @@ func (v *pageView) layout(gtx layout.Context) bool {
 		content = content.Disabled()
 	}
 	v.pg.Layout(content)
+	// A page whose own address changed, a symbol's page that learned its exchange, has the new one in the
+	// address bar, in the history's entry it is on: Back has no extra step.
+	if a := pages.Clean(v.pg.Addr()); a != v.addr && pages.Known(a) {
+		v.router.Popped(webclient.PagePath(a))
+		v.addr = v.router.Page()
+		showAddress(v.window, webclient.PagePath(a))
+	}
 	v.host.Layout(gtx, v.th)
 	return true
 }

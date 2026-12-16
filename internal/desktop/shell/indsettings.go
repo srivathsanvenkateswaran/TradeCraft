@@ -208,6 +208,12 @@ func (s *Shell) indicatorDef(id string) (ta.Def, bool) {
 	st.defsMu.Lock()
 	defer st.defsMu.Unlock()
 	d, ok := st.defs[id]
+	if !ok {
+		// A study of a registered kind has its kind's definition: a financial figure's period is its input.
+		if k, found := studyKindOf(id); found {
+			return kindDef(k, kindIndicator(id, nil)), true
+		}
+	}
 	return d, ok
 }
 

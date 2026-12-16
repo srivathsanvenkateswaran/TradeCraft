@@ -93,21 +93,27 @@ func (s *Shell) layoutHeadlines(gtx layout.Context, y, width int) int {
 		t.Pop()
 		y += h + dp(headlineGap)
 	}
-	// More news, in the middle.
-	a := &p.more
-	a.Label = detailsMoreNews
-	mw := th.Measure(gtx, detailsMoreNews, kit.Small).X + dp(16)
+	return y - top + s.detailsMore(gtx, y, width, &p.more, detailsMoreNews)
+}
+
+// detailsMore draws a "More …" link of the details in the middle of the column at y (32.8: 21 high, 12/17),
+// with a over it, and returns its height.
+func (s *Shell) detailsMore(gtx layout.Context, y, width int, a *kit.Area, label string) int {
+	th := s.th
+	dp := gtx.Dp
+	a.Label = label
+	mw := th.Measure(gtx, label, kit.Small).X + dp(16)
 	box := image.Rect((width-mw)/2, y, (width+mw)/2, y+dp(headlineMore))
 	if a.Hovered() {
 		kit.Fill(gtx, box, dp(4), th.Hover)
 	}
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(width, 1<<20)}
-	s.detailsBig(lgtx, box.Min.X+dp(8), y, detailsMoreNews, unit.Sp(12), th.SmallWeight, th.Accent, headlineMore)
+	s.detailsBig(lgtx, box.Min.X+dp(8), y, label, unit.Sp(12), th.SmallWeight, th.Accent, headlineMore)
 	t := op.Offset(box.Min).Push(gtx.Ops)
 	cl := clip.Rect{Max: box.Size()}.Push(gtx.Ops)
 	a.Layout(gtx, th, box.Size(), 4)
 	cl.Pop()
 	t.Pop()
-	return y + dp(headlineMore) - top
+	return dp(headlineMore)
 }

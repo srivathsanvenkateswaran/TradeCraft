@@ -25,8 +25,12 @@ type pickerSource struct {
 	builtin bool
 }
 
-// pickerItem is a row of a registered source.
-type pickerItem struct{ ID, Name string }
+// pickerItem is a row of a registered source. Heading is a heading among the source's rows, shown while
+// nothing is searched for: a statement over its figures.
+type pickerItem struct {
+	ID, Name string
+	Heading  bool
+}
 
 // pickerSources is the sources, in their order: the groups are in the order of their first source.
 var pickerSources = registry[pickerSource]{what: "Indicators dialog source"}
@@ -79,6 +83,12 @@ func (s *Shell) sourceRows(query string) []pickerRow {
 		}
 		var found []pickerRow
 		for _, it := range src.Items(s) {
+			if it.Heading {
+				if query == "" {
+					found = append(found, pickerRow{heading: strings.ToUpper(it.Name)})
+				}
+				continue
+			}
 			row := pickerRow{src: src.ID}
 			row.def.ID, row.def.Name = it.ID, it.Name
 			if query != "" {

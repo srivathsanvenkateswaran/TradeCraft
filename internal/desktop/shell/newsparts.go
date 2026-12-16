@@ -7,6 +7,7 @@ import "sync"
 type newsParts struct {
 	cal calendarsPage
 	ev  chartEvents
+	fin finParts
 }
 
 var newsStates sync.Map // *Shell to *newsParts
@@ -35,4 +36,5 @@ func init() {
 func (p *newsParts) close() {
 	p.cal.loads.Stop()
 	p.ev.close()
+	p.fin.loads.Stop()
 }

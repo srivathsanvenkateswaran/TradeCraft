@@ -625,6 +625,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 			s.detailsLine(gtx, width-x-vw, y, v, kit.Emphasis, th.Text, detailsStatRow)
 			y += dp(detailsStatRow)
 		}
+		y += dp(headlineGap) + s.finDetailsLink(gtx, y+dp(headlineGap), width) // More financials (financials.go)
 	}
 
 	// The headlines.
