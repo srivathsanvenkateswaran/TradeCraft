@@ -867,3 +867,27 @@ func TestTheNetworkPartOfAnAppThatAnswersItsOwnMachine(t *testing.T) {
 		t.Error("the browser has no Revoke button")
 	}
 }
+
+// A key that was typed and not saved doesn't wait in its field for the next time the dialog opens.
+func TestATypedKeyIsForgottenWhenTheDialogCloses(t *testing.T) {
+	src := someSources()
+	ts := dataShell(t, src, nil)
+	r := ts.showRow(t, "finnhub")
+	typeAt(t, ts, r, "API key", "fk-secret-123456")
+	if got := ts.sources.byID["finnhub"].fields[0].text.Text(); got != "fk-secret-123456" {
+		t.Fatalf("the field holds %q", got)
+	}
+	press(t, ts.w, "Cancel")
+	ts.w.Frame()
+	if got := ts.sources.byID["finnhub"].fields[0].text.Text(); got != "" {
+		t.Errorf("after Cancel the field still holds %q", got)
+	}
+	ts.openSettingsOn(dataSection)
+	ts.settleData(t)
+	if got := ts.sources.byID["finnhub"].fields[0].text.Text(); got != "" {
+		t.Errorf("the dialog opened again with %q in the field", got)
+	}
+	if n := len(src.called("set")); n != 0 {
+		t.Errorf("a key that wasn't saved was set %d times", n)
+	}
+}

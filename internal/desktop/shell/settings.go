@@ -263,6 +263,13 @@ func (s *Shell) chartSettingsClosed() {
 		return
 	}
 	d.previewing = false
+	defer func() {
+		for _, sec := range d.sections {
+			if sec.Closed != nil {
+				sec.Closed(s)
+			}
+		}
+	}()
 	if d.cancelled {
 		s.sync()
 		return

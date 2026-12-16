@@ -195,7 +195,8 @@ func init() {
 		Layout: func(s *Shell, gtx layout.Context, _ *chartSettingsDialog) layout.Dimensions {
 			return s.sources.layout(s, gtx)
 		},
-		Dirty: func(s *Shell) bool { _, ok := s.sources.storeSize(); return ok },
+		Closed: func(s *Shell) { s.sources.forget() },
+		Dirty:  func(s *Shell) bool { _, ok := s.sources.storeSize(); return ok },
 		Apply: func(s *Shell, st *state.State) {
 			if gb, ok := s.sources.storeSize(); ok {
 				if st.Settings == nil {
@@ -228,6 +229,16 @@ func (d *dataSettings) open(s *Shell) {
 	})
 	d.storeGB = kit.TextField{Numeric: true, Width: settingsNumber}
 	d.storeGB.SetText(strconv.FormatFloat(d.storeWas, 'f', -1, 64))
+}
+
+// forget empties every field of a key, a code or a pasted address, and closes the rows' questions: what was
+// typed and not saved doesn't outlive the dialog.
+func (d *dataSettings) forget() {
+	for _, r := range d.byID {
+		r.clear()
+		r.code.SetText("")
+		r.asking, r.err = false, ""
+	}
 }
 
 // storeSize is the size in the field when it is one and differs from what the state has.
@@ -642,6 +653,10 @@ func (d *dataSettings) layout(s *Shell, gtx layout.Context) layout.Dimensions {
 	}
 	now := s.cfg.Now()
 	d.poll(s, gtx)
+	if d.err != "" {
+		c.text("The keys couldn't be read again: "+d.err, kit.Body, th.Down)
+		c.gap(dataLineGap)
+	}
 	if !d.host {
 		c.text(keysOnHostNote, kit.Body, th.Muted)
 		c.gap(settingsBreak)

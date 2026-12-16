@@ -25,6 +25,9 @@ type settingsSection struct {
 	// section's Apply runs in the dialog's one update. Cancel calls neither.
 	Dirty func(s *Shell) bool
 	Apply func(s *Shell, st *state.State)
+	// Closed is called when the dialog has closed, however it did, after the Apply of an Ok: for a section
+	// to drop what was typed and not kept, as the Data section does a key. Nil is nothing to do.
+	Closed func(s *Shell)
 }
 
 // settingsSections is the registered sections, in their order.
