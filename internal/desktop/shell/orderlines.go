@@ -169,20 +169,16 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 			}
 			l.Dash = bracketDash
 			l.Label = name + " " + qtyText(o.Qty)
-			// What it gains or loses: from the position's entry, or from its waiting entry order's price.
-			entry, signed, ok := pos.Avg, pos.Qty, pos.Qty != 0
-			if o.Parent != "" {
-				ok = false
-				for j := range a.Orders {
-					if p := &a.Orders[j]; p.ID == o.Parent && p.Price != nil {
-						entry, signed, ok = *p.Price, p.Qty, true
-						if p.Side == paper.Sell {
-							signed = -p.Qty
-						}
+			// What it gains or loses: from its waiting entry order's price, or, once that has filled or
+			// for a market order's bracket, from the position's entry.
+			entry, signed, ok := pos.Avg, math.Copysign(o.Qty, pos.Qty), pos.Qty != 0
+			for j := range a.Orders {
+				if p := &a.Orders[j]; o.Parent != "" && p.ID == o.Parent && p.Price != nil {
+					entry, signed, ok = *p.Price, p.Qty, true
+					if p.Side == paper.Sell {
+						signed = -p.Qty
 					}
 				}
-			} else if ok {
-				signed = math.Copysign(o.Qty, pos.Qty)
 			}
 			if set.pnl && set.pnlBracketsOn && ok {
 				l.Label += "  " + pnlText(set.pnlBrackets, entry, price, signed, tick)

@@ -14,6 +14,7 @@ import (
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/paper"
+	"tradecraft/internal/series"
 )
 
 // lineByID is the order line with the id among lines.
@@ -100,6 +101,31 @@ func TestBracketLines(t *testing.T) {
 	}
 	if tp.Label != "TP 2  +40.00" || sl.Label != "SL 2  −20.00" || tp.Color != ts.th.Up || sl.Color != ts.th.Down {
 		t.Errorf("their labels are %q and %q in %v and %v", tp.Label, sl.Label, tp.Color, sl.Color)
+	}
+	// The brackets of an entry that still waits count from its price; once it has filled, from the position.
+	ft2 := newTradingFake()
+	ft2.price(btc, 100)
+	must(t)(ft2.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Sell, Type: paper.Limit, Price: fp(110), Qty: 3,
+		Bracket: paper.Bracket{TakeProfit: fp(104), StopLoss: fp(112)}}))
+	ts2 := tradeShell(t, btcChart+`}`, ft2)
+	ft2.price(btc, 100)
+	labels := func() (tp, sl string) {
+		lines := ts2.orderLines(ts2.cur())
+		return lineByID(t, lines, orderLineID(ft2.orderID("take profit"))).Label, lineByID(t, lines, orderLineID(ft2.orderID("stop loss"))).Label
+	}
+	if tp, sl := labels(); tp != "TP 3  +18.00" || sl != "SL 3  −6.00" {
+		t.Errorf("the waiting entry's brackets are labelled %q and %q", tp, sl)
+	}
+	ft2.mu.Lock()
+	ex := ft2.acct.OnPrice(btc, 111, ft2.now, series.Freshness{})
+	a := *ft2.acct.Clone()
+	ft2.mu.Unlock()
+	if len(ex) != 1 {
+		t.Fatalf("the entry didn't fill: %+v", ex)
+	}
+	ts2.setAccount(a)
+	if tp, sl := labels(); tp != "TP 3  +18.00" || sl != "SL 3  −6.00" {
+		t.Errorf("after the entry filled its brackets are labelled %q and %q", tp, sl)
 	}
 }
 
