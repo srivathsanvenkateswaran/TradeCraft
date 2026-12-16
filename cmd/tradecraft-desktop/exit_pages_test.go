@@ -18,44 +18,6 @@ import (
 	"tradecraft/internal/state"
 )
 
-// offlineMarket is a market without a network: every answer is empty and says that the tests' desktop has
-// no market data. Every test's desktop has it, through offlineData, so that no panel and no page of a test
-// asks Nasdaq, Yahoo, Binance or CoinGecko.
-type offlineMarket struct{}
-
-var offlineMissing = &market.Missing{What: "Market data", Why: "This desktop is a test's, without a network."}
-
-func (offlineData) market() market.Source { return offlineMarket{} }
-
-func (offlineMarket) Details(context.Context, string) (market.Details, error) {
-	return market.Details{Missing: offlineMissing}, nil
-}
-func (offlineMarket) News(context.Context, market.NewsQuery) (market.NewsPage, error) {
-	return market.NewsPage{Items: []market.NewsItem{}, Missing: offlineMissing}, nil
-}
-func (offlineMarket) Calendar(context.Context, market.CalendarQuery) (market.CalendarPage, error) {
-	return market.CalendarPage{Missing: offlineMissing}, nil
-}
-func (offlineMarket) Screen(context.Context, market.ScreenQuery) (market.ScreenPage, error) {
-	return market.ScreenPage{Columns: []market.Column{}, Rows: []market.ScreenRow{}, Missing: offlineMissing}, nil
-}
-func (offlineMarket) Heatmap(context.Context, market.HeatmapQuery) (market.HeatmapPage, error) {
-	return market.HeatmapPage{Tiles: []market.HeatTile{}, Missing: offlineMissing}, nil
-}
-func (offlineMarket) Metrics(context.Context, string) ([]market.Metric, error) { return nil, nil }
-func (offlineMarket) MetricSeries(context.Context, string, string, string) (market.MetricSeries, error) {
-	return market.MetricSeries{}, nil
-}
-func (offlineMarket) Financials(context.Context, string, string) (market.Financials, error) {
-	return market.Financials{Missing: offlineMissing}, nil
-}
-func (offlineMarket) Events(context.Context, string, int64, int64, []market.EventKind) ([]market.ChartEvent, error) {
-	return nil, nil
-}
-func (offlineMarket) Dividends(context.Context, string) ([]market.ChartEvent, error) {
-	return nil, nil
-}
-
 // pagesMarket is offlineMarket with a screener and heatmaps in memory.
 type pagesMarket struct {
 	offlineMarket
@@ -141,8 +103,8 @@ func TestATestsDesktopHasNoRealMarket(t *testing.T) {
 	if _, ok := d.srv.Market().(offlineMarket); !ok {
 		t.Fatalf("the test's desktop reads %T", d.srv.Market())
 	}
-	if m := marketOf(struct{}{}); m != nil {
-		t.Errorf("data without a market brought %T", m)
+	if m := marketOf(struct{}{}); m != marketSource {
+		t.Errorf("data without a market brought %T, not the tests' own", m)
 	}
 }
 

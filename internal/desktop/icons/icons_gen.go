@@ -222,6 +222,15 @@ var (
 		9, 10.3431, 10.3431, 9, 12, 9,
 		13.6569, 9, 15, 10.3431, 15, 12,
 	}}
+	Flag = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLLZ", coords: []float32{
+		5.5, 3.5,
+		5.5, 20.5,
+		5.5, 3.5,
+		18.5, 3.5,
+		15, 8,
+		18.5, 12.5,
+		5.5, 12.5,
+	}}
 	Gear = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMCCCCZMLMLMLMLMLMLMLML", coords: []float32{
 		20.5, 14,
 		20.5, 17.5899, 17.5899, 20.5, 14, 20.5,
@@ -2523,6 +2532,7 @@ var all = []struct {
 	{"Eraser", Eraser},
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},
+	{"Flag", Flag},
 	{"Gear", Gear},
 	{"Globe", Globe},
 	{"Grid12", Grid12},

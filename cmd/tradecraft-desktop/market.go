@@ -21,11 +21,11 @@ func (h hostMarket) Screen(ctx context.Context, q market.ScreenQuery) (market.Sc
 	return h.Source.Screen(providers.ForHost(ctx), q)
 }
 
-// marketOf is the market that data brings for the server, nil for the server's own: a test's data without a
-// network has one, so that no panel or page of a test's desktop asks a real source.
+// marketOf is the market that data brings for the server, marketSource when it brings none: a test's data
+// can bring its own screener and heatmaps.
 func marketOf(data any) market.Source {
 	if m, ok := data.(interface{ market() market.Source }); ok {
 		return m.market()
 	}
-	return nil
+	return marketSource
 }

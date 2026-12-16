@@ -32,6 +32,7 @@ import (
 	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/hub"
 	"tradecraft/internal/instance"
+	"tradecraft/internal/market"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
@@ -54,6 +55,10 @@ var (
 // liveOptions is what the hub of the live streams asks the world outside with: nil dials real sockets and
 // asks the providers. Tests give fakes.
 var liveOptions *hub.Options
+
+// marketSource is every panel's data, the shells' details among them: nil is the server's own
+// marketinfo.Local, which asks the providers. Tests give a fake.
+var marketSource market.Source
 
 // runShell opens the app's window on the data folder, as the folder's only writer, with the server in the
 // same process. A second launch on the folder brings the first one's window forward and returns nil; a launch

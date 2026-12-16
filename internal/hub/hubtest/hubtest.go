@@ -228,6 +228,21 @@ func (f *Binance) Push(stream string, t int64, c float64, e int64) int {
 	return n
 }
 
+// PushData sends data, a message's "data" as Binance has it, on every open connection that carries stream,
+// and says how many did: a 24-hour ticker's, say.
+func (f *Binance) PushData(stream, data string) int {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	n := 0
+	for _, conn := range f.Conns {
+		if conn.Subs[stream] && !conn.IsClosed() {
+			conn.sendLocked([]byte(fmt.Sprintf(`{"stream":%q,"data":%s}`, stream, data)))
+			n++
+		}
+	}
+	return n
+}
+
 // open is the connections that aren't closed.
 func (f *Binance) Open() []*Conn {
 	f.Mu.Lock()

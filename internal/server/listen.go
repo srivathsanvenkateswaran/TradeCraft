@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -40,26 +41,42 @@ func LocalURL(host string, port int) string {
 	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
-// OpenBrowser opens url in the system's browser. It doesn't wait for the browser, which isn't given the keys that
+// OpenBrowser opens url in the system's browser when it is a web address (http or https, with a host and no
+// user), and does nothing otherwise. It doesn't wait for the browser, which isn't given the keys that
 // TradeCraft has from its environment.
 func OpenBrowser(url string) {
-	if cmd := browser(url); cmd.Start() == nil {
+	if cmd := browser(url); cmd != nil && cmd.Start() == nil {
 		go cmd.Wait() // so that it doesn't stay a zombie
 	}
 }
 
+// browser is the command that opens url on this system, nil for an address that isn't a web page's.
 func browser(url string) *exec.Cmd {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", `""`, url)
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
+	argv := browserArgs(runtime.GOOS, url)
+	if argv == nil {
+		return nil
 	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
 		return strings.HasPrefix(strings.ToUpper(v), "TC_KEY_") // Windows' names have no case
 	})
 	return cmd
+}
+
+// browserArgs is the program and its arguments that open target on goos, nil when target isn't an absolute
+// http or https URL with a host and no user. Windows' URL handler takes the address as it is, without a shell.
+func browserArgs(goos, target string) []string {
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil
+	}
+	target = u.String()
+	switch goos {
+	case "windows":
+		return []string{"rundll32", "url.dll,FileProtocolHandler", target}
+	case "darwin":
+		return []string{"open", target}
+	default:
+		return []string{"xdg-open", target}
+	}
 }

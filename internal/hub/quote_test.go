@@ -1,0 +1,219 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/hub/hubtest"
+	"tradecraft/internal/providers"
+)
+
+// tickerEvent is BINANCE:BTCUSDT's 24-hour ticker as Binance's stream sends it, and tickerRest the same
+// moment's row of /api/v3/ticker/24hr, which providers.GetQuotes reads (lastPrice, priceChangePercent).
+const (
+	tickerEvent = `{"e":"24hrTicker","E":1765862400123,"s":"BTCUSDT","p":"-1210.50000000","P":"-1.230","w":"97611.20",` +
+		`"x":"98461.00","c":"97250.50000000","Q":"0.00120000","b":"97250.49","B":"1.2","a":"97250.50","A":"0.3",` +
+		`"o":"98461.00000000","h":"98900.00","l":"96800.00","v":"18250.12","q":"1781234567.89","O":1765776000123,` +
+		`"C":1765862400123,"F":1,"L":2,"n":3}`
+	tickerRest = `{"symbol":"BTCUSDT","priceChange":"-1210.50000000","priceChangePercent":"-1.230","lastPrice":"97250.50000000"}`
+)
+
+// A ticker's price and change are those GetQuotes gives for the symbol: the same row of Binance's.
+func TestAQuoteIsGetQuotes(t *testing.T) {
+	q, ok := parseTicker([]byte(tickerEvent))
+	if !ok {
+		t.Fatal("the ticker wasn't read")
+	}
+	var rest struct {
+		Last json.Number `json:"lastPrice"`
+		Pct  json.Number `json:"priceChangePercent"`
+	}
+	if err := json.Unmarshal([]byte(tickerRest), &rest); err != nil {
+		t.Fatal(err)
+	}
+	last, _ := rest.Last.Float64()
+	pct, _ := rest.Pct.Float64()
+	if q.Price != last || q.ChangePct != pct {
+		t.Errorf("the ticker says %v %v%%, GetQuotes' row %v %v%%", q.Price, q.ChangePct, last, pct)
+	}
+	if _, ok := parseTicker([]byte(hubtest.Kline(0, 1, 1))); ok {
+		t.Error("a kline was read as a ticker")
+	}
+}
+
+// quotesAsked is a fake GetQuotes: it counts its calls and answers each symbol with its call's number.
+type quotesAsked struct {
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (q *quotesAsked) get(_ context.Context, syms []string) map[string]providers.Quote {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.calls = append(q.calls, slices.Clone(syms))
+	out := map[string]providers.Quote{}
+	for _, s := range syms {
+		out[s] = providers.Quote{Price: float64(len(q.calls)), ChangePct: 1}
+	}
+	return out
+}
+
+func (q *quotesAsked) count() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.calls)
+}
+
+// Two shells and a page with 30 Nasdaq symbols between them, some in two of them: one request every 5
+// seconds for all of them.
+func TestQuotesArePolledInOneBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qa := &quotesAsked{}
+		h := New(Options{Quotes: qa.get})
+		defer shut(t, h)
+		var syms []string
+		for i := range 30 {
+			syms = append(syms, "US:S"+string(rune('A'+i%26))+string(rune('A'+i/26)))
+		}
+		var gs []*got
+		for k, part := range [][]string{syms[:15], syms[10:25], syms[20:]} {
+			for _, s := range part {
+				g := &got{}
+				h.Subscribe(Sub{Symbol: s, Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+				if k == 0 {
+					gs = append(gs, g)
+				}
+			}
+		}
+		synctest.Wait()
+		time.Sleep(quoteEvery*3 + time.Second)
+		synctest.Wait()
+		if n := qa.count(); n != 4 { // at once, then each 5 seconds
+			t.Errorf("%d requests in 16 s, want 4", n)
+		}
+		qa.mu.Lock()
+		if got := qa.calls[len(qa.calls)-1]; len(got) != 30 {
+			t.Errorf("the last request asked for %d symbols, want 30", len(got))
+		}
+		qa.mu.Unlock()
+		last := gs[0].all()
+		if len(last) == 0 || last[0].State != live.Polling {
+			t.Fatalf("the first update is %+v, want Polling", last)
+		}
+		if q := last[len(last)-1].Quote; q == nil || q.Price != 4 {
+			t.Errorf("the last quote is %+v", q)
+		}
+	})
+}
+
+// Quotes that keep joining don't hold the batch back: the first round is quoteGather after the first joined,
+// however many join after it.
+func TestJoiningQuotesDontDelayTheBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qa := &quotesAsked{}
+		h := New(Options{Quotes: qa.get})
+		defer shut(t, h)
+		for i := range 10 { // one each 30 ms, for 300 ms
+			h.Subscribe(Sub{Symbol: "US:J" + string(rune('A'+i)), Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+			time.Sleep(30 * time.Millisecond)
+			synctest.Wait()
+			if i == 3 && qa.count() == 0 {
+				t.Fatalf("nothing was asked %v after the first joined", 4*30*time.Millisecond)
+			}
+		}
+	})
+}
+
+// A quote that joins a batch that runs is asked for on its own after quoteGather; the others wait for their
+// round: a list that scrolls asks for the rows that came into view, not again for all of them.
+func TestAJoinedQuoteIsAskedAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qa := &quotesAsked{}
+		h := New(Options{Quotes: qa.get})
+		defer shut(t, h)
+		h.Subscribe(Sub{Symbol: "US:AA", Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+		h.Subscribe(Sub{Symbol: "US:BB", Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		g := &got{}
+		h.Subscribe(Sub{Symbol: "US:CC", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		qa.mu.Lock()
+		calls := slices.Clone(qa.calls)
+		qa.mu.Unlock()
+		if len(calls) != 2 || !slices.Equal(calls[1], []string{"US:CC"}) {
+			t.Fatalf("asked %v, want [US:AA US:BB] then [US:CC]", calls)
+		}
+		if all := g.all(); len(all) == 0 || all[len(all)-1].Quote == nil {
+			t.Errorf("the joined quote got %+v", all)
+		}
+		time.Sleep(quoteEvery)
+		synctest.Wait()
+		qa.mu.Lock()
+		defer qa.mu.Unlock()
+		if n := len(qa.calls); n != 3 || len(qa.calls[2]) != 3 {
+			t.Errorf("the round after asked %v, want all three", qa.calls[2:])
+		}
+	})
+}
+
+// A Binance symbol's quote comes on its ticker stream, on the hub's combined connection, and nothing is
+// polled for it.
+func TestABinanceQuoteIsStreamed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, qa := hubtest.NewBinance(), &quotesAsked{}
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get})
+		defer shut(t, h)
+		g := &got{}
+		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		synctest.Wait()
+		if got := g.states(); !slices.Equal(got, []string{"Connecting", "Streaming"}) {
+			t.Fatalf("states %v", got)
+		}
+		if n := f.PushData("btcusdt@ticker", tickerEvent); n != 1 {
+			t.Fatalf("the ticker went to %d connections", n)
+		}
+		synctest.Wait()
+		us := g.all()
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != -1.23 {
+			t.Errorf("the quote is %+v", q)
+		}
+		time.Sleep(3 * quoteEvery)
+		synctest.Wait()
+		if qa.count() != 0 {
+			t.Errorf("a streamed symbol was polled %d times", qa.count())
+		}
+		sub.Cancel()
+		synctest.Wait()
+	})
+}
+
+// Rows get a key provider's slots after charts and an alert's first half, in the order they asked (PR 3's
+// rule), and a row that loses its slot is polled.
+func TestRowsTakeTheSlotsLeft(t *testing.T) {
+	s := NewSlots(nil)
+	s.Set("alpaca", 3)
+	releases := []func(){
+		s.Ask("alpaca", "US:AAPL", WantRow),
+		s.Ask("alpaca", "US:NVDA", WantRow),
+		s.Ask("alpaca", "US:SPY", WantChart),
+		s.Ask("alpaca", "US:TSLA", WantRow),
+	}
+	if got := s.Granted("alpaca"); !slices.Equal(got, []string{"US:SPY", "US:AAPL", "US:NVDA"}) {
+		t.Errorf("granted %q", got)
+	}
+	s.Ask("alpaca", "US:MSFT", WantChart)
+	if s.Has("alpaca", "US:NVDA") {
+		t.Error("a row kept its slot when a chart asked")
+	}
+	for _, r := range releases {
+		r()
+	}
+}

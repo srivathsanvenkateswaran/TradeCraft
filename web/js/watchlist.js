@@ -1,5 +1,12 @@
 // Watchlist ordering, kept free of the DOM so it can be tested in Node.
 
+// A list may have sections, TradingView's "###NAME" entries among its symbols, which the desktop app shows as
+// headings. This page shows the symbols only.
+export const isSection = (entry) => typeof entry === "string" && entry.startsWith("###");
+
+// The symbols of a list, without its sections.
+export const listSymbols = (list) => (list || []).filter((s) => !isSection(s));
+
 // Move `sym` from list `from` to list `to`, placed before `beforeSym` (or at the end when it's
 // missing). Moving onto a list that already has the symbol just reorders it there.
 export function moveSymbol(lists, from, sym, to, beforeSym) {

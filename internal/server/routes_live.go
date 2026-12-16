@@ -18,7 +18,9 @@ import (
 //
 //	GET  /api/events?client=<id>   the page's one stream; "live" events carry its subscriptions' updates
 //	POST /api/live/subscribe       { client, subs: [{ symbol, provider, tf, kind, priority }] } sets the
-//	                               client's subscriptions; answers { unreachable: ["binance"] }
+//	                               client's subscriptions; answers { unreachable: ["binance"] }. kind is
+//	                               "bars" (the default), "trades", or "quote": a watchlist row's price and
+//	                               the day's change, without tf, as "live" events with a "quote"
 //
 // The subscriptions belong to the stream: when it ends they go, and the page sends them again when the
 // next one is open.
@@ -97,14 +99,16 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 		if b.Symbol == "" || len(b.Symbol) > 200 || len(b.Provider) > 100 {
 			return nil, Errorf(400, "A live stream needs a symbol")
 		}
-		if _, err := series.ParseTf(b.TF); err != nil {
-			return nil, Errorf(400, "%s", err.Error())
-		}
 		if b.Kind == "" {
 			b.Kind = "bars"
 		}
-		if b.Kind != "bars" && b.Kind != "trades" {
-			return nil, Errorf(400, "kind must be bars or trades")
+		if b.Kind != "bars" && b.Kind != "trades" && b.Kind != hub.QuoteKind {
+			return nil, Errorf(400, "kind must be bars, trades or quote")
+		}
+		if b.Kind == hub.QuoteKind {
+			b.TF, b.Eth = "", false // a quote has no interval
+		} else if _, err := series.ParseTf(b.TF); err != nil {
+			return nil, Errorf(400, "%s", err.Error())
 		}
 		p := providers.PriorityLive
 		switch b.Priority {
@@ -261,6 +265,20 @@ func liveEvent(u hub.Update) []byte {
 		Source string           `json:"source,omitempty"`
 		Fresh  series.Freshness `json:"fresh,omitzero"`
 		Gap    bool             `json:"gap,omitempty"`
-	}{liveSub{Symbol: u.Sub.Symbol, Provider: u.Sub.Provider, TF: u.Sub.TF, Kind: u.Sub.Kind, Eth: u.Sub.Extended}, state, u.Bars, u.Poll, u.Source, u.Fresh, u.Gap})
+		Quote  *liveQuote       `json:"quote,omitempty"`
+	}{liveSub{Symbol: u.Sub.Symbol, Provider: u.Sub.Provider, TF: u.Sub.TF, Kind: u.Sub.Kind, Eth: u.Sub.Extended}, state, u.Bars, u.Poll, u.Source, u.Fresh, u.Gap, quoteOf(u)})
 	return []byte(fmt.Sprintf("event: live\ndata: %s\n\n", data))
+}
+
+// liveQuote is a "quote" subscription's price and the day's change, as /api/quotes has them.
+type liveQuote struct {
+	Price     float64 `json:"price"`
+	ChangePct float64 `json:"changePct"`
+}
+
+func quoteOf(u hub.Update) *liveQuote {
+	if u.Quote == nil {
+		return nil
+	}
+	return &liveQuote{Price: u.Quote.Price, ChangePct: u.Quote.ChangePct}
 }

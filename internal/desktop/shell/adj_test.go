@@ -463,3 +463,15 @@ func TestEveryBarsPathTakesTheOptions(t *testing.T) {
 		}
 	}
 }
+
+// errNoAnswer is what the tests' markets that don't answer the details say: the pane shows it.
+var errNoAnswer = errors.New("The data source can't answer this.")
+
+// The ADJ tests' market has no details and no news: the pane says so.
+func (*stockData) Details(context.Context, string) (market.Details, error) {
+	return market.Details{}, errNoAnswer
+}
+
+func (*stockData) News(context.Context, market.NewsQuery) (market.NewsPage, error) {
+	return market.NewsPage{}, errNoAnswer
+}

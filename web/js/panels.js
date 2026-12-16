@@ -14,7 +14,7 @@ import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
-import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
+import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
 import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
 import { placeOrder } from "./paperclient.js";
 import {
@@ -401,14 +401,14 @@ export function initPanels(app) {
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
       .map((l) => {
-        const head = showAll() ? `<div class="wl-list-head ${l === app.state.activeWatchlist ? "active" : ""}" data-list="${esc(l)}" title="Add new symbols to this list">${esc(l)} <span class="muted">${esc(lists[l].length)}</span></div>` : "";
-        const body = lists[l].map((s) => row(s, l)).join("") || `<div class="pad hint-text">${showAll() ? "Empty. Drag a symbol here." : "Empty list. Add a symbol above."}</div>`;
+        const head = showAll() ? `<div class="wl-list-head ${l === app.state.activeWatchlist ? "active" : ""}" data-list="${esc(l)}" title="Add new symbols to this list">${esc(l)} <span class="muted">${esc(listSymbols(lists[l]).length)}</span></div>` : "";
+        const body = listSymbols(lists[l]).map((s) => row(s, l)).join("") || `<div class="pad hint-text">${showAll() ? "Empty. Drag a symbol here." : "Empty list. Add a symbol above."}</div>`;
         return `<div class="wl-list" data-list="${esc(l)}">${head}${body}</div>`;
       })
       .join("");
   }
   async function refreshQuotes() {
-    const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => app.state.watchlists[l]);
+    const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => listSymbols(app.state.watchlists[l]));
     const syms = [...new Set([...shown, ...paperSymbols()])];
     if (!syms.length) return;
     try {

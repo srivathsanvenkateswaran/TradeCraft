@@ -11,6 +11,10 @@ type PanelsPrefs struct {
 	BottomTab string // the id of the bottom panel's open tab, "" while it is closed: "bottomTab"
 	// Overlay is the overlay panel's: "overlay", left out while it has nothing.
 	Overlay OverlayPrefs
+	// DetailsH is the watchlist's details' height in dp as the user dragged it, 0 for none yet: "detailsH";
+	// DetailsOpen is whether they are open, which they are when it is nil: "detailsOpen" (details.go).
+	DetailsH    int
+	DetailsOpen *bool
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
 	Extra map[string]json.RawMessage
 }
@@ -41,6 +45,10 @@ func (p *PanelsPrefs) read(v json.RawMessage) bool {
 			return readValue(v, &p.BottomTab)
 		case "overlay":
 			return p.Overlay.read(v)
+		case "detailsH":
+			return readValue(v, &p.DetailsH)
+		case "detailsOpen":
+			return readValue(v, &p.DetailsOpen)
 		}
 		return false
 	})
@@ -58,6 +66,12 @@ func (p PanelsPrefs) members() []member {
 	}
 	if p.BottomTab != "" {
 		ms = append(ms, member{"bottomTab", p.BottomTab})
+	}
+	if p.DetailsH != 0 {
+		ms = append(ms, member{"detailsH", p.DetailsH})
+	}
+	if p.DetailsOpen != nil {
+		ms = append(ms, member{"detailsOpen", *p.DetailsOpen})
 	}
 	if om := p.Overlay.members(); len(om) > 0 || len(p.Overlay.Extra) > 0 {
 		if b, err := writeObject(om, p.Overlay.Extra); err == nil {

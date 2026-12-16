@@ -550,8 +550,8 @@ func (s *Shell) showToasts() {
 // Close keeps the text typed in an open text box (keepOpenText) and what an open settings dialog shows on the chart
 // (keepOpenSettings). Then it stops the chart's
 // live feed, cancels the load, the sources check, the search, the indicators' run, the watchlist's symbol
-// checks and the quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
-// saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
+// checks, an upload's lookups and an export's write, and the quote requests in flight, stops the chart's
+// rebuild under way, stops listening to the state and saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
 // the server after. It doesn't close the State: whoever made it does, and only after this, which may write
 // it. Calling it again does nothing.
 func (s *Shell) Close() {
@@ -577,6 +577,7 @@ func (s *Shell) Close() {
 		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()
 		s.watchlist.resolves.stop()
+		s.watchlist.imports.close() // an upload's lookups and an export's write
 		s.watchlist.feed.stop()
 		s.titleQuote.feed.stop()
 		if s.cfg.SharedPrefs == nil { // whoever opened the shared ones closes them, after every shell

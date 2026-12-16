@@ -41,6 +41,8 @@ type fakeWindow struct {
 	title       string
 	fronted     int
 	minimized   bool
+	// next is called on the next Invalidate, once: a test's hook, set with onInvalidate.
+	next func()
 }
 
 func (m *fakeMaker) New(o windowOpts) windowHandle {
@@ -57,7 +59,19 @@ func (m *fakeMaker) made() []*fakeWindow {
 	return append([]*fakeWindow(nil), m.wins...)
 }
 
-func (w *fakeWindow) Invalidate() { w.mu.Lock(); w.invalidates++; w.mu.Unlock() }
+func (w *fakeWindow) Invalidate() {
+	w.mu.Lock()
+	w.invalidates++
+	fn := w.next
+	w.next = nil
+	w.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// onInvalidate has fn called the next time the window is asked for a frame, once, on that goroutine.
+func (w *fakeWindow) onInvalidate(fn func()) { w.mu.Lock(); w.next = fn; w.mu.Unlock() }
 func (w *fakeWindow) Perform(a system.Action) {
 	w.mu.Lock()
 	w.performed = append(w.performed, a)

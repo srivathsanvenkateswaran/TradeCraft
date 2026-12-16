@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/series"
 )
 
@@ -700,4 +701,122 @@ func TestA409StartsTheWaitForTheStream(t *testing.T) {
 	srv.last(t)
 	w.fire(t, liveDown)
 	waitUntil(t, "the page's own socket", func() bool { return len(d.dialled()) == 1 })
+}
+
+// quotesTaken collects what a LiveQuotes feed hands over.
+type quotesTaken struct {
+	mu   sync.Mutex
+	last map[string]shell.Quote
+}
+
+func (q *quotesTaken) out(m map[string]shell.Quote) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.last == nil {
+		q.last = map[string]shell.Quote{}
+	}
+	for k, v := range m {
+		q.last[k] = v
+	}
+}
+
+func (q *quotesTaken) of(sym string) shell.Quote {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.last[sym]
+}
+
+// quotesServer is a server for quotes: /api/live/subscribe keeps what the page asked for, with status, and
+// /api/quotes answers each symbol with a price of 7.
+type quotesServer struct {
+	mu     sync.Mutex
+	subs   [][]string // each subscribe's subs, as "symbol kind provider priority"
+	status int
+	polled atomic.Int32
+}
+
+func (s *quotesServer) Do(_ context.Context, r Request) (int, []byte, error) {
+	switch {
+	case strings.HasPrefix(r.Path, "/api/quotes"):
+		s.polled.Add(1)
+		out := map[string]map[string]any{}
+		for _, sym := range strings.Split(strings.SplitN(r.Path, "symbols=", 2)[1], "%2C") {
+			out[strings.ReplaceAll(sym, "%3A", ":")] = map[string]any{"price": 7, "changePct": 0.5}
+		}
+		b, _ := json.Marshal(out)
+		return 200, b, nil
+	case r.Path == "/api/live/subscribe":
+		var body struct {
+			Subs []struct{ Symbol, Provider, TF, Kind, Priority string }
+		}
+		json.Unmarshal(r.Body, &body)
+		var subs []string
+		for _, b := range body.Subs {
+			subs = append(subs, strings.Join([]string{b.Symbol, b.Kind, b.Provider, b.Priority}, " "))
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.subs = append(s.subs, subs)
+		if s.status != 0 {
+			return s.status, []byte(`{"error":"refused"}`), nil
+		}
+		return 200, []byte(`{"unreachable":[]}`), nil
+	}
+	return 404, []byte(`{"error":"no such route in this test"}`), nil
+}
+
+func (s *quotesServer) last() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.subs) == 0 {
+		return nil
+	}
+	return s.subs[len(s.subs)-1]
+}
+
+// A page's quotes are "quote" subscriptions at the watchlist's priority, sent with the charts' streams; an
+// event of one is handed to the feeds of its symbol. Without its event stream for 15 s, or with a server that
+// has no hub, the page asks /api/quotes itself every 5 s, and stops when the stream is back.
+func TestThePagesQuotes(t *testing.T) {
+	srv := &quotesServer{}
+	w := &waits{}
+	c := &Client{Fetch: srv, ClientID: "page1", After: w.After}
+	if (&Client{Fetch: srv}).LiveQuotes([]string{"US:AAPL"}, func(map[string]shell.Quote) {}) != nil {
+		t.Error("a page without an event stream has live quotes: it polls")
+	}
+	c.LiveOpened()
+	var q quotesTaken
+	feed := c.LiveQuotes([]string{"US:AAPL", "BINANCE:BTCUSDT"}, q.out)
+	chart := c.Live("BINANCE:BTCUSDT", "Binance", "1h", func(live.Update) {})
+	defer chart.Stop()
+	want := []string{"BINANCE:BTCUSDT  Binance ", // a chart's stream: kind left out, which is bars
+		"BINANCE:BTCUSDT quote Binance watchlist", "US:AAPL quote  watchlist"}
+	waitUntil(t, "the quotes' subscriptions", func() bool { return slices.Equal(srv.last(), want) })
+	c.LiveEvent([]byte(`{"symbol":"US:AAPL","kind":"quote","state":"polling","quote":{"price":201.5,"changePct":1.2},"fresh":{"delayMin":15}}`))
+	if got := q.of("US:AAPL"); got.Price != 201.5 || got.ChangePct != 1.2 || got.Fresh.DelayMin != 15 {
+		t.Errorf("AAPL's quote is %+v", got)
+	}
+	// The stream breaks for 15 s: the page polls its quotes.
+	c.LiveClosed()
+	w.fire(t, liveDown)
+	waitUntil(t, "a poll of the quotes", func() bool { return q.of("BINANCE:BTCUSDT").Price == 7 })
+	w.fire(t, quotePollEvery)
+	waitUntil(t, "a second poll", func() bool { return srv.polled.Load() == 2 })
+	// Back: the polls end at their next turn, and the subscriptions go out again.
+	c.LiveOpened()
+	w.fire(t, quotePollEvery)
+	time.Sleep(20 * time.Millisecond)
+	if n := srv.polled.Load(); n != 2 {
+		t.Errorf("%d polls with the stream back", n)
+	}
+	feed.Stop()
+	waitUntil(t, "the quotes leave the subscriptions", func() bool { return slices.Equal(srv.last(), want[:1]) })
+	// A server without a hub: the quotes are polled at once.
+	srv.mu.Lock()
+	srv.status = 404
+	srv.mu.Unlock()
+	var q2 quotesTaken
+	feed2 := c.LiveQuotes([]string{"US:NVDA"}, q2.out)
+	defer feed2.Stop()
+	waitUntil(t, "NVDA polled", func() bool { return q2.of("US:NVDA").Price == 7 })
 }

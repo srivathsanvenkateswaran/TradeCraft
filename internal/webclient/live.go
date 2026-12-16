@@ -71,6 +71,11 @@ type pageLive struct {
 	downs   int  // counts the times the event stream broke
 	waiting bool // a goroutine waits liveDown for the event stream
 	probing bool // a goroutine asks the hub again for the streams the page feeds itself
+	// quotes is the watchlist's quote subscriptions, by symbol (quotes_live.go). quotePoll is that the page
+	// asks /api/quotes for them itself, and quotePolling that a goroutine does.
+	quotes       map[string]*quoteEntry
+	quotePoll    bool
+	quotePolling bool
 }
 
 // liveEntry is one stream and the charts that follow it.
@@ -272,12 +277,17 @@ func (l *pageLive) post(c *Client) {
 			TF       string `json:"tf"`
 			Join     int    `json:"join"`
 			Eth      bool   `json:"eth,omitempty"`
+			Kind     string `json:"kind,omitempty"`
+			Priority string `json:"priority,omitempty"`
 		}
 		subs := []sub{}
 		for key, e := range l.entries {
 			if e.own == nil || e.probe {
-				subs = append(subs, sub{key.symbol, key.provider, key.tf, e.join, key.eth})
+				subs = append(subs, sub{Symbol: key.symbol, Provider: key.provider, TF: key.tf, Join: e.join, Eth: key.eth})
 			}
+		}
+		for sym, e := range l.quotes {
+			subs = append(subs, sub{Symbol: sym, Provider: e.provider, Kind: "quote", Priority: "watchlist"})
 		}
 		if len(subs) == 0 && !l.has {
 			l.mu.Unlock()
@@ -285,7 +295,7 @@ func (l *pageLive) post(c *Client) {
 		}
 		l.mu.Unlock()
 		slices.SortFunc(subs, func(a, b sub) int {
-			if c := cmpStrings(a.Symbol, b.Symbol, a.TF, b.TF, a.Provider, b.Provider); c != 0 || a.Eth == b.Eth {
+			if c := cmpStrings(a.Symbol, b.Symbol, a.Kind, b.Kind, a.TF, b.TF, a.Provider, b.Provider); c != 0 || a.Eth == b.Eth {
 				return c
 			}
 			if b.Eth {
@@ -331,6 +341,7 @@ func (l *pageLive) post(c *Client) {
 			for _, key := range keys {
 				l.dial(c, key, true)
 			}
+			l.pollQuotesNow(c) // and the watchlist asks for its quotes
 		default:
 			l.mu.Lock()
 			l.dirty = true
@@ -475,6 +486,7 @@ func (l *pageLive) waitDown(c *Client) {
 		for _, key := range keys {
 			l.dial(c, key, true)
 		}
+		l.pollQuotesNow(c)
 	}()
 }
 
@@ -504,6 +516,7 @@ func (c *Client) LiveOpened() {
 	l.mu.Lock()
 	l.open, l.has = true, false
 	l.dirty = true
+	l.quotePoll = false // the hub has the quotes again: the page's own polls end at their next turn
 	for _, e := range l.entries {
 		e.probe = e.own != nil
 	}
@@ -547,8 +560,22 @@ func (c *Client) LiveEvent(data []byte) {
 		Poll     bool            `json:"poll"`
 		Source   string          `json:"source"`
 		Gap      bool            `json:"gap"`
+		Quote    *struct {
+			Price     float64 `json:"price"`
+			ChangePct float64 `json:"changePct"`
+		} `json:"quote"`
+		Fresh series.Freshness `json:"fresh"`
 	}
-	if json.Unmarshal(data, &ev) != nil || (ev.Kind != "" && ev.Kind != "bars") {
+	if json.Unmarshal(data, &ev) != nil {
+		return
+	}
+	if ev.Kind == "quote" {
+		if ev.Quote != nil {
+			c.live.quoteEvent(ev.Symbol, shell.Quote{Price: ev.Quote.Price, ChangePct: ev.Quote.ChangePct, Fresh: ev.Fresh})
+		}
+		return
+	}
+	if ev.Kind != "" && ev.Kind != "bars" {
 		return
 	}
 	u := live.Update{Bars: ev.Bars, Poll: ev.Poll, Source: ev.Source, Gap: ev.Gap}
