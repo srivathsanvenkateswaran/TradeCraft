@@ -78,8 +78,15 @@ func PageHasAlt(letter string) bool {
 			return true
 		}
 	}
-	return false
+	return pageAlts[letter]
 }
+
+// pageAlts is the letters that a file's added binding has ⌥ with in a page (addPageAlt).
+var pageAlts = map[string]bool{}
+
+// addPageAlt has a page take ⌥ with letter from the browser, for a key that a file adds with addBinding and
+// Web: an added binding is a shell's, and PageHasAlt is asked without one. It is called from an init function.
+func addPageAlt(letter string) { pageAlts[letter] = true }
 
 // PageHasAltShift is PageHasAlt for ⌥⇧ with letter: ⌥⇧R arms Rectangle (measurements 25.1).
 func PageHasAltShift(letter string) bool {
