@@ -397,7 +397,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
-	s.layoutOverlay(gtx)
+	over := gtx
+	if s.host.Modal() {
+		over = over.Disabled() // under a dialog the overlay's page is as still as the window under it
+	}
+	s.layoutOverlay(over)
 	if s.host.Modal() {
 		for _, sl := range s.slots {
 			if at, ok := sl.chart.NextFrame(); ok && !s.hidden(sl) {

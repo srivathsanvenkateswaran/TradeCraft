@@ -29,7 +29,8 @@ func plainText(a *backtest.Object) bool {
 	return backtest.Prop(backtest.Prop(a, "notify"), "plainText") == true
 }
 
-// validNotify refuses a notify that isn't an object or has a webhook that isn't an address.
+// validNotify refuses a notify that isn't an object, has a webhook that isn't an address, or a soundSecs
+// that isn't a finite number from 0 to MaxSoundSecs.
 func validNotify(a *backtest.Object) error {
 	n := backtest.Prop(a, "notify")
 	if n == backtest.Undefined || n == nil {
@@ -41,8 +42,19 @@ func validNotify(a *backtest.Object) error {
 	if w := backtest.Prop(n, "webhook"); backtest.Truthy(w) && !webhookRe.MatchString(backtest.String(w)) {
 		return bad("Webhook must be an http(s) URL")
 	}
+	// The apps render the sound for soundSecs seconds, and a paired browser may set it: only a length a
+	// sound can have is taken.
+	if secs := backtest.Prop(n, "soundSecs"); secs != backtest.Undefined && secs != nil {
+		if v, ok := secs.(float64); !ok || !(v >= 0 && v <= MaxSoundSecs) {
+			return bad("soundSecs must be a number of seconds from 0 to 60")
+		}
+	}
 	return nil
 }
+
+// MaxSoundSecs is the longest an alert's sound plays, in seconds: what the apps render at most
+// (sounds.MaxSecs). TradingView's longest choice wasn't measured (P).
+const MaxSoundSecs = 60
 
 // validExpiry refuses an expiry that isn't a time, and an open-ended one on a watchlist alert (from
 // TradingView's help pages, section 34.1). An alert without the key, as today's browser version makes, has

@@ -30,6 +30,15 @@ import (
 // The cookie is a random token. The server keeps only its SHA-256, in pairing.json in the data folder, so
 // pairings survive a restart and the file can't be used as a cookie. The code is kept in memory only: it
 // lasts pairCodeLife, pairs one browser, and a restart makes a new one.
+//
+// With Config.HostPairing (-host-pairing, the Docker image's default) there is a second code, the host code,
+// for the host's own browser when it can't reach the server over loopback: behind Docker's bridge it comes
+// from the bridge's gateway, as other containers and machines may too, so no address can stand for the
+// host. The browser that types the host code is paired as the host, and may do what only the host may. The
+// host code is shown only where the host's owner sees it (the server's terminal or log, the host's /pair
+// page, `tradecraft-server pairing host-code` on the host), lasts pairCodeLife and pairs one browser. It is
+// 16 symbols, about 79 bits, so the pauses after wrong codes, which guard the ordinary code, don't apply to
+// it: they would let anyone who reaches the port keep the owner from becoming the host.
 const (
 	pairCodeLife  = 15 * time.Minute
 	pairTries     = 5                // wrong codes from one address (an IPv6 /64) before it is paused
@@ -51,6 +60,9 @@ type Browser struct {
 	Address  string    `json:"address"` // where it was last seen from
 	Paired   time.Time `json:"paired"`
 	LastSeen time.Time `json:"lastSeen"`
+	// Host is a browser paired with the host code. It is the host only while the server runs with
+	// -host-pairing; without, it is an ordinary paired browser.
+	Host bool `json:"host,omitempty"`
 }
 
 type pairedBrowser struct {
@@ -78,6 +90,11 @@ type Pairing struct {
 	paused   map[string]time.Time      // addresses paused until
 	all      []time.Time               // every wrong code within pairWindow
 	allUntil time.Time                 // pairing paused for everyone until
+
+	hostOn    bool                    // Config.HostPairing
+	showHost  func(string, time.Time) // tells the host's owner of a new host code
+	hostCode  string                  // "" when none was asked for, or it paired a browser
+	hostUntil time.Time
 }
 
 func newPairing(dir, dirID string, show func(string, time.Time)) *Pairing {
@@ -123,16 +140,71 @@ func (p *Pairing) fresh() {
 
 // newCode replaces the code and shows the new one. p.mu is held.
 func (p *Pairing) newCode() {
+	p.code = makeCode()
+	p.until = p.now().Add(pairCodeLife)
+	if p.show != nil {
+		p.show(p.code, p.until)
+	}
+}
+
+// makeCode is a new random code, "ABCD-EFGH". A host code is two of them.
+func makeCode() string {
 	b := make([]byte, 8)
 	rand.Read(b)
 	for i := range b {
 		b[i] = pairAlphabet[int(b[i])%len(pairAlphabet)] // 256 % 31 = 8: a slight bias, under a bit in all
 	}
-	p.code = string(b[:4]) + "-" + string(b[4:])
-	p.until = p.now().Add(pairCodeLife)
-	if p.show != nil {
-		p.show(p.code, p.until)
+	return string(b[:4]) + "-" + string(b[4:])
+}
+
+// HostCode is the code that pairs the next browser as the host, and when it expires. It makes one, and
+// shows it to the host's owner, when there is none or it has expired. Without -host-pairing it is "".
+func (p *Pairing) HostCode() (string, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hostOn {
+		return "", time.Time{}
 	}
+	if p.hostCode == "" || !p.now().Before(p.hostUntil) {
+		p.newHostCode()
+	}
+	return p.hostCode, p.hostUntil
+}
+
+// hostCodeNow is the host code while it is good, without making one.
+func (p *Pairing) hostCodeNow() (string, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hostOn || p.hostCode == "" || !p.now().Before(p.hostUntil) {
+		return "", time.Time{}
+	}
+	return p.hostCode, p.hostUntil
+}
+
+// newHostCode replaces the host code and shows the new one. p.mu is held.
+func (p *Pairing) newHostCode() {
+	p.hostCode = makeCode() + "-" + makeCode()
+	p.hostUntil = p.now().Add(pairCodeLife)
+	if p.showHost != nil {
+		p.showHost(p.hostCode, p.hostUntil)
+	}
+}
+
+// NeedsHostCode reports whether the server runs with -host-pairing and no host browser is paired: none
+// typed the host code yet, or every one was revoked or went pairIdle unseen. A host code is shown at start
+// then.
+func (p *Pairing) NeedsHostCode() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.hostOn {
+		return false
+	}
+	for _, b := range p.browsers {
+		if b.Host && !expired(b, p.now()) {
+			return false
+		}
+	}
+	return true
 }
 
 // Browsers lists the paired browsers, the most recently seen first.
@@ -347,15 +419,20 @@ func (p *Pairing) try(typed, address, name string) (token string, status int, re
 	defer p.mu.Unlock()
 	now := p.now()
 	key := limitKey(address)
-	if until := p.paused[key]; now.Before(until) {
+	// The host code is long enough (about 79 bits) that guessing it needs no limit, so it is compared before
+	// the pauses: wrong codes from others can't keep the host's owner out.
+	typed = normalizeCode(typed)
+	asHost := p.hostOn && p.hostCode != "" && now.Before(p.hostUntil) &&
+		subtle.ConstantTimeCompare([]byte(typed), []byte(normalizeCode(p.hostCode))) == 1
+	if until := p.paused[key]; now.Before(until) && !asHost {
 		return "", 429, until.Sub(now)
 	}
-	if now.Before(p.allUntil) {
+	if now.Before(p.allUntil) && !asHost {
 		return "", 429, p.allUntil.Sub(now)
 	}
-	right := p.code != "" && now.Before(p.until) &&
-		subtle.ConstantTimeCompare([]byte(normalizeCode(typed)), []byte(normalizeCode(p.code))) == 1
-	if !right {
+	right := !asHost && p.code != "" && now.Before(p.until) &&
+		subtle.ConstantTimeCompare([]byte(typed), []byte(normalizeCode(p.code))) == 1
+	if !right && !asHost {
 		p.wrongCode(key, now) // the next try is refused when this one was one too many
 		return "", 403, 0
 	}
@@ -366,11 +443,20 @@ func (p *Pairing) try(typed, address, name string) (token string, status int, re
 	id := make([]byte, 6)
 	rand.Read(id)
 	b := &pairedBrowser{Browser: Browser{ID: hex.EncodeToString(id), Name: name, Address: address,
-		Paired: now.UTC(), LastSeen: now.UTC()}, Hash: hashToken(token), gone: make(chan struct{})}
+		Paired: now.UTC(), LastSeen: now.UTC(), Host: asHost}, Hash: hashToken(token), gone: make(chan struct{})}
 	p.browsers[b.Hash] = b
-	p.code = "" // one browser per code; the next is made when it is asked for
+	// One browser per code; the next is made when it is asked for.
+	if asHost {
+		p.hostCode = ""
+	} else {
+		p.code = ""
+	}
 	p.save()
-	log.Printf("paired a browser at %s (%s)", address, name)
+	if asHost {
+		log.Printf("paired a browser at %s (%s) as the host, with the host code", address, name)
+	} else {
+		log.Printf("paired a browser at %s (%s)", address, name)
+	}
 	return token, 0, 0
 }
 
@@ -474,7 +560,13 @@ func browserName(ua string) string {
 // from another machine; so does HTTP/1.0, which nginx sends by default and browsers never do. A proxy
 // that adds no header, speaks HTTP/1.1 and sends a loopback Host can't be told from the host, nor can a
 // bare TCP forwarder (socat, ssh -R): the README says so.
+//
+// A browser paired with the host code counts as the host as well, while the server runs with -host-pairing
+// and until it is revoked (ServeHTTP marks its requests).
 func fromHost(r *http.Request) bool {
+	if hostBrowser(r) != nil {
+		return true
+	}
 	ip := net.ParseIP(remoteIP(r))
 	if ip == nil || !ip.IsLoopback() || !loopbackName(r.Host) || (r.ProtoMajor == 1 && r.ProtoMinor == 0) {
 		return false
@@ -485,6 +577,34 @@ func fromHost(r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+// browserKey marks a request with the paired browser that sent it (ServeHTTP, with -host-pairing).
+type browserKey struct{}
+
+func withBrowser(ctx context.Context, b *pairedBrowser) context.Context {
+	return context.WithValue(ctx, browserKey{}, b)
+}
+
+// markedBrowser is the paired browser that ServeHTTP found for r, or nil.
+func markedBrowser(r *http.Request) *pairedBrowser {
+	b, _ := r.Context().Value(browserKey{}).(*pairedBrowser)
+	return b
+}
+
+// hostBrowser is r's browser when it was paired with the host code and isn't revoked, or nil. Only
+// ServeHTTP marks requests, and only with -host-pairing.
+func hostBrowser(r *http.Request) *pairedBrowser {
+	b := markedBrowser(r)
+	if b == nil || !b.Host {
+		return nil
+	}
+	select {
+	case <-b.gone:
+		return nil
+	default:
+		return b
+	}
 }
 
 // proxyHeaders are what proxies and CDNs add to say whom they forward. Any X-Forwarded-* counts too.
@@ -536,10 +656,13 @@ func overHTTPS(r *http.Request) bool {
 // gate lets r through, with a context that ends when its browser is revoked, or answers it with the way
 // to pairing. stop is to be called when the request is done.
 func (s *Server) gate(w http.ResponseWriter, r *http.Request) (_ *http.Request, stop func(), ok bool) {
-	if fromHost(r) {
+	if fromHost(r) && hostBrowser(r) == nil {
 		return r, func() {}, true
 	}
-	b := s.pairing.paired(r)
+	b := markedBrowser(r) // a host browser's requests, too, end when it is revoked
+	if b == nil {
+		b = s.pairing.paired(r)
+	}
 	if b == nil {
 		refuse(w, r)
 		return nil, nil, false
@@ -588,8 +711,7 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 		next := safeNext(r.URL.Query().Get("next"))
 		switch {
 		case local:
-			code, until := p.Code()
-			pairPage(w, 200, hostPage(code, until, p.Browsers(), p.Pauses(), p.now()))
+			pairPage(w, 200, s.hostPage())
 		case p.paired(r) != nil:
 			pairPage(w, 200, pairedPage(next))
 		default:
@@ -625,7 +747,7 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 			pairPage(w, 403, formPage(next, "That code isn't right, or it has expired. Check the code the host shows now."))
 		}
 	case r.URL.Path == "/pair/unpair":
-		if !local { // it may have paired over HTTP and over HTTPS
+		if !local || hostBrowser(r) != nil { // it may have paired over HTTP and over HTTPS
 			for b := p.paired(r); b != nil; b = p.paired(r) {
 				p.Revoke(b.ID)
 			}
@@ -649,16 +771,39 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := p.Revoke(r.PostFormValue("id")); err != nil {
 			// In memory it is revoked; the file still has it, so a restart would let it in again.
-			code, until := p.Code()
-			v := hostPage(code, until, p.Browsers(), p.Pauses(), p.now())
+			v := s.hostPage()
 			v.Error = fmt.Sprintf("Revoked until TradeCraft stops, but couldn't save it: %v. A restart would let the browser in again: make the data folder writable and revoke it once more, or delete pairing.json while TradeCraft is stopped.", err)
 			pairPage(w, 500, v)
+			return
+		}
+		http.Redirect(w, r, "/pair", http.StatusSeeOther)
+	case r.URL.Path == "/pair/host-code":
+		if !local {
+			sendText(w, 403, "Forbidden: a host code is made on the host.")
+			return
+		}
+		if code, _ := p.HostCode(); code == "" {
+			sendText(w, 409, hostPairingOff)
 			return
 		}
 		http.Redirect(w, r, "/pair", http.StatusSeeOther)
 	default:
 		sendText(w, 404, "Not found")
 	}
+}
+
+const hostPairingOff = "Host pairing is off: start TradeCraft with -host-pairing (TC_HOST_PAIRING=1) for a host code."
+
+// hostPage is the host's /pair page: the code, the host code while one is good, the paired browsers.
+func (s *Server) hostPage() pairView {
+	p := s.pairing
+	code, until := p.Code()
+	v := hostPage(code, until, p.Browsers(), p.Pauses(), p.now())
+	v.HostPairing = p.hostOn
+	if hc, hu := p.hostCodeNow(); hc != "" {
+		v.HostCode, v.HostUntil = hc, hu.Local().Format("15:04")
+	}
+	return v
 }
 
 // limitForm reads a form of at most 4 KB. The forms have a code, an id and a path.
@@ -697,6 +842,17 @@ func (s *Server) routesPairing() {
 		}
 		s.pairing.Resume()
 		return map[string]bool{"ok": true}, nil
+	})
+	// A host code for tradecraft-server pairing host-code: the live one, or a new one.
+	s.api("POST /api/pairing/host-code", func(r *http.Request) (any, error) {
+		if !fromHost(r) {
+			return nil, Errorf(403, "Pairing is managed on the host")
+		}
+		code, until := s.pairing.HostCode()
+		if code == "" {
+			return nil, Errorf(409, "%s", hostPairingOff)
+		}
+		return map[string]any{"code": code, "until": until.UTC()}, nil
 	})
 	s.api("DELETE /api/pairing/browsers/{id}", func(r *http.Request) (any, error) {
 		if !fromHost(r) {

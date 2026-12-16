@@ -237,6 +237,8 @@ func TestBarStoreBytes(t *testing.T) {
 	}{
 		{&State{}, def}, {&State{Settings: &Settings{}}, def}, {gb(5), 5 << 30}, {gb(0.5), 1 << 29},
 		{gb(0), def}, {gb(-1), def}, {gb(math.NaN()), def}, {gb(math.Inf(1)), def},
+		// A size under the floor is the floor: a paired browser's 1e-9 would empty the store at its next write.
+		{gb(1e-9), MinBarStoreBytes}, {gb(0.05), MinBarStoreBytes}, {gb(0.1), MinBarStoreBytes},
 	} {
 		if got := BarStoreBytes(c.st, def); got != c.want {
 			t.Errorf("BarStoreBytes(%+v) = %d, want %d", c.st.Settings, got, c.want)

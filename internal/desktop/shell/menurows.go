@@ -3,6 +3,7 @@ package shell
 import (
 	"cmp"
 	"slices"
+	"strconv"
 
 	"tradecraft/internal/desktop/kit"
 )
@@ -70,6 +71,9 @@ func menuRowsOf(m MenuID) *registry[menuRow] {
 // menuBuild is a menu's own rows as its file makes them, to which weave adds the registered ones.
 type menuBuild struct {
 	rows []builtRow
+	// left is the ids of own rows the menu leaves out here, which a registered row with the id doesn't bring
+	// back: the alert and order rows in an indicator's pane.
+	left []string
 }
 
 type builtRow struct {
@@ -79,12 +83,25 @@ type builtRow struct {
 	act          func()
 	subs         []func()
 	own          int // the index among the menu's own rows, -1 for a registered one
+	// placeholder is that the row stands for what a later pull request builds, disabled: the only rows a
+	// registered row with the same id may take the place of.
+	placeholder bool
+	// again makes a registered row anew, for a switch row after its toggle.
+	again func() (kit.MenuItem, bool)
 }
 
 // add puts one of the menu's own rows in the build, and returns its index for wovenMenu.at.
 func (b *menuBuild) add(id string, order, group int, item kit.MenuItem, act func()) int {
 	b.rows = append(b.rows, builtRow{id: id, order: order, group: group, item: item, act: act, own: len(b.rows)})
 	return len(b.rows) - 1
+}
+
+// hold puts a placeholder row in the build: one of the menu's own that is disabled until the pull request
+// that builds it registers a row with its id, which then takes its place, order and group.
+func (b *menuBuild) hold(id string, order, group int, item kit.MenuItem) int {
+	i := b.add(id, order, group, item, nil)
+	b.rows[i].placeholder = true
+	return i
 }
 
 // sub gives the row added last what a pick in its submenu does.
@@ -96,6 +113,20 @@ type wovenMenu struct {
 	acts  []func()         // by the item's index; nil for a line and for a row without one
 	subs  map[int][]func() // a submenu's, by the item's index
 	at    []int            // where each of the menu's own rows is, by menuBuild.add's index; -1 when it was replaced
+	// again makes a registered row anew, by the item's index; nil for the menu's own.
+	again []func() (kit.MenuItem, bool)
+}
+
+// toggle is a click on the switch of row i, a registered one: its Act runs, and the row in items is made
+// again so that the switch shows what it is now. The menu's own switch rows are their file's.
+func (w *wovenMenu) toggle(i int, items []kit.MenuItem) {
+	if i < 0 || i >= len(w.again) || w.again[i] == nil {
+		return
+	}
+	w.pick(i)
+	if it, ok := w.again[i](); ok && i < len(items) {
+		items[i] = it
+	}
 }
 
 // pick does what row i of the menu was picked for.
@@ -113,16 +144,34 @@ func (w *wovenMenu) pickSub(i, j int) {
 }
 
 // weave makes the menu of b's rows and the registered rows of menu m that show for c: in their orders,
-// with a line between two rows of different groups. A registered row with the id of one of b's rows
-// replaces it where it is. replaceOnly takes only those: the plus button's menu, which has the chart menu's
-// alert and order rows and no others.
+// with a line between two rows of different groups. A registered row with the id of one of b's placeholder
+// rows replaces it where it is; one with the id of a working row is a conflict and is left out.
+// replaceOnly takes only the replacements: the plus button's menu, which has the chart menu's alert and
+// order rows and no others.
 func (s *Shell) weave(m MenuID, c menuCtx, b *menuBuild, replaceOnly bool) wovenMenu {
+	return s.weaveMenus([]MenuID{m}, c, b, replaceOnly)
+}
+
+// weaveMenus is weave with the registered rows of several menus, each at its own order: a position's menu
+// has the drawing's rows and the position tool's.
+func (s *Shell) weaveMenus(ms []MenuID, c menuCtx, b *menuBuild, replaceOnly bool) wovenMenu {
 	rows := slices.Clone(b.rows)
-	if reg := menuRows[m]; reg != nil {
+	for _, m := range ms {
+		reg := menuRows[m]
+		if reg == nil {
+			continue
+		}
 		for i := range reg.rows {
 			r := &reg.rows[i].v
-			at := slices.IndexFunc(rows, func(x builtRow) bool { return x.id == r.ID })
-			if at < 0 && replaceOnly || r.Row == nil {
+			at := slices.IndexFunc(rows, func(x builtRow) bool { return x.id == r.ID && x.own >= 0 })
+			if at < 0 && (replaceOnly || slices.Contains(b.left, r.ID)) || r.Row == nil {
+				continue
+			}
+			if at >= 0 && !rows[at].placeholder {
+				conflict := "row " + strconv.Quote(r.ID) + " of the " + string(m) + " menu (" + reg.rows[i].file + ") has the id of one of the menu's working rows, which it can't replace"
+				if !slices.Contains(registryConflicts, conflict) {
+					registryConflicts = append(registryConflicts, conflict)
+				}
 				continue
 			}
 			item, ok := r.Row(s, c)
@@ -130,6 +179,7 @@ func (s *Shell) weave(m MenuID, c menuCtx, b *menuBuild, replaceOnly bool) woven
 				continue
 			}
 			row := builtRow{id: r.ID, order: r.Order, group: r.Group, item: item, own: -1}
+			row.again = func() (kit.MenuItem, bool) { return r.Row(s, c) }
 			if r.Act != nil {
 				row.act = func() { r.Act(s, c) }
 			}
@@ -154,7 +204,7 @@ func (s *Shell) weave(m MenuID, c menuCtx, b *menuBuild, replaceOnly bool) woven
 	}
 	for i, r := range rows {
 		if i > 0 && rows[i-1].group != r.group {
-			w.items, w.acts = append(w.items, kit.MenuItem{}), append(w.acts, nil)
+			w.items, w.acts, w.again = append(w.items, kit.MenuItem{}), append(w.acts, nil), append(w.again, nil)
 		}
 		if r.own >= 0 {
 			w.at[r.own] = len(w.items)
@@ -165,7 +215,7 @@ func (s *Shell) weave(m MenuID, c menuCtx, b *menuBuild, replaceOnly bool) woven
 			}
 			w.subs[len(w.items)] = r.subs
 		}
-		w.items, w.acts = append(w.items, r.item), append(w.acts, r.act)
+		w.items, w.acts, w.again = append(w.items, r.item), append(w.acts, r.act), append(w.again, r.again)
 	}
 	return w
 }

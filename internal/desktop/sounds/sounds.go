@@ -22,6 +22,11 @@ const Peak = 0.89
 // ends doesn't click.
 const fade = Rate / 200
 
+// MaxSecs is the longest a sound is rendered, in seconds: an alert's soundSecs is anyone's to set, a
+// paired browser's too, and a length without a bound would be a slice no machine has (alerts.MaxSoundSecs
+// refuses more when the alert is made). TradingView's longest choice wasn't measured (P).
+const MaxSecs = 60
+
 // Names is the sounds, in the order a list of them shows.
 var Names = func() []string {
 	out := make([]string, len(table))
@@ -108,7 +113,7 @@ func find(name string) (sound, bool) {
 }
 
 // PCM is the sound called name as 16-bit samples at Rate, repeated for secs seconds (once, for secs of 0
-// or less) and faded out at the end, with volume from 0 to 1 scaling it. An unknown name is nil.
+// or less or no number, and MaxSecs at most) and faded out at the end, with volume from 0 to 1 scaling it. An unknown name is nil.
 func PCM(name string, volume, secs float64) []int16 {
 	s, ok := find(name)
 	if !ok {
@@ -121,7 +126,7 @@ func PCM(name string, volume, secs float64) []int16 {
 	one := s.render()
 	n := len(one)
 	if secs > 0 {
-		n = int(math.Round(secs * Rate))
+		n = int(math.Round(min(secs, MaxSecs) * Rate))
 	}
 	out := make([]int16, n)
 	for i := range out {

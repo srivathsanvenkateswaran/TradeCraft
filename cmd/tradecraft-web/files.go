@@ -12,6 +12,10 @@ import (
 // pageFiles is the page's shell.Files: a file is chosen through a file input, and a save is a download.
 type pageFiles struct{}
 
+// maxOpenBytes is the largest file the page reads: it is copied whole into the program's memory, and a
+// file of gigabytes would run the page out of it. A CSV of bars or signals is far smaller.
+const maxOpenBytes = 64 << 20
+
 // Open shows the browser's file dialog for a file with one of exts and reads the one chosen. It waits for
 // the choice, so the shell calls it on a goroutine of its own. A dialog that is dismissed gives no event
 // in every browser: the wait ends with ctx.
@@ -46,6 +50,10 @@ func (pageFiles) Open(ctx context.Context, exts []string) (string, []byte, error
 			return
 		}
 		file := files.Index(0)
+		if size := file.Get("size"); size.Type() == js.TypeNumber && size.Float() > maxOpenBytes {
+			send(result{err: errors.New("that file is larger than 64 MB, which is more than the page can read")})
+			return
+		}
 		then := js.FuncOf(func(_ js.Value, args []js.Value) any {
 			bytes := js.Global().Get("Uint8Array").New(args[0])
 			data := make([]byte, bytes.Length())

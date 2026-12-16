@@ -93,7 +93,7 @@ func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 	sym := ticker(s.shown.Symbol)
 	var b menuBuild
 	off := func(id string, order, group int, label string, keys kit.Shortcut) {
-		b.add(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}, nil)
+		b.hold(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true})
 	}
 	// The rows' ids, orders and groups are what a registered row is placed by (menurows.go): a row with
 	// one of these ids takes that row's place.
@@ -101,6 +101,8 @@ func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 	off("paste", 20, 1, "Paste", kit.Shortcut{Mods: key.ModShortcut, Key: "V"})
 	if e.Pane == 0 { // in an indicator's pane the price is its value: the alert and the orders are about the symbol's price (P)
 		s.tradeRows(&b, sym, e, 2)
+	} else {
+		b.left = []string{"alert", "limit", "stop", "order"} // a registered row doesn't bring them back here
 	}
 	off("lockcursor", 70, 3, "Lock vertical cursor line by time", kit.Shortcut{})
 	off("tableview", 80, 4, "Table view", kit.Shortcut{})
@@ -132,7 +134,7 @@ func (s *Shell) tradeRows(b *menuBuild, sym string, e chart.DrawingEvent, group 
 		limit, stop, limitKey = "Buy 1 "+sym+at+" limit", "Sell 1 "+sym+at+" stop", "B"
 	}
 	off := func(id string, order, group int, label string, keys kit.Shortcut) {
-		b.add(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}, nil)
+		b.hold(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true})
 	}
 	off("alert", 30, group, "Add alert on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModAlt, Key: "A"})
 	off("limit", 40, group, limit, kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: limitKey})

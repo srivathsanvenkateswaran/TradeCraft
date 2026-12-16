@@ -219,3 +219,36 @@ func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle
 	}
 	return x
 }
+
+// legendButtonsWidth is how wide legendButtons draws the buttons, with the gap before each.
+func (c *Chart) legendButtonsWidth(gtx layout.Context, f *frame) int {
+	w := 0
+	for _, o := range c.extras.owners {
+		for k := range c.extras.buttons[o] {
+			b := &c.extras.buttons[o][k]
+			_, main := c.text(gtx, b.Text, legendText, color.NRGBA{}, font.Normal)
+			w += f.px(extraGap) + f.px(extraButtonPad) + main.X + f.px(extraButtonPad)
+			if b.Sub != "" {
+				_, sub := c.text(gtx, b.Sub, unit.Sp(extraButtonSub), color.NRGBA{}, font.Normal)
+				w += f.px(extraSubGap) + sub.X
+			}
+		}
+	}
+	return w
+}
+
+// legendMarksWidth is how wide legendMarks draws the marks, with the gap before each.
+func (c *Chart) legendMarksWidth(gtx layout.Context, f *frame) int {
+	w := 0
+	for _, o := range c.extras.owners {
+		for k := range c.extras.marks[o] {
+			m := &c.extras.marks[o][k]
+			_, size := c.text(gtx, m.Text, extraMarkText, m.Color, font.Normal)
+			w += f.px(extraGap) + f.px(extraMarkPadText) + size.X + f.px(extraMarkPadText)
+			if m.Icon != nil {
+				w += f.px(extraMarkPadL+extraMarkIcon) - f.px(extraMarkPadText)
+			}
+		}
+	}
+	return w
+}
