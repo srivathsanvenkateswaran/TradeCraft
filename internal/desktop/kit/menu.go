@@ -59,10 +59,20 @@ type MenuItem struct {
 	// Swatch, when its alpha isn't 0, is a disc of that colour at the row's right end, which names a colour
 	// by showing it.
 	Swatch color.NRGBA
+	// Discs makes the item a row of discs to pick one of, and nothing else: tradingview.com's row of flag
+	// colours in a watchlist row's menu (measurements 48.3), 42 dp high, each disc 16 dp in a box of 28, the
+	// first box 6 dp left of where the labels start. DiscNames names them for screen readers. Disc is the
+	// chosen one's index plus one, 0 for none: it has a ring (P: a visitor's menu has none chosen). A click on
+	// a disc closes the menu and DiscPicked reports it; Picked doesn't.
+	Discs     []color.NRGBA
+	DiscNames []string
+	Disc      int
 }
 
 // separator is whether the item is a line.
-func (it *MenuItem) separator() bool { return it.Label == "" && it.Icon == nil && it.Header == "" }
+func (it *MenuItem) separator() bool {
+	return it.Label == "" && it.Icon == nil && it.Header == "" && len(it.Discs) == 0
+}
 
 // Menu is a list of rows to choose from, above the window. The caller keeps it and sets Items before it
 // opens it, and may change them while it is open.
@@ -126,6 +136,9 @@ type Menu struct {
 	subWas     bool
 	subPick    [2]int // not yet returned by SubPicked
 	hasSubPick bool
+	// discPick is a row of discs' pick that DiscPicked hasn't returned yet: the row and the disc.
+	discPick    [2]int
+	hasDiscPick bool
 }
 
 // menuRow is what the menu keeps for an item.
@@ -145,6 +158,8 @@ type menuRow struct {
 	// For tests.
 	mark, chevron image.Rectangle
 	markColor     color.NRGBA
+	// discX is where the first box of a row of discs was drawn, in the row.
+	discX int
 }
 
 func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
@@ -180,6 +195,10 @@ const (
 	menuTickGap   unit.Dp = 10 // after it: the label is 42 dp from the card's edge, as in TradingView's time zone menu (9.1)
 	menuKeysGap   unit.Dp = 24 // (P) between the label and the keys or the trailing control, at least
 	menuHeader    unit.Dp = 24 // a section's header
+	menuDiscRow   unit.Dp = 42 // a row of discs (48.3)
+	menuDiscBox   unit.Dp = 28 // a disc's box
+	menuDisc      unit.Dp = 16 // the disc
+	menuDiscLeft  unit.Dp = 6  // the first box starts this far left of the labels
 	menuDetailRow unit.Dp = 48 // a row with a Detail line
 	menuLine      unit.Dp = 13 // a line with 6 dp above and below it, as wide as the rows
 	menuThumb     unit.Dp = 4  // (P) the mark that shows how far a long menu is scrolled
@@ -470,8 +489,39 @@ func (m *Menu) toggle(i int) { m.toggled = append(m.toggled, i) }
 
 // pick closes the menu with item i as the choice.
 func (m *Menu) pick(i int) {
+	if it := &m.Items[i]; len(it.Discs) > 0 {
+		// A key on a row of discs picks the chosen one, or the first.
+		m.pickDisc(i, max(0, min(it.Disc, len(it.Discs))-1))
+		return
+	}
 	m.picked, m.hasPick = i, true
 	m.host.Close(&m.popup)
+}
+
+// pickDisc takes disc d of row i's as the pick and closes the menu.
+func (m *Menu) pickDisc(i, d int) {
+	m.discPick, m.hasDiscPick = [2]int{i, d}, true
+	m.host.Close(&m.popup)
+}
+
+// DiscPicked is the disc of a row of discs that was chosen, once: item is the menu's row and disc the index
+// among its Discs. The menu has closed by then. Picked doesn't report it.
+func (m *Menu) DiscPicked(gtx layout.Context) (item, disc int, ok bool) {
+	m.update(gtx)
+	if !m.hasDiscPick {
+		return 0, 0, false
+	}
+	m.hasDiscPick = false
+	return m.discPick[0], m.discPick[1], true
+}
+
+// discAt is the disc of row i under x, in the row's px at scale, or -1.
+func (m *Menu) discAt(gtx layout.Context, i int, x float32) int {
+	box := gtx.Dp(menuDiscBox)
+	if d := int(x) - m.rows[i].discX; box > 0 && d >= 0 && d/box < len(m.Items[i].Discs) {
+		return d / box
+	}
+	return -1
 }
 
 // update reads the menu's events.
@@ -520,6 +570,12 @@ func (m *Menu) update(gtx layout.Context) {
 			case pointer.Release:
 				switch {
 				case !r.pressed || !r.hovered:
+				case len(m.Items[i].Discs) > 0:
+					// A row of discs: the disc under the pointer, and nothing beside them.
+					if d := m.discAt(gtx, i, e.Position.X); d >= 0 {
+						m.pickDisc(i, d)
+						return
+					}
 				case m.Items[i].Trailing == TrailingSwitch:
 					m.toggle(i)
 				case len(m.Items[i].Sub) > 0:
@@ -739,6 +795,9 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 			rec.Stop()
 		case it.separator():
 			r.height = gtx.Dp(menuLine)
+		case len(it.Discs) > 0:
+			r.height = gtx.Dp(menuDiscRow)
+			width = max(width, labelX-gtx.Dp(menuDiscLeft)+len(it.Discs)*gtx.Dp(menuDiscBox)+right)
 		default:
 			r.height = rowHeight
 			if it.Detail != "" {
@@ -876,6 +935,10 @@ func starName(on bool) string {
 // row draws item i, which can be chosen or is disabled, at the origin.
 func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX, iconX, labelX int, ticks, withIcons bool) {
 	it, r := &m.Items[i], &m.rows[i]
+	if len(it.Discs) > 0 {
+		m.discs(gtx, th, i, labelX)
+		return
+	}
 	rect := image.Rectangle{Max: r.size}
 	bg := th.MenuBg
 	if m.ToolCard {
@@ -1026,6 +1089,39 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		icons.Star.DrawFilled(gtx, menuStarIcon, star)
 	} else {
 		icons.Star.Draw(gtx, menuStarIcon, star)
+	}
+}
+
+// discs draws item i, a row of discs, at the origin: the row is one area for the pointer, and each disc a
+// button for a screen reader. The row has no fill under the pointer; the chosen disc has a ring in the text's
+// colour, 2 dp wide and 2 dp from the disc (P).
+func (m *Menu) discs(gtx layout.Context, th *Theme, i, labelX int) {
+	it, r := &m.Items[i], &m.rows[i]
+	r.mark, r.chevron = image.Rectangle{}, image.Rectangle{}
+	box, d := gtx.Dp(menuDiscBox), gtx.Dp(menuDisc)
+	r.discX = labelX - gtx.Dp(menuDiscLeft)
+	area := clip.Rect(image.Rectangle{Max: r.size}).Push(gtx.Ops)
+	if gtx.Enabled() {
+		event.Op(gtx.Ops, r)
+	}
+	area.Pop()
+	top := (r.size.Y - box) / 2
+	for k, col := range it.Discs {
+		at := image.Rect(0, 0, box, box).Add(image.Pt(r.discX+k*box, top))
+		one := clip.Rect(at).Push(gtx.Ops)
+		semantic.Button.Add(gtx.Ops)
+		if k < len(it.DiscNames) {
+			semantic.DescriptionOp(it.DiscNames[k]).Add(gtx.Ops)
+		}
+		semantic.SelectedOp(it.Disc == k+1).Add(gtx.Ops)
+		one.Pop()
+		disc := image.Rect(0, 0, d, d).Add(at.Min.Add(image.Pt((box-d)/2, (box-d)/2)))
+		if it.Disc == k+1 {
+			ring := gtx.Dp(2)
+			Fill(gtx, disc.Inset(-2*ring), d/2+2*ring, th.Text)
+			Fill(gtx, disc.Inset(-ring), d/2+ring, th.MenuBg)
+		}
+		Fill(gtx, disc, d/2, col)
 	}
 }
 

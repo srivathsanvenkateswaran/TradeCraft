@@ -16,6 +16,8 @@ func wlMenuLabels(items []kit.MenuItem) []string {
 	var out []string
 	for _, it := range items {
 		switch {
+		case len(it.Discs) > 0:
+			out = append(out, "discs")
 		case it.Label == "":
 			out = append(out, "-")
 		case len(it.Sub) > 0:
@@ -27,11 +29,26 @@ func wlMenuLabels(items []kit.MenuItem) []string {
 	return out
 }
 
-// wlPickRowMenu picks the row menu's item called label, or row sub of its submenu when sub isn't "".
+// wlPickRowMenu picks the row menu's item called label, or row sub of its submenu when sub isn't "". "Flag
+// colour" is the row of discs, and sub the disc's name.
 func (ts *testShell) wlPickRowMenu(t *testing.T, label, sub string) {
 	t.Helper()
 	w := &ts.watchlist.rowMenu
 	i := slices.IndexFunc(w.menu.Items, func(it kit.MenuItem) bool { return it.Label == label })
+	if label == "Flag colour" {
+		i = slices.IndexFunc(w.menu.Items, func(it kit.MenuItem) bool { return len(it.Discs) > 0 })
+		if i < 0 {
+			t.Fatalf("the row menu has no row of discs: %q", wlMenuLabels(w.menu.Items))
+		}
+		j := slices.Index(w.menu.Items[i].DiscNames, sub)
+		if j < 0 {
+			t.Fatalf("the discs have no %q: %q", sub, w.menu.Items[i].DiscNames)
+		}
+		w.menu.Close(&ts.host)
+		w.woven.pickSub(i, j)
+		ts.w.Frame()
+		return
+	}
 	if i < 0 {
 		t.Fatalf("the row menu has no %q: %q", label, wlMenuLabels(w.menu.Items))
 	}
@@ -61,8 +78,8 @@ func wlCountUpdates(t *testing.T, ts *testShell, key string) *int {
 	return n
 }
 
-// The row's menu has H7's rows in their order, 252 wide with rows of 32; Add note isn't there
-// (measurements 6.2).
+// The row's menu has H7's rows in their order, 252 wide with rows of 32, and under Flag tradingview.com's row
+// of seven discs (measurements 6.2 and 48.3); Add note isn't there.
 func TestTheRowMenusRowsInOrder(t *testing.T) {
 	ts := watchShell(t, twoLists, 1)
 	ts.rightClickWatchRow(2) // AAPL
@@ -70,14 +87,17 @@ func TestTheRowMenusRowsInOrder(t *testing.T) {
 	if !m.IsOpen(&ts.host) || m.MinWidth != wlRowMenuWidth {
 		t.Fatalf("the menu is open %v, %v wide", m.IsOpen(&ts.host), m.MinWidth)
 	}
-	want := []string{"Flag/Unflag AAPL", "Flag colour ›", "-", "Add AAPL to watchlist ›", "Add AAPL to compare", "-", "Add section…", "Add symbol"}
+	want := []string{"Flag/Unflag AAPL", "discs", "-", "Add AAPL to watchlist ›", "Add AAPL to compare", "-", "Add section…", "Add symbol"}
 	if got := wlMenuLabels(m.Items); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}
 	if k := m.Items[0].Keys; k.Mods != key.ModAlt || k.Key != "↵" {
 		t.Errorf("Flag's keys are %+v, want ⌥↵", k)
 	}
-	colours := wlMenuLabels(m.Items[1].Sub)
+	colours := m.Items[1].DiscNames
+	if len(m.Items[1].Discs) != 7 || m.Items[1].Disc != 0 {
+		t.Errorf("the row has %d discs with number %d chosen, want seven and none for an unflagged symbol", len(m.Items[1].Discs), m.Items[1].Disc)
+	}
 	// tradingview.com's order and discs (measurements 48), the same in both themes.
 	for i, want := range []string{"#ff5252", "#2979ff", "#81c784", "#fbc02d", "#ba68c8", "#00e5ff", "#f48fb1"} {
 		if wlFlagColours[i].col != theme.Hex(want) {
@@ -87,10 +107,24 @@ func TestTheRowMenusRowsInOrder(t *testing.T) {
 	if !slices.Equal(colours, []string{"Red", "Blue", "Green", "Orange", "Purple", "Cyan", "Pink"}) {
 		t.Errorf("the colours are %q", colours)
 	}
-	for _, it := range m.Items[1].Sub {
-		if it.Swatch.A == 0 {
-			t.Errorf("%s has no swatch", it.Label)
+	for i, col := range m.Items[1].Discs {
+		if col != wlFlagColours[i].col {
+			t.Errorf("disc %d is %v, want %s's %v", i, col, wlFlagColours[i].name, wlFlagColours[i].col)
 		}
+	}
+	// A click on a disc flags the symbol in its colour, and the menu then shows it chosen.
+	blue, ok := ts.w.FindButton("Blue")
+	if !ok {
+		t.Fatal("the menu has no disc Blue")
+	}
+	ts.w.Click(centre(blue))
+	ts.w.Frame()
+	if got := ts.wlFlagsOf("blue"); m.IsOpen(&ts.host) || !slices.Equal(got, []string{"US:AAPL"}) {
+		t.Fatalf("after a click on Blue the menu is open %v and blue has %q", m.IsOpen(&ts.host), got)
+	}
+	ts.rightClickWatchRow(2)
+	if got := m.Items[1].Disc; got != 2 {
+		t.Errorf("with AAPL flagged blue the chosen disc is number %d, want 2", got)
 	}
 	if subs := wlMenuLabels(m.Items[3].Sub); !slices.Equal(subs, []string{"Main", "Swing"}) {
 		t.Errorf("Add to watchlist's lists are %q", subs)
