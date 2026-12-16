@@ -6,6 +6,7 @@ import "sync"
 // Calendars panel, the charts' events, and the Fundamentals source of the Indicators dialog.
 type newsParts struct {
 	cal calendarsPage
+	ev  chartEvents
 }
 
 var newsStates sync.Map // *Shell to *newsParts
@@ -33,4 +34,5 @@ func init() {
 // close stops what the parts have under way.
 func (p *newsParts) close() {
 	p.cal.loads.Stop()
+	p.ev.close()
 }

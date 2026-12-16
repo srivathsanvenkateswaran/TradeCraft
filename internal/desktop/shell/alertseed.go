@@ -199,3 +199,16 @@ func (s *Shell) seedFromWatchlist(list string) alertSeed {
 	sd.Symbol, sd.Watchlist = "", list
 	return sd
 }
+
+// seedFromEarnings is the earnings alert on sl's symbol for figure, "eps" or "revenue" ("eps" for anything
+// else): the form the chart's Earnings mark opens (overview, decision 22; from TradingView's help pages,
+// measurements 34.3). It has the symbol and the figure and no financial operand: the dialog's earnings
+// form makes the condition.
+func (s *Shell) seedFromEarnings(sl *slot, figure string) alertSeed {
+	sd := seedBase(sl)
+	sd.Earnings = "eps"
+	if figure == "revenue" {
+		sd.Earnings = figure
+	}
+	return sd
+}
