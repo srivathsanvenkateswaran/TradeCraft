@@ -97,42 +97,15 @@ func (m *newsGoldenMarket) Financials(_ context.Context, symbol, period string) 
 	}, Stats: []market.Stat{{Name: "Market cap", Value: "2.94T"}, {Name: "P/E", Value: "29.41"}}, Attribution: "Data from SEC EDGAR"}, nil
 }
 
-// newsGoldenPage is a scene of the page at addr, in all of the window, in the shell's theme and at its
-// scale: the picture is the page's window, which takes the shell's place. pose is what the pointer does once
-// the page shows ready.
-func newsGoldenPage(addr, ready string, pose func(p *kittest.Window, s float32)) goldenScene {
-	return goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
-		th := kit.NewTheme(ts.th.Tokens, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
-		host := &kit.Host{}
-		th.Host = host
+// newsGoldenPage is a scene of the page at addr on the scenes' market, with a watchlist of AAPL and BTCUSDT.
+func newsGoldenPage(addr, ready string, pose func(t *testing.T, p *pageXWindow, s float32)) goldenScene {
+	return pageXSceneOn(addr, ready, func(ts *testShell) (market.Source, *state.State) {
 		st := &state.State{}
 		lists := &state.Ordered[[]string]{}
 		lists.Set("Main", []string{"US:AAPL", "BINANCE:BTCUSDT"})
 		st.Watchlists = lists
-		pg := pages.Open(pages.Env{Theme: th, Market: newNewsGoldenMarket(ts.cfg.Now()), Now: ts.cfg.Now, Wake: func() {},
-			View: func(fn func(*state.State)) { fn(st) }}, addr)
-		t.Cleanup(pg.Close)
-		w := kittest.New(t, goldenSize.Mul(int(s)), s, func(gtx layout.Context) {
-			pg.Layout(gtx)
-			host.Layout(gtx, th)
-		})
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			w.Frame()
-			if _, ok := w.Find(ready); ok {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the page never showed %q", ready)
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
-		if pose != nil {
-			pose(w, s)
-		}
-		w.Frame()
-		ts.w = w // what the picture is taken of
-	}}
+		return newNewsGoldenMarket(ts.cfg.Now()), st
+	}, pose)
 }
 
 // newsGoldenShell is a scene of the shell on AAPL with the scenes' market, with more of the pane's keys.
@@ -184,7 +157,7 @@ func init() {
 	goldenPoses["events-card"] = newsGoldenShell("", func(t *testing.T, ts *testShell, s float32) {
 		ts.evClickAt(t, 0, ts.evOf(t, 0, "earnings", 1).ID, s)
 		r := ts.newsOf().ev.card.Rect()
-		ts.w.Move(float32(r.Min.X)+40*s, float32(r.Min.Y)+60*s)
+		ts.w.Move(float32(r.Max.X)+40*s, float32(r.Min.Y)+60*s) // beside the card: no row is highlighted
 	})
 	goldenPoses["settings-events"] = newsGoldenShell("", func(t *testing.T, ts *testShell, s float32) {
 		ts.openSettingsOn("events")
@@ -200,12 +173,10 @@ func init() {
 			})
 			ts.w.Move(ts.inSlot(0, 0.4, 0.3))
 		})
-	goldenPoses["page-newsflow"] = newsGoldenPage(newsflow.Prefix, "Bitcoin holds above 97,000", func(w *kittest.Window, s float32) {
-		if r, ok := w.Find("Bitcoin holds above 97,000"); ok {
-			w.Move(float32(r.Max.X)+60*s, float32(r.Min.Y)+4*s)
-		}
+	goldenPoses["page-newsflow"] = newsGoldenPage(newsflow.Prefix, "Bitcoin holds above 97,000", func(t *testing.T, p *pageXWindow, s float32) {
+		p.w.Move(1000*s, 600*s) // beside the list: no row is highlighted
 	})
-	goldenPoses["page-financials"] = newsGoldenPage(financials.Addr("US:AAPL", "NASDAQ"), "Total revenue", func(w *kittest.Window, s float32) {
-		w.Move(600*s, 700*s)
+	goldenPoses["page-financials"] = newsGoldenPage(financials.Addr("US:AAPL", "NASDAQ"), "Total revenue", func(t *testing.T, p *pageXWindow, s float32) {
+		p.w.Move(600*s, 700*s)
 	})
 }

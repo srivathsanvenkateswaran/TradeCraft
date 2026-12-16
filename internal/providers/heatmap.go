@@ -34,7 +34,7 @@ func Heatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPage, er
 	page := market.HeatmapPage{Tiles: []market.HeatTile{}, Fresh: u.fresh, Missing: u.missing}
 	byCap := q.SizeBy != "volume" && slices.Contains(u.columns, "market_cap")
 	for _, r := range u.rows {
-		t := market.HeatTile{Symbol: r.Symbol, Name: r.Name, Group: r.Texts["sector"], Change: r.Values["change"]}
+		t := market.HeatTile{Symbol: r.Symbol, Name: r.Name, Group: r.Texts["sector"], Change: r.Values["change"], Price: r.Values["close"]}
 		if byCap {
 			t.Size = r.Values["market_cap"]
 		} else {
@@ -80,7 +80,7 @@ func cryptoHeatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPa
 	}
 	coins := got.value[:min(100, len(got.value))]
 	for _, c := range coins {
-		t := market.HeatTile{Name: c.Name, Size: c.MarketCap, Change: c.ChangePct}
+		t := market.HeatTile{Name: c.Name, Size: c.MarketCap, Change: c.ChangePct, Price: c.Price}
 		if q.SizeBy == "volume" {
 			t.Size = c.Volume
 		}
@@ -89,6 +89,9 @@ func cryptoHeatmap(ctx context.Context, q market.HeatmapQuery) (market.HeatmapPa
 			t.Symbol = r.Symbol
 			if v, ok := r.Values["change"]; ok {
 				t.Change = v
+			}
+			if v, ok := r.Values["close"]; ok {
+				t.Price = v // the pair's, which its change goes with
 			}
 		}
 		if t.Size > 0 {

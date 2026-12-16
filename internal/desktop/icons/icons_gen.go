@@ -1557,6 +1557,18 @@ var (
 		14, 22,
 		22.5, 17.5,
 	}}
+	RailScreeners = &Icon{box: 28, stroke: 1, verbs: "MLLLLLZMLML", coords: []float32{
+		5.5, 6.5,
+		22.5, 6.5,
+		16, 14,
+		16, 20.5,
+		12, 22.5,
+		12, 14,
+		18.5, 17.5,
+		22.5, 17.5,
+		18.5, 20.5,
+		22.5, 20.5,
+	}}
 	Redo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
 		23.5, 10,
 		10.5, 10,
@@ -2612,6 +2624,7 @@ var all = []struct {
 	{"RailCalendars", RailCalendars},
 	{"RailEditor", RailEditor},
 	{"RailObjecttree", RailObjecttree},
+	{"RailScreeners", RailScreeners},
 	{"Redo", Redo},
 	{"ReplayForward", ReplayForward},
 	{"ReplayPause", ReplayPause},

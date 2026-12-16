@@ -67,13 +67,15 @@ type HeatmapQuery struct {
 	ColorBy string `json:"colorBy,omitempty"`
 }
 
-// HeatTile is one symbol of the heatmap: Group is its sector, "" on an ungrouped map; Change in percent.
+// HeatTile is one symbol of the heatmap: Group is its sector, "" on an ungrouped map; Change in percent; Price
+// its last price where the source has one, for the card under the pointer.
 type HeatTile struct {
 	Symbol string  `json:"symbol"`
 	Name   string  `json:"name,omitempty"`
 	Group  string  `json:"group,omitempty"`
 	Size   float64 `json:"size"`
 	Change float64 `json:"change"`
+	Price  float64 `json:"price,omitempty"`
 }
 
 // HeatmapPage is a heatmap's tiles, the largest first.
