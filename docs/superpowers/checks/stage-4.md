@@ -69,7 +69,7 @@ in Safari, Settings › Websites › Notifications › the site › Deny. Set it
 | **Addresses** | | | |
 | Each address opens its page, also typed in a new tab and reloaded: `/app/screener/`, `/app/heatmap/stock/`, `/app/news-flow/`, `/app/symbols/NASDAQ-AAPL/financials-overview/` | [ ] | [ ] | [ ] |
 | On the screener, set a filter and click a row: the chart shows that symbol. Back returns to the screener with the filter still set; Forward goes to the chart again | [ ] | [ ] | [ ] |
-| An address no page has, such as `/app/foo/`, shows Not found with a way back to the chart, not a blank page | [ ] | [ ] | [ ] |
+| An address no page has, such as `/app/foo/`, shows a Not found page, not a blank one or the loader | [ ] | [ ] | [ ] |
 | **Panels and keys** | | | |
 | The Calendars panel, the object tree and the data window (`⌥D`, Alt+D), which the browser's address bar doesn't take on Windows | [ ] | [ ] | [ ] |
 | The indicator editor: `⌘S` (Ctrl+S) saves the file and the browser's Save page dialog doesn't open; `⌘F` (Ctrl+F) finds in the editor and the browser's find bar doesn't open. Host only | [ ] | [ ] | [ ] |
