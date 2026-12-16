@@ -253,11 +253,16 @@ func TestAnAnswerAfterARemovedKeyIsDropped(t *testing.T) {
 	st := withBarStore(t, nil)
 	born := (time.Now().Unix() - 500*hour) / hour * hour
 	kl := binanceKlines(born, hour)
+	// The source is forgotten while its answer is on its way, once: binanceGet asks all of Binance's hosts
+	// at once and returns with the first, so the others' requests can reach this handler after the test has
+	// closed the store (and after it has ended), where Forget fails with the store closed.
+	var forget sync.Once
 	setHandler(func(r *http.Request) (*http.Response, error) {
-		// The source is forgotten while its answer is on its way.
-		if err := st.Forget("binance"); err != nil {
-			t.Error(err)
-		}
+		forget.Do(func() {
+			if err := st.Forget("binance"); err != nil {
+				t.Error(err)
+			}
+		})
 		return kl(r)
 	})
 	chartOf(t, sym("BINANCE", "XUSDT"), "1h", 300, 0)
