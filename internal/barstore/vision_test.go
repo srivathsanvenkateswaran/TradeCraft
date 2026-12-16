@@ -3,7 +3,9 @@ package barstore
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -162,6 +164,103 @@ func TestAVisionFileThatIsNotWhole(t *testing.T) {
 	for _, x := range [][2]string{{"BTC/USDT", "1h"}, {"../X", "1h"}, {"", "1h"}, {"BTCUSDT", "4h"}} {
 		if _, err := VisionFile(x[0], x[1], month); err == nil {
 			t.Errorf("%v has a file", x)
+		}
+	}
+}
+
+// visionServer answers Binance Vision's paths with the files in testdata/vision, and counts what was asked.
+func visionServer(t *testing.T, change func(name string, b []byte) []byte) (func(ctx context.Context, url string) ([]byte, error), *[]string) {
+	var asked []string
+	return func(ctx context.Context, url string) ([]byte, error) {
+		asked = append(asked, url)
+		const prefix = "https://data.binance.vision/data/spot/monthly/klines/"
+		if !strings.HasPrefix(url, prefix) {
+			return nil, fmt.Errorf("not Vision's: %s", url)
+		}
+		parts := strings.Split(strings.TrimPrefix(url, prefix), "/")
+		b, err := os.ReadFile(filepath.Join("testdata", "vision", parts[len(parts)-1]))
+		if err != nil {
+			return nil, errors.New("404")
+		}
+		if change != nil {
+			b = change(parts[len(parts)-1], b)
+		}
+		return b, nil
+	}, &asked
+}
+
+func TestVisionFetchesAMonth(t *testing.T) {
+	month := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
+	get, asked := visionServer(t, nil)
+	s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	if err := Vision(context.Background(), s, get, "BTCUSDT", "1h", month); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2024-02.zip",
+		"https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2024-02.zip.CHECKSUM",
+	}
+	if !slices.Equal(*asked, want) {
+		t.Fatalf("asked %v", *asked)
+	}
+	bars, err := ParseVision(readFile(t, filepath.Join("testdata", "vision", "BTCUSDT-1h-2024-02.zip")),
+		readFile(t, filepath.Join("testdata", "vision", "BTCUSDT-1h-2024-02.zip.CHECKSUM")), "BTCUSDT", "1h", month)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, s, Key{VisionSource, "BTCUSDT", "1h"}, month.Unix(), month.AddDate(0, 1, 0).Unix(), bars)
+}
+
+func TestVisionKeepsNothingOfABadFile(t *testing.T) {
+	month := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
+	k := Key{VisionSource, "BTCUSDT", "1h"}
+	start, end := month.Unix(), month.AddDate(0, 1, 0).Unix()
+	for what, change := range map[string]func(string, []byte) []byte{
+		"a wrong checksum": func(name string, b []byte) []byte {
+			if strings.HasSuffix(name, ".CHECKSUM") {
+				return bytes.Replace(b, b[:4], []byte("0000"), 1)
+			}
+			return b
+		},
+		"a file cut short": func(name string, b []byte) []byte {
+			if strings.HasSuffix(name, ".zip") {
+				return b[:len(b)/2]
+			}
+			return b
+		},
+	} {
+		get, _ := visionServer(t, change)
+		s, _ := openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+		if err := Vision(context.Background(), s, get, "BTCUSDT", "1h", month); err == nil {
+			t.Errorf("%s was kept", what)
+		}
+		check(t, s, k, start, end, nil, [2]int64{start, end})
+	}
+	// A month that isn't over, and one Vision doesn't have, ask nothing or keep nothing.
+	get, asked := visionServer(t, nil)
+	s, _ := openAt(t, t.TempDir(), 0, "2024-02-20 12:00")
+	if err := Vision(context.Background(), s, get, "BTCUSDT", "1h", month); err == nil || len(*asked) != 0 {
+		t.Errorf("a month that isn't over: %v, asked %v", err, *asked)
+	}
+	s, _ = openAt(t, t.TempDir(), 0, "2026-12-15 12:00")
+	if err := Vision(context.Background(), s, get, "BTCUSDT", "1h", month.AddDate(0, 1, 0)); err == nil {
+		t.Error("a month without a file was kept")
+	}
+}
+
+func TestVisionBarsAreStoredApart(t *testing.T) {
+	month := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
+	get, _ := visionServer(t, nil)
+	dir := t.TempDir()
+	s, _ := openAt(t, dir, 0, "2026-12-15 12:00")
+	if err := Vision(context.Background(), s, get, "ETHUSDT", "1h", month); err != nil {
+		t.Fatal(err)
+	}
+	start, end := month.Unix(), month.AddDate(0, 1, 0).Unix()
+	check(t, s, Key{"binance", "ETHUSDT", "1h"}, start, end, nil, [2]int64{start, end})
+	for _, name := range files(t, dir) {
+		if !strings.HasPrefix(name, "binance-vision/") && !strings.HasPrefix(name, ".") {
+			t.Errorf("Vision's bars made %s", name)
 		}
 	}
 }

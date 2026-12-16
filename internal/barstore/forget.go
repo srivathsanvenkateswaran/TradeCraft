@@ -273,6 +273,12 @@ func (s *Store) trash() string {
 // trashMark starts the name of a folder that is being deleted. No source's folder starts so.
 const trashMark = ".trash-"
 
+// Has is whether the store has a folder of source's bars.
+func (s *Store) Has(source string) bool {
+	_, err := os.Lstat(filepath.Join(s.dir, sourceDir(source)))
+	return err == nil
+}
+
 // Forget deletes everything that came from source. Its bars are gone for every reader at once, also when the
 // deletion itself is cut short; the next change then finishes it. Answers of the source that are on their way
 // are refused. After an error some of the bars may still be there: it can be called again.

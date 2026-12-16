@@ -24,8 +24,14 @@ type providerData struct {
 // useHub gives the data the hub its feeds subscribe to.
 func (p *providerData) useHub(h *hub.Hub) { p.hub.Store(h) }
 
+// Candles is providers.LoadCandles. The desktop app is the host itself, so a US stock it charts is filled in
+// the background (providers.Want), as the host's pages' charts are.
 func (*providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
-	return providers.LoadCandles(ctx, symbol, tf, limit)
+	ch, err := providers.LoadCandles(ctx, symbol, tf, limit)
+	if err == nil {
+		providers.Want(providers.ForHost(ctx), ch.Symbol, "chart")
+	}
+	return ch, err
 }
 
 // CandlesBefore is providers.CandlesBefore, with its ErrNoHistory as the shell's.

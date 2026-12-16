@@ -53,19 +53,45 @@ func init() {
 	})
 }
 
+func init() {
+	// Binance Vision's monthly files (store.go), which fill the store for replay and backtests on the host's
+	// own computer. It publishes no limit; this is ours, gentle for a public file host.
+	Register(&source{
+		id: "binance-vision",
+		declare: func(Plan) Declaration {
+			return Declaration{
+				Name: "Binance Vision",
+				// Deep history for the store, under Binance's link, never a chain of its own.
+				Serves: []Capability{{Class: Crypto, Kind: Bars, Fresh: series.Freshness{Kind: series.EndOfDay}}},
+				Limits: []Limit{{Per: time.Minute, N: 10}}, // (P)
+				Rank:   90,
+				Hosts:  []string{"data.binance.vision"},
+				Within: "binance",
+			}
+		},
+	})
+}
+
 func binanceBars(a barsAsk) []link {
 	t := a.s.Ticker
 	switch {
 	case a.class == Crypto && a.s.Exchange == "BINANCE":
-		return []link{{name: "Binance", fn: func() ([]series.Candle, error) {
+		return []link{{name: "Binance", store: binanceStore(t), fn: func() ([]series.Candle, error) {
 			return binanceCandles(a.ctx, t, a.tf, a.limit, false, a.end)
 		}}}
 	case a.class == Forex && a.s.Exchange == "FX":
 		if m, ok := metals[t]; ok && m.token != "" {
-			return []link{{name: "Binance", standIn: true, instrument: m.token + "USDT", fn: func() ([]series.Candle, error) {
+			return []link{{name: "Binance", standIn: true, instrument: m.token + "USDT", store: binanceStore(m.token + "USDT"), fn: func() ([]series.Candle, error) {
 				return binanceCandles(a.ctx, m.token+"USDT", a.tf, a.limit, false, a.end)
 			}}}
 		}
 	}
 	return nil
+}
+
+// binanceStore is how Binance's bars of a pair are kept: under binance, and under binance-us for those that
+// Binance.US answered.
+func binanceStore(pair string) *storeLink {
+	return &storeLink{source: "binance", pick: binanceStoreSource, also: []string{"binance-us"}, symbol: pair,
+		natives: binanceNative, want: wantPlus, deep: true}
 }

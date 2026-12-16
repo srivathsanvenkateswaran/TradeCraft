@@ -152,7 +152,7 @@ type fakeStore struct {
 }
 
 func (s *fakeStore) Daily(symbol string) []series.Candle { return s.bars[symbol] }
-func (s *fakeStore) Want(symbol, reason string) {
+func (s *fakeStore) Want(_ context.Context, symbol, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.wanted == nil {

@@ -152,10 +152,15 @@ func run() error {
 	}
 	keyStore := server.OpenKeys()
 	defer keyStore.Close() // as for the counts
-	var url string         // the page's address, once the server listens
+	bars := server.OpenBars(writer)
+	if bars != nil {
+		defer bars.Close() // as for the counts
+	}
+	var url string // the page's address, once the server listens
 	hostShown := false
 	srv := server.New(server.Config{
 		Usage:     usage,
+		Bars:      bars,
 		Keys:      keyStore,
 		Host:      *host,
 		Web:       ui,

@@ -34,6 +34,8 @@ type link struct {
 	// freshness says so. Empty for a link of the symbol's own, and for the futures' continuous series, whose
 	// freshness is the futures' own.
 	instrument string
+	// store is how the link's bars are kept in the bar store; nil when they aren't (store.go).
+	store *storeLink
 }
 
 // depth is what a source says of how far back its bars go, through the context its request has.
