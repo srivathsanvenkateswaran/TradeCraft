@@ -25,6 +25,7 @@ type fakeDesktop struct {
 	proxies   []string
 	proxyErr  error
 	updates   []bool // what the Check for updates switch told
+	opened    int    // OpenLoginItems's calls
 }
 
 func (f *fakeDesktop) hooks() *DesktopHooks {
@@ -53,7 +54,8 @@ func (f *fakeDesktop) hooks() *DesktopHooks {
 			f.proxies = append(f.proxies, raw)
 			return raw, nil
 		},
-		CheckUpdates: func(on bool) { f.mu.Lock(); f.updates = append(f.updates, on); f.mu.Unlock() },
+		CheckUpdates:   func(on bool) { f.mu.Lock(); f.updates = append(f.updates, on); f.mu.Unlock() },
+		OpenLoginItems: func() error { f.mu.Lock(); f.opened++; f.mu.Unlock(); return nil },
 	}
 }
 
@@ -227,6 +229,37 @@ func TestALoginErrorIsAToast(t *testing.T) {
 	}
 	if ts.mainMenu.menu.Items[ts.mainMenu.login].On {
 		t.Error("the switch shows a change that the system refused")
+	}
+}
+
+// A Mac's login item that waits for the user's approval launches nothing: the switch is off and says it
+// waits, and turning it on offers to open Login Items.
+func TestALoginItemWaitingForApproval(t *testing.T) {
+	f := &fakeDesktop{loginErr: ErrLoginNeedsApproval, setErr: ErrLoginNeedsApproval}
+	ts := desktopShell(t, "darwin", f, nil)
+	press(t, ts.w, "Main menu")
+	ts.w.Frame()
+	if ts.mainMenu.menu.Items[ts.mainMenu.login].On {
+		t.Error("a login item that waits for approval reads as on")
+	}
+	if !ts.saw(loginApprovalDetail) {
+		t.Errorf("the row doesn't say it waits; the texts are %v", ts.w.Texts())
+	}
+	press(t, ts.w, "Launch at login")
+	ts.w.Frame()
+	if !ts.saw(loginApprovalToast) || ts.saw("couldn't be changed") {
+		t.Errorf("the toast; the texts are %v", ts.w.Texts())
+	}
+	if ts.mainMenu.menu.Items[ts.mainMenu.login].On {
+		t.Error("the switch turned on while the item waits")
+	}
+	press(t, ts.w, loginItemsAction)
+	ts.w.Frame()
+	ts.w.Frame()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.opened != 1 {
+		t.Errorf("Open Login Items opened the pane %d times", f.opened)
 	}
 }
 

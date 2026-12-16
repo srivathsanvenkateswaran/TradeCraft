@@ -17,10 +17,23 @@ int tcSMUsable(void) {
 
 // tcSMStatus is SMAppServiceStatus: 0 not registered, 1 enabled, 2 requires approval, 3 not found.
 int tcSMStatus(void) {
-	if (@available(macOS 13.0, *)) {
-		return (int)[[SMAppService mainAppService] status];
+	@autoreleasepool {
+		if (@available(macOS 13.0, *)) {
+			return (int)[[SMAppService mainAppService] status];
+		}
+		return 3;
 	}
-	return 3;
+}
+
+// tcSMOpenSettings opens System Settings › General › Login Items: 0 when it did.
+int tcSMOpenSettings(void) {
+	@autoreleasepool {
+		if (@available(macOS 13.0, *)) {
+			[SMAppService openSystemSettingsLoginItems];
+			return 0;
+		}
+		return 1;
+	}
 }
 
 // tcSMRegister registers (on) or unregisters the app: 0 when it worked.

@@ -19,7 +19,8 @@ var launchAgentsDir = func() (string, error) {
 // The app from its .app on macOS 13 and later is a login item through SMAppService.mainApp, which System
 // Settings › General › Login Items lists as TradeCraft (stage 5 overview, decision 16). Registering it removes
 // stage 3's LaunchAgent, so that there are never both; a register that the system refuses, as it may for an
-// ad-hoc signed build, falls back to the LaunchAgent. Anything else (a dev build, a bare binary) has the
+// ad-hoc signed build, falls back to the LaunchAgent. A login item that the user has to allow first (System
+// Settings › General › Login Items) reads as off, with ErrNeedsApproval, until they do. Anything else (a dev build, a bare binary) has the
 // LaunchAgent, which the system reads at the next login. It isn't loaded now: that would start a second copy.
 //
 // An app run from Downloads before it was moved runs from a random read-only copy (App Translocation), which is
@@ -41,11 +42,21 @@ func agentPath() (string, error) {
 
 func enabled(exe string) (bool, error) {
 	if mainApp.usable() {
-		if st := mainApp.status(); st == smEnabled || st == smRequiresApproval {
+		switch mainApp.status() {
+		case smEnabled:
 			return true, nil
+		case smRequiresApproval: // registered, but nothing launches until the user allows it
+			return false, ErrNeedsApproval
 		}
 	}
 	return agentEnabled(exe)
+}
+
+func openLoginItems() error {
+	if !mainApp.usable() {
+		return ErrUnsupported
+	}
+	return mainApp.openSettings()
 }
 
 func agentEnabled(exe string) (bool, error) {
@@ -73,7 +84,13 @@ func add(exe string) error {
 	}
 	if mainApp.usable() {
 		if err := mainApp.register(); err == nil {
-			return removeAgent()
+			if err := removeAgent(); err != nil {
+				return err
+			}
+			if mainApp.status() == smRequiresApproval {
+				return ErrNeedsApproval
+			}
+			return nil
 		}
 	}
 	return addAgent(exe)

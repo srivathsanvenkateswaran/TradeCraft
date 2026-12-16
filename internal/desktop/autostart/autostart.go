@@ -23,8 +23,17 @@ const Name = "TradeCraft"
 // ErrUnsupported is what a system without launch at login gives.
 var ErrUnsupported = errors.New("launch at login isn't available on this system")
 
+// ErrNeedsApproval is Enabled's and Set's answer on a Mac whose login item waits for the user to allow it in
+// System Settings › General › Login Items: nothing launches at login until then. OpenLoginItems opens that pane.
+var ErrNeedsApproval = errors.New("TradeCraft is waiting for you to allow it in System Settings › General › Login Items")
+
+// OpenLoginItems opens System Settings at Login Items, where the user allows a login item that ErrNeedsApproval
+// waits for. ErrUnsupported on other systems.
+func OpenLoginItems() error { return openLoginItems() }
+
 // Enabled is whether this executable, exe, starts at login: what is registered names exe, and no other. An
-// entry made from another copy of the app, or by hand for another program, reads as off.
+// entry made from another copy of the app, or by hand for another program, reads as off, and so does a login
+// item that waits for the user's approval, with ErrNeedsApproval.
 func Enabled(exe string) (bool, error) {
 	exe, err := clean(exe)
 	if err != nil {

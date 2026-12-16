@@ -12,8 +12,9 @@ import (
 func init() {
 	launchAgentsDir = func() (string, error) { return "", errors.New("a test used the real LaunchAgents folder") }
 	mainApp = appService{usable: func() bool { return false }, status: func() int { return smNotRegistered },
-		register:   func() error { return errors.New("a test used the real SMAppService") },
-		unregister: func() error { return errors.New("a test used the real SMAppService") }}
+		register:     func() error { return errors.New("a test used the real SMAppService") },
+		unregister:   func() error { return errors.New("a test used the real SMAppService") },
+		openSettings: func() error { return errors.New("a test used the real System Settings") }}
 }
 
 // newHarness points the LaunchAgents folder at a temp folder.
