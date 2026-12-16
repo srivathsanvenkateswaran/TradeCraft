@@ -64,6 +64,9 @@ type tradingState struct {
 	mu      sync.Mutex
 	inbox   []func(s *Shell)
 	pending atomic.Int32
+	// shows is whether the account is on screen (the panel or the ticket), for a goroutine to read: an
+	// answer that changes nothing on screen wakes no window.
+	shows atomic.Bool
 	ctx     context.Context
 	cancel  context.CancelFunc
 
@@ -140,17 +143,25 @@ func (st *tradingState) post(s *Shell, fn func(s *Shell)) {
 // askTrading runs req on a goroutine of its own, and then, in the shell's next frame, which it asks for. A
 // request of a closed shell is dropped.
 func (s *Shell) askTrading(req func(ctx context.Context) func(s *Shell)) {
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) { return req(ctx), true })
+}
+
+// askTradingQuietly is askTrading for a request that says whether its answer is worth a frame: one that
+// changes nothing on screen waits for the window's next frame, whenever that is.
+func (s *Shell) askTradingQuietly(req func(ctx context.Context) (then func(s *Shell), wake bool)) {
 	st := s.tradingOf()
 	st.pending.Add(1)
 	go func() {
-		then := req(st.ctx)
+		then, wake := req(st.ctx)
 		if st.ctx.Err() == nil && then != nil {
 			st.mu.Lock()
 			st.inbox = append(st.inbox, then)
 			st.mu.Unlock()
 		}
 		st.pending.Add(-1)
-		s.cfg.Wake()
+		if wake {
+			s.cfg.Wake()
+		}
 	}()
 }
 
@@ -166,16 +177,24 @@ func (s *Shell) takeTrading() {
 	}
 }
 
-// loadAccount asks for the account.
+// loadAccount asks for the account. An account with nothing in it, while neither the panel nor the ticket
+// shows, changes nothing on screen: a window that has nothing else to draw isn't woken for it.
 func (s *Shell) loadAccount() {
-	data := s.cfg.Trading
-	s.askTrading(func(ctx context.Context) func(*Shell) {
+	data, shows := s.cfg.Trading, &s.tradingOf().shows
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) {
 		a, err := data.Account(ctx)
+		held := 0
+		for _, p := range a.Positions {
+			if p.Qty != 0 {
+				held++
+			}
+		}
+		wake := err == nil && (held+len(a.Orders)+len(a.History) > 0 || shows.Load())
 		return func(s *Shell) {
 			if err == nil {
 				s.setAccount(a)
 			}
-		}
+		}, wake
 	})
 }
 
@@ -515,6 +534,8 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 		return
 	}
 	s.takeTrading()
+	st := s.tradingOf()
+	st.shows.Store(st.ticket.open || s.bottomOpen() == tradingTab || s.bottomOpen() == replayTab)
 	s.replayTradingFrame()
 	s.tradingQuotes(gtx)
 	s.orderLinesFrame()

@@ -247,8 +247,9 @@ func TestASlowNotificationHoldsNothingUp(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("a fill's announcement waited for the notification")
 	}
-	if toasts != 2 {
-		t.Errorf("%d toasts, want both at once", toasts)
+	// The fills' toasts are the shells' (shell, executions.go): the process shows none.
+	if toasts != 0 {
+		t.Errorf("the process toasted %d fills", toasts)
 	}
 	close(sink.release)
 }
