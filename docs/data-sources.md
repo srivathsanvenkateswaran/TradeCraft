@@ -124,6 +124,10 @@ After the close Yahoo ends a chart of bars within the day with a row stamped at 
 
 While the market is open the same kind of row ends the chart: the last price as open, high, low and close, with no volume, stamped with the last trade's time, after the forming bar's own row (AAPL on 16 Dec 2026 at 15:17 UTC: the hour's bar of 14:30 came out as 325.55 four times with no volume, while that hour had opened at 326.575 and gone to 327.315 and 323.20 on 8 million shares). On the bars' grid it took the forming bar's place, on every interval within the day. TradeCraft makes it that bar's close, and its high or low when it is outside them; in a bar's first seconds, when no other row has come for the bar, it is the bar. A last row with volume is the forming bar itself and stays.
 
+Yahoo answers `interval=1wk` with `range=max` with a bar a month, not a week (16 Dec 2026, for ^NSEI, RELIANCE.NS, EURUSD=X and ES=F: bars of 1 Jun, 1 Jul, 1 Aug, 232 of them for ^NSEI's 19 years). Asked with `period1` and `period2` the same symbols come seven days apart, 1,005 bars for ^NSEI, with tradingview.com's weeks. A weekly chart is therefore asked with a window from 1900 to an hour from now; daily and monthly charts keep `range`.
+
+Yahoo's volume of India's indices (^NSEI, ^NSEBANK, ^BSESN) is in thousands of shares: 267900 for ^NSEI's 15 Dec 2026 where tradingview.com has 267.88 M, on each day of 2 to 15 Dec and on the weeks and months. TradeCraft multiplies it by 1,000 on the way out; the bar store keeps Yahoo's own number. Bars within the day have no volume for these indices on Yahoo. Indian stocks' volume is in shares.
+
 Older bars come only from the symbol's own sources, never from a stand-in for another instrument, whose
 prices and volume differ: with Binance down, a Binance chart's older page is an error, not Coinbase's
 BTC-USD. A symbol whose sources are all stand-ins keeps the first, which serves its charts: spot gold and

@@ -684,8 +684,10 @@ func TestTheDefaultWeekIsTheUsers(t *testing.T) {
 	}
 }
 
-// The day's change is in the instrument's own steps, the 30-day average leaves out today's bar, which is still
-// forming, and Finnhub's figures are as precise as they are meant.
+// The day's change is in the instrument's own steps, the 30-day average is of the last 30 daily bars with
+// today's, as tradingview.com's "Avg. volume (30D)" is (AAPL on 16 Dec 2026: 42.96 M at 15:14 UTC and 43.07 M
+// at 15:36, rising with the day's volume, where the 30 days before it average 44.87 M and the 29 before it
+// with the day so far 43.0 to 43.1 M), and Finnhub's figures are as precise as they are meant.
 func TestDetailsFiguresAreTidy(t *testing.T) {
 	l, net := localWith(t, finnhubKey, "finnhub profile", "finnhub metric")
 	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/quote/AAPL/historical", file: "nasdaq_historical_noise.json"})
@@ -694,7 +696,7 @@ func TestDetailsFiguresAreTidy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Change != -3.14 || d.ChangePct != -0.94 || d.AvgVolume30 != 5e7 {
+	if d.Change != -3.14 || d.ChangePct != -0.94 || d.AvgVolume30 != math.Round((6e7+4e7+1e6)/3) {
 		t.Errorf("change %v %v, average %v", d.Change, d.ChangePct, d.AvgVolume30)
 	}
 	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3881519100000" {
