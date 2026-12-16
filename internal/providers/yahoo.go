@@ -357,7 +357,7 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
 		t := int64(ts)
-		if !daily && i == len(r.Timestamp)-1 && c.ok && o.ok && yahooClosingRow(t, sessionEnd, o.v, cell(q.High, i), cell(q.Low, i), c.v, cell(q.Volume, i)) {
+		if !daily && !ext && i == len(r.Timestamp)-1 && c.ok && o.ok && yahooClosingRow(t, sessionEnd, o.v, cell(q.High, i), cell(q.Low, i), c.v, cell(q.Volume, i)) {
 			// The session's closing price, stamped at its end (yahooClosingRow): the last bar's close.
 			if n := len(out); n > 0 {
 				b := &out[n-1]
@@ -412,7 +412,9 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 // after the close Yahoo ends such a chart with a row stamped at the regular session's end (or a second
 // after it) that has the closing price as its open, high, low and close, and no volume. end is the end of
 // the trading period the reply names, which is the next day's once that day has come: the time of day counts.
-// A row within the session isn't one, however flat: an index has no volume in any bar.
+// A row within the session isn't one, however flat: an index has no volume in any bar. Nor is any row of a
+// chart with extended trading hours, which goes on after the close: there a flat row at 16:00 without volume is
+// the post-market's first bar.
 func yahooClosingRow(t, end int64, open float64, high, low optNum, close float64, volume optNum) bool {
 	if end == 0 || open != close || high.ok && high.v != close || low.ok && low.v != close {
 		return false

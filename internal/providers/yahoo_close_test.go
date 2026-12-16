@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -74,6 +75,16 @@ func TestYahooClosingPriceRowIsNoBar(t *testing.T) {
 		{"alone", "5m", open, close, close,
 			[]bar{{close, 327.68, 327.68, 327.68, 327.68, 0}},
 			nil},
+	}
+	// With extended trading hours the chart goes on after the close, and a flat first bar of the post-market
+	// at 16:00 is a bar: Yahoo's bars outside the session often have no volume.
+	var j yahooChart
+	if err := json.Unmarshal(yahooClosed(open, close, close+20,
+		bar{m2055, 328.45, 328.53, 327.63, 327.63, 2276886}, bar{close + 20, 327.70, 327.70, 327.70, 327.70, 0}), &j); err != nil {
+		t.Fatal(err)
+	}
+	if bars, _, _, err := parseYahooRows(&j, "5m", true); err != nil || len(bars) != 2 || bars[1].Time != close || bars[0].Close != 327.63 {
+		t.Errorf("with extended hours the bars are %+v (%v), want the post-market's first bar at the close", bars, err)
 	}
 	for _, c := range cases {
 		bars, err := parseYahoo(yahooClosed(c.start, c.end, c.traded, c.rows...), c.tf)
