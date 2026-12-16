@@ -50,44 +50,49 @@ func Price(v float64) string {
 	return s
 }
 
-// Amount is a large number in three figures with its letter: 1.2T, 340B, 56.1M, 12.3K, and 950 as it is.
+// Amount is a large number in three figures with its letter: 1.2T, 340B, 56.1M, 12.3K, and 950 as it is. A
+// number that rounds to a thousand of its unit is written in the next one: 1M, not 1000K.
 func Amount(v float64) string {
 	a := math.Abs(v)
-	unit, suffix := 1.0, ""
-	switch {
-	case a >= 1e12:
-		unit, suffix = 1e12, "T"
-	case a >= 1e9:
-		unit, suffix = 1e9, "B"
-	case a >= 1e6:
-		unit, suffix = 1e6, "M"
-	case a >= 1e3:
-		unit, suffix = 1e3, "K"
+	units := [...]float64{1, 1e3, 1e6, 1e9, 1e12}
+	i := 0
+	for i < len(units)-1 && a >= units[i+1] {
+		i++
 	}
-	x := a / unit
-	decimals := 2
-	switch {
-	case x >= 100:
-		decimals = 0
-	case x >= 10:
-		decimals = 1
+	var s string
+	for {
+		x := a / units[i]
+		decimals := 2
+		switch {
+		case x >= 100:
+			decimals = 0
+		case x >= 10:
+			decimals = 1
+		}
+		s = strconv.FormatFloat(x, 'f', decimals, 64)
+		if s != "1000" || i == len(units)-1 {
+			break
+		}
+		i++
 	}
-	s := strconv.FormatFloat(x, 'f', decimals, 64)
 	if strings.Contains(s, ".") {
 		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	}
 	if v < 0 && s != "0" {
 		s = "−" + s
 	}
-	return s + suffix
+	return s + [...]string{"", "K", "M", "B", "T"}[i]
 }
 
 // Percent is a change in percent with its sign and two decimals, and which way it went: 1 up, -1 down, 0
-// for one that rounds to none.
+// for one that rounds to none. No value (NaN) is "—", as the app's other tables write it.
 func Percent(v float64) (text string, dir int) {
+	if math.IsNaN(v) {
+		return "—", 0
+	}
 	s := strconv.FormatFloat(math.Abs(v), 'f', 2, 64) + "%"
 	switch {
-	case s == "0.00%" || math.IsNaN(v):
+	case s == "0.00%":
 		return "0.00%", 0
 	case v > 0:
 		return "+" + s, 1
