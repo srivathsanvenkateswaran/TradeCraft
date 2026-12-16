@@ -117,6 +117,7 @@ func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, starte
 			build := time.Since(t0)
 			r.frame(e.Source)
 			e.Frame(gtx.Ops)
+			takeCaptures() // a chart snapshot asked for in this frame reads the canvas now (snapshot.go)
 			total := time.Since(t0)
 			if !ready && sh.Loaded() {
 				// The frame with the first chart, or with why there is none, is drawn: the loader page

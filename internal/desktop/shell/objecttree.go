@@ -60,6 +60,9 @@ type chartTools struct {
 	tree   objectTreePage
 	queue  toolsQueue
 	editor editorPage
+	snap   snapshotState
+	export exportData
+	ptq    ptqTab
 }
 
 var chartToolStates sync.Map // *Shell to *chartTools

@@ -4,6 +4,7 @@ package shell
 
 import (
 	"errors"
+	"image"
 	"testing"
 
 	"tradecraft/internal/state"
@@ -67,4 +68,32 @@ func init() {
 		ts.w.Move(200*s, 700*s)
 		ts.w.Frame()
 	}}
+	goldenPoses["snapshot-menu"] = goldenScene{crop: image.Pt(1280, 220), config: func(cfg *Config) { cfg.Images, cfg.Files = &snapXImages{}, &fakeFiles{} },
+		pose: func(t *testing.T, ts *testShell, s float32) {
+			press(t, ts.w, snapshotName)
+			ts.w.Frame()
+			r, ok := ts.w.Find("Download image")
+			if !ok {
+				t.Fatal("no Download image row")
+			}
+			ts.w.Move(float32(r.Min.X)+20*s, float32(r.Min.Y)+6*s)
+			ts.w.Frame()
+		}}
+	goldenPoses["export-data"] = goldenScene{pane: studiesPane, config: func(cfg *Config) { cfg.Files = &fakeFiles{} },
+		pose: func(t *testing.T, ts *testShell, s float32) {
+			waitForStudies(t, ts)
+			ts.update(func(st *state.State) {
+				writeCSVSettings(st, csvOptions{Time: "custom", Pattern: "DD/MM/YYYY HH:mm", UTC: true, Delimiter: ";", Header: true, Off: []string{"volume"}})
+			})
+			ts.menuXRow(t, MenuLayouts, "exportdata", "Export chart data…")
+			ts.w.Frame()
+		}}
+	goldenPoses["ptq-tab"] = goldenScene{config: func(cfg *Config) { cfg.PTQ = &ptqTabXPTQ{connected: true} },
+		pose: func(t *testing.T, ts *testShell, s float32) {
+			ts.setBottomHeight(460)
+			ts.menuXRow(t, MenuMain, "ptq", "PTQ")
+			ts.toolsXSettle(t)
+			ts.w.Move(200*s, 100*s)
+			ts.w.Frame()
+		}}
 }

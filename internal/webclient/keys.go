@@ -99,6 +99,11 @@ func Forward(k Key) (key string, forward, cancel bool) {
 // Chrome's and Safari's history, and S would save the page. That holds only while no text field has the
 // keyboard (editingKey is the other case). Every other key with ⌘ or Ctrl stays the browser's.
 func commandKey(k Key) (key string, forward, cancel bool) {
+	// ⌥⌘S saves the chart's image and ⇧⌘S copies it (measurements 32.15), Ctrl with Alt or Shift elsewhere.
+	// The key is known by its place: ⌥ changes what it types.
+	if c, ok := letterOrDigit(k.Code); ok && c == "s" && k.commands() && k.Alt != k.Shift && !k.Composing {
+		return "s", true, true
+	}
 	if k.Alt || k.Shift || k.Composing {
 		return "", false, false
 	}
@@ -137,6 +142,9 @@ func editingKey(k Key) (key string, forward, cancel bool) {
 	again := !strings.EqualFold(name, k.Key)
 	switch {
 	case name == "s" && !k.Shift && k.commands():
+		return "", false, true
+	case name == "f" && !k.Shift && k.commands():
+		// The indicator editor's find. The browser's own finds nothing in a canvas and would take the keyboard.
 		return "", false, true
 	case name == "z":
 	case name == "y" && k.Ctrl && !k.Shift: // ⌘Y is the browser's, its history in Chrome

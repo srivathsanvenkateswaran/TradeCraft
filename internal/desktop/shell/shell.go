@@ -112,6 +112,7 @@ type Config struct {
 	Files   Files
 	Custom  Custom  // the custom indicators' files, for the editor
 	Imports Imports // CSV bars and signals
+	Images  Images  // the chart's picture, drawn off screen and copied by the binary (snapshot.go)
 	// Notifier previews sounds and names them (notifier.go); nil is toasts only.
 	Notifier Notifier
 	// OpenPage opens a page by its address ("/screener/") in a tab of the desktop's window; nil in the
