@@ -66,19 +66,24 @@ type Backend interface {
 
 // ---------- where the app's files are ----------
 
-// Paths are the project folder and the data folder TradeCraft uses.
+// Paths are the TradeCraft home this process uses: the folder with data/ and custom/, found as every binary
+// finds it (internal/paths).
 type Paths struct {
-	// Root holds web/, custom/ and quant-terminal/test/fixtures. It is "" when no TradeCraft
-	// checkout was found; then custom indicators aren't loaded.
+	// Root holds data/ and custom/, and in a checkout quant-terminal/test/fixtures. It is "" when no home
+	// could be found; then nothing is saved and custom indicators aren't loaded.
 	Root string
 	// DataDir holds watchlists, alerts, feeds.json and imports: QT_DATA_DIR, else <Root>/data. It
 	// is "" when neither is known; then nothing is saved.
 	DataDir string
+	// CacheDir holds the bar store: the OS's cache folder for an installed home, else <DataDir>/cache.
+	CacheDir string
+	// Kind is the rule that found Root.
+	Kind paths.Kind
 	// Problem says why Root is "".
 	Problem string
 }
 
-// CustomDir is the custom indicator folder, or "" without a checkout.
+// CustomDir is the custom indicator folder, or "" without a home.
 func (p Paths) CustomDir() string {
 	if p.Root == "" {
 		return ""
@@ -86,9 +91,17 @@ func (p Paths) CustomDir() string {
 	return filepath.Join(p.Root, "custom")
 }
 
+// cacheDir is where the bar store is: CacheDir, or the data folder's cache for Paths made by hand.
+func (p Paths) cacheDir() string {
+	if p.CacheDir != "" {
+		return p.CacheDir
+	}
+	return filepath.Join(p.DataDir, "cache")
+}
+
 // errNoData is why a headless write (or an alert read) can't go ahead.
 func (p Paths) errNoData() error {
-	return fmt.Errorf("there's no TradeCraft data folder to use: %s. Run the tradecraft-cli built in your checkout (bin/tradecraft-cli), or set --root DIR, TRADECRAFT_ROOT or QT_DATA_DIR", p.Problem)
+	return fmt.Errorf("there's no TradeCraft data folder to use: %s. Set --root DIR, TRADECRAFT_ROOT or QT_DATA_DIR", p.Problem)
 }
 
 // errNoCustom is why custom indicators aren't available.
@@ -99,55 +112,34 @@ func (p Paths) errNoCustom() error {
 // IsCheckout reports whether dir is a TradeCraft checkout (see paths.IsCheckout).
 func IsCheckout(dir string) bool { return paths.IsCheckout(dir) }
 
-// checkoutAbove is the first TradeCraft checkout from dir up, or "".
-func checkoutAbove(dir string) string { return paths.CheckoutAbove(dir) }
+// pathsEnv is the process's environment for FindPaths. Tests replace it, so that none finds the user's own
+// installed home.
+var pathsEnv = paths.OS
+
+// FindPaths works out the folders as the app does (paths.Resolve): root (the --root flag), TRADECRAFT_ROOT,
+// a portable copy beside the binary, the checkout that holds the binary, the checkout that holds the working
+// directory, and else the installed home in the user's config folder, which the desktop app and a
+// tradecraft-server archive use too. An AI agent may start the MCP server from any project folder: a folder
+// only counts as a checkout when IsCheckout says so, so a foreign project is never adopted. The data folder
+// is QT_DATA_DIR, else <root>/data.
+func FindPaths(root string) Paths {
+	e := pathsEnv()
+	e.RootFlag = "--root"
+	h, err := paths.Resolve(root, e)
+	if err != nil {
+		p := Paths{Problem: err.Error()}
+		if data := os.Getenv("QT_DATA_DIR"); data != "" {
+			p.DataDir = absPath(data)
+			p.CacheDir = filepath.Join(p.DataDir, "cache")
+		}
+		return p
+	}
+	return Paths{Root: h.Root, DataDir: h.DataDir, CacheDir: h.CacheDir, Kind: h.Kind}
+}
 
 func absPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		return abs
-	}
-	return p
-}
-
-// FindPaths works out the folders. The root is root (the --root flag) or TRADECRAFT_ROOT when set,
-// which must be a checkout; otherwise the checkout the binary sits in (bin/tradecraft-cli), then
-// the one holding the working directory. An AI agent may start the MCP server from any project
-// folder, so the binary's own checkout comes before the working directory, and a folder only
-// counts when IsCheckout says so. The data folder is QT_DATA_DIR, else <root>/data.
-func FindPaths(root string) Paths {
-	var p Paths
-	if root == "" {
-		root = os.Getenv("TRADECRAFT_ROOT")
-	}
-	if root != "" {
-		root = absPath(root)
-		if IsCheckout(root) {
-			p.Root = root
-		} else {
-			p.Problem = root + " isn't a TradeCraft checkout (no go.mod with `module tradecraft` next to web/embed.go)"
-		}
-	} else {
-		if exe, err := os.Executable(); err == nil {
-			if real, err := filepath.EvalSymlinks(exe); err == nil {
-				exe = real
-			}
-			p.Root = checkoutAbove(filepath.Dir(exe))
-		}
-		if p.Root == "" {
-			if cwd, err := os.Getwd(); err == nil {
-				p.Root = checkoutAbove(cwd)
-			}
-		}
-		if p.Root == "" {
-			p.Problem = "no TradeCraft checkout holds this program or the working directory"
-		}
-	}
-	data := os.Getenv("QT_DATA_DIR")
-	if data == "" && p.Root != "" {
-		data = filepath.Join(p.Root, "data")
-	}
-	if data != "" {
-		p.DataDir = absPath(data)
 	}
 	return p
 }
@@ -215,7 +207,7 @@ func (l *Local) setup() {
 		if store.DataDir == "" {
 			store.DataDir = noDataDir
 		}
-		if l.Paths.Root != "" {
+		if paths.IsCheckout(l.Paths.Root) {
 			providers.FixtureDir = filepath.Join(l.Paths.Root, "quant-terminal", "test", "fixtures")
 		}
 		l.custom = loadCustom(l.Paths.CustomDir())

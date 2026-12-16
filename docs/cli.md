@@ -13,13 +13,17 @@ Like the app, it reads data and runs research. Nothing in it places an order, ar
 
 **Headless** is the default. The CLI runs the app's own Go packages in its own process and uses the same data folder: `QT_DATA_DIR` if set, otherwise `data/` in the TradeCraft folder. Your data keys (`tradecraft-cli keys`), CSV imports, watchlists, alerts and `custom/*.js` indicators all apply. The app doesn't need to be running.
 
-The TradeCraft folder is found in this order:
+The TradeCraft folder is found in this order, the same rules as the desktop app and `tradecraft-server`:
 
-1. `--root DIR` or `TRADECRAFT_ROOT`. It must be a TradeCraft checkout, or the CLI stops with exit code 2. The app takes any folder as `TRADECRAFT_ROOT`. For an app that runs on a folder that is no checkout, leave `TRADECRAFT_ROOT` out of the CLI's environment and set `QT_DATA_DIR` to the folder on the app's `Data:` line.
-2. The checkout the binary sits in, so `bin/tradecraft-cli` uses its own checkout wherever you start it. An AI agent starts the MCP server from whatever project it has open, and that project must not stand in for TradeCraft.
-3. The checkout holding the working directory (for `go run ./cmd/tradecraft-cli` inside the repo).
+1. `--root DIR` or `TRADECRAFT_ROOT`: any folder that exists, as the app's `-home`. A folder that doesn't exist stops the CLI with exit code 2.
+2. A portable copy: `portable.txt`, or a `data` folder, beside the binary.
+3. The checkout the binary sits in, so `bin/tradecraft-cli` uses its own checkout wherever you start it. An AI agent starts the MCP server from whatever project it has open, and that project must not stand in for TradeCraft.
+4. The checkout holding the working directory (for `go run ./cmd/tradecraft-cli` inside the repo).
+5. The installed home in your user's config folder: `~/Library/Application Support/TradeCraft` on macOS, `%AppData%\TradeCraft` on Windows, `~/.config/TradeCraft` on Linux. An installed TradeCraft app and a `tradecraft-cli` from a release archive share it, and its lock.
 
-A folder counts only when it has a `go.mod` declaring `module tradecraft` next to `web/embed.go`; a `web/index.html` alone isn't enough. If no folder qualifies, the CLI still serves market data, but it loads no custom indicators and refuses to save alerts (the error says why), unless `QT_DATA_DIR` names the data folder.
+A folder counts as a checkout only when it has a `go.mod` declaring `module tradecraft` next to `web/embed.go`; a `web/index.html` alone isn't enough, so another project's folder is never used. `QT_DATA_DIR` replaces the data folder whichever rule found the home.
+
+The bar cache of an installed home is in the OS's cache folder (`~/Library/Caches/TradeCraft`, `%LocalAppData%\TradeCraft`, `~/.cache/TradeCraft`); every other home keeps it in `data/cache`.
 
 **Connected** mode talks to a running TradeCraft over its [local HTTP API](api.md):
 
@@ -120,7 +124,7 @@ claude mcp add tradecraft -- /path/to/TradeCraft/bin/tradecraft-cli mcp
 claude mcp add tradecraft -e TRADECRAFT_URL=http://127.0.0.1:3777 -- /path/to/TradeCraft/bin/tradecraft-cli mcp
 ```
 
-If `tradecraft-cli` is on your `PATH` (say, after `go install ./cmd/tradecraft-cli`), set `TRADECRAFT_ROOT` too: an installed binary isn't inside your checkout, and without a checkout the server loads no custom indicators and can't save alerts.
+If `tradecraft-cli` is on your `PATH` (say, after `go install ./cmd/tradecraft-cli`), it uses the installed home. To use a checkout's folder instead, set `TRADECRAFT_ROOT` to it.
 
 **Codex** (`~/.codex/config.toml`):
 

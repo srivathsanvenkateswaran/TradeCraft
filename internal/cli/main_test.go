@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/paths"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
 )
@@ -36,6 +37,13 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	testData = dir
+	// No test finds the user's own installed home: the config and cache folders are the test's.
+	pathsEnv = func() paths.Env {
+		e := paths.OS()
+		e.UserConfigDir = func() (string, error) { return filepath.Join(dir, "user-config"), nil }
+		e.UserCacheDir = func() (string, error) { return filepath.Join(dir, "user-cache"), nil }
+		return e
+	}
 	os.Setenv("QT_DATA_DIR", dir)
 	store.DataDir = dir
 	code := m.Run()

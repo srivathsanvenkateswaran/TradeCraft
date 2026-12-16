@@ -26,6 +26,10 @@ type Home struct {
 	DataDir        string // absolute: QT_DATA_DIR when set, else Root/data
 	CustomDir      string // Root/custom
 	DataDirFromEnv bool
+	// CacheDir holds what can be fetched again, the bar store among it: an installed copy's is the OS's
+	// cache folder, os.UserCacheDir()/TradeCraft, which stays out of backups and of a roaming Windows
+	// profile; every other home's, and one whose data folder QT_DATA_DIR names, is DataDir/cache.
+	CacheDir string
 }
 
 // Env is what Resolve reads from the process. Tests fill it in.
@@ -34,6 +38,9 @@ type Env struct {
 	Executable    func() (string, error)
 	Getwd         func() (string, error)
 	UserConfigDir func() (string, error)
+	// UserCacheDir is the OS's cache folder, for an installed copy's cache. nil, or an error, keeps the cache
+	// in the data folder.
+	UserCacheDir func() (string, error)
 	// RootFlag is the flag that gives Resolve its root, as an error about that folder names it: "-home" for
 	// the desktop app. "--root" when empty.
 	RootFlag string
@@ -41,12 +48,12 @@ type Env struct {
 
 // OS is the environment of this process.
 func OS() Env {
-	return Env{Getenv: os.Getenv, Executable: os.Executable, Getwd: os.Getwd, UserConfigDir: os.UserConfigDir}
+	return Env{Getenv: os.Getenv, Executable: os.Executable, Getwd: os.Getwd, UserConfigDir: os.UserConfigDir, UserCacheDir: os.UserCacheDir}
 }
 
 // Resolve finds the home. root is the --root flag, "" when not given. The first of these that applies
 // wins: root, TRADECRAFT_ROOT, a portable copy, the checkout that holds the executable, the checkout
-// that holds the working directory, the user's config folder. QT_DATA_DIR replaces only the data
+// that holds the working directory, the user's config folder. The cache folder follows (Home.CacheDir). QT_DATA_DIR replaces only the data
 // folder, and is also the home when there is no config folder (a service without HOME). Relative paths
 // are relative to the process's working directory. Resolve creates nothing.
 func Resolve(root string, e Env) (Home, error) {
@@ -67,6 +74,12 @@ func Resolve(root string, e Env) (Home, error) {
 		h.DataDir = filepath.Join(h.Root, "data")
 	}
 	h.CustomDir = filepath.Join(h.Root, "custom")
+	h.CacheDir = filepath.Join(h.DataDir, "cache")
+	if h.Kind == Installed && !h.DataDirFromEnv && e.UserCacheDir != nil {
+		if dir, err := e.UserCacheDir(); err == nil && dir != "" {
+			h.CacheDir = filepath.Join(dir, "TradeCraft")
+		}
+	}
 	return h, nil
 }
 
