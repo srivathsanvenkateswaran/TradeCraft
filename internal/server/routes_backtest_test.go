@@ -36,6 +36,15 @@ func testServer(t *testing.T) (*httptest.Server, func(method, path, body string)
 	m.Load()
 	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, Root: root})
 	m.Stop() // checks run when the tests ask
+	// The paper engine's orders subscribe the hub, whose pollers read the sources' globals: they end first.
+	t.Cleanup(func() { s.Hub().Close(); <-s.Hub().Done() })
+	t.Cleanup(func() {
+		// The manager is the process's: alerts left on would be subscribed by the next test's server.
+		for _, a := range m.List() {
+			id, _ := a.Get("id")
+			m.Remove(id.(string))
+		}
+	})
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	do := func(method, path, body string) (int, []byte) {

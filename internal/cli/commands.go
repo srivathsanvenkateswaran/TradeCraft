@@ -85,7 +85,7 @@ func init() {
 			run:   runCalendar},
 		{name: "alerts", args: "list|log|add|rm", summary: "List, add or remove alerts",
 			flags: flagSpec{"tf": true, "when": true, "match": true, "indicator": true, "i": true, "trigger": true, "message": true, "webhook": true, "watchlist": true, "file": true},
-			help: "  alerts list\n  alerts log                       the last times an alert fired\n  alerts add <symbol> --when 'close crossesAbove 100000' [--tf 1h] [--trigger once|oncePerBar|oncePerBarClose]\n             [--when ...] [--match all|any] [--indicator rsi=rsi,length=14] [--message TEXT] [--webhook URL]\n  alerts add --watchlist NAME --when ...      every symbol on a watchlist\n  alerts add --file alert.json                the body POST /api/alerts takes (docs/api.md)\n  alerts rm <id>...\n\n" +
+			help: "  alerts list\n  alerts log                       the last times an alert fired\n  alerts add <symbol> --when 'close crossesAbove 100000' [--tf 1h] [--trigger once|oncePerBar|oncePerBarClose|oncePerMinute]\n             [--when ...] [--match all|any] [--indicator rsi=rsi,length=14] [--message TEXT] [--webhook URL]\n  alerts add --watchlist NAME --when ...      every symbol on a watchlist\n  alerts add --file alert.json                the body POST /api/alerts takes (docs/api.md)\n  alerts rm <id>...\n\n" +
 				"Headless, an alert change goes to the TradeCraft app running on the same data folder when there is\none (it checks alerts every 15 s), and into the data folder's alerts.json when there isn't.",
 			run: runAlerts},
 		{name: "pairing", args: "[list|revoke <id>|revoke all|resume|host-code]", summary: "Show the code that pairs a browser on another machine, and revoke paired browsers",

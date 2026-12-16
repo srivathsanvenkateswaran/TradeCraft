@@ -62,7 +62,7 @@ func TestAnAlertChangedDuringACheckDoesntFire(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := start(t)
-			a := add(t, s.m, `{`+c.alert+`,"tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+s.url+`/a"}`)
+			a := add(t, s.m, `{`+c.alert+`,"tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"`+s.url+`/a"}`)
 			during(s.m, func() { c.change(s.m, a) })
 			evaluate(t, s.m)
 			if n := len(firedFor(s.m, a)); n != 0 || s.sent.Load() != 0 {
@@ -87,8 +87,8 @@ func TestAnAlertDeletedDuringAWebhookDoesntFire(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/a"}`)
-	b = add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/b"}`)
+	add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/a"}`)
+	b = add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/b"}`)
 	evaluate(t, m)
 	if n := len(firedFor(m, b)); n != 0 || len(paths) != 1 {
 		t.Errorf("fired %d times, webhooks %v", n, paths)

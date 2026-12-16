@@ -37,7 +37,7 @@ func TestAPairedBrowsersAlertsHaveTheirOwnPace(t *testing.T) {
 	var got atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got.Add(1) }))
 	defer srv.Close()
-	rule := `"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"` + srv.URL + `/hook"`
+	rule := `"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"` + srv.URL + `/hook"`
 	theirs := add(t, m, `{`+rule+`}`)
 	if _, err := m.UpdateAs(id(theirs), obj(t, `{"message":"from the tablet"}`), alerts.Paired); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestAHeldBackWebhookIsLogged(t *testing.T) {
 	m.Now = func() time.Time { return now }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
-	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/secret-path"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"`+srv.URL+`/secret-path"}`)
 	flood := func() {
 		for range 170 {
 			m.Update(id(a), obj(t, `{"lastBar":null}`))
@@ -128,7 +128,7 @@ func TestAnAlertHasASize(t *testing.T) {
 	if _, err := m.Update(id(a), obj(t, `{"more":"`+big[:10_000]+`"}`)); err == nil || !strings.Contains(err.Error(), "KB") {
 		t.Errorf("an edit past it: %.80v", err)
 	}
-	saved := `[{"id":"a","symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","active":true,"extra":"` + big + `"}]`
+	saved := `[{"id":"a","symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","active":true,"extra":"` + big + `"}]`
 	if err := os.WriteFile(store.Path("alerts"), []byte(saved), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +191,8 @@ func TestAWatchlistCantHoldBackOtherAlerts(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got.Add(1) }))
 	defer srv.Close()
 	hook := `"trigger":"oncePerBar","webhook":"` + srv.URL + `/hook"`
-	add(t, m, `{"watchlist":"Long","tf":"1D","left":"close","op":">","right":1,`+hook+`}`)
-	mine := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,`+hook+`}`)
+	add(t, m, `{"watchlist":"Long","tf":"1D","left":"open","op":">","right":1,`+hook+`}`)
+	mine := add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,`+hook+`}`)
 	var symbols []string
 	for i := range 200 {
 		symbols = append(symbols, fmt.Sprintf("%q", fmt.Sprint("S", i)))
@@ -230,7 +230,7 @@ func TestLastBarsAreTheServers(t *testing.T) {
 	for i := range 4000 {
 		last = append(last, fmt.Sprintf(`"SYMBOL%d":1800000000`, i))
 	}
-	saved := `[{"id":"a","watchlist":"Long","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBarClose","active":true,"lastBars":{` + strings.Join(last, ",") + `}}]`
+	saved := `[{"id":"a","watchlist":"Long","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBarClose","active":true,"lastBars":{` + strings.Join(last, ",") + `}}]`
 	if err := os.WriteFile(store.Path("alerts"), []byte(saved), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestTheLogNamesOnlyTheDomain(t *testing.T) {
 	m.Client = &http.Client{Transport: answer(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
 	})}
-	a := add(t, m, `{"symbol":"X","tf":"1D","left":"close","op":">","right":1,"trigger":"oncePerBar","webhook":"https://eo1a2b3c4secret.m.pipedream.net/p"}`)
+	a := add(t, m, `{"symbol":"X","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar","webhook":"https://eo1a2b3c4secret.m.pipedream.net/p"}`)
 	for range 152 {
 		m.Update(id(a), obj(t, `{"lastBar":null}`))
 		evaluate(t, m)
