@@ -304,7 +304,7 @@ func (s *Shell) initWatchlist() {
 	wl.table = kit.Table{
 		Cols:   make([]kit.Col, wlCols),
 		SortBy: -1,
-		List:   kit.List{RowHeight: wlRowHeight, Selected: -1, Marked: s.watchMarked, Chosen: s.watchChosenRow},
+		List:   kit.List{RowHeight: wlRowHeight, HeadHeight: wlSectionHeight, Selected: -1, Marked: s.watchMarked, Chosen: s.watchChosenRow},
 	}
 	wl.menu.MinWidth, wl.menu.Gap = wlMenuWidth, wlMenuGap
 	wl.resolves.init(s.cfg.Wake)

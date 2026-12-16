@@ -92,8 +92,11 @@ func (ts *testShell) rowOf(t *testing.T, ticker string) image.Rectangle {
 	if !ok {
 		t.Fatalf("the panel has no row %s: %q", ticker, ts.tickers())
 	}
+	// The row the text is in, as the table placed it: a section's heading over it isn't a row high.
 	px := int(wlRowHeight * ts.scale())
-	top := rows.Min.Y + (r.Min.Y-rows.Min.Y)/px*px
+	tab := &ts.watchlist.table
+	flat, _ := tab.RowAt(r.Min.Y - rows.Min.Y + tab.Offset())
+	top := rows.Min.Y + tab.RowTop(flat) - tab.Offset()
 	return image.Rect(rows.Min.X, top, rows.Max.X, top+px)
 }
 

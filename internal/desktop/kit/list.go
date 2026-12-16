@@ -37,7 +37,11 @@ type List struct {
 	// RowHeight is every row's height. 0 is TradingView's: 32 dp, a row of the list of its Indicators
 	// dialog, and 30 dp in a Table, a row of its watchlist with its line.
 	RowHeight unit.Dp
-	Selected  int // -1: none; drawn with SelectedFill
+	// HeadHeight is the height of a section's heading in LayoutSections, when it isn't a row's: TradingView's
+	// watchlist has headings of 36 over rows of 30, and its calendar's days 40 over rows of 62. 0 is a row's
+	// height.
+	HeadHeight unit.Dp
+	Selected   int // -1: none; drawn with SelectedFill
 	// Chosen is whether a row is selected besides Selected, drawn as it is: the watchlist's rows picked with ⌘ or
 	// ⇧ and a click. nil: none is.
 	Chosen func(i int) bool
@@ -91,6 +95,7 @@ type List struct {
 	stuckSec int
 	stuckAt  image.Rectangle
 	rowPx    int  // a row's height
+	headPx   int  // a section's heading's height: rowPx without HeadHeight
 	scrolls  bool // not all rows are in view
 }
 
@@ -135,7 +140,7 @@ type rowLook struct {
 // Section is a part of a list that LayoutSections lays out: rows under a heading.
 type Section struct {
 	Rows int
-	// Head draws the heading, in a box as large as a row. It is drawn at the section's top, and at the
+	// Head draws the heading, in a box as large as a row, or HeadHeight high. It is drawn at the section's top, and at the
 	// list's top while the section's rows are under it, so it fills its box with the colour behind the
 	// list. nil: the section has no heading.
 	Head layout.Widget
@@ -177,7 +182,8 @@ func (l *List) look() rowLook {
 }
 
 // LayoutSections is Layout for rows in sections, each under a heading that stays at the list's top while
-// its rows scroll under it, until the next section's heading pushes it out. A heading is as high as a row.
+// its rows scroll under it, until the next section's heading pushes it out. A heading is as high as a row, or
+// HeadHeight.
 //
 // row draws row i of a section, as Layout's does. Clicked, Hovered, Selected, Marked, ScrollTo, Move and
 // InView count every heading and row from the list's top: SectionOf and FlatOf go between the two. The
@@ -282,9 +288,59 @@ func (l *List) Hovered() int {
 	return -1
 }
 
-// Offset is how far the list is scrolled, in device pixels, as of the last Layout: row i's top is i rows
+// Offset is how far the list is scrolled, in device pixels, as of the last Layout: row i's top is RowTop(i)
 // down from the list's top, less that.
 func (l *List) Offset() int { return l.off }
+
+// RowTop is how far row flat's top is under the top of the list's first row, in device pixels, as of the
+// last Layout, counting the headings of LayoutSections at their own height. RowTop of the number of rows is
+// where the last one ends.
+func (l *List) RowTop(flat int) int {
+	if l.headPx == l.rowPx || len(l.sect) == 0 {
+		return flat * l.rowPx
+	}
+	heads := 0
+	for _, s := range l.sect {
+		if s.head && s.start < flat {
+			heads++
+		}
+	}
+	return (flat-heads)*l.rowPx + heads*l.headPx
+}
+
+// RowAt is the row that is y device pixels under the top of the list's first row, counted from the list's
+// top with the headings, and how far into it y is, as of the last Layout. It doesn't stop at the last row:
+// under it the rows go on at a row's height.
+func (l *List) RowAt(y int) (flat, into int) {
+	rowPx := max(l.rowPx, 1)
+	if l.headPx == l.rowPx || len(l.sect) == 0 {
+		flat = y / rowPx
+		if y < 0 {
+			flat = -((-y + rowPx - 1) / rowPx)
+		}
+		return flat, y - flat*rowPx
+	}
+	top := 0
+	for _, s := range l.sect {
+		if s.head {
+			if y < top+l.headPx {
+				return s.start, y - top
+			}
+			top += l.headPx
+		}
+		if y < top+s.rows*rowPx {
+			i := max(0, (y-top)/rowPx)
+			return s.start + s.len() - s.rows + i, y - top - i*rowPx
+		}
+		top += s.rows * rowPx
+	}
+	n := 0
+	if k := len(l.sect); k > 0 {
+		n = l.sect[k-1].start + l.sect[k-1].len()
+	}
+	i := (y - top) / rowPx
+	return n + i, y - top - i*rowPx
+}
 
 // ScrollBy scrolls the list by px device pixels in the next Layout, towards its end for a positive px, no
 // further than its ends. It is for before the frame's Layout.
@@ -418,7 +474,7 @@ func (l *List) update(gtx layout.Context) {
 				s.over = e.Kind == pointer.Enter
 			case s.row < 0:
 			case e.Source == pointer.Mouse:
-				l.wheelY, l.wheeled = float32(s.row*l.rowPx-l.off)+e.Position.Y, true
+				l.wheelY, l.wheeled = float32(l.RowTop(s.row)-l.off)+e.Position.Y, true
 			default:
 				// The focus went to something in a row that is partly out of view. Gio scrolls until that
 				// row's part in view is full of it, which isn't all of it.
@@ -457,7 +513,14 @@ func (l *List) layout(
 		height = l.RowHeight
 	}
 	rowPx := max(1, gtx.Dp(height))
-	total := n * rowPx
+	headPx := rowPx
+	if l.HeadHeight > 0 && l.heads != nil {
+		headPx = max(1, gtx.Dp(l.HeadHeight))
+	}
+	// Where the rows are goes by the heights of this frame, also for the pointer's row of the last one.
+	wasRowPx := l.rowPx
+	l.rowPx, l.headPx = rowPx, headPx
+	total := l.RowTop(n)
 	if look.line && n > 0 {
 		total += max(1, gtx.Dp(1)) // the line under the last row
 	}
@@ -466,7 +529,7 @@ func (l *List) layout(
 	most := max(0, total-view) // how far it can scroll
 	l.scrolls = most > 0 && view > 0
 
-	for len(l.slots) < view/rowPx+2 {
+	for len(l.slots) < view/min(rowPx, headPx)+2 {
 		l.slots = append(l.slots, &rowSlot{row: -1})
 	}
 	// A click that is found here wasn't there for a Clicked before this Layout: that of a caller who asks
@@ -494,8 +557,8 @@ func (l *List) layout(
 		for above > 0 && l.heading(above-1) {
 			above--
 		}
-		off = max(min(off, above*rowPx), (i+1)*rowPx-view)
-		off = min(off, i*rowPx) // a view that isn't as high as a row
+		off = max(min(off, l.RowTop(above)), l.RowTop(i+1)-view)
+		off = min(off, l.RowTop(i)) // a view that isn't as high as a row
 	}
 	l.goal = 0
 	off = max(0, min(off, most))
@@ -516,12 +579,12 @@ func (l *List) layout(
 			under := s.row
 			switch y := int(l.wheelY); {
 			case l.wheeled && y >= 0 && y < view:
-				under = (off + y) / rowPx
-			case off != l.off && rowPx == l.rowPx:
+				under, _ = l.RowAt(off + y)
+			case off != l.off && rowPx == wasRowPx:
 				// Move or ScrollTo, or the thumb: the rows went by under a pointer that rests, which is
 				// now over the row that many rows on. Where in its row it is isn't known, so by a part of
 				// a row this is the nearer one, until Gio says which it is, in the next frame.
-				under += int(math.Round(float64(off-l.off) / float64(rowPx)))
+				under, _ = l.RowAt(l.RowTop(s.row) + off - l.off + rowPx/2)
 			}
 			l.base = under - k
 		}
@@ -532,8 +595,13 @@ func (l *List) layout(
 	if n > 0 {
 		l.top = float64(off) / float64(rowPx)
 	}
-	l.off, l.rowPx, l.most = off, rowPx, most
-	l.first, l.end = min(off/rowPx, n), min((off+view+rowPx-1)/rowPx, n)
+	l.off, l.most = off, most
+	l.first, _ = l.RowAt(off)
+	l.end, _ = l.RowAt(off + view - 1)
+	l.first, l.end = min(l.first, n), min(l.end+1, n)
+	if view <= 0 {
+		l.end = l.first
+	}
 
 	size := image.Pt(width, head+view)
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
@@ -548,10 +616,10 @@ func (l *List) layout(
 	// above the list's top. The next section's heading pushes it up and out.
 	stuck, stuckY := -1, 0
 	if l.heads != nil && l.first < l.end {
-		if sec, _ := l.SectionOf(l.first); sec >= 0 && l.sect[sec].head && l.sect[sec].start*rowPx < off {
+		if sec, _ := l.SectionOf(l.first); sec >= 0 && l.sect[sec].head && l.RowTop(l.sect[sec].start) < off {
 			stuck = sec
 			if sec+1 < len(l.sect) && l.sect[sec+1].head {
-				stuckY = min(0, l.sect[sec+1].start*rowPx-off-rowPx)
+				stuckY = min(0, l.RowTop(l.sect[sec+1].start)-off-headPx)
 			}
 		}
 	}
@@ -566,30 +634,30 @@ func (l *List) layout(
 		if sec := l.headOf(i); sec >= 0 && l.heads != nil {
 			s.over = false    // a heading has no handler of the row's: the pointer isn't heard of here
 			if sec != stuck { // the one that stays is drawn once, below
-				at := op.Offset(image.Pt(0, head+i*rowPx-off)).Push(gtx.Ops)
-				l.layoutHead(gtx, image.Pt(width, rowPx), l.heads[sec].Head)
+				at := op.Offset(image.Pt(0, head+l.RowTop(i)-off)).Push(gtx.Ops)
+				l.layoutHead(gtx, image.Pt(width, headPx), l.heads[sec].Head)
 				at.Pop()
 			}
 			continue
 		}
-		at := op.Offset(image.Pt(0, head+i*rowPx-off)).Push(gtx.Ops)
+		at := op.Offset(image.Pt(0, head+l.RowTop(i)-off)).Push(gtx.Ops)
 		l.layoutRow(gtx, th, look, image.Pt(width, rowPx), s, row)
 		at.Pop()
 	}
 	if look.line && n > 0 {
-		y := head + n*rowPx - off
+		y := head + l.RowTop(n) - off
 		paint.FillShape(gtx.Ops, th.Hover, clip.Rect{Min: image.Pt(0, y), Max: image.Pt(width, y+max(1, gtx.Dp(1)))}.Op())
 	}
 	l.stuckSec, l.stuckAt = stuck, image.Rectangle{}
 	if stuck >= 0 {
-		l.stuckAt = image.Rect(0, head+stuckY, width, head+stuckY+rowPx).Intersect(image.Rect(0, head, width, head+view))
+		l.stuckAt = image.Rect(0, head+stuckY, width, head+stuckY+headPx).Intersect(image.Rect(0, head, width, head+view))
 		at := op.Offset(image.Pt(0, head+stuckY)).Push(gtx.Ops)
-		under := clip.Rect{Max: image.Pt(width, rowPx)}.Push(gtx.Ops)
+		under := clip.Rect{Max: image.Pt(width, headPx)}.Push(gtx.Ops)
 		if gtx.Enabled() {
 			event.Op(gtx.Ops, &l.stuck)
 		}
 		under.Pop()
-		l.layoutHead(gtx, image.Pt(width, rowPx), l.heads[stuck].Head)
+		l.layoutHead(gtx, image.Pt(width, headPx), l.heads[stuck].Head)
 		at.Pop()
 	}
 	rows.Pop()
