@@ -817,6 +817,7 @@ func (d *dataSettings) layoutRow(s *Shell, c *dataCol, r *dataRow, now time.Time
 	login := row.Login
 	if login != nil && login.Kind == "browser" && login.Redirect != "" {
 		c.text("Redirect URI to register in your "+row.Name+" app: "+login.Redirect, kit.Body, th.Muted)
+		c.gap(dataLineGap)
 	}
 	if edit && login != nil && r.set() {
 		switch {
