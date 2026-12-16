@@ -272,8 +272,9 @@ type Chart struct {
 	// paneWGone is the share of each pane that went, by its owner, as a part of the price pane's, which it gets
 	// back when it comes back: the indicators hidden and shown, a removal undone.
 	paneWGone map[string]float64
-	sep       sepState      // the lines between the panes (panedrag.go)
-	pAxis     paneAxisState // the indicator panes' axes (panedrag.go)
+	sep       sepState       // the lines between the panes (panedrag.go)
+	pAxis     paneAxisState  // the indicator panes' axes (panedrag.go)
+	plines    priceLineState // the app's price lines (pricelines.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the

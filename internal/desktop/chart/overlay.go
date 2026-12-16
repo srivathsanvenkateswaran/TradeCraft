@@ -25,14 +25,16 @@ const (
 	crossMarkerBorder = 2.0
 )
 
-// drawOverlay draws what goes on top of the body in every frame: the crosshair with its labels,
-// the labels with the last price and the volume, the price axis' buttons and the legend.
+// drawOverlay draws what goes on top of the body in every frame: the app's price lines, the crosshair with its
+// labels, the labels with the last price and the volume, the price axis' buttons and the legend.
 func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 
 	// The crosshair's vertical line is on the bar under it in every pane, the horizontal one at the pointer.
 	// The pointer's mode says which of them are drawn, and their labels go with them (cursor.go).
 	horizontal, vertical := c.pointerMode.cursor.crosshairParts()
+	// The app's price lines are over the series and under the crosshair (pricelines.go).
+	c.drawPriceLines(gtx, f)
 	c.drawPickLine(gtx, f)
 	picking := c.pick.line
 	if picking { // the start line is the pointer's mark then (replaycut.go)
@@ -67,10 +69,12 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	mc.Pop()
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	c.lastPrice(gtx, f)
+	c.priceLineTags(gtx, f, 0)
 	if f.hover >= 0 && f.hoverPane == 0 && horizontal {
 		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), "", c.Theme.CrosshairLabel)
 	}
 	ac.Pop()
+	c.drawPriceLineTags(gtx, f)
 
 	c.batch.pickTag = ""
 	showPick := picking && f.hover >= 0 && c.hovering && c.inPlot(c.hover)
