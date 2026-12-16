@@ -274,6 +274,13 @@ func (w *deskWindow) layoutPageTab(gtx layout.Context, t *deskTab) {
 		content = content.Disabled()
 	}
 	pg.Layout(content)
+	// A page whose own address changed, a symbol's page that learned its exchange, is kept at the new one.
+	if a := pages.Clean(pg.Addr()); a != t.page && pages.Known(a) {
+		w.d.mu.Lock()
+		t.page = a
+		w.d.mu.Unlock()
+		w.d.saveWindows()
+	}
 	t.pt.host.Layout(cgtx, th)
 	under.Pop()
 	w.layoutOver(gtx, w.pageTheme(th))

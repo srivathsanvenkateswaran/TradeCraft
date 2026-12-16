@@ -35,6 +35,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	horizontal, vertical := c.pointerMode.cursor.crosshairParts()
 	// The app's price lines are over the series and under the crosshair (pricelines.go).
 	c.drawPriceLines(gtx, f)
+	c.drawTimeEvents(gtx, f) // the events' marks over the time scale (timeevents.go)
 	c.drawPickLine(gtx, f)
 	picking := c.pick.line
 	if picking { // the start line is the pointer's mark then (replaycut.go)

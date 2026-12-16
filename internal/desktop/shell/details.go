@@ -374,7 +374,7 @@ func (s *Shell) detailsEvents(gtx layout.Context) {
 		}
 	}
 	if p.more.Clicked(gtx) {
-		s.openPage("/news-flow/")
+		s.openPage(newsFlowOf(p.symbol))
 	}
 	if p.seasArea.Clicked(gtx) {
 		p.monthly = !p.monthly
@@ -625,6 +625,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 			s.detailsLine(gtx, width-x-vw, y, v, kit.Emphasis, th.Text, detailsStatRow)
 			y += dp(detailsStatRow)
 		}
+		y += dp(headlineGap) + s.finDetailsLink(gtx, y+dp(headlineGap), width) // More financials (financials.go)
 	}
 
 	// The headlines.

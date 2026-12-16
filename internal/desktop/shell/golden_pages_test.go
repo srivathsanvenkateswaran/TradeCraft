@@ -14,6 +14,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/pages"
+	"tradecraft/internal/market"
 	"tradecraft/internal/state"
 )
 
@@ -44,13 +45,18 @@ func (p *pageXWindow) waitFor(t *testing.T, text string) image.Rectangle {
 // takes the shell's place, in the shell's theme and at its scale. pose is what the pointer does once the
 // page shows ready.
 func pageXScene(addr, ready string, pose func(t *testing.T, p *pageXWindow, s float32)) goldenScene {
+	// A state of the scene's own, so that the screener shows what it shows where screens can be saved.
+	return pageXSceneOn(addr, ready, func(*testShell) (market.Source, *state.State) { return &scrXMarket{}, &state.State{} }, pose)
+}
+
+// pageXSceneOn is pageXScene with the market and the state that of gives the scene's shell.
+func pageXSceneOn(addr, ready string, of func(ts *testShell) (market.Source, *state.State), pose func(t *testing.T, p *pageXWindow, s float32)) goldenScene {
 	return goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
 		th := kit.NewTheme(ts.th.Tokens, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
 		p := &pageXWindow{host: &kit.Host{}}
 		th.Host = p.host
-		// A state of the scene's own, so that the screener shows what it shows where screens can be saved.
-		st := &state.State{}
-		p.pg = pages.Open(pages.Env{Theme: th, Market: &scrXMarket{}, Now: ts.cfg.Now, Wake: func() {},
+		src, st := of(ts)
+		p.pg = pages.Open(pages.Env{Theme: th, Market: src, Now: ts.cfg.Now, Wake: func() {},
 			View: func(fn func(*state.State)) { fn(st) }, Update: func(fn func(*state.State)) { fn(st) }}, addr)
 		t.Cleanup(p.pg.Close)
 		p.w = kittest.New(t, goldenSize.Mul(int(s)), s, func(gtx layout.Context) {

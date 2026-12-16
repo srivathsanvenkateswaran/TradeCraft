@@ -41,3 +41,15 @@ func TestNumbers(t *testing.T) {
 		t.Error("Ticker or Grouped is wrong")
 	}
 }
+
+// A statement's or a report's figure is written as tradingview.com's legend writes a volume (measurements 29.1:
+// up to two decimals and a space before the letter, "37.18 K", "4.49 T"), and one under a thousand with two
+// decimals, as an EPS is.
+func TestMoney(t *testing.T) {
+	for v, want := range map[float64]string{416.2e9: "416.2 B", 124.3e9: "124.3 B", 391e9: "391 B", 3.88e12: "3.88 T", -1.5e6: "−1.5 M", 6.08: "6.08",
+		-0.05: "−0.05", 0: "0.00", 37180: "37.18 K", 999.996: "1 K", 999_996_000: "1 B", math.NaN(): "—"} {
+		if got := Money(v); got != want {
+			t.Errorf("Money(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

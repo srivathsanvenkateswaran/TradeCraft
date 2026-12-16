@@ -263,7 +263,8 @@ func earningsEvents(ctx context.Context, sym providers.Symbol, from, to time.Tim
 			var out []market.ChartEvent
 			for _, r := range rows {
 				if r.Symbol == sym.ID {
-					e := market.ChartEvent{Kind: market.EarningsEvent, Time: r.Time.Unix(), Title: "Earnings", Detail: "EPS " + f(r.EPSActual) + " (estimate " + f(r.EPSEstimate) + ")"}
+					e := market.ChartEvent{Kind: market.EarningsEvent, Time: r.Time.Unix(), Title: "Earnings", Detail: "EPS " + f(r.EPSActual) + " (estimate " + f(r.EPSEstimate) + ")",
+						EPSActual: r.EPSActual, EPSEstimate: r.EPSEstimate, RevenueActual: r.RevenueActual, RevenueEstimate: r.RevenueEstimate}
 					if r.EPSActual != nil {
 						e.Value = *r.EPSActual
 					}
@@ -295,9 +296,14 @@ func earningsEvents(ctx context.Context, sym providers.Symbol, from, to time.Tim
 						continue
 					}
 					e := market.ChartEvent{Kind: market.EarningsEvent, Time: d.Unix(), Title: "Earnings, " + r.FiscalQtrEnd,
-						Detail: "EPS " + rawText(r.EPS) + " (estimate " + rawText(r.ConsensusForecast) + ")"}
+						Detail: "EPS " + rawText(r.EPS) + " (estimate " + rawText(r.ConsensusForecast) + ")", Period: r.FiscalQtrEnd}
 					if n := num(rawText(r.EPS)); n != nil {
-						e.Value = float64(*n)
+						v := float64(*n)
+						e.Value, e.EPSActual = v, &v
+					}
+					if n := num(rawText(r.ConsensusForecast)); n != nil {
+						v := float64(*n)
+						e.EPSEstimate = &v
 					}
 					out = append(out, e)
 				}

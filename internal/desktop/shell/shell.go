@@ -262,6 +262,7 @@ type Shell struct {
 	link linked    // link.go
 
 	closeOnce sync.Once
+	closed    bool // Close has run
 	// closers end what stage 4's files started for this shell: its subscriptions to the process's alert
 	// fires and account changes (onClose).
 	closers []func()
@@ -556,6 +557,7 @@ func (s *Shell) showToasts() {
 // it. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
+		s.closed = true
 		s.unsubscribe()
 		if s.link.leave != nil {
 			s.linkCrossGone()
