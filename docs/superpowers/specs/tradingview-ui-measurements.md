@@ -3690,3 +3690,63 @@ Trading's tab and "Create limit order") is our own.
 | Replay Trading | The bottom panel's tab "Replay Trading", order 40 (the Strategy Tester has 30), while a replay runs, and after it for as long as it stays open, where it says that the replay ended; the Trading panel's look with its own Reset and no Commission. A chart that replays shows the replay account's lines and marks, and its ticket says "Replay Trading". The account keeps its positions when the replay ends | overview decision 13; section 35.4 saw a "Replay Trading" strip under the bottom bar, not its look |
 | A replay step's fills | Each symbol's price once a step, from its chart with the shortest interval; a bar that forms over several steps is fed by what it gained; a start and a jump fill nothing; a market order fills at the last close shown, at the replay's moment | plan, T40 |
 
+## 44. The screener and the heatmaps: proposals where section 32 has no number (stage 4's PR 14, 2026-12-16)
+
+The screener and heatmap pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account.
+What it puts on screen follows sections 6.3 (the rail's button), 32.4 and 32.5 (the overlay panel and the screener in it), 32.9
+(the screener page) and 32.10 (the heatmaps) where they have a number, and these proposals where they don't. Each is (P) in the
+code's comments. Names are TradingView's; the sentences are TradeCraft's; the one new icon (a funnel beside two lines, for the
+rail's Screeners) is our own. No logo, flag or other art of TradingView's is drawn.
+
+**The screener.**
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The page's head | 20 at the left and right, 12 over the screener's name; the screener's name ("Stock Screener", 14 px, with a chevron and the menu of the other screeners and the heatmaps) in a row of 28; the screen's name in a row of 36, 24px/28px 600 on the page and 20px/24px 600 in the overlay; 8, the pills, 12, the column sets, then the table | section 32.9's names and sizes; the gaps weren't read |
+| The screener's menu in the overlay | In the page's own first row, under the panel's head, which has the rail page's name "Screeners". tradingview.com has the menu in the panel's head | section 32.4; the frame's panel head takes a name, not a menu |
+| The market switch | The stock screener's first pill, a select with US and India and no flag. India has no address of its own | section 32.9 ("US", a flag, 104 × 34); overview decision 17's universes |
+| The pills | Every pill the market is offered is shown, in TradingView's order where it has them (Price, Chg %, Mkt cap, Sector), then Vol, RSI (14), Tech rating, EMA (50), SMA (200), MACD level and our Custom condition; no add-filter and no more button. 34 high, corners of 8, 16 px in the muted colour, the text colour once the pill has a filter, a line of 1 around it, 8 apart, wrapping. The overlay has the same pills, where tradingview.com has one Filters button with a count | section 32.9; section 32.5 |
+| A pill with a filter | Says what it keeps after its name: "Mkt cap > 10B", "Chg % −2 to 2", "Sector Technology" | not measured |
+| A pill's menu | The kit's menu, 320 wide: the presets as two-line rows 48 high (a name over a hint), the one that is set picked; a line; "Manual setup"; and "Reset" while the pill has a filter. Without the card's name row, its remove button and its search field | section 32.9's card |
+| The presets | Price's four are section 32.9's without the EMA and Bollinger ones. Mkt cap's Mega, Large, Mid, Small, Micro and Nano at 200B, 10B, 2B, 300M and 50M are TradingView's as best known. The others are ours: Chg % at 0 and ±5, Vol at 1M and 10M, RSI at 30 and 70, the rating's five words, the price over or under an average, MACD over or under 0. Sector's are the sectors of the rows in memory | section 32.9; the other menus weren't read |
+| Manual setup | A dialog with a select (Above, Above or equal, Below, Below or equal, Between; Is for a text) and one or two fields. A number may end in K, M, B or T | not measured |
+| The Custom condition pill | Ours. Presets in the rule builder's format and "Edit as JSON…", a dialog 520 wide with a box of several lines; what can't be read is said under it before anything is asked | overview decision 17 |
+| The column sets | Overview and Technicals, the only two with a column a source fills. Tabs 34 high with corners of 6, 12 at each side of the name, the selected one filled with the hover colour at 600; one select in the overlay | section 32.9; section 32.5 |
+| The columns' names | TradingView's short ones for Price, Chg %, Vol, Mkt cap and Sector; ours in their manner for Tech rating, RSI (14), MACD level, MACD signal, SMA (20) and the other averages | section 32.5 |
+| The columns' widths | The symbol 200 at least (170 in the overlay) and what is left; a price and a market cap 124, a change 96, a number 104, a text 176, the rating 124. A table too narrow for every column leaves columns out from the right; tradingview.com scrolls sideways | not measured |
+| The header | 50 high, 13 px in the muted colour, the text colour under the pointer, right-aligned over numbers. The sorted column has an arrow after its title, ↓ for the largest first. No search button in the first column and no add-column button | section 32.5 (a sort button 18 × 18 on the other side) |
+| A click on a title | The largest first, a text column from A; the next click reverses. With every row in memory the rows are put in order there, otherwise the source is asked | not seen |
+| A row | 41 high with a line of 1 under it. The ticker as a chip 24 high, 12 px 600 on the hover colour with corners of 6; the data-mode letter after it for a market that isn't live; then the name in 14 px. No flag mark and no logo. Numbers at the right, the currency after a price and a market cap in 11 px in the muted colour: USD, INR for India, USDT for the pairs | section 32.5 |
+| The chart's symbol's row in the overlay | Filled with the watchlist's colour of a selected row, where tradingview.com has a 2 px outline with corners of 8 | section 32.5; the kit's table fills a row |
+| Prices | 2 decimals from 10 up, up to 4 under that, 8 under a cent with the zeros at the end cut: a screen's row doesn't carry its symbol's decimals | not measured |
+| A change, a rating | The theme's up and down colours (section 32.5 has #06806b / #22ab94 for a rise). The rating's words are Strong sell to −0.5, Sell to −0.1, Neutral to 0.1, Buy to 0.5, Strong buy above | section 32.5; the rating's edges are ours |
+| The line over the table | At the right of the column sets' row, 12 px in the muted colour: "5,812 symbols · Nasdaq · 15 min delayed · as of 14:32", the time the machine's own. A refresh button of 34 after it. The rows in view are asked for again when they are a minute old, while the page is laid out | ours |
+| What is missing | With rows: one line of 12 px under the column sets, what and why, with the link to the provider's key at the right where there is a Settings to open. Without rows: the frame's missing view in the table's place. Filters that leave nothing: "No symbol matches these filters." and Clear filters. A request that failed: its message and Try again | overview, "Missing data is said, never blank" |
+| Screens | Save, a button of 28 after the screen's name, only while the screen differs from what was opened; it asks for a name the first time. The name's menu: Save screen as…, Rename…, Delete screen, a line, the market's default screen and the saved ones by name. No row of favourite screens, no undo and redo, no settings button | section 32.5's title row |
+| A saved screen | `state.json`'s `screens`, an object by id: `{id, name, market, tab, columns, filters, sort, desc}`, the filters as `/api/screener`'s. Keys this version doesn't know are kept in the screen and in each filter; a column, a filter or a tab it can't show is left out of what is asked and kept as saved | overview, "Unknown keys are kept" |
+
+**The heatmaps.**
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The head | 20 at the left and right, 12 over the name; the name 24px/28px 600 with a chevron and the menu of the other map and the screeners; 8; the buttons, 34 high and 8 apart, wrapping; 8; the lines of 12 px; 8; the map | section 32.10; the gaps weren't read |
+| The buttons | Selects named by what is chosen: Source ("US largest 500", India; "Crypto coins"), Size by (Market cap, Volume), Color by (its one choice, "Change 1D, %" or "Change 24h, %"), Group by on the stock map (Sector, No group), then "Open in Screener" after them and not at the right edge. No Share, Display settings and Fullscreen, and no zoom buttons | section 32.10 |
+| The lines under the buttons | Whose data it is, how old and when it came ("Nasdaq · 15 min delayed · as of 14:32"); the source's own notice ("Data from CoinGecko"); what the map lacks and why, which on the US map is that the 500 largest companies stand in for the S&P 500 | overview decision 18 |
+| A sector | A strip of 21 with its name at 4 from the left in 12 px in the text colour, no chevron and no zoom on a click; sectors are 2 apart and their tiles reach their edges | section 32.10 |
+| What a tile shows | The ticker at 600 over the change, both in white: 20 px from 160 × 90, 18 from 110 × 64, 14 from 72 × 44, 12 from 52 × 34, 11 from 38 × 28; the change alone at 11 px from 30 × 14; nothing under that, and nothing that doesn't fit its tile with 4 to spare. No logo. A coin's ticker is its pair's without USDT, and a coin Binance doesn't list has CoinGecko's name | section 32.10 (the five sizes; "smaller tiles show only the change", "the smallest only the logo") |
+| Where a step begins | Halfway between two of the legend's stops: a change of 0.5 % is in the step of 1 %, 2.5 % in the step of 3 %; on the crypto map 1.5, 5.5 and 10.5 % | section 32.10 names the stops, not their edges |
+| The dark theme's colours | #f23645, #b22833, #7a1f27, #464646, #0b6b3d, #089950, #42bd7f from the largest fall to the largest rise: the light theme's hues, brighter the larger the move | section 32.10 read the light theme only |
+| The legend | Seven cells of 55 × 34 at the bottom left, 13 px, each over a strip of 8 in its colour; labels, not buttons | section 32.10 |
+| The tile under the pointer | A line of 1 around it in the text colour, in the gap | not read |
+| The card | 436 × 66 (the measured 436.5 × 65.5), 8 over the map's bottom edge, #131313 in both themes with corners of 6: the ticker 18 px 700, then Price, Market cap (or Volume) and the change, each 18 px in white over an 11 px label in #707070, 24 apart. A map narrower than the card and 16 has a narrower card | section 32.10 |
+| A click on a tile | Shows its chart, as overview decision 18 has it; a visitor's click on tradingview.com did nothing | section 32.10 |
+| How often a map is asked for | The stock maps when they are a minute old, the crypto map when it is ten minutes old, while the page is laid out. An answer is kept for the process, so a map opened again within that time shows the answer that is there with its time | the data design's budget for CoinGecko without a key |
+
+**Reaching them.**
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The rail's Screeners button | At the rail's foot (order 50), our funnel; it opens the stock screener in the overlay panel, and is there only where the binary has market data | sections 6.3 and 32.4 |
+| The main menu's rows | "Screeners" and "Heatmaps", each with its pages beside it, after the desktop's own rows and before Import bars. tradingview.com reaches its pages from its site's menus, which the app doesn't have, and TradingView Desktop's own way to them wasn't measured | not measured |
+| A page's tab | The page's title, as section 37 has it | section 37 |
+
