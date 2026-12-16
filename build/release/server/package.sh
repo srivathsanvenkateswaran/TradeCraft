@@ -9,9 +9,11 @@
 #
 # The archive is named by `go run ./build/release name` (a .tar.gz for Linux, a .zip for macOS and Windows)
 # and holds one folder named like the archive without its extension, with the executable, LICENSE-MIT,
-# LICENSE-APACHE, NOTICE and THIRD_PARTY_NOTICES.txt. Run it from the repository's root. The files get one
+# LICENSE-APACHE, NOTICE and THIRD_PARTY_NOTICES.txt. A server archive has README.txt as well, and on Linux
+# the systemd unit tradecraft-server.service. Run it from the repository's root. The files get one
 # time (SOURCE_DATE_EPOCH, else the commit's, in UTC) and one owner, so a second run gives the same bytes.
 export TZ=UTC # touch -t reads the stamp as local time
+export COPYFILE_DISABLE=1 # a Mac's tar would add ._ files for the extended attributes
 set -euo pipefail
 
 if [ "$#" -ne 6 ]; then
@@ -39,6 +41,12 @@ mkdir -p "$stage/$top" "$out"
 install -m 755 "$binary" "$stage/$top/$exe"
 install -m 644 LICENSE-MIT LICENSE-APACHE NOTICE "$stage/$top/"
 install -m 644 internal/notices/THIRD_PARTY_NOTICES.txt "$stage/$top/THIRD_PARTY_NOTICES.txt"
+if [ "$app" = tradecraft-server ]; then
+  install -m 644 build/release/server/README.txt "$stage/$top/README.txt"
+  if [ "$os" = linux ]; then
+    install -m 644 build/release/server/tradecraft-server.service "$stage/$top/tradecraft-server.service"
+  fi
+fi
 find "$stage/$top" -exec touch -h -t "$stamp" {} +
 
 out=$(cd "$out" && pwd)

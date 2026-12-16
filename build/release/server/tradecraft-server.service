@@ -1,0 +1,25 @@
+# TradeCraft's server as a systemd service, for a Raspberry Pi or a Linux server. README.txt has the steps:
+# the tradecraft user first, then the binary in /usr/local/bin and this file in /etc/systemd/system.
+# The pairing code and the host code are in `journalctl -u tradecraft-server`.
+[Unit]
+Description=TradeCraft server
+Documentation=https://github.com/srivathsanvenkateswaran/TradeCraft#run-it-on-a-server-or-in-docker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=tradecraft
+Group=tradecraft
+StateDirectory=tradecraft
+StateDirectoryMode=0700
+Environment=TRADECRAFT_ROOT=/var/lib/tradecraft
+# Every interface; each browser on another machine pairs once. -host-pairing prints a host code too.
+ExecStart=/usr/local/bin/tradecraft-server -host 0.0.0.0 -host-pairing
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

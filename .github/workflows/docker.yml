@@ -1,0 +1,76 @@
+name: docker
+
+# The Docker image, built as the release builds it and run as compose.yaml runs it, whenever a change could
+# alter what the image does: the server and its pairing, the command line it carries, the image's own files
+# and the server archives it is made from. The release workflow's docker job does the same from the
+# release's archives. Nothing here pushes an image.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/docker.yml
+      - build/release/docker/**
+      - build/release/server/**
+      - internal/server/**
+      - internal/cli/**
+      - internal/paths/**
+      - internal/instance/**
+      - internal/keys/**
+      - cmd/tradecraft/**
+      - go.mod
+      - go.sum
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/docker.yml
+      - build/release/docker/**
+      - build/release/server/**
+      - internal/server/**
+      - internal/cli/**
+      - internal/paths/**
+      - internal/instance/**
+      - internal/keys/**
+      - cmd/tradecraft/**
+      - go.mod
+      - go.sum
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # As the release's server job builds them, without the page: the image is the same either way, and
+      # /app then says how to build the page.
+      - name: Build the three Linux server archives
+        env:
+          VERSION: 0.0.0-docker.${{ github.run_number }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/archives"
+          for t in x86_64:amd64: aarch64:arm64: armv7:arm:7; do
+            IFS=: read -r arch goarch goarm <<<"$t"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=$goarm go build -trimpath \
+              -ldflags "-s -w -X tradecraft/internal/version.Version=$VERSION -X tradecraft/internal/version.Commit=$COMMIT" \
+              -o "$RUNNER_TEMP/bin/$arch/tradecraft-server" ./cmd/tradecraft
+            build/release/server/package.sh tradecraft-server "$VERSION" linux "$arch" "$RUNNER_TEMP/bin/$arch/tradecraft-server" "$RUNNER_TEMP/archives"
+          done
+      - name: Build the image for the three platforms and load linux/amd64
+        env:
+          VERSION: 0.0.0-docker.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          build/release/docker/stage.sh "$RUNNER_TEMP/image" "$RUNNER_TEMP"/archives/tradecraft-server-*-linux-*.tar.gz
+          build/release/docker/build.sh "$RUNNER_TEMP/image" "$VERSION" tradecraft-server:smoke
+      - name: Run it as compose.yaml does
+        run: build/release/docker/smoke.sh tradecraft-server:smoke
