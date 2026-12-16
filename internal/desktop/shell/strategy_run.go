@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // A strategy's run, which belongs to its chart (overview, "Per process, per tab, per chart").
@@ -258,7 +259,8 @@ func backtestRun(ctx context.Context, data Data, in strategyInput) (run *strateg
 			run.Note = "This chart is as fine as the bar magnifier goes, so fills follow the OHLC path."
 		}
 	}
-	run.Result, run.Err = backtest.Backtest(in.bars, strat, backtest.Options{SubBars: run.Sub, Symbol: in.key.symbol, Tf: in.key.tf, Ctx: engineCtx(ctx, in.web)})
+	run.Result, run.Err = backtest.Backtest(in.bars, strat, backtest.Options{SubBars: run.Sub, Symbol: in.key.symbol, Tf: in.key.tf,
+		Ctx: engineCtx(ctx, in.web), Compute: dataCompute(ctx, data)})
 	if err := ctx.Err(); err != nil {
 		run.Result, run.Err = nil, err
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -266,6 +268,15 @@ func backtestRun(ctx context.Context, data Data, in strategyInput) (run *strateg
 		}
 	}
 	return run
+}
+
+// dataCompute is the engine's way to an indicator its own registry doesn't have: Data.Compute, which in a
+// page asks the server for a custom indicator or an imported signal, as a run of the chart's indicators does.
+// The built-in ones are the engine's own either way, so their numbers don't depend on it.
+func dataCompute(ctx context.Context, data Data) backtest.ComputeFunc {
+	return func(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
+		return data.Compute(ctx, id, bars, params, on)
+	}
 }
 
 // engineCtx is the context a run gives the engine. In a browser page it also hands the page back to its

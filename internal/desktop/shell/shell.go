@@ -263,6 +263,10 @@ type Shell struct {
 	// tester is the Strategy Tester's tab of the bottom panel, which shows the active chart's strategy
 	// (tester.go).
 	tester testerTab
+	// stratDialog is a strategy's settings (strategydialog.go), and ptqCheck the dialog of its check with PTQ
+	// (ptqcheck.go).
+	stratDialog strategyDialog
+	ptqCheck    ptqCheck
 }
 
 // pinchStep is one Pinch call.

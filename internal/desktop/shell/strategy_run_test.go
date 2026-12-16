@@ -18,6 +18,7 @@ import (
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/ta"
 )
 
 // wavyBars is n hourly bars whose last opened at last, with a wave in their prices that the examples trade.
@@ -401,4 +402,38 @@ func mustDecodeAny(s string) any {
 		return o
 	}
 	return backtest.NewObject()
+}
+
+// An indicator that the page's own engine doesn't have, a custom one or an imported signal's, is asked of
+// Data.Compute, which a page's server answers: the strategy runs in the page as it does in the window.
+func TestACustomIndicatorIsAskedOfData(t *testing.T) {
+	quiet(t)
+	bars := wavyBars(300, testStart.Add(-30*time.Minute))
+	params := `{"indicators":{"signal":{"id":"custom:signal-mine"}},"entryLong":[{"left":"signal","op":">","right":0}],"exitLong":[{"left":"signal","op":"<=","right":0}]}`
+	ts := strategyShell(t, strategyPane("Signal mine", params), func(f *fakeData, _ *Config) {
+		f.bars = bars
+		f.compute = func(_ context.Context, id string, b []series.Candle, _ map[string]any) (*ta.Result, error) {
+			if id != "custom:signal-mine" {
+				return ta.Compute(id, b, nil)
+			}
+			out := make([]float64, len(b))
+			for i := range out {
+				out[i] = float64(i/25%2)*2 - 1
+			}
+			return &ta.Result{Series: map[string][]float64{"value": out}}, nil
+		}
+	})
+	run := ts.slot.strat.run
+	if run == nil || run.Err != nil || len(run.Result.Trades) < 3 {
+		t.Fatalf("the run on a custom indicator is %+v", run)
+	}
+	asked := 0
+	for _, c := range ts.data.computes() {
+		if c.ID == "custom:signal-mine" && len(c.Bars) == 300 && c.On.Tf == "1h" {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Errorf("Data.Compute was asked for the custom indicator %d times, want once", asked)
+	}
 }

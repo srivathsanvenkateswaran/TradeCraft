@@ -99,7 +99,13 @@ type Cache struct {
 	On  ta.On
 	src map[string][]float64
 	ind map[string]*ta.Result
+	// Compute, when set, computes the indicators the registry doesn't have (Options.Compute).
+	Compute ComputeFunc
 }
+
+// ComputeFunc computes an indicator that the registry doesn't have on bars, as ta.ComputeOn does for one
+// it has: a page's custom indicators, which its server computes.
+type ComputeFunc func(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error)
 
 // On is an empty cache for bars of symbol, of the interval tf.
 func On(symbol, tf string) *Cache {
@@ -216,7 +222,7 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 		res, ok := cache.ind[key]
 		if !ok {
 			var err error
-			if res, err = compute(id, bars, Prop(spec, "params"), cache.On); err != nil {
+			if res, err = computeWith(id, bars, Prop(spec, "params"), cache.On, cache.Compute); err != nil {
 				return nil, err
 			}
 			cache.ind[key] = res
@@ -241,6 +247,11 @@ func resolver(bars []series.Candle, indicators any, cache *Cache) func(any) (*op
 
 // compute is the JS compute(spec.id, bars, spec.params || {}).
 func compute(id string, bars []series.Candle, params any, on ta.On) (*ta.Result, error) {
+	return computeWith(id, bars, params, on, nil)
+}
+
+// computeWith is compute that asks other, when it isn't nil, for an indicator the registry doesn't have.
+func computeWith(id string, bars []series.Candle, params any, on ta.On, other ComputeFunc) (*ta.Result, error) {
 	if protoKeys[id] {
 		return nil, errors.New("def.calc is not a function")
 	}
@@ -250,6 +261,9 @@ func compute(id string, bars []series.Candle, params any, on ta.On) (*ta.Result,
 		p = make(map[string]any, len(plain)) // a map[string]any is the caller's own
 		maps.Copy(p, plain)
 		capLengths(id, len(bars), p)
+	}
+	if _, known := ta.Get(id); !known && other != nil {
+		return other(id, bars, p, on)
 	}
 	return ta.ComputeOn(id, bars, p, on)
 }
@@ -516,6 +530,9 @@ type Options struct {
 	Symbol, Tf string
 	// Ctx ends the run early, between two indicators or bars; nil never does. The error is Ctx's then.
 	Ctx context.Context
+	// Compute, when set, is asked for the indicators the registry doesn't have, which are unknown without it.
+	// The registry's own are computed as ever.
+	Compute ComputeFunc
 }
 
 // over is the error of a run that should end early.
@@ -664,7 +681,9 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	if v, _ := s.Get("indicators"); Truthy(v) {
 		inds = v
 	}
-	build := ConditionFn(bars, inds, On(opt.Symbol, opt.Tf))
+	cache := On(opt.Symbol, opt.Tf)
+	cache.Compute = opt.Compute
+	build := ConditionFn(bars, inds, cache)
 	cond := func(rule any) (Test, error) {
 		if err := opt.over(); err != nil {
 			return nil, err
