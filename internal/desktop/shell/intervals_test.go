@@ -221,6 +221,7 @@ func TestMainMenuKeys(t *testing.T) {
 		t.Errorf("Enter on Dark theme: the theme is %q, the menu open %v, the switch on %v",
 			ts.th.Tokens.Name, ts.mainMenu.menu.IsOpen(&ts.host), ts.mainMenu.menu.Items[ts.mainMenu.dark].On)
 	}
+	ts.w.Press(key.NameTab, 0) // About TradeCraft (about.go)
 	ts.w.Press(key.NameTab, 0) // round to Help: the focus stays in the menu
 	if ts.header.menu.Focused() || ts.header.symbol.Focused() {
 		t.Error("Tab left the menu for the header")
