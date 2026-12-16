@@ -8,6 +8,7 @@ import (
 
 	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/pages"
+	"tradecraft/internal/desktop/pages/screener"
 )
 
 // deskPage is a page that counts its frames.
@@ -31,16 +32,21 @@ func (p *deskPage) Layout(gtx layout.Context) layout.Dimensions {
 }
 func (p *deskPage) Close() { p.closed = true }
 
-// tryPages registers a page kind at /screener/ for the test, and returns the pages it made.
+// tryPages registers a page kind at /screener/ for the test, in the screener's place, and returns the pages
+// it made. The screener is back when the test ends.
 func tryPages(t *testing.T) *[]*deskPage {
 	t.Helper()
 	var made []*deskPage
+	pages.Unregister("/screener/")
 	pages.Register("/screener/", func(env pages.Env, addr string) pages.Page {
 		p := &deskPage{env: env, addr: addr}
 		made = append(made, p)
 		return p
 	})
-	t.Cleanup(func() { pages.Unregister("/screener/") })
+	t.Cleanup(func() {
+		pages.Unregister("/screener/")
+		pages.Register("/screener/", func(env pages.Env, addr string) pages.Page { return screener.New(env, addr, screener.Options{}) })
+	})
 	return &made
 }
 

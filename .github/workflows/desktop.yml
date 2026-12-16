@@ -200,6 +200,8 @@ jobs:
         if: ${{ !cancelled() }}
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v
         if: ${{ !cancelled() }}
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/pages/... -run 'TestSortingSixThousandRows|TestScrollingSixThousandRowsStaysInAFrame|TestTheTreemapLaysOutFiveHundredTiles' -count=1 -v
+        if: ${{ !cancelled() }}
 
   golden:
     runs-on: ubuntu-24.04

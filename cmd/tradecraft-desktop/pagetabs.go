@@ -105,6 +105,9 @@ func (d *desktop) pageEnv(t *deskTab) pages.Env {
 				w.h.Invalidate()
 			}
 		},
+		// A page's tab has no shell: what it keeps (the screener's saved screens) is the process's state.
+		View:   d.state.View,
+		Update: func(fn func(*state.State)) { d.state.Update(shell.Origin, fn) },
 	}
 	if d.srv != nil {
 		env.Market = d.market()
