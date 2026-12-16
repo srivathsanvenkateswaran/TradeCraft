@@ -132,7 +132,7 @@ func launchFailed(err error, home paths.Home) error {
 
 // hookProcess gives AppKit what must be in place before app.Main: the quit's hook, the Dock's reopen and the
 // menu bar. Each goes to the desktop in cur, which is nil while the first run's screen shows: a quit then ends
-// the process, and the menu bar does nothing.
+// the process once an import under way has ended, and the menu bar does nothing.
 func hookProcess(cur *atomic.Pointer[desktop], o *options) {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
@@ -141,7 +141,7 @@ func hookProcess(cur *atomic.Pointer[desktop], o *options) {
 			d.quitByUser()
 			return
 		}
-		os.Exit(0)
+		go exitAfterImport(0) // the hook mustn't block the main thread
 	})
 	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
 	if !nativewin.OnReopen(func() {
@@ -162,7 +162,7 @@ func hookProcess(cur *atomic.Pointer[desktop], o *options) {
 			d.askToQuit()
 			return
 		}
-		os.Exit(1)
+		exitAfterImport(1)
 	}()
 }
 

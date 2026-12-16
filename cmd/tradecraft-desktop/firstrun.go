@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/app"
@@ -52,7 +53,7 @@ func firstRunHooks(home paths.Home, pick func() (string, error), wake func()) sh
 			if err != nil {
 				return shell.FirstRunImport{}, err
 			}
-			return shell.FirstRunImport{From: r.From, KeysToEnter: keyNames(r.KeysToEnter)}, nil
+			return shell.FirstRunImport{From: r.From, KeysToEnter: keyNames(r.KeysToEnter), KeysUnread: r.KeysUnread != nil}, nil
 		},
 	}
 }
@@ -75,8 +76,21 @@ func keyNames(ids []string) []string {
 	return out
 }
 
+// firstRun is the first run's screen while it shows, for a quit to wait for its import (exitAfterImport).
+var firstRun atomic.Pointer[shell.FirstRun]
+
+// exitAfterImport ends the process once an import under way has ended, so that a quit during one doesn't leave
+// half a folder behind. Not on the main thread: it waits.
+func exitAfterImport(code int) {
+	if f := firstRun.Load(); f != nil {
+		f.WaitCopy()
+	}
+	os.Exit(code)
+}
+
 // runFirstRun shows the screen in a window of its own until it is answered, and says whether it was: false when
-// the window was closed first. It runs on a goroutine of its own, after app.Main has started.
+// the window was closed first, with no import that ended. It runs on a goroutine of its own, after app.Main has
+// started.
 func runFirstRun(home paths.Home, writer *instance.Writer) bool {
 	w := new(app.Window)
 	w.Option(app.Title("TradeCraft"),
@@ -87,12 +101,16 @@ func runFirstRun(home paths.Home, writer *instance.Writer) bool {
 	// The dark theme, the app's first theme before a state has one.
 	th := kit.NewTheme(theme.Dark, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
 	screen := shell.NewFirstRun(th, firstRunHooks(home, ex.ChooseFolder, w.Invalidate))
+	firstRun.Store(screen)
+	defer firstRun.Store(nil)
 	var ops op.Ops
 	answered := false
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
-			return answered
+			// Closed while an import copies: the copy ends first, and an import that ended opens the app,
+			// rather than leaving half a folder behind for "Start fresh" to open.
+			return answered || screen.Wait()
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
 			if !answered && screen.Layout(gtx) {

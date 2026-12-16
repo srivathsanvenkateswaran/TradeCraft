@@ -41,6 +41,7 @@ const (
 	firstRunBusy     = "Importing…"
 	firstRunDone     = "Imported"
 	firstRunKeysText = "These keys couldn't be read from the earlier folder. Enter them again in Settings › Data:"
+	firstRunNoKeys   = "The earlier folder's keys couldn't be read, so none of them came along. Enter them again in Settings › Data."
 )
 
 // FirstRunHooks is what the screen asks the desktop for. Pick and Import wait, and are called on a goroutine
@@ -54,11 +55,12 @@ type FirstRunHooks struct {
 	Wake func()
 }
 
-// FirstRunImport is what an import did: where from, and the names of the providers whose keys are to be
-// entered again.
+// FirstRunImport is what an import did: where from, the names of the providers whose keys are to be entered
+// again, and whether the earlier folder's keys couldn't be read at all.
 type FirstRunImport struct {
 	From        string
 	KeysToEnter []string
+	KeysUnread  bool
 }
 
 // FirstRun is the screen. Lay it out in every frame of its window until Layout says it is done.
@@ -73,11 +75,15 @@ type FirstRun struct {
 	answered bool // the goroutine has an answer that the next frame takes
 	result   FirstRunImport
 	err      error
-	picked   bool // a folder was chosen
+	picked   bool          // a folder was chosen
+	copying  chan struct{} // closed when the import under way ends; nil before one starts
+	closing  bool          // the window or the app is going: no import starts from here on
 
 	problem  string
 	imported bool
-	toEnter  []string // shown with Continue after an import
+	keysPage bool     // the keys to enter again are shown, with Continue
+	toEnter  []string // the providers on it
+	noKeys   bool     // none of the earlier folder's keys could be read
 	done     bool
 }
 
@@ -92,6 +98,26 @@ func NewFirstRun(th *kit.Theme, h FirstRunHooks) *FirstRun {
 
 // Imported is whether the earlier folder was brought in: the app then opens what was copied.
 func (f *FirstRun) Imported() bool { return f.imported }
+
+// WaitCopy waits for an import that is copying, and has no import start after it: the window was closed or the
+// app is quitting, and the process may end once it returns without leaving half a folder. From any goroutine.
+func (f *FirstRun) WaitCopy() {
+	f.mu.Lock()
+	f.closing = true
+	ch := f.copying
+	f.mu.Unlock()
+	if ch != nil {
+		<-ch
+	}
+}
+
+// Wait is WaitCopy for the window's goroutine once the window has gone, and says whether the earlier folder was
+// imported: the app then opens it, as after the screen's own answer.
+func (f *FirstRun) Wait() bool {
+	f.WaitCopy()
+	f.take()
+	return f.imported
+}
 
 // firstRunSentence is an error as the screen says it: starting with a capital, ending with a full stop.
 func firstRunSentence(s string) string {
@@ -114,12 +140,24 @@ func (f *FirstRun) start() {
 		var res FirstRunImport
 		dir, err := f.hooks.Pick()
 		picked := err == nil && dir != ""
+		var copying chan struct{}
 		if picked {
+			f.mu.Lock()
+			if f.closing { // closed while the folder's dialog showed: nothing is imported
+				f.mu.Unlock()
+				return
+			}
+			copying = make(chan struct{})
+			f.copying = copying
+			f.mu.Unlock()
 			res, err = f.hooks.Import(dir)
 		}
 		f.mu.Lock()
 		f.answered, f.result, f.err, f.picked = true, res, err, picked
 		f.mu.Unlock()
+		if copying != nil {
+			close(copying)
+		}
 		if f.hooks.Wake != nil {
 			f.hooks.Wake()
 		}
@@ -138,8 +176,8 @@ func (f *FirstRun) take() {
 	case !f.picked: // the dialog was closed: nothing to say
 	case f.err != nil:
 		f.problem = firstRunSentence(f.err.Error())
-	case len(f.result.KeysToEnter) > 0:
-		f.imported, f.toEnter = true, f.result.KeysToEnter
+	case len(f.result.KeysToEnter) > 0 || f.result.KeysUnread:
+		f.imported, f.keysPage, f.toEnter, f.noKeys = true, true, f.result.KeysToEnter, f.result.KeysUnread
 	default:
 		f.imported, f.done = true, true
 	}
@@ -148,7 +186,7 @@ func (f *FirstRun) take() {
 // Layout draws the screen over the whole of gtx and says whether it is done: started fresh, or imported.
 func (f *FirstRun) Layout(gtx layout.Context) bool {
 	f.take()
-	if f.toEnter != nil {
+	if f.keysPage {
 		if f.cont.Clicked(gtx) {
 			f.done = true
 		}
@@ -195,10 +233,15 @@ func (f *FirstRun) Layout(gtx layout.Context) bool {
 		Logo(gtx, image.Point{}, n)
 		return layout.Dimensions{Size: image.Pt(n, n)}
 	})
-	if f.toEnter != nil {
+	if f.keysPage {
 		place(true, firstRunGapS, text(kit.Title, th.Text, firstRunDone))
-		place(false, firstRunGapS, text(kit.Body, th.Muted, firstRunKeysText))
-		place(false, firstRunGapL, text(kit.Body, th.Text, strings.Join(f.toEnter, ", ")))
+		if f.noKeys {
+			place(false, firstRunGapL, text(kit.Body, th.Muted, firstRunNoKeys))
+		}
+		if len(f.toEnter) > 0 {
+			place(false, firstRunGapS, text(kit.Body, th.Muted, firstRunKeysText))
+			place(false, firstRunGapL, text(kit.Body, th.Text, strings.Join(f.toEnter, ", ")))
+		}
 		place(false, 0, full(&f.cont))
 		return f.done
 	}

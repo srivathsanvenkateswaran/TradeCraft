@@ -53,6 +53,15 @@ func TestTheFirstRunImports(t *testing.T) {
 	if _, err := h.Import(t.TempDir()); err == nil || err.Error() != importhome.ErrNotTradeCraft.Error() {
 		t.Errorf("a folder that isn't TradeCraft's: %v", err)
 	}
+	// An earlier folder whose secrets.json can't be read: the screen is told.
+	src2 := t.TempDir()
+	os.MkdirAll(filepath.Join(src2, "data"), 0o700)
+	os.WriteFile(filepath.Join(src2, "data", "state.json"), []byte(`{"layouts":{}}`), 0o600)
+	os.WriteFile(filepath.Join(src2, "data", "secrets.json"), []byte(`not JSON`), 0o600)
+	h2 := firstRunHooks(homeOf(paths.Installed, filepath.Join(t.TempDir(), "TradeCraft")), nil, nil)
+	if res, err := h2.Import(src2); err != nil || !res.KeysUnread {
+		t.Errorf("an unreadable secrets.json: %+v, %v", res, err)
+	}
 	if got := keyNames([]string{"tiingo", "proxy", "nosuch"}); len(got) != 3 || got[0] != "Tiingo" || got[1] != "The proxy's password" || got[2] != "nosuch" {
 		t.Errorf("the names are %q", got)
 	}
