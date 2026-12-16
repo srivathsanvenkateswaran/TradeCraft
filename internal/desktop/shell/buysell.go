@@ -35,7 +35,7 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	if !ok {
 		return nil
 	}
-	text := s.priceText(sym, last)
+	text := s.priceLabel(sym, last)
 	return []chart.LegendButton{
 		{ID: "sell", Text: "Sell", Sub: text, Fill: s.th.Down},
 		{ID: "buy", Text: "Buy", Sub: text, Fill: s.th.Up},

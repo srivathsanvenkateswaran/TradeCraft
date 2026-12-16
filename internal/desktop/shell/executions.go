@@ -37,7 +37,7 @@ func executionText(x paper.Execution, dec int) string {
 	}
 	price := plainNum(x.Price)
 	if dec >= 0 {
-		price = fmtNum(x.Price, dec)
+		price = grouped(fmtNum(x.Price, dec))
 	}
 	return fmt.Sprintf("%s %s %s at %s", side, qtyText(x.Qty), ticker(x.Symbol), price)
 }
@@ -116,7 +116,7 @@ func (s *Shell) executionMarks(sl *slot) []chart.TradeMark {
 			m.Color = s.th.Up
 		}
 		if set.markLabels {
-			m.Label = orderSide(x.Side) + " " + qtyText(x.Qty) + " @ " + s.priceText(sym, x.Price)
+			m.Label = orderSide(x.Side) + " " + qtyText(x.Qty) + " @ " + s.priceLabel(sym, x.Price)
 		}
 		marks = append(marks, m)
 	}

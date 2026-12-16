@@ -91,7 +91,7 @@ func pnlText(unit string, entry, px, signedQty, tick float64) string {
 		}
 		return pct(dir * (px/entry - 1))
 	}
-	return gain(signedQty * (px - entry))
+	return gain(round8(signedQty * (px - entry)))
 }
 
 // orderLines is the lines sl's chart draws: its symbol's position and working orders in the account it

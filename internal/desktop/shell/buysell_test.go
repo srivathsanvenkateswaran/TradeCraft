@@ -13,7 +13,7 @@ import (
 func TestBuySellButtonsInTheStatusLine(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
-	last := ts.priceText(btc, ts.lastClose())
+	last := ts.priceLabel(btc, ts.lastClose())
 	bs := ts.buySellButtons(ts.cur())
 	if len(bs) != 2 || bs[0].ID != "sell" || bs[0].Text != "Sell" || bs[0].Sub != last || bs[0].Fill != ts.th.Down ||
 		bs[1].ID != "buy" || bs[1].Text != "Buy" || bs[1].Sub != last || bs[1].Fill != ts.th.Up {

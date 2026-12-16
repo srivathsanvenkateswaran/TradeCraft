@@ -23,8 +23,8 @@ func ticketShell(t *testing.T, typ paper.OrderType, price float64) (*testShell, 
 	return ts, ft
 }
 
-// The ticket (P: TradingView's wasn't measured, measurements 37 and 39) is a panel 300 wide at the chart's
-// right, which gives it the room, with a tab for each order type.
+// The ticket (P: TradingView's wasn't measured, measurements 37 and 39) is a panel 320 wide at the chart's
+// right, which gives it the room, with a tab for each order type, none of them cut off.
 func TestTheTicketsTabs(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
@@ -36,8 +36,8 @@ func TestTheTicketsTabs(t *testing.T) {
 	if !slices.Equal(tk.tabs.Labels, []string{"Market", "Limit", "Stop", "Stop Limit"}) {
 		t.Fatalf("the tabs are %q", tk.tabs.Labels)
 	}
-	if tk.rect.Dx() != 300 || tk.rect.Max.X != plain.Max.X || tk.rect.Min.Y != plain.Min.Y || tk.rect.Max.Y != plain.Max.Y {
-		t.Errorf("the ticket is at %v, want 300 wide at the right of the chart's %v", tk.rect, plain)
+	if tk.rect.Dx() != 320 || tk.rect.Max.X != plain.Max.X || tk.rect.Min.Y != plain.Min.Y || tk.rect.Max.Y != plain.Max.Y {
+		t.Errorf("the ticket is at %v, want 320 wide at the right of the chart's %v", tk.rect, plain)
 	}
 	if got := ts.regions.chart; got.Max.X != tk.rect.Min.X-int(ticketGap) || got.Min != plain.Min {
 		t.Errorf("beside the ticket the chart is at %v", got)
@@ -65,7 +65,7 @@ func TestTheTicketsTabs(t *testing.T) {
 func TestMarketShowsTheLastPrice(t *testing.T) {
 	ts, _ := ticketShell(t, paper.Market, 0)
 	tk := &ts.tradingOf().ticket
-	last := ts.priceText(btc, ts.lastClose())
+	last := ts.priceLabel(btc, ts.lastClose())
 	if got, ok := ts.w.Find(last); !ok || !got.In(tk.rect) {
 		t.Errorf("the ticket doesn't show the last price %s", last)
 	}

@@ -25,7 +25,7 @@ import (
 // opened for a chart that replays is the replay account's and goes with that chart (replaytrading.go).
 //
 // TradingView's ticket needs an account and wasn't measured, so its look is a proposal (P) in the kit's
-// sizes: 300 wide; the symbol and the account's name; Sell and Buy with the last price; a tab for each
+// sizes: 320 wide, which the four order types' tabs need; the symbol and the account's name; Sell and Buy with the last price; a tab for each
 // order type; the prices and the quantity in units; take profit and stop loss in price, ticks, money or
 // percent; what the order is worth and its commission; and the button that sends it.
 //
@@ -35,7 +35,7 @@ import (
 
 // The ticket's lengths in dp (P).
 const (
-	ticketWidth unit.Dp = 300
+	ticketWidth unit.Dp = 320
 	ticketGap   unit.Dp = 4 // the page colour between the chart and the ticket, as between every two regions
 	ticketPad   unit.Dp = 12
 	ticketHead  unit.Dp = 48
@@ -585,7 +585,7 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	last, hasLast := s.ticketLast()
 	lastText := "—"
 	if hasLast {
-		lastText = s.priceText(tk.symbol, last)
+		lastText = s.priceLabel(tk.symbol, last)
 	}
 	half := (inner - dp(4)) / 2
 	for i, sd := range []paper.Side{paper.Sell, paper.Buy} {

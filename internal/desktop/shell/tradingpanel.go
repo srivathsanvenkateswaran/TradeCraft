@@ -374,12 +374,12 @@ func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v acc
 		case 2:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 3:
-			return cellText(gtx, th, s.priceText(r.Symbol, r.Avg), th.Text)
+			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Avg), th.Text)
 		case 4:
 			if !r.HasLast {
 				return cellText(gtx, th, "—", th.Muted)
 			}
-			return cellText(gtx, th, s.priceText(r.Symbol, r.Last), th.Text)
+			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Last), th.Text)
 		case 5:
 			if !r.HasLast {
 				return cellText(gtx, th, "—", th.Muted)
@@ -413,7 +413,7 @@ func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accoun
 			if p == nil {
 				return cellText(gtx, th, "—", th.Muted)
 			}
-			return cellText(gtx, th, s.priceText(o.Symbol, *p), th.Text)
+			return cellText(gtx, th, s.priceLabel(o.Symbol, *p), th.Text)
 		}
 		switch c {
 		case 0:
@@ -467,7 +467,7 @@ func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accou
 		case 3:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 4:
-			return cellText(gtx, th, s.priceText(r.Symbol, r.Price), th.Text)
+			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Price), th.Text)
 		case 5:
 			return cellText(gtx, th, money(r.Fee), th.Text)
 		case 6:

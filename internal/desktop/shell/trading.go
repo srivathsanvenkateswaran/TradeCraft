@@ -276,14 +276,14 @@ func sumsOf(a *paper.Account, price func(string) (float64, bool)) accountSums {
 	sum.Equity = a.Equity(price)
 	for sym, p := range a.Positions {
 		if px, ok := price(sym); ok {
-			sum.Unrealized += p.Qty * (px - p.Avg)
+			sum.Unrealized += round8(p.Qty * (px - p.Avg))
 		}
 	}
 	sum.Balance = sum.Equity - sum.Unrealized
 	sum.Realized = sum.Balance - a.Initial
 	// What float arithmetic leaves of a round number.
 	for _, v := range []*float64{&sum.Balance, &sum.Equity, &sum.Realized, &sum.Unrealized} {
-		*v = math.Round(*v*1e8) / 1e8
+		*v = round8(*v)
 	}
 	return sum
 }
@@ -314,7 +314,7 @@ func positionRowsOf(a *paper.Account, first string, price func(string) (float64,
 			r.Side = "Short"
 		}
 		if px, ok := price(sym); ok {
-			r.Last, r.HasLast, r.PnL = px, true, p.Qty*(px-p.Avg)
+			r.Last, r.HasLast, r.PnL = px, true, round8(p.Qty*(px-p.Avg))
 		}
 		rows = append(rows, r)
 	}
@@ -437,10 +437,41 @@ func (s *Shell) symbolDecimals(symbol string, px float64) int {
 	return 6
 }
 
-// priceText is a price of symbol in its decimals.
+// priceText is a price of symbol in its decimals, as a field takes it.
 func (s *Shell) priceText(symbol string, px float64) string {
 	return fmtNum(px, s.symbolDecimals(symbol, px))
 }
+
+// priceLabel is priceText with the thousands apart, as the chart's scale writes a price: for what is read
+// and not edited.
+func (s *Shell) priceLabel(symbol string, px float64) string {
+	return grouped(s.priceText(symbol, px))
+}
+
+// grouped is a number's text with its thousands apart.
+func grouped(text string) string {
+	neg := strings.HasPrefix(text, "-")
+	text = strings.TrimPrefix(text, "-")
+	whole, frac, has := strings.Cut(text, ".")
+	var b strings.Builder
+	if neg {
+		b.WriteString("−")
+	}
+	for i, c := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if has {
+		b.WriteString("." + frac)
+	}
+	return b.String()
+}
+
+// round8 takes off what float arithmetic leaves of an amount, so that the same amount reads the same
+// wherever it is shown.
+func round8(v float64) float64 { return math.Round(v*1e8) / 1e8 }
 
 // toggleTradingPanel is the Trade button: the bottom panel on the Trading panel, or closed when it shows
 // that already.

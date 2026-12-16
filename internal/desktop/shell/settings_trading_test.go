@@ -181,7 +181,7 @@ func TestEachRowActs(t *testing.T) {
 			t.Fatalf("the marks are %+v, want the buy at 100 without a label", marks)
 		}
 		set(ts, `{"markLabels":true}`)
-		if m := ts.executionMarks(ts.cur()); len(m) != 1 || m[0].Label != "Buy 2 @ "+ts.priceText(btc, 100) {
+		if m := ts.executionMarks(ts.cur()); len(m) != 1 || m[0].Label != "Buy 2 @ "+ts.priceLabel(btc, 100) {
 			t.Errorf("with Execution labels the marks are %+v", m)
 		}
 		set(ts, `{"marks":false}`)
@@ -242,7 +242,7 @@ func TestAnExecutionToastAndSound(t *testing.T) {
 	ft.price(btc, 101)
 	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Market, Qty: 3}))
 	ts.settleTrading(t)
-	if !ts.saw("Bought 3 " + ticker(btc) + " at " + ts.priceText(btc, 101)) {
+	if !ts.saw("Bought 3 " + ticker(btc) + " at " + ts.priceLabel(btc, 101)) {
 		t.Errorf("the fill's toast isn't shown: %q", toastTexts(ts))
 	}
 	hidden, hf, _ := tradeSettingsShell(t)
