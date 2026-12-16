@@ -218,3 +218,16 @@ func PaperOf(st *State) (*paper.Account, error) {
 	}
 	return &a, nil
 }
+
+// BarStoreBytes is the bar store's size cap in bytes: settings.barStoreGB, or def when the state has none
+// or one that is no size.
+func BarStoreBytes(st *State, def int64) int64 {
+	if st == nil || st.Settings == nil || st.Settings.BarStoreGB == nil {
+		return def
+	}
+	gb := *st.Settings.BarStoreGB
+	if !(gb > 0) || gb > 1<<20 { // NaN and the infinities too
+		return def
+	}
+	return int64(gb * (1 << 30))
+}

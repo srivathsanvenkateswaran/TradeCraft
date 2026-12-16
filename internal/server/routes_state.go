@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -221,6 +222,9 @@ func (s *Server) originOf(r *http.Request) string {
 // stateChanged is the server's subscription to the state. The store calls it in the order of the changes
 // and after each one, so a page that asks for an event's keys gets that change or a later one.
 func (s *Server) stateChanged(c state.Change) {
+	if slices.Contains(c.Keys, "settings") {
+		s.capBars()
+	}
 	type event struct {
 		Origin string              `json:"origin"`
 		Keys   []string            `json:"keys"`

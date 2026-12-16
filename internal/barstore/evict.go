@@ -405,3 +405,21 @@ func (s *Store) flush() {
 		}
 	}
 }
+
+// SetCap changes the size the store is kept to, from the next write on: the user's own size from Settings
+// (settings.barStoreGB). A size that is none leaves it as it is.
+func (s *Store) SetCap(capBytes int64) {
+	if capBytes <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.cap = capBytes
+	s.mu.Unlock()
+}
+
+// Cap is the size the store is kept to.
+func (s *Store) Cap() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cap
+}

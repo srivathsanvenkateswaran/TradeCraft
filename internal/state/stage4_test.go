@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -222,5 +223,23 @@ func TestMapsInAnotherOrderAreNoChange(t *testing.T) {
 	}
 	if raw := string(st.Get("watchlistFlags")); raw != `{"blue":["B"],"red":["A"]}` {
 		t.Errorf("the flags are %s", raw)
+	}
+}
+
+// The bar store's size is settings.barStoreGB in bytes: the default without it, and for a size that is
+// none (zero, negative, not a number).
+func TestBarStoreBytes(t *testing.T) {
+	const def = 2 << 30
+	gb := func(v float64) *State { return &State{Settings: &Settings{BarStoreGB: &v}} }
+	for _, c := range []struct {
+		st   *State
+		want int64
+	}{
+		{&State{}, def}, {&State{Settings: &Settings{}}, def}, {gb(5), 5 << 30}, {gb(0.5), 1 << 29},
+		{gb(0), def}, {gb(-1), def}, {gb(math.NaN()), def}, {gb(math.Inf(1)), def},
+	} {
+		if got := BarStoreBytes(c.st, def); got != c.want {
+			t.Errorf("BarStoreBytes(%+v) = %d, want %d", c.st.Settings, got, c.want)
+		}
 	}
 }
