@@ -49,6 +49,7 @@ const (
 	testerTile      = 148 // a metric's tile: its width, and testerTileH high
 	testerTileH     = 62
 	testerNote      = 24  // the line under the tiles that says the costs and the fills
+	testerTradeLine = 28  // (P) a line of the List of trades: a trade's row is its exit's and its entry's
 	testerEquity    = 120 // the equity chart's least height
 	testerValues    = 104 // a column of numbers in the analysis tabs
 	testerBinsW     = 300 // the distribution of returns beside the rows, at most
@@ -97,7 +98,7 @@ type testerTab struct {
 	analysisRows   []reportRow
 	bins           []pnlBin
 	tiles          []metricTile
-	cells          [][]string // the list of trades, newest first
+	cells          [][2][]string // the list of trades, newest first: each one's exit and entry lines
 
 	equity equityChart
 
@@ -338,7 +339,7 @@ func (s *Shell) testerRows(run *strategyRun) {
 	t.tiles, t.perfRows, t.analysisRows = metricTiles(run), performanceRows(run), tradesAnalysisRows(run)
 	t.bins = pnlBins(run.Result.Trades)
 	n := len(run.Result.Trades)
-	t.cells = make([][]string, n)
+	t.cells = make([][2][]string, n)
 	for i := range t.cells { // newest first
 		k := n - 1 - i
 		t.cells[i] = tradeCells(run.Result.Trades[k], k+1, run.Tf, s.shown.UTC)
@@ -492,24 +493,54 @@ func (s *Shell) layoutTradesAnalysis(gtx layout.Context) {
 	kit.Fill(gtx, image.Rect(pad, top+height, pad+len(t.bins)*w, top+height+1), 0, th.Border)
 }
 
-// layoutTrades draws the List of trades: a row for each trade, the newest first.
+// layoutTrades draws the List of trades: a row for each trade, the newest first, with its exit on a line over
+// its entry, as TradingView's.
 func (s *Shell) layoutTrades(gtx layout.Context) {
 	t, th := &s.tester, s.th
 	if len(t.trades.Cols) == 0 {
-		widths := []int{64, 52, 124, 124, 88, 88, 72, 80, 68, 40, 0}
+		widths := []int{76, 96, 144, 0, 100, 96, 108, 56}
 		for i, title := range tradeColumns {
-			t.trades.Cols = append(t.trades.Cols, kit.Col{Title: title, Width: unit.Dp(widths[i]), Right: i >= 4 && i <= 9})
+			t.trades.Cols = append(t.trades.Cols, kit.Col{Title: title, Width: unit.Dp(widths[i]), Right: i >= 4})
 		}
-		t.trades.Header, t.trades.SortBy = true, -1
+		t.trades.Header, t.trades.SortBy, t.trades.RowHeight = true, -1, 2*testerTradeLine+1
 	}
 	t.trades.Selected = -1
 	t.trades.Layout(gtx, th, len(t.cells), func(gtx layout.Context, row, col int, _ kit.RowState) layout.Dimensions {
-		v := t.cells[row][col]
+		lines := &t.cells[row]
 		c := th.Text
-		if col == 7 || col == 8 {
-			c = s.toneColor(textTone(t.cells[row][7]))
+		if col == 6 {
+			c = s.toneColor(textTone(lines[0][6]))
 		}
-		return th.Label(gtx, v, kit.Body, c)
+		height := gtx.Constraints.Max.Y
+		// Each line in the middle of its half of the row, or a value for the whole trade in the middle of both,
+		// and in a column of numbers each line at the right.
+		var calls [2]op.CallOp
+		var dims [2]layout.Dimensions
+		width := 0
+		for k := range lines {
+			rec := op.Record(gtx.Ops)
+			dims[k] = th.Label(gtx, lines[k][col], kit.Body, c)
+			calls[k] = rec.Stop()
+			width = max(width, dims[k].Size.X)
+		}
+		right := t.trades.Cols[col].Right
+		for k := range lines {
+			y := k*height/2 + (height/2-dims[k].Size.Y)/2
+			if lines[1][col] == "" {
+				if k == 1 {
+					break
+				}
+				y = (height - dims[k].Size.Y) / 2
+			}
+			x := 0
+			if right {
+				x = width - dims[k].Size.X
+			}
+			at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			calls[k].Add(gtx.Ops)
+			at.Pop()
+		}
+		return layout.Dimensions{Size: image.Pt(width, height)}
 	})
 }
 

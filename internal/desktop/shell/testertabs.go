@@ -337,12 +337,15 @@ func pnlBins(trades []backtest.Trade) []pnlBin {
 	return bins
 }
 
-// tradeColumns is the List of trades' columns (P).
-var tradeColumns = []string{"Trade #", "Type", "Entry", "Exit", "Entry price", "Exit price", "Qty", "P&L", "P&L %", "Bars", "Signal"}
+// tradeColumns is the List of trades' columns: TradingView's, less the run-up, the drawdown and the
+// cumulative P&L, which today's tester doesn't show, and with the bars the trade was held (P).
+var tradeColumns = []string{"Trade #", "Type", "Date and time", "Signal", "Price", "Qty", "Net P&L", "Bars"}
 
-// tradeCells is trade number n's cells, one for each of tradeColumns. Its times are in UTC or in local
-// time, as the chart's are, with the time of day on an intraday interval tf.
-func tradeCells(t backtest.Trade, n int, tf string, utc bool) []string {
+// tradeCells is trade number n's two lines, as TradingView has them: the exit over the entry, each with a
+// cell for each of tradeColumns. The number and the bars are on the exit's line alone, and are drawn across
+// both; the P&L is in money on the exit's line and in per cent on the entry's. Its times are in UTC or in
+// local time, as the chart's are, with the time of day on an intraday interval tf.
+func tradeCells(t backtest.Trade, n int, tf string, utc bool) [2][]string {
 	layout := "2006-01-02"
 	if series.IsIntraday(tf) {
 		layout = "2006-01-02 15:04"
@@ -354,12 +357,13 @@ func tradeCells(t backtest.Trade, n int, tf string, utc bool) []string {
 		}
 		return when.Format(layout)
 	}
-	side := "Short"
+	side := "short"
 	if t.Side == "long" {
-		side = "Long"
+		side = "long"
 	}
-	return []string{
-		strconv.Itoa(n), side, at(t.EntryTime), at(t.ExitTime), scale.FormatPrice(t.EntryPrice), scale.FormatPrice(t.ExitPrice),
-		backtest.NumString(backtest.Round(t.Qty, 6)), signedMoney(t.PnL), backtest.ToFixed(t.PnLPct, 2) + "%", strconv.Itoa(t.Bars), t.ExitReason,
+	qty := backtest.NumString(backtest.Round(t.Qty, 6))
+	return [2][]string{
+		{strconv.Itoa(n), "Exit " + side, at(t.ExitTime), t.ExitReason, scale.FormatPrice(t.ExitPrice), qty, signedMoney(t.PnL), strconv.Itoa(t.Bars)},
+		{"", "Entry " + side, at(t.EntryTime), t.EntryReason, scale.FormatPrice(t.EntryPrice), qty, backtest.ToFixed(t.PnLPct, 2) + "%", ""},
 	}
 }

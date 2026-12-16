@@ -12,7 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -293,14 +299,14 @@ func TestTradesAnalysis(t *testing.T) {
 	}
 }
 
-// The list of trades has its columns, the newest trade first, and a click on a row shows the trade's bar
-// on the chart.
+// The list of trades has TradingView's columns, the newest trade first, each trade's exit on a line over its
+// entry's, with no title or cell cut off; a click on a row shows the trade's bar on the chart.
 func TestTheListOfTrades(t *testing.T) {
 	ts := testerShell(t, nil)
 	press(t, ts.w, "List of trades")
 	ts.w.Frame()
 	ts.w.Frame()
-	if want := []string{"Trade #", "Type", "Entry", "Exit", "Entry price", "Exit price", "Qty", "P&L", "P&L %", "Bars", "Signal"}; !slices.Equal(tradeColumns, want) {
+	if want := []string{"Trade #", "Type", "Date and time", "Signal", "Price", "Qty", "Net P&L", "Bars"}; !slices.Equal(tradeColumns, want) {
 		t.Fatalf("the columns are %q, want %q", tradeColumns, want)
 	}
 	for _, title := range tradeColumns {
@@ -328,10 +334,47 @@ func TestTheListOfTrades(t *testing.T) {
 		t.Fatalf("the newest trade, %d, is at %v and the one before it at %v", n, first, second)
 	}
 	newest := run.Result.Trades[n-1]
+	at := func(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02 15:04") }
 	cells := tradeCells(newest, n, "1h", true)
-	if cells[1] != "Long" || cells[2] != time.Unix(newest.EntryTime, 0).UTC().Format("2006-01-02 15:04") || cells[10] != newest.ExitReason ||
-		!strings.HasSuffix(cells[8], "%") || cells[9] != strconv.Itoa(newest.Bars) {
-		t.Errorf("the newest trade's cells are %q", cells)
+	exit := []string{strconv.Itoa(n), "Exit long", at(newest.ExitTime), newest.ExitReason, scale.FormatPrice(newest.ExitPrice),
+		backtest.NumString(backtest.Round(newest.Qty, 6)), signedMoney(newest.PnL), strconv.Itoa(newest.Bars)}
+	entry := []string{"", "Entry long", at(newest.EntryTime), newest.EntryReason, scale.FormatPrice(newest.EntryPrice),
+		backtest.NumString(backtest.Round(newest.Qty, 6)), backtest.ToFixed(newest.PnLPct, 2) + "%", ""}
+	if newest.Side != "long" || !slices.Equal(cells[0], exit) || !slices.Equal(cells[1], entry) {
+		t.Errorf("the newest trade's lines are\n%q\n%q\nwant\n%q\n%q", cells[0], cells[1], exit, entry)
+	}
+	// On screen, in the chart's time zone: the exit's time over the entry's, in the trade's row, at the
+	// trade's number's height.
+	shown := ts.tester.cells[0]
+	var exitAt, entryAt image.Rectangle
+	for _, x := range ts.w.Texts() {
+		if !x.Bounds.In(ts.regions.panel) {
+			continue
+		}
+		switch x.Text {
+		case shown[0][2]:
+			exitAt = x.Bounds
+		case shown[1][2]:
+			entryAt = x.Bounds
+		}
+	}
+	if exitAt.Empty() || entryAt.Empty() || exitAt.Min.X != entryAt.Min.X || exitAt.Max.Y > entryAt.Min.Y ||
+		first.Min.Y < exitAt.Min.Y || first.Max.Y > entryAt.Max.Y {
+		t.Errorf("the newest trade's exit time is at %v, its entry's at %v and its number at %v", exitAt, entryAt, first)
+	}
+	// Nothing is cut off: each title and each of the newest trade's cells has its column's room.
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	edges := ts.tester.trades.Edges()
+	room := func(c int) int { return edges[c+1] - edges[c] - 16 }
+	for c, title := range tradeColumns {
+		if w := ts.th.Measure(gtx, title, kit.Roomy).X; w > room(c) {
+			t.Errorf("the title %q is %d px wide in a column with room for %d", title, w, room(c))
+		}
+		for _, v := range []string{shown[0][c], shown[1][c]} {
+			if w := ts.th.Measure(gtx, v, kit.Body).X; w > room(c) {
+				t.Errorf("%q is %d px wide in the column %q with room for %d", v, w, title, room(c))
+			}
+		}
 	}
 	// A click on an old trade's row: its entry's bar is in view.
 	old := run.Result.Trades[0]
