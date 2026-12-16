@@ -21,7 +21,11 @@ type deskSources struct {
 var (
 	_ shell.SourcesData    = deskSources{}
 	_ shell.SourcesBackend = deskSources{}
+	_ shell.SourcesLocal   = deskSources{}
 )
+
+// LocalOnly is whether the app's server answers this machine only, which it does (run.go's host).
+func (deskSources) LocalOnly() bool { return host == "127.0.0.1" }
 
 func (s deskSources) told() {
 	if s.changed != nil {

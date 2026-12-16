@@ -840,3 +840,30 @@ func TestTheSectionsStayWhileDataScrolls(t *testing.T) {
 		t.Error("a click on the Canvas tab of a scrolled dialog didn't select it")
 	}
 }
+
+// localSources is sources of an app whose server answers its own machine only, as the desktop app's.
+type localSources struct{ *fakeSources }
+
+func (localSources) LocalOnly() bool { return true }
+
+// The desktop app's server answers its own machine only: its Network part says so in place of the sentence
+// about other machines, and still lists the browsers paired with the data folder, with Revoke.
+func TestTheNetworkPartOfAnAppThatAnswersItsOwnMachine(t *testing.T) {
+	src := someSources()
+	src.code, src.expires = "ABCD-EFGH", testStart.Add(10*time.Minute)
+	src.browsers = []market.PairedBrowser{{ID: "b1", Name: "Chrome on Windows"}}
+	ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.Sources = localSources{src} })
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.openSettingsOn(dataSection)
+	ts.settleData(t)
+	r := ts.showNetwork(t)
+	if !has(ts.w, r, localOnlyNote) || has(ts.w, r, pairingNote) {
+		t.Errorf("the Network part of an app that answers its own machine says %q", textsIn(ts.w, r))
+	}
+	if !has(ts.w, r, "ABCD-EFGH") || !has(ts.w, r, "Chrome on Windows") {
+		t.Errorf("the part lacks the code or the browser: %q", textsIn(ts.w, r))
+	}
+	if _, ok := ts.w.FindButtonIn("Revoke", r); !ok {
+		t.Error("the browser has no Revoke button")
+	}
+}

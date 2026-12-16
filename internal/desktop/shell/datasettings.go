@@ -52,6 +52,7 @@ const (
 	storeLabel      = "Keep up to"
 	storeNote       = "Bars that charts, replay and backtests loaded are kept in the data folder. The oldest unused go first when this is full."
 	pairingNote     = "A browser on another machine opens this computer's address and asks for the code once."
+	localOnlyNote   = "This app answers this computer only, so the code is of use only behind a proxy on it. To open TradeCraft from other machines, run tradecraft -host 0.0.0.0 on this data folder: the browsers paired there are listed here."
 	noBrowsersNote  = "No browser is paired."
 )
 
@@ -96,6 +97,12 @@ const defaultStoreGB = 2.0
 // "credential-manager", "secret-service" or "file", as /api/sources' backend.
 type SourcesBackend interface {
 	Backend(ctx context.Context) (string, error)
+}
+
+// SourcesLocal is what a SourcesData also has when it knows whether its server answers its own machine only,
+// as the desktop app's does: the Network part then says so.
+type SourcesLocal interface {
+	LocalOnly() bool
 }
 
 // dataField is one field of a provider's key: a text field, or a select for a setting with choices.
@@ -1110,7 +1117,11 @@ func (d *dataSettings) layoutPairing(s *Shell, c *dataCol, now time.Time) {
 		at.Pop()
 		return layout.Dimensions{Size: image.Pt(code.Size.X+gtx.Dp(12)+until.Size.X, max(code.Size.Y, until.Size.Y))}
 	})
-	c.text(pairingNote, kit.Body, th.Muted)
+	if l, ok := src.(SourcesLocal); ok && l.LocalOnly() {
+		c.text(localOnlyNote, kit.Body, th.Muted)
+	} else {
+		c.text(pairingNote, kit.Body, th.Muted)
+	}
 	c.gap(dataLineGap)
 	if len(p.browsers) == 0 {
 		c.text(noBrowsersNote, kit.Body, th.Muted)
