@@ -100,6 +100,10 @@ type liveEvent struct {
 	Source   string           `json:"source"`
 	Fresh    series.Freshness `json:"fresh"`
 	Gap      bool             `json:"gap"`
+	Quote    *struct {
+		Price     float64 `json:"price"`
+		ChangePct float64 `json:"changePct"`
+	} `json:"quote"`
 }
 
 // live waits for the page's next "live" event that ok takes.
@@ -362,5 +366,22 @@ func TestSubscribeAnswersUnreachable(t *testing.T) {
 	b := ask(t, srv, "POST", "/api/live/subscribe", subsJSON("p1", binanceSub("AUSDT")), 200)
 	if err := json.Unmarshal(b, &reply); err != nil || len(reply.Unreachable) != 1 || reply.Unreachable[0] != "binance" {
 		t.Errorf("the answer is %s", b)
+	}
+}
+
+// A page's watchlist rows subscribe their quotes: a BINANCE symbol's comes on Binance's ticker stream, the
+// others in the hub's one batch, as "live" events with a quote (stage 4, PR 13).
+func TestAPagesQuotesComeOnTheStream(t *testing.T) {
+	srv, _, f, _ := liveServer(t)
+	p := openPage(t, srv, "p1")
+	ask(t, srv, "POST", "/api/live/subscribe", subsJSON("p1",
+		`{"symbol":"BINANCE:BTCUSDT","provider":"Binance","kind":"quote","priority":"watchlist"}`), 200)
+	p.live(t, "streaming", func(l liveEvent) bool { return l.Kind == "quote" && l.State == "streaming" })
+	waitUntil(t, "the ticker to go out", func() bool {
+		return f.PushData("btcusdt@ticker", `{"e":"24hrTicker","c":"97250.5","P":"-1.23"}`) == 1
+	})
+	l := p.live(t, "the quote", func(l liveEvent) bool { return l.Quote != nil })
+	if l.Symbol != "BINANCE:BTCUSDT" || l.Quote.Price != 97250.5 || l.Quote.ChangePct != -1.23 {
+		t.Errorf("the event is %+v with %+v", l, *l.Quote)
 	}
 }

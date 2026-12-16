@@ -72,6 +72,8 @@ type Update struct {
 	// Gap is set on the first update after the stream was down or the subscriber fell too far behind: what
 	// it has from before may be missing bars, and the newest price it knows may be old.
 	Gap bool
+	// Quote is a "quote" subscription's price and the day's change (quote.go); nil for bars.
+	Quote *providers.Quote
 }
 
 // Options is what a hub uses of the world outside it.
@@ -83,6 +85,9 @@ type Options struct {
 	// priority of the subscribers it asks for on ctx (providers.WithPriority). nil: every request fails.
 	Candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
 	Now     func() time.Time // time.Now when nil; a jump of it says the machine slept
+	// Quotes is the last price and the day's change of symbols, for the quotes that aren't streamed
+	// (providers.GetQuotes). nil: they are never polled.
+	Quotes func(ctx context.Context, symbols []string) map[string]providers.Quote
 }
 
 const (
@@ -120,6 +125,7 @@ type Hub struct {
 	pollers map[pollKey]*poller
 	pools   map[string]*binancePool // by the hosts they dial
 	seq     uint64
+	quotes  quoteBatch // the quotes that are polled (quote.go)
 }
 
 // entry is one Sub with its subscribers and what feeds it.
@@ -229,6 +235,11 @@ func (h *Hub) Subscribe(s Sub, p providers.Priority, fn func(Update)) *Subscript
 	sub.e = e
 	e.subs = append(e.subs, sub)
 	h.postLocked(sub, Update{State: e.state})
+	if s.Kind == QuoteKind {
+		h.quoteJoinedLocked(sub)
+		h.mu.Unlock()
+		return &Subscription{s: sub}
+	}
 	switch e.state {
 	case live.Streaming:
 		sub.repair = repairWanted
@@ -322,6 +333,10 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 	e := &entry{sub: s, plan: live.PlanFor(s.Symbol, s.Provider, s.TF)}
 	e.ctx, e.cancel = context.WithCancel(h.ctx)
 	h.entries[s] = e
+	if s.Kind == QuoteKind {
+		h.addQuoteLocked(e)
+		return e
+	}
 	if s.Kind != "bars" {
 		// Trades are declared and carried, but nothing upstream sends them until stage 8.
 		e.state = live.Connecting
@@ -571,6 +586,9 @@ func hold(held []series.Candle, bar series.Candle) []series.Candle {
 // repairLocked starts the request for the last bars that the subscribers of a stream that has just opened
 // wait for, unless one is under way: that one's answer may be from before they joined, so they get the next.
 func (h *Hub) repairLocked(e *entry) {
+	if e.sub.Kind == QuoteKind {
+		return // a quote has no last bars: its next message or poll is the newest
+	}
 	if e.repairing || e.dead || e.state != live.Streaming {
 		return
 	}
@@ -699,6 +717,11 @@ func coalesce(q []Update, u Update) []Update { return Coalesce(q, u) }
 func Coalesce(q []Update, u Update) []Update {
 	if n := len(q); n > 0 {
 		last := q[n-1]
+		if last.Quote != nil && u.Quote != nil && last.State == u.State { // only the newest quote counts
+			u.Gap = u.Gap || last.Gap
+			q[n-1] = u
+			return q
+		}
 		same := last.Poll == u.Poll && last.State == u.State && len(last.Bars) > 0 && len(u.Bars) > 0 && last.Bars[0].Time == u.Bars[0].Time
 		if same && (u.Poll && len(u.Bars) >= len(last.Bars) || !u.Poll && len(last.Bars) == 1 && len(u.Bars) == 1) {
 			u.Gap = u.Gap || last.Gap

@@ -1,0 +1,210 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/providers"
+)
+
+// Quotes: a symbol's last price and the day's change, as Data.Quotes has them, for the watchlist's rows
+// (stage 4, PR 13, T77). A subscription of Kind QuoteKind gets Update.Quote instead of bars.
+//
+// A BINANCE symbol that Binance serves is its 24-hour ticker stream (<symbol>@ticker), on the hub's combined
+// connection with the charts' klines: its "c" and "P" are the lastPrice and priceChangePercent of the REST
+// ticker that providers.GetQuotes reads, so a row's numbers are the same either way. Every other symbol is
+// polled: one Options.Quotes request for all such symbols of all subscribers every quoteEvery, so that two
+// windows and a page ask once. A ticker stream that is down is polled with them until it is back.
+//
+// TradeCraft's key providers don't stream through the hub yet: their symbols are polled, and a row that would
+// hold one of their slots (Slots, WantRow) is told Polling, as one that lost its slot is.
+
+// QuoteKind is Sub.Kind for a symbol's quote. TF is ignored.
+const QuoteKind = "quote"
+
+// quoteEvery is how often the polled quotes are asked for: the watchlist's 5 seconds.
+var quoteEvery = 5 * time.Second
+
+// quoteTimeout bounds one batch request.
+const quoteTimeout = 15 * time.Second
+
+// quoteBatch is the quotes that are polled, every subscriber's, and what each was last given.
+type quoteBatch struct {
+	entries []*entry
+	running bool
+	last    map[*entry]providers.Quote
+}
+
+// parseTicker is a 24-hour ticker message's price and change.
+func parseTicker(data []byte) (providers.Quote, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(data, &m) != nil || string(m["e"]) != `"24hrTicker"` {
+		return providers.Quote{}, false
+	}
+	num := func(k string) (float64, bool) {
+		var s string
+		if json.Unmarshal(m[k], &s) != nil {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		return v, err == nil
+	}
+	price, ok1 := num("c")
+	pct, ok2 := num("P")
+	if !ok1 || !ok2 {
+		return providers.Quote{}, false
+	}
+	return providers.Quote{Price: price, ChangePct: pct}, true
+}
+
+// addQuoteLocked starts what feeds a quote's entry: Binance's ticker stream, or the batch poll.
+func (h *Hub) addQuoteLocked(e *entry) {
+	plan := live.PlanFor(e.sub.Symbol, e.sub.Provider, "1m")
+	if plan.Kind == live.Socket && h.opts.Dial != nil && e.sub.Provider == "Binance" {
+		name, _, _ := strings.Cut(plan.Stream, "@")
+		if stream := name + "@ticker"; streamable(stream) {
+			plan.Stream = stream
+			e.plan = plan
+			e.fresh = providers.BarsFreshness("binance", providers.Crypto)
+			e.pool = h.poolLocked("binance", plan.Hosts)
+			e.unstream, e.state, e.epoch = e.pool.join(stream, func(data []byte) { h.quoteMessage(e, data) }, func() { h.streamChanged(e) })
+			if e.state == live.Polling {
+				h.attachLocked(e)
+			}
+			return
+		}
+	}
+	e.plan = live.Plan{Kind: live.Poll, Every: quoteEvery}
+	e.state = live.Polling
+	h.attachLocked(e)
+}
+
+// quoteMessage is one ticker message of e's stream.
+func (h *Hub) quoteMessage(e *entry, data []byte) {
+	q, ok := parseTicker(data)
+	if !ok {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e.dead || e.state != live.Streaming {
+		return
+	}
+	e.heard = h.now()
+	h.quotes.lastOf()[e] = q
+	for _, sub := range e.subs {
+		h.postLocked(sub, Update{State: e.state, Quote: &q})
+	}
+}
+
+func (b *quoteBatch) lastOf() map[*entry]providers.Quote {
+	if b.last == nil {
+		b.last = map[*entry]providers.Quote{}
+	}
+	return b.last
+}
+
+// quoteJoinedLocked gives a subscriber that has just joined e the last quote there is.
+func (h *Hub) quoteJoinedLocked(sub *subscriber) {
+	if q, ok := h.quotes.last[sub.e]; ok {
+		h.postLocked(sub, Update{State: sub.e.state, Quote: &q, Poll: sub.e.state == live.Polling, Fresh: q.Fresh})
+	}
+}
+
+// attachQuoteLocked has e polled with the batch, which starts with its first entry.
+func (h *Hub) attachQuoteLocked(e *entry) {
+	b := &h.quotes
+	for _, x := range b.entries {
+		if x == e {
+			return
+		}
+	}
+	b.entries = append(b.entries, e)
+	if b.running || h.opts.Quotes == nil {
+		return
+	}
+	b.running = true
+	if !h.tasks.Go(h.pollQuotes) {
+		b.running = false
+	}
+}
+
+// detachQuoteLocked ends e's part in the batch.
+func (h *Hub) detachQuoteLocked(e *entry) {
+	b := &h.quotes
+	for i, x := range b.entries {
+		if x == e {
+			b.entries = append(b.entries[:i], b.entries[i+1:]...)
+			break
+		}
+	}
+	if e.dead {
+		delete(b.last, e)
+	}
+}
+
+// pollQuotes is the batch's goroutine: one request for every polled quote at once, then one each quoteEvery,
+// at the best priority of their subscribers, until no quote is polled. A quote that didn't change is handed
+// to nobody.
+func (h *Hub) pollQuotes() {
+	defer h.tasks.done()
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-h.ctx.Done():
+				h.mu.Lock()
+				h.quotes.running = false
+				h.mu.Unlock()
+				return
+			case <-time.After(quoteEvery):
+			}
+		}
+		h.mu.Lock()
+		var syms []string
+		seen := map[string]bool{}
+		prio := providers.PriorityBackfill
+		for _, e := range h.quotes.entries {
+			if !seen[e.sub.Symbol] {
+				seen[e.sub.Symbol] = true
+				syms = append(syms, e.sub.Symbol)
+			}
+			for _, sub := range e.subs {
+				prio = min(prio, sub.prio)
+			}
+		}
+		if len(syms) == 0 || h.closed {
+			h.quotes.running = false
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+		ctx, cancel := context.WithTimeout(providers.WithPriority(h.ctx, prio), quoteTimeout)
+		got := h.opts.Quotes(ctx, syms)
+		cancel()
+		h.mu.Lock()
+		last := h.quotes.lastOf()
+		for _, e := range h.quotes.entries {
+			q, ok := got[e.sub.Symbol]
+			if !ok || q.Error != "" || e.dead {
+				continue
+			}
+			if was, ok := last[e]; ok && sameQuote(was, q) {
+				continue
+			}
+			last[e] = q
+			for _, sub := range e.subs {
+				h.postLocked(sub, Update{State: live.Polling, Quote: &q, Poll: true, Fresh: q.Fresh})
+			}
+		}
+		h.mu.Unlock()
+	}
+}
+
+// sameQuote is whether a and b show the same.
+func sameQuote(a, b providers.Quote) bool {
+	return a.Price == b.Price && a.ChangePct == b.ChangePct && a.Fresh == b.Fresh
+}

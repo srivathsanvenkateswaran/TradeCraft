@@ -297,6 +297,7 @@ func (s *Shell) initWatchlist() {
 	// New bars on the chart may bring its symbol a new price.
 	s.onBars(func() { s.watchlist.stale = true })
 	wl.feed.init(s.cfg)
+	wl.feed.live = true // the title's feed polls: Data.Quotes stays for it
 	wl.add = kit.Button{Kind: kit.Bar, Icon: icons.Plus, Tip: kit.Tip{Name: "Add symbol", Side: kit.Above}}
 	wl.reset.Tip = kit.Tip{Name: "Return to custom watchlist order", Side: kit.Above}
 	wl.shown = wlAllCols

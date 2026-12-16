@@ -160,7 +160,7 @@ func New(cfg Config) *Server {
 	}
 	s := &Server{cfg: cfg, mux: &routeMux{ServeMux: http.NewServeMux()}, events: NewEvents(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
 	// Before the areas: their routes, and later the alert checker and the paper engine, have the hub.
-	live := hub.Options{Dial: hub.Dial, Candles: providers.LoadCandles}
+	live := hub.Options{Dial: hub.Dial, Candles: providers.LoadCandles, Quotes: providers.GetQuotes}
 	if cfg.Live != nil {
 		live = *cfg.Live
 	}

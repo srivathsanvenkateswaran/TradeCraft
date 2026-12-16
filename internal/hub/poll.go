@@ -64,6 +64,10 @@ func (h *Hub) pollEveryLocked(p *poller, prio providers.Priority) time.Duration 
 // attachLocked has e's subscribers get the polls of its symbol and interval, starting the poller with the
 // first entry.
 func (h *Hub) attachLocked(e *entry) {
+	if e.sub.Kind == QuoteKind {
+		h.attachQuoteLocked(e)
+		return
+	}
 	if e.poller != nil || e.dead {
 		return
 	}
@@ -88,6 +92,10 @@ func (h *Hub) attachLocked(e *entry) {
 
 // detachLocked ends e's part in its poller, and the poller with its last entry.
 func (h *Hub) detachLocked(e *entry) {
+	if e.sub.Kind == QuoteKind {
+		h.detachQuoteLocked(e)
+		return
+	}
 	p := e.poller
 	if p == nil {
 		return
