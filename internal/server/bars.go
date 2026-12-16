@@ -35,6 +35,7 @@ type barsRun struct {
 	mu     sync.Mutex
 	filler *barstore.Filler
 	stop   chan struct{}
+	ready  chan struct{} // closed once the start's look through the folder is done (tests wait for it)
 	done   sync.WaitGroup
 }
 
@@ -49,14 +50,17 @@ func (s *Server) startBars() {
 	}
 	providers.SetStore(b)
 	providers.SetDailyStore(providers.StoredDaily{}) // the screener's technical columns
-	s.bars.stop = make(chan struct{})
+	s.bars.stop, s.bars.ready = make(chan struct{}), make(chan struct{})
 	s.refill()
 	providers.OnFillKeyChanged(func() { go s.refill() })
 	s.bars.done.Go(func() {
 		forgetUnkeyed(b, s.cfg.Keys)
-		for {
+		for first := true; ; first = false {
 			if err := b.Evict(); err != nil {
 				log.Printf("the bar store couldn't keep to its size: %v", err)
+			}
+			if first {
+				close(s.bars.ready)
 			}
 			select {
 			case <-s.bars.stop:

@@ -42,6 +42,7 @@ func barsServer(t *testing.T) (*Server, *barstore.Store) {
 	s2 := New(Config{Keys: s.cfg.Keys, Bars: bars, Host: "0.0.0.0", Web: fstest.MapFS{"index.html": {Data: []byte("ok")}},
 		CustomDir: t.TempDir(), HostNames: []string{"pi.local"}, ShowCode: func(string, time.Time) {}})
 	alerts.Default().Stop()
+	<-s2.bars.ready // what the start does in the background doesn't run into the test's own changes
 	t.Cleanup(func() {
 		s2.stopBars()
 		if s2.State() != nil {
@@ -74,6 +75,9 @@ func TestRemovingAKeyForgetsItsBars(t *testing.T) {
 	if w := host.do(s, "PUT", "/api/sources/tiingo", `{"fields":{"token":"`+madeUp+`"}}`, "x-qt", "1"); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	// The new key clears where tiingo's symbols begin on the store's goroutine, which voids the tickets of
+	// Reads from before it: the bars below are kept after it.
+	providers.FlushStore()
 	keepSome(t, bars, "tiingo")
 	keepSome(t, bars, "yahoo")
 	dir := filepath.Join(store.DataDir, "cache", "bars", "tiingo")
