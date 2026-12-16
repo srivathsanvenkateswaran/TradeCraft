@@ -163,7 +163,9 @@ func TestAMenuWithoutRowsDoesntOpen(t *testing.T) {
 	}
 	var got menuCtx
 	tryMenuRow(t, MenuWatchlistRow, menuRow{ID: "flag", Order: 10, Group: 1,
-		Row: func(_ *Shell, c menuCtx) (kit.MenuItem, bool) { return kit.MenuItem{Label: "Flag " + ticker(c.Symbol)}, true },
+		Row: func(_ *Shell, c menuCtx) (kit.MenuItem, bool) {
+			return kit.MenuItem{Label: "Flag " + ticker(c.Symbol)}, true
+		},
 		Act: func(_ *Shell, c menuCtx) { got = c }})
 	ts.rightClickWatchRow(1)
 	m := &ts.watchlist.rowMenu
@@ -329,8 +331,10 @@ func TestSettingsSectionsAfterTheMeasuredOnes(t *testing.T) {
 func TestPickerSourcesInOrder(t *testing.T) {
 	var added []string
 	tryRow(t, &pickerSources, "tests", 30, pickerSource{ID: "tests", Name: "Test source", Group: "BUILT-IN", Order: 30,
-		Items: func(*Shell) []pickerItem { return []pickerItem{{ID: "one", Name: "First item"}, {ID: "two", Name: "Second item"}} },
-		Add:   func(_ *Shell, it pickerItem) { added = append(added, it.ID) }})
+		Items: func(*Shell) []pickerItem {
+			return []pickerItem{{ID: "one", Name: "First item"}, {ID: "two", Name: "Second item"}}
+		},
+		Add: func(_ *Shell, it pickerItem) { added = append(added, it.ID) }})
 	var ids []string
 	for _, p := range pickerSources.list() {
 		ids = append(ids, p.Group+"/"+p.Name)

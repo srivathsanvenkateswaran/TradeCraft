@@ -36,7 +36,7 @@ type mainMenu struct {
 	help, classic, dark, login, proxy int
 	// woven is the rows as they were built last, with the registered ones (MenuMain) among them.
 	woven wovenMenu
-	sub                         bool
+	sub   bool
 	// cross is the place of "Sync crosshair across windows", -1 for none: the desktop's tabs have it (link.go).
 	cross int
 }

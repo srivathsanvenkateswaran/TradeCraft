@@ -150,9 +150,9 @@ func watchColoursOf(th *kit.Theme) watchColours {
 
 // watchlist is the panel's state, kept while the window is open.
 type watchlist struct {
-	name kit.Area   // the head's button with the list's name
-	add  kit.Button // +
-	menu kit.Menu
+	name  kit.Area   // the head's button with the list's name
+	add   kit.Button // +
+	menu  kit.Menu
 	woven wovenMenu // the list menu's rows as they were built, with what each does
 	// rowMenu is a row's right-click menu, which has only registered rows (MenuWatchlistRow).
 	rowMenu struct {
