@@ -124,3 +124,11 @@ func (s *Shell) EnsureLayout() string {
 	}
 	return s.layoutID
 }
+
+// ShowSymbol shows symbol on the shell's active chart, as a pick in symbol search does: what a page's
+// symbol link asks of the last chart tab used. It is for the goroutine that lays the shell out.
+func (s *Shell) ShowSymbol(symbol string) {
+	if symbol != "" {
+		s.within(s.cur(), func() { s.setSymbol(symbol) })
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"image"
+	"io"
 	"reflect"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/x/explorer"
 
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
@@ -91,9 +93,13 @@ var displaysOf = nativewin.Displays
 // deskTab is one tab: a layout, its colour tag and, once it was shown, its shell.
 type deskTab struct {
 	layout, color string
-	sh            *shell.Shell
-	win           atomic.Pointer[deskWindow] // the window it is in, for its shell's Wake and Visible
-	extra         map[string]json.RawMessage // its keys in desktop.json that this build doesn't know
+	// page is the address of the page the tab shows in place of a layout's charts, "" for a chart tab, and pt
+	// the page with its theme (pagetabs.go). page is read under d.mu on other goroutines.
+	page  string
+	pt    pageTab
+	sh    *shell.Shell
+	win   atomic.Pointer[deskWindow] // the window it is in, for its shell's Wake and Visible
+	extra map[string]json.RawMessage // its keys in desktop.json that this build doesn't know
 
 	// title and unsaved are what the strip shows of its layout, as of state change labelGen (tabactions.go).
 	title string
@@ -125,8 +131,12 @@ type deskWindow struct {
 	extra     map[string]json.RawMessage
 
 	view    atomic.Uintptr              // the native view, for visible.Visible
-	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread
-	stripPx atomic.Int32                // the strip's height in px, which the pinch hook takes off
+	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread; nil while a page is shown
+	// lastChart is the chart tab that was shown last, which a page's symbol link and the menu bar's commands
+	// go to while a page is shown, and lastSh its shell for the menu bar's goroutine.
+	lastChart *deskTab
+	lastSh    atomic.Pointer[shell.Shell]
+	stripPx   atomic.Int32 // the strip's height in px, which the pinch hook takes off
 
 	th      *kit.Theme // what the window draws itself with (theme)
 	strip   tabs.Strip
@@ -200,6 +210,13 @@ func (w *deskWindow) shell() *shell.Shell {
 	if t == nil || w.gone {
 		return nil // a closed window makes no shell
 	}
+	if t.isPage() {
+		w.shownSh.Store(nil) // a page has no shell: what goes to the shown shell goes nowhere
+		return nil
+	}
+	if w.lastChart != t {
+		w.lastChart = t
+	}
 	if t.sh == nil {
 		w.d.mu.Lock()
 		gen := w.d.customGen
@@ -220,6 +237,9 @@ func (w *deskWindow) shell() *shell.Shell {
 	}
 	if w.shownSh.Load() != t.sh {
 		w.shownSh.Store(t.sh)
+	}
+	if w.lastSh.Load() != t.sh {
+		w.lastSh.Store(t.sh)
 	}
 	t.sh.SetHidden(false) // a tab that came from another window, or was hidden when its window last showed it
 	return t.sh
@@ -247,6 +267,10 @@ func (w *deskWindow) show(i int) {
 // under it.
 func (w *deskWindow) layout(gtx layout.Context) {
 	w.pump()
+	if t := w.shown(); t != nil && t.isPage() && !w.gone {
+		w.layoutPageTab(gtx, t)
+		return
+	}
 	if w.shell() == nil {
 		return
 	}
@@ -257,11 +281,13 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	// another: the shell is taken now, not before them.
 	sh := w.shell()
 	if sh == nil {
+		w.h.Invalidate() // a page's tab is shown now: its frame is the next
 		return
 	}
 	strip := w.layoutStrip(gtx, w.theme(sh))
 	// So may what was done on the strip.
 	if sh = w.shell(); sh == nil {
+		w.h.Invalidate()
 		return
 	}
 	px := gtx.Metric.PxPerDp
@@ -359,14 +385,14 @@ func (w *deskWindow) prefs() shell.WindowPrefs {
 		Frame: [4]int{w.frame.X, w.frame.Y, w.frame.W, w.frame.H}, Mode: w.mode, Active: w.active, Extra: w.extra,
 	}
 	for _, t := range w.tabs {
-		p.Tabs = append(p.Tabs, shell.TabPrefs{Layout: t.layout, Color: t.color, Extra: t.extra})
+		p.Tabs = append(p.Tabs, shell.TabPrefs{Layout: t.layout, Color: t.color, Page: t.page, Extra: t.extra})
 	}
 	return p
 }
 
 // newShell makes a tab's shell on the process's state, data and preferences, bound to the tab's layout.
 func (d *desktop) newShell(t *deskTab) *shell.Shell {
-	sh := shell.New(shell.Config{
+	cfg := shell.Config{
 		State: d.state, Data: d.data, SharedPrefs: d.prefs, TabPrice: true,
 		GOOS: runtime.GOOS, Now: time.Now, OpenURL: server.OpenBrowser,
 		Wake: func() {
@@ -382,8 +408,11 @@ func (d *desktop) newShell(t *deskTab) *shell.Shell {
 		Desktop:  d.hooks(),
 		LayoutID: t.layout, LayoutElsewhere: func(id string) bool { return d.shownElsewhere(t, id) },
 		Link: d.link, LinkColor: t.color,
-	})
-	return sh
+	}
+	for _, f := range wirings { // stage 4's data and hooks, each from its own file (wiring.go)
+		f(&cfg, d, t)
+	}
+	return shell.New(cfg)
 }
 
 // showThemeIn gives sh, a shell that was just made and is in its tab, the theme that ShowTheme told the others:
@@ -467,7 +496,10 @@ func (d *desktop) focused() *deskWindow {
 // be called on any goroutine.
 func (d *desktop) focusedShell() *shell.Shell {
 	if w := d.focused(); w != nil {
-		return w.shownSh.Load()
+		if sh := w.shownSh.Load(); sh != nil {
+			return sh
+		}
+		return w.lastSh.Load() // a page is shown: the window's last chart tab
 	}
 	return nil
 }
@@ -523,6 +555,10 @@ func (d *desktop) savedWindows() []savedWindow {
 		}
 		w := savedWindow{active: min(max(s.Active, 0), len(s.Tabs)-1), extra: s.Extra}
 		for _, t := range s.Tabs {
+			if t.Page != "" {
+				w.tabs = append(w.tabs, &deskTab{page: t.Page, extra: t.Extra})
+				continue
+			}
 			w.tabs = append(w.tabs, &deskTab{layout: t.Layout, color: t.Color, extra: t.Extra})
 		}
 		w.opts = windowOpts{Frame: nativewin.Rect{X: s.Frame[0], Y: s.Frame[1], W: s.Frame[2], H: s.Frame[3]}, Mode: s.Mode}
@@ -574,6 +610,41 @@ func (d *desktop) restoreWindows() {
 	for _, w := range d.windows() {
 		w.shell()
 	}
+	d.firstShell(open)
+}
+
+// firstShell makes sure the launch has a shell, which says what the launch has to say and holds the
+// desktop's own settings: when every window shows a page, the first chart tab's is made, hidden, and
+// with no chart tab at all the first window gets one on the open layout after its pages.
+func (d *desktop) firstShell(open string) {
+	d.mu.Lock()
+	has := d.shell != nil
+	wins := slices.Clone(d.wins)
+	d.mu.Unlock()
+	if has || len(wins) == 0 {
+		return
+	}
+	var tab *deskTab
+	for _, w := range wins {
+		for _, t := range w.tabs {
+			if tab == nil && !t.isPage() {
+				tab = t
+			}
+		}
+	}
+	if tab == nil {
+		tab = &deskTab{layout: open}
+		tab.win.Store(wins[0])
+		d.mu.Lock()
+		wins[0].tabs = append(wins[0].tabs, tab)
+		d.mu.Unlock()
+	}
+	sh := d.newShell(tab)
+	sh.SetHidden(true)
+	d.mu.Lock()
+	tab.sh, d.shell = sh, sh
+	d.mu.Unlock()
+	d.showThemeIn(sh)
 }
 
 // reopenWindow opens the windows desktop.json has, while none is open: a Mac whose last window was closed,
@@ -712,11 +783,17 @@ func (d *desktop) windowClosed(w *deskWindow) {
 
 // closeTabShell closes a tab's shell, once.
 func (d *desktop) closeTabShell(t *deskTab) {
+	closePage(t)
 	d.mu.Lock()
 	sh := t.sh
 	t.sh = nil
 	if sh != nil && d.shell == sh {
 		d.shell = nil
+	}
+	for _, w := range d.wins {
+		if sh != nil && w.lastSh.Load() == sh {
+			w.lastSh.Store(nil)
+		}
 	}
 	d.mu.Unlock()
 	if sh != nil {
@@ -737,6 +814,13 @@ type gioWindow struct {
 	// destroyed is set by the window's loop at its DestroyEvent: nothing is asked of Gio's window after.
 	destroyed atomic.Bool
 	title     string // the title it was last given, "" for the one it was made with
+	// ex shows the system's file dialog for this window (files.go); the loop gives it every event.
+	ex *explorer.Explorer
+}
+
+// ChooseFile shows the system's dialog for a file with one of exts, and waits for the choice.
+func (g *gioWindow) ChooseFile(exts ...string) (io.ReadCloser, error) {
+	return g.ex.ChooseFile(exts...)
 }
 
 func (gioMaker) New(o windowOpts) windowHandle {
@@ -754,7 +838,7 @@ func (gioMaker) New(o windowOpts) windowHandle {
 		opts = append(opts, app.Fullscreen.Option())
 	}
 	w.Option(append(opts, nativewin.Options()...)...)
-	return &gioWindow{w: w, opts: o}
+	return &gioWindow{w: w, opts: o, ex: explorer.NewExplorer(w)}
 }
 
 func (g *gioWindow) Invalidate() { g.w.Invalidate() }

@@ -40,6 +40,15 @@ const closedMost = 25
 // The title is TradingView Desktop's (35.5): the active chart's symbol, then its price and change, then
 // "/ " and the layout's name. The symbol is the state's; the price is the desktop's quote of it (tabquotes.go).
 func (d *desktop) label(t *deskTab) (string, bool) {
+	if t.isPage() {
+		// A page's tab has its page's title, and its address until the page is made.
+		t.title, t.name, t.sym, t.symFull, t.unsaved = t.page, t.page, "", "", false
+		if t.pt.pg != nil {
+			t.title = t.pt.pg.Title()
+			t.name = t.title
+		}
+		return t.title, false
+	}
 	gen := d.stateGen.Load() + 1
 	if t.labelGen == gen && t.labelFor == t.layout {
 		return t.title, t.unsaved
@@ -91,6 +100,9 @@ func activeSymbol(o layouts.Open) string {
 // and there is no change, so that the tab shows nothing from after the replay's moment.
 func (d *desktop) tabLook(t *deskTab) tabs.Tab {
 	title, unsaved := d.label(t)
+	if t.isPage() {
+		return tabs.Tab{Title: title, Name: title}
+	}
 	out := tabs.Tab{Title: title, Unsaved: unsaved, Color: tabs.TagColor(t.color), Symbol: t.sym, Name: t.name}
 	if t.sh != nil {
 		if price, ok := t.sh.TabReplayPrice(); ok {
@@ -286,11 +298,23 @@ func (w *deskWindow) removeTab(i int, moves bool) *deskTab {
 // newTab opens a tab on a new Unnamed layout with one chart of the shown tab's active chart's symbol and
 // interval (decision 14), after the last tab: ⌘T and the + button. One update of the state.
 func (w *deskWindow) newTab() {
+	from := w.shown()
+	if from != nil && from.isPage() {
+		// From a page's tab: of the last chart tab's symbol, or of the open layout's.
+		id := ""
+		if sh := w.chartShell(); sh != nil {
+			id = sh.NewTabLayout()
+			w.syncLayout(w.lastChart)
+		} else {
+			id = w.d.newLayout()
+		}
+		w.insertTab(&deskTab{layout: id}, len(w.tabs))
+		return
+	}
 	sh := w.shell()
 	if sh == nil {
 		return
 	}
-	from := w.shown()
 	id := sh.NewTabLayout()
 	w.syncLayout(from) // a state without layouts got one for the tab that was there
 	w.insertTab(&deskTab{layout: id}, len(w.tabs))
@@ -303,6 +327,10 @@ func (w *deskWindow) duplicateTab(i int) {
 		return
 	}
 	t := w.tabs[i]
+	if t.isPage() {
+		w.insertTab(&deskTab{page: t.page}, i+1)
+		return
+	}
 	if t.layout == "" {
 		// A state without layouts: its charts become a layout first, so that the two tabs are on the same
 		// one and neither is left to bind to whatever layout is opened next.
@@ -493,7 +521,7 @@ func (d *desktop) windowAtStrip(x, y int, not *deskWindow) *deskWindow {
 // rememberClosed keeps a closed tab for Reopen closed tab.
 func (d *desktop) rememberClosed(t *deskTab, w *deskWindow, i int) {
 	d.mu.Lock()
-	d.closed = append(d.closed, closedTab{tab: &deskTab{layout: t.layout, color: t.color, extra: t.extra}, win: w, index: i})
+	d.closed = append(d.closed, closedTab{tab: &deskTab{layout: t.layout, color: t.color, page: t.page, extra: t.extra}, win: w, index: i})
 	if len(d.closed) > closedMost {
 		d.closed = d.closed[len(d.closed)-closedMost:]
 	}
@@ -625,6 +653,9 @@ func (w *deskWindow) tabMenuItems(i int) []kit.MenuItem {
 		{Label: "Close other tabs", Disabled: len(w.tabs) < 2},
 		{Label: "Close tabs to the right", Disabled: i >= len(w.tabs)-1},
 		{Header: "Tab linking"},
+	}
+	if t.isPage() {
+		return items[:6] // a page follows no other tab: no colour tag
 	}
 	for _, tag := range tabs.Tags {
 		items = append(items, kit.MenuItem{Label: tag.Name, Swatch: tag.Color, Checked: t.color == tag.Name})

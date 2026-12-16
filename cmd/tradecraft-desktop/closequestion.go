@@ -74,6 +74,9 @@ func manySentence(n int) string {
 // unsavedAlone is whether closing t would lose something: its layout has unsaved changes and no other tab
 // of the app shows that layout.
 func (d *desktop) unsavedAlone(t *deskTab) bool {
+	if t.isPage() {
+		return false
+	}
 	if _, unsaved := d.label(t); !unsaved {
 		return false
 	}
@@ -86,13 +89,13 @@ func (d *desktop) shownElsewhere(t *deskTab, id string) bool {
 	defer d.mu.Unlock()
 	for _, w := range d.wins {
 		for _, o := range w.tabs {
-			if o != t && o.layout == id {
+			if o != t && o.page == "" && o.layout == id {
 				return true
 			}
 		}
 	}
 	for o := range d.moving {
-		if o != t && o.layout == id {
+		if o != t && o.page == "" && o.layout == id {
 			return true
 		}
 	}
@@ -108,6 +111,9 @@ func (d *desktop) unsavedIn(w *deskWindow) int {
 	elsewhere := map[string]bool{}
 	for _, x := range d.wins {
 		for _, t := range x.tabs {
+			if t.page != "" {
+				continue
+			}
 			if w == nil || x == w {
 				mine = append(mine, t.layout)
 			} else {

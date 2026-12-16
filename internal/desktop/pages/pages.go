@@ -107,3 +107,14 @@ func Open(env Env, addr string) Page {
 	}
 	return &NotFound{env: env, addr: addr}
 }
+
+// Unregister takes the kind for prefix away again: for the tests of what hosts pages.
+func Unregister(prefix string) {
+	prefix = Clean(prefix)
+	for i, k := range kinds {
+		if k.prefix == prefix {
+			kinds = append(kinds[:i:i], kinds[i+1:]...)
+			return
+		}
+	}
+}

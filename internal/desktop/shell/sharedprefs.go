@@ -42,7 +42,10 @@ type WindowPrefs struct {
 type TabPrefs struct {
 	Layout string // the id of the layout it shows: "layout"
 	Color  string // its colour tag's name, "" for none (H6): "color"
-	Extra  map[string]json.RawMessage
+	// Page is the address of the page the tab shows instead of a layout's charts, "/screener/": "page"
+	// (internal/desktop/pages). Such a tab has no layout and no colour.
+	Page  string
+	Extra map[string]json.RawMessage
 }
 
 // LinkPrefs is what the tabs of one colour tag follow of one another (H6): TradingView Desktop's four
@@ -99,6 +102,8 @@ func (t *TabPrefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &t.Layout)
 		case "color":
 			return readValue(v, &t.Color)
+		case "page":
+			return readValue(v, &t.Page)
 		}
 		return false
 	})
@@ -109,6 +114,9 @@ func (t TabPrefs) MarshalJSON() ([]byte, error) {
 	known := []member{{"layout", t.Layout}}
 	if t.Color != "" {
 		known = append(known, member{"color", t.Color})
+	}
+	if t.Page != "" {
+		known = []member{{"page", t.Page}} // a page's tab has no layout
 	}
 	return writeObject(known, t.Extra)
 }

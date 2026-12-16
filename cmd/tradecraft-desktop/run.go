@@ -22,6 +22,7 @@ import (
 	"gioui.org/io/system"
 	"gioui.org/op"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/nativewin"
 	"tradecraft/internal/desktop/pinch"
@@ -138,12 +139,18 @@ type desktop struct {
 	data   shell.Data
 	home   paths.Home
 	prefs  *shell.SharedPrefs // desktop.json, for every shell and for the windows
-	link   *shell.Link        // what carries sync between the tabs (H6)
-	maker  windowMaker
-	goos   string        // runtime.GOOS; tests set another
-	follow *follower     // the system's appearance, while the theme is "System" (follow.go)
-	diag   *diag         // nil unless -idle or -timing is set
-	info   instance.Info // what the server announced
+	// sink is what the process notifies through, and stopNotify ends its telling of alert fires and paper
+	// executions (notify_events.go). filesOf is the shells' Files (files.go).
+	sink       notifierSink
+	stopNotify func()
+	filesOnce  sync.Once
+	filesOf    *deskFiles
+	link       *shell.Link // what carries sync between the tabs (H6)
+	maker      windowMaker
+	goos       string        // runtime.GOOS; tests set another
+	follow     *follower     // the system's appearance, while the theme is "System" (follow.go)
+	diag       *diag         // nil unless -idle or -timing is set
+	info       instance.Info // what the server announced
 
 	// saveMu is held while the windows are read and written to the preferences (saveWindows), taken before mu.
 	saveMu sync.Mutex
@@ -267,6 +274,11 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 		CustomChanged: d.customChanged, Live: liveOptions,
 	})
 	d.srv.Shutdown = d.askToQuit
+	// Alert fires and paper executions are told once by this process, with or without a window; a page on
+	// this machine reads "notifies" and leaves it to it.
+	d.sink = sinkFor(maker)
+	d.stopNotify = notifyEvents(alerts.Default(), d.srv.Paper(), d.sink, d.alertSettings, d.toastFocused)
+	d.srv.OnHealth(func(h map[string]any) { h["notifies"] = true })
 	// The charts' live bars come from the server's hub, which the pages share: before the first shell is made.
 	if u, ok := data.(interface{ useHub(*hub.Hub) }); ok {
 		u.useHub(d.srv.Hub())
@@ -445,6 +457,8 @@ func (d *desktop) close() error {
 		}
 		d.noteSeenLayout()
 		d.prefs.Close()
+		d.stopNotify() // before the server stops its engines
+		d.sink.StopSound()
 		d.stopErr = d.srv.Stop(d.hs, d.writer)
 	})
 	return d.stopErr
@@ -503,6 +517,7 @@ func runWindow(g *gioWindow, w *deskWindow, d *desktop, done func()) error {
 	defer func() { pinch.Watch(view, nil) }()
 	for {
 		e := g.w.Event()
+		g.ex.ListenEvents(e)
 		switch e := e.(type) {
 		case app.DestroyEvent:
 			g.destroyed.Store(true)

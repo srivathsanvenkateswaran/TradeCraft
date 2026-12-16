@@ -666,3 +666,6 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
+
+// Paper is the paper engine, nil without a state: the desktop process notifies about its executions.
+func (s *Server) Paper() *engine.Engine { return s.paper }
