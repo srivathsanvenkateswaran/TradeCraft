@@ -98,6 +98,7 @@ type yahooChart struct {
 				CurrentTradingPeriod struct {
 					Regular struct {
 						Start *float64 `json:"start"`
+						End   *float64 `json:"end"`
 					} `json:"regular"`
 				} `json:"currentTradingPeriod"`
 			} `json:"meta"`
@@ -347,11 +348,24 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 	if s := r.Meta.CurrentTradingPeriod.Regular.Start; s != nil {
 		anchor = int64(*s)
 	}
+	var sessionEnd int64
+	if e := r.Meta.CurrentTradingPeriod.Regular.End; e != nil {
+		sessionEnd = int64(*e)
+	}
 	out := make([]series.Candle, 0, len(r.Timestamp))
 	var lastStamp float64
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
 		t := int64(ts)
+		if !daily && i == len(r.Timestamp)-1 && c.ok && o.ok && yahooClosingRow(t, sessionEnd, o.v, cell(q.High, i), cell(q.Low, i), c.v, cell(q.Volume, i)) {
+			// The session's closing price, stamped at its end (yahooClosingRow): the last bar's close.
+			if n := len(out); n > 0 {
+				b := &out[n-1]
+				b.Close, b.High, b.Low = c.v, math.Max(b.High, c.v), math.Min(b.Low, c.v)
+			}
+			lastStamp = ts
+			continue
+		}
 		var at int64
 		if daily {
 			o := off
@@ -392,6 +406,21 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 		}
 	}
 	return out, missing, partial, nil
+}
+
+// yahooClosingRow is whether a chart's last row, of bars within the day, is the closing price and no bar:
+// after the close Yahoo ends such a chart with a row stamped at the regular session's end (or a second
+// after it) that has the closing price as its open, high, low and close, and no volume. end is the end of
+// the trading period the reply names, which is the next day's once that day has come: the time of day counts.
+// A row within the session isn't one, however flat: an index has no volume in any bar.
+func yahooClosingRow(t, end int64, open float64, high, low optNum, close float64, volume optNum) bool {
+	if end == 0 || open != close || high.ok && high.v != close || low.ok && low.v != close {
+		return false
+	}
+	if volume.ok && !math.IsNaN(volume.v) && volume.v != 0 {
+		return false
+	}
+	return ((t-end)%86400+86400)%86400 < 60
 }
 
 // joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its
