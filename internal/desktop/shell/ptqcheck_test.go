@@ -116,3 +116,41 @@ func TestCheckWithPTQ(t *testing.T) {
 		t.Error("a shell without PTQ has the button")
 	}
 }
+
+// heldPTQ is fakePTQ whose Check waits for the test to let each answer go.
+type heldPTQ struct {
+	*fakePTQ
+	answer chan struct{}
+}
+
+func (h heldPTQ) Check(ctx context.Context, strategy json.RawMessage) (json.RawMessage, error) {
+	<-h.answer
+	return h.fakePTQ.Check(ctx, strategy)
+}
+
+// "Check again" is greyed out while a check is under way, and can be pressed again in the frame PTQ's answer
+// wakes: the dialog's foot is laid out before its body, so the body asks for the frame that shows it.
+func TestCheckAgainOnceTheAnswerIsIn(t *testing.T) {
+	ptq := heldPTQ{&fakePTQ{connected: true, reply: `{"metrics":{"trades":3},"validation":{"verdict":"approve","gates":[]}}`}, make(chan struct{})}
+	ts := testerShell(t, func(_ *fakeData, c *Config) { c.PTQ = ptq })
+	press(t, ts.w, "Check with PTQ")
+	ts.w.Frame()
+	if !ts.ptqCheck.again.Disabled {
+		t.Fatal("Check again can be pressed while the check is under way")
+	}
+	ptq.answer <- struct{}{}
+	for _, _, running := ts.ptqCheck.state(); running; _, _, running = ts.ptqCheck.state() {
+		time.Sleep(time.Millisecond)
+	}
+	ts.w.Frame() // the one the answer's Wake asks for
+	press(t, ts.w, "Check again")
+	if _, _, running := ts.ptqCheck.state(); !running {
+		t.Fatal("Check again, pressed after the answer's frame, started no check")
+	}
+	ptq.answer <- struct{}{}
+	ptqLinesWhenDone(t, ts)
+	if ptq.mu.Lock(); len(ptq.sent) != 2 {
+		t.Errorf("PTQ was sent %d checks", len(ptq.sent))
+	}
+	ptq.mu.Unlock()
+}

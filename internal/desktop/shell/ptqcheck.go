@@ -246,7 +246,10 @@ func (s *Shell) layoutPTQCheck(gtx layout.Context) layout.Dimensions {
 	if c.close.Clicked(gtx) {
 		c.dialog.Close(&s.host)
 	}
-	c.again.Disabled = running
+	if c.again.Disabled != running {
+		c.again.Disabled = running // the foot is laid out before the body: the next frame shows it
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	if c.again.Clicked(gtx) && !running {
 		s.checkWithPTQ(c.key)
 	}
