@@ -4,6 +4,7 @@ import (
 	"image"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -91,4 +92,69 @@ func HeadlineRow(gtx layout.Context, th *kit.Theme, it market.NewsItem, now time
 	medium.Label(lg, it.Title, kit.Roomy, th.Text)
 	t.Pop()
 	return layout.Dimensions{Size: size}
+}
+
+// Slug is two parts of a symbol's name as one part of a page's address, in the letters and digits the server
+// takes for one (internal/webapp): "NASDAQ-AAPL". Any other character is "_" and its code in two hex digits
+// (P: tradingview.com writes NYSE-BRK.B, which TradeCraft's server doesn't serve as a page).
+func Slug(prefix, ticker string) string {
+	const hex = "0123456789ABCDEF"
+	b := make([]byte, 0, len(prefix)+len(ticker)+1)
+	for i, part := range [2]string{prefix, ticker} {
+		if i == 1 {
+			b = append(b, '-')
+		}
+		for j := 0; j < len(part); j++ {
+			if c := part[j]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+				b = append(b, c)
+			} else {
+				b = append(b, '_', hex[c>>4], hex[c&15])
+			}
+		}
+	}
+	return string(b)
+}
+
+// Unslug is the two parts a Slug was made of.
+func Unslug(slug string) (prefix, ticker string, ok bool) {
+	var parts [2][]byte
+	n := 0
+	for i := 0; i < len(slug); i++ {
+		c := slug[i]
+		switch {
+		case c == '-' && n == 0:
+			n = 1
+			continue
+		case c == '_':
+			if i+2 >= len(slug) {
+				return "", "", false
+			}
+			v, err := strconv.ParseUint(slug[i+1:i+3], 16, 8)
+			if err != nil {
+				return "", "", false
+			}
+			c = byte(v)
+			i += 2
+		case !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'):
+			return "", "", false
+		}
+		parts[n] = append(parts[n], c)
+	}
+	return string(parts[0]), string(parts[1]), n == 1 && len(parts[1]) > 0
+}
+
+// SymbolSlug is a symbol's id as a part of an address, "US-AAPL" for US:AAPL, and SlugSymbol the id again.
+func SymbolSlug(symbol string) string {
+	if i := strings.IndexByte(symbol, ':'); i >= 0 {
+		return Slug(symbol[:i], symbol[i+1:])
+	}
+	return Slug("", symbol)
+}
+
+func SlugSymbol(slug string) (string, bool) {
+	prefix, ticker, ok := Unslug(slug)
+	if ok && prefix != "" {
+		ticker = prefix + ":" + ticker
+	}
+	return ticker, ok
 }

@@ -374,7 +374,7 @@ func (s *Shell) detailsEvents(gtx layout.Context) {
 		}
 	}
 	if p.more.Clicked(gtx) {
-		s.openPage("/news-flow/")
+		s.openPage(newsFlowOf(p.symbol))
 	}
 	if p.seasArea.Clicked(gtx) {
 		p.monthly = !p.monthly

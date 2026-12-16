@@ -65,3 +65,25 @@ func TestOnlyHTTPLinksOpen(t *testing.T) {
 		t.Errorf("opened %q", opened)
 	}
 }
+
+// A symbol is a part of a page's address in the letters the server takes: the exchange and the ticker with
+// "-" between them, and any other character as "_" and its code.
+func TestSymbolsInAddresses(t *testing.T) {
+	for sym, want := range map[string]string{
+		"US:AAPL": "US-AAPL", "BINANCE:BTCUSDT.P": "BINANCE-BTCUSDT_2EP", "US:BRK.B": "US-BRK_2EB", "CME:ES1!": "CME-ES1_21",
+		"NSE:M&M": "NSE-M_26M", "X:A-B_C": "X-A_2DB_5FC", "PLAIN": "-PLAIN",
+	} {
+		got := SymbolSlug(sym)
+		if got != want {
+			t.Errorf("%q is %q, want %q", sym, got, want)
+		}
+		if back, ok := SlugSymbol(got); !ok || back != sym {
+			t.Errorf("%q reads back as %q, %v", got, back, ok)
+		}
+	}
+	for _, bad := range []string{"", "AAPL", "US-", "US-A_", "US-A_ZZ", "US-A B"} {
+		if s, ok := SlugSymbol(bad); ok {
+			t.Errorf("%q reads as %q", bad, s)
+		}
+	}
+}
