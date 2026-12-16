@@ -1,0 +1,412 @@
+{
+  "layout": "2v",
+  "panes": [
+    {
+      "symbol": "NASDAQ:AAPL",
+      "tf": "1D",
+      "type": "candles",
+      "indicators": [
+        {
+          "uid": "e1",
+          "id": "ema",
+          "params": {
+            "length": 50
+          }
+        },
+        {
+          "uid": "f1",
+          "id": "fin:eps",
+          "params": {
+            "period": "FQ"
+          }
+        },
+        {
+          "uid": "b1",
+          "id": "strategy:My cross",
+          "params": {
+            "indicators": {
+              "fast": {
+                "id": "ema",
+                "params": {
+                  "length": 9
+                }
+              },
+              "slow": {
+                "id": "ema",
+                "params": {
+                  "length": 21
+                }
+              }
+            },
+            "entryLong": [
+              {
+                "left": "fast",
+                "op": "crossesAbove",
+                "right": "slow"
+              }
+            ],
+            "exitLong": [
+              {
+                "left": "fast",
+                "op": "crossesBelow",
+                "right": "slow"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "1h",
+      "type": "candles",
+      "indicators": [
+        {
+          "uid": "r1",
+          "id": "rsi",
+          "params": {
+            "length": 14
+          }
+        }
+      ]
+    }
+  ],
+  "active": 0,
+  "watchlists": {
+    "Main": [
+      "###TECH",
+      "NASDAQ:AAPL",
+      "NASDAQ:MSFT",
+      "###CRYPTO",
+      "BINANCE:BTCUSDT"
+    ],
+    "Swing": [
+      "NYSE:IBM"
+    ]
+  },
+  "activeWatchlist": "Main",
+  "drawings": {
+    "BINANCE:BTCUSDT": [
+      {
+        "id": "g1",
+        "type": "hline",
+        "points": [
+          {
+            "time": 1700000000,
+            "price": 42000
+          }
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "theme": "dark",
+    "syncCrosshair": true,
+    "syncSymbol": false,
+    "autosave": false,
+    "drawingsSync": "global",
+    "trading": {
+      "buySell": true,
+      "oneClick": false,
+      "execSound": "Chime",
+      "positions": true,
+      "pnlPositions": "money"
+    },
+    "alerts": {
+      "lines": true,
+      "lineColor": "#ff9800",
+      "volume": 60,
+      "hideToasts": false
+    },
+    "events": {
+      "economic": true,
+      "onlyFuture": false,
+      "breaks": true,
+      "news": true,
+      "earnings": true,
+      "dividends": true,
+      "splits": true
+    },
+    "extendedHours": true,
+    "adjust": true,
+    "barStoreGB": 3,
+    "favIndicators": [
+      "rsi",
+      "fin:eps"
+    ]
+  },
+  "paper": {
+    "initial": 100000,
+    "cash": 98049.5,
+    "feePct": 0,
+    "rev": 7,
+    "positions": {
+      "NASDAQ:AAPL": {
+        "qty": 10,
+        "avg": 195.05
+      }
+    },
+    "orders": [
+      {
+        "id": "o1",
+        "cid": "c1abcdefgh",
+        "symbol": "NASDAQ:MSFT",
+        "side": "buy",
+        "type": "limit",
+        "qty": 2,
+        "price": 400,
+        "tp": 450,
+        "sl": 380,
+        "at": 1765360000000
+      }
+    ],
+    "history": [
+      {
+        "id": "x1",
+        "symbol": "NASDAQ:AAPL",
+        "side": "buy",
+        "qty": 10,
+        "price": 195.05,
+        "at": 1765350000000
+      }
+    ]
+  },
+  "replayPaper": {
+    "initial": 100000,
+    "cash": 100000,
+    "feePct": 0,
+    "positions": {},
+    "orders": [],
+    "history": []
+  },
+  "strategies": {
+    "My cross": {
+      "indicators": {
+        "fast": {
+          "id": "ema",
+          "params": {
+            "length": 9
+          }
+        },
+        "slow": {
+          "id": "ema",
+          "params": {
+            "length": 21
+          }
+        }
+      },
+      "entryLong": [
+        {
+          "left": "fast",
+          "op": "crossesAbove",
+          "right": "slow"
+        }
+      ],
+      "exitLong": [
+        {
+          "left": "fast",
+          "op": "crossesBelow",
+          "right": "slow"
+        }
+      ],
+      "capital": 10000,
+      "sizePct": 100,
+      "feePct": 0.1
+    }
+  },
+  "layoutId": "main",
+  "layouts": {
+    "main": {
+      "name": "Main",
+      "layout": "2h",
+      "panes": [
+        {
+          "symbol": "NASDAQ:AAPL",
+          "tf": "1D",
+          "type": "candles",
+          "indicators": [
+            {
+              "uid": "e1",
+              "id": "ema",
+              "params": {
+                "length": 50
+              }
+            }
+          ]
+        },
+        {
+          "symbol": "BINANCE:BTCUSDT",
+          "tf": "1h",
+          "type": "candles",
+          "indicators": []
+        }
+      ],
+      "active": 0,
+      "drawings": {
+        "NASDAQ:AAPL": [
+          {
+            "id": "l1",
+            "type": "hline",
+            "points": [
+              {
+                "time": 1700000000,
+                "price": 190.5
+              }
+            ]
+          }
+        ]
+      },
+      "replay": {
+        "at": 1700000000,
+        "step": "1h",
+        "mode": "all",
+        "chart": 1,
+        "playing": false
+      },
+      "draft": {
+        "layout": "2h",
+        "panes": [
+          {
+            "symbol": "NASDAQ:AAPL",
+            "tf": "1D",
+            "type": "candles",
+            "indicators": [
+              {
+                "uid": "e1",
+                "id": "ema",
+                "params": {
+                  "length": 50
+                }
+              },
+              {
+                "uid": "f1",
+                "id": "fin:eps",
+                "params": {
+                  "period": "FQ"
+                }
+              },
+              {
+                "uid": "b1",
+                "id": "strategy:My cross",
+                "params": {
+                  "indicators": {
+                    "fast": {
+                      "id": "ema",
+                      "params": {
+                        "length": 9
+                      }
+                    },
+                    "slow": {
+                      "id": "ema",
+                      "params": {
+                        "length": 21
+                      }
+                    }
+                  },
+                  "entryLong": [
+                    {
+                      "left": "fast",
+                      "op": "crossesAbove",
+                      "right": "slow"
+                    }
+                  ],
+                  "exitLong": [
+                    {
+                      "left": "fast",
+                      "op": "crossesBelow",
+                      "right": "slow"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "symbol": "BINANCE:BTCUSDT",
+            "tf": "1h",
+            "type": "candles",
+            "indicators": [
+              {
+                "uid": "r1",
+                "id": "rsi",
+                "params": {
+                  "length": 14
+                }
+              }
+            ]
+          }
+        ],
+        "active": 0,
+        "drawings": {
+          "NASDAQ:AAPL": [
+            {
+              "id": "l1",
+              "type": "hline",
+              "points": [
+                {
+                  "time": 1700000000,
+                  "price": 190.5
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "opened": 1765360000000
+    },
+    "other": {
+      "name": "Other",
+      "layout": "1",
+      "panes": [
+        {
+          "symbol": "NYSE:IBM",
+          "tf": "1W",
+          "type": "line",
+          "indicators": []
+        }
+      ],
+      "opened": 1765300000000
+    }
+  },
+  "watchlistFlags": {
+    "green": [
+      "BINANCE:BTCUSDT",
+      "NYSE:IBM"
+    ],
+    "purple": [],
+    "red": [
+      "NASDAQ:AAPL"
+    ]
+  },
+  "screens": {
+    "s1": {
+      "name": "Big caps",
+      "market": "us",
+      "filters": [
+        {
+          "field": "marketCap",
+          "op": ">",
+          "value": 1e11
+        }
+      ],
+      "columns": [
+        "close",
+        "change",
+        "marketCap"
+      ],
+      "sort": "marketCap",
+      "desc": true
+    },
+    "s2": {
+      "name": "Oversold",
+      "market": "crypto",
+      "filters": [
+        {
+          "field": "rsi",
+          "op": "<",
+          "value": 30
+        }
+      ]
+    }
+  }
+}

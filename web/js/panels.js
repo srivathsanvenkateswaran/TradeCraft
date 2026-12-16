@@ -17,6 +17,7 @@ import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
 import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
 import { placeOrder } from "./paperclient.js";
+import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
 import {
   backtest,
   tradesCsv,
@@ -449,7 +450,7 @@ export function initPanels(app) {
       list
         .map(
           (a) =>
-            `<div class="card" data-id="${esc(a.id)}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || esc(a.trigger)}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${esc(a.fired)}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
+            `<div class="card" data-id="${esc(a.id)}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${TRIGGER_LABEL[a.trigger] || esc(a.trigger)}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${esc(a.fired)}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
       '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
@@ -468,11 +469,7 @@ export function initPanels(app) {
       const a = list.find((x) => String(x.id) === id);
       if (btn.dataset.act === "del") await api.del(`/api/alerts/${encodeURIComponent(id)}`);
       if (btn.dataset.act === "toggle")
-        await api.patch(`/api/alerts/${encodeURIComponent(id)}`, {
-          active: !a.active,
-          lastBar: null,
-          lastBars: {},
-        });
+        await api.patch(`/api/alerts/${encodeURIComponent(id)}`, toggleBody(a));
       renderAlerts();
     };
   }
@@ -538,20 +535,15 @@ export function initPanels(app) {
       const c = compileRules({ rules: rs });
       try {
         const watchlist = card.querySelector("#aScope").value;
-        await api.post("/api/alerts", {
+        await api.post("/api/alerts", createBody({
           symbol: card.querySelector("#aSym").value.trim(),
-          watchlist: watchlist || undefined,
+          watchlist,
           tf: card.querySelector("#aTf").value.trim(),
-          left: c.rules[0].left,
-          op: c.rules[0].op,
-          right: c.rules[0].right,
-          conditions: c.rules,
           match: card.querySelector("#aMatch").value,
-          indicators: c.indicators,
           trigger: card.querySelector("#aTrig").value,
           message: card.querySelector("#aMsg").value.trim(),
           webhook: card.querySelector("#aHook").value.trim(),
-        });
+        }, c));
         app.closeModal();
         app.toast("Alert created.");
         if ("Notification" in window && Notification.permission === "default")
