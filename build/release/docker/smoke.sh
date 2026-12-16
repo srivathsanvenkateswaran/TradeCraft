@@ -148,7 +148,7 @@ ok "docker exec … tradecraft-server pairing host-code gives a new host code"
 
 # The volume.
 vol=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/tradecraft"}}{{.Name}}{{end}}{{end}}' "$cid")
-stats=$(docker run --rm -v "$vol:/v:ro" --entrypoint stat "$probe" -c '%u %a %n' /v /v/data /v/data/pairing.json)
+stats=$(docker run --rm --user 0 -v "$vol:/v:ro" --entrypoint stat "$probe" -c '%u %a %n' /v /v/data /v/data/pairing.json)
 grep -q '^65532 [0-7]* /v$' <<<"$stats" || fail "the volume: $stats"
 grep -q '^65532 600 /v/data/pairing.json$' <<<"$stats" || fail "pairing.json: $stats"
 ok "the volume belongs to 65532 and pairing.json is 0600"
