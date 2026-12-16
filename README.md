@@ -18,12 +18,12 @@ Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows
 | `tradecraft-<version>-linux-x86_64.deb`, `.rpm`, `.pkg.tar.zst` | The desktop app as a package for Debian and Ubuntu, for Fedora, and for Arch. `aarch64` for an Arm machine. [Install on Linux](#install-on-linux) |
 | `tradecraft-<version>-linux-x86_64.AppImage` | The desktop app in one file for any other Linux |
 | `tradecraft-<version>-linux-x86_64.tar.gz` | The desktop app's files as `bin/` and `share/`, for the ArtCraft launcher or to unpack by hand |
-| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
+| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open. [Run it on a server or in Docker](#run-it-on-a-server-or-in-docker) |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
 | `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
 
-`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The Windows programs are not signed yet, so Windows warns before the first run. The Mac server and command-line programs are signed with the Developer ID and notarised only when the app is; otherwise they carry no signature of ours (the arm64 ones only the Go linker's own ad-hoc stamp, the x86_64 ones none), and a Mac blocks them the first time (see below).
+`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`; a server archive has a `README.txt` too, and a Linux one the systemd unit `tradecraft-server.service`. A published release also has a Docker image, `ghcr.io/srivathsanvenkateswaran/tradecraft-server`. The Windows programs are not signed yet, so Windows warns before the first run. The Mac server and command-line programs are signed with the Developer ID and notarised only when the app is; otherwise they carry no signature of ours (the arm64 ones only the Go linker's own ad-hoc stamp, the x86_64 ones none), and a Mac blocks them the first time (see below).
 
 ### Install on a Mac
 
@@ -502,7 +502,7 @@ bin/tradecraft keys remove finnhub  # delete the key and the data it fetched
 
 In the operating system's credential store: the login keychain on macOS, the Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux. Where there is none, as on most servers and in containers, they are in `data/secrets.json`, readable by your user only; `keys set` says where the key went, and `keys list` where each one is. `TC_KEY_STORE=file` uses the file everywhere. The store's items belong to the data folder's path, so after moving the folder the keys have to be entered again.
 
-**Who can change them:** the machine TradeCraft runs on counts as the host, and that is everybody with an account on it. Another user of the machine can open `http://localhost:3777`, put a key in place of yours, remove it, log in to Upstox and read your Upstox app's API key in the login page's address. The other keys show masked there. Don't keep keys in a TradeCraft on a machine you share with people you don't trust. `tradecraft keys` sends a key only to the program that holds the data folder's lock, at the address it recorded there, never to whatever answers on TradeCraft's port.
+**Who can change them:** the machine TradeCraft runs on counts as the host, and that is everybody with an account on it, and so is a browser paired with the host code (`-host-pairing`, Docker's default). Another user of the machine can open `http://localhost:3777`, put a key in place of yours, remove it, log in to Upstox and read your Upstox app's API key in the login page's address. The other keys show masked there. Don't keep keys in a TradeCraft on a machine you share with people you don't trust. `tradecraft keys` sends a key only to the program that holds the data folder's lock, at the address it recorded there, never to whatever answers on TradeCraft's port.
 
 On macOS any program that runs as you can read the keys without being asked, because they are stored through the system's `security` tool. That protects them as well as a file only you can read does, with the keychain's encryption on the disk.
 
@@ -616,8 +616,8 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 - **Wrong codes.** Five wrong codes from one address (one IPv6 /64) pause that address for 10 minutes. Twenty wrong codes from anywhere within 10 minutes pause pairing for everyone for 10 minutes and replace the code. The host's `/pair` page shows a pause and has a Resume pairing button; `tradecraft-cli pairing resume` does the same. Behind a reverse proxy every visitor has the proxy's address, so one of them can pause pairing for all, and Resume is the way out.
 - **After pairing.** The browser gets a cookie that its scripts can't read and other websites can't make it send. It stays paired after a restart, for at most 400 days and until it goes 90 days without a visit; then it pairs again. TradeCraft keeps only a hash of the cookie, in `pairing.json` in the data folder. A browser that pairs over HTTPS, through a proxy that does TLS, gets a cookie that it sends over HTTPS only; one that was paired before this came has to unpair and pair again for that.
 - **Unpairing.** Revoke a browser on `http://localhost:3777/pair` on the host, or with `tradecraft-cli pairing revoke <id>` (or `all`). Its open pages stop getting answers at once. A paired browser can also unpair itself on its own `/pair` page.
-- **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so it never shows a code. On the host, open `http://localhost:3777`: the same machine opened by its network address (`http://192.168.1.5:3777`) asks to pair, because that connection doesn't come over loopback and the server can't tell it from another machine's. In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other and the code is in `docker logs`. The name must be spelled `localhost`, `127.0.0.1` or `[::1]`: `LOCALHOST` or `localhost.` gets 403.
-- **Host only.** These are for the machine TradeCraft runs on, not for paired browsers:
+- **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so it never shows a code. On the host, open `http://localhost:3777`: the same machine opened by its network address (`http://192.168.1.5:3777`) asks to pair, because that connection doesn't come over loopback and the server can't tell it from another machine's. In Docker the host's own browser comes through Docker's network, not over loopback, so it pairs too: with the host code, which makes it the host (see [Run it on a server or in Docker](#run-it-on-a-server-or-in-docker)). The name must be spelled `localhost`, `127.0.0.1` or `[::1]`: `LOCALHOST` or `localhost.` gets 403.
+- **Host only.** These are for the machine TradeCraft runs on, and for a browser paired with the host code, not for other paired browsers:
   - stopping the server, and the list of paired browsers;
   - entering, removing or logging in with data keys;
   - adding or deleting custom indicators, and importing a signal file, which becomes one. A custom indicator is code that the host's own page runs;
@@ -632,6 +632,76 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 
 Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` with `GatewayPorts`, `kubectl port-forward --address 0.0.0.0`, Windows `netsh portproxy`, `tailscale serve --tcp`. It adds no header and passes on whatever Host the visitor sends, so everyone who reaches it counts as the host, with no pairing, the pairing code and the right to stop the server. Use `-host 0.0.0.0` or an HTTP proxy instead.
 
+## Run it on a server or in Docker
+
+The `tradecraft-server` archive of a release is the server alone, for a Raspberry Pi, a home server or a VPS: unpack it and run `./tradecraft-server`, then open `http://localhost:3777/app` (`/` is the classic version). `./tradecraft-server -host 0.0.0.0` answers other machines, each browser once it is paired (see [Open it from another machine](#open-it-from-another-machine)). The archive's `README.txt` says the same in short.
+
+A home machine is the better place: a cloud server's address is often refused or limited by the sources that need no key, and the keys you enter live on that server.
+
+### The host code
+
+Only the host may enter keys, change custom indicators, pair and revoke browsers and stop the server, and the host is a browser on the same computer that opens `http://localhost:3777`. A browser that can't, because the server runs in a container or a VM, or you reach the computer over a remote desktop that has its own network, can become the host with the host code. Start the server with `-host-pairing` (or `TC_HOST_PAIRING=1`; the Docker image and the systemd unit have it on) and it prints, under the pairing code:
+
+```
+  Host:  open http://localhost:3777/pair on this computer and type ABCD-EFGH-JKMN-PQRS  (until 14:05)
+         It pairs that browser as this computer's own: keys, indicators, pairing others.
+```
+
+The browser that types it on `/pair` is paired as the host, wherever it connects from. No address counts as the host: in Docker the host's browser, other containers and, with the port open to the network, other machines all arrive from Docker's gateway, so only the code tells them apart. The host code:
+
+- is printed in the server's terminal or log, shown on the host's own `/pair` page, and printed by `tradecraft-server pairing host-code` run on the host (in Docker, `docker exec`), and nowhere else;
+- pairs one browser and lasts 15 minutes. It is 16 characters, too many to guess, so the pauses after wrong codes don't stop it: someone who keeps typing wrong codes can hold up the ordinary code, but not you;
+- is printed at start while no host browser is paired: at the first start, and after every host browser was revoked or went 90 days unseen. A new one comes from `tradecraft-server pairing host-code`, the Make a host code button on the host's `/pair` page, or a restart.
+
+A host browser is marked Host in the list of paired browsers, and revoking it there, or with `tradecraft-server pairing revoke <id>`, ends its rights at once, open pages included. It stays the host after a restart with `-host-pairing`; without `-host-pairing` it is an ordinary paired browser. Whoever reads the server's log can make themselves the host, so keep the log to yourself.
+
+A host browser holds its pairing in a cookie for `localhost`, and browsers send a `localhost` cookie to every port there. Another web service you open at `http://localhost:<other port>` receives it and could use it as the host. Open only services you trust on `localhost` in that browser, or use TradeCraft as the host under another name (a `-host-name` such as `tradecraft.localhost`, which gets its own cookie).
+
+### As a service on Linux
+
+The Linux archives carry `tradecraft-server.service`. It runs the server as the system user `tradecraft`, with its data in `/var/lib/tradecraft`, on every interface and with `-host-pairing`, and with the rest of the file system read-only to it. From the unpacked folder:
+
+```bash
+sudo useradd --system --home-dir /var/lib/tradecraft --shell /usr/sbin/nologin tradecraft
+sudo install -m 755 tradecraft-server /usr/local/bin/
+sudo cp tradecraft-server.service /etc/systemd/system/
+sudo systemctl enable --now tradecraft-server
+sudo journalctl -u tradecraft-server    # the pairing code and the host code
+```
+
+Members of the `adm` and `systemd-journal` groups can read the journal, and with it the host code; on a Raspberry Pi the first user is in `adm`. The unit answers on every interface: on a server with a public address that means the whole internet, so put a firewall or a VPN in front of it there. To upgrade, put the new `tradecraft-server` in `/usr/local/bin` the same way and run `sudo systemctl restart tradecraft-server`. Back up `/var/lib/tradecraft` while the service is stopped; it holds your keys in `data/secrets.json`, so keep the backup as private as the folder.
+
+Keys go in with `sudo -u tradecraft env TRADECRAFT_ROOT=/var/lib/tradecraft /usr/local/bin/tradecraft-server keys set finnhub`, and a new host code comes from the same with `pairing host-code`.
+
+### In Docker
+
+The image is `ghcr.io/srivathsanvenkateswaran/tradecraft-server`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a Raspberry Pi 2 or newer), tagged with each release's version, and `latest` for the highest version that isn't a pre-release. It holds the release's own `tradecraft-server` on a distroless base, with no shell, and runs as user 65532. Save this as `compose.yaml` (it is [build/release/docker/compose.yaml](build/release/docker/compose.yaml)):
+
+```yaml
+services:
+  tradecraft:
+    image: ghcr.io/srivathsanvenkateswaran/tradecraft-server:latest
+    ports:
+      - "127.0.0.1:3777:3777"  # this computer only; compose.network.yaml opens it to your network
+    volumes:
+      - tradecraft:/tradecraft
+    restart: unless-stopped
+volumes:
+  tradecraft:
+```
+
+`image` is the server, `ports` publishes its port 3777 on this computer's loopback only, the `tradecraft` volume holds everything it keeps, and `restart` starts it again after a crash or a reboot. Run `docker compose up -d`, then `docker compose logs` for the host code, and type it at `http://localhost:3777/pair`. That browser is the host from then on. `docker compose exec tradecraft tradecraft-server pairing host-code` prints a new one, and `docker compose ps` shows the health check's verdict.
+
+For the other machines on your network, use [build/release/docker/compose.network.yaml](build/release/docker/compose.network.yaml) instead (`docker compose -f compose.network.yaml up -d`). It publishes the port on every interface and sets `TC_HOST_NAME` to the name or address other machines type for this computer, such as `pi.local` or `192.168.1.5`; any other name gets 403. Each browser there pairs with the ordinary code from `docker compose logs`, and can't enter keys. Every interface means the pairing page, over plain HTTP, is open to whatever reaches this computer: on a server with a public address, the internet. Docker publishes ports past ufw and firewalld, whose rules don't apply to them, so use the network file only where your router or the provider's firewall keeps others out, or behind a VPN.
+
+The volume is `/tradecraft` in the container: `data/` (charts, alerts, `pairing.json`, the bar cache) and `custom/` (your indicators). There is no credential store in a container, so keys are kept in `data/secrets.json`, readable by user 65532 only: enter them in the host browser's Settings › Data, or with `docker compose exec tradecraft tradecraft-server keys set finnhub`. `TC_KEY_<SOURCE>_<FIELD>` variables under `environment:` set them too and win over stored ones. A folder of yours mounted at `/tradecraft` instead of the volume has to belong to 65532 (`sudo chown -R 65532:65532 <folder>`).
+
+**Upgrades.** `docker compose pull && docker compose up -d` moves to the newest `latest`; the volume stays. To choose when you upgrade, put a version in `image:` instead (`tradecraft-server:0.2.0`) and change it when you want the next one. A version doesn't go back to an older one on its own: `latest` only ever moves to a higher release.
+
+**Backups.** Everything is in the volume. With the container stopped, `docker run --rm -v <project>_tradecraft:/v:ro -v "$PWD":/out busybox tar -czf /out/tradecraft-backup.tar.gz -C /v .` writes it to the current folder (`docker volume ls` names the volume). The backup holds `data/secrets.json`, your keys, so keep it as private as the volume.
+
+Each image is attested when it is pushed, by the `publish` workflow, from the release's own archives: `gh attestation verify oci://ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version> --repo srivathsanvenkateswaran/TradeCraft` checks that it was built here.
+
 ## Commands
 
 | Command | What it does |
@@ -641,6 +711,10 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `bin/tradecraft` | Start without opening a browser (`-open` opens it) |
 | `bin/tradecraft -port 4000` | Start on another port (`PORT=4000` works too) |
 | `bin/tradecraft -host 0.0.0.0` | Let other devices on your network open it, each browser once it is paired with the code the server prints (see Open it from another machine) |
+| `bin/tradecraft -host 0.0.0.0 -host-pairing` | Also print a host code, which pairs this computer's own browser as the host when it can't use `localhost`, as in Docker (`TC_HOST_PAIRING=1` too; see [The host code](#the-host-code)) |
+| `bin/tradecraft -host-name pi.local` | Answer to another name too (`TC_HOST_NAME=pi.local`) |
+| `bin/tradecraft pairing`, `pairing host-code`, `pairing revoke <id>` | The codes and the paired browsers of the server running on this data folder |
+| `bin/tradecraft health` | Exit 0 when the server on this data folder answers; the Docker image's health check |
 | `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload, and the page at `/app` from `internal/webapp/dist`, so a rebuilt one shows without building the server again |
 | `go generate ./internal/webapp` | Build the app as a WebAssembly page for `/app`, and print its size |
 | `go run ./build/webbench` | Serve the page with 50,000 bars to measure it in a browser ([`docs/web-perf.md`](docs/web-perf.md)) |

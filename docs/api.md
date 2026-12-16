@@ -3,7 +3,7 @@
 Everything the app does goes through a small HTTP API on your own computer, so your scripts can use it too: pull bars and quotes, run backtests with the quant checks, and set alerts that call your webhook. Working examples in Python and Rust are in [`examples/`](../examples).
 
 - **Address:** `http://127.0.0.1:3777` (or the port TradeCraft printed when it started). `PORT=4000 ./start.sh` or `tradecraft -port 4000` picks one.
-- **This computer, and paired browsers.** The server answers requests from this computer addressed to `localhost`, `127.0.0.1` or `[::1]`. Started with `-host 0.0.0.0`, it also answers browsers on other machines once they are paired (README, "Open it from another machine"); any other request gets `401` with `{ "error": "..." }`, or a redirect to `/pair` for a page. A request over HTTP/1.0, or one that carries a proxy's header (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and the like), counts as one from another machine.
+- **This computer, and paired browsers.** The server answers requests from this computer addressed to `localhost`, `127.0.0.1` or `[::1]`. Started with `-host 0.0.0.0`, it also answers browsers on other machines once they are paired (README, "Open it from another machine"); any other request gets `401` with `{ "error": "..." }`, or a redirect to `/pair` for a page. A request over HTTP/1.0, or one that carries a proxy's header (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and the like), counts as one from another machine. Started with `-host-pairing` as well, the browser paired with the host code counts as this computer, wherever it connects from (README, "Run it on a server or in Docker").
 - **This computer only.** A paired browser gets `403` for stopping the server, pairing, entering or removing data keys, `POST` and `DELETE /api/custom`, `POST /api/import/signal`, an alert's `webhook`, `POST /api/webhook-test`, and PTQ's check, kill switch and disarm.
 - **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing. A request that a browser marks as sent by another website's page (`Sec-Fetch-Site: cross-site`) gets `403`, reads too.
 - **JSON in and out.** Errors come back as `{ "error": "..." }` with a 4xx or 5xx status.
@@ -104,11 +104,12 @@ These answer requests from this computer only (`403` otherwise). `tradecraft-cli
 
 | Request | Does |
 |---|---|
-| `GET /api/pairing` | `{ code, until, browsers, pausedUntil, pausedAddresses }`: the code that pairs the next browser on another machine (a new one is made when there is none), the paired browsers, each `{ id, name, address, paired, lastSeen }`, and the pauses after wrong codes: `pausedUntil` for everyone, `pausedAddresses` as `{ address, until }` (each left out when there is none) |
+| `GET /api/pairing` | `{ code, until, browsers, pausedUntil, pausedAddresses }`: the code that pairs the next browser on another machine (a new one is made when there is none), the paired browsers, each `{ id, name, address, paired, lastSeen, host }` (`host` is there, `true`, for one paired with the host code), and the pauses after wrong codes: `pausedUntil` for everyone, `pausedAddresses` as `{ address, until }` (each left out when there is none) |
 | `POST /api/pairing/resume` | Lifts the pauses and forgets the wrong codes. `{ ok }` |
+| `POST /api/pairing/host-code` | `{ code, until }`: the host code while it is good, or a new one, which the server also prints. `409` when the server wasn't started with `-host-pairing`. `tradecraft-server pairing host-code` uses it |
 | `DELETE /api/pairing/browsers/<id>` | Unpairs that browser, or every one with `all`, and ends its open requests. `{ ok, revoked }`; `404` for an unknown id |
 
-`/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers.
+`/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers. With `-host-pairing` this computer's page also shows the host code while one is good, or a button that makes one (`POST /pair/host-code`).
 
 ## Data keys
 

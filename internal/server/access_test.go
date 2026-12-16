@@ -51,6 +51,7 @@ var accessTable = []access{
 	{pattern: "POST /api/shutdown", method: post, path: "/api/shutdown", paired: hostsOnly},
 	{pattern: "GET /api/pairing", method: get, path: "/api/pairing", paired: hostsOnly},
 	{pattern: "POST /api/pairing/resume", method: post, path: "/api/pairing/resume", paired: hostsOnly},
+	{pattern: "POST /api/pairing/host-code", method: post, path: "/api/pairing/host-code", paired: hostsOnly},
 	{pattern: "DELETE /api/pairing/browsers/{id}", method: del, path: "/api/pairing/browsers/none", paired: hostsOnly},
 
 	// Charts, lists and drawings
@@ -145,7 +146,7 @@ func (nothingThere) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // accessServer is a server with every route, whose providers and PTQ answer without the network.
-func accessServer(t *testing.T) *Server {
+func accessServer(t *testing.T, set ...func(*Config)) *Server {
 	t.Helper()
 	dir, offline, ptqURL := store.DataDir, httpx.Offline, ptq.URL
 	t.Cleanup(func() { store.DataDir, httpx.Offline, ptq.URL = dir, offline, ptqURL })
@@ -156,8 +157,12 @@ func accessServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(Config{Root: root, Host: "0.0.0.0", Web: page, App: page, CustomDir: t.TempDir(), HostNames: []string{"pi.local"},
-		ShowCode: func(string, time.Time) {}})
+	cfg := Config{Root: root, Host: "0.0.0.0", Web: page, App: page, CustomDir: t.TempDir(), HostNames: []string{"pi.local"},
+		ShowCode: func(string, time.Time) {}, ShowHostCode: func(string, time.Time) {}}
+	for _, f := range set {
+		f(&cfg)
+	}
+	s := New(cfg)
 	alerts.Default().Stop()
 	t.Cleanup(func() { s.State().Close() })
 	return s
@@ -237,6 +242,39 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 		if !slices.ContainsFunc(accessTable, func(a access) bool { return a.pattern == p }) {
 			t.Errorf("%q isn't in accessTable: say there who may use it", p)
 		}
+	}
+}
+
+// With -host-pairing, a browser paired with the host code may use every route the host may, from Docker's
+// bridge; one paired with the ordinary code from the same address is still refused what is the host's, and
+// one that isn't paired gets the way to pairing, whatever name it typed.
+func TestWhoMayUseEachRouteWithHostPairing(t *testing.T) {
+	s := accessServer(t, func(c *Config) { c.HostPairing = true })
+	s.Shutdown = nil
+	ours := bridge
+	hc, _ := s.Pairing().HostCode()
+	if w := ours.pair(s, hc, "/"); w.Code != 303 {
+		t.Fatalf("the host code: %d", w.Code)
+	}
+	other := caller{addr: "172.17.0.1:40001", host: "localhost:3777"}
+	if w := other.pair(s, code(t, s), "/"); w.Code != 303 {
+		t.Fatalf("the code: %d", w.Code)
+	}
+	stranger := caller{addr: "172.17.0.1:40002", host: "localhost:3777"}
+	for _, a := range accessTable {
+		t.Run(a.method+" "+a.path+" "+a.body, func(t *testing.T) {
+			if got := a.ask(s, ours, "Origin", "http://localhost:3777"); refused(got) {
+				t.Errorf("the host's browser: %d", got)
+			}
+			if got := a.ask(s, other); refused(got) == a.paired || (!a.paired && got != 403) {
+				t.Errorf("a browser paired with the ordinary code: %d", got)
+			}
+			api := strings.HasPrefix(a.path, "/api/")
+			switch got := a.ask(s, stranger); {
+			case a.open && got != 200, !a.open && api && got != 401, !a.open && !api && got != http.StatusSeeOther:
+				t.Errorf("a browser that isn't paired: %d", got)
+			}
+		})
 	}
 }
 
