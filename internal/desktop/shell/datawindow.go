@@ -113,10 +113,11 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 	if series.IsIntraday(s.shown.TF) {
 		rows = append(rows, windowRow{name: "Time", value: shown.Format("15:04"), col: s.th.Text})
 	}
-	source, first := "", true
-	for _, v := range c.ValuesAt(at) {
+	source, first, short := "", true, ""
+	values := c.ValuesAt(at)
+	for i, v := range values {
 		if first || v.Source != source {
-			source, first = v.Source, false
+			source, first, short = v.Source, false, ""
 			head := windowRow{head: true}
 			switch {
 			case v.Source == "":
@@ -128,6 +129,11 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 				for _, st := range c.Studies() {
 					if st.ID == v.Source {
 						head.name, head.icon = strings.TrimSpace(st.Name+" "+st.Args), icons.Indicators
+						// A study of one plot is named by itself, "EMA", as the export's column is: the plot's own
+						// name is the study's long one.
+						if i+1 == len(values) || values[i+1].Source != v.Source {
+							short = st.Name
+						}
 					}
 				}
 			}
@@ -139,6 +145,8 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 			name = "Volume"
 		case v.Source != "" && name == ticker(v.Source):
 			name = "Close" // a compare's own value
+		case short != "":
+			name = short
 		}
 		rows = append(rows, windowRow{name: name, value: v.Value, col: v.Color})
 	}

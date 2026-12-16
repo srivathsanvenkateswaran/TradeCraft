@@ -41,11 +41,13 @@ func dataWinXNames(rows []string) (out []string) {
 }
 
 // The rows are the bar's date and time, then under a head for each source its values: the symbol's prices,
-// change and volume, the studies on the price, then each indicator pane's (32.3).
+// change and volume, the studies on the price, then each indicator pane's (32.3). A study of one plot has its
+// short name for it, "EMA", as the export's column has: its plot's own name is the study's long one, which the
+// panel cut to "Exponential Moving Avera…".
 func TestTheDataWindowsRows(t *testing.T) {
 	ts := dataWinXShell(t, treeXState())
 	got := dataWinXNames(ts.dataWinXRows())
-	want := []string{"Date", "Time", "# BTCUSDT · 1h · BINANCE", "Open", "High", "Low", "Close", "Change", "# Vol", "Volume", "# EMA 21 close", "Exponential Moving Average (EMA)", "# RSI 14 close 14", "RSI", "RSI-based MA"}
+	want := []string{"Date", "Time", "# BTCUSDT · 1h · BINANCE", "Open", "High", "Low", "Close", "Change", "# Vol", "Volume", "# EMA 21 close", "EMA", "# RSI 14 close 14", "RSI", "RSI-based MA"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the rows are\n%q\nwant\n%q", got, want)
 	}

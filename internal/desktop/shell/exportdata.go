@@ -399,6 +399,9 @@ func (s *Shell) exportOptions() csvOptions {
 	return o
 }
 
+// exportPatternHint is the line under the fields while the time format is "My own pattern": its letters.
+const exportPatternHint = "Pattern letters: YYYY YY MM DD HH mm ss"
+
 // layoutExportData is the dialog's body, and its buttons' clicks.
 func (s *Shell) layoutExportData(gtx layout.Context) layout.Dimensions {
 	d, th, dp := &s.toolsOf().export, s.th, gtx.Dp
@@ -460,11 +463,15 @@ func (s *Shell) layoutExportData(gtx layout.Context) layout.Dimensions {
 		}
 		if custom {
 			fields = append(fields,
-				field("Pattern (YYYY YY MM DD HH mm ss)", func(gtx layout.Context) layout.Dimensions { return d.pattern.Layout(gtx, th, &s.focus) }),
+				field("Pattern", func(gtx layout.Context) layout.Dimensions { return d.pattern.Layout(gtx, th, &s.focus) }),
 				field("Pattern time zone", sel(&d.zone)))
 		}
 		return kit.Grid(gtx, fields...)
 	})
+	if custom {
+		// The pattern's letters, on a line of their own: in the field's label they were cut off.
+		row(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, exportPatternHint, kit.Small, th.Muted) })
+	}
 	row(field("Columns", func(gtx layout.Context) layout.Dimensions {
 		x, yy, line := 0, 0, 0
 		for i := range d.cols {
