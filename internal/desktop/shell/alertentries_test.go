@@ -141,8 +141,11 @@ func TestPageHasTheAddedAltKeys(t *testing.T) {
 	if !PageHasAlt("A") {
 		t.Error("a page doesn't take ⌥A from the browser")
 	}
-	if PageHasAlt("D") { // the browser's address bar on Windows, until the data window takes it
-		t.Error("a page takes ⌥D")
+	if !PageHasAlt("D") { // the data window's (datawindow.go), also where it is the browser's address bar
+		t.Error("a page doesn't take ⌥D from the browser")
+	}
+	if PageHasAlt("E") { // the browser's menu on Windows: nobody's shortcut
+		t.Error("a page takes ⌥E")
 	}
 }
 
