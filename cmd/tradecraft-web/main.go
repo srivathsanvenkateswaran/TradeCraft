@@ -123,7 +123,11 @@ func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, starte
 			t0 := time.Now()
 			gtx := app.NewContext(&ops, e)
 			moved := m.step(gtx, sh)
-			if pv := shownPages; pv == nil || !pv.layout(gtx) { // a page of stage 4 at the address, in the chart's place
+			page := false
+			if pv := shownPages; pv != nil {
+				page = pv.layout(gtx) // a page of stage 4 at the address, in the chart's place
+			}
+			if !page {
 				sh.Layout(gtx)
 			}
 			build := time.Since(t0)
@@ -131,9 +135,10 @@ func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, starte
 			e.Frame(gtx.Ops)
 			takeCaptures() // a chart snapshot asked for in this frame reads the canvas now (snapshot.go)
 			total := time.Since(t0)
-			if !ready && sh.Loaded() {
-				// The frame with the first chart, or with why there is none, is drawn: the loader page
-				// goes (boot.js).
+			if !ready && (sh.Loaded() || page) {
+				// The frame with the first chart, or with why there is none, or with the page at the address,
+				// is drawn: the loader page goes (boot.js). The chart isn't laid out behind a page, so it
+				// doesn't load while one shows.
 				ready = true
 				if f := js.Global().Get("tcReady"); f.Type() == js.TypeFunction {
 					f.Invoke()

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/app"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
@@ -274,5 +275,43 @@ func TestThePanelsMeasurements(t *testing.T) {
 		if result["bench"] != mode || result["frames"].(float64) < 5 || result["fps"].(float64) <= 0 || resultNumber(t, result, "frame.p99") <= 0 {
 			t.Errorf("%s: %v", mode, result)
 		}
+	}
+}
+
+// A page opened at a page's address, /app/screener/ say, takes the loader away once the page is drawn: the
+// chart isn't laid out behind it, and never says it has loaded while the page shows. A reload of a page's
+// address is that too.
+func TestAPageAddressTakesTheLoaderAway(t *testing.T) {
+	pages.Register("/tcready/", func(env pages.Env, addr string) pages.Page { return &screenPage{env: env, addr: addr} })
+	t.Cleanup(func() { pages.Unregister("/tcready/") })
+	browser := js.Global().Call("eval", fakeBrowser)
+	defer browser.Call("close")
+	doc := js.Global().Get("document")
+	size := js.FuncOf(func(js.Value, []js.Value) any { return map[string]any{"width": 1280, "height": 800} })
+	doc.Get("constructor").Get("prototype").Set("getBoundingClientRect", size)
+	ready := make(chan struct{}, 1)
+	js.Global().Set("tcReady", js.FuncOf(func(js.Value, []js.Value) any {
+		select {
+		case ready <- struct{}{}:
+		default:
+		}
+		return nil
+	}))
+	t.Cleanup(func() { js.Global().Delete("tcReady") })
+	w := new(app.Window)
+	w.Option(app.CustomRenderer(true))
+	client := &webclient.Client{Fetch: fakeServer{}}
+	pv := newPageView(js.Global(), client, "/app/tcready/x/", w.Invalidate, nil)
+	sh, _ := openWith(client, "darwin", "/app/tcready/x/", "", nil, w.Invalidate, pv)
+	shownPages = pv
+	t.Cleanup(func() { shownPages = nil })
+	go drawFrames(w, sh, nil, nil, func() {})
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loader stays over the page")
+	}
+	if pv.pg == nil {
+		t.Error("no page was drawn")
 	}
 }
