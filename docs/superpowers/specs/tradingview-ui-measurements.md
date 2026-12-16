@@ -3488,7 +3488,7 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | ADJ, which bars | a day's bars and longer, of US, NSE and BSE symbols. On bars within the day the button shows the setting and its tooltip adds "Bars within the day stay as they traded." | (P) |
 | ADJ, the arithmetic | each dividend's ratio is (close − amount) / close of the last day before the ex-date, as traded; every bar before the ex-date has its open, high, low and close times the ratios of all later dividends; volume stays. A week's or a month's bar goes by the day it opens on. Splits aren't applied: the bars come split-adjusted | (help), (P) |
 | ADJ in replay | the bars are adjusted as the chart's are, for every dividend to date, also those after the cut | (P); the plan's "up to its cut" isn't built |
-| ADJ when the dividends can't be loaded | the chart's load fails and says so, where unadjusted prices under a lit ADJ would be wrong without a word | (P) |
+| ADJ when the dividends can't be loaded | the chart shows its prices as they traded and ADJ stays unlit; its tooltip says the dividends couldn't be loaded and names the sources asked ("Yahoo (too many requests)"); a click asks again. Only split-adjusted amounts (Yahoo's, Tiingo's divided by its later splits) are used; Nasdaq's amounts as paid only mark the chart | (P) |
 | Extended trading hours, the control | Settings › Symbol › DATA MODIFICATION, a checkbox row "Extended trading hours" under "Bars to load per chart", 50 high; taken at Ok, no preview; saved as `settings.extendedHours` | (P): TradingView's own control wasn't opened ("Not seen") |
 | Extended trading hours, which bars | bars within the day of an exchange with pre- and post-market sessions: US stocks, 04:00 to 09:30 and 16:00 to 20:00 New York. Anything else is asked for as without it | (P) |
 | The shade | behind each bar that opened outside the regular session, one bar slot wide, the pane's whole height in every pane, under the grid: #222222 / #f2f2f2 | (P): no value was measured |
@@ -3508,7 +3508,7 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | The market item's tooltip | "Market open. Closes in 2 h 15 min", "Pre-market. The market opens in 4 h 30 min", "Market closed for Christmas Day. Pre-market opens in 2 d 18 h", "Market open. It trades around the clock" for crypto | (P); TradingView's card with the day's hours isn't built |
 | When it changes | at the session's change, by a frame asked for that moment, with no price arriving | (P) |
 | Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
-| A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol | 14.2 for the card; (P) for the words and the link |
+| A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol. On a browser paired from another machine no link: the line ends ". A key for Upstox is added on the computer TradeCraft runs on." | 14.2 for the card; (P) for the words and the link |
 
 ## Not seen
 
