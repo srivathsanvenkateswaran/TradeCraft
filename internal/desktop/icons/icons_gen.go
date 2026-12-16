@@ -1402,6 +1402,43 @@ var (
 		19.45, 11.6962, 19.6962, 11.45, 20, 11.45,
 		20.3038, 11.45, 20.55, 11.6962, 20.55, 12,
 	}}
+	PanelCollapse = &Icon{box: 24, stroke: 1.6, verbs: "MLMLMLL", coords: []float32{
+		19, 5,
+		19, 19,
+		5, 12,
+		15, 12,
+		11, 8,
+		15, 12,
+		11, 16,
+	}}
+	PanelOverlay = &Icon{box: 24, stroke: 1.6, verbs: "MLCLCLCLCZMLML", coords: []float32{
+		6, 5,
+		18, 5,
+		19.1046, 5, 20, 5.8954, 20, 7,
+		20, 17,
+		20, 18.1046, 19.1046, 19, 18, 19,
+		6, 19,
+		4.8954, 19, 4, 18.1046, 4, 17,
+		4, 7,
+		4, 5.8954, 4.8954, 5, 6, 5,
+		12, 9,
+		20, 9,
+		12, 9,
+		12, 19,
+	}}
+	PanelSplit = &Icon{box: 24, stroke: 1.6, verbs: "MLCLCLCLCZML", coords: []float32{
+		6, 5,
+		18, 5,
+		19.1046, 5, 20, 5.8954, 20, 7,
+		20, 17,
+		20, 18.1046, 19.1046, 19, 18, 19,
+		6, 19,
+		4.8954, 19, 4, 18.1046, 4, 17,
+		4, 7,
+		4, 5.8954, 4.8954, 5, 6, 5,
+		12, 5,
+		12, 19,
+	}}
 	Plus = &Icon{box: 24, stroke: 1.6, verbs: "MLML", coords: []float32{
 		12, 5,
 		12, 19,
@@ -2390,6 +2427,9 @@ var all = []struct {
 	{"Minus", Minus},
 	{"Moon", Moon},
 	{"More", More},
+	{"PanelCollapse", PanelCollapse},
+	{"PanelOverlay", PanelOverlay},
+	{"PanelSplit", PanelSplit},
 	{"Plus", Plus},
 	{"Proxy", Proxy},
 	{"Redo", Redo},

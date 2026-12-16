@@ -24,6 +24,7 @@ import (
 	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -240,5 +241,40 @@ func TestTheScreenerReadsTheStore(t *testing.T) {
 	s.stopBars()
 	if got := (providers.StoredDaily{}).Daily("US:AAPL"); len(got) != 0 {
 		t.Fatal("the screener reads a closed store")
+	}
+}
+
+// The bar store is kept to the size the state's settings give it, at the start and when they change.
+func TestTheBarStoresSizeIsTheSettings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(`{"settings":{"barStoreGB":3}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	b, err := barstore.Open(filepath.Join(dir, "bars"), barstore.DefaultCap, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	s := &Server{cfg: Config{Bars: b}, state: st}
+	s.capBars()
+	if got := b.Cap(); got != 3<<30 {
+		t.Fatalf("at the start the cap is %d, want 3 GB", got)
+	}
+	stop := st.Subscribe(func(c state.Change) {
+		if slices.Contains(c.Keys, "settings") {
+			s.capBars()
+		}
+	})
+	defer stop()
+	if err := st.PatchFrom("http", "", map[string]json.RawMessage{"settings": json.RawMessage(`{"barStoreGB":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Cap(); got != 1<<30 {
+		t.Errorf("after the setting changed the cap is %d, want 1 GB", got)
 	}
 }

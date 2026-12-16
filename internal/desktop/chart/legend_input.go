@@ -30,6 +30,9 @@ const (
 	ActMore
 	// ActSync is the status line's sync icon, which opens the list of sync tags (H5). It shows while SyncIcon is set.
 	ActSync
+	// ActExtra is a mark or a button that an owner put in the symbol's row (SetLegendExtras). Its clicks are
+	// reported by LegendExtraEvents, not LegendEvents; LegendHover and LegendTip tell of it as of the others.
+	ActExtra
 
 	// actRow is an indicator's row outside its buttons, which a click does nothing on.
 	actRow LegendAct = 255
@@ -187,6 +190,8 @@ func (c *Chart) LegendTip() string {
 		return "More"
 	case ActSync:
 		return "Sync charts"
+	case ActExtra:
+		return c.extraTip(c.leg.hover.study)
 	case ActCollapse:
 		// TradingView's says "indicator" for one row and "indicators" for more.
 		tip := "Hide indicator"
@@ -208,7 +213,11 @@ func (c *Chart) addLegendInput(gtx layout.Context) {
 	for _, h := range c.leg.hits {
 		a := clip.Rect(h.r).Push(gtx.Ops)
 		event.Op(gtx.Ops, &c.leg.tag)
-		pointer.CursorDefault.Add(gtx.Ops)
+		if h.act == ActExtra {
+			pointer.CursorPointer.Add(gtx.Ops)
+		} else {
+			pointer.CursorDefault.Add(gtx.Ops)
+		}
 		a.Pop()
 	}
 }
@@ -258,6 +267,8 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 			case !ok || !l.press.ok || h.legendTarget != l.press || l.press.act == actRow:
 			case l.press.act == actFold:
 				l.fold = l.foldNext
+			case l.press.act == ActExtra:
+				c.extras.events = append(c.extras.events, strings.TrimPrefix(l.press.study, extraPrefix))
 			default:
 				ev := LegendEvent{Act: l.press.act, Study: l.press.study}
 				if sym, ok := strings.CutPrefix(ev.Study, comparePrefix); ok {

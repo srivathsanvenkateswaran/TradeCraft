@@ -274,3 +274,21 @@ func (d *heldDisk) removeAll(name string) error {
 	}
 	return d.disk.removeAll(name)
 }
+
+// SetCap changes the size the store is kept to: a size that is none is refused and leaves the cap.
+func TestSetCap(t *testing.T) {
+	s, err := Open(t.TempDir(), DefaultCap, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetCap(5 << 30)
+	if got := s.Cap(); got != 5<<30 {
+		t.Errorf("the cap is %d", got)
+	}
+	s.SetCap(0)
+	s.SetCap(-3)
+	if got := s.Cap(); got != 5<<30 {
+		t.Errorf("after a size that is none the cap is %d", got)
+	}
+}

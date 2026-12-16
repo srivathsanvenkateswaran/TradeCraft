@@ -54,6 +54,12 @@ type goldenCase struct {
 	// Stage3 is for stage 3's scenes of one chart (golden_cases_stage3_test.go), posed as golden_stage3_test.go
 	// says.
 	Stage3 string
+	// Layers is the name of a scene of stage 4's chart layers ("price-lines", "trade-marks"), and Pose what
+	// brings it up: it is called on the chart after a first layout, which gives it a frame to place things
+	// by, and the picture is the layout after it. A later pull request adds its scenes from a file of its
+	// own, as golden_cases_layers_test.go does, with addGoldenCases.
+	Layers string
+	Pose   func(c *Chart)
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

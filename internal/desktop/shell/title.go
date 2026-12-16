@@ -271,7 +271,7 @@ type titleQuote struct {
 // and nothing is asked for.
 func (s *Shell) quoteForTitle(sym string, wanted bool) (q *wlQuote, ok bool) {
 	t, wl := &s.titleQuote, &s.watchlist
-	if !wanted || !s.regions.side.Empty() && slices.Contains(wl.syms, sym) {
+	if !wanted || s.watchShown() && slices.Contains(wl.syms, sym) {
 		t.feed.stop()
 		t.quotes = nil
 		return wl.quotes[sym], wanted && wl.feed.fresh(sym)

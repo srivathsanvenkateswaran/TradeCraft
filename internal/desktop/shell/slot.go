@@ -57,6 +57,10 @@ type slot struct {
 	replay  replayState
 	heights paneHeights // paneheights.go
 
+	// Stage 4's, each filled by its pull request (slot_stage4.go): the chart's alert lines, its orders' and
+	// positions' lines, its strategy's run, and its events on the time scale.
+	alertLines, orders, strategies, events slotPart
+
 	// pressed, pressAt: a primary press on the chart with no drawing tool armed, and where. clicked: it was let
 	// go within clickSlop of there, which syncTime takes the moment of. timeAt is a moment that time sync
 	// brought while this chart had no bars to show it on.
@@ -130,6 +134,7 @@ func (s *Shell) closeSlot(sl *slot) {
 	}
 	s.queue.drop(sl)
 	s.within(sl, func() {
+		s.stopParts(sl)
 		s.stopFeed()
 		s.loads.Stop()
 		s.stopStudies()
@@ -232,6 +237,9 @@ func (s *Shell) closeDialogsOf(sl *slot) {
 		s.picker.dialog.Close(&s.host)
 	}
 	s.closeTemplateDialog(sl)
+	for _, fn := range slotDialogClosers {
+		fn(s, sl)
+	}
 	if st := &s.cmpSettings; st.open && st.slot == sl {
 		st.cancelled = true
 		st.dialog.Close(&s.host)

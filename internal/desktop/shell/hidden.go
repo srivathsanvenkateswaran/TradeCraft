@@ -21,7 +21,7 @@ type hiddenTab struct {
 // title ask for no quotes, and nothing of it asks the window for a frame: a load that ends meanwhile waits.
 // Each chart keeps its bars and its view. Shown again, it asks for one frame, in which every chart that had
 // a feed starts one and loads its bars again under what it shows, without moving. It is for the window's
-// goroutine, as Layout is; the page never calls it.
+// goroutine, as Layout is. The browser page calls it while one of stage 4's pages shows in the chart's place.
 func (s *Shell) SetHidden(hidden bool) {
 	if s.tab.hidden.Load() == hidden {
 		return
@@ -29,6 +29,7 @@ func (s *Shell) SetHidden(hidden bool) {
 	if !hidden {
 		s.tab.hidden.Store(false)
 		s.tab.missed.Store(false)
+		s.tellPanels(false) // an open panel refreshes
 		s.cfg.Wake()
 		return
 	}
@@ -45,6 +46,7 @@ func (s *Shell) SetHidden(hidden bool) {
 		s.chart.HideSyncedCrosshair()
 		sl.cross = crossShown{}
 	})
+	s.tellPanels(true) // an open page or tab asks for no data and no frame from here on
 	s.tab.hidden.Store(true)
 }
 
@@ -121,4 +123,12 @@ func (s *Shell) EnsureLayout() string {
 		s.cfg.State.View(func(st *state.State) { s.layoutID = boundLayout(st, "") })
 	}
 	return s.layoutID
+}
+
+// ShowSymbol shows symbol on the shell's active chart, as a pick in symbol search does: what a page's
+// symbol link asks of the last chart tab used. It is for the goroutine that lays the shell out.
+func (s *Shell) ShowSymbol(symbol string) {
+	if symbol != "" {
+		s.within(s.cur(), func() { s.setSymbol(symbol) })
+	}
 }

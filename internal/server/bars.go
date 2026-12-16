@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/instance"
 	"tradecraft/internal/keys"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -155,4 +156,13 @@ func forgetUnkeyed(b *barstore.Store, k *keys.Keys) {
 			log.Printf("couldn't delete the bars %s fetched with the key that was removed: %v", providers.Declared(p).Name, err)
 		}
 	}
+}
+
+// capBars keeps the bar store to the size the state's settings give it (settings.barStoreGB, which
+// Settings › Data writes), barstore.DefaultCap without one.
+func (s *Server) capBars() {
+	if s.cfg.Bars == nil || s.state == nil {
+		return
+	}
+	s.state.View(func(st *state.State) { s.cfg.Bars.SetCap(state.BarStoreBytes(st, barstore.DefaultCap)) })
 }

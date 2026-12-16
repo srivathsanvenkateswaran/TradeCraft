@@ -22,7 +22,7 @@ func TestAppRoute(t *testing.T) {
 		want map[string]int
 	}{
 		{"with the page", page, map[string]int{"/": 200, "/app": 200, "/app/": 200, "/app?symbol=X": 200, "/app/boot.js": 200,
-			"/app/app.wasm": 404, "/app/x": 404}},
+			"/app/app.wasm": 404, "/app/x.y": 404}},
 		{"without", nil, map[string]int{"/": 200, "/app": 404, "/app/": 404, "/app/boot.js": 404, "/app/app.wasm": 404}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

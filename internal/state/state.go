@@ -37,7 +37,12 @@ type State struct {
 	IndicatorTemplates *Ordered[IndicatorTemplate] // "indicatorTemplates", by id
 	DrawingTemplates   *Ordered[[]DrawingTemplate] // "drawingTemplates", by tool type
 	ChartTemplates     *Ordered[ChartTemplate]     // "chartTemplates", by id
-	Extra              map[string]json.RawMessage
+	// Stage 4's. "watchlistFlags": the symbols flagged in each of TradingView's seven colours, by colour id
+	// ("red", "orange", "green", "blue", "purple", "cyan", "pink"); "screens": the screener's saved screens,
+	// by id. Members are written sorted by name.
+	WatchlistFlags map[string][]string        // "watchlistFlags"
+	Screens        map[string]json.RawMessage // "screens"
+	Extra          map[string]json.RawMessage
 }
 
 // Pane is one chart of the layout.
@@ -81,6 +86,12 @@ type Settings struct {
 	Look                                                  *Look                      // "look"
 	Autosave                                              *bool                      // "autosave": on when absent
 	DrawingsSync                                          *string                    // "drawingsSync": "off", "layout" or "global", the mode of new drawings
+	Trading                                               *TradingSettings           // "trading": Settings › Trading
+	Alerts                                                *AlertSettings             // "alerts": Settings › Alerts
+	Events                                                *EventSettings             // "events": Settings › Events
+	ExtendedHours                                         *bool                      // "extendedHours": extended trading hours on intraday charts
+	Adjust                                                *bool                      // "adjust": prices adjusted for dividends
+	BarStoreGB                                            *float64                   // "barStoreGB": the bar store's size cap in GB; 2 when absent
 	Extra                                                 map[string]json.RawMessage // csv and anything newer
 }
 
@@ -178,6 +189,8 @@ func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 		optional("indicatorTemplates", &s.IndicatorTemplates, orderedCodec(recordCodec[IndicatorTemplate]())),
 		optional("drawingTemplates", &s.DrawingTemplates, orderedCodec(listCodec(recordCodec[DrawingTemplate]()))),
 		optional("chartTemplates", &s.ChartTemplates, orderedCodec(recordCodec[ChartTemplate]())),
+		mapping("watchlistFlags", &s.WatchlistFlags, listCodec(stringCodec)),
+		mapping("screens", &s.Screens, rawCodec),
 	}, &s.Extra
 }
 
@@ -225,6 +238,12 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("look", &s.Look, recordCodec[Look]()),
 		optional("autosave", &s.Autosave, boolCodec),
 		optional("drawingsSync", &s.DrawingsSync, stringCodec),
+		optional("trading", &s.Trading, recordCodec[TradingSettings]()),
+		optional("alerts", &s.Alerts, recordCodec[AlertSettings]()),
+		optional("events", &s.Events, recordCodec[EventSettings]()),
+		optional("extendedHours", &s.ExtendedHours, boolCodec),
+		optional("adjust", &s.Adjust, boolCodec),
+		optional("barStoreGB", &s.BarStoreGB, floatCodec),
 	}, &s.Extra
 }
 
@@ -589,6 +608,8 @@ func (s *State) Clone() *State {
 			return cloneSlice(ts, DrawingTemplate.clone)
 		}),
 		ChartTemplates: s.ChartTemplates.Clone(ChartTemplate.clone),
+		WatchlistFlags: cloneFlags(s.WatchlistFlags),
+		Screens:        cloneExtra(s.Screens),
 		Extra:          cloneExtra(s.Extra),
 	}
 }
@@ -614,7 +635,9 @@ func (s *Settings) clone() *Settings {
 	return &Settings{Theme: clonePtr(s.Theme), Volume: clonePtr(s.Volume), Bars: clonePtr(s.Bars), UTC: clonePtr(s.UTC),
 		StayInDrawMode: clonePtr(s.StayInDrawMode), SyncCrosshair: clonePtr(s.SyncCrosshair),
 		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
-		Autosave: clonePtr(s.Autosave), DrawingsSync: clonePtr(s.DrawingsSync), Extra: cloneExtra(s.Extra)}
+		Autosave: clonePtr(s.Autosave), DrawingsSync: clonePtr(s.DrawingsSync), Trading: s.Trading.clone(),
+		Alerts: s.Alerts.clone(), Events: s.Events.clone(), ExtendedHours: clonePtr(s.ExtendedHours),
+		Adjust: clonePtr(s.Adjust), BarStoreGB: clonePtr(s.BarStoreGB), Extra: cloneExtra(s.Extra)}
 }
 
 func (l *Look) clone() *Look {

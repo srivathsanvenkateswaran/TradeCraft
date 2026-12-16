@@ -15,6 +15,7 @@ const (
 	afterSymbol     headerGroup = iota // after the symbol button, before its separator: Compare
 	afterIndicators                    // after the Indicators button: its chevron, then Alert and Replay
 	rightGroup                         // at the right, before a separator and the Settings button: Layout setup, Save, Manage layouts
+	afterSettings                      // between the Settings button and the sources' dot: the snapshot at 10, Trade at 20 (stage 4)
 )
 
 // headerItem is a button of the header that a file adds for itself (addHeaderItem), so that the pull requests

@@ -41,6 +41,8 @@ import (
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
+	"tradecraft/internal/market"
 	"tradecraft/internal/state"
 )
 
@@ -99,6 +101,22 @@ type Config struct {
 	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
 	// (desktopsettings.go). nil in the page, which shows none of it.
 	Desktop *DesktopHooks
+
+	// Stage 4's data, each nil where the binary doesn't wire the feature, which then shows nothing
+	// (data_stage4.go). On the desktop they are the process's, the same for every tab's shell.
+	Alerts  AlertsData
+	Trading TradingData
+	Market  market.Source
+	Sources SourcesData
+	PTQ     PTQData
+	Files   Files
+	Custom  Custom  // the custom indicators' files, for the editor
+	Imports Imports // CSV bars and signals
+	// Notifier previews sounds and names them (notifier.go); nil is toasts only.
+	Notifier Notifier
+	// OpenPage opens a page by its address ("/screener/") in a tab of the desktop's window; nil in the
+	// page, whose own router shows it (cmd/tradecraft-web).
+	OpenPage func(addr string)
 	// CopyText puts text on the clipboard by the host's own way and says whether it did. A page from a
 	// LAN address has no navigator.clipboard, which Gio writes to, so it copies with a copy command of its
 	// own; nil, or false, leaves it to Gio's clipboard.
@@ -194,16 +212,24 @@ type Shell struct {
 	// cmds is what the macOS menu bar asks for (commands.go).
 	cmds commands
 
-	header   header    // header.go
-	tfMenu   tfMenu    // intervals.go
-	mainMenu mainMenu  // mainmenu.go
-	typeMenu typeMenu  // charttype.go
-	search   search    // search.go
-	side     side      // side.go
-	bottom   bottomBar // bottombar.go
-	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
-	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
-	ranges   ranges    // ranges.go
+	header   header   // header.go
+	tfMenu   tfMenu   // intervals.go
+	mainMenu mainMenu // mainmenu.go
+	typeMenu typeMenu // charttype.go
+	search   search   // search.go
+	side     side     // side.go
+	// The bottom panel under the chart (bottompanel.go) and the overlay panel over the window's right half
+	// (overlaypanel.go): closed until a registered tab or page is opened.
+	bottomPanel bottomPanel
+	over        overlayPanel
+	// missing is the missing-data views by what they say (missing.go), and dataFocus the provider whose
+	// row Settings › Data scrolls to when a view's link opened it; the section clears it.
+	missing   map[string]*pages.MissingView
+	dataFocus string
+	bottom    bottomBar // bottombar.go
+	scaleTip  scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	navTip    navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
+	ranges    ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
 	picker    picker      // picker.go
@@ -231,6 +257,9 @@ type Shell struct {
 	link linked    // link.go
 
 	closeOnce sync.Once
+	// closers end what stage 4's files started for this shell: its subscriptions to the process's alert
+	// fires and account changes (onClose).
+	closers []func()
 }
 
 // pinchStep is one Pinch call.
@@ -279,6 +308,8 @@ func New(cfg Config) *Shell {
 	s.initSearch()
 	s.initCompare()
 	s.initSide()
+	s.initBottomPanel()
+	s.initOverlay()
 	s.initWatchlist()
 	s.initPicker()
 	s.initSettings()
@@ -290,6 +321,7 @@ func New(cfg Config) *Shell {
 	s.initSaveButton()
 	s.initIndTemplates()
 	s.initGridKeys()
+	s.runShellInits() // what stage 4's files add for themselves (shellinit.go)
 	s.titleQuote.feed.init(cfg)
 	if cfg.Link != nil {
 		s.link.color = cfg.LinkColor
@@ -309,9 +341,12 @@ func New(cfg Config) *Shell {
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
 	s.runCommands(gtx)
-	size := gtx.Constraints.Max
-	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
-	s.regions = regionsOf(gtx, size, side, rail)
+	window := gtx.Constraints.Max
+	// The window's own layout has all of the window, or the left part beside an overlay panel in split view.
+	size := s.updateOverlay(gtx, window)
+	px := max(gtx.Metric.PxPerDp, 1e-6)
+	side, rail := s.updateSide(gtx, int(float32(size.X)/px))
+	s.regions = regionsOf(gtx, size, side, rail, s.updateBottomPanel(gtx, int(float32(size.Y)/px)))
 	s.placeReplayBar(gtx)
 	if s.dirty.Load() {
 		s.sync()
@@ -355,10 +390,16 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.replayFrame(gtx)
 	s.applyPinches()
 	content := gtx
+	content.Constraints = layout.Exact(size)
 	if s.host.Modal() {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	over := gtx
+	if s.host.Modal() {
+		over = over.Disabled() // under a dialog the overlay's page is as still as the window under it
+	}
+	s.layoutOverlay(over)
 	if s.host.Modal() {
 		for _, sl := range s.slots {
 			if at, ok := sl.chart.NextFrame(); ok && !s.hidden(sl) {
@@ -387,7 +428,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	return layout.Dimensions{Size: size}
+	return layout.Dimensions{Size: window}
 }
 
 // Pinch is one step of a trackpad pinch by factor, made at (x, y) in px of the window. Over the chart it
@@ -500,6 +541,9 @@ func (s *Shell) Close() {
 		if s.link.leave != nil {
 			s.linkCrossGone()
 			s.link.leave()
+		}
+		for _, stop := range s.closers {
+			stop()
 		}
 		s.keepOpenText()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load

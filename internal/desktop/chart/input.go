@@ -79,6 +79,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 		c.modeCursor(i == 0).Add(gtx.Ops) // a drawing's under the pointer, or the mode's (cursor.go)
 		plot.Pop()
 	}
+	c.addPriceLineInput(gtx)
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.priceAxis)
 	if c.canStretchPrice() {
@@ -117,6 +118,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		c.fingers, c.pair, c.drag = c.fingers[:0], pair{}, axisDrag{}
 		c.dragging, c.pick.pressed = false, false
 		c.drawCancel() // a drawing's drag or a press setting a point
+		c.priceLineCancel()
 		if c.enabled { // nor that the pointer left for the dialog. A SetHover since stays.
 			c.hovering = false
 			c.leg.inside, c.leg.press = false, legendTarget{}
@@ -172,6 +174,11 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.pressTaken = true
 				break // the plus button's, a navigation button's or a line between panes (plusbutton.go)
 			}
+			// The app's price lines are over the drawings, and take a press on them first (pricelines.go).
+			if startsDrag(e) && c.priceLinePress(e.Position) {
+				c.pressTaken = true
+				break
+			}
 			if !c.pick.line && startsDrag(e) && c.drawPress(e.Position, mods, false) { // the pick takes the click first
 				c.pressTaken = true
 				break // a point or a drawing, not a pan
@@ -185,6 +192,10 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.holdPress(e.Position, false, 0) // a hold shows the bar's values (holdtip.go)
 			}
 		case pointer.Drag:
+			if c.priceLineDrag(e.Position) {
+				c.hover, c.hovering = e.Position, true
+				break
+			}
 			if c.drawDrag(e.Position, mods) {
 				c.hover, c.hovering = e.Position, true
 				break
@@ -201,6 +212,9 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.hover = e.Position
+			if c.priceLineRelease(e.Position) {
+				break
+			}
 			if c.drawRelease(e.Position, mods) {
 				break
 			}
@@ -218,6 +232,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.fingers, c.pair = c.fingers[:0], pair{}
 			c.pick.pressed = false
 			c.drawCancel()
+			c.priceLineCancel()
 			c.holdEnd()
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true

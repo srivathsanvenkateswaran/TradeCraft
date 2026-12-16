@@ -3425,6 +3425,32 @@ chart's frame and the splitters, a synced crosshair, the Compare dialog on a cha
 start menu and lists, the templates' menus and dialogs, the Style tab, the light theme of every one of these, and
 the rest under "Not seen" below. Until somebody looks, the overview's proposals (P) stand for them.
 
+## 37. Stage 4's frame: proposals until TradingView Desktop is measured (stage 4's PR 7, 2026-12-16)
+
+The frame's pull request measured nothing: TradingView Desktop couldn't be measured when it was built, and its
+worker was not to use TradingView's apps or the owner's account. What it puts on screen follows the sections
+above where they have a number, and these proposals where they don't. Each is (P) in the code's comments, to be
+confirmed against TradingView Desktop, signed in.
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| Where the Trading panel goes (overview, decision 3) | A tab of the bottom panel, opened from the header's Trade button. The order ticket is a panel at the chart's right. Ruled by the owner's standing instruction to do what TradingView does; section 32 saw an empty region labelled "Trading panel" at the chart's right, which TM2 was to settle | the orchestrator, 2026-12-16 |
+| The bottom panel closed | No region and no strip until a tab is opened | measured, section 9 ("Bottom panel tabs: none") |
+| The bottom panel open | Under the chart and the bottom bar, as wide as they are; a gap of 4 over it; a strip of tabs 38 high in the bottom bar's look, tabs from 8 in with 6 at each side of their name; a button 38 wide at the strip's right that closes it ("Hide panel", our word); 300 high at first, 100 at least; top corners round where the page colour is beside them | section 13's gaps and corners, section 9.1's bar |
+| Its edge | A strip of 5 with `ns-resize`, 3 over the panel and 2 in it, which draws nothing; the height is written at the release | section 6.3's strip, turned (which names the bottom panel's cursor) |
+| The chart beside it | Keeps 120 of height over the replay's toolbar; the panel gives way first and closes when it can't have its 100, staying closed in a higher window until it is opened again, as the side panel does at 601 | section 6.3's rule for the side panel |
+| The rail's lower group | Pages from Screeners on are at the rail's foot, the last 2 over it, 46 apart. TradingView has buttons under them that TradeCraft doesn't | section 6.3's order and step |
+| A collapsed overlay page's rail button | A dot of 6 in the accent colour, 4 inside the fill's top right corner | section 32.4 says a mark is kept, not its look |
+| The overlay panel's head | 66 high: the buttons' 16, 34 and 16; the page's name 12 after the first button | section 32.4's buttons |
+| The split view's limits | The panel is 320 at least, and never so wide that the window's own layout loses its rail (601); a window too narrow for both shows the panel over it. Beside a split view the side panel is closed until its rail button opens it, and back when the split view ends | section 32.4 ("the watchlist panel closed"), section 6.3's 601 |
+| A click on the open overlay page's rail button | Closes the panel | not seen |
+| A watchlist row's menu | 252 wide, at the pointer, in the context look | section 6.2 (H7) |
+| A page's tab on the desktop | The page's title, no colour tag, no unsaved mark; the tab menu without Tab linking | TradingView Desktop's page tabs weren't measured (TM3) |
+| A price line on the chart | Its box as high as a price-axis tag in the line's colour, 8 from the plot's right edge, an × section of 16; the tag the price tag in the line's colour | not measured: needs an account |
+| A trade mark | The indicator markers' arrow and label sizes; a dotted line, 1 on and 3 off, from an entry to its exit in the entry's colour | section 30.2's dotted pattern |
+| Legend marks and buttons | Marks 18 high after the title, on a tint of 15 % (light) or 20 % (dark); buttons 22 high after the values | section 32.1's pill; the buttons need an account |
+| A toast for an event | In the shown tab of the window that had the keyboard last, and in no other | not measured |
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.

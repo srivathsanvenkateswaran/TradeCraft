@@ -93,6 +93,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Compare": Compare,
 		// The rename button of a template's row in the Indicators chevron's menu (Task L33).
 		"Edit": Edit,
+		// The overlay panel's head: to split view and back, and Collapse panel (stage 4's Task T25).
+		"PanelSplit": PanelSplit, "PanelOverlay": PanelOverlay, "PanelCollapse": PanelCollapse,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

@@ -188,11 +188,19 @@ func TestPatchMergesTopLevelKeys(t *testing.T) {
 	}
 }
 
-// The browser's whole state, sent as today's browser sends it, is saved as it is, lists in order.
+// The browser's whole state, sent as today's browser sends it, is saved as it is, lists in order. Its
+// paper account is the one the paper engine wrote, as the browser read it.
 func TestPatchWithTheBrowsersState(t *testing.T) {
 	full := read(t, "browser-full.json")
 	dir := t.TempDir()
 	st := open(t, dir)
+	var whole patch
+	if err := json.Unmarshal(full, &whole); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Patch(PaperOrigin, patch{"paper": whole["paper"]}); err != nil {
+		t.Fatal(err)
+	}
 	mustPatch(t, st, string(full))
 	is(t, st, dir, string(full))
 	mustPatch(t, st, `{"watchlists":{"Z":[],"Main":["A"],"B":[]}}`)
@@ -482,6 +490,9 @@ func TestPatchTellsWhatChanged(t *testing.T) {
 	// indicator's params, a paper account) is the same value after a restart all the same.
 	body := `{"mine":{"a":[1,{"b":"x y"}]},"panes":[{"symbol":"A","indicators":[{"id":"sma","params":{"length":20,"source":"close"},"colors":{"sma":"#ff0000"}}]}],` +
 		`"paper":{"cash":1,"orders":[{"id":1}]},"strategies":{"s":{"code":"a\n  b"}},"drawings":{"A":[{"id":"d","style":{"width":2,"dash":[1,2]}}]}}`
+	if err := st.Patch(PaperOrigin, patch{"paper": json.RawMessage(`{"cash":1,"orders":[{"id":1}]}`)}); err != nil {
+		t.Fatal(err) // the paper engine's account, which the page carries along
+	}
 	mustPatch(t, st, body)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)

@@ -33,6 +33,9 @@ type Health struct {
 	StateChanges bool `json:"stateChanges"`
 	// PATCH /api/state?n= takes a page's patches in the order of their numbers and answers which it took.
 	PatchNumbers bool `json:"patchNumbers"`
+	// Notifies is that the host's desktop process tells about alert fires and paper executions itself
+	// (stage 4): a page on that machine then shows no notification and plays no sound for them.
+	Notifies bool `json:"notifies"`
 }
 
 // Taken is what the server knows of the page's patches (state.Taken).

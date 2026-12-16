@@ -362,8 +362,8 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	// the header is narrower than its content (measurements 2.2), and then it scrolls.
 	room := r.Dx() - menuW
 	buttons := s.tfButtons()
-	full := h.itemsWidth(gtx, afterSymbol, false) + h.itemsWidth(gtx, afterIndicators, false) + h.itemsWidth(gtx, rightGroup, false)
-	narrowed := h.itemsWidth(gtx, afterSymbol, true) + h.itemsWidth(gtx, afterIndicators, true) + h.itemsWidth(gtx, rightGroup, true)
+	full := h.itemsWidth(gtx, afterSymbol, false) + h.itemsWidth(gtx, afterIndicators, false) + h.itemsWidth(gtx, rightGroup, false) + h.itemsWidth(gtx, afterSettings, false)
+	narrowed := h.itemsWidth(gtx, afterSymbol, true) + h.itemsWidth(gtx, afterIndicators, true) + h.itemsWidth(gtx, rightGroup, true) + h.itemsWidth(gtx, afterSettings, true)
 	narrow := false
 	symbolX := dp(symbolMargin)
 	x := symbolX + dp(symbolWidth) + dp(symbolMargin)
@@ -404,7 +404,7 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	x += dp(separatorWidth)
 	undoX := x
 	x += 2 * dp(undoButtonWidth)
-	content := x + h.itemsWidth(gtx, rightGroup, narrow) + dp(settingsButtonWidth) + dp(statusWidth)
+	content := x + h.itemsWidth(gtx, rightGroup, narrow) + dp(settingsButtonWidth) + h.itemsWidth(gtx, afterSettings, narrow) + dp(statusWidth)
 	if content > room && narrowed < full {
 		// The same with the labels left out: every x after the first group moves left by what it gave up.
 		narrow = true
@@ -425,7 +425,9 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
 	statusX := max(room, content) - dp(statusWidth)
-	settingsX := statusX - dp(settingsButtonWidth)
+	// What is registered right of Settings (the snapshot, Trade) is between it and the dot.
+	afterX := statusX - h.itemsWidth(gtx, afterSettings, narrow)
+	settingsX := afterX - dp(settingsButtonWidth)
 	rightX := settingsX - h.itemsWidth(gtx, rightGroup, narrow)
 
 	strip := image.Rect(menuW, 0, r.Dx(), height)
@@ -552,6 +554,9 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		a.Layout(gtx, th, box.Size(), barRadius)
 	})
 	reveal(&h.settings, settingsX, dp(settingsButtonWidth))
+	for _, x := range h.layoutItems(gtx, afterSettings, afterX, height, off, narrow, at) {
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
+	}
 
 	// The data sources' dot.
 	at(statusX, 0, func() {

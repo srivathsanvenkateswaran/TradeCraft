@@ -129,7 +129,8 @@ const noValue = "∅"
 
 // legendMain draws the legend's first rows in the price pane: the title in rows[0], and the values in
 // rows[1], if there are any, beside it when they fit in the legend's area and on a line of their own under
-// it when they don't. While Loading the dots follow the values, or the title without any. It notes the
+// it when they don't. The owners' marks (SetLegendExtras) are between the title and what follows it, and their
+// buttons after the values. While Loading the dots follow the values, or the title without any. It notes the
 // title's text as the target of ActTitle.
 //
 // In a chart too narrow for them the title is cut off with "…", and the line of prices leaves out parts and never
@@ -150,9 +151,28 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 
 	textX := x0 + f.px(legendPad)
-	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad))
+	hasMarks := c.extras.hasMarks()
+	// The owners' marks take their room from the title, which is cut short for them, and the buttons
+	// theirs from the values' line. Without either both are 0 and the row is as it always was.
+	mw, bw := 0, 0
+	if hasMarks {
+		mw = c.legendMarksWidth(gtx, f)
+	}
+	if c.extras.hasButtons() {
+		bw = c.legendButtonsWidth(gtx, f)
+	}
+	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad)-mw)
 	title := c.partPiece(gtx, &titlePart)
 	titleEnd := textX + title.size.X + f.px(legendTitlePad)
+	// The owners' marks follow the title (legend_extras.go), and what else is in the row follows them. They are
+	// recorded here, where their width is known, and drawn after the title.
+	head := titleEnd
+	var marks op.CallOp
+	if hasMarks {
+		m := op.Record(ops)
+		head = c.legendMarks(gtx, f, area, titleEnd, y, h)
+		marks = m.Stop()
+	}
 	var buf [14]piece
 	values := buf[:0]
 	width := 0
@@ -166,10 +186,10 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 	// Where the values are: beside the title, or under it.
 	x1 = min(x1, area.Max.X)
-	vx, vy, vh := titleEnd+f.px(legendValueGap), y, h
-	if len(values) > 0 && vx+width > x1 {
+	vx, vy, vh := head+f.px(legendValueGap), y, h
+	if len(values) > 0 && vx+width+bw > x1 {
 		vx, vy, vh = x0+f.px(legendValueGap), y+h, f.px(legendRowH+legendValuesH)-h
-		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx)
+		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx-bw)
 	}
 
 	box := image.Rect(x0, y, titleEnd, y+h)
@@ -189,8 +209,11 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 	put(title, textX, y, h)
 	l.hit(t, image.Rect(textX, y, textX+title.size.X, y+h).Intersect(area))
+	if hasMarks {
+		marks.Add(ops)
+	}
 
-	x := titleEnd
+	x := head
 	if len(values) > 0 {
 		veil := image.Rect(vx-f.px(legendValueGap), vy, vx+width+f.px(legendValueGap), vy+vh)
 		paint.FillShape(ops, th.LegendVeil, clip.Rect(veil).Op())
@@ -201,14 +224,18 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 	if c.SyncIcon {
 		// In the title's row: after the values beside it, or after the title when they are under it.
-		at := titleEnd
+		at := head
 		if vy == y {
-			at = max(x, titleEnd)
+			at = max(x, head)
 		}
 		x = c.legendSync(gtx, f, area, at+f.px(legendValueGap), y, h)
 		if vy != y {
 			x = vx + width
 		}
+	}
+	if c.extras.hasButtons() {
+		// After the values, on their line (legend_extras.go).
+		x = c.legendButtons(gtx, f, area, x, vy, vh)
 	}
 	if c.Loading {
 		c.loadingDots(gtx, f, x, vy+vh/2)
@@ -526,6 +553,7 @@ type legendKey struct {
 	fold              int  // legendState.fold
 	syncIcon, syncTag bool
 	syncCol           color.NRGBA
+	extras            uint64 // the owners' marks' and buttons' version (SetLegendExtras)
 	hover             legendTarget
 	press             legendTarget
 }
@@ -545,7 +573,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 		ratio: gtx.Metric.PxPerDp, ratioSp: gtx.Metric.PxPerSp, locale: gtx.Locale,
 		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, inPrices: c.LegendVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press, fold: l.fold,
-		syncIcon: c.SyncIcon, syncTag: c.SyncTag, syncCol: c.SyncTagColor,
+		syncIcon: c.SyncIcon, syncTag: c.SyncTag, syncCol: c.SyncTagColor, extras: c.extras.ver,
 	}
 	if len(c.compares) > 0 {
 		key.compares, key.lo, key.hi, key.pointed = c.cmpVer, f.lo, f.hi, pointed(f)

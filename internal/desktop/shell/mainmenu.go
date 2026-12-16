@@ -15,9 +15,6 @@ const (
 	mainMenuGap   = 1
 )
 
-// mainHelp is Help's place among the main menu's items.
-const mainHelp = 0
-
 // classicURL is the server's page of the classic version, which a page's main menu opens.
 const classicURL = "/"
 
@@ -36,8 +33,10 @@ type mainMenu struct {
 	// The places of the classic version's item, -1 for none, the theme's, the Launch at login switch's and
 	// the Proxy row's. theme is a Color theme row with a submenu when sub is set, and else the Dark theme
 	// switch.
-	classic, dark, login, proxy int
-	sub                         bool
+	help, classic, dark, login, proxy int
+	// woven is the rows as they were built last, with the registered ones (MenuMain) among them.
+	woven wovenMenu
+	sub   bool
 	// cross is the place of "Sync crosshair across windows", -1 for none: the desktop's tabs have it (link.go).
 	cross int
 }
@@ -53,40 +52,43 @@ func (s *Shell) toggleMainMenu() {
 		m.menu.Close(&s.host)
 		return
 	}
-	if m.menu.Items == nil {
-		items := []kit.MenuItem{mainHelp: {Label: "Help", Icon: icons.Help}}
-		m.classic = -1
-		if s.cfg.Web {
-			m.classic = len(items)
-			items = append(items, kit.MenuItem{Label: "Classic version", Icon: icons.ChevronLeft})
-		}
-		items = append(items, kit.MenuItem{}) // a line
-		m.dark, m.login, m.proxy, m.sub = len(items), -1, -1, s.colorThemeRow()
-		if m.sub {
-			items = append(items, kit.MenuItem{Label: "Color theme", Icon: icons.Moon, Sub: s.colorThemeItems()})
-		} else {
-			items = append(items, kit.MenuItem{Label: "Dark theme", Icon: icons.Moon, Trailing: kit.TrailingSwitch})
-		}
-		if h := s.cfg.Desktop; h != nil {
-			if h.SetLoginItem != nil {
-				m.login = len(items)
-				items = append(items, kit.MenuItem{Label: "Launch at login", Icon: loginIcon, Trailing: kit.TrailingSwitch})
-			}
-			if h.SetProxy != nil {
-				m.proxy = len(items)
-				items = append(items, kit.MenuItem{Label: "Proxy…", Icon: proxyIcon})
-			}
-		}
-		m.cross = -1
-		if s.cfg.Link != nil {
-			// TradingView Desktop's setting, by its name; its place there is its settings window (22.2), here (P).
-			m.cross = len(items)
-			items = append(items, kit.MenuItem{Label: "Sync crosshair across windows", Icon: icons.CursorCross, Trailing: kit.TrailingSwitch})
-		}
-		m.menu.Items = items
-		m.menu.Flyout, m.menu.MinWidth, m.menu.Gap = true, mainMenuWidth, mainMenuGap
-		m.menu.Flush = true // from the window's top, where its button is
+	// Built at every opening: a registered row may show or not. The rows' orders and groups are what a
+	// registered row is placed by (menurows.go).
+	var b menuBuild
+	at := map[string]int{}
+	row := func(id string, order, group int, it kit.MenuItem) { at[id] = b.add(id, order, group, it, nil) }
+	row("help", 10, 1, kit.MenuItem{Label: "Help", Icon: icons.Help})
+	if s.cfg.Web {
+		row("classic", 20, 1, kit.MenuItem{Label: "Classic version", Icon: icons.ChevronLeft})
 	}
+	m.sub = s.colorThemeRow()
+	if m.sub {
+		row("theme", 30, 2, kit.MenuItem{Label: "Color theme", Icon: icons.Moon, Sub: s.colorThemeItems()})
+	} else {
+		row("theme", 30, 2, kit.MenuItem{Label: "Dark theme", Icon: icons.Moon, Trailing: kit.TrailingSwitch})
+	}
+	if h := s.cfg.Desktop; h != nil {
+		if h.SetLoginItem != nil {
+			row("login", 40, 2, kit.MenuItem{Label: "Launch at login", Icon: loginIcon, Trailing: kit.TrailingSwitch})
+		}
+		if h.SetProxy != nil {
+			row("proxy", 50, 2, kit.MenuItem{Label: "Proxy…", Icon: proxyIcon})
+		}
+	}
+	if s.cfg.Link != nil {
+		row("cross", 60, 2, kit.MenuItem{Label: "Sync crosshair across windows", Icon: icons.CursorCross, Trailing: kit.TrailingSwitch})
+	}
+	m.woven = s.weave(MenuMain, s.chartCtx(), &b, false)
+	where := func(id string) int {
+		if i, ok := at[id]; ok {
+			return m.woven.at[i]
+		}
+		return -1
+	}
+	m.help, m.classic, m.dark, m.login, m.proxy, m.cross = where("help"), where("classic"), where("theme"), where("login"), where("proxy"), where("cross")
+	m.menu.Items = m.woven.items
+	m.menu.Flyout, m.menu.MinWidth, m.menu.Gap = true, mainMenuWidth, mainMenuGap
+	m.menu.Flush = true // from the window's top, where its button is
 	s.syncMainMenu()
 	if m.login >= 0 {
 		m.menu.Items[m.login].On = s.loginRow() // read as it opens: what is registered may have changed
@@ -99,6 +101,9 @@ func (s *Shell) syncMainMenu() {
 	m := &s.mainMenu
 	if m.cross >= 0 {
 		m.menu.Items[m.cross].On = s.crossWindows()
+	}
+	if m.dark < 0 {
+		return
 	}
 	if m.sub {
 		m.menu.Items[m.dark].Sub = s.colorThemeItems()
@@ -137,21 +142,27 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 		case m.login:
 			s.toggleLogin(!m.menu.Items[m.login].On)
 			m.menu.Items[m.login].On = s.loginRow() // what the system has now, which a failure leaves as it was
+		default:
+			m.woven.toggle(i, m.menu.Items) // a registered switch row
 		}
 	}
 	if m.sub {
 		if i, row, ok := m.menu.SubPicked(gtx); ok && i == m.dark {
 			s.colorThemePicked(row)
+		} else if ok {
+			m.woven.pickSub(i, row)
 		}
 	}
 	if i, ok := m.menu.Picked(gtx); ok {
 		switch i {
-		case mainHelp:
+		case m.help:
 			s.cfg.OpenURL(helpURL)
 		case m.classic:
 			s.cfg.OpenURL(classicURL)
 		case m.proxy:
 			s.openProxyDialog()
+		default:
+			m.woven.pick(i)
 		}
 	}
 	// A browser tab may switch the theme while the menu is open.

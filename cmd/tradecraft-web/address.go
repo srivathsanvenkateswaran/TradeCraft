@@ -31,11 +31,17 @@ func setTitle(window js.Value, title string) { window.Get("document").Set("title
 // entry a tab that has nowhere to go back to would have a Back, and the page would be in the history twice. So
 // Gio's entry isn't made, and Gio doesn't hear of a Back within the page, which there is only after somebody
 // has added a # to the address. Call it before the window opens, and started once it has.
-func keepHistory(window js.Value) (started func()) {
+func keepHistory(window js.Value, popped func(path string)) (started func()) {
 	history := window.Get("history")
 	none := js.FuncOf(func(js.Value, []js.Value) any { return nil })
 	history.Set("pushState", none) // on the object, in front of the browser's own
-	listenTo(window, "popstate", func(e js.Value) { e.Call("stopImmediatePropagation") })
+	listenTo(window, "popstate", func(e js.Value) {
+		e.Call("stopImmediatePropagation")
+		// Gio never hears of it, so the page's own router is told here: Back from a page of stage 4.
+		if popped != nil {
+			popped(pagePath(window))
+		}
+	})
 	return func() {
 		history.Delete("pushState")
 		none.Release()

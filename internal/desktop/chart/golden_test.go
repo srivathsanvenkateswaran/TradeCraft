@@ -416,6 +416,8 @@ func TestGolden(t *testing.T) {
 				switch {
 				case gc.Stage3 != "":
 					img = renderStage3(gc)
+				case gc.Pose != nil:
+					img = renderLayers(gc)
 				case gc.Controls != "":
 					img = renderControls(gc)
 				case gc.Selected:

@@ -36,7 +36,7 @@ func openedPage(t *testing.T, keep bool) {
 	}
 	started := func() {}
 	if keep {
-		started = keepHistory(js.Global())
+		started = keepHistory(js.Global(), nil)
 	}
 	w := new(app.Window)
 	w.Option(app.CustomRenderer(true), app.Size(400, 300)) // no WebGL

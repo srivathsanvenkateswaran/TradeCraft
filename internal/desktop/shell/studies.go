@@ -344,7 +344,7 @@ func (s *Shell) startRun() {
 	when.Symbol = symbol
 	typ, gen := s.chart.Type(), s.chart.Generation()
 	st.runSpecs, st.runTf = specs, tf
-	data := s.cfg.Data
+	data, cfg := s.cfg.Data, &s.cfg
 	var each func()
 	if s.cfg.Web {
 		each = yieldToPage
@@ -354,7 +354,7 @@ func (s *Shell) startRun() {
 	// In replay: the cut bars, and other intervals' finished by the cut.
 	raw, mtf, when, cut := s.replayRun(raw, tf, mtf, when)
 	st.runs.Start("indicators", func(ctx context.Context) (*studyRun, error) {
-		lib := &dataLib{ctx: ctx, data: data, defs: s.indicatorDefs(ctx, true)}
+		lib := &dataLib{ctx: ctx, data: data, defs: s.indicatorDefs(ctx, true), cfg: cfg, symbol: symbol, tf: tf}
 		bars := chart.DisplayBars(typ, raw)
 		res, err := indicators.RunAsOf(ctx, lib, specs, bars, tf, mtf, when, each)
 		if err != nil {
@@ -374,14 +374,32 @@ type dataLib struct {
 	ctx  context.Context
 	data Data
 	defs map[string]ta.Def
+	// What a study kind's Run is given (shellinit.go): the shell's Config and the chart's symbol and interval.
+	cfg        *Config
+	symbol, tf string
 }
 
+// Get is the definition of the indicator with the id: a registered kind's for an id with its prefix.
 func (l *dataLib) Get(id string) (ta.Def, bool) {
+	if k, ok := studyKindOf(id); ok {
+		return kindDef(k, kindIndicator(id, nil)), true
+	}
 	d, ok := l.defs[id]
 	return d, ok
 }
 
+// Compute is Data.Compute, or the kind's Run for a study of a registered kind.
 func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any, on ta.On) (*ta.Result, error) {
+	if k, ok := studyKindOf(id); ok {
+		if k.Run == nil {
+			return &ta.Result{}, nil // the kind runs on its own
+		}
+		res, err := k.Run(l.ctx, l.cfg, kindIndicator(id, params), l.symbol, l.tf, bars)
+		if res == nil && err == nil {
+			res = &ta.Result{}
+		}
+		return res, err
+	}
 	return l.data.Compute(l.ctx, id, bars, params, on)
 }
 

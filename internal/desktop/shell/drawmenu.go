@@ -16,8 +16,9 @@ import (
 
 // drawMenu is the menu and the drawing it is for.
 type drawMenu struct {
-	menu kit.Menu
-	id   string
+	menu  kit.Menu
+	id    string
+	woven wovenMenu // the rows as they were opened, with what each does
 }
 
 // The menu's rows.
@@ -46,20 +47,14 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 		return
 	}
 	s.closeToolbarPopups()
-	lock := menuLock
-	if d.Locked() {
-		lock = menuUnlock
-	}
 	m := &s.dmenu
 	m.id = id
-	m.menu = kit.Menu{Context: true, Items: []kit.MenuItem{
-		{Label: lock},
-		{Label: menuRemove, Keys: kit.Shortcut{Key: string(key.NameDeleteBackward)}},
-		{},
-		{Label: menuSync, Sub: syncRowsOf(s.drawingScope(id))},
-		{},
-		{Label: menuSettings},
-	}}
+	typ := ""
+	if d.Raw.Type != nil {
+		typ = *d.Raw.Type
+	}
+	m.woven = s.drawingMenuRows(id, d.Locked(), s.drawingScope(id), typ)
+	m.menu = kit.Menu{Context: true, Items: m.woven.items}
 	p := s.rect.Min.Add(at)
 	m.menu.OpenAt(&s.host, image.Rectangle{Min: p, Max: p})
 }
@@ -68,28 +63,18 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 func (s *Shell) drawMenuEvents(gtx layout.Context) {
 	m := &s.dmenu
 	for {
-		_, sub, ok := m.menu.SubPicked(gtx)
+		i, sub, ok := m.menu.SubPicked(gtx)
 		if !ok {
 			break
 		}
-		s.setDrawingScope(s.slot, m.id, drawScope(sub))
+		m.woven.pickSub(i, sub)
 	}
 	for {
 		i, ok := m.menu.Picked(gtx)
 		if !ok {
 			break
 		}
-		if i < 0 || i >= len(m.menu.Items) {
-			continue
-		}
-		switch m.menu.Items[i].Label {
-		case menuLock, menuUnlock:
-			s.toolbarAction("lock", m.id)
-		case menuRemove:
-			s.toolbarAction("remove", m.id)
-		case menuSettings:
-			s.openDrawSettings(m.id)
-		}
+		m.woven.pick(i)
 	}
 }
 
@@ -99,4 +84,30 @@ func (s *Shell) drawMenuWatch() {
 	if m.menu.IsOpen(&s.host) && indexOf(s.shown.Drawings, m.id) < 0 {
 		m.menu.Close(&s.host)
 	}
+}
+
+// drawingMenuRows is the rows of the menu of drawing id, of the type typ: the drawing's own, the rows files
+// registered for every drawing (MenuDrawing) and, for a Long or Short position, the position tool's
+// (MenuPositionTool: Create limit order, stage 4), each at its own order among the drawing's: Lock 10,
+// Remove 20; Sync 30; Settings… 40.
+func (s *Shell) drawingMenuRows(id string, locked bool, scope drawScope, typ string) wovenMenu {
+	lock := menuLock
+	if locked {
+		lock = menuUnlock
+	}
+	sl := s.slot
+	var b menuBuild
+	b.add("lock", 10, 1, kit.MenuItem{Label: lock}, func() { s.toolbarAction("lock", id) })
+	b.add("remove", 20, 1, kit.MenuItem{Label: menuRemove, Keys: kit.Shortcut{Key: string(key.NameDeleteBackward)}}, func() { s.toolbarAction("remove", id) })
+	b.add("sync", 30, 2, kit.MenuItem{Label: menuSync, Sub: syncRowsOf(scope)}, nil)
+	to := func(sc drawScope) func() { return func() { s.setDrawingScope(sl, id, sc) } }
+	b.sub([]func(){to(0), to(1), to(2)})
+	b.add("settings", 40, 3, kit.MenuItem{Label: menuSettings}, func() { s.openDrawSettings(id) })
+	c := s.chartCtx()
+	c.Drawing = id
+	menus := []MenuID{MenuDrawing}
+	if typ == "long" || typ == "short" {
+		menus = append(menus, MenuPositionTool)
+	}
+	return s.weaveMenus(menus, c, &b, false)
 }

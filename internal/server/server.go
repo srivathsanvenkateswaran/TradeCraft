@@ -169,6 +169,7 @@ func New(cfg Config) *Server {
 		}
 	}
 	if s.state != nil {
+		s.capBars() // the bar store's size is the user's (settings.barStoreGB)
 		s.unwatch = s.state.Subscribe(s.stateChanged)
 		s.paper = engine.New(s.state, s.hub, nil)
 		s.paper.OnExecution(func(x paper.Execution) { s.events.Broadcast("paper", x) })
@@ -698,3 +699,6 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
+
+// Paper is the paper engine, nil without a state: the desktop process notifies about its executions.
+func (s *Server) Paper() *engine.Engine { return s.paper }

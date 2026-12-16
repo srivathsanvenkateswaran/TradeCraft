@@ -18,7 +18,7 @@ var prefsDelay = 400 * time.Millisecond
 var logf = log.Printf
 
 // Prefs is what PrefsStore holds, as JSON: {"window":{"w":…,"h":…,"mode":…},"sideW":…,"sideOpen":…,
-// "legendCollapsed":true,"draw":{…}}. A key that isn't set is left out.
+// "legendCollapsed":true,"draw":{…},"panels":{…}}. A key that isn't set is left out.
 type Prefs struct {
 	Window struct {
 		W, H int    // dp, the size the window has when it isn't maximized or full screen: "w" and "h"
@@ -48,6 +48,9 @@ type Prefs struct {
 	// CrosshairAcrossWindows is TradingView Desktop's "Sync crosshair across windows", on when nil:
 	// "crosshairAcrossWindows".
 	CrosshairAcrossWindows *bool
+	// Panels is what stage 4's panels remember per surface: "panels", left out while it has nothing
+	// (panelprefs.go).
+	Panels PanelsPrefs
 	// SeenLayout is the state's open layout (layoutId) as the desktop last saw it: "seenLayout". At a launch
 	// a layout that was opened elsewhere since gets a tab; one whose tab was closed doesn't come back.
 	SeenLayout string
@@ -85,6 +88,8 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &p.Links)
 		case "crosshairAcrossWindows":
 			return readValue(v, &p.CrosshairAcrossWindows)
+		case "panels":
+			return p.Panels.read(v)
 		case "seenLayout":
 			return readValue(v, &p.SeenLayout)
 		}
@@ -343,6 +348,13 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 	}
 	if p.CrosshairAcrossWindows != nil {
 		known = append(known, member{"crosshairAcrossWindows", *p.CrosshairAcrossWindows})
+	}
+	if pm := p.Panels.members(); len(pm) > 0 || len(p.Panels.Extra) > 0 {
+		b, err := writeObject(pm, p.Panels.Extra)
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, member{"panels", json.RawMessage(b)})
 	}
 	if p.SeenLayout != "" {
 		known = append(known, member{"seenLayout", p.SeenLayout})

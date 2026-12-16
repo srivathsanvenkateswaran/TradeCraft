@@ -65,10 +65,12 @@ func run() {
 	if m != nil {
 		show = nil // the title is for the result
 	}
-	sh, st := open(client, goos, pagePath(js.Global()), query, show, w.Invalidate)
+	pv := newPageView(js.Global(), client, pagePath(js.Global()), w.Invalidate, show)
+	sh, st := openWith(client, goos, pagePath(js.Global()), query, show, w.Invalidate, pv)
+	shownPages = pv
 	// Gio sets the title when its window opens: it is to set the one there is.
 	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
-	started := sync.OnceFunc(keepHistory(js.Global()))
+	started := sync.OnceFunc(keepHistory(js.Global(), pv.popped))
 
 	if m == nil {
 		keepTheme(st)
@@ -108,7 +110,9 @@ func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, starte
 			t0 := time.Now()
 			gtx := app.NewContext(&ops, e)
 			moved := m.step(gtx, sh)
-			sh.Layout(gtx)
+			if pv := shownPages; pv == nil || !pv.layout(gtx) { // a page of stage 4 at the address, in the chart's place
+				sh.Layout(gtx)
+			}
 			build := time.Since(t0)
 			r.frame(e.Source)
 			e.Frame(gtx.Ops)
@@ -157,6 +161,15 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 // the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
 // chart, and says so, and the store saves nothing.
 func open(client *webclient.Client, goos, path, query string, onTitle func(title string), wake func()) (*shell.Shell, *remote.Store) {
+	return openWith(client, goos, path, query, onTitle, wake, newPageView(js.Global(), client, path, wake, onTitle))
+}
+
+// shownPages is the view that shows stage 4's pages at their addresses in the chart's place, which the
+// frames ask before they lay the shell out; nil in a test that draws the shell alone.
+var shownPages *pageView
+
+// openWith is open with that view, which gets the shell and the state it is made with.
+func openWith(client *webclient.Client, goos, path, query string, onTitle func(title string), wake func(), pv *pageView) (*shell.Shell, *remote.Store) {
 	// The shell is made after the store, and a save can't fail before there is a shell to change the
 	// state. A message that came early all the same is kept for it.
 	var sh *shell.Shell
@@ -182,9 +195,20 @@ func open(client *webclient.Client, goos, path, query string, onTitle func(title
 	} else {
 		cfg.Initial.Layout, cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(path, query)
 		shown := &webclient.Address{Opened: path, Query: query}
-		cfg.OnAddress = func(path string) { showAddress(js.Global(), shown.Show(path)) }
+		cfg.OnAddress = func(path string) { pv.chartAddress(shown.Show(path)) }
+	}
+	// Stage 4's data and hooks, each from its own file (wiring.go).
+	parts := &pageParts{client: client, pages: pv}
+	parts.notifier = newPageNotifier(js.Global(), client, func(text string) {
+		if sh != nil {
+			sh.Toast(text, kit.Info, 0)
+		}
+	})
+	for _, f := range wirings {
+		f(&cfg, parts)
 	}
 	sh = shell.New(cfg)
+	pv.sh, pv.st = sh, st
 	if err := st.LoadErr(); err != nil {
 		sh.Toast(fmt.Sprintf(loadErrText, err), kit.Failure, loadErrToast)
 	}

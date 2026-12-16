@@ -43,6 +43,7 @@ type preKey struct {
 	batch     bool   // BatchPaths
 	compares  uint64 // the compares' version (SetCompares)
 	symLabels bool   // SymbolLabels
+	trades    uint64 // the trade marks' version (SetTradeMarks)
 	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
 	// without one.
 	countdown string
@@ -76,6 +77,7 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 		batch:     c.BatchPaths,
 		compares:  c.cmpVer,
 		symLabels: c.SymbolLabels,
+		trades:    c.trades.ver,
 	}
 	if c.manual != nil {
 		k.manual = *c.manual
@@ -209,6 +211,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// The markers are the main series', drawn with it (zOrder "normal"), so before the studies.
 	c.drawSeriesMarkers(gtx, f)
+	c.drawTradeMarks(gtx, f) // with them, as the series' own (trademarks.go)
 	c.drawStudies(ops, f, 0)
 	pc.Pop()
 

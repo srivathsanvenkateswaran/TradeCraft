@@ -242,6 +242,21 @@ Rules for every level (state, pane, indicator, settings, drawing, drawing style)
   stay `json.RawMessage` until a stage needs them typed.
 - `settings` types the keys the browser reads today: `theme`, `volume`, `bars`, `utc`,
   `stayInDrawMode`, `syncCrosshair`, `syncSymbol`, `syncReplay`.
+- Stage 4 types its own keys (`internal/state/stage4.go`), each section with its `Extra`:
+  - `settings.trading`: `buySell`, `oneClick`, `execSound`, `onlyRejections`, `positions`, `reverse`,
+    `controls`, `project`, `pnl`, `pnlPositions`, `pnlBrackets`, `marks`, `markLabels`, `extended`,
+    `align`, `inSnapshots` (Settings › Trading).
+  - `settings.alerts`: `lines`, `lineColor`, `onlyActive`, `volume` (0 to 100), `hideToasts`.
+  - `settings.events`: `economic`, `onlyFuture`, `breaks`, `breaksColor`, `news`, `newsNotify`,
+    `earnings`, `dividends`, `splits`.
+  - `settings.extendedHours`, `settings.adjust` and `settings.barStoreGB` (the bar store's cap, 2 when
+    absent).
+  - `watchlistFlags`: by colour id (`red`, `orange`, `green`, `blue`, `purple`, `cyan`, `pink`), a list
+    of symbols. `screens`: the screener's saved screens by id, kept raw. Both are written with their
+    members sorted.
+  - `paper` stays raw; `state.PaperOf` reads it. Only the paper engine (origin `"paper"`) changes it:
+    the store refuses a `Patch` from another origin that changes it, and an `Update` that does gets the
+    stored account back while the rest of its change stays. An account sent back unchanged passes.
 
 **Window and panel sizes** are not in `state.json`. The browser keeps its bottom and side panel
 sizes in `localStorage` (`web/js/resize.js`). The desktop keeps its window size and position and
