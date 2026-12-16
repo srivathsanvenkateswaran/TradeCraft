@@ -33,6 +33,28 @@ type LegendMark struct {
 type LegendButton struct {
 	ID, Text, Sub string
 	Color         color.NRGBA
+	// Over and OverLight are the box's fill under the pointer in the dark and the light theme, and OverLine its
+	// line there; the texts keep Color (tradingview.com's Sell and Buy, measurements 48). A button without
+	// them looks the same under the pointer.
+	Over, OverLight, OverLine color.NRGBA
+}
+
+// look is the button's text, fill and line colours in th, under the pointer or not.
+func (b LegendButton) look(th theme.Tokens, over bool) (text, fill, line color.NRGBA) {
+	text, fill, line = b.Color, th.Bg, b.Color
+	if !over {
+		return
+	}
+	if o := b.Over; th.Name != "light" && o.A != 0 {
+		fill = o
+	}
+	if o := b.OverLight; th.Name == "light" && o.A != 0 {
+		fill = o
+	}
+	if b.OverLine.A != 0 {
+		line = b.OverLine
+	}
+	return
 }
 
 // extraPrefix starts the legend target of a mark or a button, before its ID: no study's ID has it.
@@ -224,12 +246,7 @@ owners:
 		for k := range e.buttons[o] {
 			b := &e.buttons[o][k]
 			t := legendTarget{act: ActExtra, study: extraPrefix + b.ID, ok: true}
-			// Under the pointer the box is filled with its colour and the texts are the pane's (P: the wall
-			// TradingView Desktop put over its window on 16 Dec 2026 let no pointer through).
-			fg, bg := b.Color, c.Theme.Bg
-			if l.hover == t {
-				fg, bg = contrast(b.Color), b.Color
-			}
+			fg, bg, edge := b.look(c.Theme.Tokens, l.hover == t)
 			name := strings.ToUpper(b.Text)
 			sub, subSize := c.text(gtx, b.Sub, unit.Sp(extraButtonSub), fg, font.SemiBold)
 			main, mainSize := c.text(gtx, name, unit.Sp(extraButtonName), fg, font.Normal)
@@ -249,7 +266,7 @@ owners:
 			first = false
 			r := image.Rect(x, top, x+w, top+bh)
 			rad, line := f.px(extraButtonR), f.lineWidth()
-			paint.FillShape(ops, b.Color, kept.RRect(clip.UniformRRect(r, rad)))
+			paint.FillShape(ops, edge, kept.RRect(clip.UniformRRect(r, rad)))
 			paint.FillShape(ops, bg, kept.RRect(clip.UniformRRect(r.Inset(line), max(0, rad-line))))
 			if l.hover == t && l.press == t {
 				over := fg
