@@ -400,9 +400,9 @@ func (r *dataRow) set() bool { return r.row.State != "" && r.row.State != "not-s
 // editable is whether the row lays out fields and buttons that write: on the host only.
 func (r *dataRow) editable() bool { return r.host }
 
-// fixed is whether the field's value comes from the environment or feeds.json, where this screen can't
+// fieldFixed is whether the field's value comes from the environment or feeds.json, where this screen can't
 // change it.
-func fixed(f market.SourceField) bool { return f.From == "env" || f.From == "feeds.json" }
+func fieldFixed(f market.SourceField) bool { return f.From == "env" || f.From == "feeds.json" }
 
 // typed is the fields that were typed in or picked, by name.
 func (r *dataRow) typed() map[string]string {
@@ -410,7 +410,7 @@ func (r *dataRow) typed() map[string]string {
 	for i, f := range r.row.Fields {
 		c := r.fields[i]
 		switch {
-		case fixed(f):
+		case fieldFixed(f):
 		case len(f.Options) > 0:
 			if c.picked && c.pick.Value >= 0 && c.pick.Value < len(f.Options) {
 				out[f.Name] = f.Options[c.pick.Value]
@@ -782,7 +782,7 @@ func (d *dataSettings) layoutRow(s *Shell, c *dataCol, r *dataRow, now time.Time
 	for i, f := range row.Fields {
 		ctl := r.fields[i]
 		switch {
-		case !edit || fixed(f):
+		case !edit || fieldFixed(f):
 			if f.Masked == "" && !edit {
 				continue
 			}
@@ -928,7 +928,7 @@ func (r *dataRow) removable() bool {
 	if !r.set() {
 		return false
 	}
-	return slices.ContainsFunc(r.row.Fields, func(f market.SourceField) bool { return f.Masked != "" && !fixed(f) })
+	return slices.ContainsFunc(r.row.Fields, func(f market.SourceField) bool { return f.Masked != "" && !fieldFixed(f) })
 }
 
 // rowEvents reads a row's buttons and fields and starts what they ask for.

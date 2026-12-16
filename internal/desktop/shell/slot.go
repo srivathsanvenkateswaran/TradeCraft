@@ -66,6 +66,9 @@ type slot struct {
 	// Stage 4's, each filled by its pull request (slot_stage4.go): the chart's alert lines, its orders' and
 	// positions' lines, its strategy's run, and its events on the time scale.
 	alertLines, orders, strategies, events slotPart
+	// strat is the chart's strategy: its run and the report the Strategy Tester shows (strategy_run.go). Its
+	// loader is stopped through strategies.
+	strat strategySlot
 
 	// pressed, pressAt: a primary press on the chart with no drawing tool armed, and where. clicked: it was let
 	// go within clickSlop of there, which syncTime takes the moment of. timeAt is a moment that time sync

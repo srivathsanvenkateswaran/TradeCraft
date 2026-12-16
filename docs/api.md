@@ -313,6 +313,12 @@ A chart's settings are its own: `layouts[id].panes[i].look` is `{ grid?, marginT
 
 A client that falls 256 events behind gets those and then the end of the stream. When a stream ended, open a new one first and then ask for what you need: you get an event for every change after the new stream's headers.
 
+### Strategies on a chart and favourite indicators
+
+The app at `/app` and the desktop window keep a strategy on a chart as one of the pane's `indicators`: `{ "uid": "…", "id": "strategy:<name>", "params": { … } }`, where `params` is the strategy as `POST /api/backtest` takes it (the README's Strategy format), with `"marks": false` added when its trades are hidden on the chart. A pane has at most one. They run it themselves, with the engine the route uses, so the route isn't called for it. The classic page keeps such an entry as an indicator it doesn't know. Saved strategies are the state's `strategies`, an object of strategies by name, which both read and write.
+
+`settings.favIndicators` is the favourite indicators' ids in the order they were starred, for the menu beside the Indicators button.
+
 ### Live prices
 
 The app holds each upstream live stream once (one connection to Binance for every symbol, one poll per symbol and interval for the other sources) and hands its updates to the desktop's charts and to every page that subscribes. A page gets them on the event stream it has open already:

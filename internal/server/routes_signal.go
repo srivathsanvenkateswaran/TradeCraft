@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -37,35 +38,65 @@ func init() {
 				return nil, err
 			}
 			defer done()
-			sig, err := imports.ParseSignals(text)
-			if err != nil {
-				return nil, err
-			}
-			source, err := imports.SignalIndicatorSource(name, sig)
-			if err != nil {
-				return nil, err
-			}
-			file := "signal-" + strings.ToLower(name) + ".js"
-			if err := f.Save(file, source); err != nil {
-				var le *customjs.LoadError
-				if errors.As(err, &le) {
-					return nil, Errorf(400, "%s", le.Msg)
-				}
-				return nil, err
-			}
-			s.customChanged()
-			id := customjs.IDFor(file)
-			return struct {
-				OK       bool             `json:"ok"`
-				Name     string           `json:"name"`
-				ID       string           `json:"id"`
-				File     string           `json:"file"`
-				Rows     int              `json:"rows"`
-				Changes  int              `json:"changes"`
-				From     int64            `json:"from"`
-				To       int64            `json:"to"`
-				Strategy imports.Strategy `json:"strategy"`
-			}{true, name, id, file, sig.Rows, len(sig.Changes), sig.From, sig.To, imports.SignalStrategy(id)}, nil
+			return s.signalFrom(f, name, text)
 		})
 	})
+}
+
+// SignalImport is POST /api/import/signal's answer: the custom indicator a signal file became, and the
+// strategy tester rules that trade it.
+type SignalImport struct {
+	OK       bool             `json:"ok"`
+	Name     string           `json:"name"`
+	ID       string           `json:"id"`
+	File     string           `json:"file"`
+	Rows     int              `json:"rows"`
+	Changes  int              `json:"changes"`
+	From     int64            `json:"from"`
+	To       int64            `json:"to"`
+	Strategy imports.Strategy `json:"strategy"`
+}
+
+// signalFrom makes the custom indicator signal-<name>.js in f of a signal file's text, loads it and tells
+// the pages that the indicators changed.
+func (s *Server) signalFrom(f *customjs.Folder, name, text string) (SignalImport, error) {
+	sig, err := imports.ParseSignals(text)
+	if err != nil {
+		return SignalImport{}, err
+	}
+	source, err := imports.SignalIndicatorSource(name, sig)
+	if err != nil {
+		return SignalImport{}, err
+	}
+	file := "signal-" + strings.ToLower(name) + ".js"
+	if err := f.Save(file, source); err != nil {
+		var le *customjs.LoadError
+		if errors.As(err, &le) {
+			return SignalImport{}, Errorf(400, "%s", le.Msg)
+		}
+		return SignalImport{}, err
+	}
+	s.customChanged()
+	id := customjs.IDFor(file)
+	return SignalImport{true, name, id, file, sig.Rows, len(sig.Changes), sig.From, sig.To, imports.SignalStrategy(id)}, nil
+}
+
+// ImportSignal is the route's import for the process the server runs in, which is the host: the desktop
+// app's own "Import signal". It waits for an import that is under way, as an upload does, until ctx ends.
+func (s *Server) ImportSignal(ctx context.Context, rawName string, csv []byte) (SignalImport, error) {
+	f, err := s.customFolderOrErr()
+	if err != nil {
+		return SignalImport{}, err
+	}
+	name, err := imports.CleanName(rawName)
+	if err != nil {
+		return SignalImport{}, err
+	}
+	select {
+	case importing <- struct{}{}:
+		defer func() { <-importing }()
+	case <-ctx.Done():
+		return SignalImport{}, ctx.Err()
+	}
+	return s.signalFrom(f, name, string(csv))
 }
