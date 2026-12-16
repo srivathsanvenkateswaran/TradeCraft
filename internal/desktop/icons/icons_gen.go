@@ -2077,6 +2077,18 @@ var (
 		14.5, 16.5,
 		14.5, 25.5,
 	}}
+	Trade = &Icon{box: 28, stroke: 1, verbs: "MLMLLMLMLL", coords: []float32{
+		9.5, 21.5,
+		9.5, 7.5,
+		5.5, 11.5,
+		9.5, 7.5,
+		13.5, 11.5,
+		18.5, 6.5,
+		18.5, 20.5,
+		14.5, 16.5,
+		18.5, 20.5,
+		22.5, 16.5,
+	}}
 	Trash = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLMLCLCLMLML", coords: []float32{
 		4, 7,
 		20, 7,
@@ -2581,6 +2593,7 @@ var all = []struct {
 	{"ToolText", ToolText},
 	{"ToolTrend", ToolTrend},
 	{"ToolVline", ToolVline},
+	{"Trade", Trade},
 	{"Trash", Trash},
 	{"TypeArea", TypeArea},
 	{"TypeBars", TypeBars},

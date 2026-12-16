@@ -277,7 +277,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	// Alert fires and paper executions are told once by this process, with or without a window; a page on
 	// this machine reads "notifies" and leaves it to it.
 	d.sink = sinkFor(maker)
-	d.stopNotify = notifyEvents(alerts.Default(), d.srv.Paper(), d.sink, d.alertSettings, d.toastFocused)
+	d.stopNotify = notifyEvents(alerts.Default(), d.srv.Paper(), d.sink, d.alertSettings, d.tradingSettings, d.toastFocused)
 	d.srv.OnHealth(func(h map[string]any) { h["notifies"] = true })
 	// The charts' live bars come from the server's hub, which the pages share: before the first shell is made.
 	if u, ok := data.(interface{ useHub(*hub.Hub) }); ok {

@@ -1,0 +1,599 @@
+package shell
+
+import (
+	"cmp"
+	"context"
+	"image"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/paper"
+)
+
+// Paper trading in the shell (overview, decisions 3, 11 and 12). The account is the server's engine's
+// (Config.Trading): the shell keeps the account it was last told and draws from it, and every action is a
+// call of TradingData, never a fill of its own. A placed order shows as working once the engine's answer has
+// it. Answers and changes arrive on other goroutines: they go into an inbox under a mutex and the next
+// frame takes them, as the alerts' do. A hidden tab's inbox fills and asks for no frame.
+//
+// The account is the process's and every tab's shell hears of each change (TradingData.Changed). The panel,
+// the ticket and the chart's lines are each shell's own.
+
+// The names. Trade and Paper Trading are TradingView's; the sentences are TradeCraft's.
+const (
+	tradeLabel     = "Trade"
+	tradeTip       = "Open the Trading panel"
+	tradingTab     = "trading" // the bottom panel's tab
+	tradingTabName = "Trading Panel"
+	paperName      = "Paper Trading"
+)
+
+// The Trade button (measurements 2): an outlined pill 60.8 × 28, 5 under the header's top, its corners 14 and
+// its line 1. The room at its sides is the header's own (P).
+const (
+	tradePillW   = 61
+	tradePillH   = 28
+	tradePillTop = 5
+	tradeSide    = 8
+)
+
+// tradingQuoteEvery is how often the panel asks for the prices of the positions that no chart shows (P: the
+// watchlist's own pace).
+const tradingQuoteEvery = 5 * time.Second
+
+// commissionSetter is a TradingData that also takes TradingView's Commission Settings. The frame's
+// interface has no method for it, so the shell asks whether the binary's account has one.
+type commissionSetter interface {
+	SetCommission(ctx context.Context, c *paper.Commission) (paper.Account, error)
+}
+
+// tradingState is what a shell keeps of paper trading.
+type tradingState struct {
+	acct   paper.Account
+	loaded bool   // the account was answered once
+	rev    uint64 // counts the account's changes, for what is made of it
+
+	mu      sync.Mutex
+	inbox   []func(s *Shell)
+	pending atomic.Int32
+	// shows is whether the account is on screen (the panel or the ticket), for a goroutine to read: an
+	// answer that changes nothing on screen wakes no window.
+	shows  atomic.Bool
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	button kit.Area        // the header's
+	pill   image.Rectangle // where the pill was drawn last, in px of the window
+
+	// quotes is the last prices of the positions' symbols that no chart of the shell shows, asked for
+	// while the panel shows; quotesAt is when they were asked for last and quoting whether a request is out.
+	quotes   map[string]float64
+	quotesAt time.Time
+	quoting  bool
+
+	panel  tradingPanel
+	ticket orderTicket
+	lines  orderLineState
+	bs     buySell
+	sect   tradingSection
+	exec   executionState
+	replay replayTrading
+}
+
+// tradingStates is each shell's, as alertStates.
+var tradingStates sync.Map // *Shell to *tradingState
+
+// tradingOf is s's paper trading.
+func (s *Shell) tradingOf() *tradingState {
+	if v, ok := tradingStates.Load(s); ok {
+		return v.(*tradingState)
+	}
+	st := &tradingState{}
+	st.ctx, st.cancel = context.WithCancel(context.Background())
+	v, _ := tradingStates.LoadOrStore(s, st)
+	return v.(*tradingState)
+}
+
+func init() {
+	addShellInit("trading", func(s *Shell) {
+		if !s.hasTrading() {
+			return
+		}
+		st := s.tradingOf()
+		s.onClose(func() {
+			st.cancel()
+			tradingStates.Delete(s)
+		})
+		s.addHeaderItem(headerItem{
+			ID: "trade", Group: afterSettings, Order: 20,
+			Width:  func(gtx layout.Context, _ bool) int { return gtx.Dp(tradePillW) + 2*gtx.Dp(tradeSide) },
+			Layout: s.layoutTradeButton,
+		})
+		s.onClose(s.cfg.Trading.Changed(func(a paper.Account, ex []paper.Execution) {
+			hidden := s.Hidden()
+			st.post(s, func(s *Shell) { s.accountChanged(a, ex, hidden) })
+		}))
+		s.initTradingKeys()
+		s.loadAccount()
+	})
+	addBottomTab(bottomTab{
+		ID: tradingTab, Name: tradingTabName, Order: 20,
+		Shown:  (*Shell).hasTrading,
+		Layout: (*Shell).layoutTradingPanel,
+	})
+}
+
+// post has fn run in the shell's next frame. A hidden tab's window isn't woken (Config.Wake is the shell's
+// own while it is hidden).
+func (st *tradingState) post(s *Shell, fn func(s *Shell)) {
+	st.mu.Lock()
+	st.inbox = append(st.inbox, fn)
+	st.mu.Unlock()
+	s.cfg.Wake()
+}
+
+// askTrading runs req on a goroutine of its own, and then, in the shell's next frame, which it asks for. A
+// request of a closed shell is dropped.
+func (s *Shell) askTrading(req func(ctx context.Context) func(s *Shell)) {
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) { return req(ctx), true })
+}
+
+// askTradingQuietly is askTrading for a request that says whether its answer is worth a frame: one that
+// changes nothing on screen waits for the window's next frame, whenever that is.
+func (s *Shell) askTradingQuietly(req func(ctx context.Context) (then func(s *Shell), wake bool)) {
+	st := s.tradingOf()
+	st.pending.Add(1)
+	go func() {
+		then, wake := req(st.ctx)
+		if st.ctx.Err() == nil && then != nil {
+			st.mu.Lock()
+			st.inbox = append(st.inbox, then)
+			st.mu.Unlock()
+		}
+		st.pending.Add(-1)
+		if wake {
+			s.cfg.Wake()
+		}
+	}()
+}
+
+// takeTrading runs what the inbox has, in a frame.
+func (s *Shell) takeTrading() {
+	st := s.tradingOf()
+	st.mu.Lock()
+	in := st.inbox
+	st.inbox = nil
+	st.mu.Unlock()
+	for _, fn := range in {
+		fn(s)
+	}
+}
+
+// loadAccount asks for the account. An account with nothing in it, while neither the panel nor the ticket
+// shows, changes nothing on screen: a window that has nothing else to draw isn't woken for it.
+func (s *Shell) loadAccount() {
+	data, shows := s.cfg.Trading, &s.tradingOf().shows
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) {
+		a, err := data.Account(ctx)
+		held := 0
+		for _, p := range a.Positions {
+			if p.Qty != 0 {
+				held++
+			}
+		}
+		wake := err == nil && (held+len(a.Orders)+len(a.History) > 0 || shows.Load())
+		return func(s *Shell) {
+			if err == nil {
+				s.setAccount(a)
+			}
+		}, wake
+	})
+}
+
+// setAccount takes the account as the engine has it now. An answer can come after a newer change was told
+// (a call's answer behind a change's, or a page's two requests crossing): an account of an older revision
+// than the one the shell has is left, and so is one without a revision (0) once the shell has one with.
+func (s *Shell) setAccount(a paper.Account) {
+	st := s.tradingOf()
+	if st.loaded && a.Rev() < st.acct.Rev() {
+		return
+	}
+	st.acct, st.loaded = a, true
+	st.rev++
+}
+
+// accountChanged takes a change that the engine told of: the account, and the fills that made it, which
+// the shown tab says in a toast (executions.go).
+func (s *Shell) accountChanged(a paper.Account, ex []paper.Execution, hidden bool) {
+	s.setAccount(a)
+	if len(ex) > 0 {
+		s.executionsMade(ex, hidden)
+	}
+}
+
+// account is the account the shell shows: the live one as the engine last told it.
+func (s *Shell) account() paper.Account { return s.tradingOf().acct }
+
+// refusal is why the engine refused something, as a toast and the ticket say it: the engine's words
+// without the error's class before them.
+func refusal(err error) string {
+	text := strings.TrimSpace(err.Error())
+	for _, class := range []string{paper.ErrInvalid.Error() + ": ", paper.ErrRejected.Error() + ": "} {
+		text = strings.TrimPrefix(text, class)
+	}
+	if text != "" {
+		text = strings.ToUpper(text[:1]) + text[1:]
+	}
+	return text
+}
+
+// tradingCall makes one call of the account and takes its answer: the account as it is afterwards, or the
+// refusal, which done is told ("" for none) or, without done, a toast says.
+func (s *Shell) tradingCall(call func(ctx context.Context, data TradingData) (paper.Account, error), done func(refused string)) {
+	data := s.cfg.Trading
+	s.askTrading(func(ctx context.Context) func(*Shell) {
+		a, err := call(ctx, data)
+		return func(s *Shell) {
+			if err != nil {
+				s.tradingOf().exec.rejected(s, refusal(err), done)
+				return
+			}
+			s.setAccount(a)
+			if done != nil {
+				done("")
+			}
+		}
+	})
+}
+
+// closePosition closes qty of symbol's position, all of it for 0: one Close.
+func (s *Shell) closePosition(symbol string, qty float64) {
+	s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) { return d.Close(ctx, symbol, qty) }, nil)
+}
+
+// reversePosition turns symbol's position the other way: one Reverse.
+func (s *Shell) reversePosition(symbol string) {
+	s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) { return d.Reverse(ctx, symbol) }, nil)
+}
+
+// cancelOrder cancels the working order: one Cancel.
+func (s *Shell) cancelOrder(id string) {
+	s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) { return d.Cancel(ctx, id) }, nil)
+}
+
+// modifyOrder changes the working order to what o sets: one Modify.
+func (s *Shell) modifyOrder(id string, o paper.Order, done func(refused string)) {
+	s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) { return d.Modify(ctx, id, o) }, done)
+}
+
+// tradingPrice is symbol's last price as the shell knows it: a chart's or a quote's (Shell.price), else the
+// last close of a chart that shows it, else the one the panel asked for.
+func (s *Shell) tradingPrice(symbol string) (float64, bool) {
+	if p, ok := s.price(symbol); ok && p > 0 {
+		return p, true
+	}
+	// A chart that shows it and has had no live bar yet: its last bar's close. That is the series' last bar,
+	// not the replay's cut, also while the chart replays: this is the live account's price, and a replay's is
+	// replayPrice.
+	for _, sl := range s.slots {
+		if d := sl.chart.Data(); sl.shown.Symbol == symbol && d != nil && d.Symbol == symbol && len(d.Bars) > 0 {
+			return d.Bars[len(d.Bars)-1].Close, true
+		}
+	}
+	p, ok := s.tradingOf().quotes[symbol]
+	return p, ok && p > 0
+}
+
+// accountSums is the account's summary (decision 12): the balance is the starting balance and everything
+// realized, fees taken off; the equity adds what the open positions gain or lose at their last prices.
+type accountSums struct{ Balance, Equity, Realized, Unrealized float64 }
+
+// sumsOf is a's summary at the prices price gives; a position without one counts at its average price.
+func sumsOf(a *paper.Account, price func(string) (float64, bool)) accountSums {
+	var sum accountSums
+	sum.Equity = a.Equity(price)
+	for sym, p := range a.Positions {
+		if px, ok := price(sym); ok {
+			sum.Unrealized += round8(p.Qty * (px - p.Avg))
+		}
+	}
+	sum.Balance = sum.Equity - sum.Unrealized
+	sum.Realized = sum.Balance - a.Initial
+	// What float arithmetic leaves of a round number.
+	for _, v := range []*float64{&sum.Balance, &sum.Equity, &sum.Realized, &sum.Unrealized} {
+		*v = round8(*v)
+	}
+	return sum
+}
+
+// accountSummary is the live account's summary.
+func (s *Shell) accountSummary() accountSums {
+	a := s.account()
+	return sumsOf(&a, s.tradingPrice)
+}
+
+// positionRow is a row of the Positions tab.
+type positionRow struct {
+	Symbol, Side string // "Long" or "Short"
+	Qty, Avg     float64
+	Last, PnL    float64
+	HasLast      bool
+}
+
+// positionRowsOf is a's positions in the order of their symbols, the chart's symbol first.
+func positionRowsOf(a *paper.Account, first string, price func(string) (float64, bool)) []positionRow {
+	var rows []positionRow
+	for sym, p := range a.Positions {
+		if p.Qty == 0 {
+			continue
+		}
+		r := positionRow{Symbol: sym, Side: "Long", Qty: math.Abs(p.Qty), Avg: p.Avg}
+		if p.Qty < 0 {
+			r.Side = "Short"
+		}
+		if px, ok := price(sym); ok {
+			r.Last, r.HasLast, r.PnL = px, true, round8(p.Qty*(px-p.Avg))
+		}
+		rows = append(rows, r)
+	}
+	slices.SortFunc(rows, func(x, y positionRow) int {
+		if (x.Symbol == first) != (y.Symbol == first) {
+			if x.Symbol == first {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.Symbol, y.Symbol)
+	})
+	return rows
+}
+
+// positionRows is the Positions tab's rows.
+func (s *Shell) positionRows() []positionRow {
+	a := s.account()
+	return positionRowsOf(&a, s.cur().shown.Symbol, s.tradingPrice)
+}
+
+// orderRowsOf is a's working orders, newest first.
+func orderRowsOf(a *paper.Account) []paper.Order {
+	rows := make([]paper.Order, 0, len(a.Orders))
+	for _, o := range a.Orders {
+		if o.Symbol != "" && o.Qty > 0 {
+			rows = append(rows, o)
+		}
+	}
+	slices.SortStableFunc(rows, func(x, y paper.Order) int { return cmp.Compare(y.Placed, x.Placed) })
+	return rows
+}
+
+// orderRows is the Orders tab's rows.
+func (s *Shell) orderRows() []paper.Order {
+	a := s.account()
+	return orderRowsOf(&a)
+}
+
+// historyRow is a row of the History tab: a fill, and what is to say of it.
+type historyRow struct {
+	paper.Execution
+	Note string // the fill's own note, "delayed" for one on delayed data, "after a gap" for one after one
+}
+
+// historyRowsOf is a's fills, newest first.
+func historyRowsOf(a *paper.Account) []historyRow {
+	rows := make([]historyRow, 0, len(a.History))
+	for _, x := range a.History {
+		notes := []string{}
+		if x.Note != "" {
+			notes = append(notes, x.Note)
+		}
+		if x.Delayed() {
+			notes = append(notes, "delayed")
+		}
+		if x.AfterGap {
+			notes = append(notes, "after a gap")
+		}
+		rows = append(rows, historyRow{x, strings.Join(notes, ", ")})
+	}
+	slices.SortStableFunc(rows, func(x, y historyRow) int { return cmp.Compare(y.Time, x.Time) })
+	return rows
+}
+
+// historyRows is the History tab's rows.
+func (s *Shell) historyRows() []historyRow {
+	a := s.account()
+	return historyRowsOf(&a)
+}
+
+// money is an amount with its thousands apart and two decimals, a minus as tradingview.com writes it.
+func amount(v float64) string {
+	if v == 0 {
+		v = 0 // no "-0.00"
+	}
+	text := strconv.FormatFloat(v, 'f', 2, 64)
+	neg := strings.HasPrefix(text, "-")
+	text = strings.TrimPrefix(text, "-")
+	whole, frac, _ := strings.Cut(text, ".")
+	var b strings.Builder
+	for i, c := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	out := b.String() + "." + frac
+	if neg && strings.Trim(out, "0.,") != "" {
+		return "−" + out
+	}
+	return out
+}
+
+// gain is money with a plus before a gain.
+func gain(v float64) string {
+	if v > 0 && amount(v) != "0.00" {
+		return "+" + amount(v)
+	}
+	return amount(v)
+}
+
+// qtyText is a quantity as it was entered: no trailing zeros.
+func qtyText(q float64) string { return strconv.FormatFloat(q, 'f', -1, 64) }
+
+// symbolDecimals is how many decimals symbol's prices are written with: those of a chart that shows it,
+// else what its price needs.
+func (s *Shell) symbolDecimals(symbol string, px float64) int {
+	for _, sl := range s.slots {
+		if sl.shown.Symbol == symbol && sl.chart.Data() != nil {
+			return sl.chart.Decimals()
+		}
+	}
+	switch a := math.Abs(px); {
+	case a == 0 || a >= 1:
+		return 2
+	case a >= 0.01:
+		return 4
+	}
+	return 6
+}
+
+// priceText is a price of symbol in its decimals, as a field takes it.
+func (s *Shell) priceText(symbol string, px float64) string {
+	return fmtNum(px, s.symbolDecimals(symbol, px))
+}
+
+// priceLabel is priceText with the thousands apart, as the chart's scale writes a price: for what is read
+// and not edited.
+func (s *Shell) priceLabel(symbol string, px float64) string {
+	return grouped(s.priceText(symbol, px))
+}
+
+// grouped is a number's text with its thousands apart.
+func grouped(text string) string {
+	neg := strings.HasPrefix(text, "-")
+	text = strings.TrimPrefix(text, "-")
+	whole, frac, has := strings.Cut(text, ".")
+	var b strings.Builder
+	if neg {
+		b.WriteString("−")
+	}
+	for i, c := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if has {
+		b.WriteString("." + frac)
+	}
+	return b.String()
+}
+
+// round8 takes off what float arithmetic leaves of an amount, so that the same amount reads the same
+// wherever it is shown.
+func round8(v float64) float64 { return math.Round(v*1e8) / 1e8 }
+
+// toggleTradingPanel is the Trade button: the bottom panel on the Trading panel, or closed when it shows
+// that already.
+func (s *Shell) toggleTradingPanel() {
+	if s.bottomOpen() == tradingTab {
+		s.closeBottom()
+		return
+	}
+	s.openBottom(tradingTab)
+}
+
+// layoutTradeButton draws the header's Trade button: the outlined pill with TradingView's label.
+func (s *Shell) layoutTradeButton(gtx layout.Context, r image.Rectangle, _ bool) {
+	st, th, dp := s.tradingOf(), s.th, gtx.Dp
+	a := &st.button
+	for a.Clicked(gtx) {
+		s.toggleTradingPanel()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	a.Label, a.Tip = tradeLabel, kit.Tip{Name: tradeTip}
+	a.On = s.bottomOpen() == tradingTab
+	pill := image.Rect(dp(tradeSide), dp(tradePillTop), dp(tradeSide)+dp(tradePillW), dp(tradePillTop)+dp(tradePillH))
+	st.pill = pill.Add(r.Min)
+	radius := pill.Dy() / 2
+	switch {
+	case a.On:
+		kit.Fill(gtx, pill, radius, th.Hover)
+	case a.Hovered():
+		kit.Fill(gtx, pill, radius, th.Hover)
+	}
+	kit.Border(gtx, pill, radius, th.Text)
+	barLabel(gtx, th, pill, tradeLabel)
+	a.Layout(gtx, th, r.Size(), tradePillH/2)
+}
+
+// tradingFrame is paper trading's part of a frame, before the charts are laid out: the answers and changes
+// that came, the prices the panel needs, each chart's lines, marks and Buy and Sell buttons, and the order
+// ticket in the room it takes at the chart's right.
+func (s *Shell) tradingFrame(gtx layout.Context) {
+	if !s.hasTrading() {
+		return
+	}
+	s.takeTrading()
+	st := s.tradingOf()
+	st.shows.Store(st.ticket.open || s.bottomOpen() == tradingTab || s.bottomOpen() == replayTab)
+	s.replayTradingFrame()
+	s.tradingQuotes(gtx)
+	s.orderLinesFrame()
+	s.buySellFrame()
+	s.executionMarksFrame()
+	s.layoutTicket(gtx)
+}
+
+// tradingQuotes asks for the prices of the positions that no chart of the shell shows, while the Trading
+// panel shows and the tab isn't hidden: a hidden tab asks for none.
+func (s *Shell) tradingQuotes(gtx layout.Context) {
+	st := s.tradingOf()
+	if s.bottomOpen() != tradingTab || s.Hidden() {
+		return
+	}
+	var syms []string
+	for sym, p := range st.acct.Positions {
+		if _, ok := s.price(sym); !ok && p.Qty != 0 {
+			syms = append(syms, sym)
+		}
+	}
+	if len(syms) == 0 {
+		return
+	}
+	slices.Sort(syms)
+	due := st.quotesAt.Add(tradingQuoteEvery)
+	if st.quoting || (!st.quotesAt.IsZero() && gtx.Now.Before(due)) {
+		if !st.quoting {
+			gtx.Execute(op.InvalidateCmd{At: due})
+		}
+		return
+	}
+	st.quoting, st.quotesAt = true, gtx.Now
+	data := s.cfg.Data
+	s.askTrading(func(ctx context.Context) func(*Shell) {
+		q, err := data.Quotes(ctx, syms)
+		return func(s *Shell) {
+			st := s.tradingOf()
+			st.quoting = false
+			if err != nil {
+				return
+			}
+			if st.quotes == nil {
+				st.quotes = map[string]float64{}
+			}
+			for sym, v := range q {
+				if v.Err == "" && v.Price > 0 {
+					st.quotes[sym] = v.Price
+				}
+			}
+		}
+	})
+}

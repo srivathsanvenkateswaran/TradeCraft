@@ -31,8 +31,25 @@ type PriceLine struct {
 	Tag       string    // the price scale's tag text; "" the price
 	Draggable bool
 	Close     bool // an × in the box
-	Pane      int  // a Study.Pane: 0 for the price pane
+	// CloseOnHover shows the × only while the pointer is on the line's row, as TradingView's trading controls
+	// "Visible on mouse over".
+	CloseOnHover bool
+	Pane         int // a Study.Pane: 0 for the price pane
+	// Short is a line that starts at its label's box and ends at the plot's right edge, where the others cross the
+	// whole plot: TradingView's "Extended price lines across the entire chart width" switched off. A line without
+	// a label is never short.
+	Short bool
+	Align LineAlign // where across the plot the label's box is
 }
+
+// LineAlign is where a price line's box is across the plot: TradingView's "Order and position alignment".
+type LineAlign uint8
+
+const (
+	AlignRight LineAlign = iota // at the plot's right end, as an alert's
+	AlignCenter
+	AlignLeft
+)
 
 // PriceLineEvent is what the pointer did to a price line: "drag" at each move that changes the price under it,
 // "drop" when it is let go after a drag, "close" for its ×, and "click" for a click on it or its box. Price is the
@@ -225,21 +242,40 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			top := y - lw/2
 			d.hit = image.Rect(plot.Min.X, top-f.px(priceLineHit), plot.Max.X, top+lw+f.px(priceLineHit))
 
+			// The box is measured before the line, which starts at it when it is short, and drawn over it.
+			from := plot.Min.X
+			var boxCall op.CallOp
+			if l.Label != "" {
+				m := op.Record(ops)
+				shown := *l
+				if l.Close && l.CloseOnHover {
+					// On the line's row: within the box's height of it, anywhere across the plot.
+					half := f.tagRows(0) / 2
+					hy := int(c.hover.Y)
+					shown.Close = c.hovering && c.linesTakePointer() && hy >= y-half && hy <= y+half && int(c.hover.X) >= plot.Min.X && int(c.hover.X) < plot.Max.X
+				}
+				d.box, d.close = c.priceLineBox(gtx, f, plot, y, &shown, col)
+				boxCall = m.Stop()
+				if l.Short {
+					from = max(plot.Min.X, d.box.Min.X)
+					d.span[0], d.hit.Min.X = from, from
+				}
+			}
 			pc := clip.Rect(plot).Push(ops)
 			s.rects = s.rects[:0]
 			if len(l.Dash) == 0 {
-				s.rects = append(s.rects, rect{plot.Min.X, top, plot.Max.X, top + lw})
+				s.rects = append(s.rects, rect{from, top, plot.Max.X, top + lw})
 			} else {
 				pat := make(dash.Pattern, len(l.Dash))
 				for i, v := range l.Dash {
 					pat[i] = math.Max(1, math.Round(float64(v)*f.ratio))
 				}
-				s.rects = c.dashedH(s.rects, plot.Min.X, plot.Max.X, top, lw, pat)
+				s.rects = c.dashedH(s.rects, from, plot.Max.X, top, lw, pat)
 			}
 			d.dashes = len(s.rects)
 			c.fillDashes(ops, s.rects, col)
 			if l.Label != "" {
-				d.box, d.close = c.priceLineBox(gtx, f, plot, y, l, col)
+				boxCall.Add(ops)
 			}
 			pc.Pop()
 
@@ -263,6 +299,12 @@ func (c *Chart) priceLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	}
 	h := f.tagRows(0)
 	x1 := plot.Max.X - f.px(priceLineBoxRight)
+	switch l.Align {
+	case AlignLeft:
+		x1 = plot.Min.X + f.px(priceLineBoxRight) + w
+	case AlignCenter:
+		x1 = (plot.Min.X+plot.Max.X)/2 + w/2
+	}
 	box = image.Rect(x1-w, y-h/2, x1, y-h/2+h)
 	rad := f.px(priceLineRadius)
 	paint.FillShape(ops, col, kept.RRect(clip.UniformRRect(box, rad)))

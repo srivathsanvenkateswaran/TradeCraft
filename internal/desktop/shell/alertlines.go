@@ -141,13 +141,14 @@ func (s *Shell) alertsFrame(gtx layout.Context) {
 
 func colorKey(c color.NRGBA) string { return fmt.Sprint(c.R, c.G, c.B, c.A) }
 
-// alertLineEvents reads what the pointer did to the alert lines of the chart the shell works on.
+// alertLineEvents reads what the pointer did to the price lines of the chart the shell works on: the alerts'
+// and, as the chart hands out every owner's events in one call, the orders' (orderlines.go).
 func (s *Shell) alertLineEvents() {
-	if !s.hasAlerts() {
-		return
-	}
 	for _, e := range s.chart.PriceLineEvents() {
-		s.alertLineEvent(e)
+		if s.hasAlerts() {
+			s.alertLineEvent(e)
+		}
+		s.orderLineEvent(e)
 	}
 }
 

@@ -175,3 +175,17 @@ func TestThePaperEventCarriesTheExecution(t *testing.T) {
 		}
 	}
 }
+
+// Commission Settings over HTTP: set, refused when it isn't one, and taken away with none.
+func TestThePaperCommissionRoute(t *testing.T) {
+	_, do := testServer(t)
+	if st, b := do("POST", "/api/paper/commission", `{"kind":"fixed","value":1.5}`); st != 200 || !strings.Contains(string(b), `"commission":{"kind":"fixed","value":1.5}`) {
+		t.Fatalf("set: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/commission", `{"kind":"tips","value":1}`); st != 400 {
+		t.Errorf("an unknown kind: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/commission", `{"kind":"none"}`); st != 200 || strings.Contains(string(b), `"commission"`) {
+		t.Errorf("none: %d %s", st, b)
+	}
+}
