@@ -108,6 +108,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"RailObjecttree": RailObjecttree, "RailEditor": RailEditor, "Camera": Camera,
 		// Settings › Trading's side tab (stage 4's Task T39).
 		"Trade": Trade,
+		// The rail's Calendars (stage 4's Task T66).
+		"RailCalendars": RailCalendars,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

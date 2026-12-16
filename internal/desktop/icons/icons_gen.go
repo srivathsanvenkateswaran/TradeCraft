@@ -1519,6 +1519,22 @@ var (
 		14, 5,
 		14, 7,
 	}}
+	RailCalendars = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMLMLMLML", coords: []float32{
+		6.5, 8.5,
+		21.5, 8.5,
+		21.5, 21.5,
+		6.5, 21.5,
+		6.5, 12.5,
+		21.5, 12.5,
+		10.5, 6,
+		10.5, 10,
+		17.5, 6,
+		17.5, 10,
+		10, 16.5,
+		12, 16.5,
+		16, 16.5,
+		18, 16.5,
+	}}
 	RailEditor = &Icon{box: 28, stroke: 1, verbs: "MLLMLLML", coords: []float32{
 		10.5, 9,
 		5.5, 14,
@@ -2593,6 +2609,7 @@ var all = []struct {
 	{"Plus", Plus},
 	{"Proxy", Proxy},
 	{"RailAlerts", RailAlerts},
+	{"RailCalendars", RailCalendars},
 	{"RailEditor", RailEditor},
 	{"RailObjecttree", RailObjecttree},
 	{"Redo", Redo},

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"image"
+	"strconv"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -103,4 +104,25 @@ func WatchSymbols(view func(fn func(*state.State))) []string {
 		})
 	}
 	return out
+}
+
+// Money is a large figure with its letter and two decimals, as the calendars and the statements write one:
+// 124.30B, 2.94T, 56.10M, 12.30K, and a smaller one with two decimals. A fall has U+2212.
+func Money(v float64) string {
+	sign := ""
+	if v < 0 {
+		sign, v = "−", -v
+	}
+	unit := ""
+	switch {
+	case v >= 1e12:
+		v, unit = v/1e12, "T"
+	case v >= 1e9:
+		v, unit = v/1e9, "B"
+	case v >= 1e6:
+		v, unit = v/1e6, "M"
+	case v >= 1e3:
+		v, unit = v/1e3, "K"
+	}
+	return sign + strconv.FormatFloat(v, 'f', 2, 64) + unit
 }
