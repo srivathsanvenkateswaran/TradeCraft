@@ -418,6 +418,13 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 			vol = 0
 		}
 		lastStamp = ts
+		if n := len(out); !daily && i == len(r.Timestamp)-1 && n > 0 && out[n-1].Time == at && yahooLastPriceRow(o.v, cell(q.High, i), cell(q.Low, i), c.v, vol) {
+			// The last price as a row of its own (yahooLastPriceRow), after the forming bar's row: that bar's
+			// close. On the bars' grid it would take the bar's place.
+			b := &out[n-1]
+			b.Close, b.High, b.Low = c.v, math.Max(b.High, c.v), math.Min(b.Low, c.v)
+			continue
+		}
 		out = append(out, series.Candle{Time: at, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
 	}
 	out = dedupe(out)
@@ -446,6 +453,16 @@ func yahooClosingRow(sinceEnd int64, open float64, high, low optNum, close float
 		return false
 	}
 	return (sinceEnd%86400+86400)%86400 < 60
+}
+
+// yahooLastPriceRow is whether a chart's last row, of bars within the day, is the last price and no bar:
+// while a market is open Yahoo ends such a chart with a row stamped at the last trade's time that has the
+// last price as its open, high, low and close, and no volume, after the forming bar's own row (AAPL on 16 Dec
+// 2026 at 15:17 UTC: the hour's bar of 14:30 came out as 325.55 four times without volume). The caller joins
+// it to the bar before it when both are the same bar. A bar's first seconds have only this row, which is then
+// the bar; and a last row with trades in it is the forming bar itself.
+func yahooLastPriceRow(open float64, high, low optNum, close, volume float64) bool {
+	return open == close && (!high.ok || high.v == close) && (!low.ok || low.v == close) && volume == 0
 }
 
 // joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its
