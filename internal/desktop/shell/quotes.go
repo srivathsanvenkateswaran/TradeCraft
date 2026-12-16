@@ -606,9 +606,11 @@ func (f *quoteFeed) liveLoop(ctx context.Context, lq LiveQuoter, run uint, ask q
 		case len(ask.syms) == 0:
 			unsubscribe()
 		case feed == nil || !sameSet(on, ask.syms):
-			unsubscribe()
-			on = slices.Clone(ask.syms)
-			feed = lq.LiveQuotes(on, func(m map[string]Quote) {
+			// The new rows are subscribed before the old ones are let go: a symbol in both stays in the hub,
+			// with its last price, its stream and its place in the batch. What the old feed still sends is
+			// left out by on.
+			next := slices.Clone(ask.syms)
+			nf := lq.LiveQuotes(next, func(m map[string]Quote) {
 				mu.Lock()
 				for k, v := range m {
 					pending[k] = v
@@ -619,10 +621,13 @@ func (f *quoteFeed) liveLoop(ctx context.Context, lq LiveQuoter, run uint, ask q
 				default:
 				}
 			})
-			if feed == nil { // no live quotes after all: poll
+			if nf == nil { // no live quotes after all: poll
+				unsubscribe()
 				f.fetchLoop(ctx, f.data, run, ask, want, last)
 				return
 			}
+			unsubscribe()
+			feed, on = nf, next
 		}
 		select {
 		case <-ctx.Done():

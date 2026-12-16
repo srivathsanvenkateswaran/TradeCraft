@@ -112,6 +112,58 @@ func TestQuotesArePolledInOneBatch(t *testing.T) {
 	})
 }
 
+// Quotes that keep joining don't hold the batch back: the first round is quoteGather after the first joined,
+// however many join after it.
+func TestJoiningQuotesDontDelayTheBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qa := &quotesAsked{}
+		h := New(Options{Quotes: qa.get})
+		defer shut(t, h)
+		for i := range 10 { // one each 30 ms, for 300 ms
+			h.Subscribe(Sub{Symbol: "US:J" + string(rune('A'+i)), Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+			time.Sleep(30 * time.Millisecond)
+			synctest.Wait()
+			if i == 3 && qa.count() == 0 {
+				t.Fatalf("nothing was asked %v after the first joined", 4*30*time.Millisecond)
+			}
+		}
+	})
+}
+
+// A quote that joins a batch that runs is asked for on its own after quoteGather; the others wait for their
+// round: a list that scrolls asks for the rows that came into view, not again for all of them.
+func TestAJoinedQuoteIsAskedAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qa := &quotesAsked{}
+		h := New(Options{Quotes: qa.get})
+		defer shut(t, h)
+		h.Subscribe(Sub{Symbol: "US:AA", Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+		h.Subscribe(Sub{Symbol: "US:BB", Kind: QuoteKind}, providers.PriorityWatchlist, (&got{}).add)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		g := &got{}
+		h.Subscribe(Sub{Symbol: "US:CC", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		qa.mu.Lock()
+		calls := slices.Clone(qa.calls)
+		qa.mu.Unlock()
+		if len(calls) != 2 || !slices.Equal(calls[1], []string{"US:CC"}) {
+			t.Fatalf("asked %v, want [US:AA US:BB] then [US:CC]", calls)
+		}
+		if all := g.all(); len(all) == 0 || all[len(all)-1].Quote == nil {
+			t.Errorf("the joined quote got %+v", all)
+		}
+		time.Sleep(quoteEvery)
+		synctest.Wait()
+		qa.mu.Lock()
+		defer qa.mu.Unlock()
+		if n := len(qa.calls); n != 3 || len(qa.calls[2]) != 3 {
+			t.Errorf("the round after asked %v, want all three", qa.calls[2:])
+		}
+	})
+}
+
 // A Binance symbol's quote comes on its ticker stream, on the hub's combined connection, and nothing is
 // polled for it.
 func TestABinanceQuoteIsStreamed(t *testing.T) {

@@ -165,33 +165,47 @@ func (h *Hub) detachQuoteLocked(e *entry) {
 }
 
 // pollQuotes is the batch's goroutine: one request for every polled quote at once, quoteGather after the first
-// joined and after each that joins later, then one each quoteEvery,
-// at the best priority of their subscribers, until no quote is polled. A quote that didn't change is handed
-// to nobody.
+// joined, then one each quoteEvery, at the best priority of their subscribers, until no quote is polled. A
+// quote that joins later is asked for quoteGather after it joined, with the others that joined meanwhile and
+// have no quote yet, and not with those that have one: a list that scrolls asks for the rows that came into
+// view. Joins don't hold back a round that is due. A quote that didn't change is handed to nobody.
 func (h *Hub) pollQuotes() {
 	defer h.tasks.done()
 	h.mu.Lock()
 	kick := h.quotes.kick
 	h.mu.Unlock()
-	wait := quoteGather // the first round: the quotes that join together are one request
+	round := time.Now().Add(quoteGather) // the first round: the quotes that join together are one request
+	var early time.Time                  // a round for the quotes that joined since, zero for none
 	for {
+		at, onlyNew := round, false
+		if !early.IsZero() && early.Before(round) {
+			at, onlyNew = early, true
+		}
 		select {
 		case <-h.ctx.Done():
 			h.mu.Lock()
 			h.quotes.running = false
 			h.mu.Unlock()
 			return
-		case <-kick: // one joined: a round after quoteGather, which the next ones wait for again
-			wait = quoteGather
+		case <-kick:
+			if early.IsZero() {
+				early = time.Now().Add(quoteGather)
+			}
 			continue
-		case <-time.After(wait):
+		case <-time.After(time.Until(at)):
 		}
-		wait = quoteEvery
+		early = time.Time{}
+		if !onlyNew {
+			round = time.Now().Add(quoteEvery)
+		}
 		h.mu.Lock()
 		var syms []string
 		seen := map[string]bool{}
 		prio := providers.PriorityBackfill
 		for _, e := range h.quotes.entries {
+			if _, has := h.quotes.last[e]; onlyNew && has {
+				continue
+			}
 			if !seen[e.sub.Symbol] {
 				seen[e.sub.Symbol] = true
 				syms = append(syms, e.sub.Symbol)
@@ -200,12 +214,15 @@ func (h *Hub) pollQuotes() {
 				prio = min(prio, sub.prio)
 			}
 		}
-		if len(syms) == 0 || h.closed {
+		if len(h.quotes.entries) == 0 || h.closed {
 			h.quotes.running = false
 			h.mu.Unlock()
 			return
 		}
 		h.mu.Unlock()
+		if len(syms) == 0 {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(providers.WithPriority(h.ctx, prio), quoteTimeout)
 		got := h.opts.Quotes(ctx, syms)
 		cancel()

@@ -22,6 +22,8 @@ type liveQuoteSub struct {
 	out     func(map[string]Quote)
 	stopped atomic.Bool
 	done    chan struct{}
+	// overlapped is whether another subscription was live when this one was made.
+	overlapped bool
 }
 
 func (s *liveQuoteSub) Stop() {
@@ -32,7 +34,7 @@ func (s *liveQuoteSub) Stop() {
 func (s *liveQuoteSub) Done() <-chan struct{} { return s.done }
 
 func (d *liveQuoteData) LiveQuotes(syms []string, out func(map[string]Quote)) Feed {
-	s := &liveQuoteSub{syms: slices.Clone(syms), out: out, done: make(chan struct{})}
+	s := &liveQuoteSub{syms: slices.Clone(syms), out: out, done: make(chan struct{}), overlapped: len(d.live()) > 0}
 	d.mu.Lock()
 	d.subs = append(d.subs, s)
 	d.mu.Unlock()
@@ -119,6 +121,11 @@ func TestRowsOffScreenAreUnsubscribed(t *testing.T) {
 	ts.showList("Swing")
 	ts.w.Frame()
 	awaitLive(t, ts, d, []string{"BINANCE:DOGEUSDT", "US:NVDA"})
+	// The new rows were subscribed before the old ones were let go: a symbol in both stays subscribed in the
+	// hub, with its last price, and isn't asked for again.
+	if l := d.live(); !l[0].overlapped {
+		t.Error("the old rows were let go before the new ones were subscribed")
+	}
 }
 
 // A hidden tab's rows are subscribed to nothing; shown again, they are.
