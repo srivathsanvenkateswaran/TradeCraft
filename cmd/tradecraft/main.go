@@ -152,7 +152,7 @@ func run() error {
 	}
 	keyStore := server.OpenKeys()
 	defer keyStore.Close() // as for the counts
-	bars := server.OpenBars(writer)
+	bars := server.OpenBars(writer, home.CacheDir)
 	if bars != nil {
 		defer bars.Close() // as for the counts
 	}

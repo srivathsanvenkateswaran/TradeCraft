@@ -226,3 +226,59 @@ func TestCheckoutAbove(t *testing.T) {
 		t.Errorf("outside a checkout: %q", got)
 	}
 }
+
+// withCache is env with a cache folder of its own.
+func withCache(e Env, cache string) Env {
+	e.UserCacheDir = func() (string, error) { return cache, nil }
+	return e
+}
+
+func TestInstalledCacheIsTheOSCacheFolder(t *testing.T) {
+	plain, cfg, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	h, err := Resolve("", withCache(env(filepath.Join(plain, "tradecraft"), plain, cfg, nil), cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Kind != Installed || h.CacheDir != filepath.Join(cache, "TradeCraft") {
+		t.Errorf("installed: kind %v, cache %q, want %q", h.Kind, h.CacheDir, filepath.Join(cache, "TradeCraft"))
+	}
+	// Without a cache folder (a service without HOME) the cache stays in the data folder.
+	e := env(filepath.Join(plain, "tradecraft"), plain, cfg, nil)
+	e.UserCacheDir = func() (string, error) { return "", errors.New("no cache folder") }
+	if h, _ := Resolve("", e); h.CacheDir != filepath.Join(h.DataDir, "cache") {
+		t.Errorf("installed without a cache folder: %q", h.CacheDir)
+	}
+}
+
+func TestOtherHomesKeepDataCache(t *testing.T) {
+	co, plain, cfg, cache, root := checkout(t), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	portable := t.TempDir()
+	write(t, "", portable, "portable.txt")
+	for _, c := range []struct {
+		name, flag, exeDir, cwd string
+		kind                    Kind
+	}{
+		{"root", root, plain, plain, Root},
+		{"portable", "", portable, plain, Portable},
+		{"checkout", "", filepath.Join(co, "bin"), plain, Checkout},
+	} {
+		h, err := Resolve(c.flag, withCache(env(filepath.Join(c.exeDir, "tradecraft"), c.cwd, cfg, nil), cache))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if h.Kind != c.kind || h.CacheDir != filepath.Join(h.DataDir, "cache") {
+			t.Errorf("%s: kind %v, cache %q, want %q", c.name, h.Kind, h.CacheDir, filepath.Join(h.DataDir, "cache"))
+		}
+	}
+}
+
+func TestQTDataDirKeepsItsCache(t *testing.T) {
+	plain, cfg, cache, data := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	h, err := Resolve("", withCache(env(filepath.Join(plain, "tradecraft"), plain, cfg, map[string]string{"QT_DATA_DIR": data}), cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.DataDirFromEnv || h.CacheDir != filepath.Join(data, "cache") {
+		t.Errorf("QT_DATA_DIR: cache %q, want %q", h.CacheDir, filepath.Join(data, "cache"))
+	}
+}

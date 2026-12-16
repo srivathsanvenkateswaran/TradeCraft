@@ -40,11 +40,14 @@ func appleString(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
+// execCommand makes the command runProgram runs: exec.CommandContext, or a test's that fails it.
+var execCommand = exec.CommandContext
+
 // runProgram runs a program and waits for it, at most 10 s. The error has what it wrote, if it failed.
 func runProgram(name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := execCommand(ctx, name, args...).CombinedOutput()
 	if err != nil && len(out) > 0 {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

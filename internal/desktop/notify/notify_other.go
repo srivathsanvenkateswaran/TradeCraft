@@ -1,6 +1,6 @@
-//go:build !darwin && !linux && !js
+//go:build !darwin && !linux && !windows && !js
 
 package notify
 
-// osNotifier on Windows and the rest is none: Windows' toasts come with stage 5's installer.
+// osNotifier on the other systems is none: a notification is its sound alone.
 func osNotifier() notifier { return noNotifier{} }

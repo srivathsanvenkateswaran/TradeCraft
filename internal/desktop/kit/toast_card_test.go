@@ -85,3 +85,38 @@ func TestToastsOfAGroupShowAtMost(t *testing.T) {
 		t.Error("an old count came back")
 	}
 }
+
+// A toast with an action has a button under its text: a press on it is reported with the toast's id, apart
+// from a press on the card, and takes the toast away.
+func TestAToastsButtonIsReported(t *testing.T) {
+	h := &Host{}
+	w := hostWindow(t, 1, h, nil)
+	h.ToastWith(ToastOptions{ID: "update", Text: "TradeCraft 0.2.0 is available.", Action: "Download", Close: true, Stay: true})
+	w.Frame()
+	text, ok := w.Find("TradeCraft 0.2.0 is available.")
+	if !ok {
+		t.Fatal("the toast's text isn't shown")
+	}
+	b, ok := w.FindButton("Download")
+	if !ok || b.Min.Y < text.Max.Y {
+		t.Fatalf("the button is at %v (%v), the text at %v", b, ok, text)
+	}
+	if _, ok := w.FindButton("Close"); !ok {
+		t.Error("the toast has no close button")
+	}
+	w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+	w.Frame()
+	w.Frame()
+	if id, ok := h.ToastAction(); !ok || id != "update" {
+		t.Errorf("the button's press reported %q, %v", id, ok)
+	}
+	if _, ok := h.ToastAction(); ok {
+		t.Error("one press was reported twice")
+	}
+	if id, ok := h.ToastClicked(); ok {
+		t.Errorf("the button's press was reported as one on the card: %q", id)
+	}
+	if _, ok := w.Find("TradeCraft 0.2.0 is available."); ok {
+		t.Error("the toast stayed after its button was pressed")
+	}
+}

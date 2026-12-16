@@ -121,6 +121,9 @@ jobs:
         if: ${{ !cancelled() }}
       - run: go test ./internal/desktop/single/... ./internal/desktop/quit/...
         if: ${{ !cancelled() }}
+      # Launch at login and the toasts (stage 5): their Windows code, with the registry and the shortcut faked.
+      - run: go test ./internal/desktop/autostart/... ./internal/desktop/notify/... ./internal/update/... ./internal/importhome/...
+        if: ${{ !cancelled() }}
       # What only Windows does: the terminal's output of an exe without a console, and the session's end.
       - run: go test ./cmd/tradecraft-desktop/ -v -run "Console|SessionsEnd"
         if: ${{ !cancelled() }}
@@ -143,6 +146,9 @@ jobs:
       - run: go vet ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go build -o "$RUNNER_TEMP/tradecraft-desktop" ./cmd/tradecraft-desktop
       - run: go test ./internal/desktop/quit/... ./internal/desktop/chart/fixture/ ./internal/desktop/pinch/... ./internal/desktop/single/... ./internal/desktop/macmenu/... ./internal/desktop/nativewin/...
+      # Launch at login through SMAppService and the notification centre (stage 5), both faked in the tests.
+      - run: go test ./internal/desktop/autostart/... ./internal/desktop/notify/... ./internal/importhome/...
+        if: ${{ !cancelled() }}
 
   # The shell compiles for a browser page: nothing native in it, and the page starts in Node, is built as
   # the start scripts build it, and fits its limit. Gio's build dependencies aren't needed, since the
