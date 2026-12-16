@@ -77,6 +77,8 @@ type strategySlot struct {
 	argsFor    string
 	argsOK     bool
 	args       string
+	// quant is the report's quant checks (quanttab.go).
+	quant quantTab
 }
 
 // busy is whether a run is in flight, has a result that wasn't taken, or is due.
@@ -186,7 +188,10 @@ func (s *Shell) runStrategy(sl *slot, key string) {
 	st := &sl.strat
 	if st.runs.Wake == nil {
 		st.runs.Timeout, st.runs.Wake = runTimeout, s.cfg.Wake
-		sl.strategies.stop = st.runs.Stop // closeSlot ends it (slot_stage4.go)
+		sl.strategies.stop = func() { // closeSlot ends them (slot_stage4.go)
+			st.runs.Stop()
+			st.quant.runs.Stop()
+		}
 	}
 	st.want = k
 	st.starts++

@@ -222,6 +222,7 @@ func strategyFrame(s *Shell, sl *slot, _ layout.Context, late bool) {
 		return
 	}
 	s.takeStrategy(sl, ind, has)
+	s.takeQuant(sl)
 	s.showStrategy(sl, ind, has)
 }
 

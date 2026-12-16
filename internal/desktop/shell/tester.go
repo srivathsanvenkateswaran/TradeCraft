@@ -100,6 +100,9 @@ type testerTab struct {
 	cells          [][]string // the list of trades, newest first
 
 	equity equityChart
+
+	quantRun    kit.Button
+	quantScroll kit.List
 }
 
 // testerChoice is a row of the head's menu.
