@@ -324,6 +324,14 @@ Proxy… in the main menu opens a dialog with one field, for `http://host:8080`,
 
 Where TradingView Desktop keeps these three hasn't been measured on screen yet, so the rows' places are TradeCraft's own for now ([measurements 22.1](docs/superpowers/specs/tradingview-ui-measurements.md)).
 
+### Extended hours and ADJ
+
+Settings › Symbol has **Extended trading hours**. With it on, a US stock's charts of bars within the day also load the pre-market (04:00 to 09:30 New York) and post-market (16:00 to 20:00) sessions, from Yahoo, or from Alpaca or Massive with your key, and those bars have a shaded background. Crypto, forex, futures and daily charts are not changed by it. The live feed keeps such a chart up to date outside the regular session too. It is `settings.extendedHours`, taken when you press Ok; `/api/candles` takes `eth=1` for the same.
+
+**ADJ**, at the right end of the bottom bar, adjusts prices for dividends, as TradingView's "Adjust data for dividends" does: each bar before a dividend's ex-date is scaled by (close − dividend) / close of the day before it (`settings.adjust`). It applies to daily, weekly and monthly charts of US and Indian stocks, to their compares and to older bars loaded later. On other symbols the button is greyed out and its tooltip says why; TradingView hides it there. In replay the bars keep today's adjustment. A chart whose dividends can't be loaded while ADJ is on says so instead of showing unadjusted prices.
+
+None of this was checked against real answers from Yahoo, Alpaca or Massive yet.
+
 ### Settings › Data
 
 The Settings dialog ends with a Data section, TradeCraft's own, in the desktop app and in the page at `/app`. It lists every data source that takes a key, grouped as US stocks, India, Forex, Crypto, and Fundamentals and economics. Each row says what the key adds and how the key is doing: Works, Not set, Refused, Expired, Resting until a time, or Not tested.
