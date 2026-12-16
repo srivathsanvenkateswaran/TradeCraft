@@ -224,6 +224,26 @@ func (p *page) Close() {
 	p.mu.Unlock()
 }
 
+// scrEdits is the Edit menu's commands as the kit's fields take them.
+var scrEdits = map[pages.EditOp]kit.EditCommand{
+	pages.EditUndo: kit.EditUndo, pages.EditRedo: kit.EditRedo, pages.EditCut: kit.EditCut,
+	pages.EditCopy: kit.EditCopy, pages.EditPaste: kit.EditPaste, pages.EditSelectAll: kit.EditSelectAll,
+}
+
+// CanEdit is whether the Edit menu's command would do something: while a field of one of the page's
+// dialogs has the keyboard. On the desktop the menu bar has those keys, and they come to the page this way.
+func (p *page) CanEdit(op pages.EditOp) bool {
+	_, ok := scrEdits[op]
+	return ok && p.focus().HasField() // as of the last frame's end: the page itself is laid out without events under its dialog
+}
+
+// Edit does the command in the field that has the keyboard.
+func (p *page) Edit(gtx layout.Context, op pages.EditOp) {
+	if c, ok := scrEdits[op]; ok {
+		p.focus().Do(gtx, c)
+	}
+}
+
 func (p *page) host() *kit.Host { return p.env.Theme.Host }
 
 func (p *page) focus() *kit.FocusSet {
@@ -1173,6 +1193,11 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	kit.Fill(gtx, image.Rectangle{Max: size}, 0, th.Bg)
 	p.take()
+	if p.opt.Focus == nil {
+		// The page's own focus set has no window that asks it each frame, so the page does: a field that
+		// isn't laid out any more then counts no longer (CanEdit).
+		p.ownFocus.Typing(gtx)
+	}
 	if !p.started {
 		// The first request is the first frame's: a page that isn't shown asks nothing.
 		p.started = true

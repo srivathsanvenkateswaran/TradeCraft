@@ -176,6 +176,7 @@ type scrHarness struct {
 	now      time.Time
 	scale    float32
 	took     []time.Duration
+	edits    []pages.EditOp // the Edit menu's commands for the next frame, as the desktop's tab gives them
 }
 
 // scrOpen opens the page at addr on fake in a window of size dp. Its answers come in the frame that asks,
@@ -207,8 +208,19 @@ func scrOpen(t *testing.T, addr string, fake *scrFake, opt Options, size image.P
 	h.p = p
 	t.Cleanup(p.Close)
 	h.w = kittest.New(t, size, 1, func(gtx layout.Context) {
+		for _, op := range h.edits {
+			if ed, ok := pages.Page(p).(pages.Editor); ok && ed.CanEdit(op) {
+				ed.Edit(gtx, op)
+			}
+		}
+		h.edits = nil
+		// As the desktop's tab and the browser's page view lay a page out: without events under a dialog.
+		content := gtx
+		if h.host.Modal() {
+			content = content.Disabled()
+		}
 		start := time.Now()
-		p.Layout(gtx)
+		p.Layout(content)
 		h.took = append(h.took, time.Since(start))
 		h.host.Layout(gtx, th)
 	})
@@ -612,5 +624,43 @@ func TestTheScreensMenu(t *testing.T) {
 	h.pressText(deleteName)
 	if len(h.mem.st.Screens) != 0 || h.mem.updates != 2 || !h.has("All stocks") {
 		t.Errorf("after the delete: %d screens, %d updates", len(h.mem.st.Screens), h.mem.updates)
+	}
+}
+
+// On the desktop the menu bar has ⌘C, ⌘V, ⌘A and ⌘Z, which then never reach the window: the page takes
+// the Edit menu's commands for the field that has the keyboard, and has them off without one.
+func TestThePageTakesTheEditMenu(t *testing.T) {
+	h := scrOpen(t, "/screener/", scrUS(), Options{}, image.Pt(1280, 800))
+	h.frames(2)
+	ed, ok := pages.Page(h.p).(pages.Editor)
+	if !ok {
+		t.Fatal("the page takes no Edit commands")
+	}
+	for _, op := range pages.EditOps() {
+		if ed.CanEdit(op) {
+			t.Errorf("without a field the page takes the Edit command %d", op)
+		}
+	}
+	h.press(customName)
+	h.pressText(editName)
+	h.frames(2)
+	h.w.Type(`{"rules":[]}`)
+	h.frames(2)
+	if !ed.CanEdit(pages.EditPaste) || !ed.CanEdit(pages.EditSelectAll) || !ed.CanEdit(pages.EditUndo) {
+		t.Fatal("with the dialog's field typed in, the page takes no Edit commands")
+	}
+	// Select All, then typing replaces all of it.
+	h.edits = append(h.edits, pages.EditSelectAll)
+	h.frames(2)
+	h.w.Type("x")
+	h.frames(2)
+	if got := h.p.dlgText.Text(); got != "x" {
+		t.Errorf("after Select All and a letter the field has %q", got)
+	}
+	// With the dialog closed there is no field, and the commands are off again.
+	h.press(cancelName)
+	h.frames(2)
+	if ed.CanEdit(pages.EditPaste) {
+		t.Error("the page takes Paste after its dialog closed")
 	}
 }

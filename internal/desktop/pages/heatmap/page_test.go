@@ -93,7 +93,11 @@ func heatOpen(t *testing.T, addr string, fake *heatFake, size image.Point) *heat
 	h.p.spawn = func(fn func()) { fn() }
 	t.Cleanup(h.p.Close)
 	h.w = kittest.New(t, size, 1, func(gtx layout.Context) {
-		h.p.Layout(gtx)
+		content := gtx
+		if h.host.Modal() {
+			content = content.Disabled()
+		}
+		h.p.Layout(content)
 		h.host.Layout(gtx, th)
 	})
 	return h
