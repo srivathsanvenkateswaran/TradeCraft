@@ -35,12 +35,19 @@ func init() {
 			ts.awaitQuotes(t)
 			ts.w.Frame()
 		}}
-	goldenPoses["fresh-failed-load"] = goldenScene{pose: func(t *testing.T, ts *testShell, _ float32) {
+	goldenPoses["fresh-failed-load"] = goldenScene{pose: failedLoadPose(false)}
+	goldenPoses["fresh-failed-load-paired"] = goldenScene{pose: failedLoadPose(true)}
+}
+
+// failedLoadPose is the chart's card for NSE:XYZ that no source could load; paired, as a browser on another
+// machine has it, where keys aren't added.
+func failedLoadPose(paired bool) func(*testing.T, *testShell, float32) {
+	return func(t *testing.T, ts *testShell, _ float32) {
 		quiet(t)
 		ts.data.mu.Lock()
 		ts.data.err = triedErr{errors.New("No source could load this chart."), []series.Tried{
-			{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true},
-			{Source: "Angel One", ID: "angelone", Why: "not set", NoKey: true},
+			{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true, KeyOnHost: paired},
+			{Source: "Angel One", ID: "angelone", Why: "not set", NoKey: true, KeyOnHost: paired},
 			{Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}}}
 		ts.data.mu.Unlock()
 		ts.load("NSE:XYZ", "1D", defaultBars)
@@ -51,5 +58,5 @@ func init() {
 			}
 		}
 		ts.w.Frame()
-	}}
+	}
 }

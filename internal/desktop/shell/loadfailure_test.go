@@ -102,3 +102,18 @@ func TestAMissingSourceOffersTheKey(t *testing.T) {
 		}
 	}
 }
+
+// On a browser on another machine keys aren't added (they are typed on the host only): the card names the
+// source that lacks its key and says where its key is added, with no link to Settings.
+func TestAPairedBrowsersCardSaysKeysAreAddedOnTheHost(t *testing.T) {
+	tried := []series.Tried{{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true, KeyOnHost: true},
+		{Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}}
+	ts := failedShell(t, "NSE:XYZ", triedErr{errors.New("No source could load this chart."), tried})
+	const want = "Upstox (not set), Yahoo (no such symbol). A key for Upstox is added on the computer TradeCraft runs on."
+	if _, detail, _ := ts.message(); detail != want {
+		t.Errorf("the card says %q, want %q", detail, want)
+	}
+	if _, ok := ts.w.FindButton("Add a key for Upstox in Settings"); ok {
+		t.Error("the card offers a key this browser can't add")
+	}
+}

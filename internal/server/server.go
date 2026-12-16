@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -358,6 +359,13 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if tried := series.TriedOf(err); len(tried) > 0 {
 		// The sources a chart's load tried, for its message: names and plain words, no text of an upstream's.
+		// A browser elsewhere is told that a missing key is added on the host: it can't type one.
+		if !fromHost(r) {
+			tried = slices.Clone(tried)
+			for i := range tried {
+				tried[i].KeyOnHost = tried[i].NoKey
+			}
+		}
 		sendJSON(w, code, map[string]any{"error": msg, "tried": tried})
 		return
 	}

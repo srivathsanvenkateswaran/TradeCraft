@@ -10,6 +10,10 @@ type Tried struct {
 	Why    string `json:"why"`          // in plain words: "no such symbol", "not set"
 	// NoKey: the source serves the symbol's kind of market and wasn't asked, because its key isn't set.
 	NoKey bool `json:"noKey,omitempty"`
+	// KeyOnHost: NoKey, and the key can't be added here: the server says so to a browser on another machine,
+	// where keys aren't typed (they would cross the network). The key is added on the computer TradeCraft
+	// runs on.
+	KeyOnHost bool `json:"keyOnHost,omitempty"`
 }
 
 // TriedOf is the sources that err, or an error it wraps, says a load tried, in the order they are asked;
