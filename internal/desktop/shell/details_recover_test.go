@@ -18,7 +18,9 @@ func (partSource) News(context.Context, market.NewsQuery) (market.NewsPage, erro
 // ptrSource defines Details on its pointer.
 type ptrSource struct{ market.Source }
 
-func (*ptrSource) Details(context.Context, string) (market.Details, error) { return market.Details{}, nil }
+func (*ptrSource) Details(context.Context, string) (market.Details, error) {
+	return market.Details{}, nil
+}
 
 // outerSource embeds a partSource.
 type outerSource struct{ partSource }
