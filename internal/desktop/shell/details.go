@@ -64,6 +64,11 @@ const (
 	detailsButton  = 38 // the head's button (6.4: three of 38)
 	detailsGap     = 16 // between two parts of the column (P)
 	detailsStatRow = 24 // a key stat's row (32.8: 24 apart)
+	// As measured on TradingView Desktop (47.3): the session's icon, and the volume bar, 6 high with round
+	// ends, 4 under the values and 4 over what follows.
+	detailsSessionIcon  = 18
+	detailsVolumeBarH   = 6
+	detailsVolumeBarGap = 4
 	// detailsScrollbar is the kit's scrollbar's width, at the column's right edge.
 	detailsScrollbar = 8
 	// detailsRefresh is how old the figures may be when the pane is shown again before it asks anew (P).
@@ -79,6 +84,16 @@ const (
 	detailsCollapseName = "Collapse details"
 	detailsExpandName   = "Show details"
 	detailsMoreNews     = "More news"
+)
+
+// The volume's labels and bar, as measured on TradingView Desktop in the dark theme (47.3): the labels #707070
+// (section 6.4 has #8c8c8c for the light theme), the bar #26c6da with the day's part #3179f5. The bar's light
+// colours weren't seen and are the same (P).
+var (
+	detailsLabelDark  = theme.Hex("#707070")
+	detailsLabelLight = theme.Hex("#8c8c8c")
+	detailsVolumeRest = theme.Hex("#26c6da")
+	detailsVolumePart = theme.Hex("#3179f5")
 )
 
 // detailsSession is the session line's word and colour for a market state: "Market open" #089981 (6.4) and
@@ -119,8 +134,10 @@ type detailsPane struct {
 	// rect and handle are where the pane and its handle were in the last frame, in px of the window; empty
 	// without a pane.
 	rect, handle image.Rectangle
-	resizer      kit.Resizer
-	toggle       kit.Button
+	// volumeBar is where the volume's bar was in the last frame, in px of the window; empty without one.
+	volumeBar image.Rectangle
+	resizer   kit.Resizer
+	toggle    kit.Button
 	// height is the pane's height in dp as the user dragged it, 0 for none yet; closed is whether it is
 	// collapsed to its head; read is whether they were read from the preferences.
 	height int
@@ -466,6 +483,9 @@ func (s *Shell) layoutDetails(gtx layout.Context, r image.Rectangle) {
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, 1<<20)}
 	p.content = s.layoutDetailsColumn(cgtx, size.X)
+	if !p.volumeBar.Empty() {
+		p.volumeBar = p.volumeBar.Add(r.Min).Add(image.Pt(0, head-p.off))
+	}
 	call := m.Stop()
 	t = op.Offset(image.Pt(0, head-p.off)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
@@ -562,12 +582,13 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 	if ok {
 		last := watch.FormatPrice(price)
 		w := s.detailsBig(gtx, x, y, last, 28, font.SemiBold, th.Text, 36).X
+		// After the price, two lines of 16: the data's letter over the currency (47.3).
 		cx := x + w + dp(4)
-		if d.Currency != "" {
-			cx += s.detailsLine(gtx, cx, y+dp(36-16-4), d.Currency, kit.Small, th.Muted, 16).X + dp(4)
-		}
 		if letter, show := pages.FreshMark(fresh); show {
-			s.detailsLine(gtx, cx, y+dp(36-16-4), letter, kit.Small, theme.Hex("#ff9800"), 16)
+			s.detailsLine(gtx, cx, y, letter, kit.Small, theme.Hex("#ff9800"), 16)
+		}
+		if d.Currency != "" {
+			s.detailsLine(gtx, cx, y+dp(16), d.Currency, kit.Small, th.Text, 16)
 		}
 		y += dp(36)
 		col := th.Text
@@ -577,14 +598,21 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		case chg < 0 || chg == 0 && pct < 0:
 			col = th.Down
 		}
-		text := detailsMinus(watch.FormatChangeAs(chg, last)) + "  " + detailsMinus(watch.FormatPct(pct))
-		s.detailsBig(gtx, x, y, text, 16, font.SemiBold, col, 24)
+		// The amount and the percent, 8 apart (47.3).
+		cw := s.detailsBig(gtx, x, y, detailsMinus(watch.FormatChangeAs(chg, last)), 16, font.SemiBold, col, 24).X
+		s.detailsBig(gtx, x+cw+dp(8), y, detailsMinus(watch.FormatPct(pct)), 16, font.SemiBold, col, 24)
 		y += dp(24)
 	}
 	// The session, as the market's tables say now: the legend's market item's (marketstatus.go).
 	if st, _ := s.statusFor(sym, s.cfg.Now()); detailsSessionWords[st].word != "" {
+		// The market item's icon in a box of 18, then the words (47.3).
 		w := detailsSessionWords[st]
-		s.detailsLine(gtx, x, y, w.word, kit.Body, w.col, 18)
+		if ic := marketLooks[st].icon; ic != nil {
+			t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			ic.Draw(gtx, detailsSessionIcon, w.col)
+			t.Pop()
+		}
+		s.detailsLine(gtx, x+dp(detailsSessionIcon), y, w.word, kit.Body, w.col, 18)
 		y += dp(18)
 	}
 
@@ -597,19 +625,32 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		y += s.detailsMissing(gtx, y, width, market.Missing{What: "Details of " + sym, Why: p.detErr.Error()})
 	}
 
-	// Volume and Avg. volume (30D), side by side, then the key stats.
+	// Volume at the left and Avg. volume (30D) at the right edge, each over its value, and under them a bar
+	// of how the volume compares with the average (47.3). Then the key stats.
+	p.volumeBar = image.Rectangle{}
 	if d.Volume != 0 || d.AvgVolume30 != 0 {
 		y += dp(detailsGap)
-		half := (width - 2*x) / 2
-		for i, st := range [2]struct {
-			name string
-			v    float64
-		}{{"Volume", d.Volume}, {"Avg. volume (30D)", d.AvgVolume30}} {
-			cx := x + i*half
-			s.detailsLine(gtx, cx, y, st.name, kit.Small, th.Muted, 16)
-			s.detailsLine(gtx, cx, y+dp(16), detailsVolume(st.v), kit.Body, th.Text, 18)
+		label := detailsLabelDark
+		if th.Name == "light" {
+			label = detailsLabelLight
 		}
-		y += dp(34)
+		right := width - x
+		s.detailsLine(gtx, x, y, "Volume", kit.Small, label, 16)
+		s.detailsLine(gtx, x, y+dp(16), detailsVolume(d.Volume), kit.Body, th.Text, 18)
+		const avgName = "Avg. volume (30D)"
+		avg := detailsVolume(d.AvgVolume30)
+		s.detailsLine(gtx, right-th.Measure(gtx, avgName, kit.Small).X, y, avgName, kit.Small, label, 16)
+		s.detailsLine(gtx, right-th.Measure(gtx, avg, kit.Body).X, y+dp(16), avg, kit.Body, th.Text, 18)
+		y += dp(34 + detailsVolumeBarGap)
+		bar := image.Rect(x, y, right, y+dp(detailsVolumeBarH))
+		kit.Fill(gtx, bar, dp(detailsVolumeBarH)/2, detailsVolumeRest)
+		if part := int(math.Round(detailsVolumeShare(d.Volume, d.AvgVolume30) * float64(bar.Dx()))); part > 0 {
+			cl := clip.UniformRRect(bar, dp(detailsVolumeBarH)/2).Push(gtx.Ops)
+			kit.Fill(gtx, image.Rect(bar.Min.X, bar.Min.Y, bar.Min.X+part, bar.Max.Y), 0, detailsVolumePart)
+			cl.Pop()
+		}
+		p.volumeBar = bar // in the column; layoutDetails moves it to the window
+		y += dp(detailsVolumeBarH + detailsVolumeBarGap)
 	}
 	if len(d.Stats) > 0 {
 		y += dp(detailsGap)
@@ -671,15 +712,32 @@ func detailsTypeWord(t string) string {
 	return strings.ToUpper(t[:1]) + t[1:]
 }
 
-// detailsVolume is a volume in the pane: 51.23M from a million up, 18.25K from a thousand, the number below (P).
+// detailsVolume is a volume in the pane: "51.23 M" from a million up, with TradingView's narrow space before the
+// letter (47.3: "117.29 M"), "18.25 K" from a thousand, the number below (P for the K).
 func detailsVolume(v float64) string {
 	switch a := math.Abs(v); {
 	case a >= 1e6:
-		return watch.FormatPrice(v)
+		t := watch.FormatPrice(v)
+		if n := len(t); n > 0 && (t[n-1] < '0' || t[n-1] > '9') {
+			return t[:n-1] + "\u202f" + t[n-1:]
+		}
+		return t
 	case a >= 1e3:
-		return strconv.FormatFloat(v/1e3, 'f', 2, 64) + "K"
+		return strconv.FormatFloat(v/1e3, 'f', 2, 64) + "\u202fK"
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// detailsVolumeShare is how much of the volume bar is the day's volume: its share of the volume and the
+// average together, as TradingView's is (47.3: 66.6 of 268 for 117.29 M and an average of 354.46 M).
+func detailsVolumeShare(volume, avg float64) float64 {
+	if volume <= 0 {
+		return 0
+	}
+	if avg <= 0 {
+		return 1
+	}
+	return volume / (volume + avg)
 }
 
 // detailsMinus writes a fall with U+2212, as TradingView's numbers have it (6.4).

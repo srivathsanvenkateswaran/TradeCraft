@@ -201,3 +201,32 @@ func TestExportColumnNamesAreQuotedAndDistinct(t *testing.T) {
 		t.Errorf("with ; the file is\n%s\nwant\n%s", got, want)
 	}
 }
+
+// On "My own pattern" every label of the dialog is whole: the pattern's label had the letters in it,
+// "Pattern (YYYY YY MM DD HH mm ss)", which half the dialog's width cut to "Pattern (YYYY YY MM DD HH…". The
+// label is "Pattern" and the letters are a line under the fields.
+func TestExportPatternLabelIsWhole(t *testing.T) {
+	st := strings.Replace(drawingsState(), `"active":0,`, `"active":0,"settings":{"csv":{"time":"custom","pattern":"DD/MM/YYYY HH:mm"}},`, 1)
+	ts, _ := exportXShell(t, st)
+	ts.menuXRow(t, MenuLayouts, "exportdata", "Export chart data…")
+	ts.w.Frame()
+	for _, x := range ts.w.Texts() {
+		if strings.HasSuffix(x.Text, "…") && strings.HasPrefix(x.Text, "Pattern") {
+			t.Errorf("a label is cut: %q", x.Text)
+		}
+	}
+	label, ok := ts.w.Find("Pattern")
+	if !ok {
+		t.Fatal("no Pattern label")
+	}
+	hint, ok := ts.w.Find(exportPatternHint)
+	if !ok || hint.Min.Y <= label.Max.Y {
+		t.Errorf("the letters' line is at %v (%v), the label at %v", hint, ok, label)
+	}
+	// With another time format the line goes with the field.
+	ts.toolsOf().export.time.Value = 0
+	ts.w.Frame()
+	if _, ok := ts.w.Find(exportPatternHint); ok {
+		t.Error("the letters' line shows without the pattern's field")
+	}
+}

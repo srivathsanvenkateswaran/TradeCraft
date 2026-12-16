@@ -29,8 +29,7 @@ import (
 // The panel is each tab's own. It asks for a week when it is first shown, when the week, the calendar or a
 // filter changes, and again when what it shows is an hour old; a hidden tab asks nothing.
 //
-// Beside tradingview.com (each also in measurements 45): the day's head is as high as a row (the kit's
-// list), not 40; a country is its code, not a flag; the filters' menu has what a source can narrow (Only high
+// Beside tradingview.com (each also in measurements 45): a country is its code, not a flag; the filters' menu has what a source can narrow (Only high
 // importance, Countries with G20 or all, and for earnings and dividends our Watchlist only), not Primary
 // listing or Categories; the date picker, "Coming soon", the earnings' buttons and the IPO top lists aren't
 // built; columns no source fills (dividend yield, and market cap and the time of day where the source has
@@ -51,6 +50,7 @@ const (
 	calGap      = 12 // between the pills, the toolbar and the rows (P)
 	calEconRow  = 62 // an economic row (32.6)
 	calTableRow = 41 // a row of the other calendars (32.6)
+	calDayHeadH = 40 // a day's head (32.6)
 	calTimeCol  = 79 // the economic row's time column (32.6)
 	calBadge    = 22 // the next event's badge: 22 high, radius 6, white on #f23645 (32.6)
 	calMark     = 18 // the importance mark (32.6)
@@ -112,6 +112,19 @@ type calendarsPage struct {
 	revenue bool           // a row has a revenue figure
 	hours   bool           // a row says when in the day it reports
 	caps    bool           // a row has a market cap
+	// under is whether a table's names are under their tickers, because one doesn't fit beside its ticker in
+	// the symbol's column, and underFor what that was worked out for: the rows, the column's width in px and
+	// the text's scale.
+	under    bool
+	underFor calUnderKey
+}
+
+// calUnderKey is what calendarsPage.under was worked out for.
+type calUnderKey struct {
+	rows  *market.CalendarRow
+	n     int
+	width int
+	scale float32
 }
 
 func init() {
@@ -542,10 +555,11 @@ func (s *Shell) layoutCalendars(gtx layout.Context) layout.Dimensions {
 	}
 	table := c.kind() != market.EconomicCalendar
 	var cols []calCol
-	c.list.RowHeight = calEconRow
+	c.list.RowHeight, c.list.HeadHeight = calEconRow, calDayHeadH
 	if table {
 		c.list.RowHeight = calTableRow
 		cols = c.cols(th)
+		c.namesUnder(gtx, th, size.X-2*x, len(cols))
 		// The columns' titles, right-aligned over their figures, on two lines where one is too wide.
 		for i, col := range cols {
 			lo, hi := calColSpan(gtx, size.X-2*x, len(cols), i)
@@ -572,7 +586,7 @@ func (s *Shell) layoutCalendars(gtx layout.Context) layout.Dimensions {
 		n := c.days[sec].first + i
 		r := &c.rows[n]
 		if table {
-			return calTableRowOf(gtx, th, r, cols)
+			return calTableRowOf(gtx, th, r, cols, c.under)
 		}
 		return calEconRowOf(gtx, th, r, zone, n == c.next)
 	})
@@ -689,19 +703,58 @@ func calEconRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, zone
 	return layout.Dimensions{Size: size}
 }
 
+// namesUnder works out whether the table's names go under their tickers: when a name doesn't fit beside its
+// ticker in the symbol's column of a table width px wide with n columns. With the earnings' eight columns
+// that column is 80 wide, where "Apple Inc." beside AAPL was cut to "Ap…".
+func (c *calendarsPage) namesUnder(gtx layout.Context, th *kit.Theme, width, n int) {
+	first, _ := calColSpan(gtx, width, n, 0)
+	key := calUnderKey{n: len(c.rows), width: first, scale: gtx.Metric.PxPerSp}
+	if len(c.rows) > 0 {
+		key.rows = &c.rows[0]
+	}
+	if key == c.underFor {
+		return
+	}
+	c.underFor, c.under = key, false
+	room := first - gtx.Dp(8)
+	for i := range c.rows {
+		r := &c.rows[i]
+		w := th.Measure(gtx, r.Title, kit.Small).X
+		if r.Symbol != "" {
+			w += th.Measure(gtx, ticker(r.Symbol), kit.Heavy).X + gtx.Dp(8)
+		}
+		if w > room {
+			c.under = true
+			return
+		}
+	}
+}
+
 // calTableRowOf draws a row of the other calendars: the ticker and the company's name, then the columns'
-// figures, right-aligned.
-func calTableRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, cols []calCol) layout.Dimensions {
+// figures, right-aligned. With under the name is on a line of its own under the ticker, as wide as the row,
+// and the figures are on the ticker's line (namesUnder).
+func calTableRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, cols []calCol, under bool) layout.Dimensions {
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(calTableRow))
-	y := (size.Y - th.Measure(gtx, "", kit.Roomy).Y) / 2
+	lineH := th.Measure(gtx, "", kit.Roomy).Y
+	y := (size.Y - lineH) / 2
 	first, _ := calColSpan(gtx, size.X, len(cols), 0)
 	sg := gtx
 	sg.Constraints.Max.X = max(0, first-gtx.Dp(8))
-	x := 0
-	if r.Symbol != "" {
-		x = calText(sg, th, 0, y, ticker(r.Symbol), kit.Heavy, th.Text) + gtx.Dp(8)
+	if under {
+		// Two lines in the row: the ticker's 18 and the name's 16.
+		nameH := th.Measure(gtx, "", kit.Small).Y
+		y = (size.Y - lineH - nameH) / 2
+		if r.Symbol != "" {
+			calText(sg, th, 0, y, ticker(r.Symbol), kit.Heavy, th.Text)
+		}
+		calText(gtx, th, 0, y+lineH, r.Title, kit.Small, th.Muted)
+	} else {
+		x := 0
+		if r.Symbol != "" {
+			x = calText(sg, th, 0, y, ticker(r.Symbol), kit.Heavy, th.Text) + gtx.Dp(8)
+		}
+		calText(sg, th, x, y+gtx.Dp(1), r.Title, kit.Small, th.Muted)
 	}
-	calText(sg, th, x, y+gtx.Dp(1), r.Title, kit.Small, th.Muted)
 	for i, col := range cols {
 		lo, hi := calColSpan(gtx, size.X, len(cols), i)
 		text, c, strong := col.text(r)

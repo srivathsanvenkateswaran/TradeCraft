@@ -119,6 +119,9 @@ func typeOf(s providers.Symbol, class providers.AssetClass) string {
 	if providers.KindOf(s.ID) == "crypto" {
 		return "crypto"
 	}
+	if series.IsIndiaIndex(s.ID) { // in the class of India's stocks, whose sources serve it
+		return "index"
+	}
 	switch class {
 	case providers.USStock, providers.INStock:
 		return "stock"

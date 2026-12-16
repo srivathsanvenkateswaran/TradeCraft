@@ -24,8 +24,9 @@ import (
 // whether TradingView keeps it). An empty section's heading stays. A row dragged onto a section's rows goes
 // among them, and onto its heading's lower half to its top (6.5).
 //
-// The heading is a row high, 30, where TradingView's is 37 with its line and its padding (36 stuck at the
-// top): the kit's list has rows of one height, as All lists' headings are.
+// The heading is 36 high over rows of 30, as tradingview.com's (6.4) and TradingView Desktop's (47.4) is: a line
+// of 1, 6 of room, then 30 with the chevron and the name in their middle, the last pixel of which is the next
+// row's line. All lists' headings are as high.
 //
 // Sorted by a column, a list shows no sections, its symbols sorted together (P). Wherever symbols are read
 // — the quotes, the hub's subscriptions, alerts — a section's entry is skipped (state.Symbols).
@@ -35,6 +36,8 @@ const (
 	wlSectionChevron = 16 // the chevron's box starts here
 	wlSectionName    = 42 // and the name here
 	wlSectionIcon    = 18 // the chevron's box
+	wlSectionHeight  = 36 // the heading in the list (47.4)
+	wlSectionInner   = 30 // the part the chevron and the name are in the middle of, which ends 1 under the heading
 )
 
 // wlCollapseKey is a section: its list's name and its entry.
@@ -128,13 +131,16 @@ func (s *Shell) layoutSectionHead(gtx layout.Context, h *wlHead) layout.Dimensio
 	if collapsed {
 		icon = icons.ChevronRight
 	}
-	t := op.Offset(image.Pt(dp(wlSectionChevron), (size.Y-dp(wlSectionIcon))/2)).Push(gtx.Ops)
+	// The chevron and the name are in the middle of the heading's last 30, which ends on the next row's line.
+	inner := dp(wlSectionInner)
+	base := size.Y + line - inner
+	t := op.Offset(image.Pt(dp(wlSectionChevron), base+(inner-dp(wlSectionIcon))/2)).Push(gtx.Ops)
 	icon.Draw(gtx, wlSectionIcon, th.Muted)
 	t.Pop()
 	textH := th.Measure(gtx, "", kit.Tiny).Y
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-dp(wlSectionName)-dp(wlCellPad)), size.Y)}
-	t = op.Offset(image.Pt(dp(wlSectionName), line+(size.Y-line-textH)/2)).Push(gtx.Ops)
+	t = op.Offset(image.Pt(dp(wlSectionName), base+(inner-textH)/2)).Push(gtx.Ops)
 	th.Label(lgtx, sc.title, kit.Tiny, th.Muted)
 	t.Pop()
 	name := watch.SectionName(sc.section)

@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/market"
 )
@@ -427,5 +431,49 @@ func TestCalendarsCoverTheRightHalf(t *testing.T) {
 	}
 	if _, open := ts.overlayPage(); !open {
 		t.Fatal("the panel isn't open")
+	}
+}
+
+// With the earnings' eight columns the symbol's column is 80 wide, and the company's name beside the ticker
+// was cut to "Ap…". A table whose names don't fit beside their tickers has them under the tickers, on a
+// line of their own that may run under the figures, which are on the ticker's line: every name is whole.
+// A table with room (the dividends' three columns) keeps the name beside the ticker.
+func TestCalendarNamesAreWhole(t *testing.T) {
+	m := &calMarket{}
+	ts := calShell(t, calChart, m, nil)
+	ts.calPress(t, "Earnings")
+	th := ts.th
+	bounds := func(text string) image.Rectangle {
+		t.Helper()
+		var r image.Rectangle
+		for _, x := range ts.w.Texts() {
+			if x.Text == text && x.Bounds.In(ts.over.rect) && (r.Empty() || x.Bounds.Min.X < r.Min.X) {
+				r = x.Bounds // the leftmost: the row's, not one of what the panel covers
+			}
+		}
+		if r.Empty() {
+			t.Fatalf("the panel doesn't say %q", text)
+		}
+		return r
+	}
+	mgtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	full := func(text string, st kit.TextStyle) int { return th.Measure(mgtx, text, st).X }
+	for _, pair := range [][2]string{{"AAPL", "Apple Inc."}, {"STZ", "Constellation Brands"}} {
+		tick, name := bounds(pair[0]), bounds(pair[1])
+		if name.Dx() < full(pair[1], kit.Small) {
+			t.Errorf("%s is cut: %d wide, %d whole", pair[1], name.Dx(), full(pair[1], kit.Small))
+		}
+		if name.Min.Y < tick.Max.Y-2 || name.Min.X != tick.Min.X {
+			t.Errorf("%s is at %v, its ticker at %v: want the name under the ticker", pair[1], name, tick)
+		}
+	}
+	// The figures are on the ticker's line.
+	if eps, tick := bounds("2.31"), bounds("AAPL"); eps.Min.Y != tick.Min.Y {
+		t.Errorf("the EPS is at %v, the ticker at %v", eps, tick)
+	}
+	ts.calPress(t, "Dividends")
+	tick, name := bounds("KO"), bounds("Coca-Cola")
+	if name.Min.X <= tick.Max.X || name.Min.Y >= tick.Max.Y {
+		t.Errorf("with room the name is at %v, the ticker at %v: want it beside the ticker", name, tick)
 	}
 }

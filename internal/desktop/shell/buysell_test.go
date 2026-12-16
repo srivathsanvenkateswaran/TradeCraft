@@ -3,20 +3,21 @@ package shell
 import (
 	"strings"
 	"testing"
+	"tradecraft/internal/desktop/theme"
 
 	"tradecraft/internal/paper"
 )
 
 // Buy and Sell are two buttons in the chart's status line, each with the last price, while Settings ›
 // Trading's Buy/sell buttons is on (its start). A click opens the ticket on that side; with One-click
-// trading it places a market order at once.
+// trading it places a market order at once. Sell is red and Buy blue, TradingView Desktop's (measurements 47.2).
 func TestBuySellButtonsInTheStatusLine(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
 	last := ts.priceLabel(btc, ts.lastClose())
 	bs := ts.buySellButtons(ts.cur())
-	if len(bs) != 2 || bs[0].ID != "trading:sell" || bs[0].Text != "Sell" || bs[0].Sub != last || bs[0].Fill != ts.th.Down ||
-		bs[1].ID != "trading:buy" || bs[1].Text != "Buy" || bs[1].Sub != last || bs[1].Fill != ts.th.Up {
+	if len(bs) != 2 || bs[0].ID != "trading:sell" || bs[0].Text != "Sell" || bs[0].Sub != last || bs[0].Color != theme.Hex("#f23645") ||
+		bs[1].ID != "trading:buy" || bs[1].Text != "Buy" || bs[1].Sub != last || bs[1].Color != theme.Hex("#2962ff") {
 		t.Fatalf("the buttons are %+v, want Sell and Buy at %s", bs, last)
 	}
 	if given := ts.tradingOf().bs.set[ts.cur().id]; len(given) != 2 {

@@ -1299,3 +1299,87 @@ func TestStuckAndScrollbarWidth(t *testing.T) {
 		t.Errorf("a list without a scrollbar has a strip of %d", got)
 	}
 }
+
+// With HeadHeight a section's heading has a height of its own, as TradingView's watchlist sections (36 over
+// rows of 30) and its calendar's days (40 over rows of 62) have: the rows are placed after it, RowTop and
+// RowAt go between a row and its place, the heading that stays is that high, a click finds the row under
+// the pointer, and ScrollTo brings a row into view. Without it a heading is a row high, as it always was.
+func TestSectionHeadsOfTheirOwnHeight(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		th := NewTheme(theme.Dark, shaper)
+		s := float32(scale)
+		l := &List{RowHeight: 30, HeadHeight: 36, Selected: -1}
+		secs := sectionsOf(th, 3, 10, 10)
+		var clicked []int
+		w := kittest.New(t, image.Pt(300, 150).Mul(scale), s, func(gtx layout.Context) {
+			for {
+				flat, ok := l.Clicked(gtx)
+				if !ok {
+					break
+				}
+				clicked = append(clicked, flat)
+			}
+			l.LayoutSections(gtx, th, secs, func(gtx layout.Context, sec, i int, _ RowState) layout.Dimensions {
+				return th.Label(gtx, strconv.Itoa(sec)+"."+strconv.Itoa(i), Small, th.Text)
+			})
+		})
+		box := func(name string) image.Rectangle {
+			t.Helper()
+			r, ok := w.Find(name)
+			if !ok {
+				t.Fatalf("at %d×: nothing says %q", scale, name)
+			}
+			return image.Rect(r.Min.X/scale, r.Min.Y/scale, r.Max.X/scale, r.Max.Y/scale)
+		}
+		// head 0 from 0 to 36, 0.0 from 36 to 66, 0.1 to 96, 0.2 to 126, head 1 from 126 to 162.
+		if y := box("head 0").Min.Y; y != 0 {
+			t.Errorf("at %d×: the first heading is at %d", scale, y)
+		}
+		if y := box("0.0").Min.Y; y < 36 || y >= 66 {
+			t.Errorf("at %d×: the first row is at %d, want it from 36 to 66", scale, y)
+		}
+		if y := box("head 1").Min.Y; y != 126 {
+			t.Errorf("at %d×: the second heading is at %d, want 126", scale, y)
+		}
+		for flat, want := range []int{0, 36, 66, 96, 126, 162, 192} {
+			if got := l.RowTop(flat); got != want*scale {
+				t.Errorf("at %d×: RowTop(%d) = %d, want %d", scale, flat, got, want*scale)
+			}
+		}
+		for _, c := range [][3]int{{0, 0, 0}, {35, 0, 35}, {36, 1, 0}, {125, 3, 29}, {126, 4, 0}, {161, 4, 35}, {162, 5, 0}} {
+			if flat, into := l.RowAt(c[0] * scale); flat != c[1] || into != c[2]*scale {
+				t.Errorf("at %d×: RowAt(%d) = %d, %d, want %d, %d", scale, c[0]*scale, flat, into, c[1], c[2]*scale)
+			}
+		}
+		if first, end := l.InView(); first != 0 || end != 5 {
+			t.Errorf("at %d×: rows %d to %d are in view, want 0 to 5", scale, first, end)
+		}
+		// A click at 100 is on 0.2 (96 to 126), flat 3.
+		w.Click(50*s, 100*s)
+		w.Frame()
+		if !slices.Equal(clicked, []int{3}) {
+			t.Errorf("at %d×: a click at 100 clicked %v, want row 3", scale, clicked)
+		}
+		// Scrolled by 100: the second heading is at 26 and pushes the first, 36 high, up by 10.
+		w.Scroll(50*s, 100*s, 0, 100*s/wheelPx(1, s))
+		if y0, y1 := box("head 0").Min.Y, box("head 1").Min.Y; y1 != 26 || y0 > 0 {
+			t.Errorf("at %d×: scrolled by 100 the headings are at %d and %d, want the second at 26", scale, y0, y1)
+		}
+		if sec, at := l.Stuck(); sec != 0 || at.Dy() != 26*scale {
+			t.Errorf("at %d×: the heading that stays is %d in %v, want the first with 26 of it in view", scale, sec, at)
+		}
+		// The whole list: three headings and 23 rows.
+		if _, on := l.CanScroll(); !on {
+			t.Errorf("at %d×: the list can't scroll on", scale)
+		}
+		l.ScrollTo(25) // the last row
+		w.Frame()
+		w.Frame()
+		if r := box("2.9"); r.Max.Y > 150 || r.Min.Y < 150-30-2 {
+			t.Errorf("at %d×: the last row is at %v after ScrollTo, want it at the list's end", scale, r)
+		}
+		if got, want := l.Offset(), (3*36+23*30-150)*scale; got != want {
+			t.Errorf("at %d×: scrolled to the end the offset is %d, want %d", scale, got, want)
+		}
+	}
+}

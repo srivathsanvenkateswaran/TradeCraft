@@ -177,23 +177,24 @@ func (s *Shell) dragEvents(gtx layout.Context) {
 // heading, and whether p is in the upper half of that row. In All lists the heading that stays at the top
 // over the rows under it is that heading there. ok is false under the last row.
 func (wl *watchlist) rowAt(gtx layout.Context, p f32.Point) (sec, i int, upper, ok bool) {
-	rowPx := max(1, gtx.Dp(wlRowHeight))
+	rowPx, headPx := max(1, gtx.Dp(wlRowHeight)), max(1, gtx.Dp(wlSectionHeight))
 	at := image.Pt(int(p.X), int(p.Y))
 	if at.Y < 0 {
 		return -1, -1, false, false
 	}
 	if k, r := wl.table.Stuck(); k >= 0 && k < len(wl.secs) && at.In(r) {
-		return k, -1, at.Y-(r.Max.Y-rowPx) < rowPx/2, true
+		return k, -1, at.Y-(r.Max.Y-headPx) < headPx/2, true
 	}
-	flat := (at.Y + wl.table.Offset()) / rowPx
-	upper = (at.Y+wl.table.Offset())%rowPx < rowPx/2
+	// The row as the table placed it: a heading isn't a row high.
+	flat, into := wl.table.RowAt(at.Y + wl.table.Offset())
+	upper = into < rowPx/2
 	for k, ks := range wl.kit {
 		if k >= len(wl.secs) {
 			break
 		}
 		if ks.Head != nil {
 			if flat == 0 {
-				return k, -1, upper, true
+				return k, -1, into < headPx/2, true
 			}
 			flat--
 		}
@@ -252,7 +253,7 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 			drop.before = wl.secs[sec-1].next
 		}
 		if pinned {
-			drop.pinned, drop.pinY = true, max(stuck.Min.Y, stuck.Max.Y-max(1, gtx.Dp(wlRowHeight)))
+			drop.pinned, drop.pinY = true, max(stuck.Min.Y, stuck.Max.Y-max(1, gtx.Dp(wlSectionHeight)))
 		}
 		return drop, true
 	case i < 0 || sc.n == 0: // the top of its own list
@@ -327,10 +328,9 @@ func (s *Shell) layoutDrag(gtx layout.Context, size, origin image.Point) {
 	if !d.drop.ok {
 		return
 	}
-	rowPx := max(1, gtx.Dp(wlRowHeight))
 	line := gtx.Dp(wlMarkLine)
 	// The mark is in the middle of the line of 1 dp at the top of the row.
-	y := d.drop.mark*rowPx - wl.table.Offset()
+	y := wl.table.RowTop(d.drop.mark) - wl.table.Offset()
 	if d.drop.pinned {
 		y = d.drop.pinY
 	}

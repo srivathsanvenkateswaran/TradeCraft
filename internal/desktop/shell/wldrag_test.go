@@ -512,14 +512,15 @@ func TestTheStuckHeadingIsAHeading(t *testing.T) {
 	ts := watchShell(t, longLists(), 1)
 	rows := ts.rowsRect()
 	row := int(wlRowHeight * ts.scale())
+	head := int(wlSectionHeight * ts.scale()) // a heading is 36 over rows of 30
 	// Scroll so that SWING's place is above the top: its heading stays there, over S02's row.
 	ts.w.Move(float32(rows.Min.X+100), float32(rows.Min.Y+100))
 	ts.watchlist.table.ScrollBy(float32(7 * row))
 	ts.w.Frame()
-	if k, r := ts.watchlist.table.Stuck(); k != 1 || r.Min.Y != 0 || r.Dy() != row {
+	if k, r := ts.watchlist.table.Stuck(); k != 1 || r.Min.Y != 0 || r.Dy() != head {
 		t.Fatalf("the heading that stays is section %d at %v, want SWING's at the top", k, r)
 	}
-	top := f32.Pt(float32(rows.Min.X+100), float32(rows.Min.Y+row/2+2)) // its lower half
+	top := f32.Pt(float32(rows.Min.X+100), float32(rows.Min.Y+head/2+2)) // its lower half
 	// A press on it starts nothing.
 	ts.pointerAt(pointer.Move, top, false)
 	ts.pointerAt(pointer.Press, top, true)
@@ -534,11 +535,11 @@ func TestTheStuckHeadingIsAHeading(t *testing.T) {
 	ts.pointerAt(pointer.Move, from, false)
 	ts.pointerAt(pointer.Press, from, true)
 	ts.moveTo(from, top)
-	if d := ts.watchlist.drag.drop; d.list != "Swing" || d.before != "US:S00" || !d.pinned || d.pinY != row {
-		t.Errorf("over the stuck heading's lower half the drop is %+v, want the top of Swing marked at %d", d, row)
+	if d := ts.watchlist.drag.drop; d.list != "Swing" || d.before != "US:S00" || !d.pinned || d.pinY != head {
+		t.Errorf("over the stuck heading's lower half the drop is %+v, want the top of Swing marked at %d", d, head)
 	}
 	// Its upper half is the end of Main, marked on its top edge.
-	up := top.Sub(f32.Pt(0, float32(row/2)))
+	up := top.Sub(f32.Pt(0, float32(head/2)))
 	ts.moveTo(top, up)
 	if d := ts.watchlist.drag.drop; d.list != "Main" || d.before != "" || !d.pinned || d.pinY != 0 {
 		t.Errorf("over the stuck heading's upper half the drop is %+v, want the end of Main marked at 0", d)

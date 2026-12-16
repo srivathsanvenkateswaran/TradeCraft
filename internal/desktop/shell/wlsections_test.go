@@ -21,10 +21,10 @@ func (ts *testShell) wlHeadingRow(t *testing.T, name string) image.Rectangle {
 	if !ok {
 		t.Fatalf("there is no heading %s: %q", name, ts.tickers())
 	}
-	px := int(wlRowHeight * ts.scale())
+	// The name's line of 16 is in the middle of the heading's lower 30, 14 under its top (6.4).
 	rows := ts.rowsRect()
-	top := rows.Min.Y + (r.Min.Y-rows.Min.Y)/px*px
-	return image.Rect(rows.Min.X, top, rows.Max.X, top+px)
+	top := r.Min.Y - int(14*ts.scale())
+	return image.Rect(rows.Min.X, top, rows.Max.X, top+int(wlSectionHeight*ts.scale()))
 }
 
 // A section is asked its name, and goes after the row its menu was opened on, in one change.
@@ -66,8 +66,10 @@ func TestAddSectionAsksItsName(t *testing.T) {
 	}
 }
 
-// A section's heading is a row with a chevron at 16 and its name in capitals at 42, and stays at the top
-// while its rows scroll under it (6.4).
+// A section's heading has a chevron at 16 and its name in capitals at 42, and stays at the top while its rows
+// scroll under it (6.4). It is 36 high where a row is 30, as measured on tradingview.com (6.4) and on TradingView
+// Desktop (47.4): a line, 6 of room, then the chevron and the name in the middle of 30, whose last pixel is the
+// next row's line.
 func TestTheSectionHeading(t *testing.T) {
 	var syms []string
 	for i := range 30 {
@@ -87,12 +89,18 @@ func TestTheSectionHeading(t *testing.T) {
 	if got := ts.tickers(); got[0] != "SPY" || got[1] != "S00" {
 		t.Errorf("the rows are %q", got)
 	}
+	if above, below := ts.rowOf(t, "SPY"), ts.rowOf(t, "S00"); h.Min.Y != above.Max.Y || below.Min.Y != h.Min.Y+36 || below.Dy() != 30 {
+		t.Errorf("the heading is at %v, the row above it at %v and the one below at %v: want the heading 36 high between them", h, above, below)
+	}
+	if b, ok := ts.w.FindButtonIn("Collapse MANY", h); !ok || b.Dy() != 36 {
+		t.Errorf("the heading's button is %v (%v), want it 36 high", b, ok)
+	}
 	rows := ts.rowsRect()
 	ts.w.Scroll(float32(rows.Min.X+50), float32(rows.Min.Y+100), 0, 300)
 	ts.w.Frame()
 	k, at := ts.watchlist.table.Stuck()
-	if k < 0 || ts.watchlist.secs[k].section != "###MANY" || at.Min.Y != 0 {
-		t.Errorf("the heading at the top is section %d at %v", k, at)
+	if k < 0 || ts.watchlist.secs[k].section != "###MANY" || at.Min.Y != 0 || at.Dy() != 36 {
+		t.Errorf("the heading at the top is section %d at %v, want it 36 high at the top", k, at)
 	}
 }
 

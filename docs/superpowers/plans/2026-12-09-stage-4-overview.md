@@ -142,6 +142,8 @@ Only what neither TradingView nor the data design settles.
 
 ## What couldn't be measured, and what the plan does until it is
 
+Stage 4's comparison (measurements 47, 2026-12-16) measured Sell and Buy, the details pane and the watchlist's section heading on TradingView Desktop. The rest of the table below was behind TradingView Desktop's upgrade card that day (47.1) and stays as it is.
+
 PR 0's sections of the measurements file are called 32 (TM1, the visitor's pass), [A4] (TM2, the free account's), [D4] (TM3, TradingView Desktop) and [P4] (TM4, what needs a paid plan) until their numbers are known. TM5 measures the data delays into `docs/data-sources.md`. Until a row is measured its proposal holds, marked (P) in the code's comments.
 
 | Not measured | Needs | Proposal (P) | Used by |
@@ -199,6 +201,9 @@ The design's own (name and logo, our icons and sounds, our sentences, no Trading
 | A webhook is sent at most once; a crash between the write and the send loses it, and the log says so | Decision 7a |
 | Alerts from today's browser with Any of the conditions keep it | Decision 7 |
 | A headline opens the publisher's page, not a story reader in the app (measured, section 32.8) | Decision 19: the data design allows headline, source, time and summary only |
+| In a calendar with many columns a company's name is on a line under its ticker; TradingView's table is wider than the panel and scrolls sideways | Measurements 45 and 47.6: the name is whole without a second way to scroll |
+| A position's or an order's tag on the price scale may cover the last price's tag | Measurements 47.6: TradingView's rule for these tags wasn't seen (its upgrade card, 47.1) |
+| Sell and Buy show the last price twice, 8 apart, with no spread between them | Decision 12: the sources give no bid and ask; the buttons themselves are TradingView Desktop's (47.2) |
 
 ## Review Focus
 

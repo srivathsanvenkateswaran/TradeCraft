@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"image"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/market"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -209,21 +211,51 @@ func TestTheHead(t *testing.T) {
 	}
 }
 
-// The price is 28 on a line of 36 with its currency after it, and the change 16 on a line of 24.
+// The price is 28 on a line of 36 with its currency after it, and the change 16 on a line of 24: the amount
+// and the percent, 8 apart, as TradingView Desktop has them (measurements 47.3).
 func TestThePriceAndChange(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	price := ts.detailsText(t, "189.25")
 	cur := ts.detailsText(t, "USD")
-	chg := ts.detailsText(t, "+1.25  +0.66%")
-	if price.Dy() != 36 || chg.Dy() != 24 || cur.Dy() != 16 {
-		t.Errorf("the price's line is %d, the currency's %d, the change's %d", price.Dy(), cur.Dy(), chg.Dy())
+	chg, pct := ts.detailsText(t, "+1.25"), ts.detailsText(t, "+0.66%")
+	if price.Dy() != 36 || chg.Dy() != 24 || pct.Dy() != 24 || cur.Dy() != 16 {
+		t.Errorf("the price's line is %d, the currency's %d, the change's %d and %d", price.Dy(), cur.Dy(), chg.Dy(), pct.Dy())
 	}
-	if cur.Min.X <= price.Max.X || chg.Min.Y < price.Max.Y {
+	if cur.Min.X != price.Max.X+4 || chg.Min.Y < price.Max.Y {
 		t.Errorf("the price %v, the currency %v, the change %v", price, cur, chg)
+	}
+	if pct.Min.X != chg.Max.X+8 || pct.Min.Y != chg.Min.Y || chg.Min.X != ts.detailsRect().Min.X+detailsPad {
+		t.Errorf("the change is at %v and its percent at %v: want them 8 apart on one line", chg, pct)
 	}
 }
 
-// The session's line says what the market does now, as the legend's market item has it, on a line of 18.
+// The data's letter is over the currency, after the price (47.3): "D" on the price's first 16, the currency on
+// the 16 under it. Without a letter the currency is where it is with one.
+func TestTheDataLetterIsOverTheCurrency(t *testing.T) {
+	m := newDetailsMarket()
+	d := m.details["US:AAPL"]
+	d.Fresh = series.Freshness{Kind: series.Delayed, DelayMin: 15}
+	m.details["US:AAPL"] = d
+	ts, _ := detailsShell(t, detailsAAPLChart, m, nil)
+	price, cur := ts.detailsText(t, "189.25"), ts.detailsText(t, "USD")
+	var letter image.Rectangle
+	found := false
+	for _, x := range ts.w.Texts() {
+		if x.Text == "D" && x.Bounds.In(ts.detailsRect()) {
+			letter, found = x.Bounds, true
+		}
+	}
+	if !found || letter.Min.X != price.Max.X+4 || letter.Min.Y != price.Min.Y || cur.Min.X != letter.Min.X || cur.Min.Y != letter.Max.Y {
+		t.Errorf("the letter is at %v (%v), the currency at %v, the price at %v", letter, found, cur, price)
+	}
+	plain, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
+	if got := plain.detailsText(t, "USD"); got.Min.Y != cur.Min.Y || got.Min.X != cur.Min.X {
+		t.Errorf("without a letter the currency is at %v, with one at %v", got, cur)
+	}
+}
+
+// The session's line says what the market does now, as the legend's market item has it, on a line of 18: the
+// item's icon in a box of 18, then the words (47.3).
 func TestTheSessionLine(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	st, _ := ts.statusFor("US:AAPL", testStart)
@@ -232,26 +264,40 @@ func TestTheSessionLine(t *testing.T) {
 		t.Fatalf("the test's moment has no state for US:AAPL: %s", st)
 	}
 	r := ts.detailsText(t, word)
-	if r.Dy() != 18 || r.Min.Y < ts.detailsText(t, "+1.25  +0.66%").Max.Y {
+	if r.Dy() != 18 || r.Min.Y != ts.detailsText(t, "+1.25").Max.Y {
 		t.Errorf("the session's line %q is at %v", word, r)
+	}
+	if want := ts.detailsRect().Min.X + detailsPad + 18; r.Min.X != want {
+		t.Errorf("the words start at %d, want %d: after the icon's 18", r.Min.X, want)
 	}
 }
 
-// Volume and Avg. volume (30D) come first, then the key stats the source has.
+// Volume and Avg. volume (30D) come first, then the key stats the source has. Volume is at the left and the
+// average at the right edge, with its value under it, and under both a bar of 6 says how the day's volume
+// compares (47.3).
 func TestKeyStats(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	vol := ts.detailsText(t, "Volume")
 	avg := ts.detailsText(t, "Avg. volume (30D)")
-	ts.detailsText(t, "51.23M")
-	ts.detailsText(t, "48.90M")
+	v, a := ts.detailsText(t, "51.23\u202fM"), ts.detailsText(t, "48.90\u202fM")
+	right := ts.detailsRect().Max.X - detailsPad
+	if vol.Min.X != ts.detailsRect().Min.X+detailsPad || avg.Max.X != right || a.Max.X != right || v.Min.X != vol.Min.X || a.Min.Y != v.Min.Y || v.Min.Y != vol.Max.Y {
+		t.Errorf("Volume is at %v over %v, Avg. volume at %v over %v: want the average at the right edge %d", vol, v, avg, a, right)
+	}
+	bar := ts.watchlist.details.volumeBar
+	if bar.Dy() != 6 || bar.Min.Y != v.Max.Y+4 || bar.Min.X != vol.Min.X || bar.Max.X != right {
+		t.Errorf("the bar is at %v, the values end at %d", bar, v.Max.Y)
+	}
+	if got := detailsVolumeShare(117.29e6, 354.46e6); math.Abs(got-0.2486) > 0.0001 {
+		t.Errorf("the bar's share for 117.29 M of an average 354.46 M is %.4f, TradingView's is 0.2486", got)
+	}
+	if got := detailsVolumeShare(5, 0); got != 1 {
+		t.Errorf("without an average the share is %v", got)
+	}
 	ts.scrollDetailsTo(t, "Market cap")
-	cap := ts.detailsText(t, "Market cap")
+	ts.detailsText(t, "Market cap")
 	ts.detailsText(t, "2.94T")
 	ts.detailsText(t, "29.41")
-	if avg.Min.X <= vol.Min.X {
-		t.Errorf("Volume is at %v and Avg. volume at %v", vol, avg)
-	}
-	_ = cap
 }
 
 // scrollDetailsTo scrolls the details until text is in view.

@@ -98,6 +98,7 @@ type yahooChart struct {
 				CurrentTradingPeriod struct {
 					Regular struct {
 						Start *float64 `json:"start"`
+						End   *float64 `json:"end"`
 					} `json:"regular"`
 				} `json:"currentTradingPeriod"`
 			} `json:"meta"`
@@ -347,11 +348,45 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 	if s := r.Meta.CurrentTradingPeriod.Regular.Start; s != nil {
 		anchor = int64(*s)
 	}
+	var sessionEnd int64
+	if e := r.Meta.CurrentTradingPeriod.Regular.End; e != nil && anchor != 0 && int64(*e)-anchor < 23*3600+1800 {
+		// A period of about a whole day (forex and crypto: 00:00 to 23:59) has no close and no closing row:
+		// its last row is the forming bar. Futures' 23 hours have a close.
+		sessionEnd = int64(*e)
+	}
+	// local is a Unix time moved by its own date's offset in the exchange's zone, so that times of day
+	// compare across a change of the clocks.
+	local := func(u int64) int64 {
+		o := off
+		if zone != nil {
+			_, zo := time.Unix(u, 0).In(zone).Zone()
+			o = int64(zo)
+		}
+		return u + o
+	}
 	out := make([]series.Candle, 0, len(r.Timestamp))
 	var lastStamp float64
 	for i, ts := range r.Timestamp {
 		c, o := cell(q.Close, i), cell(q.Open, i)
 		t := int64(ts)
+		if !daily && !ext && i == len(r.Timestamp)-1 && c.ok && o.ok && sessionEnd != 0 &&
+			yahooClosingRow(local(t)-local(sessionEnd), o.v, cell(q.High, i), cell(q.Low, i), c.v, cell(q.Volume, i)) {
+			// The session's closing price, stamped at its end (yahooClosingRow). It is the close of the session's
+			// last bar when that bar is the last one here.
+			after := ((local(t)-local(sessionEnd))%86400 + 86400) % 86400
+			n := len(out)
+			if n == 0 || out[n-1].Time+secs >= t-after {
+				if n > 0 {
+					b := &out[n-1]
+					b.Close, b.High, b.Low = c.v, math.Max(b.High, c.v), math.Min(b.Low, c.v)
+				}
+				lastStamp = ts
+				continue
+			}
+			// The session's last bar had no trade (no row, or one without a price): the closing price is that
+			// bar, stamped a second before the end, and the bar before it keeps its own close.
+			t -= after + 1
+		}
 		var at int64
 		if daily {
 			o := off
@@ -392,6 +427,25 @@ func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, m
 		}
 	}
 	return out, missing, partial, nil
+}
+
+// yahooClosingRow is whether a chart's last row, of bars within the day, is the closing price and no bar:
+// after the close Yahoo ends such a chart with a row stamped at the regular session's end (or a second
+// after it) that has the closing price as its open, high, low and close, and no volume. sinceEnd is the
+// row's stamp less the end of the trading period the reply names, both in the exchange's local time, each at
+// its own date's offset: that period is the next day's once that day has come, and of the request's half of
+// the year, so only the time of day counts. A row within the session isn't one, however flat: an index has no
+// volume in any bar. Nor is any row of a chart with extended trading hours, which goes on after the close:
+// there a flat row at 16:00 without volume is the post-market's first bar. Nor of a market that trades around
+// the clock, whose period has no end to stamp a row at (the caller leaves those out).
+func yahooClosingRow(sinceEnd int64, open float64, high, low optNum, close float64, volume optNum) bool {
+	if open != close || high.ok && high.v != close || low.ok && low.v != close {
+		return false
+	}
+	if volume.ok && !math.IsNaN(volume.v) && volume.v != 0 {
+		return false
+	}
+	return (sinceEnd%86400+86400)%86400 < 60
 }
 
 // joinLiveBar makes the one bar of a period of the two Yahoo sends for the weekly or monthly bars of its

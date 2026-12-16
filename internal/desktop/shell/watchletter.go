@@ -24,9 +24,10 @@ var wlLetterColour = theme.Hex("#ff9800")
 
 const (
 	wlLetterStyle = kit.TenBold
-	// The letter is wlLetterGap after the symbol, its top wlLetterRise over the top of the symbol's letters:
-	// tradingview.com raises it like an exponent. Neither was measured (P).
-	wlLetterGap  = 3
+	// The letter is wlLetterGap after the symbol, 4 as measured on TradingView Desktop (47.4), its top
+	// wlLetterRise over the top of the symbol's letters: tradingview.com raises it like an exponent, by how
+	// much wasn't measured (P).
+	wlLetterGap  = 4
 	wlLetterRise = 1
 )
 
