@@ -102,3 +102,35 @@ func TestReplacingAStrategyReplacesItsMarks(t *testing.T) {
 		t.Errorf("removed, the strategy has %d marks and its report is %v", n, ts.slot.strat.run)
 	}
 }
+
+// Another symbol on the chart: the first symbol's report and its marks go at once, before the new bars'
+// run has ended, so no trade of one symbol is drawn on another's bars.
+func TestAnotherSymbolDropsTheReportAtOnce(t *testing.T) {
+	quiet(t)
+	one, two := wavyBars(400, testStart.Add(-30*time.Minute)), wavyBars(350, testStart.Add(-30*time.Minute))
+	ts := strategyShell(t, strategyPane("EMA cross (9/21)", exampleJSON(t, "EMA cross (9/21)")), withBars(one))
+	owner := "strategy:EMA cross (9/21)"
+	if len(ts.chart.TradeMarks(owner)) == 0 {
+		t.Fatal("the strategy has no marks")
+	}
+	gate := make(chan struct{})
+	strategyGate = gate
+	t.Cleanup(func() { strategyGate = nil })
+	ts.data.setBars(two)
+	ts.setSymbol("B:TWO")
+	waitForAll(t, ts)
+	ts.w.Frame()
+	ts.w.Frame()
+	if d := ts.chart.Data(); d.Symbol != "B:TWO" || len(d.Bars) != 350 {
+		t.Fatalf("the chart shows %s with %d bars", d.Symbol, len(d.Bars))
+	}
+	if ts.slot.strat.run != nil || len(ts.chart.TradeMarks(owner)) != 0 {
+		t.Errorf("on the new symbol, before its run ended, the report is %v and the chart has %d marks", ts.slot.strat.run, len(ts.chart.TradeMarks(owner)))
+	}
+	close(gate)
+	strategyGate = nil
+	waitForStrategy(t, ts)
+	if run := ts.slot.strat.run; run == nil || run.Symbol != "B:TWO" || len(run.Bars) != 350 || len(ts.chart.TradeMarks(owner)) != 2*len(run.Result.Trades) {
+		t.Errorf("the new symbol's report is %+v", run)
+	}
+}

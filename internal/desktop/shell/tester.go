@@ -16,6 +16,7 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/state"
 )
 
 // The Strategy Tester: a tab of the bottom panel, in the strip while the active chart has a strategy and
@@ -198,7 +199,11 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 
 	// The head.
 	name := strategyName(ind)
-	if key := name + "\x00" + strconv.FormatUint(s.picker.srcVersion, 10) + "\x00" + strconv.Itoa(len(s.savedStrategies().Keys())); key != t.menuFor || len(t.menu) == 0 {
+	// The menu is made again when the saved strategies change: by their bytes' length, which a frame reads
+	// without decoding them.
+	stamp := 0
+	s.cfg.State.View(func(st *state.State) { stamp = len(st.Strategies) })
+	if key := name + "\x00" + strconv.FormatUint(s.picker.srcVersion, 10) + "\x00" + strconv.Itoa(stamp); key != t.menuFor || len(t.menu) == 0 {
 		t.menuFor, t.menu = key, s.strategyChoices(name)
 		t.strategy.Options = t.strategy.Options[:0]
 		for _, c := range t.menu {

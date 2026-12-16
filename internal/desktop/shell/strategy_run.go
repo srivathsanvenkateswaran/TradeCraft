@@ -133,9 +133,14 @@ func (s *Shell) takeStrategy(sl *slot, ind state.Indicator, has bool) {
 		}
 		return
 	}
-	if run := st.run; run != nil && (run.key.uid != *ind.UID || run.key.id != *ind.ID) {
-		st.run = nil // another strategy's report
-		st.ver++
+	if run := st.run; run != nil {
+		// Another strategy's report, or another symbol's or interval's: its trades aren't these bars'.
+		d := s.chart.Data()
+		other := d != nil && (d.Symbol != "" && d.Symbol != run.key.symbol || d.Tf != "" && d.Tf != run.key.tf)
+		if run.key.uid != *ind.UID || run.key.id != *ind.ID || other {
+			st.run = nil
+			st.ver++
+		}
 	}
 	r, ok := st.runs.Take()
 	if !ok || r.Val == nil {
