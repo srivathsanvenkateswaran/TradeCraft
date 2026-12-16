@@ -706,7 +706,7 @@ func (p *page) layoutCard(gtx layout.Context, m image.Rectangle) {
 			sizeName = s.name
 		}
 	}
-	stats := [][2]string{{price, "Price"}, {pages.Amount(tile.Size), sizeName}, {change, p.kind.change}}
+	stats := [][2]string{{price, "Price"}, {pages.Money(tile.Size), sizeName}, {change, p.kind.change}}
 	top := (h - big - small) / 2
 	for _, s := range stats {
 		t := op.Offset(image.Pt(x, top)).Push(gtx.Ops)

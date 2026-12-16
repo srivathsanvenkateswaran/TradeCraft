@@ -159,6 +159,12 @@ func TestTheColourScale(t *testing.T) {
 			t.Errorf("%+.1f%% is %s in the light theme, want %s", change, got, want)
 		}
 	}
+	// The dark theme's are tradingview.com's too, read from its legend on 16 Dec 2026.
+	for change, want := range map[float64]string{-3: "#f23645", -2: "#b22833", -1: "#801922", 0: "#303030", 1: "#1a3326", 2: "#056636", 3: "#089950"} {
+		if got := hex(colorFor(change, true)); got != want {
+			t.Errorf("%+.1f%% is %s in the dark theme, want %s", change, got, want)
+		}
+	}
 	// The dark theme has seven steps of its own, and the same ones for the same changes.
 	seen := map[string]bool{}
 	for _, change := range []float64{-3, -2, -1, 0, 1, 2, 3} {

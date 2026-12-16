@@ -98,7 +98,9 @@ func scrCellText(th theme.Tokens, c market.Column, v float64) (string, color.NRG
 		}
 		return word, th.Text
 	}
-	return pages.Amount(v), th.Text
+	// tradingview.com's screener writes a volume and a market cap as its legend writes a volume, "8.89 M",
+	// "4.74 T", "430.43 K", and a plain figure with two decimals, "0.24" (measurements 48).
+	return pages.Money(v), th.Text
 }
 
 // scrSortRows puts rows in the order the source gives them for a sort by column: the largest first with
