@@ -21,6 +21,7 @@ type events struct {
 	state      func(state.Change) // a "state" event of somebody else's: who changed which keys, and which layouts
 	indicators func()             // an "indicators" event
 	sources    func()             // a "sources" event: a key, or a daily login, changed on the server
+	alert      func(data []byte)  // an "alert" event: a fired alert's log entry; nil drops them
 	opened     func()             // the stream is open: at the start, and after every time it broke
 
 	// client is the page's id, which the stream is opened with so that the server can send it the live
@@ -141,6 +142,11 @@ func (e events) listenWith(q *liveQueue) {
 	on("sources", func(js.Value) {
 		if e.sources != nil {
 			go e.sources()
+		}
+	})
+	on("alert", func(ev js.Value) {
+		if e.alert != nil {
+			go e.alert([]byte(ev.Get("data").String()))
 		}
 	})
 	on("error", func(js.Value) {

@@ -3499,6 +3499,42 @@ and benchmark tables.
 
 ---
 
+## 39. Alerts in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 8, 2026-12-16)
+
+The alerts' pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and section
+[A4] (TM2, the Create alert dialog, the Alerts list, a toast and the lines, signed in) hasn't been measured. What it puts on
+screen follows the sections above where they have a number (2 for the header's button, 10 for the menus' rows, 12 for `⌥A`,
+23.7 for Settings › Alerts, 32.2 for the Alerts page's head, tabs, buttons, empty text and menus, 32.15 for the double click,
+34 for what the help pages say), and these proposals where they don't. Each is (P) in the code's comments. Names are
+TradingView's; the sentences are TradeCraft's; the two icons (a bell with a plus for Alert, a bell for the rail) are our own.
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The Create alert dialog | The kit's dialog, 460 wide, no scrim, titled "Create alert on X" or "Edit alert on X", with the tabs Settings and Notifications and the foot's Cancel and Create (Save for an edit). Rows with a label column of 112 and controls 34 high | the overview's proposal; the indicator settings' form (8.3) |
+| Settings' rows | Condition (the left side's select, the operator's select, then "Value" with a number field, or another side's select); Trigger; Expiration; Alert name; Message, with a line under it that names `{{ticker}}`, `{{close}}` and `{{time}}` | help pages; the order is ours |
+| A channel operator | two number fields under the small labels "Upper bound" and "Lower bound" | help ("Entering Channel") |
+| A moving operator | "Value" and "Bars" fields, the bars 10 at first; the interval shows beside the trigger, which stays a price alert's two when the left side is the price (the engine's rule) | help; the engine |
+| The operators' order | Crossing, Crossing Up, Crossing Down, Greater Than, Less Than, the four channel ones, Moving Up, Moving Down, Moving Up %, Moving Down % | help, P until TM2 |
+| A seed from the chart, a drawing, an indicator | "Crossing"; the price on the scale's tick; an indicator's first output against the price; a compare's close against a value | overview decision 6; not seen |
+| Several conditions | each a button 34 high with its condition in words and an × beside it; the controls of the one picked under them; "Add condition" under those, gone at five | help ("Multi-condition alerts") says a button with a preview, not its look |
+| An alert with Any of its conditions | a line under the condition says so; no control changes it | overview decision 7 |
+| Expiration | a select, "Open-ended alert" first and chosen, then "On a date"; a date is a button with the date, a time field and, opened by the button, the kit's calendar in the dialog; a date starts a month from now. A watchlist alert has only the date, empty at first, and no value to start from | 34.1, 34.2; the look is ours |
+| The earnings form | EPS or Revenue, then Published, Beats estimates by, Misses estimates by, Greater than, Less than, a number (1 % at first for a beat or a miss); expiry Next report or Open-ended alert; a line with the last report's actual and estimate. No trigger, no Add condition | 34.3; the look is ours |
+| A financial figure | the eleven valuation metrics at the end of the left side's list, for a stock, with a period select beside it: TTM, FQ, FY | 34.3; the period's control is ours |
+| Notifications | checkboxes Notify in app, Show toast notification, Play sound (with a sound select and seconds, the first sound for 2 s), a Webhook URL field, Send plain text; in app and toast on at first | overview decision 9 |
+| A server's refusal | in the down colour under the row it is about (by its words: webhook, expiry, message, trigger, condition), else over the foot; the dialog stays open on that row's tab | ours |
+| The Alerts page's rows | 56 high, 16 in: the ticker (or the watchlist's name) 14 semi-bold, the state at its right in 12 (Active in the up colour; Stopped, Triggered, Expired, Turned off in the muted one), and under them the alert's name, else its message, else its conditions in words, 13 muted | not seen: needs an account |
+| The selected tab of the page's control | #464646 with white text (31.8) in the dark theme; the panel's white with black text in the light one | 31.8 measured dark only |
+| A row's menu | a right click: Edit, Pause or Restart, Clone, Remove, 200 wide. A click shows the symbol on the chart; a double click edits (32.15) | not seen |
+| The page's buttons | Create Alert (a plus), the sort button (an arrow) and Options (three dots) as measured in 32.2; Search isn't built. Options has the three actions on all, SHOW ALERTS with its counts and Alerts settings…; the filters by symbol, interval and type and CUSTOMIZE LIST aren't built. The log's Options has Download log as CSV; Clear log isn't built (the engine has no such request) | 32.2 |
+| A log row | as an alert's row: the ticker, the time at its right as "4 Jan 2026 15:30" in the chart's zone, the event's text under them | not seen |
+| An alert line | the chart's price line (section 37) in the alert colour of Settings › Alerts, #ff9800 until one is picked, dashed 4 on and 4 off, with the alert's name or its condition in the box (32 characters at most) and the price as the tag. A stopped alert's, with Only active alerts off, at half the opacity. A click on it opens the alert; a drag moves it and is no undo entry. A chart in replay keeps its lines | not seen: needs an account |
+| A toast | the kit's toast with an amber edge: the alert's name (else the ticker) 13 semi-bold, what fired, the time as 15:04:05 in 12 muted, and an × at the top right; 10 s, or until closed with Automatically hide toasts off; a press shows the log. At most 5 show, over them a line "+N more" (our words) | 1.4 ("Toast: not seen") |
+| A burst | fires within 300 ms of the first are one sound, the first's, and one system notification: "N alerts fired: <the first's text>, and N−1 more" (our words) | overview, Review Focus |
+| Settings › Alerts | the four rows as measured (23.7); the colour's button beside Alert lines; a slider 140 wide beside Alert volume, at 80 until set, the box off being a volume of 0 | 23.7; the slider and the 80 are ours |
+| The drawing's "Add alert…" | in the drawing's menu between Sync and Settings…, between lines; in the selected drawing's toolbar a bell between Settings and Lock, on the six tools that take an alert | not seen (M2) |
+| An indicator's and a compare's More | "Add alert on <name>…" under the indicator's row for the layout; the compare's More opens a menu 260 wide with that one row | not seen |
+
 ## 40. Settings › Data and freshness on screen (stage 4's PR 12, 2026-12-16)
 
 This pull request measured nothing: its worker was not to use TradingView's apps or the owner's account. Settings › Data

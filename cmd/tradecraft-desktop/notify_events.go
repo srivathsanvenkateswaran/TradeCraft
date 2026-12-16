@@ -4,23 +4,31 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/paper"
 	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/state"
 )
 
 // The desktop process tells about each alert fire and each paper execution once, whatever windows are
-// open (overview, decision 9): the system's notification, the sound at the alert volume, and a toast in
-// the window that has the keyboard. A shell notifies about nothing itself, so three tabs on one alert are
-// one notification. /api/health says "notifies": true while this runs, and a page on this machine then
-// leaves it to the process.
+// open (overview, decision 9): the system's notification and the sound at the alert volume, and for a
+// fill a toast in the window that has the keyboard. A shell plays and sends nothing itself, so three tabs
+// on one alert are one notification; a fired alert's toast is each shell's own, in its shown tab (shell,
+// alerttoast.go). Alerts that fire together, a watchlist's at the open, are one sound and one
+// notification that sums them. /api/health says "notifies": true while this runs, and a page on this
+// machine then leaves it to the process.
 
 // notifiedMost is how many event ids are remembered, to tell an event that comes twice.
 const notifiedMost = 1024
+
+// alertBurst is how long the process waits after a fire for the others of its burst, before it tells of
+// them together (P).
+const alertBurst = 300 * time.Millisecond
 
 // eventNotifier notifies once per event id.
 type eventNotifier struct {
@@ -28,12 +36,15 @@ type eventNotifier struct {
 	settings func() state.AlertSettings
 	// soundOf is the sound an alert asks for, how long, and whether the alert is known: its notify block.
 	soundOf func(alertID string) (name string, secs float64, ok bool)
-	toast   func(text string, kind kit.ToastKind) // nil shows none
+	toast   func(text string, kind kit.ToastKind) // a fill's; nil shows none
+	// after runs f once d has passed: time.AfterFunc, and the tests' own.
+	after func(d time.Duration, f func())
 
 	mu      sync.Mutex
 	seen    map[string]bool
 	order   []string
 	stopped bool
+	burst   []firedAlert // the fires waiting to be told of together
 
 	// work is what goes to the sink, done one after the other on the notifier's own goroutine: the paper
 	// engine announces a fill with its lock held and the alert checker fires on its own goroutine, and a
@@ -42,12 +53,16 @@ type eventNotifier struct {
 	quit chan struct{}
 }
 
+// firedAlert is a fire that waits for its burst's end.
+type firedAlert struct{ alertID, text string }
+
 // notifyQueue is how many notifications and sounds wait for a slow system at most.
 const notifyQueue = 64
 
 func newEventNotifier(sink notifierSink, settings func() state.AlertSettings, soundOf func(string) (string, float64, bool), toast func(string, kit.ToastKind)) *eventNotifier {
 	n := &eventNotifier{sink: sink, settings: settings, soundOf: soundOf, toast: toast, seen: map[string]bool{},
-		work: make(chan func(), notifyQueue), quit: make(chan struct{})}
+		work: make(chan func(), notifyQueue), quit: make(chan struct{}),
+		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }}
 	go func() {
 		for {
 			select {
@@ -98,12 +113,13 @@ func (n *eventNotifier) first(id string) bool {
 	return true
 }
 
-// volume is the alert volume of Settings › Alerts as a factor: 0 to 100 there, all of it when unset.
+// volume is the alert volume of Settings › Alerts as a factor: 0 to 100 there, and the dialog's start
+// value while the settings have none.
 func (n *eventNotifier) volume() float64 {
 	if v := n.settings().Volume; v != nil {
 		return min(max(*v/100, 0), 1)
 	}
-	return 1
+	return shell.DefaultAlertVolume / 100.0
 }
 
 // sound is name as the sink has it, whatever its letters' case; "" for one it doesn't have.
@@ -116,23 +132,50 @@ func (n *eventNotifier) sound(name string) string {
 	return ""
 }
 
-// alert tells about a fired alert's log entry.
+// alert takes a fired alert's log entry. It is told of alertBurst later, with the fires that came
+// meanwhile: one sound, the first's that has one, and one notification, which says how many they are.
 func (n *eventNotifier) alert(event *backtest.Object) {
 	id := backtest.String(backtest.Prop(event, "id"))
 	if id == "" || !n.first("alert:"+id) {
 		return
 	}
-	text := backtest.String(backtest.Prop(event, "text"))
-	if name, secs, ok := n.soundOf(backtest.String(backtest.Prop(event, "alertId"))); ok {
-		if s := n.sound(name); s != "" {
-			volume := n.volume()
-			n.send(func() { n.sink.PlaySound(s, volume, secs) })
+	f := firedAlert{backtest.String(backtest.Prop(event, "alertId")), backtest.String(backtest.Prop(event, "text"))}
+	n.mu.Lock()
+	n.burst = append(n.burst, f)
+	first := len(n.burst) == 1
+	n.mu.Unlock()
+	if first {
+		n.after(alertBurst, n.tellBurst)
+	}
+}
+
+// tellBurst tells of the fires that waited.
+func (n *eventNotifier) tellBurst() {
+	n.mu.Lock()
+	fires := n.burst
+	n.burst = nil
+	stopped := n.stopped
+	n.mu.Unlock()
+	if stopped || len(fires) == 0 {
+		return
+	}
+	texts := make([]string, len(fires))
+	played := false
+	for i, f := range fires {
+		texts[i] = f.text
+		if played {
+			continue
+		}
+		if name, secs, ok := n.soundOf(f.alertID); ok {
+			if s := n.sound(name); s != "" {
+				volume := n.volume()
+				n.send(func() { n.sink.PlaySound(s, volume, secs) })
+				played = true
+			}
 		}
 	}
+	text := shell.BurstText(texts)
 	n.send(func() { n.sink.Notify("TradeCraft", text) })
-	if n.toast != nil {
-		n.toast(text, kit.Info)
-	}
 }
 
 // execution tells about a fill of the paper account.

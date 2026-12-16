@@ -100,6 +100,8 @@ func TestTheShellsIcons(t *testing.T) {
 		// The market item of the legend's status pill, one for each state (stage 4's Task T53).
 		"StatusOpen": StatusOpen, "StatusPre": StatusPre, "StatusPost": StatusPost, "StatusClosed": StatusClosed,
 		"StatusHoliday": StatusHoliday,
+		// The header's Alert button and a drawing's Add alert, and the rail's Alerts (stage 4's Tasks T33, T34).
+		"Alert": Alert, "RailAlerts": RailAlerts,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

@@ -84,6 +84,7 @@ func regionsOf(gtx layout.Context, size image.Point, side int, rail bool, panel 
 // Status changes only in its Layout, and what the shell shows over it is read from Status after that.
 func (s *Shell) layoutRegions(gtx layout.Context) {
 	r := s.regions
+	s.alertsFrame(gtx) // the alerts' answers and fires, and each chart's alert lines (alertlines.go)
 	// The menus' clicks first: what they change shows in this frame's header and chart.
 	s.mainMenuEvents(gtx)
 	s.tfMenuEvents(gtx)
@@ -137,6 +138,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 		}
 		s.legendEvents()
 		s.legendExtraEvents()
+		s.alertLineEvents()
 		s.scaleEvents(gtx)
 		s.anchorEvents()
 		s.legendTooltip(gtx, s.rect.Min)

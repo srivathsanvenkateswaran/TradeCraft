@@ -51,6 +51,8 @@ type Client struct {
 	ClientID string
 
 	live pageLive
+	// alerts is the page's alerts, and who listens for the stream's "alert" events (alerts.go).
+	alerts Alerts
 }
 
 // get asks for path with the query q and decodes the answer into out.

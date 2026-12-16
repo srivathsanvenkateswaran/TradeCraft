@@ -457,7 +457,7 @@ func TestThePagesAltKeys(t *testing.T) {
 			got += string(r)
 		}
 	}
-	if want := "CFGHIJLPRTV"; got != want {
+	if want := "ACFGHIJLPRTV"; got != want { // A is Add alert's, which its file adds (addPageAlt)
 		t.Errorf("a page has %q with Alt, want %q", got, want)
 	}
 	for _, name := range []string{"", "/", "l", "1"} {
