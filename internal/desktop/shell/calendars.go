@@ -52,7 +52,7 @@ const (
 	calBadge    = 22 // the next event's badge: 22 high, radius 6, white on #f23645 (32.6)
 	calMark     = 18 // the importance mark (32.6)
 	calTitles   = 28 // the columns' titles over a table (P)
-	calSymbol   = 110
+	calSymbol   = 80 // the symbol's column at least (P)
 )
 
 // calHigh is a high importance mark's colour, calNext the next event's badge's, and the day heads' fills
@@ -525,8 +525,8 @@ func (s *Shell) layoutCalendars(gtx layout.Context) layout.Dimensions {
 		// The columns' titles, right-aligned over their figures.
 		for i, col := range cols {
 			lo, hi := calColSpan(gtx, size.X-2*x, len(cols), i)
-			w := th.Measure(gtx, col.title, kit.Small).X
-			calText(gtx, th, x+max(lo, hi-w), y+dp(6), col.title, kit.Small, th.Muted)
+			w := th.Measure(gtx, col.title, kit.Tiny).X
+			calText(gtx, th, x+max(lo, hi-w), y+dp(7), col.title, kit.Tiny, th.Muted)
 		}
 		y += dp(calTitles)
 	}
@@ -570,7 +570,7 @@ func (s *Shell) calNote(gtx layout.Context, x, y, width int, m market.Missing) i
 
 // calColSpan is where column i of n is in a row of width px: after the symbol's column, in equal parts.
 func calColSpan(gtx layout.Context, width, n, i int) (lo, hi int) {
-	sym := max(gtx.Dp(calSymbol), width-n*gtx.Dp(100))
+	sym := max(gtx.Dp(calSymbol), width-n*gtx.Dp(104))
 	each := max(0, width-sym) / max(n, 1)
 	return sym + i*each, sym + (i+1)*each
 }
