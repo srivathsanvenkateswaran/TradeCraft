@@ -111,3 +111,11 @@ var replayStepHooks []func(s *Shell, sl *slot, bar series.Candle)
 func addReplayStepHook(fn func(s *Shell, sl *slot, bar series.Candle)) {
 	replayStepHooks = append(replayStepHooks, fn)
 }
+
+// onClose has stop run when the shell closes: every shell takes AlertsData.Fired and TradingData.Changed
+// for itself in its init, and gives their stops here. It is for the goroutine that lays the shell out.
+func (s *Shell) onClose(stop func()) {
+	if stop != nil {
+		s.closers = append(s.closers, stop)
+	}
+}

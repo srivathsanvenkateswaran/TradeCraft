@@ -437,6 +437,16 @@ func TestAStudyKindRunsItsStudies(t *testing.T) {
 	if len(ts.shown.Indicators) != 2 {
 		t.Errorf("the state has %d indicators, want both kept", len(ts.shown.Indicators))
 	}
+	// The kind's own dialog opens in the indicator settings' place when it says so.
+	dialogs := 0
+	studyKinds.rows[len(studyKinds.rows)-1].v.Dialog = func(_ *Shell, sl *slot, key string) bool {
+		dialogs++
+		return sl == ts.slot && key == "k1"
+	}
+	ts.openSettings("k1")
+	if dialogs != 1 || ts.settings.open {
+		t.Errorf("the kind's dialog was asked %d times and the indicator settings are open %v", dialogs, ts.settings.open)
+	}
 	if k, ok := studyKindOf("test:other"); !ok || k.Prefix != "test:" {
 		t.Error("studyKindOf doesn't find the kind by its prefix")
 	}
@@ -635,6 +645,14 @@ func TestShellInitsRunPerShell(t *testing.T) {
 			t.Error("a shell has no header item")
 		}
 		ts.w.Press("J", key.ModAlt)
+	}
+	// What an init started for a shell stops when that shell closes.
+	stops := 0
+	a.onClose(func() { stops++ })
+	a.Close()
+	a.Close()
+	if stops != 1 {
+		t.Errorf("a closer ran %d times", stops)
 	}
 	if keyed[a.Shell] != 1 || keyed[b.Shell] != 1 {
 		t.Errorf("the key ran %d and %d times", keyed[a.Shell], keyed[b.Shell])

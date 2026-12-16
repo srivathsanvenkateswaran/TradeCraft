@@ -257,6 +257,9 @@ type Shell struct {
 	link linked    // link.go
 
 	closeOnce sync.Once
+	// closers end what stage 4's files started for this shell: its subscriptions to the process's alert
+	// fires and account changes (onClose).
+	closers []func()
 }
 
 // pinchStep is one Pinch call.
@@ -534,6 +537,9 @@ func (s *Shell) Close() {
 		if s.link.leave != nil {
 			s.linkCrossGone()
 			s.link.leave()
+		}
+		for _, stop := range s.closers {
+			stop()
 		}
 		s.keepOpenText()
 		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load

@@ -232,6 +232,12 @@ func (s *Shell) openSettings(uid string) {
 	if i < 0 || s.shown.Indicators[i].ID == nil {
 		return
 	}
+	// A study of a registered kind may have a dialog of its own (shellinit.go): a strategy's.
+	if k, ok := studyKindOf(*s.shown.Indicators[i].ID); ok {
+		if k.Dialog != nil && k.Dialog(s, s.slot, uid) {
+			return
+		}
+	}
 	def, ok := s.indicatorDef(*s.shown.Indicators[i].ID)
 	if !ok {
 		return
