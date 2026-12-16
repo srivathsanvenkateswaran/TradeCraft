@@ -260,6 +260,9 @@ type Shell struct {
 	// closers end what stage 4's files started for this shell: its subscriptions to the process's alert
 	// fires and account changes (onClose).
 	closers []func()
+	// tester is the Strategy Tester's tab of the bottom panel, which shows the active chart's strategy
+	// (tester.go).
+	tester testerTab
 }
 
 // pinchStep is one Pinch call.
