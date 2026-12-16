@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -81,10 +82,26 @@ func TestExtendedHoursShadeTheBarsOutsideTheSession(t *testing.T) {
 	if len(shade) != len(bars) {
 		t.Fatalf("%d bars are marked, the chart has %d", len(shade), len(bars))
 	}
+	// The bars before the open are the pre-market's and those from the close on the post-market's, which
+	// tradingview.com shades in two colours.
 	for i, b := range bars {
-		if shade[i] == inSession(b) {
-			t.Fatalf("the bar of %s is shaded %v, in the session %v", time.Unix(b.Time, 0).UTC().Format(time.DateTime), shade[i], inSession(b))
+		at := time.Unix(b.Time, 0).UTC()
+		want := chart.InSession
+		switch m := at.Hour()*60 + at.Minute(); {
+		case inSession(b):
+		case at.Day() == 2 && m < 14*60+30:
+			want = chart.PreMarket
+		case at.Day() == 2:
+			want = chart.PostMarket
+		default:
+			continue // another day's bars: before or after, by that day's session
 		}
+		if shade[i] != want {
+			t.Fatalf("the bar of %s is marked %v, want %v", at.Format(time.DateTime), shade[i], want)
+		}
+	}
+	if !slices.Contains(shade, chart.PreMarket) || !slices.Contains(shade, chart.PostMarket) {
+		t.Fatalf("the marks have no pre-market or no post-market bar: %v", shade)
 	}
 	ts.setExtended(false)
 	waitCompares(t, ts)
@@ -226,7 +243,7 @@ func TestSettingsExtendedTradingHours(t *testing.T) {
 	if writes != 1 || ts.setting(t, "extendedHours") != "true" || len(asks) != 2 || !asks[1].Ext {
 		t.Fatalf("after Ok: %d writes, settings.extendedHours %q, loads %+v", writes, ts.setting(t, "extendedHours"), asks)
 	}
-	if !slices.Contains(ts.chart.SessionShade(), true) {
+	if !slices.ContainsFunc(ts.chart.SessionShade(), func(p chart.SessionPart) bool { return p != chart.InSession }) {
 		t.Error("no bar is shaded after Ok")
 	}
 }
