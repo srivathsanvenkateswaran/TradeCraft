@@ -97,6 +97,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"PanelSplit": PanelSplit, "PanelOverlay": PanelOverlay, "PanelCollapse": PanelCollapse,
 		// The header's Alert button and a drawing's Add alert, and the rail's Alerts (stage 4's Tasks T33, T34).
 		"Alert": Alert, "RailAlerts": RailAlerts,
+		// Settings › Trading's side tab (stage 4's Task T39).
+		"Trade": Trade,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

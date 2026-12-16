@@ -1,0 +1,701 @@
+package shell
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"image"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/paper"
+)
+
+// The order ticket: a panel at the chart's right (measurements 37, decision 3), which gives it the room. It
+// is the shell's own and for a symbol: it stays when the chart it was opened from changes symbol. One
+// opened for a chart that replays is the replay account's and goes with that chart (replaytrading.go).
+//
+// TradingView's ticket needs an account and wasn't measured, so its look is a proposal (P) in the kit's
+// sizes: 300 wide; the symbol and the account's name; Sell and Buy with the last price; a tab for each
+// order type; the prices and the quantity in units; take profit and stop loss in price, ticks, money or
+// percent; what the order is worth and its commission; and the button that sends it.
+//
+// The ticket never fills anything: its button is one Place, or one Modify for a ticket opened on a working
+// order. Each new order gets a client id once; a Place that times out is sent again with the same id, so
+// the engine makes one order of it, and the button is off until the answer.
+
+// The ticket's lengths in dp (P).
+const (
+	ticketWidth unit.Dp = 300
+	ticketGap   unit.Dp = 4 // the page colour between the chart and the ticket, as between every two regions
+	ticketPad   unit.Dp = 12
+	ticketHead  unit.Dp = 48
+	ticketSide  unit.Dp = 44
+	ticketRow   unit.Dp = 10 // between two rows
+)
+
+// The units a bracket is entered in, as the ticket's select lists them.
+const (
+	unitPrice = iota
+	unitTicks
+	unitMoney
+	unitPercent
+)
+
+var bracketUnits = []string{"Price", "Ticks", "Money", "%"}
+
+// ticketTypes is the ticket's tabs, in order.
+var ticketTypes = []paper.OrderType{paper.Market, paper.Limit, paper.Stop, paper.StopLimit}
+
+// ticketTimeout is how long a Place or a Modify may take before the ticket sends it again, and ticketTries
+// how often it is sent at most.
+var ticketTimeout = 10 * time.Second
+
+const ticketTries = 3
+
+// The ticket's names (ours).
+const (
+	ticketClose  = "Close order ticket"
+	modifyLabel  = "Modify order"
+	replayName   = "Replay Trading"
+	labelLimit   = "Limit price"
+	labelStop    = "Stop price"
+	labelQty     = "Units"
+	labelTP      = "Take profit"
+	labelSL      = "Stop loss"
+	labelValue   = "Order value"
+	labelFee     = "Commission"
+	labelLast    = "Market price"
+	labelBracket = "Brackets in"
+)
+
+// orderTicket is what a shell keeps of its ticket.
+type orderTicket struct {
+	open   bool
+	symbol string
+	side   paper.Side
+	modify string // the working order the ticket changes, "" for a new one
+	was    paper.Order
+	replay bool   // the replay account's
+	slotID uint64 // the chart a replay ticket was opened for
+
+	tabs             kit.Tabs
+	qty, price, stop kit.TextField
+	tpOn, slOn       kit.Checkbox
+	tp, sl           kit.TextField
+	unit             kit.Select
+	sellBtn, buyBtn  kit.Area
+	submit, closeBtn kit.Button
+
+	cid     string // the client id of the order being entered, made at its first send
+	sending bool
+	refused string
+	rect    image.Rectangle // where the ticket was drawn last, in px of the window; empty while closed
+}
+
+func init() {
+	onSlotDialogsClose(func(s *Shell, sl *slot) {
+		if !s.hasTrading() {
+			return
+		}
+		// A replay ticket is its chart's.
+		if tk := &s.tradingOf().ticket; tk.open && tk.replay && tk.slotID == sl.id {
+			s.closeTicket()
+		}
+	})
+}
+
+// init sets the ticket's widgets up, once.
+func (tk *orderTicket) init() {
+	if tk.tabs.Labels != nil {
+		return
+	}
+	for _, t := range ticketTypes {
+		tk.tabs.Labels = append(tk.tabs.Labels, orderTypeName(t))
+	}
+	for _, f := range []*kit.TextField{&tk.qty, &tk.price, &tk.stop, &tk.tp, &tk.sl} {
+		f.Numeric = true
+	}
+	tk.tpOn, tk.slOn = kit.Checkbox{Label: labelTP}, kit.Checkbox{Label: labelSL}
+	tk.unit = kit.Select{Options: bracketUnits, Kind: kit.Plain, Size: kit.Compact}
+	tk.submit = kit.Button{Kind: kit.Primary}
+	tk.closeBtn = kit.Button{Kind: kit.Ghost, Icon: icons.Close, Tip: kit.Tip{Name: ticketClose}}
+}
+
+// orderType is the type of the tab that shows.
+func (tk *orderTicket) orderType() paper.OrderType {
+	return ticketTypes[min(max(tk.tabs.Selected, 0), len(ticketTypes)-1)]
+}
+
+func (tk *orderTicket) setType(t paper.OrderType) {
+	for i, x := range ticketTypes {
+		if x == t {
+			tk.tabs.Selected = i
+		}
+	}
+}
+
+// replaySlot is the chart a new ticket for symbol trades the replay account on: the active chart when it
+// replays and shows the symbol, else any chart that does. nil is the live account.
+func (s *Shell) replaySlot(symbol string) *slot {
+	if !s.rp.has {
+		return nil
+	}
+	if sl := s.cur(); s.replaying(sl) && sl.shown.Symbol == symbol {
+		return sl
+	}
+	for _, sl := range s.slots {
+		if s.replaying(sl) && sl.shown.Symbol == symbol {
+			return sl
+		}
+	}
+	return nil
+}
+
+// ticketLast is the last price the ticket's symbol trades at: the replay's for a replay ticket.
+func (s *Shell) ticketLast() (float64, bool) {
+	tk := &s.tradingOf().ticket
+	if tk.replay {
+		return s.replayPrice(tk.symbol)
+	}
+	return s.tradingPrice(tk.symbol)
+}
+
+// openTicket opens the ticket for symbol on side with the type's tab, at price for a type that has one
+// (0 is the last price). modify is the id of the working order it changes, "" for a new order.
+func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, price float64, modify string) {
+	if !s.hasTrading() || symbol == "" {
+		return
+	}
+	tk := &s.tradingOf().ticket
+	tk.init()
+	tk.open, tk.symbol, tk.side, tk.modify, tk.was = true, symbol, side, modify, paper.Order{}
+	tk.cid, tk.sending, tk.refused = "", false, ""
+	tk.replay, tk.slotID = false, 0
+	if sl := s.replaySlot(symbol); sl != nil {
+		tk.replay, tk.slotID = true, sl.id
+	}
+	tk.setType(typ)
+	if !(price > 0) {
+		price, _ = s.ticketLast()
+	}
+	text := ""
+	if price > 0 {
+		text = s.priceText(symbol, price)
+	}
+	tk.price.SetText(text)
+	tk.stop.SetText(text)
+	if strings.TrimSpace(tk.qty.Text()) == "" {
+		tk.qty.SetText("1")
+	}
+	tk.tpOn.Value, tk.slOn.Value = false, false
+	tk.tp.SetText("")
+	tk.sl.SetText("")
+	s.cfg.Wake()
+}
+
+// openTicketOn opens the ticket on a working order, to change it.
+func (s *Shell) openTicketOn(o paper.Order) {
+	price := 0.0
+	if o.Price != nil {
+		price = *o.Price
+	}
+	s.openTicket(o.Symbol, o.Side, o.Type, price, o.ID)
+	tk := &s.tradingOf().ticket
+	if !tk.open {
+		return
+	}
+	tk.was = o
+	tk.qty.SetText(qtyText(o.Qty))
+	if o.StopPrice != nil {
+		tk.stop.SetText(s.priceText(o.Symbol, *o.StopPrice))
+	}
+}
+
+// openTicketWith opens the ticket for a limit order with a take profit and a stop loss as prices: a Long
+// or Short position tool's levels.
+func (s *Shell) openTicketWith(symbol string, side paper.Side, entry, target, stop float64) {
+	s.openTicket(symbol, side, paper.Limit, entry, "")
+	tk := &s.tradingOf().ticket
+	if !tk.open {
+		return
+	}
+	tk.unit.Value = unitPrice
+	tk.tpOn.Value, tk.slOn.Value = true, true
+	tk.tp.SetText(s.priceText(symbol, target))
+	tk.sl.SetText(s.priceText(symbol, stop))
+}
+
+// closeTicket closes the ticket and gives the chart its room back.
+func (s *Shell) closeTicket() {
+	tk := &s.tradingOf().ticket
+	tk.open, tk.sending, tk.rect = false, false, image.Rectangle{}
+	s.cfg.Wake()
+}
+
+// toggleTicket is ⇧T: the ticket for the active chart's symbol, or closed.
+func (s *Shell) toggleTicket() {
+	if tk := &s.tradingOf().ticket; tk.open {
+		s.closeTicket()
+		return
+	}
+	s.openTicket(s.cur().shown.Symbol, paper.Buy, paper.Market, 0, "")
+}
+
+// bracketPrice is the price of a take profit or a stop loss that was entered as value in unit, for an
+// order on side at entry: a price as it is, ticks of tick, money over the order's qty, or percent of the
+// entry, each on the side of the entry that gains (a take profit) or loses (a stop loss).
+func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64, unit int, tick, qty float64) float64 {
+	dir := 1.0
+	if (side == paper.Sell) == takeProfit {
+		dir = -1
+	}
+	var p float64
+	switch unit {
+	case unitTicks:
+		p = entry + dir*value*tick
+	case unitMoney:
+		if !(qty > 0) {
+			return math.NaN()
+		}
+		p = entry + dir*value/qty
+	case unitPercent:
+		p = entry * (1 + dir*value/100)
+	default:
+		return value
+	}
+	return math.Round(p*1e10) / 1e10
+}
+
+// ticketNumber is the number in f, and whether it is one.
+func ticketNumber(f *kit.TextField) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(f.Text()), 64)
+	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// ticketEntry is the price the ticket's order would fill at, for its brackets and its value: a limit's or
+// a stop's own, a stop limit's limit, the last price for a market order.
+func (s *Shell) ticketEntry() (float64, bool) {
+	tk := &s.tradingOf().ticket
+	if tk.orderType() == paper.Market {
+		return s.ticketLast()
+	}
+	return ticketNumber(&tk.price)
+}
+
+// ticketOrder is the order as the ticket has it, or what is missing in the ticket's words.
+func (s *Shell) ticketOrder() (paper.Order, error) {
+	tk := &s.tradingOf().ticket
+	o := paper.Order{Symbol: tk.symbol, Side: tk.side, Type: tk.orderType()}
+	qty, ok := ticketNumber(&tk.qty)
+	if !ok || !(qty > 0) {
+		return o, errors.New("Enter a quantity above 0")
+	}
+	o.Qty = qty
+	if o.Type != paper.Market {
+		p, ok := ticketNumber(&tk.price)
+		if !ok || !(p > 0) {
+			return o, errors.New("Enter a price above 0")
+		}
+		o.Price = &p
+	}
+	if o.Type == paper.StopLimit {
+		p, ok := ticketNumber(&tk.stop)
+		if !ok || !(p > 0) {
+			return o, errors.New("Enter a stop price above 0")
+		}
+		o.StopPrice = &p
+	}
+	if tk.modify != "" {
+		return o, nil
+	}
+	entry, hasEntry := s.ticketEntry()
+	tick := math.Pow(10, -float64(s.symbolDecimals(tk.symbol, entry)))
+	bracket := func(on *kit.Checkbox, f *kit.TextField, takeProfit bool, name string) (*float64, error) {
+		if !on.Value {
+			return nil, nil
+		}
+		v, ok := ticketNumber(f)
+		if !ok || !(v > 0) {
+			return nil, errors.New("Enter the " + name + ", or untick it")
+		}
+		if tk.unit.Value != unitPrice && !hasEntry {
+			return nil, errors.New("There is no price for " + ticker(tk.symbol) + " to count the " + name + " from")
+		}
+		p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, tick, qty)
+		return &p, nil
+	}
+	var err error
+	if o.Bracket.TakeProfit, err = bracket(&tk.tpOn, &tk.tp, true, "take profit"); err != nil {
+		return o, err
+	}
+	if o.Bracket.StopLoss, err = bracket(&tk.slOn, &tk.sl, false, "stop loss"); err != nil {
+		return o, err
+	}
+	return o, nil
+}
+
+// ticketInfo is what the ticket's order is worth and what it costs in commission, at the price it would
+// fill at; both 0 while the ticket has no quantity or no price.
+func (s *Shell) ticketInfo() (value, commission float64) {
+	tk := &s.tradingOf().ticket
+	qty, ok := ticketNumber(&tk.qty)
+	entry, has := s.ticketEntry()
+	if !ok || !has || !(qty > 0) || !(entry > 0) {
+		return 0, 0
+	}
+	value = qty * entry
+	a := s.account()
+	if tk.replay {
+		a = *s.replayAccount()
+	}
+	switch c := a.Commission; {
+	case c == nil:
+		commission = value * a.FeePct / 100
+	case c.Kind == "percent":
+		commission = value * c.Value / 100
+	case c.Kind == "fixed":
+		commission = c.Value
+	case c.Kind == "perContract":
+		commission = qty * c.Value
+	}
+	return value, commission
+}
+
+// newCID is a client id for an order.
+func newCID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "tc-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return "tc-" + hex.EncodeToString(b[:])
+}
+
+// placeOrder is one order: Place with a client id, sent again with the same id when it timed out, so that
+// a request whose answer was lost is the same order. done is told the refusal, "" for none.
+func (s *Shell) placeOrder(o paper.Order, done func(refused string)) {
+	if o.CID == "" {
+		o.CID = newCID()
+	}
+	s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) {
+		return retried(ctx, func(ctx context.Context) (paper.Account, error) { return d.Place(ctx, o) })
+	}, done)
+}
+
+// retried runs call with the ticket's timeout, again while it times out, ticketTries times at most.
+func retried(ctx context.Context, call func(ctx context.Context) (paper.Account, error)) (a paper.Account, err error) {
+	for range ticketTries {
+		tctx, cancel := context.WithTimeout(ctx, ticketTimeout)
+		a, err = call(tctx)
+		timedOut := tctx.Err() == context.DeadlineExceeded
+		cancel()
+		if err == nil || !timedOut || ctx.Err() != nil {
+			return a, err
+		}
+	}
+	return a, errors.New("TradeCraft didn't answer in time. The order may have been placed: look under Orders before sending it again")
+}
+
+// submitTicket is the ticket's button: one Place of a new order, or one Modify of what changed of a working
+// one. While an order is out it does nothing.
+func (s *Shell) submitTicket() {
+	tk := &s.tradingOf().ticket
+	if !tk.open || tk.sending {
+		return
+	}
+	o, err := s.ticketOrder()
+	if err != nil {
+		tk.refused = err.Error()
+		return
+	}
+	done := func(keep bool) func(string) {
+		return func(refused string) {
+			tk.sending, tk.refused = false, refused
+			if refused != "" {
+				return
+			}
+			tk.cid = "" // the next order is another one
+			if !keep {
+				s.closeTicket()
+			}
+		}
+	}
+	tk.sending, tk.refused = true, ""
+	if tk.modify != "" {
+		id, change := tk.modify, paper.Order{}
+		if o.Qty != tk.was.Qty {
+			change.Qty = o.Qty
+		}
+		if o.Price != nil && (tk.was.Price == nil || *o.Price != *tk.was.Price) {
+			change.Price = o.Price
+		}
+		if o.StopPrice != nil && (tk.was.StopPrice == nil || *o.StopPrice != *tk.was.StopPrice) {
+			change.StopPrice = o.StopPrice
+		}
+		if tk.replay {
+			s.replayModify(id, change, done(false))
+			return
+		}
+		s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) {
+			return retried(ctx, func(ctx context.Context) (paper.Account, error) { return d.Modify(ctx, id, change) })
+		}, done(false))
+		return
+	}
+	if tk.cid == "" {
+		tk.cid = newCID()
+	}
+	o.CID = tk.cid
+	if tk.replay {
+		s.replayPlace(o, done(true))
+		return
+	}
+	s.placeOrder(o, done(true))
+}
+
+// submitLabel is the button's words: what it sends.
+func (s *Shell) submitLabel() string {
+	tk := &s.tradingOf().ticket
+	if tk.modify != "" {
+		return modifyLabel
+	}
+	label := orderSide(tk.side) + " " + strings.TrimSpace(tk.qty.Text()) + " " + ticker(tk.symbol)
+	switch tk.orderType() {
+	case paper.Market:
+		return label + " MKT"
+	case paper.Limit:
+		return label + " @ " + strings.TrimSpace(tk.price.Text()) + " LMT"
+	case paper.Stop:
+		return label + " @ " + strings.TrimSpace(tk.price.Text()) + " STP"
+	}
+	return label + " @ " + strings.TrimSpace(tk.stop.Text()) + " STP LMT"
+}
+
+// layoutTicket takes the ticket's room from the chart's right and draws the ticket in it. It runs before
+// the charts are laid out, which then have the rest.
+func (s *Shell) layoutTicket(gtx layout.Context) {
+	tk := &s.tradingOf().ticket
+	if !tk.open {
+		tk.rect = image.Rectangle{}
+		return
+	}
+	// A replay ticket goes with its replay.
+	if tk.replay && s.slotByID(tk.slotID) == nil {
+		s.closeTicket()
+		return
+	}
+	tk.init()
+	th, dp := s.th, gtx.Dp
+	c := &s.regions.chart
+	w := min(dp(ticketWidth), c.Dx())
+	r := image.Rect(c.Max.X-w, c.Min.Y, c.Max.X, c.Max.Y)
+	c.Max.X = max(c.Min.X, r.Min.X-dp(ticketGap))
+	tk.rect = r
+	if r.Empty() {
+		return
+	}
+	kit.Fill(gtx, image.Rect(c.Max.X, r.Min.Y, r.Min.X, r.Max.Y), 0, th.Page)
+	kit.Fill(gtx, r, 0, th.Bg)
+	left, right := roundedCorners(r, gtx.Constraints.Max.X)
+	roundTopCorners(gtx.Ops, r, dp(chartRadius), th.Page, left, right)
+
+	// What the widgets were used for.
+	tk.tabs.Changed(gtx)
+	tk.tpOn.Changed(gtx)
+	tk.slOn.Changed(gtx)
+	tk.unit.Changed(gtx)
+	for tk.closeBtn.Clicked(gtx) {
+		s.closeTicket()
+	}
+	if tk.modify == "" {
+		for tk.sellBtn.Clicked(gtx) {
+			tk.side = paper.Sell
+		}
+		for tk.buyBtn.Clicked(gtx) {
+			tk.side = paper.Buy
+		}
+	}
+	for tk.submit.Clicked(gtx) {
+		s.submitTicket()
+	}
+	for _, f := range []*kit.TextField{&tk.qty, &tk.price, &tk.stop, &tk.tp, &tk.sl} {
+		if f.Changed(gtx) {
+			tk.refused = ""
+		}
+		if _, ok := f.Submitted(gtx); ok {
+			s.submitTicket()
+		}
+		if f.Escaped(gtx) {
+			s.closeTicket()
+		}
+	}
+	if !tk.open {
+		return
+	}
+
+	area := op.Offset(r.Min).Push(gtx.Ops)
+	defer area.Pop()
+	pad := dp(ticketPad)
+	inner := r.Dx() - 2*pad
+	gtx.Constraints = layout.Constraints{Max: image.Pt(inner, r.Dy())}
+	y := 0
+	put := func(x, yy int, w layout.Widget) layout.Dimensions {
+		at := op.Offset(image.Pt(pad+x, yy)).Push(gtx.Ops)
+		d := w(gtx)
+		at.Pop()
+		return d
+	}
+	label := func(text string, st kit.TextStyle, muted bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			col := th.Text
+			if muted {
+				col = th.Muted
+			}
+			return th.Label(gtx, text, st, col)
+		}
+	}
+
+	// The head: the symbol over the account's name, and the close button.
+	name := paperName
+	if tk.replay {
+		name = replayName
+	}
+	sym := th.Measure(gtx, ticker(tk.symbol), kit.Roomy)
+	sub := th.Measure(gtx, name, kit.Tiny)
+	top := (dp(ticketHead) - sym.Y - sub.Y) / 2
+	put(0, top, label(ticker(tk.symbol), kit.Roomy, false))
+	put(0, top+sym.Y, label(name, kit.Tiny, true))
+	m := op.Record(gtx.Ops)
+	cd := tk.closeBtn.Layout(gtx, th)
+	closeDrawn := m.Stop()
+	at := op.Offset(image.Pt(pad+inner-cd.Size.X, (dp(ticketHead)-cd.Size.Y)/2)).Push(gtx.Ops)
+	closeDrawn.Add(gtx.Ops)
+	at.Pop()
+	y += dp(ticketHead)
+
+	// Sell and Buy, each with the last price.
+	last, hasLast := s.ticketLast()
+	lastText := "—"
+	if hasLast {
+		lastText = s.priceText(tk.symbol, last)
+	}
+	half := (inner - dp(4)) / 2
+	for i, sd := range []paper.Side{paper.Sell, paper.Buy} {
+		a, col := &tk.sellBtn, th.Down
+		if sd == paper.Buy {
+			a, col = &tk.buyBtn, th.Up
+		}
+		a.Label, a.On, a.Disabled = orderSide(sd), tk.side == sd, tk.modify != ""
+		box := image.Rect(0, 0, half, dp(ticketSide))
+		put(i*(half+dp(4)), y, func(gtx layout.Context) layout.Dimensions {
+			switch {
+			case a.On:
+				kit.Fill(gtx, box, dp(6), col)
+			case a.Hovered():
+				kit.Fill(gtx, box, dp(6), th.Hover)
+			}
+			kit.Border(gtx, box, dp(6), col)
+			ink := col
+			if a.On {
+				ink = th.OnDanger
+			}
+			name, price := th.Measure(gtx, a.Label, kit.Roomy), th.Measure(gtx, lastText, kit.Tiny)
+			ty := (box.Dy() - name.Y - price.Y) / 2
+			t := op.Offset(image.Pt((half-name.X)/2, ty)).Push(gtx.Ops)
+			th.Label(gtx, a.Label, kit.Roomy, ink)
+			t.Pop()
+			t = op.Offset(image.Pt((half-price.X)/2, ty+name.Y)).Push(gtx.Ops)
+			if a.On {
+				th.Label(gtx, lastText, kit.Tiny, ink)
+			} else {
+				th.Label(gtx, lastText, kit.Tiny, th.Muted)
+			}
+			t.Pop()
+			a.Layout(gtx, th, box.Size(), 6)
+			return layout.Dimensions{Size: box.Size()}
+		})
+	}
+	y += dp(ticketSide) + dp(ticketRow)
+
+	// The order type's tabs: fixed on a working order.
+	tabs := gtx
+	if tk.modify != "" {
+		tabs = gtx.Disabled()
+	}
+	y += put(0, y, func(layout.Context) layout.Dimensions { return tk.tabs.Layout(tabs, th) }).Size.Y + dp(ticketRow)
+
+	field := func(name string, f *kit.TextField) {
+		y += put(0, y, func(gtx layout.Context) layout.Dimensions {
+			return kit.Field(gtx, th, name, func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &s.focus) })
+		}).Size.Y + dp(ticketRow)
+	}
+	typ := tk.orderType()
+	switch typ {
+	case paper.Market:
+		ls := th.Measure(gtx, lastText, kit.Roomy)
+		put(0, y, label(labelLast, kit.Roomy, true))
+		y += put(inner-ls.X, y, label(lastText, kit.Roomy, false)).Size.Y + dp(ticketRow)
+	case paper.StopLimit:
+		field(labelStop, &tk.stop)
+		field(labelLimit, &tk.price)
+	case paper.Stop:
+		field(labelStop, &tk.price)
+	default:
+		field(labelLimit, &tk.price)
+	}
+	field(labelQty, &tk.qty)
+
+	// The brackets, for a new order.
+	if tk.modify == "" {
+		fw := inner / 2
+		for _, b := range []struct {
+			on *kit.Checkbox
+			f  *kit.TextField
+		}{{&tk.tpOn, &tk.tp}, {&tk.slOn, &tk.sl}} {
+			h := dp(34)
+			put(0, y+(h-dp(18))/2, func(gtx layout.Context) layout.Dimensions { return b.on.Layout(gtx, th) })
+			fg := gtx
+			if !b.on.Value {
+				fg = gtx.Disabled()
+			}
+			fg.Constraints = layout.Constraints{Max: image.Pt(fw, r.Dy())}
+			put(inner-fw, y, func(layout.Context) layout.Dimensions { return b.f.Layout(fg, th, &s.focus) })
+			y += h + dp(ticketRow)
+		}
+		us := th.Measure(gtx, labelBracket, kit.Roomy)
+		put(0, y+(dp(28)-us.Y)/2, label(labelBracket, kit.Roomy, true))
+		ug := gtx
+		ug.Constraints = layout.Constraints{Max: image.Pt(fw, r.Dy())}
+		tk.unit.Width = unit.Dp(float32(fw) / gtx.Metric.PxPerDp)
+		put(inner-fw, y, func(layout.Context) layout.Dimensions { return tk.unit.Layout(ug, th) })
+		y += dp(28) + dp(ticketRow)
+	}
+
+	// What the order is worth, and its commission.
+	value, fee := s.ticketInfo()
+	for _, row := range [][2]string{{labelValue, money(value)}, {labelFee, money(fee)}} {
+		vs := th.Measure(gtx, row[1], kit.Roomy)
+		put(0, y, label(row[0], kit.Roomy, true))
+		y += put(inner-vs.X, y, label(row[1], kit.Roomy, false)).Size.Y + dp(6)
+	}
+	y += dp(ticketRow)
+
+	if tk.refused != "" {
+		y += put(0, y, func(gtx layout.Context) layout.Dimensions { return th.Wrapped(gtx, tk.refused, kit.Small, th.Down) }).Size.Y + dp(ticketRow)
+	}
+
+	// The button.
+	tk.submit.Label, tk.submit.Disabled = s.submitLabel(), tk.sending
+	bg := gtx
+	bg.Constraints = layout.Exact(image.Pt(inner, 0))
+	bg.Constraints.Min.Y, bg.Constraints.Max.Y = 0, r.Dy()
+	put(0, y, func(layout.Context) layout.Dimensions { return tk.submit.Layout(bg, th) })
+}

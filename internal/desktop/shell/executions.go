@@ -1,0 +1,133 @@
+package shell
+
+import (
+	"fmt"
+	"math"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/paper"
+	"tradecraft/internal/state"
+)
+
+// Executions. A fill is told once by the process, with or without a window: the system's notification and
+// Settings › Trading's execution sound (the desktop's notify_events.go, and a page whose host has no such
+// process). What they say and play is ExecutionNotice's. A shell shows a toast, in its shown tab only, as
+// an alert's: a tab that was hidden at the fill shows none, then or later. With "Show only rejection
+// notifications" a fill has none of the three, and a rejection still has its toast.
+//
+// The fills of a chart's symbol are also marks on its bars, through the chart's trade marks (owner
+// "executions", the layer the tester's marks use): an arrow up under the bar for a buy and down over it for
+// a sell, with "Buy 2 @ 100.00" beside it when Execution labels is on.
+
+// executionsOwner is the chart's owner name of the marks.
+const executionsOwner = "executions"
+
+// executionState is what the shell keeps of the marks it gave the charts.
+type executionState struct {
+	of map[uint64]string
+}
+
+// executionText is a fill in a toast's words, with its price in decimals of dec, or as short as it can be
+// written when dec is under 0.
+func executionText(x paper.Execution, dec int) string {
+	side := "Bought"
+	if x.Side == paper.Sell {
+		side = "Sold"
+	}
+	price := plainNum(x.Price)
+	if dec >= 0 {
+		price = fmtNum(x.Price, dec)
+	}
+	return fmt.Sprintf("%s %s %s at %s", side, qtyText(x.Qty), ticker(x.Symbol), price)
+}
+
+// ExecutionNotice is what the process, or a page that notifies itself, tells of a fill: the text, the sound
+// of Settings › Trading's Execution sound ("" for none), and whether it is told at all, which it isn't with
+// "Show only rejection notifications". settings is the state's "settings" key as /api/state?keys=settings
+// answers, or a whole state.
+func ExecutionNotice(x paper.Execution, settings []byte) (text, sound string, show bool) {
+	text = executionText(x, -1)
+	if len(settings) == 0 {
+		return text, "", true
+	}
+	st, err := state.Parse(settings)
+	if err != nil {
+		return text, "", true
+	}
+	v := tradingValuesOf(st)
+	if v.onlyRejections {
+		return text, "", false
+	}
+	return text, v.execSound, true
+}
+
+// executionsMade shows the toasts of fills that the engine told of, unless the tab was hidden when they
+// came or only rejections are shown.
+func (s *Shell) executionsMade(ex []paper.Execution, hidden bool) {
+	if hidden || s.tradingSettings().onlyRejections {
+		return
+	}
+	for _, x := range ex {
+		s.host.Toast(executionText(x, s.symbolDecimals(x.Symbol, x.Price)), kit.Info)
+	}
+}
+
+// rejected says a refusal of the engine's: to done when there is one (the ticket shows it), else in a
+// toast, whatever Settings › Trading says of fills.
+func (*executionState) rejected(s *Shell, text string, done func(string)) {
+	if done != nil {
+		done(text)
+		return
+	}
+	s.host.Toast(text, kit.Failure)
+}
+
+// executionMarks is the marks sl's chart draws: the fills of its symbol in the account it shows.
+func (s *Shell) executionMarks(sl *slot) []chart.TradeMark {
+	set := s.tradingSettings()
+	if !s.hasTrading() || !set.marks {
+		return nil
+	}
+	a, _ := s.slotAccount(sl)
+	sym := sl.shown.Symbol
+	var marks []chart.TradeMark
+	for _, x := range a.History {
+		if x.Symbol != sym || x.Time <= 0 || math.IsNaN(x.Price) {
+			continue
+		}
+		m := chart.TradeMark{Time: x.Time / 1000, Price: x.Price, Up: x.Side == paper.Buy, Color: s.th.Down}
+		if m.Up {
+			m.Color = s.th.Up
+		}
+		if set.markLabels {
+			m.Label = orderSide(x.Side) + " " + qtyText(x.Qty) + " @ " + s.priceText(sym, x.Price)
+		}
+		marks = append(marks, m)
+	}
+	return marks
+}
+
+// executionMarksFrame gives each chart its marks when what they are made of has changed.
+func (s *Shell) executionMarksFrame() {
+	st := s.tradingOf()
+	es := &st.exec
+	if es.of == nil {
+		es.of = map[uint64]string{}
+	}
+	for id := range es.of {
+		if s.slotByID(id) == nil {
+			delete(es.of, id)
+		}
+	}
+	set := s.tradingSettings()
+	for _, sl := range s.slots {
+		_, replay := s.slotAccount(sl)
+		of := fmt.Sprint(st.rev, st.replay.rev, replay, sl.shown.Symbol, set.marks, set.markLabels, s.th.Name)
+		if es.of[sl.id] == of {
+			continue
+		}
+		sl.chart.SetTradeMarks(executionsOwner, s.executionMarks(sl))
+		es.of[sl.id] = of
+	}
+}

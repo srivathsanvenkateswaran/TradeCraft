@@ -95,8 +95,15 @@ func PageHasAltShift(letter string) bool {
 			return true
 		}
 	}
-	return false
+	return pageAltShifts[letter]
 }
+
+// pageAltShifts is the letters that a file's added binding has ⌥⇧ with in a page (addPageAltShift).
+var pageAltShifts = map[string]bool{}
+
+// addPageAltShift is addPageAlt for ⌥⇧ with letter: ⌥⇧B and ⌥⇧S place limit orders (measurements 32.15). It
+// is called from an init function.
+func addPageAltShift(letter string) { pageAltShifts[letter] = true }
 
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
 var indicatorsKeys = kit.Shortcut{Key: "/"}
