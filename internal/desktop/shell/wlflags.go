@@ -24,7 +24,9 @@ import (
 // know is kept as it is.
 //
 // The colours and their order are tradingview.com's row of discs in a row's menu (measurements 48), the same
-// in both themes. Their names and the mark at the row's left are ours (P): a visitor can't flag a row.
+// in both themes. Their names and the mark at the row's left are ours (P): a visitor can't flag a row. A
+// colour's id is the state's key, so the fourth disc, yellow since measurements 48, keeps the id "orange" it
+// had as an orange one: a flag kept under it stays in its place, now yellow and called Yellow.
 
 // wlFlagColour is one of the seven colours.
 type wlFlagColour struct {
@@ -37,7 +39,7 @@ var wlFlagColours = []wlFlagColour{
 	{"red", "Red", theme.Hex("#ff5252")},
 	{"blue", "Blue", theme.Hex("#2979ff")},
 	{"green", "Green", theme.Hex("#81c784")},
-	{"orange", "Orange", theme.Hex("#fbc02d")},
+	{"orange", "Yellow", theme.Hex("#fbc02d")}, // stored as "orange", the colour's id before measurements 48
 	{"purple", "Purple", theme.Hex("#ba68c8")},
 	{"cyan", "Cyan", theme.Hex("#00e5ff")},
 	{"pink", "Pink", theme.Hex("#f48fb1")},

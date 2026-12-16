@@ -104,8 +104,13 @@ func TestTheRowMenusRowsInOrder(t *testing.T) {
 			t.Errorf("the colour %s is %v, want %s", wlFlagColours[i].name, wlFlagColours[i].col, want)
 		}
 	}
-	if !slices.Equal(colours, []string{"Red", "Blue", "Green", "Orange", "Purple", "Cyan", "Pink"}) {
+	// The fourth disc is drawn yellow, so it is called Yellow; it keeps the id "orange" the state already
+	// has its flags under.
+	if !slices.Equal(colours, []string{"Red", "Blue", "Green", "Yellow", "Purple", "Cyan", "Pink"}) {
 		t.Errorf("the colours are %q", colours)
+	}
+	if c, ok := wlFlagColourOf("orange"); !ok || c.name != "Yellow" || c.col != theme.Hex("#fbc02d") {
+		t.Errorf("the stored id orange is %+v, want the Yellow disc", c)
 	}
 	for i, col := range m.Items[1].Discs {
 		if col != wlFlagColours[i].col {

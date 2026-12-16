@@ -63,7 +63,9 @@ type MenuItem struct {
 	// colours in a watchlist row's menu (measurements 48.3), 42 dp high, each disc 16 dp in a box of 28, the
 	// first box 6 dp left of where the labels start. DiscNames names them for screen readers. Disc is the
 	// chosen one's index plus one, 0 for none: it has a ring (P: a visitor's menu has none chosen). A click on
-	// a disc closes the menu and DiscPicked reports it; Picked doesn't.
+	// a disc closes the menu and DiscPicked reports it; Picked doesn't. The keyboard reaches each disc: Down
+	// and Up onto the row put the focus on the chosen disc (or the first), Right and Left go from disc to
+	// disc, and Enter picks the one in focus, which has a focus ring round its box.
 	Discs     []color.NRGBA
 	DiscNames []string
 	Disc      int
@@ -139,6 +141,10 @@ type Menu struct {
 	// discPick is a row of discs' pick that DiscPicked hasn't returned yet: the row and the disc.
 	discPick    [2]int
 	hasDiscPick bool
+	// discHot is the disc in focus while a key put the highlight on a row of discs (discKeyed); the pointer on
+	// a row takes the focus off the discs.
+	discHot   int
+	discKeyed bool
 }
 
 // menuRow is what the menu keeps for an item.
@@ -158,9 +164,15 @@ type menuRow struct {
 	// For tests.
 	mark, chevron image.Rectangle
 	markColor     color.NRGBA
-	// discX is where the first box of a row of discs was drawn, in the row.
-	discX int
+	// discX is where the first box of a row of discs was drawn, in the row, and discRing the box the last
+	// frame drew the focus ring round, empty for none (for tests). discs are each disc's handler.
+	discX    int
+	discRing image.Rectangle
+	discs    []menuDiscKey
 }
+
+// menuDiscKey is a disc of a row of discs: a handler of its own, the area of its button for screen readers.
+type menuDiscKey struct{ hovered, pressed bool }
 
 func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
 
@@ -459,9 +471,18 @@ func (m *Menu) step(at, by int) {
 	}
 }
 
-// highlight is what a key does to row i: it is highlighted, not its star, and scrolled into view.
+// highlight is what a key does to row i: it is highlighted, not its star, and scrolled into view. On a row of
+// discs the focus is on the chosen disc, or the first.
 func (m *Menu) highlight(i int) {
 	m.hot, m.onTrailing, m.reveal, m.keyedAt = i, false, i, m.host.frame+2
+	if it := &m.Items[i]; len(it.Discs) > 0 {
+		m.discHot, m.discKeyed = max(0, min(it.Disc, len(it.Discs))-1), true
+	}
+}
+
+// discRow is whether the highlighted row is a row of discs that a key put the focus on.
+func (m *Menu) discRow() bool {
+	return m.discKeyed && m.hot >= 0 && m.hot < len(m.Items) && len(m.Items[m.hot].Discs) > 0 && m.choosable(m.hot)
 }
 
 // starred is whether item i has a star that can be clicked.
@@ -490,8 +511,12 @@ func (m *Menu) toggle(i int) { m.toggled = append(m.toggled, i) }
 // pick closes the menu with item i as the choice.
 func (m *Menu) pick(i int) {
 	if it := &m.Items[i]; len(it.Discs) > 0 {
-		// A key on a row of discs picks the chosen one, or the first.
-		m.pickDisc(i, max(0, min(it.Disc, len(it.Discs))-1))
+		// A key on a row of discs picks the disc in focus: the chosen one, or the first, until Right or Left.
+		d := max(0, min(it.Disc, len(it.Discs))-1)
+		if m.discKeyed && m.hot == i && m.discHot >= 0 && m.discHot < len(it.Discs) {
+			d = m.discHot
+		}
+		m.pickDisc(i, d)
 		return
 	}
 	m.picked, m.hasPick = i, true
@@ -513,15 +538,6 @@ func (m *Menu) DiscPicked(gtx layout.Context) (item, disc int, ok bool) {
 	}
 	m.hasDiscPick = false
 	return m.discPick[0], m.discPick[1], true
-}
-
-// discAt is the disc of row i under x, in the row's px at scale, or -1.
-func (m *Menu) discAt(gtx layout.Context, i int, x float32) int {
-	box := gtx.Dp(menuDiscBox)
-	if d := int(x) - m.rows[i].discX; box > 0 && d >= 0 && d/box < len(m.Items[i].Discs) {
-		return d / box
-	}
-	return -1
 }
 
 // update reads the menu's events.
@@ -571,11 +587,7 @@ func (m *Menu) update(gtx layout.Context) {
 				switch {
 				case !r.pressed || !r.hovered:
 				case len(m.Items[i].Discs) > 0:
-					// A row of discs: the disc under the pointer, and nothing beside them.
-					if d := m.discAt(gtx, i, e.Position.X); d >= 0 {
-						m.pickDisc(i, d)
-						return
-					}
+					// A row of discs: beside the discs nothing; each disc is a handler of its own.
 				case m.Items[i].Trailing == TrailingSwitch:
 					m.toggle(i)
 				case len(m.Items[i].Sub) > 0:
@@ -585,6 +597,36 @@ func (m *Menu) update(gtx layout.Context) {
 					return
 				}
 				r.pressed = false
+			}
+		}
+		if len(r.discs) != len(m.Items[i].Discs) {
+			r.discs = make([]menuDiscKey, len(m.Items[i].Discs))
+		}
+		for k := range r.discs {
+			d := &r.discs[k]
+			for {
+				ev, ok := gtx.Event(pointer.Filter{Target: d, Kinds: kinds})
+				if !ok {
+					break
+				}
+				e, ok := ev.(pointer.Event)
+				if !ok {
+					continue
+				}
+				switch e.Kind {
+				case pointer.Enter:
+					d.hovered, entered = true, true
+				case pointer.Leave, pointer.Cancel:
+					d.hovered, d.pressed, left = false, d.pressed && e.Kind == pointer.Leave, true
+				case pointer.Press:
+					d.pressed = e.Source != pointer.Mouse || e.Buttons == pointer.ButtonPrimary
+				case pointer.Release:
+					if d.pressed && d.hovered {
+						m.pickDisc(i, k)
+						return
+					}
+					d.pressed = false
+				}
 			}
 		}
 		for s := &r.star; m.Items[i].Trailing == TrailingStar; {
@@ -610,12 +652,16 @@ func (m *Menu) update(gtx layout.Context) {
 				s.pressed = false
 			}
 		}
-		switch over := r.hovered || r.star.hovered; {
+		over := r.hovered || r.star.hovered
+		for _, d := range r.discs {
+			over = over || d.hovered
+		}
+		switch {
 		case entered && over:
 			// Not when the rows moved under a pointer that rests, after a key scrolled them: the
 			// highlight stays where the key put it.
 			if m.keyedAt != m.host.frame+1 {
-				m.hot, m.onTrailing = i, false
+				m.hot, m.onTrailing, m.discKeyed = i, false, false
 			}
 		case left && !over && m.hot == i:
 			m.hot, m.onTrailing = -1, false
@@ -656,6 +702,15 @@ func (m *Menu) update(gtx layout.Context) {
 			continue
 		}
 		m.host.HideTip()
+		if (e.Name == key.NameRightArrow || e.Name == key.NameLeftArrow) && m.discRow() {
+			// Right and Left on a row of discs go from disc to disc, round the ends.
+			n, by := len(m.Items[m.hot].Discs), 1
+			if e.Name == key.NameLeftArrow {
+				by = -1
+			}
+			m.discHot, m.keyedAt = ((m.discHot+by)%n+n)%n, m.host.frame+2
+			continue
+		}
 		switch e.Name {
 		case key.NameDownArrow:
 			m.move(1)
@@ -1093,8 +1148,9 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 }
 
 // discs draws item i, a row of discs, at the origin: the row is one area for the pointer, and each disc a
-// button for a screen reader. The row has no fill under the pointer; the chosen disc has a ring in the text's
-// colour, 2 dp wide and 2 dp from the disc (P).
+// button for a screen reader and a handler of its own. The row has no fill under the pointer; the chosen disc
+// has a ring in the text's colour, 2 dp wide and 2 dp from the disc (P), and the disc in the keyboard's focus
+// the kit's focus ring round its box.
 func (m *Menu) discs(gtx layout.Context, th *Theme, i, labelX int) {
 	it, r := &m.Items[i], &m.rows[i]
 	r.mark, r.chevron = image.Rectangle{}, image.Rectangle{}
@@ -1105,8 +1161,18 @@ func (m *Menu) discs(gtx layout.Context, th *Theme, i, labelX int) {
 		event.Op(gtx.Ops, r)
 	}
 	area.Pop()
+	if len(r.discs) != len(it.Discs) {
+		r.discs = make([]menuDiscKey, len(it.Discs))
+	}
+	r.discRing = image.Rectangle{}
+	focus := -1
+	if m.discKeyed && m.hot == i {
+		focus = m.discHot
+	}
 	top := (r.size.Y - box) / 2
 	for k, col := range it.Discs {
+		// Each disc is a handler of its own above the row's, in its button's area: a press on the button,
+		// a screen reader's too, picks it.
 		at := image.Rect(0, 0, box, box).Add(image.Pt(r.discX+k*box, top))
 		one := clip.Rect(at).Push(gtx.Ops)
 		semantic.Button.Add(gtx.Ops)
@@ -1114,6 +1180,9 @@ func (m *Menu) discs(gtx layout.Context, th *Theme, i, labelX int) {
 			semantic.DescriptionOp(it.DiscNames[k]).Add(gtx.Ops)
 		}
 		semantic.SelectedOp(it.Disc == k+1).Add(gtx.Ops)
+		if gtx.Enabled() {
+			event.Op(gtx.Ops, &r.discs[k])
+		}
 		one.Pop()
 		disc := image.Rect(0, 0, d, d).Add(at.Min.Add(image.Pt((box-d)/2, (box-d)/2)))
 		if it.Disc == k+1 {
@@ -1122,6 +1191,12 @@ func (m *Menu) discs(gtx layout.Context, th *Theme, i, labelX int) {
 			Fill(gtx, disc.Inset(-ring), d/2+ring, th.MenuBg)
 		}
 		Fill(gtx, disc, d/2, col)
+		if k == focus {
+			// The keyboard's focus: the kit's ring, 2 dp in the accent colour, round the disc's box (P).
+			w := gtx.Dp(focusRing)
+			ring(gtx.Ops, at, box/2, at.Inset(w), box/2-w, th.Accent)
+			r.discRing = at
+		}
 	}
 }
 

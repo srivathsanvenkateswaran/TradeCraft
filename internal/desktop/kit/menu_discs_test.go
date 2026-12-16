@@ -5,7 +5,9 @@ import (
 	"image/color"
 	"testing"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 )
 
@@ -62,6 +64,104 @@ func TestAMenuRowOfDiscs(t *testing.T) {
 		w.Frame()
 		if len(picked) != 1 || picked[0] != [2]int{1, 1} || len(w.picks) != 0 {
 			t.Errorf("at %d×: Enter on the row gave discs %v and rows %v: want the chosen disc, 1", scale, picked, w.picks)
+		}
+	}
+}
+
+// The keyboard reaches each disc: Down onto the row puts the focus on the chosen disc (the first when none
+// is) with a focus ring round its box, Right and Left go from disc to disc round the ends, and Enter picks
+// the disc in focus. The pointer on the row takes the ring away.
+func TestAMenuRowOfDiscsByKeyboard(t *testing.T) {
+	discs := []color.NRGBA{{0xff, 0x52, 0x52, 0xff}, {0x29, 0x79, 0xff, 0xff}, {0x81, 0xc7, 0x84, 0xff}}
+	for _, chosen := range []int{2, 0} {
+		m := &Menu{Context: true, MinWidth: 252, Items: []MenuItem{{Label: "Flag"}, {Discs: discs, DiscNames: []string{"Red", "Blue", "Green"}, Disc: chosen}, {}, {Label: "Add"}}}
+		w := newMenuWindow(t, 1, m)
+		var picked [][2]int
+		w.each = func(gtx layout.Context) {
+			if i, d, ok := m.DiscPicked(gtx); ok {
+				picked = append(picked, [2]int{i, d})
+			}
+		}
+		w.Move(5, 5)
+		m.OpenAt(w.h, image.Rectangle{Min: image.Pt(300, 100), Max: image.Pt(300, 100)})
+		w.Frame()
+		if r := m.rows[1].discRing; !r.Empty() {
+			t.Errorf("chosen %d: a ring at %v before the keyboard came to the row", chosen, r)
+		}
+		w.Press(key.NameDownArrow, 0)
+		w.Press(key.NameDownArrow, 0)
+		w.Frame()
+		first := max(0, chosen-1)
+		names := []string{"Red", "Blue", "Green"}
+		// The ring is kept in the row's coordinates: the first box is at discX, 7 from the row's top.
+		red := w.rowAt(t, "Red")
+		ringAt := func() image.Rectangle {
+			if r := m.rows[1].discRing; !r.Empty() {
+				return r.Add(red.Min.Sub(image.Pt(m.rows[1].discX, 7)))
+			}
+			return image.Rectangle{}
+		}
+		if r, box := ringAt(), w.rowAt(t, names[first]); r != box {
+			t.Errorf("chosen %d: the ring is at %v, want round %s's box %v", chosen, r, names[first], box)
+		}
+		w.Press(key.NameRightArrow, 0)
+		w.Frame()
+		if r, box := ringAt(), w.rowAt(t, names[(first+1)%3]); r != box || !m.IsOpen(w.h) {
+			t.Errorf("chosen %d: after Right the ring is at %v, want %s's box %v, the menu open (%v)", chosen, r, names[(first+1)%3], box, m.IsOpen(w.h))
+		}
+		w.Press(key.NameLeftArrow, 0)
+		w.Press(key.NameLeftArrow, 0)
+		w.Frame()
+		last := (first + 2) % 3 // Left twice from first goes round the start
+		if r, box := ringAt(), w.rowAt(t, names[last]); r != box {
+			t.Errorf("chosen %d: after Left twice the ring is at %v, want %s's box %v", chosen, r, names[last], box)
+		}
+		w.Press(key.NameReturn, 0)
+		w.Frame()
+		if len(picked) != 1 || picked[0] != [2]int{1, last} || len(w.picks) != 0 || m.IsOpen(w.h) {
+			t.Errorf("chosen %d: Enter gave discs %v and rows %v (open %v), want disc %d", chosen, picked, w.picks, m.IsOpen(w.h), last)
+		}
+		// The pointer on the row: no ring.
+		picked = nil
+		m.OpenAt(w.h, image.Rectangle{Min: image.Pt(300, 100), Max: image.Pt(300, 100)})
+		w.Frame()
+		w.Press(key.NameDownArrow, 0)
+		w.Press(key.NameDownArrow, 0)
+		w.Frame()
+		green := w.rowAt(t, "Green")
+		w.Move(float32(green.Max.X+20), float32(green.Min.Y+green.Dy()/2))
+		w.Frame()
+		if r := m.rows[1].discRing; !r.Empty() {
+			t.Errorf("chosen %d: with the pointer on the row the ring is at %v", chosen, r)
+		}
+		m.Close(w.h)
+		w.Frame()
+	}
+}
+
+// Each disc is a button of its own: a press on its semantic button, as a screen reader's press is (Gio
+// presses at the middle of the focused button, with no mouse button), picks its colour.
+func TestEachDiscsButtonPicksItsColour(t *testing.T) {
+	discs := []color.NRGBA{{0xff, 0x52, 0x52, 0xff}, {0x29, 0x79, 0xff, 0xff}, {0x81, 0xc7, 0x84, 0xff}}
+	names := []string{"Red", "Blue", "Green"}
+	for k, name := range names {
+		m := &Menu{Context: true, MinWidth: 252, Items: []MenuItem{{Label: "Flag"}, {Discs: discs, DiscNames: names}, {Label: "Add"}}}
+		w := newMenuWindow(t, 1, m)
+		var picked [][2]int
+		w.each = func(gtx layout.Context) {
+			if i, d, ok := m.DiscPicked(gtx); ok {
+				picked = append(picked, [2]int{i, d})
+			}
+		}
+		m.OpenAt(w.h, image.Rectangle{Min: image.Pt(300, 100), Max: image.Pt(300, 100)})
+		w.Frame()
+		b := w.rowAt(t, name)
+		x, y := float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2)
+		w.Send(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: f32.Pt(x, y)},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Position: f32.Pt(x, y)})
+		w.Frame()
+		if len(picked) != 1 || picked[0] != [2]int{1, k} {
+			t.Errorf("a press on %s's button gave %v, want disc %d", name, picked, k)
 		}
 	}
 }
