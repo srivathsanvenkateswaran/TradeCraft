@@ -214,9 +214,10 @@ func TestTheScreenersButtonOpensTheOverlay(t *testing.T) {
 	if n := len(mk.asked()); n != 0 {
 		t.Fatalf("with the panel closed the screener was asked for %d times", n)
 	}
-	b := button(t, ts.w, screenersName)
-	if rail := ts.regions.rail; !b.In(rail) || rail.Max.Y-b.Max.Y > 8 {
-		t.Errorf("the button is at %v in the rail %v, want at its foot", b, rail)
+	// The rail's foot has the pages from Screeners on in their order: Screeners, then Calendars under it.
+	b, cal := button(t, ts.w, screenersName), button(t, ts.w, calendarsName)
+	if rail := ts.regions.rail; !b.In(rail) || rail.Max.Y-cal.Max.Y > 8 || cal.Min.Y-b.Min.Y != railStep {
+		t.Errorf("the button is at %v and Calendars at %v in the rail %v, want them at its foot", b, cal, rail)
 	}
 	press(t, ts.w, screenersName)
 	ts.w.Frame()

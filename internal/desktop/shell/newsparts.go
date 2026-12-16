@@ -12,10 +12,16 @@ type newsParts struct {
 
 var newsStates sync.Map // *Shell to *newsParts
 
-// newsOf is s's.
+// newsOf is s's. A closed shell's are gone, and one asked for after Close is a stopped one of its own that
+// isn't kept: the map would keep the shell.
 func (s *Shell) newsOf() *newsParts {
 	if v, ok := newsStates.Load(s); ok {
 		return v.(*newsParts)
+	}
+	if s.closed {
+		p := &newsParts{}
+		p.close()
+		return p
 	}
 	v, _ := newsStates.LoadOrStore(s, &newsParts{})
 	return v.(*newsParts)
@@ -32,7 +38,7 @@ func init() {
 	})
 }
 
-// close stops what the parts have under way.
+// close stops what the parts have under way, and keeps them from starting more.
 func (p *newsParts) close() {
 	p.cal.loads.Stop()
 	p.ev.close()

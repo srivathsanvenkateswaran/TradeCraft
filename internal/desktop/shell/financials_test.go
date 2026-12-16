@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"image"
 	"math"
 	"slices"
@@ -23,6 +24,7 @@ type finMarket struct {
 	metrics map[string][]market.Metric
 	points  map[string][]market.MetricPoint // by "metric|period"
 	lacks   *market.Missing
+	err     error
 	asked   []string // "symbol|metric|period"
 	listed  []string
 }
@@ -39,6 +41,9 @@ func (m *finMarket) MetricSeries(_ context.Context, symbol, metric, period strin
 	defer m.fmu.Unlock()
 	m.asked = append(m.asked, symbol+"|"+metric+"|"+period)
 	out := market.MetricSeries{Metric: market.Metric{ID: metric, Name: "Total revenue", Category: "Income statement", Unit: "USD"}, Period: period}
+	if m.err != nil {
+		return market.MetricSeries{}, m.err
+	}
 	if m.lacks != nil {
 		out.Missing = m.lacks
 		return out, nil
@@ -279,5 +284,41 @@ func TestMoreFinancialsOpensThePage(t *testing.T) {
 	ts.w.Frame()
 	if !slices.Equal(*opened, []string{"/symbols/NASDAQ-AAPL/financials-overview/"}) {
 		t.Errorf("opened %q", *opened)
+	}
+}
+
+// A financial figure isn't an alert's source or seed: the alerts compute the library's studies only, and a
+// figure would be compared with the price.
+func TestAFinancialStudyIsNoAlertSource(t *testing.T) {
+	ts := finShell(t, finStudied, newFinMarket())
+	if studies, _, _ := ts.Shell.chartSources(ts.Shell.cur()); len(studies) != 0 {
+		t.Errorf("a financial figure is an alert source: %+v", studies)
+	}
+	if sd := ts.Shell.seedFromStudy(ts.Shell.cur(), "f1"); sd.Study != "" {
+		t.Errorf("a financial figure seeds %+v", sd)
+	}
+}
+
+// A figure that failed isn't asked for again at every run of the study for a while, and is after it.
+func TestAFailedFigureWaits(t *testing.T) {
+	now := testStart
+	for _, m := range []*finMarket{{err: errors.New("SEC EDGAR didn't answer")}, {lacks: &market.Missing{What: "Revenue", Why: "Not filed"}}} {
+		m.detailsMarket = newDetailsMarket()
+		cfg := &Config{Market: m, Now: func() time.Time { return now }}
+		id := "fin:total_revenue"
+		ind := state.Indicator{ID: &id, Params: []byte(`{"period":"FQ"}`)}
+		for range 3 {
+			if _, err := finRun(context.Background(), cfg, ind, "US:AAPL", "1h", nil); err == nil {
+				t.Fatal("no error")
+			}
+		}
+		if n := len(m.seriesAsked()); n != 1 {
+			t.Errorf("asked %d times in a row", n)
+		}
+		now = now.Add(finErrAge)
+		finRun(context.Background(), cfg, ind, "US:AAPL", "1h", nil)
+		if n := len(m.seriesAsked()); n != 2 {
+			t.Errorf("after %v asked %d times, want 2", finErrAge, n)
+		}
 	}
 }

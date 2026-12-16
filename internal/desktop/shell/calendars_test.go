@@ -53,8 +53,8 @@ func calRows(q market.CalendarQuery) (market.CalendarPage, error) {
 	case market.EarningsCalendar:
 		return market.CalendarPage{Rows: []market.CalendarRow{
 			{Time: calWeek.AddDate(0, 0, 1), AllDay: true, Symbol: "US:AAPL", Title: "Apple Inc.", EPSEstimate: calNum(2.1), EPSActual: calNum(2.31),
-				RevenueEstimate: calNum(118.2e9), RevenueActual: calNum(124.3e9)},
-			{Time: calWeek.AddDate(0, 0, 2), AllDay: true, Symbol: "US:STZ", Title: "Constellation Brands", EPSEstimate: calNum(3.31)},
+				RevenueEstimate: calNum(118.2e9), RevenueActual: calNum(124.3e9), Hour: market.AfterClose, MarketCap: calNum(3.88e12)},
+			{Time: calWeek.AddDate(0, 0, 2), AllDay: true, Symbol: "US:STZ", Title: "Constellation Brands", EPSEstimate: calNum(3.31), Hour: market.BeforeOpen},
 		}}, nil
 	case market.DividendCalendar:
 		return market.CalendarPage{Rows: []market.CalendarRow{
@@ -261,7 +261,9 @@ func TestEarningsWithEstimates(t *testing.T) {
 	m := &calMarket{}
 	ts := calShell(t, calChart, m, nil)
 	ts.calPress(t, "Earnings")
-	ts.calHas(t, "AAPL", "Apple Inc.", "EPS estimate", "EPS", "Surprise", "Revenue estimate", "Revenue", "2.10", "2.31", "+10.00%", "118.20B", "124.30B", "STZ", "3.31")
+	// The titles that don't fit their columns are on two lines.
+	ts.calHas(t, "AAPL", "Apple Inc.", "Time", "EPS", "estimate", "Surprise", "Revenue", "surprise", "Market", "cap",
+		"After close", "2.10", "2.31", "+10.00%", "118.2 B", "124.3 B", "+5.16%", "3.88 T", "STZ", "Before open", "3.31")
 	if c := &ts.newsOf().cal; c.list.RowHeight != 41 {
 		t.Errorf("a row is %v high, want 41", c.list.RowHeight)
 	}
@@ -272,7 +274,7 @@ func TestEarningsWithEstimates(t *testing.T) {
 	}
 	ts.calPress(t, "Next week")
 	all := ts.calTexts()
-	if slices.Contains(all, "Revenue") || slices.Contains(all, "Revenue estimate") || !slices.Contains(all, "EPS estimate") {
+	if slices.Contains(all, "Revenue") || slices.Contains(all, "Revenue estimate") || slices.Contains(all, "Time") || slices.Contains(all, "cap") || !slices.Contains(all, "EPS estimate") {
 		t.Errorf("without revenue figures the columns are %q", all)
 	}
 	// What a key would add is said over the rows.
@@ -398,5 +400,39 @@ func TestAHiddenCalendarAsksNothing(t *testing.T) {
 	ts.calSettle(t)
 	if len(m.asked()) != 2 {
 		t.Errorf("shown again after two hours it asked %d times, want 2", len(m.asked()))
+	}
+}
+
+// The next event's badge moves on when the event has passed, without a new answer.
+func TestTheNextBadgeMovesOn(t *testing.T) {
+	now := testStart
+	ts := calShell(t, calChart, &calMarket{}, func(cfg *Config) { cfg.Now = func() time.Time { return now } })
+	c := &ts.newsOf().cal
+	if c.next != 1 {
+		t.Fatalf("the next event is row %d", c.next)
+	}
+	now = c.rows[1].Time.Add(time.Minute)
+	ts.w.Frame()
+	if c.next != 2 {
+		t.Errorf("after row 1's time the badge is on row %d", c.next)
+	}
+}
+
+// The Calendars panel leaves the rail beside it, as TradingView's does, and its buttons work: Calendars
+// closes the panel.
+func TestCalendarsLeaveTheRail(t *testing.T) {
+	ts := calShell(t, calChart, &calMarket{}, nil)
+	rail := ts.regions.rail
+	if rail.Empty() || ts.over.rect.Max.X != rail.Min.X-railLine || ts.over.rect.Min.X != 640 {
+		t.Fatalf("the panel is at %v and the rail at %v", ts.over.rect, rail)
+	}
+	r, ok := ts.w.FindButton(calendarsName)
+	if !ok || !r.In(rail) {
+		t.Fatalf("the rail's Calendars button is at %v", r)
+	}
+	ts.w.Click(centre(r))
+	ts.w.Frame()
+	if _, open := ts.overlayPage(); open {
+		t.Error("the rail's button didn't close the panel")
 	}
 }

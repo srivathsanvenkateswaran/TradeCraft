@@ -1,15 +1,17 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/widget"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
@@ -26,13 +28,14 @@ import (
 //
 // The answers are the shell's, by symbol: two charts of a symbol ask once, and each draws them in its own
 // view. A chart asks for its visible span and as much again at each side, and again only when its view
-// leaves what was asked or the answer is five minutes old with news in it, an hour without. A hidden tab
+// leaves what was asked, for the days it hasn't (a zoom-out doesn't ask for years again), or when the answer
+// is five minutes old with news in it, an hour without. A symbol no chart shows any more is forgotten. A hidden tab
 // and a chart behind a maximized one aren't laid out, and ask nothing. An answer is matched by its symbol
 // and its request, so one that comes after its chart changed symbol lands nowhere. Compares have no events.
 // In a replay the chart shows no event after the cut (chart.SetTimeEvents); News notification is about the
 // present, and goes on.
 //
-// The card is the kit's menu at the mark (P: tradingview.com's is a card of 308 above it, with sections).
+// The card is eventcard.go's: tradingview.com's card of 308 above the mark, with sections.
 
 // The marks' colours (32.7): an earnings beat #089981, dividends and splits #2962ff, news #9c27b0 in the light
 // theme and #ab47bc in the dark one. A miss is the theme's down colour, and a report without both figures and
@@ -44,6 +47,9 @@ var (
 	evNewsDark  = theme.Hex("#ab47bc")
 	evBreak     = theme.RGBA(149, 152, 161, 0.6)
 )
+
+// evToastsKept is how many of the headlines told the shell keeps.
+const evToastsKept = 32
 
 // How old an answer may be before it is asked for again: the reference cache's lifetimes.
 const (
@@ -69,14 +75,18 @@ var evKindBits = [...]struct {
 // evFetch is a symbol's events: what was asked for, and what came.
 type evFetch struct {
 	kinds    int
-	from, to int64
-	at       time.Time
-	seq      uint64 // of the request under way or answered last
+	from, to int64     // the span asked for, under way or answered
+	at       time.Time // when the whole span was asked for last
+	seq      uint64    // of the request under way or answered last
 	pending  bool
 	has      bool
 	events   []market.ChartEvent
-	ver      uint64
-	newest   int64 // the newest headline's time so far
+	// held is the span and the kinds that events are of.
+	heldFrom, heldTo int64
+	heldKinds        int
+	ver              uint64
+	newest           int64 // the newest headline's time so far
+	newsSeen         bool  // an answer with the news in it came: a headline newer than newest is news
 }
 
 // evSlot is what a chart shows of them.
@@ -85,12 +95,15 @@ type evSlot struct {
 	events []market.ChartEvent // those its marks' ids count in
 }
 
-// evAnswer is a request's answer.
+// evAnswer is a request's answer, of kinds between from and to; a part's adds to what is held.
 type evAnswer struct {
-	symbol string
-	seq    uint64
-	events []market.ChartEvent
-	err    error
+	symbol   string
+	seq      uint64
+	kinds    int
+	from, to int64
+	part     bool
+	events   []market.ChartEvent
+	err      error
 }
 
 // evAct is what a pick of a card's row does: opens a headline, or the alert dialog on an earnings figure.
@@ -115,11 +128,9 @@ type chartEvents struct {
 	read   evSettingsValues
 	readAt uint64
 
-	card       kit.Menu
-	cardEvents []chart.TimeEvent
-	cardActs   []evAct
-	toasts     []string // the headlines told so far, the newest last
-	sect       evSection
+	card   evCard
+	toasts []string // the last evToastsKept headlines told, the newest last
+	sect   evSection
 }
 
 func init() {
@@ -144,9 +155,11 @@ func (c *chartEvents) busy() bool {
 
 // close ends the requests and waits for them: nothing lands after it.
 func (c *chartEvents) close() {
-	if c.cancel != nil {
-		c.cancel()
+	if c.slots == nil { // never laid out: what is asked after this is called off at once
+		c.slots, c.fetches = map[uint64]*evSlot{}, map[string]*evFetch{}
+		c.ctx, c.cancel = context.WithCancel(context.Background())
 	}
+	c.cancel()
 	c.wg.Wait()
 }
 
@@ -166,7 +179,7 @@ func (v evSettingsValues) wanted() int {
 func (c *chartEvents) frame(s *Shell, sl *slot, gtx layout.Context) {
 	set := s.evSettings()
 	c.take(s, set)
-	if i, ok := c.card.Picked(gtx); ok {
+	if i, ok := c.card.takePick(); ok {
 		c.cardPick(s, i)
 	}
 	if evs, at, ok := sl.chart.TimeEventClicked(); ok {
@@ -190,6 +203,13 @@ func (c *chartEvents) frame(s *Shell, sl *slot, gtx layout.Context) {
 	now := s.cfg.Now()
 	f := c.fetches[sym]
 	if f == nil {
+		// A symbol no chart shows any more has its events dropped: going down a watchlist keeps only the
+		// symbols on screen.
+		for other := range c.fetches {
+			if !s.showsSymbol(other) {
+				delete(c.fetches, other)
+			}
+		}
 		f = &evFetch{}
 		c.fetches[sym] = f
 	}
@@ -199,6 +219,7 @@ func (c *chartEvents) frame(s *Shell, sl *slot, gtx layout.Context) {
 	}
 	covered := f.seq != 0 && want&^f.kinds == 0 && from >= f.from && to <= f.to
 	if !s.Hidden() && !(covered && (f.pending || now.Sub(f.at) < age)) {
+		askFrom, askTo, part := f.from, f.to, false
 		if !covered {
 			span := max(to-from, 86400)
 			lo, hi := from-span, to+span
@@ -206,8 +227,19 @@ func (c *chartEvents) frame(s *Shell, sl *slot, gtx layout.Context) {
 				lo, hi = min(lo, f.from), max(hi, f.to)
 			}
 			f.from, f.to, f.kinds = lo, hi, f.kinds|want
+			askFrom, askTo = lo, hi
+			// While what is held is fresh and of these kinds, only the days beyond it at one side are asked.
+			if f.has && now.Sub(f.at) < age && f.heldKinds == f.kinds && lo <= f.heldTo && hi >= f.heldFrom {
+				switch {
+				case lo >= f.heldFrom:
+					askFrom = f.heldTo
+				case hi <= f.heldTo:
+					askTo = f.heldFrom
+				}
+				part = askFrom > lo || askTo < hi
+			}
 		}
-		c.ask(s, sym, f, now)
+		c.ask(s, sym, f, now, askFrom, askTo, part)
 	}
 	if !f.has {
 		c.show(s, sl, es, "", nil, set)
@@ -219,17 +251,20 @@ func (c *chartEvents) frame(s *Shell, sl *slot, gtx layout.Context) {
 	c.show(s, sl, es, key, f.events, set)
 }
 
-// ask starts a request for f's kinds and span.
-func (c *chartEvents) ask(s *Shell, sym string, f *evFetch, now time.Time) {
+// ask starts a request for f's kinds between from and to: f's whole span, or a part beyond what it holds.
+func (c *chartEvents) ask(s *Shell, sym string, f *evFetch, now time.Time, from, to int64, part bool) {
 	c.seq++
-	f.seq, f.at, f.pending = c.seq, now, true
+	f.seq, f.pending = c.seq, true
+	if !part {
+		f.at = now
+	}
 	var kinds []market.EventKind
 	for _, k := range evKindBits {
 		if f.kinds&k.bit != 0 {
 			kinds = append(kinds, k.kind)
 		}
 	}
-	seq, from, to, src, ctx, wake := f.seq, f.from, f.to, s.cfg.Market, c.ctx, s.cfg.Wake
+	seq, asked, src, ctx, wake := f.seq, f.kinds, s.cfg.Market, c.ctx, s.cfg.Wake
 	c.mu.Lock()
 	c.pending++
 	c.mu.Unlock()
@@ -238,7 +273,7 @@ func (c *chartEvents) ask(s *Shell, sym string, f *evFetch, now time.Time) {
 		defer c.wg.Done()
 		events, err := src.Events(ctx, sym, from, to, kinds)
 		c.mu.Lock()
-		c.inbox = append(c.inbox, evAnswer{sym, seq, events, err})
+		c.inbox = append(c.inbox, evAnswer{sym, seq, asked, from, to, part, events, err})
 		c.pending--
 		c.mu.Unlock()
 		wake()
@@ -261,8 +296,19 @@ func (c *chartEvents) take(s *Shell, set evSettingsValues) {
 		if a.err != nil {
 			continue // what the chart has stays; the next due request asks again
 		}
-		first := !f.has
-		f.events, f.has = a.events, true
+		// Only an answer after one that had the news in it tells: the first with it (a chart's first, or News
+		// notification or Latest news just turned on) has only the headlines there were.
+		first := !f.newsSeen
+		f.newsSeen = f.newsSeen || a.kinds&evNews != 0
+		if a.part {
+			kept := slices.DeleteFunc(slices.Clone(f.events), func(e market.ChartEvent) bool { return e.Time >= a.from && e.Time < a.to })
+			f.events = append(kept, a.events...)
+			slices.SortStableFunc(f.events, func(x, y market.ChartEvent) int { return cmp.Compare(x.Time, y.Time) })
+			f.heldFrom, f.heldTo = min(f.heldFrom, a.from), max(f.heldTo, a.to)
+		} else {
+			f.events, f.heldFrom, f.heldTo, f.heldKinds = a.events, a.from, a.to, a.kinds
+		}
+		f.has = true
 		f.ver++
 		newest := f.newest
 		for _, e := range a.events {
@@ -272,7 +318,7 @@ func (c *chartEvents) take(s *Shell, set evSettingsValues) {
 			newest = max(newest, e.Time)
 			if !first && set.notify && s.showsSymbol(a.symbol) {
 				text := ticker(a.symbol) + ": " + e.Title
-				c.toasts = append(c.toasts, text)
+				c.toasts = append(c.toasts[max(0, len(c.toasts)-evToastsKept+1):], text)
 				s.host.Toast(text, kit.Info)
 			}
 		}
@@ -290,16 +336,17 @@ func (s *Shell) showsSymbol(symbol string) bool {
 	return false
 }
 
-// evBeats is whether an earnings event's EPS is over its estimate, and whether its detail has both ("EPS 2.31
-// (estimate 2.1)", as the market source writes it).
-func evBeats(detail string) (beat, known bool) {
-	eps, rest, ok := strings.Cut(strings.TrimPrefix(detail, "EPS "), " (estimate ")
-	if !ok {
+// evBeats is whether an earnings event's EPS is at or over its estimate, and whether it has both as numbers.
+func evBeats(e market.ChartEvent) (beat, known bool) {
+	if !evKnown(e.EPSActual) || !evKnown(e.EPSEstimate) {
 		return false, false
 	}
-	a, err1 := strconv.ParseFloat(eps, 64)
-	b, err2 := strconv.ParseFloat(strings.TrimSuffix(rest, ")"), 64)
-	return a >= b, err1 == nil && err2 == nil
+	return *e.EPSActual >= *e.EPSEstimate, true
+}
+
+// evDay is whether events of a kind have a date and no time: the sources give their 00:00 UTC.
+func evDay(k market.EventKind) bool {
+	return k == market.EarningsEvent || k == market.DividendEvent || k == market.SplitEvent
 }
 
 // show gives sl's chart the marks of events under the settings, when key isn't what it has.
@@ -312,14 +359,14 @@ func (c *chartEvents) show(s *Shell, sl *slot, es *evSlot, key string, events []
 	now := s.cfg.Now().Unix()
 	var marks []chart.TimeEvent
 	for i, e := range events {
-		m := chart.TimeEvent{ID: strconv.Itoa(i), Time: e.Time, Kind: string(e.Kind), Title: e.Title, Detail: e.Detail}
+		m := chart.TimeEvent{ID: strconv.Itoa(i), Time: e.Time, Kind: string(e.Kind), Title: e.Title, Detail: e.Detail, Day: evDay(e.Kind)}
 		switch e.Kind {
 		case market.EarningsEvent:
 			if !set.earnings {
 				continue
 			}
 			m.Letter, m.Color = "E", th.Muted
-			if beat, known := evBeats(e.Detail); known && beat {
+			if beat, known := evBeats(e); known && beat {
 				m.Color = evBeat
 			} else if known {
 				m.Color = th.Down
@@ -364,63 +411,40 @@ func (c *chartEvents) show(s *Shell, sl *slot, es *evSlot, key string, events []
 }
 
 // evKindTitles is the card's heading of each kind.
-var evKindTitles = map[market.EventKind]string{market.EarningsEvent: "Earnings", market.DividendEvent: "Dividends", market.SplitEvent: "Split",
-	market.EconomicEvent: "Economic events", market.HeadlineEvent: "Latest news"}
+var evKindTitles = map[market.EventKind]string{market.EarningsEvent: "Earnings & Revenue", market.DividendEvent: "Dividends", market.SplitEvent: "Split",
+	market.EconomicEvent: "Economic events", market.HeadlineEvent: "Latest updates"}
 
-// openCard opens the card of a clicked mark's events at the mark, which is at in sl's chart.
+// openCard opens the card of a clicked mark's events above the mark, which is at in sl's chart.
 func (c *chartEvents) openCard(s *Shell, sl *slot, evs []chart.TimeEvent, at image.Rectangle) {
 	es := c.slots[sl.id]
 	if es == nil {
 		return
 	}
-	zone := s.calZone()
-	var items []kit.MenuItem
-	c.cardActs = c.cardActs[:0]
-	add := func(it kit.MenuItem, act evAct) {
-		items, c.cardActs = append(items, it), append(c.cardActs, act)
-	}
-	var last market.EventKind
-	alerted := false
+	var events []market.ChartEvent
 	for _, m := range evs {
-		i, err := strconv.Atoi(m.ID)
-		if err != nil || i < 0 || i >= len(es.events) {
-			continue
-		}
-		e := es.events[i]
-		if e.Kind != last {
-			add(kit.MenuItem{Header: evKindTitles[e.Kind]}, evAct{})
-			last = e.Kind
-		}
-		day := time.Unix(e.Time, 0).In(zone)
-		switch e.Kind {
-		case market.HeadlineEvent:
-			add(kit.MenuItem{Label: e.Title, Detail: e.Detail}, evAct{url: e.URL})
-		case market.EconomicEvent:
-			add(kit.MenuItem{Label: e.Title, Detail: day.Format("Jan 2, 15:04") + "  " + e.Detail}, evAct{})
-		default:
-			add(kit.MenuItem{Label: day.Format("Jan 2, 2006"), Detail: e.Detail}, evAct{})
-		}
-		// An alert on EPS or revenue is for NYSE, NASDAQ and AMEX symbols (34.3): TradeCraft's US ones.
-		if e.Kind == market.EarningsEvent && !alerted && s.hasAlerts() && strings.HasPrefix(sl.shown.Symbol, "US:") {
-			alerted = true
-			add(kit.MenuItem{Label: "Add alert on EPS…"}, evAct{figure: "eps", slot: sl.id})
-			add(kit.MenuItem{Label: "Add alert on revenue…"}, evAct{figure: "revenue", slot: sl.id})
+		if i, err := strconv.Atoi(m.ID); err == nil && i >= 0 && i < len(es.events) {
+			events = append(events, es.events[i])
 		}
 	}
-	if len(items) == 0 {
+	rows := s.cardRows(sl, events)
+	if len(rows) == 0 {
 		return
 	}
-	c.cardEvents = evs
-	c.card.Items, c.card.MinWidth = items, 308
-	c.card.OpenAt(&s.host, at.Add(sl.rect.Min))
+	k := &c.card
+	k.rows, k.events, k.picked = rows, evs, -1
+	k.clicks = make([]widget.Clickable, len(rows))
+	th := s.th
+	k.popup = kit.Popup{At: at.Add(sl.rect.Min), Place: kit.Above, Gap: 4, Content: func(gtx layout.Context) layout.Dimensions { return k.layout(gtx, th) }}
+	s.host.Open(&k.popup)
 }
 
 // cardPick does what row i of the card does.
 func (c *chartEvents) cardPick(s *Shell, i int) {
-	if i < 0 || i >= len(c.cardActs) {
+	if i < 0 || i >= len(c.card.rows) {
 		return
 	}
-	act := c.cardActs[i]
+	act := c.card.rows[i].act
+	c.card.Close(&s.host)
 	switch {
 	case act.url != "":
 		pages.OpenHeadline(s.cfg.OpenURL, market.NewsItem{URL: act.url})

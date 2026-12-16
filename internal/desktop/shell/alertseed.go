@@ -171,7 +171,7 @@ func (s *Shell) seedFromStudy(sl *slot, uid string) alertSeed {
 		return sd
 	}
 	def, ok := s.indicatorDef(*ind.ID)
-	if !ok || len(def.Outputs) == 0 {
+	if _, kind := studyKindOf(*ind.ID); !ok || kind || len(def.Outputs) == 0 { // a financial figure isn't the alerts' to compute
 		return sd
 	}
 	sd.Study = uid

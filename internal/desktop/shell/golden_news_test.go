@@ -7,13 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/layout"
-	"gioui.org/text"
-
-	"tradecraft/internal/desktop/fonts"
-	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/desktop/kit/kittest"
-	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/pages/financials"
 	"tradecraft/internal/desktop/pages/newsflow"
 	"tradecraft/internal/market"
@@ -61,10 +54,11 @@ func (m *newsGoldenMarket) Events(_ context.Context, symbol string, from, to int
 	}
 	at := func(hours int) int64 { return m.now.Add(time.Duration(hours) * time.Hour).Unix() }
 	return []market.ChartEvent{
-		{Kind: market.EarningsEvent, Time: at(-110), Title: "Earnings", Detail: "EPS 1.9 (estimate 2.05)", Value: 1.9},
+		{Kind: market.EarningsEvent, Time: at(-110), Title: "Earnings", Detail: "EPS 1.9 (estimate 2.05)", Value: 1.9, EPSActual: calNum(1.9), EPSEstimate: calNum(2.05)},
 		{Kind: market.DividendEvent, Time: at(-86), Title: "Dividend", Detail: "Amount 0.26", Value: 0.26},
 		{Kind: market.SplitEvent, Time: at(-64), Title: "Split", Detail: "4:1", Value: 4},
-		{Kind: market.EarningsEvent, Time: at(-40), Title: "Earnings", Detail: "EPS 2.31 (estimate 2.1)", Value: 2.31},
+		{Kind: market.EarningsEvent, Time: at(-40), Title: "Earnings", Detail: "EPS 2.31 (estimate 2.1)", Value: 2.31, EPSActual: calNum(2.31), EPSEstimate: calNum(2.1),
+			RevenueActual: calNum(124.3e9), RevenueEstimate: calNum(118.2e9), Period: "Dec 2025"},
 		{Kind: market.HeadlineEvent, Time: at(-18), Title: "Apple's shares rise ahead of its results", Detail: "Reuters", URL: "https://example.com/apple-1"},
 		{Kind: market.EconomicEvent, Time: at(4), Title: "US ISM Services PMI", Detail: "Actual —  Forecast 52.5  Prior 52.1", Impact: 3},
 	}, nil

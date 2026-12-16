@@ -181,7 +181,7 @@ func (s *Shell) updateOverlay(gtx layout.Context, size image.Point) image.Point 
 	rz.Limits = kit.Limits{Min: overlaySplitMin, KeepRest: overlaySplitKeep, Fallback: (available - overlayEdge) / 2}
 	_, _, released := rz.Update(gtx, ov.laid, available)
 	ov.rect, ov.laid = image.Rectangle{}, 0
-	_, open := s.overlayPage()
+	page, open := s.overlayPage()
 	// A window too narrow for a split view has the panel over it.
 	split := open && ov.mode == overlaySplit && available-overlaySplitKeep >= overlaySplitMin
 	// Beside a split view the side panel is closed, as tradingview.com's is (32.4), until its rail button
@@ -193,6 +193,10 @@ func (s *Shell) updateOverlay(gtx layout.Context, size image.Point) image.Point 
 	}
 	if !split {
 		ov.rect = image.Rect(size.X-size.X/2, 0, size.X, size.Y)
+		// A page that keeps the rail ends at the line before it, in a window wide enough to have one.
+		if page.KeepRail && available >= railMinWindow {
+			ov.rect.Max.X = max(ov.rect.Min.X, size.X-gtx.Dp(railWidth+railLine))
+		}
 		return size
 	}
 	width := ov.split

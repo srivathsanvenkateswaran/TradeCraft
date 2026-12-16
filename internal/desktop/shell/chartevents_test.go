@@ -2,7 +2,10 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"image"
+	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -10,7 +13,6 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/chart"
-	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/market"
 )
@@ -66,8 +68,10 @@ func evStock(symbol string) []market.ChartEvent {
 		return []market.ChartEvent{{Kind: market.HeadlineEvent, Time: evAt(-3 * time.Hour), Title: symbol + " in the news", Detail: "Wire", URL: "https://example.com/other"}}
 	}
 	return []market.ChartEvent{
-		{Kind: market.EarningsEvent, Time: evAt(-200 * time.Hour), Title: "Earnings", Detail: "EPS 1.9 (estimate 2.05)", Value: 1.9},
-		{Kind: market.EarningsEvent, Time: evAt(-100 * time.Hour), Title: "Earnings", Detail: "EPS 2.31 (estimate 2.1)", Value: 2.31},
+		{Kind: market.EarningsEvent, Time: evAt(-200 * time.Hour), Title: "Earnings", Detail: "EPS 1.9 (estimate 2.05)", Value: 1.9,
+			EPSActual: calNum(1.9), EPSEstimate: calNum(2.05)},
+		{Kind: market.EarningsEvent, Time: evAt(-100 * time.Hour), Title: "Earnings", Detail: "EPS 2.31 (estimate 2.1)", Value: 2.31,
+			EPSActual: calNum(2.31), EPSEstimate: calNum(2.1), RevenueActual: calNum(124.3e9), RevenueEstimate: calNum(118.2e9), Period: "Dec 2025"},
 		{Kind: market.DividendEvent, Time: evAt(-70 * time.Hour), Title: "Dividend", Detail: "Amount 0.26", Value: 0.26},
 		{Kind: market.SplitEvent, Time: evAt(-40 * time.Hour), Title: "Split", Detail: "4:1", Value: 4},
 		{Kind: market.EconomicEvent, Time: evAt(-20 * time.Hour), Title: "US ISM Services PMI", Detail: "Actual 52.6  Forecast 52.5  Prior 52.1", Impact: 3},
@@ -230,12 +234,8 @@ func (ts *testShell) evClickAt(t *testing.T, k int, id string, scale float32) []
 		ts.w.Click(x, y)
 		ts.w.Frame()
 		if c.card.IsOpen(&ts.host) {
-			if slices.ContainsFunc(c.cardEvents, func(e chart.TimeEvent) bool { return e.ID == id }) {
-				var rows []string
-				for _, it := range c.card.Items {
-					rows = append(rows, strings.TrimSpace(it.Header+it.Label+" | "+it.Detail))
-				}
-				return rows
+			if slices.ContainsFunc(c.card.events, func(e chart.TimeEvent) bool { return e.ID == id }) {
+				return c.card.texts()
 			}
 			c.card.Close(&ts.host)
 			ts.w.Frame()
@@ -245,19 +245,33 @@ func (ts *testShell) evClickAt(t *testing.T, k int, id string, scale float32) []
 	return nil
 }
 
-// An earnings mark's card has the report's figures and, with alerts wired, a row for an alert on each
-// figure: it opens the Create alert dialog on the earnings form with that figure.
+// An earnings mark's card is TradingView's (32.7): "Earnings & Revenue" over the date and the period, then
+// EARNINGS and REVENUE each with Reported, Estimate and Surprise (the amount and the percent, in the up
+// colour after a beat); no row is highlighted until the pointer is on it. With alerts wired it has a row for
+// an alert on each figure: it opens the Create alert dialog on the earnings form with that figure.
 func TestAnEarningsMarkOpensAnEarningsAlert(t *testing.T) {
 	fa := &alertsFake{}
 	ts := evShell(t, evChart, &evMarket{}, func(_ *fakeData, cfg *Config) { cfg.Alerts = fa })
 	beat := ts.evOf(t, 0, "earnings", 1)
 	rows := ts.evClick(t, 0, beat.ID)
-	if !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "EPS 2.31 (estimate 2.1)") }) {
-		t.Fatalf("the card is %q", rows)
+	day := time.Unix(evAt(-100*time.Hour), 0).UTC().Format("Jan 2, 2006")
+	want := []string{"Earnings & Revenue", "Date | " + day, "Period Ending | Dec 2025", "EARNINGS", "Reported | 2.31", "Estimate | 2.10",
+		"Surprise | +0.21 (+10.00%)", "REVENUE", "Reported | 124.3 B", "Estimate | 118.2 B", "Surprise | +6.1 B (+5.16%)",
+		"Add alert on EPS…", "Add alert on revenue…"}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("the card is\n%q, want\n%q", rows, want)
 	}
 	c := &ts.newsOf().ev
-	i := slices.IndexFunc(c.card.Items, func(it kit.MenuItem) bool { return it.Label == "Add alert on revenue…" })
-	j := slices.IndexFunc(c.card.Items, func(it kit.MenuItem) bool { return it.Label == "Add alert on EPS…" })
+	for _, r := range c.card.rows {
+		if r.label == "Surprise" && r.col != ts.th.Up {
+			t.Errorf("a beat's surprise is %v, want the up colour", r.col)
+		}
+	}
+	if c.card.hot() >= 0 {
+		t.Errorf("row %d is highlighted with the pointer away from the card", c.card.hot())
+	}
+	i := slices.IndexFunc(c.card.rows, func(r evCardRow) bool { return r.label == "Add alert on revenue…" })
+	j := slices.IndexFunc(c.card.rows, func(r evCardRow) bool { return r.label == "Add alert on EPS…" })
 	if i < 0 || j < 0 {
 		t.Fatalf("the card has no alert rows: %q", rows)
 	}
@@ -271,8 +285,67 @@ func TestAnEarningsMarkOpensAnEarningsAlert(t *testing.T) {
 	d.dialog.Close(&ts.host)
 	ts.w.Frame()
 	rows = ts.evClick(t, 0, ts.evOf(t, 0, "dividend", 0).ID)
-	if slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "Add alert") }) || !slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "Amount 0.26") }) {
-		t.Errorf("the dividend's card is %q", rows)
+	if want := []string{"Dividends", "Ex-dividend date | " + time.Unix(evAt(-70*time.Hour), 0).UTC().Format("Jan 2, 2006"), "Amount | 0.26"}; !slices.Equal(rows, want) {
+		t.Errorf("the dividend's card is %q, want %q", rows, want)
+	}
+}
+
+// A miss's card has its surprise in the down colour, and a report without revenue has no REVENUE.
+func TestAMissesCard(t *testing.T) {
+	m := &evMarket{events: func(string) []market.ChartEvent {
+		return []market.ChartEvent{{Kind: market.EarningsEvent, Time: evAt(-30 * time.Hour), EPSActual: calNum(1.9), EPSEstimate: calNum(2.05)}}
+	}}
+	ts := evShell(t, evChart, m, nil)
+	rows := ts.evClick(t, 0, ts.evOf(t, 0, "earnings", 0).ID)
+	if !slices.Contains(rows, "Surprise | −0.15 (−7.32%)") || slices.Contains(rows, "REVENUE") {
+		t.Errorf("the miss's card is %q", rows)
+	}
+	for _, r := range ts.newsOf().ev.card.rows {
+		if r.label == "Surprise" && r.col != ts.th.Down {
+			t.Errorf("a miss's surprise is %v, want the down colour", r.col)
+		}
+	}
+}
+
+// A day's event (an earnings date, which the sources give as 00:00 UTC) has its own date on the card west of
+// UTC too.
+func TestADaysEventsCardHasItsDate(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	day := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC).Unix() // the day before the tests' clock
+	m := &evMarket{events: func(string) []market.ChartEvent {
+		return []market.ChartEvent{{Kind: market.EarningsEvent, Time: day, Title: "Earnings", EPSActual: calNum(2.31), EPSEstimate: calNum(2.1)}}
+	}}
+	ts := evShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, m, func(_ *fakeData, cfg *Config) {
+		cfg.Now = func() time.Time { return testStart.In(ny) }
+	})
+	if e := ts.evOf(t, 0, "earnings", 0); !e.Day {
+		t.Errorf("an earnings mark isn't a day's: %+v", e)
+	}
+	rows := ts.evClick(t, 0, ts.evOf(t, 0, "earnings", 0).ID)
+	if !slices.Contains(rows, "Date | Jan 4, 2026") {
+		t.Errorf("the Jan 4 report's card reads %q", rows)
+	}
+}
+
+// The mark's colour is from the report's figures, not from words: a beat, a miss, and muted for a report
+// without both or with figures that aren't numbers.
+func TestAnEarningsMarksColourIsFromItsFigures(t *testing.T) {
+	nan, inf := math.NaN(), math.Inf(1)
+	m := &evMarket{events: func(string) []market.ChartEvent {
+		return []market.ChartEvent{
+			{Kind: market.EarningsEvent, Time: evAt(-200 * time.Hour), EPSActual: calNum(-0.05), EPSEstimate: calNum(-0.1), Detail: "EPS 1 (estimate 2)"},
+			{Kind: market.EarningsEvent, Time: evAt(-150 * time.Hour), EPSActual: calNum(-0.2), EPSEstimate: calNum(-0.1)},
+			{Kind: market.EarningsEvent, Time: evAt(-100 * time.Hour), EPSEstimate: calNum(1.4)},
+			{Kind: market.EarningsEvent, Time: evAt(-50 * time.Hour), EPSActual: &nan, EPSEstimate: calNum(1)},
+			{Kind: market.EarningsEvent, Time: evAt(-20 * time.Hour), EPSActual: calNum(1), EPSEstimate: &inf},
+		}
+	}}
+	ts := evShell(t, evChart, m, nil)
+	want := []color.NRGBA{evBeat, ts.th.Down, ts.th.Muted, ts.th.Muted, ts.th.Muted}
+	for k, w := range want {
+		if e := ts.evOf(t, 0, "earnings", k); e.Color != w {
+			t.Errorf("report %d is %v, want %v", k, e.Color, w)
+		}
 	}
 }
 
@@ -331,7 +404,7 @@ func TestLatestNewsMarks(t *testing.T) {
 		t.Fatalf("the card is %q", rows)
 	}
 	c := &ts.newsOf().ev
-	for i := range c.card.Items {
+	for i := range c.card.rows {
 		c.cardPick(ts.Shell, i)
 	}
 	if !slices.Equal(opened, []string{"https://example.com/apple-1"}) {
@@ -340,6 +413,33 @@ func TestLatestNewsMarks(t *testing.T) {
 	ts.setEvents(t, `{"news":false}`)
 	if got := ts.evMarks(0); slices.Contains(got, "headline N") {
 		t.Errorf("with Latest news off the chart has %q", got)
+	}
+}
+
+// News notification turned on later, or Latest news turned on, tells nothing of the headlines there were: only
+// one newer than what the first answer with the news had is news. The shell keeps the last 32 told.
+func TestNewsNotificationTellsOnlyNews(t *testing.T) {
+	now := testStart
+	m := &evMarket{}
+	ts := evShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}],"settings":{"events":{"news":false}}}`, m, func(_ *fakeData, cfg *Config) {
+		cfg.Now = func() time.Time { return now }
+	})
+	c := &ts.newsOf().ev
+	ts.setEvents(t, `{"news":false,"newsNotify":true}`)
+	if len(c.toasts) != 0 {
+		t.Fatalf("old headlines were told as news: %q", c.toasts)
+	}
+	var fresh []market.ChartEvent
+	for i := range 40 {
+		fresh = append(fresh, market.ChartEvent{Kind: market.HeadlineEvent, Time: evAt(time.Duration(i+1) * time.Second), Title: fmt.Sprintf("Story %d", i+1), URL: "https://example.com/s"})
+	}
+	m.emu.Lock()
+	m.events = func(symbol string) []market.ChartEvent { return append(evStock(symbol), fresh...) }
+	m.emu.Unlock()
+	now = now.Add(6 * time.Minute)
+	ts.evSettle(t)
+	if len(c.toasts) != evToastsKept || c.toasts[len(c.toasts)-1] != "AAPL: Story 40" || c.toasts[0] != "AAPL: Story 9" {
+		t.Errorf("%d toasts kept, from %q to %q", len(c.toasts), c.toasts[0], c.toasts[len(c.toasts)-1])
 	}
 }
 
@@ -396,13 +496,41 @@ func TestEventsFetchedOncePerRange(t *testing.T) {
 	if a := m.asked(); len(a) != 1 {
 		t.Errorf("a small scroll asked again: %d", len(a))
 	}
-	// Far back, beyond what was asked: once more, for a range that has the view.
+	// Far back, beyond what was asked: once more, for what wasn't asked before the view's span, and the marks
+	// of both answers are there.
+	marks := len(ts.evMarks(0))
 	ts.slots[0].chart.ScrollTo(ts.slots[0].chart.Data().Bars[20].Time)
 	ts.evSettle(t)
 	a := m.asked()
-	from, to, _ := ts.slots[0].chart.VisibleSpan()
-	if len(a) != 2 || a[1].from > from || a[1].to < to {
-		t.Errorf("after the scroll asked %+v for a view of %d to %d", a, from, to)
+	from, _, _ := ts.slots[0].chart.VisibleSpan()
+	if len(a) != 2 || a[1].from > from || a[1].to != a[0].from {
+		t.Errorf("after the scroll asked %+v for a view from %d", a, from)
+	}
+	if got := len(ts.evMarks(0)); got < marks {
+		t.Errorf("after the scroll the chart has %d marks, had %d", got, marks)
+	}
+}
+
+// A chart that goes through symbols keeps the events of the symbols on screen only.
+func TestEventsOfSymbolsNoChartShowsGo(t *testing.T) {
+	ts := evShell(t, evChart, &evMarket{}, nil)
+	for _, sym := range []string{"US:MSFT", "US:NVDA", "BINANCE:BTCUSDT"} {
+		ts.within(ts.slots[0], func() { ts.setSymbol(sym) })
+		ts.evSettle(t)
+	}
+	c := &ts.newsOf().ev
+	if len(c.fetches) != 1 || c.fetches["BINANCE:BTCUSDT"] == nil {
+		t.Errorf("the shell keeps the events of %d symbols", len(c.fetches))
+	}
+}
+
+// A closed shell's parts aren't made again by a late question.
+func TestAClosedShellsPartsStayGone(t *testing.T) {
+	ts := evShell(t, evChart, &evMarket{}, nil)
+	ts.Close()
+	ts.newsOf()
+	if _, ok := newsStates.Load(ts.Shell); ok {
+		t.Error("newsOf after Close keeps the shell's parts again")
 	}
 }
 

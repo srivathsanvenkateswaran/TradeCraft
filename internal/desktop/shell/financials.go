@@ -40,6 +40,9 @@ const (
 	finMoreLabel = "More financials"
 	// finAge is how long a figure's points are kept: the reference cache's lifetime for fundamentals.
 	finAge = time.Hour
+	// finErrAge is how long a figure that failed isn't asked for again: a live chart runs its studies often,
+	// and a source that failed would be asked at each run (P).
+	finErrAge = 5 * time.Minute
 )
 
 // finCategories is the statements' order in the list (32.13); others follow as they come.
@@ -56,6 +59,7 @@ type finKey struct {
 
 type finKept struct {
 	pts []market.MetricPoint
+	err error // what failed, asked again after finErrAge
 	at  time.Time
 }
 
@@ -204,24 +208,31 @@ func finRun(ctx context.Context, cfg *Config, ind state.Indicator, symbol, _ str
 	finMu.Lock()
 	kept, ok := finSeries[key]
 	finMu.Unlock()
-	if !ok || now.Sub(kept.at) >= finAge {
+	age := finAge
+	if kept.err != nil {
+		age = finErrAge
+	}
+	if !ok || now.Sub(kept.at) >= age {
 		ms, err := cfg.Market.MetricSeries(ctx, symbol, key.metric, key.period)
-		if err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // a run that was called off says nothing of the source
 		}
-		if ms.Metric.ID != "" {
+		if err == nil && ms.Metric.ID != "" {
 			finNames.Store(ms.Metric.ID, ms.Metric)
 		}
-		if len(ms.Points) == 0 && ms.Missing != nil {
-			return nil, errors.New(ms.Missing.What + ": " + ms.Missing.Why)
+		if err == nil && len(ms.Points) == 0 && ms.Missing != nil {
+			err = errors.New(ms.Missing.What + ": " + ms.Missing.Why)
 		}
-		kept = finKept{ms.Points, now}
+		kept = finKept{pts: ms.Points, err: err, at: now}
 		finMu.Lock()
 		if len(finSeries) >= 256 {
 			clear(finSeries)
 		}
 		finSeries[key] = kept
 		finMu.Unlock()
+	}
+	if kept.err != nil {
+		return nil, kept.err
 	}
 	return &ta.Result{Series: map[string][]float64{"value": stepMetric(bars, kept.pts)}}, nil
 }

@@ -14,6 +14,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/pages"
+	"tradecraft/internal/market"
 	"tradecraft/internal/state"
 )
 

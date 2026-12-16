@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,9 @@ import (
 // list), not 40; a country is its code, not a flag; the filters' menu has what a source can narrow (Only high
 // importance, Countries with G20 or all, and for earnings and dividends our Watchlist only), not Primary
 // listing or Categories; the date picker, "Coming soon", the earnings' buttons and the IPO top lists aren't
-// built; columns no source fills (market cap, dividend yield) aren't shown.
+// built; columns no source fills (dividend yield, and market cap and the time of day where the source has
+// neither) aren't shown. When a report is due is a Time column of words ("Before open", "After close") where
+// tradingview.com has an icon (P). The panel ends at the rail, which stays beside it (see overlaypanel.go).
 
 const (
 	calendarsID   = "calendars"
@@ -51,7 +54,7 @@ const (
 	calTimeCol  = 79 // the economic row's time column (32.6)
 	calBadge    = 22 // the next event's badge: 22 high, radius 6, white on #f23645 (32.6)
 	calMark     = 18 // the importance mark (32.6)
-	calTitles   = 28 // the columns' titles over a table (P)
+	calTitles   = 40 // the columns' titles over a table, room for two lines (P)
 	calSymbol   = 80 // the symbol's column at least (P)
 )
 
@@ -107,11 +110,13 @@ type calendarsPage struct {
 	zone    *time.Location // the zone the days were made in
 	next    int            // the next timed event's row, -1 for none
 	revenue bool           // a row has a revenue figure
+	hours   bool           // a row says when in the day it reports
+	caps    bool           // a row has a market cap
 }
 
 func init() {
 	addRailPage(railPage{
-		ID: calendarsID, Name: calendarsName, Order: 80, Overlay: true,
+		ID: calendarsID, Name: calendarsName, Order: 80, Overlay: true, KeepRail: true,
 		Icon:   func(gtx layout.Context, c color.NRGBA) { icons.RailCalendars.Draw(gtx, railIcon, c) },
 		Shown:  (*Shell).hasMarket,
 		Layout: (*Shell).layoutCalendars,
@@ -325,7 +330,7 @@ func (s *Shell) calAsk() {
 
 // group makes the rows' days in zone, and finds the next event and whether a row has revenue.
 func (c *calendarsPage) group(zone *time.Location, now time.Time) {
-	c.zone, c.days, c.next, c.revenue = zone, c.days[:0], -1, false
+	c.zone, c.days, c.next, c.revenue, c.hours, c.caps = zone, c.days[:0], -1, false, false, false
 	for i, r := range c.rows {
 		t := r.Time.In(zone)
 		if r.AllDay {
@@ -340,6 +345,8 @@ func (c *calendarsPage) group(zone *time.Location, now time.Time) {
 			c.next = i
 		}
 		c.revenue = c.revenue || r.RevenueEstimate != nil || r.RevenueActual != nil
+		c.hours = c.hours || r.Hour != ""
+		c.caps = c.caps || r.MarketCap != nil
 	}
 }
 
@@ -389,6 +396,9 @@ func calNumber(v *float64, money bool) string {
 	return detailsMinus(s)
 }
 
+// calHours is the Time column's words for when a company reports, a dash where the source doesn't say.
+var calHours = map[market.ReportHour]string{"": "—", market.BeforeOpen: "Before open", market.AfterClose: "After close"}
+
 // calDate is a day as the dividends' columns write it, "—" for none.
 func calDate(t time.Time) string {
 	if t.IsZero() {
@@ -404,27 +414,40 @@ func (c *calendarsPage) cols(th *kit.Theme) []calCol {
 	}
 	switch c.kind() {
 	case market.EarningsCalendar:
-		cols := []calCol{
-			{"EPS estimate", plain(func(r *market.CalendarRow) string { return calNumber(r.EPSEstimate, false) })},
-			{"EPS", plain(func(r *market.CalendarRow) string { return calNumber(r.EPSActual, false) })},
-			{"Surprise", func(r *market.CalendarRow) (string, color.NRGBA, bool) {
-				if r.EPSEstimate == nil || r.EPSActual == nil || *r.EPSEstimate == 0 {
+		// The surprise of a figure over its estimate in percent, in the up or the down colour.
+		surprise := func(actual, estimate func(r *market.CalendarRow) *float64) func(r *market.CalendarRow) (string, color.NRGBA, bool) {
+			return func(r *market.CalendarRow) (string, color.NRGBA, bool) {
+				a, e := actual(r), estimate(r)
+				if !evKnown(a) || !evKnown(e) || *e == 0 {
 					return "—", th.Text, false
 				}
-				pct := (*r.EPSActual - *r.EPSEstimate) / max(*r.EPSEstimate, -*r.EPSEstimate) * 100
-				text, col := strconv.FormatFloat(pct, 'f', 2, 64)+"%", th.Up
-				if pct < 0 {
+				text, dir := pages.Percent((*a - *e) / math.Abs(*e) * 100)
+				col := th.Text
+				switch dir {
+				case 1:
+					col = th.Up
+				case -1:
 					col = th.Down
-				} else {
-					text = "+" + text
 				}
-				return detailsMinus(text), col, false
-			}},
+				return text, col, false
+			}
 		}
+		var cols []calCol
+		if c.hours {
+			cols = append(cols, calCol{"Time", plain(func(r *market.CalendarRow) string { return calHours[r.Hour] })})
+		}
+		cols = append(cols,
+			calCol{"EPS estimate", plain(func(r *market.CalendarRow) string { return calNumber(r.EPSEstimate, false) })},
+			calCol{"EPS", plain(func(r *market.CalendarRow) string { return calNumber(r.EPSActual, false) })},
+			calCol{"Surprise", surprise(func(r *market.CalendarRow) *float64 { return r.EPSActual }, func(r *market.CalendarRow) *float64 { return r.EPSEstimate })})
 		if c.revenue {
 			cols = append(cols,
 				calCol{"Revenue estimate", plain(func(r *market.CalendarRow) string { return calNumber(r.RevenueEstimate, true) })},
-				calCol{"Revenue", plain(func(r *market.CalendarRow) string { return calNumber(r.RevenueActual, true) })})
+				calCol{"Revenue", plain(func(r *market.CalendarRow) string { return calNumber(r.RevenueActual, true) })},
+				calCol{"Revenue surprise", surprise(func(r *market.CalendarRow) *float64 { return r.RevenueActual }, func(r *market.CalendarRow) *float64 { return r.RevenueEstimate })})
+		}
+		if c.caps {
+			cols = append(cols, calCol{"Market cap", plain(func(r *market.CalendarRow) string { return calNumber(r.MarketCap, true) })})
 		}
 		return cols
 	case market.DividendCalendar:
@@ -462,7 +485,8 @@ func (s *Shell) layoutCalendars(gtx layout.Context) layout.Dimensions {
 	s.calEvents(gtx)
 	s.calAsk()
 	zone, now := s.calZone(), s.cfg.Now()
-	if c.zone != zone {
+	// Again when the next event has passed: the badge moves to the one after it.
+	if c.zone != zone || c.next >= 0 && c.next < len(c.rows) && !c.rows[c.next].Time.After(now) {
 		c.group(zone, now)
 	}
 
@@ -522,11 +546,16 @@ func (s *Shell) layoutCalendars(gtx layout.Context) layout.Dimensions {
 	if table {
 		c.list.RowHeight = calTableRow
 		cols = c.cols(th)
-		// The columns' titles, right-aligned over their figures.
+		// The columns' titles, right-aligned over their figures, on two lines where one is too wide.
 		for i, col := range cols {
 			lo, hi := calColSpan(gtx, size.X-2*x, len(cols), i)
-			w := th.Measure(gtx, col.title, kit.Tiny).X
-			calText(gtx, th, x+max(lo, hi-w), y+dp(7), col.title, kit.Tiny, th.Muted)
+			lines := calTitleLines(gtx, th, col.title, hi-lo-dp(4))
+			lh := th.Measure(gtx, "", kit.Tiny).Y
+			ly := y + dp(calTitles) - dp(6) - len(lines)*lh
+			for _, line := range lines {
+				calText(gtx, th, x+max(lo, hi-th.Measure(gtx, line, kit.Tiny).X), ly, line, kit.Tiny, th.Muted)
+				ly += lh
+			}
 		}
 		y += dp(calTitles)
 	}
@@ -566,6 +595,23 @@ func (s *Shell) calNote(gtx layout.Context, x, y, width int, m market.Missing) i
 	c.note.Kind, c.note.Size, c.note.Label = kit.Plain, kit.Mini, pages.KeyLink(m.Provider)
 	defer op.Offset(image.Pt(0, h+gtx.Dp(4))).Push(gtx.Ops).Pop()
 	return h + gtx.Dp(4) + c.note.Layout(g, th).Size.Y
+}
+
+// calTitleLines is a column's title in lines of at most width px: one, or two broken at the last space that
+// lets the first fit.
+func calTitleLines(gtx layout.Context, th *kit.Theme, title string, width int) []string {
+	if th.Measure(gtx, title, kit.Tiny).X <= width {
+		return []string{title}
+	}
+	for i := len(title) - 1; i > 0; i-- {
+		if title[i] == ' ' && th.Measure(gtx, title[:i], kit.Tiny).X <= width {
+			return []string{title[:i], title[i+1:]}
+		}
+	}
+	if i := strings.IndexByte(title, ' '); i > 0 {
+		return []string{title[:i], title[i+1:]}
+	}
+	return []string{title}
 }
 
 // calColSpan is where column i of n is in a row of width px: after the symbol's column, in equal parts.
@@ -659,9 +705,15 @@ func calTableRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, col
 	for i, col := range cols {
 		lo, hi := calColSpan(gtx, size.X, len(cols), i)
 		text, c, strong := col.text(r)
+		// More than six columns in the panel's width: the figures in 13, so that neighbours keep a gap (P).
 		st := kit.Roomy
-		if strong {
+		switch {
+		case strong && len(cols) > 6:
+			st = kit.Emphasis
+		case strong:
 			st = kit.Heavy
+		case len(cols) > 6:
+			st = kit.Body
 		}
 		calText(gtx, th, max(lo, hi-th.Measure(gtx, text, st).X), y, text, st, c)
 	}

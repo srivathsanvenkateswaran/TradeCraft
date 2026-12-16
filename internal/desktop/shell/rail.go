@@ -31,6 +31,9 @@ type railPage struct {
 	// Overlay is that the page opens in the overlay panel, not in the side panel: Screeners, the editor,
 	// Calendars (32.4).
 	Overlay bool
+	// KeepRail is an overlay page that ends at the rail, which stays beside it (Calendars), instead of covering
+	// the window's right half with the rail (32.4).
+	KeepRail bool
 	// Head draws the page's head row at the origin, as wide as the constraints' Max, and returns its
 	// height; nil is no head. Layout draws the body under it, in exactly the constraints' Max.
 	Head   func(s *Shell, gtx layout.Context) layout.Dimensions
