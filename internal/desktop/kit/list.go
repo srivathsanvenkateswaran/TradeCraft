@@ -38,6 +38,9 @@ type List struct {
 	// dialog, and 30 dp in a Table, a row of its watchlist with its line.
 	RowHeight unit.Dp
 	Selected  int // -1: none; drawn with SelectedFill
+	// Chosen is whether a row is selected besides Selected, drawn as it is: the watchlist's rows picked with ⌘ or
+	// ⇧ and a click. nil: none is.
+	Chosen func(i int) bool
 	// SelectedFill is the selected row's fill, the theme's Hover when it isn't set. TradingView's watchlist
 	// fills the row being dragged with its colour of a selected row.
 	SelectedFill color.NRGBA
@@ -604,7 +607,7 @@ func (l *List) layoutRow(
 	gtx layout.Context, th *Theme, look rowLook, size image.Point, s *rowSlot,
 	row func(gtx layout.Context, i int, st RowState) layout.Dimensions,
 ) {
-	st := RowState{Hovered: s.over && !s.heading, Selected: s.row == l.Selected && !s.heading}
+	st := RowState{Hovered: s.over && !s.heading, Selected: (s.row == l.Selected || l.Chosen != nil && l.Chosen(s.row)) && !s.heading}
 	whole := size
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	if !s.heading {

@@ -7,6 +7,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/state"
 	"tradecraft/internal/state/remote"
 	"tradecraft/internal/webclient"
@@ -130,13 +131,27 @@ func keepTheme(st *remote.Store) {
 	})
 }
 
-// openURL is the shell's OpenURL: the server's own page in this tab, for a path, and any other in a new one,
-// which gets no handle on this one.
+// openURL is the shell's OpenURL: the server's own page in this tab, for a path, and a web page in a new one,
+// which gets no handle on this one. Anything else is left: a headline's link comes from a feed.
 func openURL(url string) {
 	defer func() { recover() }() // a browser that refuses
-	if strings.HasPrefix(url, "/") {
-		js.Global().Get("location").Call("assign", url)
-		return
+	path, web := openTarget(url)
+	switch {
+	case path != "":
+		js.Global().Get("location").Call("assign", path)
+	case web != "":
+		js.Global().Call("open", web, "_blank", "noopener,noreferrer")
 	}
-	js.Global().Call("open", url, "_blank", "noopener,noreferrer")
+}
+
+// openTarget is where openURL goes with url: path, a page of this server ("/news-flow/"), or web, an absolute
+// http or https URL with a host and no user (shell.WebURL); both "" for anything else, "//host" among them.
+func openTarget(url string) (path, web string) {
+	if strings.HasPrefix(url, "/") {
+		if strings.HasPrefix(url, "//") || strings.HasPrefix(url, "/\\") {
+			return "", ""
+		}
+		return url, ""
+	}
+	return "", shell.WebURL(url)
 }

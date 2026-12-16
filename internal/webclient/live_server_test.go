@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -17,12 +18,19 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/hub"
 	"tradecraft/internal/hub/hubtest"
+	"tradecraft/internal/providers"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
 )
 
 // hubServer is TradeCraft's own server with a hub that talks to a fake Binance and a fake source of bars.
 func hubServer(t *testing.T) (*httptest.Server, *server.Server, *hubtest.Binance, *hubtest.Candles) {
+	t.Helper()
+	return hubServerWith(t, nil)
+}
+
+// hubServerWith is hubServer whose hub answers the quotes it polls with quotes.
+func hubServerWith(t *testing.T, quotes func(ctx context.Context, symbols []string) map[string]providers.Quote) (*httptest.Server, *server.Server, *hubtest.Binance, *hubtest.Candles) {
 	t.Helper()
 	oldDir := store.DataDir
 	store.DataDir = t.TempDir()
@@ -35,7 +43,7 @@ func hubServer(t *testing.T) (*httptest.Server, *server.Server, *hubtest.Binance
 		}
 		return conn, nil
 	}
-	s := server.New(server.Config{Web: fstest.MapFS{}, CustomDir: t.TempDir(), Live: &hub.Options{Dial: dial, Candles: c.Load}})
+	s := server.New(server.Config{Web: fstest.MapFS{}, CustomDir: t.TempDir(), Live: &hub.Options{Dial: dial, Candles: c.Load, Quotes: quotes}})
 	alerts.Default().Stop()
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {
@@ -215,5 +223,59 @@ func TestASecondChartOnThePagesStreamGetsTheLastBars(t *testing.T) {
 	}
 	if st := s.Hub().Stats(); st.Subscribers != 1 || st.Streams != 1 {
 		t.Errorf("the hub counts %+v for two charts of one page", st)
+	}
+}
+
+// The /app page's watchlist takes its quotes from the event stream, through the real server's hub: a Binance
+// symbol from Binance's ticker, the others from the hub's one request, and the page asks /api/quotes nothing.
+func TestQuotesComeOnTheEventStream(t *testing.T) {
+	var asked atomic.Int32
+	srv, s, f, _ := hubServerWith(t, func(_ context.Context, syms []string) map[string]providers.Quote {
+		asked.Add(1)
+		out := map[string]providers.Quote{}
+		for _, sym := range syms {
+			if sym == "US:AAPL" {
+				out[sym] = providers.Quote{Price: 201.5, ChangePct: 1.2}
+			}
+		}
+		return out
+	})
+	var quotesAsked atomic.Int32
+	c := &Client{ClientID: "page1"}
+	inner := httpFetcher{srv.URL, "page1"}
+	c.Fetch = fetchFunc(func(ctx context.Context, r Request) (int, []byte, error) {
+		if strings.HasPrefix(r.Path, "/api/quotes") {
+			quotesAsked.Add(1)
+		}
+		return inner.Do(ctx, r)
+	})
+	streamOf(t, srv, c)
+	var q quotesTaken
+	feed := c.LiveQuotes([]string{"US:AAPL", "BINANCE:BTCUSDT"}, q.out)
+	if feed == nil {
+		t.Fatal("a page with an event stream has no live quotes")
+	}
+	waitUntil(t, "AAPL's quote from the hub's request", func() bool { return q.of("US:AAPL").Price == 201.5 })
+	waitUntil(t, "BTCUSDT's ticker", func() bool {
+		f.PushData("btcusdt@ticker", `{"e":"24hrTicker","s":"BTCUSDT","c":"97250.5","P":"-1.23"}`)
+		return q.of("BINANCE:BTCUSDT").Price == 97250.5
+	})
+	if got := q.of("BINANCE:BTCUSDT"); got.ChangePct != -1.23 {
+		t.Errorf("BTCUSDT's quote is %+v", got)
+	}
+	// A second feed of the page on a symbol the first has: it gets the last quote at once, and one
+	// subscription at the hub serves both.
+	var q2 quotesTaken
+	feed2 := c.LiveQuotes([]string{"US:AAPL"}, q2.out)
+	waitUntil(t, "the second feed's quote", func() bool { return q2.of("US:AAPL").Price == 201.5 })
+	if n := quotesAsked.Load(); n != 0 {
+		t.Errorf("the page asked /api/quotes %d times", n)
+	}
+	feed.Stop()
+	waitUntil(t, "BTCUSDT's subscription to end", func() bool { return s.Hub().Stats().Subscribers == 1 })
+	feed2.Stop()
+	waitUntil(t, "the last subscription to end", func() bool { return s.Hub().Stats().Subscribers == 0 })
+	if asked.Load() == 0 {
+		t.Error("the hub asked for no quotes")
 	}
 }

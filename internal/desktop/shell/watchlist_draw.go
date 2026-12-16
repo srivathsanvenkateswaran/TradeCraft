@@ -15,8 +15,16 @@ import (
 
 // How the watchlist panel is drawn. watchlist.go has what it shows and what its controls do.
 
-// layoutWatchlist draws the panel at r, in px of the window: the head, the titles and the rows.
+// layoutWatchlist draws the page at r, in px of the window: the list, and under it the chart's symbol's details
+// (details.go).
 func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
+	list, details := s.splitWatchPage(gtx, r)
+	s.layoutWatchList(gtx, list)
+	s.layoutDetails(gtx, details)
+}
+
+// layoutWatchList draws the list at r, in px of the window: the head, the titles and the rows.
+func (s *Shell) layoutWatchList(gtx layout.Context, r image.Rectangle) {
 	wl, th := &s.watchlist, s.th
 	if wl.stale { // a change since the events were read, such as a theme's
 		s.rebuildWatchlist()
@@ -67,7 +75,10 @@ func (s *Shell) layoutWatchHeadRow(gtx layout.Context, width int) {
 	wl, th, v := &s.watchlist, s.th, &s.shown
 	dp := gtx.Dp
 	name := v.ActiveList
-	if v.ShowAll {
+	switch {
+	case wl.flagShown != "":
+		name = flagListName(wl.flagShown)
+	case v.ShowAll:
 		name = wlAllLists
 	}
 
@@ -246,6 +257,12 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		room := max(0, gtx.Constraints.Max.X-indent)
 		lgtx := gtx
 		lgtx.Constraints.Max.X = 1 << 20
+		if f := wl.flagIdx[row.sym]; f != "" {
+			// The flag, at the row's left before the symbol: out of the table's pad, which the row has under it.
+			t := op.Offset(image.Pt(-dp(wlCellPad), 0)).Push(gtx.Ops)
+			s.layoutFlagMark(gtx, f, th.Measure(gtx, "", kit.Roomy).Y)
+			t.Pop()
+		}
 		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
 		defer clip.Rect{Max: image.Pt(room, gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
@@ -275,7 +292,10 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		size := dp(wlRemove)
 		b := &wl.remove
 		b.Label = "Remove " + row.ticker
-		wl.removeOf.list, wl.removeOf.sym = s.shown.Lists[row.list].Name, row.sym
+		wl.removeOf.list, wl.removeOf.sym = "", row.sym
+		if row.list >= 0 && row.list < len(s.shown.Lists) {
+			wl.removeOf.list = s.shown.Lists[row.list].Name
+		}
 		fill, icon := th.Hover, cols.removeIcon
 		if b.Hovered() {
 			fill, icon = th.StarHover, th.Text
@@ -302,6 +322,9 @@ func (s *Shell) layoutWatchHead(gtx layout.Context, h *wlHead) layout.Dimensions
 		return layout.Dimensions{Size: size}
 	}
 	sc := wl.secs[h.sec]
+	if sc.section != "" {
+		return s.layoutSectionHead(gtx, h)
+	}
 	name := s.shown.Lists[sc.list].Name
 	line := max(1, dp(1))
 	fill := th.Bg

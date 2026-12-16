@@ -56,6 +56,9 @@ func findLast(w *kittest.Window, text string) (r image.Rectangle, ok bool) {
 func (ts *testShell) rowsRect() image.Rectangle {
 	r := ts.regions.side
 	r.Min.Y += int(float32(wlHeadHeight+wlTitlesHeight) * ts.scale())
+	if d := &ts.watchlist.details; !d.rect.Empty() { // the list ends over the details (details.go)
+		r.Max.Y = d.rect.Min.Y - d.handle.Dy()
+	}
 	return r
 }
 
@@ -190,7 +193,7 @@ func TestPanelShowsTheStatesLists(t *testing.T) {
 	// The file has All lists on and Crypto as the active list.
 	ts.openListMenu(t)
 	// In All lists the actions name the list they act on, the active one.
-	want := []string{"Make a copy of Crypto…", "Rename Crypto", "Clear Crypto", "Delete Crypto", "-", "Create new list…", "-", "Main", "Swing", "Crypto", "[All lists]"}
+	want := []string{"Make a copy of Crypto…", "Rename Crypto", "Add section to Crypto…", "Clear Crypto", "Delete Crypto", "-", "Create new list…", "-", "Main", "Swing", "Crypto", "[All lists]"}
 	if got := ts.menuLabels(); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}
@@ -208,7 +211,7 @@ func TestPanelShowsTheStatesLists(t *testing.T) {
 		t.Errorf("the rows are %q, want %q", got, want)
 	}
 	ts.openListMenu(t)
-	want = []string{"Make a copy…", "Rename", "Clear list", "Delete list", "-", "Create new list…", "-", "[Main]", "Swing", wlAllLists}
+	want = []string{"Make a copy…", "Rename", "Add section…", "Clear list", "Delete list", "-", "Create new list…", "-", "[Main]", "Swing", wlAllLists}
 	if got := ts.menuLabels(); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}

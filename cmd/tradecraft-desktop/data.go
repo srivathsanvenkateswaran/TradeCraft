@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -101,6 +102,49 @@ func (p *providerData) LiveExtended(symbol, provider, tf string, out func(live.U
 	})
 	return &hubFeed{sub: sub, done: make(chan struct{})}
 }
+
+// LiveQuotes has the watchlist's rows take their quotes from the hub (shell.LiveQuoter): each symbol is a
+// "quote" subscription at the watchlist's priority, a BINANCE id on Binance's 24-hour ticker, as GetQuotes'
+// batch serves it, and every other symbol in the hub's one batch request every 5 seconds, which every tab,
+// window and page share.
+func (p *providerData) LiveQuotes(symbols []string, out func(map[string]shell.Quote)) shell.Feed {
+	h := p.hub.Load()
+	if h == nil {
+		return nil
+	}
+	f := &quotesFeed{done: make(chan struct{})}
+	for _, sym := range symbols {
+		provider := ""
+		if strings.HasPrefix(sym, "BINANCE:") {
+			provider = "Binance"
+		}
+		sub := h.Subscribe(hub.Sub{Symbol: sym, Provider: provider, Kind: hub.QuoteKind}, providers.PriorityWatchlist, func(u hub.Update) {
+			if u.Quote != nil {
+				out(quotesOf(map[string]providers.Quote{sym: *u.Quote}))
+			}
+		})
+		f.subs = append(f.subs, sub)
+	}
+	return f
+}
+
+// quotesFeed is the watchlist's quote subscriptions as the shell's Feed.
+type quotesFeed struct {
+	subs []*hub.Subscription
+	once sync.Once
+	done chan struct{}
+}
+
+func (f *quotesFeed) Stop() {
+	f.once.Do(func() {
+		for _, s := range f.subs {
+			s.Cancel()
+		}
+		close(f.done)
+	})
+}
+
+func (f *quotesFeed) Done() <-chan struct{} { return f.done }
 
 // liveUpdate is the hub's update as a chart's feed says it. Gap goes with it: on an update without bars it
 // has the chart loaded again.

@@ -22,16 +22,18 @@ import (
 var realWindows bool
 
 func TestMain(m *testing.M) {
+	guardNetwork()
+	run := func() int { return checkOutbound(m.Run()) }
 	if os.Getenv("TRADECRAFT_WINDOW_TESTS") == "" {
-		os.Exit(m.Run())
+		os.Exit(run())
 	}
 	if nativewin.DisplayAsleep() {
 		println("the display sleeps: the window tests are skipped")
-		os.Exit(m.Run())
+		os.Exit(run())
 	}
 	realWindows = true
 	nativewin.Displays() // the first read, on the main thread
-	go func() { os.Exit(m.Run()) }()
+	go func() { os.Exit(run()) }()
 	app.Main()
 }
 

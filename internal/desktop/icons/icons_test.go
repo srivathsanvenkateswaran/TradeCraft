@@ -67,6 +67,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
 		// Settings › Data (stage 4, PR 12).
 		"SettingsData": SettingsData,
+		// A watchlist row's flag (stage 4, PR 13).
+		"Flag": Flag,
 		// Go to: the calendar's step back and the time field's clock (Task 47).
 		"ChevronLeft": ChevronLeft, "Clock": Clock,
 		// The header's Undo and Redo (Task D17).

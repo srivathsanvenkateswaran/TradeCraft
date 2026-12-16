@@ -72,6 +72,8 @@ type wlDrag struct {
 	// dragging is whether the press is a drag now, and dragged whether it was one: the release that ends
 	// it isn't a click then, also after Esc. swallow is set in the frame of that release.
 	dragging, dragged, swallow bool
+	// chose is that the press selected rows, with ⌘ or ⇧: its release is no click either.
+	chose bool
 	// drop is where a release would put the symbol, and over whether the pointer is over the rows, which
 	// it must be for a release to drop.
 	drop wlDrop
@@ -129,7 +131,15 @@ func (s *Shell) dragEvents(gtx layout.Context) {
 			*d = wlDrag{origin: d.origin, width: d.width, press: e.Position, at: e.Position}
 			if sec, i, _, ok := wl.rowAt(gtx, e.Position); ok && i >= 0 && i < wl.secs[sec].n {
 				row := wl.rows[wl.secs[sec].from+i]
-				d.pressed, d.list, d.sym, d.ticker = true, wl.secs[sec].name, row.sym, row.ticker
+				// ⌘ or ⇧ and a press selects rows, and its release is no click (wlmenus.go).
+				if shift := e.Modifiers.Contain(key.ModShift); shift || e.Modifiers.Contain(shortcutMod(s.cfg.GOOS)) {
+					s.chooseRow(sec, i, shift)
+					d.chose = true
+					break
+				}
+				// A flagged list's rows aren't dragged: they are no list's (P).
+				d.pressed = wl.secs[sec].list >= 0
+				d.list, d.sym, d.ticker = wl.secs[sec].name, row.sym, row.ticker
 			}
 		case pointer.Drag:
 			if !d.pressed {
@@ -147,7 +157,7 @@ func (s *Shell) dragEvents(gtx layout.Context) {
 					s.dropSymbol(d.list, d.sym, d.drop)
 				}
 			}
-			d.swallow = d.dragged
+			d.swallow = d.dragged || d.chose
 			*d = wlDrag{origin: d.origin, width: d.width, swallow: d.swallow}
 		}
 	}
@@ -236,8 +246,11 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 	k, stuck := wl.table.Stuck()
 	pinned := i < 0 && k == sec
 	switch {
-	case i < 0 && upper && sec > 0 && wl.secs[sec-1].list >= 0: // the end of the list above
+	case i < 0 && upper && sec > 0 && wl.secs[sec-1].list >= 0: // the end of the list or the section above
 		drop = wlDrop{ok: true, list: wl.secs[sec-1].name, mark: wl.flatOf(sec, -1)}
+		if wl.secs[sec-1].list == sc.list { // a section of the same list: before this section's entry
+			drop.before = wl.secs[sec-1].next
+		}
 		if pinned {
 			drop.pinned, drop.pinY = true, max(stuck.Min.Y, stuck.Max.Y-max(1, gtx.Dp(wlRowHeight)))
 		}
@@ -265,7 +278,8 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 // its place there.
 func (wl *watchlist) dropBefore(sec, i int) wlDrop {
 	d, sc := &wl.drag, wl.secs[sec]
-	drop := wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i)}
+	// After the section's last row is before the entry that follows it: the next section's, or the list's end.
+	drop := wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i), before: sc.next}
 	for k := i; k < sc.n; k++ {
 		if sym := wl.rows[sc.from+k].sym; sym != d.sym || sc.name == d.list {
 			drop.before = sym
@@ -441,28 +455,4 @@ func (s *Shell) moveSymbol(from, sym, to, before string, orders map[string][]str
 // sameSymbols is whether a and b have the same symbols, each as often.
 func sameSymbols(a, b []string) bool {
 	return len(a) == len(b) && slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
-}
-
-// wlRowMenuWidth is the width of a row's right-click menu (measurements 6.2: 252, rows of 32).
-const wlRowMenuWidth = 252
-
-// openWatchRowMenu opens the right-click menu of the row at p, in px from the rows' top left: the rows that
-// files registered for MenuWatchlistRow, for the row's symbol in its list. With none it opens nothing, and
-// so it does on a heading.
-func (s *Shell) openWatchRowMenu(gtx layout.Context, p f32.Point) {
-	wl := &s.watchlist
-	sec, i, _, ok := wl.rowAt(gtx, p)
-	if !ok || i < 0 || sec >= len(wl.secs) || i >= wl.secs[sec].n {
-		return
-	}
-	row := wl.rows[wl.secs[sec].from+i]
-	var b menuBuild
-	m := &wl.rowMenu
-	m.woven = s.weave(MenuWatchlistRow, menuCtx{Slot: s.cur(), Symbol: row.sym, List: wl.secs[sec].name, Rows: []string{row.sym}}, &b, false)
-	if len(m.woven.items) == 0 {
-		return
-	}
-	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, wlRowMenuWidth, m.woven.items
-	at := wl.drag.origin.Add(image.Pt(int(p.X), int(p.Y)))
-	m.menu.OpenAt(&s.host, image.Rectangle{Min: at, Max: at})
 }

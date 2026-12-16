@@ -58,6 +58,7 @@ type quoteFeed struct {
 	ticker  newTicker
 	visible func() bool // Config.Visible; nil is always
 	title   bool        // a page's title needs to know what is fresh, also when no quote has changed
+	live    bool        // the watchlist's: its quotes come live when the Data has them (LiveQuoter)
 	// skipped is whether the goroutine skipped a request because the window couldn't be seen, which show
 	// makes up for as soon as it can be.
 	skipped atomic.Bool
@@ -134,6 +135,10 @@ func (f *quoteFeed) show(syms, keep []string, shown map[string]*wlQuote) {
 	f.run++
 	run := f.run
 	f.mu.Unlock()
+	if lq, ok := f.data.(LiveQuoter); ok && f.live {
+		go f.liveLoop(ctx, lq, run, f.ask, f.want, shown)
+		return
+	}
 	go f.fetchLoop(ctx, f.data, run, f.ask, f.want, shown)
 }
 
@@ -537,4 +542,117 @@ func feedQuote(sym string, p float64, q, shown *wlQuote) *wlQuote {
 	f.text = [wlCols]string{wlLast: priceText(sym, p), wlChg: wlNoQuote, wlPct: wlNoQuote}
 	f.flashAfter(shown)
 	return f
+}
+
+// LiveQuoter is a Data whose quotes also come live, from the app's hub (stage 4, PR 13, T77): LiveQuotes has
+// out called with the quotes of symbols that changed, on any goroutine, until the feed is stopped. A Binance
+// symbol is its 24-hour ticker stream; every other symbol is in the hub's one batch request every 5 seconds,
+// which every window and page share. A Data that isn't one, or returns nil, has its rows polled.
+//
+// It is an interface of its own, not a method of Data, so that a Data without live quotes (the page's today,
+// the tests' fakes) needn't have one.
+type LiveQuoter interface {
+	LiveQuotes(symbols []string, out func(map[string]Quote)) Feed
+}
+
+// wlGather is how long live quotes are gathered before the rows get them (P): a busy list asks for a frame
+// at most four times a second, besides its digits' colour.
+const wlGather = 250 * time.Millisecond
+
+// liveLoop is fetchLoop for live quotes: the symbols on screen are subscribed, while the window can be
+// seen, and what comes is gathered for wlGather, made into the rows' texts here and handed over. The tick only
+// looks whether the window can be seen.
+func (f *quoteFeed) liveLoop(ctx context.Context, lq LiveQuoter, run uint, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote) {
+	tick, stop := f.ticker(quoteEvery)
+	defer stop()
+	measure := f.measurer()
+	var (
+		mu      sync.Mutex
+		pending = map[string]Quote{}
+		came    = make(chan struct{}, 1)
+		feed    Feed
+		on      []string // the symbols feed has
+	)
+	unsubscribe := func() {
+		if feed != nil {
+			feed.Stop()
+			feed, on = nil, nil
+		}
+	}
+	defer unsubscribe()
+	hand := func(next map[string]*wlQuote, changed bool) {
+		if changed {
+			last = next
+		}
+		f.mu.Lock()
+		wake := false
+		if f.run == run {
+			if changed {
+				f.batch, wake = next, true
+			}
+			f.answered = slices.Clone(on)
+		}
+		f.mu.Unlock()
+		if wake {
+			f.wake()
+		}
+	}
+	for {
+		visible := f.visible == nil || f.visible()
+		f.skipped.Store(!visible)
+		switch {
+		case !visible:
+			unsubscribe()
+		case len(ask.syms) == 0:
+			unsubscribe()
+		case feed == nil || !sameSet(on, ask.syms):
+			// The new rows are subscribed before the old ones are let go: a symbol in both stays in the hub,
+			// with its last price, its stream and its place in the batch. What the old feed still sends is
+			// left out by on.
+			next := slices.Clone(ask.syms)
+			nf := lq.LiveQuotes(next, func(m map[string]Quote) {
+				mu.Lock()
+				for k, v := range m {
+					pending[k] = v
+				}
+				mu.Unlock()
+				select {
+				case came <- struct{}{}:
+				default:
+				}
+			})
+			if nf == nil { // no live quotes after all: poll
+				unsubscribe()
+				f.fetchLoop(ctx, f.data, run, ask, want, last)
+				return
+			}
+			unsubscribe()
+			feed, on = nf, next
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case ask = <-want:
+			// What is kept may have changed: quotes of symbols in no list are forgotten.
+			hand(makeQuotes(nil, append(slices.Clone(ask.keep), ask.syms...), nil, last, measure))
+		case <-tick:
+		case <-came:
+			select { // more come meanwhile
+			case <-ctx.Done():
+				return
+			case <-time.After(wlGather):
+			}
+			mu.Lock()
+			got := pending
+			pending = map[string]Quote{}
+			mu.Unlock()
+			syms := make([]string, 0, len(got))
+			for sym := range got {
+				if slices.Contains(on, sym) {
+					syms = append(syms, sym)
+				}
+			}
+			hand(makeQuotes(syms, append(slices.Clone(ask.keep), ask.syms...), got, last, measure))
+		}
+	}
 }

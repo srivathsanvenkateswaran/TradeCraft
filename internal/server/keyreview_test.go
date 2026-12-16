@@ -200,3 +200,21 @@ func TestAnUnfinishedImportDoesntSayItMoved(t *testing.T) {
 		t.Errorf("logged %q", logged.String())
 	}
 }
+
+// Only a web address is given to the system's browser, and Windows opens it without cmd's start.
+func TestTheBrowserOpensOnlyWebAddresses(t *testing.T) {
+	for _, goos := range []string{"windows", "darwin", "linux"} {
+		for _, bad := range []string{"file:///Applications/Calculator.app", "-a Calculator", "/news-flow/", "javascript:alert(1)", "ms-settings:", "https://u@example.com/", "https:///x"} {
+			if argv := browserArgs(goos, bad); argv != nil {
+				t.Errorf("%s: %q is opened with %q", goos, bad, argv)
+			}
+		}
+		argv := browserArgs(goos, "https://example.com/a?x=1&y=2")
+		if len(argv) == 0 || argv[len(argv)-1] != "https://example.com/a?x=1&y=2" {
+			t.Errorf("%s: a web address is opened with %q", goos, argv)
+		}
+		if goos == "windows" && len(argv) > 0 && strings.EqualFold(argv[0], "cmd") {
+			t.Errorf("Windows opens it with %q", argv)
+		}
+	}
+}

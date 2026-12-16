@@ -18,9 +18,10 @@ import (
 type nameKind uint8
 
 const (
-	nameNew    nameKind = iota // a new, empty list
-	nameCopy                   // a new list with the symbols of another
-	nameRename                 // another name for a list
+	nameNew     nameKind = iota // a new, empty list
+	nameCopy                    // a new list with the symbols of another
+	nameRename                  // another name for a list
+	nameSection                 // a section of a list, after the entry after (wlsections.go)
 )
 
 // nameDialog asks for a list's name.
@@ -29,7 +30,8 @@ type nameDialog struct {
 	field      kit.TextField
 	cancel, ok kit.Button
 	kind       nameKind
-	list       string // the list that is renamed or copied
+	list       string // the list that is renamed or copied, or that a section goes into
+	after      string // the entry a section goes after
 	focus      bool   // the field takes the keyboard at the next layout
 	// free is whether the field's name can be used, as of when the field last changed; unchecked is
 	// whether it has to be looked up without a change, as after the dialog opened.
@@ -79,7 +81,7 @@ func (s *Shell) layoutNameDialog(gtx layout.Context) layout.Dimensions {
 			if lists == nil {
 				lists = watch.Default()
 			}
-			d.free = listNameFree(lists, name)
+			d.free = listNameFree(lists, name) || d.kind == nameSection && name != ""
 		})
 	}
 	free := d.free
@@ -101,6 +103,8 @@ func (s *Shell) layoutNameDialog(gtx layout.Context) layout.Dimensions {
 			s.newList(name, d.list)
 		case nameRename:
 			s.renameList(d.list, name)
+		case nameSection:
+			s.addSection(d.list, name, d.after)
 		}
 	}
 	if !d.dialog.IsOpen(&s.host) {

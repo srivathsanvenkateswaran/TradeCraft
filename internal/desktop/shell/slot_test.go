@@ -128,16 +128,17 @@ func TestAnAddedBindingFires(t *testing.T) {
 	waitForLoad(t, s, w, f)
 	n := 0
 	on := true
-	s.addBinding(binding{Name: key.NameReturn, Mods: key.ModAlt, Web: true, When: func() bool { return on }, Do: func() { n++ }})
+	// ⌥F8: ⌥↵ is the watchlist's, which flags a row (wlflags.go).
+	s.addBinding(binding{Name: key.NameF8, Mods: key.ModAlt, Web: true, When: func() bool { return on }, Do: func() { n++ }})
 	w.Frame()
-	w.Press(key.NameReturn, key.ModAlt)
+	w.Press(key.NameF8, key.ModAlt)
 	if n != 1 {
-		t.Fatalf("⌥↵ fired %d times", n)
+		t.Fatalf("⌥F8 fired %d times", n)
 	}
 	on = false
 	s.keyFiltersChanged()
 	w.Frame()
-	w.Press(key.NameReturn, key.ModAlt)
+	w.Press(key.NameF8, key.ModAlt)
 	if n != 1 {
 		t.Errorf("a key whose When is false fired")
 	}

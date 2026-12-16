@@ -5,8 +5,6 @@ import (
 	"context"
 	"image/color"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -158,6 +156,7 @@ type watchlist struct {
 	rowMenu struct {
 		menu  kit.Menu
 		woven wovenMenu
+		ctx   menuCtx
 	}
 
 	titles [wlCols]kit.Area
@@ -212,6 +211,21 @@ type watchlist struct {
 	resolves resolveQueue
 	// noChg is whether the Chg column is left out for want of room.
 	noChg bool
+	// chosen is the selected rows (wlmenus.go): those ⌘ or ⇧ and a click picked, or the one a right click is
+	// on while its menu is open (byMenu). anchor is the row ⇧ and a click selects from.
+	chosen map[wlChosenKey]bool
+	byMenu bool
+	anchor wlChosenKey
+	// flagIdx is each flagged symbol's colour, of the view's flags; flagShown is the colour of the flagged list
+	// on screen, "" for the lists; lastFlag is the colour picked last (wlflags.go).
+	flagIdx   map[string]string
+	flagShown string
+	lastFlag  string
+	// collapsed is the sections whose rows are hidden, by list and entry, while the window is open (P).
+	collapsed map[wlCollapseKey]bool
+	imports   wlImports
+	// details is the chart's symbol's details under the list (details.go).
+	details detailsPane
 }
 
 // wlRow is a symbol's row.
@@ -229,6 +243,12 @@ type wlSec struct {
 	from, n int
 	title   string // the list's name in capitals
 	count   string
+	flag    string // a flagged list's colour; list is -1
+	// section is the "###NAME" entry that heads these rows, "" for a list's rows before its first section;
+	// next is the list's entry after the last of them, "" at the list's end (wlsections.go). grouped is
+	// whether the list has sections on screen.
+	section, next string
+	grouped       bool
 }
 
 // wlHead is the heading of a list in All lists.
@@ -255,23 +275,36 @@ const (
 	actNew
 	actList
 	actAll
+	actFlagged // a flagged list; list is its colour
+	actSection // Add section…, at the list's end
+	actUpload  // Upload list… (wlimport.go)
+	actExport  // Export list…
 )
+
+// wlMenuOrders is the list menu's own rows' orders, in TradingView's order (6.4): Make a copy…, Rename, Add
+// section, Clear list, then Delete list, which TradingView has in its dialog; Create new list… and Upload
+// list…, then Export list… (P: not seen without an account).
+var wlMenuOrders = map[wlActKind]int{
+	actCopy: 10, actRename: 20, actSection: 25, actClear: 30, actDelete: 40, actNew: 50, actUpload: 60, actExport: 70,
+}
 
 // initWatchlist sets the panel up.
 func (s *Shell) initWatchlist() {
 	wl := &s.watchlist
 	wl.sortBy, wl.stale = -1, true
-	wl.fed, wl.seen, wl.seenAll = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{} // quotes is nil until the first ones come
+	wl.fed, wl.seen, wl.seenAll = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{}
+	wl.chosen = map[wlChosenKey]bool{} // quotes is nil until the first ones come
 	// New bars on the chart may bring its symbol a new price.
 	s.onBars(func() { s.watchlist.stale = true })
 	wl.feed.init(s.cfg)
+	wl.feed.live = true // the title's feed polls: Data.Quotes stays for it
 	wl.add = kit.Button{Kind: kit.Bar, Icon: icons.Plus, Tip: kit.Tip{Name: "Add symbol", Side: kit.Above}}
 	wl.reset.Tip = kit.Tip{Name: "Return to custom watchlist order", Side: kit.Above}
 	wl.shown = wlAllCols
 	wl.table = kit.Table{
 		Cols:   make([]kit.Col, wlCols),
 		SortBy: -1,
-		List:   kit.List{RowHeight: wlRowHeight, Selected: -1, Marked: s.watchMarked},
+		List:   kit.List{RowHeight: wlRowHeight, Selected: -1, Marked: s.watchMarked, Chosen: s.watchChosenRow},
 	}
 	wl.menu.MinWidth, wl.menu.Gap = wlMenuWidth, wlMenuGap
 	wl.resolves.init(s.cfg.Wake)
@@ -299,41 +332,63 @@ func (s *Shell) rebuildWatchlist() {
 	wl.all = wl.all[:0]
 	for _, l := range v.Lists {
 		for _, sym := range l.Symbols {
-			if !wl.seenAll[sym] {
+			if !wl.seenAll[sym] && !watch.IsSection(sym) {
 				wl.seenAll[sym] = true
 				wl.all = append(wl.all, sym)
 			}
 		}
 	}
-	for i, l := range v.Lists {
-		if !v.ShowAll && l.Name != v.ActiveList {
-			continue
-		}
-		sec := wlSec{list: i, name: l.Name, from: len(wl.rows), n: len(l.Symbols), title: strings.ToUpper(l.Name), count: strconv.Itoa(len(l.Symbols))}
-		for _, sym := range l.Symbols {
-			wl.rows = append(wl.rows, wlRow{list: i, sym: sym, ticker: ticker(sym), q: s.rowQuote(sym)})
-			if !wl.seen[sym] { // in All lists a symbol may be in two lists
+	wl.flagIdx = wlFlagIndex(v.Flags)
+	if wl.flagShown != "" && len(v.Flags[wl.flagShown]) == 0 {
+		// Its last flag went: a flagged list is in the menu only while it has one, and the lists come back (P).
+		wl.flagShown = ""
+		clear(wl.chosen)
+	}
+	if wl.flagShown != "" {
+		// A flagged list: its symbols from every list, under no heading.
+		syms := s.flaggedSymbols()
+		sec := wlSec{list: -1, from: 0, n: len(syms), flag: wl.flagShown}
+		for _, sym := range syms {
+			wl.rows = append(wl.rows, wlRow{list: -1, sym: sym, ticker: ticker(sym), q: s.rowQuote(sym)})
+			if !wl.seen[sym] {
 				wl.seen[sym] = true
 				wl.syms = append(wl.syms, sym)
 			}
 		}
 		if wl.sortBy >= 0 {
-			slices.SortStableFunc(wl.rows[sec.from:], wl.compare)
+			slices.SortStableFunc(wl.rows, wl.compare)
 		}
 		wl.secs = append(wl.secs, sec)
+	}
+	for i, l := range v.Lists {
+		if wl.flagShown != "" || !v.ShowAll && l.Name != v.ActiveList {
+			continue
+		}
+		s.addListSecs(i, l)
 	}
 	if len(wl.secs) == 0 { // a state without a list: the active one is made by the first symbol
 		wl.secs = append(wl.secs, wlSec{list: -1})
 	}
 	s.forgetWatchLetters()
 	for k, sec := range wl.secs {
-		ks := kit.Section{Rows: max(sec.n, 1), Plain: sec.n == 0}
-		if v.ShowAll && sec.list >= 0 {
-			if k == len(wl.heads) {
-				h := &wlHead{sec: k}
-				h.draw = func(gtx layout.Context) layout.Dimensions { return s.layoutWatchHead(gtx, h) }
-				wl.heads = append(wl.heads, h)
+		if k == len(wl.heads) {
+			h := &wlHead{sec: k}
+			h.draw = func(gtx layout.Context) layout.Dimensions { return s.layoutWatchHead(gtx, h) }
+			wl.heads = append(wl.heads, h)
+		}
+		var ks kit.Section
+		switch {
+		case sec.section != "": // a section's heading, and its rows unless it is collapsed (wlsections.go)
+			ks = kit.Section{Rows: sec.n, Head: wl.heads[k].draw}
+			if wl.collapsed[wlCollapseKey{sec.name, sec.section}] {
+				ks.Rows = 0
 			}
+		case sec.grouped && sec.n == 0: // the rows before a list's first section: none, and no line saying so
+			ks = kit.Section{}
+		default:
+			ks = kit.Section{Rows: max(sec.n, 1), Plain: sec.n == 0}
+		}
+		if sec.section == "" && v.ShowAll && sec.list >= 0 {
 			ks.Head = wl.heads[k].draw
 		}
 		wl.kit = append(wl.kit, ks)
@@ -346,7 +401,7 @@ func (s *Shell) rebuildWatchlist() {
 			if wl.kit[k].Head != nil {
 				flat++
 			}
-			if i := slices.IndexFunc(wl.rows[sec.from:sec.from+sec.n], func(r wlRow) bool { return r.sym == v.Symbol }); i >= 0 {
+			if i := slices.IndexFunc(wl.rows[sec.from:sec.from+sec.n], func(r wlRow) bool { return r.sym == v.Symbol }); i >= 0 && i < wl.kit[k].Rows {
 				wl.table.ScrollTo(flat + i)
 				break
 			}
@@ -471,6 +526,10 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 	if i, j, ok := wl.rowMenu.menu.SubPicked(gtx); ok {
 		wl.rowMenu.woven.pickSub(i, j)
 	}
+	if wl.byMenu && !wl.rowMenu.menu.IsOpen(&s.host) { // the right-clicked row is selected while its menu is open
+		wl.byMenu = false
+		clear(wl.chosen)
+	}
 	if wl.name.Clicked(gtx) {
 		s.toggleWatchMenu()
 	}
@@ -491,13 +550,21 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 		wl.sortBy, wl.desc, wl.stale = -1, false, true
 	}
 	for wl.remove.Clicked(gtx) {
-		if !wl.drag.swallow { // the release of a drag over the button
+		switch {
+		case wl.drag.swallow: // the release of a drag over the button
+		case wl.flagShown != "": // a flagged list's row loses its flag (P)
+			s.setFlag([]string{wl.removeOf.sym}, "")
+		default:
 			s.removeSymbol(wl.removeOf.list, wl.removeOf.sym)
 		}
 	}
 	for _, h := range wl.heads {
 		// The heading is of the last frame's list, whose name the section has: the view may be newer.
 		if h.area.Clicked(gtx) && h.sec < len(wl.secs) && wl.secs[h.sec].list >= 0 {
+			if wl.secs[h.sec].section != "" {
+				s.toggleSection(h.sec)
+				continue
+			}
 			s.setActiveList(wl.secs[h.sec].name)
 		}
 	}
@@ -510,6 +577,8 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 			continue
 		}
 		if sec, i := wl.table.SectionOf(flat); sec >= 0 && sec < len(wl.secs) && i >= 0 && i < wl.secs[sec].n {
+			clear(wl.chosen) // a plain click selects none, as on tradingview.com
+			wl.anchor = wlChosenKey{wl.rows[wl.secs[sec].from+i].list, wl.rows[wl.secs[sec].from+i].sym}
 			s.setSymbol(wl.rows[wl.secs[sec].from+i].sym)
 		}
 	}
@@ -523,6 +592,7 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 			s.setSymbolEverywhere(wl.rows[wl.secs[sec].from+i].sym)
 		}
 	}
+	s.takeImports()
 	if wl.stale {
 		s.rebuildWatchlist()
 		if wl.menu.IsOpen(&s.host) { // a browser tab may change the lists while the menu is open
@@ -562,6 +632,7 @@ func (s *Shell) setActiveList(name string) {
 
 // showList shows the list called name alone.
 func (s *Shell) showList(name string) {
+	s.showFlagged("")
 	s.update(func(st *state.State) {
 		off := false
 		st.WatchlistShowAll, st.ActiveWatchlist = &off, &name
@@ -570,6 +641,14 @@ func (s *Shell) showList(name string) {
 
 // toggleAllLists shows every list, or the active one alone again.
 func (s *Shell) toggleAllLists() {
+	if s.watchlist.flagShown != "" { // from a flagged list, All lists is picked: it shows them all
+		s.showFlagged("")
+		s.update(func(st *state.State) {
+			on := true
+			st.WatchlistShowAll = &on
+		})
+		return
+	}
 	s.update(func(st *state.State) {
 		on := st.WatchlistShowAll == nil || !*st.WatchlistShowAll
 		st.WatchlistShowAll = &on
@@ -670,7 +749,8 @@ func (s *Shell) toggleWatchMenu() {
 func (s *Shell) buildWatchMenu() {
 	wl, v := &s.watchlist, &s.shown
 	// The rows' orders and groups are what a registered row is placed by (menurows.go): the list's own
-	// actions 10 to 40, Create new list 50, and the lists from 100.
+	// actions 10 to 40 (Add section 25), Create new list 50, Upload list 60 and Export list 70, and the lists
+	// from 100.
 	var b menuBuild
 	order, group := 0, 1
 	item := func(it kit.MenuItem, act wlAct) {
@@ -678,11 +758,13 @@ func (s *Shell) buildWatchMenu() {
 			group++
 			return
 		}
-		switch order += 10; act.kind {
-		case actList:
-			order = max(order, 100)
+		switch act.kind {
+		case actList, actFlagged:
+			order = max(order+1, 100)
 		case actAll:
-			order = max(order, 100000)
+			order = 100000
+		default:
+			order = wlMenuOrders[act.kind]
 		}
 		b.add("", order, group, it, func() { s.watchAct(act) })
 	}
@@ -698,17 +780,30 @@ func (s *Shell) buildWatchMenu() {
 		n := v.ActiveList
 		labels = [4]string{"Make a copy of " + n + "…", "Rename " + n, "Clear " + n, "Delete " + n}
 	}
+	flagged := wl.flagShown != ""
+	section, export := "Add section…", "Export list…"
+	if v.ShowAll && has {
+		section, export = "Add section to "+v.ActiveList+"…", "Export "+v.ActiveList+"…"
+	}
 	item(kit.MenuItem{Label: labels[0], Disabled: !has}, wlAct{kind: actCopy})
 	item(kit.MenuItem{Label: labels[1], Disabled: !has}, wlAct{kind: actRename})
+	item(kit.MenuItem{Label: section, Disabled: !has || flagged}, wlAct{kind: actSection})
 	item(kit.MenuItem{Label: labels[2], Disabled: !has}, wlAct{kind: actClear})
 	item(kit.MenuItem{Label: labels[3], Disabled: !has}, wlAct{kind: actDelete})
 	item(kit.MenuItem{}, wlAct{})
 	item(kit.MenuItem{Label: "Create new list…"}, wlAct{kind: actNew})
+	if s.hasFiles() {
+		item(kit.MenuItem{Label: "Upload list…"}, wlAct{kind: actUpload})
+		item(kit.MenuItem{Label: export, Disabled: !has && !flagged}, wlAct{kind: actExport})
+	}
 	item(kit.MenuItem{}, wlAct{})
 	for _, l := range v.Lists {
-		item(kit.MenuItem{Label: l.Name, Picked: !v.ShowAll && l.Name == v.ActiveList}, wlAct{kind: actList, list: l.Name})
+		item(kit.MenuItem{Label: l.Name, Picked: !flagged && !v.ShowAll && l.Name == v.ActiveList}, wlAct{kind: actList, list: l.Name})
 	}
-	item(kit.MenuItem{Label: wlAllLists, Picked: v.ShowAll}, wlAct{kind: actAll})
+	for _, c := range s.flaggedLists() {
+		item(kit.MenuItem{Label: flagListName(c.id), Swatch: c.col, Picked: wl.flagShown == c.id}, wlAct{kind: actFlagged, list: c.id})
+	}
+	item(kit.MenuItem{Label: wlAllLists, Picked: !flagged && v.ShowAll}, wlAct{kind: actAll})
 }
 
 // watchAct does what an item of the list menu is for.
@@ -717,6 +812,18 @@ func (s *Shell) watchAct(a wlAct) {
 	switch a.kind {
 	case actList:
 		s.showList(a.list)
+	case actFlagged:
+		s.showFlagged(a.list)
+	case actSection:
+		wl.named.openSection(s, v.ActiveList, "")
+	case actUpload:
+		s.importList()
+	case actExport:
+		if wl.flagShown != "" {
+			s.exportEntries(flagListName(wl.flagShown), s.flaggedSymbols())
+			return
+		}
+		s.exportList(v.ActiveList)
 	case actAll:
 		s.toggleAllLists()
 	case actNew:

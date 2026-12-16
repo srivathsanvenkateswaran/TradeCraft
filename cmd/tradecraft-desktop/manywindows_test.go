@@ -266,20 +266,6 @@ func (m hookMaker) New(o windowOpts) windowHandle {
 	return m.windowMaker.New(o)
 }
 
-// hookHandle calls fn the first time the window is asked for a frame.
-type hookHandle struct {
-	windowHandle
-	called *atomic.Bool
-	fn     func()
-}
-
-func (h hookHandle) Invalidate() {
-	if !h.called.Swap(true) {
-		h.fn()
-	}
-	h.windowHandle.Invalidate()
-}
-
 // onTheWay is the tabs that d has on their way to another window.
 func onTheWay(d *desktop) int {
 	d.mu.Lock()
@@ -332,7 +318,8 @@ func TestATabOnItsWayGetsTheTheme(t *testing.T) {
 				other = d.wins[2]
 			case "drop":
 				// The window is asked for a frame with the tab taken out, before the tab is sent on.
-				w.h = hookHandle{w.h, new(atomic.Bool), change}
+				// Set on the window, not by changing w.h, which other goroutines read.
+				w.h.(*fakeWindow).onInvalidate(change)
 				w.dragOut(w.active, image.Pt(1600-100+300, 100-80+10), 1)
 				screens[1].Frame()
 			}
