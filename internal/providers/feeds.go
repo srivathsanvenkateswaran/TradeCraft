@@ -640,14 +640,32 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int
 		ranOut(ctx) // fewer than asked for before the end: OANDA has no older ones
 	}
 	out := make([]series.Candle, 0, len(j.Candles))
+	var noPrice []int64
 	for _, c := range j.Candles {
 		t, ok := parseISO(c.Time)
+		if ok && c.Mid == nil {
+			noPrice = append(noPrice, t)
+		}
 		if !ok || c.Mid == nil {
 			continue
 		}
 		out = append(out, series.Candle{Time: t, Open: float64(c.Mid.O), High: float64(c.Mid.H), Low: float64(c.Mid.L), Close: float64(c.Mid.C), Volume: c.Volume})
 	}
+	// The newest count bars before end; fewer are all there are, unless they reach back to OANDA's floor.
+	x := newestBefore(base, out, end, len(j.Candles) < count)
+	x.noPrice = noPrice
+	if x.hasBegin && x.begins <= oandaFloor+86400*7 {
+		x.hasBegin = false
+	}
+	tapAnswer(ctx, x)
 	return finish(ctx, out, base, tf, limit), nil
+}
+
+// oandaStore is how OANDA's bars of instrument are kept.
+func oandaStore(instrument string) *storeLink {
+	return &storeLink{source: "oanda", symbol: instrument, natives: oandaOrder, want: func(base, tf string, limit int) int {
+		return min(wantPlus(base, tf, limit), 5000)
+	}}
 }
 
 // fxChain puts your OANDA key in front of the public sources for a forex pair or metal: EURUSD is
@@ -657,7 +675,7 @@ func fxChain(ctx context.Context, pair, tf string, limit int, end int64) []link 
 		return nil
 	}
 	instrument := pair[:3] + "_" + pair[3:]
-	return []link{{name: "OANDA", fn: func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit, end) }}}
+	return []link{{name: "OANDA", store: oandaStore(instrument), fn: func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit, end) }}}
 }
 
 // feedProbes checks each key you added works (for /api/probe).

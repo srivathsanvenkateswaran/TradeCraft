@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"tradecraft/internal/alerts"
+	"tradecraft/internal/barstore"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/hub"
 	"tradecraft/internal/instance"
@@ -63,6 +64,9 @@ type Config struct {
 	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
 	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
+	// Bars is the bar store (OpenBars), for a process that holds the data folder's lock; Stop closes it. nil
+	// leaves the charts to ask their sources for all their bars.
+	Bars *barstore.Store
 	// Market is every panel's data (routes_panels.go); nil is a marketinfo.Local of the server's own, which
 	// Server.Market gives the desktop's shells too.
 	Market market.Source
@@ -91,6 +95,7 @@ type Server struct {
 	pairing *Pairing // the browsers on other machines that may use the server
 
 	sources *Sources      // the keys and the providers that take them (sources.go)
+	bars    barsRun       // the bar store's work in the background (bars.go)
 	market  market.Source // every panel's data (routes_panels.go)
 	oauth   oauthListener // open while an Upstox login waits (oauth.go)
 
@@ -165,6 +170,7 @@ func New(cfg Config) *Server {
 		s.market = marketinfo.NewLocal()
 	}
 	s.useKeys() // before the areas: the alert checker they start asks the sources
+	s.startBars()
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -232,6 +238,7 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 	s.hub.Close()
 	s.oauth.stop()
 	hs.Shutdown(ctx)
+	s.stopBars()
 	if s.cfg.Keys != nil {
 		s.cfg.Keys.Close()
 		providers.SetRefCache("", false)
@@ -285,6 +292,9 @@ type APIFunc func(r *http.Request) (any, error)
 // api registers fn under a ServeMux pattern such as "GET /api/candles".
 func (s *Server) api(pattern string, fn APIFunc) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if fromHost(r) {
+			r = r.WithContext(providers.ForHost(r.Context())) // what the background fill may work for
+		}
 		v, err := fn(r)
 		if err != nil {
 			s.writeErr(w, r, err)
@@ -609,6 +619,9 @@ func (s *Server) routesCore() {
 			// machine has dataDirId, and no use for where they are.
 			delete(h, "root")
 			delete(h, "dataDir")
+			if b, ok := h["bars"].(map[string]any); ok {
+				delete(b, "fill") // it names the symbols the host charts
+			}
 			if ks, ok := h["keyStore"].(map[string]any); ok && ks["error"] != nil {
 				ks["error"] = "it can't be used: the host's TradeCraft says why"
 			}

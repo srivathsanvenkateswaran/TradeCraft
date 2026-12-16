@@ -6,6 +6,7 @@ import (
 	"log"
 	"path/filepath"
 
+	"tradecraft/internal/barstore"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/providers"
 )
@@ -42,6 +43,22 @@ func (l *Local) setupLimiter() {
 	l.usage = u
 	l.limiter = providers.NewLimiter(u)
 	providers.SetLimiter(l.limiter)
+	l.setupBars()
+}
+
+// setupBars puts the data folder's bar store behind the chains. A command reads it, and keeps what it fetched
+// in memory until it ends, when saveUsage keeps it under the lock; without the lock it isn't kept.
+func (l *Local) setupBars() {
+	if l.Paths.DataDir == "" {
+		return
+	}
+	dir := l.Paths.DataDir
+	b, err := barstore.Open(filepath.Join(dir, "cache", "bars"), barstore.DefaultCap, func() bool { return instance.Holds(dir) })
+	if err != nil {
+		log.Printf("couldn't open the bar store, so this command asks the sources for all its bars: %v", err)
+		return
+	}
+	providers.SetStoreHeld(b)
 }
 
 // ask sets the local mode up for a command that may ask the sources, and returns what ends it: writing the
@@ -51,12 +68,21 @@ func (l *Local) ask() func() {
 	return l.saveUsage
 }
 
-// saveUsage writes this process's counts, when it has any, unless an app holds the lock.
+// saveUsage writes this process's counts and keeps the bars it fetched, when it has any, unless an app holds
+// the lock: then they wait in memory for the next command.
 func (l *Local) saveUsage() {
-	if l.usage == nil || !l.usage.Unsaved() {
+	counts := l.usage != nil && l.usage.Unsaved()
+	bars := providers.HeldAnswers() > 0
+	if !counts && !bars {
 		return
 	}
-	if _, err := l.withLock(l.usage.Flush); err != nil {
+	if _, err := l.withLock(func() error {
+		providers.KeepHeld()
+		if counts {
+			return l.usage.Flush()
+		}
+		return nil
+	}); err != nil {
 		log.Printf("couldn't save the sources' counts in usage.json: %v", err)
 	}
 }
