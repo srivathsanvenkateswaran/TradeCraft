@@ -44,8 +44,16 @@ Check each row on macOS and on Windows. Where a row says "macOS only" or "Window
 ## The page at `/app`
 
 Check each row in Chrome, Firefox and Safari: first from the host (the browser on the machine TradeCraft runs on, at
-`http://localhost:3777/app`), and then from a paired machine (start the server with `-host 0.0.0.0`, open its address
-from another computer and type the code it shows). "Host only" rows are for the host's page.
+`http://localhost:3777/app`), and then from a paired machine. "Host only" rows are for the host's page.
+
+To pair a second computer on the same network: stop TradeCraft, start it again with `HOST=0.0.0.0 ./start.sh` in the
+checkout, and find the host's address on the network (on a Mac: System Settings › Wi-Fi › Details › IP address).
+On the other computer open `http://<that address>:3777/app` and type the code that Settings › Network shows on the
+host. Afterwards start it with plain `./start.sh` again, so it only listens on the host.
+
+To block notifications for the page, for the row that asks for it: in Chrome, the icon left of the address › Site
+settings › Notifications › Block; in Firefox, the icon left of the address › Permissions › Send notifications › Block;
+in Safari, Settings › Websites › Notifications › the site › Deny. Set it back to Ask afterwards.
 
 | | Chrome | Firefox | Safari |
 | --- | --- | --- | --- |
@@ -61,6 +69,7 @@ from another computer and type the code it shows). "Host only" rows are for the 
 | **Addresses** | | | |
 | Each address opens its page, also typed in a new tab and reloaded: `/app/screener/`, `/app/heatmap/stock/`, `/app/news-flow/`, `/app/symbols/NASDAQ-AAPL/financials-overview/` | [ ] | [ ] | [ ] |
 | On the screener, set a filter and click a row: the chart shows that symbol. Back returns to the screener with the filter still set; Forward goes to the chart again | [ ] | [ ] | [ ] |
+| An address no page has, such as `/app/foo/`, shows Not found with a way back to the chart, not a blank page | [ ] | [ ] | [ ] |
 | **Panels and keys** | | | |
 | The Calendars panel, the object tree and the data window (`⌥D`, Alt+D), which the browser's address bar doesn't take on Windows | [ ] | [ ] | [ ] |
 | The indicator editor: `⌘S` (Ctrl+S) saves the file and the browser's Save page dialog doesn't open; `⌘F` (Ctrl+F) finds in the editor and the browser's find bar doesn't open. Host only | [ ] | [ ] | [ ] |
