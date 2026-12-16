@@ -12,7 +12,10 @@ import (
 // fallback is a notifier that notes what it was asked.
 type fallback struct{ got []string }
 
-func (f *fallback) notify(title, body string) error { f.got = append(f.got, title+"|"+body); return nil }
+func (f *fallback) notify(title, body string) error {
+	f.got = append(f.got, title+"|"+body)
+	return nil
+}
 
 func TestNativeOnlyInABundle(t *testing.T) {
 	fb := &fallback{}
