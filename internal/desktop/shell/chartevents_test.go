@@ -216,11 +216,17 @@ func TestSeedFromAnEarningsMark(t *testing.T) {
 // evClick clicks slot k's mark of the event with the id, and returns the card's rows.
 func (ts *testShell) evClick(t *testing.T, k int, id string) []string {
 	t.Helper()
+	return ts.evClickAt(t, k, id, 1)
+}
+
+// evClickAt is evClick in a window of scale px per dp.
+func (ts *testShell) evClickAt(t *testing.T, k int, id string, scale float32) []string {
+	t.Helper()
 	sl := ts.slots[k]
 	// The mark is found by clicking along the marks' row until the card has the event.
 	c := &ts.newsOf().ev
-	y := float32(sl.rect.Max.Y) - 38 - 12
-	for x := float32(sl.rect.Min.X + 4); x < float32(sl.rect.Max.X-70); x += 6 {
+	y := float32(sl.rect.Max.Y) - 50*scale
+	for x := float32(sl.rect.Min.X) + 4*scale; x < float32(sl.rect.Max.X)-70*scale; x += 6 * scale {
 		ts.w.Click(x, y)
 		ts.w.Frame()
 		if c.card.IsOpen(&ts.host) {

@@ -182,7 +182,7 @@ func init() {
 		ts.w.Move(ts.inSlot(0, 0.3, 0.3))
 	})
 	goldenPoses["events-card"] = newsGoldenShell("", func(t *testing.T, ts *testShell, s float32) {
-		ts.evClick(t, 0, ts.evOf(t, 0, "earnings", 1).ID)
+		ts.evClickAt(t, 0, ts.evOf(t, 0, "earnings", 1).ID, s)
 		r := ts.newsOf().ev.card.Rect()
 		ts.w.Move(float32(r.Min.X)+40*s, float32(r.Min.Y)+60*s)
 	})
