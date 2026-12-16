@@ -3991,7 +3991,7 @@ TradeCraft ran on a scratch folder with no key (Yahoo, Nasdaq, Binance) and was 
 | BINANCE:BTCUSDT 1h, 16 Dec 11:00 to 14:00 UTC | 14:00: 43,798.37, 43,877.22, 43,268.00, 43,445.97, 2.67 K | 43798.37, 43877.22, 43268, 43445.97, 2666.24 | the same on each bar |
 | NSE:NIFTY, BSE:SENSEX, NSE:BANKNIFTY 1D, 2 to 15 Dec, open, high, low, close | NIFTY 15 Dec: 26,017.20, 26,050.20, 25,815.25, 25,900.60 | the same to the paisa on each of the ten days (Yahoo) | the same |
 | BSE:SENSEX, the close before 15 Dec | 84,602.55 (84,459.91 + 142.64) | 84,602.55 | the same: 47.5's 252 was the frozen page's |
-| BSE:SENSEX, 16 Dec's close, read at 15:21 and 15:59 UTC | 83,537.32 | 83,528.36, with no volume yet | Yahoo's row of the day is provisional for hours after the close (the days before agree); not changed |
+| BSE:SENSEX, 16 Dec's close, read at 15:21, 15:59 and 16:23 UTC | 83,537.32 | 83,528.36, with no volume yet | Yahoo's row of the day is provisional for hours after the close (the days before agree); not changed |
 | India's indices, a day's volume | NIFTY 267.88 M, SENSEX 12.17 M, BANKNIFTY 241.49 M on 15 Dec | 267,900, 12,200, 241,500 | **fixed**: Yahoo's are thousands of shares, on each of the ten days; charts now have 267.9 M |
 | NIFTY 1h, volume | 19.39 M in the last hour | 0 | Yahoo has no volume within the day for India's indices |
 | NIFTY 1W | 30 Nov: 25,785.70, 26,150.55, 25,457.15, 25,698.90, 1.84 B | bars of 1 Oct, 1 Nov, 1 Dec | **fixed**: Yahoo answers `interval=1wk&range=max` with a bar a month, for every symbol; asked with a window the weeks are tradingview.com's |
