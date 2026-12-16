@@ -53,6 +53,11 @@ func TestYahooLastPriceRowJoinsTheFormingBar(t *testing.T) {
 		{"a last row with volume takes the bar's place", "5m", false, m1515 + 110,
 			[]bar{{m1515, 326.04, 326.10, 325.40, 325.52, 240000}, {m1515 + 110, 326.04, 326.12, 325.40, 325.49, 250000}},
 			[]bar{{m1515, 326.04, 326.12, 325.40, 325.49, 250000}}},
+		// A daily chart ends the same way: the day's forming bar, then the last price on the same date. The day
+		// keeps its open, high, low and volume.
+		{"the forming day", "1D", false, open + 47*60 + 20,
+			[]bar{{open - 86400, 332.21, 333.38, 327.63, 327.68, 39915900}, {open, 326.575, 327.315, 323.20, 325.60, 8620000}, {open + 47*60 + 20, 325.55, 325.55, 325.55, 325.55, 0}},
+			[]bar{{open - 86400 - 52200, 332.21, 333.38, 327.63, 327.68, 39915900}, {open - 52200, 326.575, 327.315, 323.20, 325.55, 8620000}}},
 		// Before the open, with extended trading hours, the pre-market's forming bar is treated the same.
 		{"the pre-market's forming bar", "5m", true, open - 3600 + 110,
 			[]bar{{open - 3600, 326.90, 327.00, 326.80, 326.95, 1200}, {open - 3600 + 110, 326.85, 326.85, 326.85, 326.85, 0}},

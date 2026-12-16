@@ -72,7 +72,10 @@ func yahooBars(a barsAsk) []link {
 	case INStock:
 		y := yahooIndia(a.s)
 		return []link{{name: "Yahoo", fn: ask(y, false), store: yahooStore(y)}}
-	case USStock, Global:
+	case USStock:
+		y := yahooUS(t) // BRK.B is BRK-B there
+		return []link{{name: "Yahoo", fn: ask(y, false), store: yahooStore(y)}}
+	case Global:
 		return []link{{name: "Yahoo", fn: ask(t, false), store: yahooStore(t)}}
 	}
 	return nil
