@@ -62,6 +62,25 @@ var (
 		16, 3,
 		16, 7,
 	}}
+	Camera = &Icon{box: 28, stroke: 1, verbs: "MCLLLLLCLCLCZMCCCCZ", coords: []float32{
+		5.5, 10.5,
+		5.5, 9.3954, 6.3954, 8.5, 7.5, 8.5,
+		9.8, 8.5,
+		11.2, 6.5,
+		16.8, 6.5,
+		18.2, 8.5,
+		20.5, 8.5,
+		21.6046, 8.5, 22.5, 9.3954, 22.5, 10.5,
+		22.5, 19,
+		22.5, 20.1046, 21.6046, 21, 20.5, 21,
+		7.5, 21,
+		6.3954, 21, 5.5, 20.1046, 5.5, 19,
+		17.5, 14.5,
+		17.5, 16.433, 15.933, 18, 14, 18,
+		12.067, 18, 10.5, 16.433, 10.5, 14.5,
+		10.5, 12.567, 12.067, 11, 14, 11,
+		15.933, 11, 17.5, 12.567, 17.5, 14.5,
+	}}
 	Check = &Icon{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{
 		5, 12.5,
 		10, 17.5,
@@ -1491,6 +1510,28 @@ var (
 		14, 5,
 		14, 7,
 	}}
+	RailEditor = &Icon{box: 28, stroke: 1, verbs: "MLLMLLML", coords: []float32{
+		10.5, 9,
+		5.5, 14,
+		10.5, 19,
+		17.5, 9,
+		22.5, 14,
+		17.5, 19,
+		15.5, 7.5,
+		12.5, 20.5,
+	}}
+	RailObjecttree = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLMLL", coords: []float32{
+		14, 6,
+		22.5, 10.5,
+		14, 15,
+		5.5, 10.5,
+		5.5, 14,
+		14, 18.5,
+		22.5, 14,
+		5.5, 17.5,
+		14, 22,
+		22.5, 17.5,
+	}}
 	Redo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
 		23.5, 10,
 		10.5, 10,
@@ -2452,6 +2493,7 @@ var all = []struct {
 	{"ArrowUp", ArrowUp},
 	{"Bin", Bin},
 	{"Calendar", Calendar},
+	{"Camera", Camera},
 	{"Check", Check},
 	{"ChevronDown", ChevronDown},
 	{"ChevronLeft", ChevronLeft},
@@ -2541,6 +2583,8 @@ var all = []struct {
 	{"Plus", Plus},
 	{"Proxy", Proxy},
 	{"RailAlerts", RailAlerts},
+	{"RailEditor", RailEditor},
+	{"RailObjecttree", RailObjecttree},
 	{"Redo", Redo},
 	{"ReplayForward", ReplayForward},
 	{"ReplayPause", ReplayPause},

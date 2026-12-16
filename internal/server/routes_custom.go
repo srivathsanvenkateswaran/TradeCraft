@@ -46,17 +46,9 @@ func init() {
 			if c, ok := body["code"]; ok && jsTruthy(c) {
 				code = jsString(c)
 			}
-			// Agents often write CommonJS; it means the same thing, so take it.
-			if !exportDefaultRe.MatchString(code) {
-				if loc := moduleExportsRe.FindStringIndex(code); loc != nil {
-					code = code[:loc[0]] + "export default" + code[loc[1]:]
-				}
-			}
-			if !exportDefaultRe.MatchString(code) {
-				if pineRe.MatchString(code) {
-					return nil, Errorf(400, "%s", pineMsg)
-				}
-				return nil, Errorf(400, "%s", noExportMsg)
+			code, err = customCode(code)
+			if err != nil {
+				return nil, err
 			}
 			name := "undefined" // String(undefined), as server.js names a save without a name
 			if n, ok := body["name"]; ok {

@@ -116,8 +116,10 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(s.rect.Size())
 			t := op.Offset(s.rect.Min).Push(gtx.Ops)
-			s.shadeSessions() // the bars outside the regular session, when the bars changed (extended.go)
+			s.shadeSessions()            // the bars outside the regular session, when the bars changed (extended.go)
+			rec := s.snapshotRecord(gtx) // a chart snapshot asked for takes the chart's drawing of this frame (snapshot.go)
 			s.chart.Layout(cgtx)
+			s.snapshotRecorded(gtx, rec)
 			t.Pop()
 			s.placeInstant()
 			s.drawEvents(gtx)

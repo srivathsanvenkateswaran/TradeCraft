@@ -61,7 +61,7 @@ func TestChartMenuRows(t *testing.T) {
 		t.Errorf("with RSI the rows are\n%q\nwant\n%q", got, want)
 	}
 	for i, it := range ts.cmenu.menu.Items {
-		built := i == 0 || it.Label == "Remove 1 indicator" || it.Label == "Settings…" || it.Label == ""
+		built := i == 0 || it.Label == "Object tree" || it.Label == "Remove 1 indicator" || it.Label == "Settings…" || it.Label == ""
 		if it.Disabled == built {
 			t.Errorf("%q is disabled %v", it.Label, it.Disabled)
 		}

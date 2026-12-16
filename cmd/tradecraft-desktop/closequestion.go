@@ -46,6 +46,7 @@ const (
 	closeOneTab closeKind = iota
 	closeWholeWindow
 	closeApp
+	closeEditorTab // one tab whose indicator editor has unsaved edits (closeeditor.go)
 )
 
 type closeAnswer uint8
@@ -198,7 +199,36 @@ func (w *deskWindow) askClose(t *deskTab) {
 // asksBeforeClosing is whether closing the window asks first: it has tabs with unsaved changes, and it
 // isn't closing by an answer already.
 func (w *deskWindow) asksBeforeClosing() bool {
-	return !w.gone && !w.d.quitting() && w.d.unsavedIn(w) > 0
+	return !w.gone && !w.d.quitting() && (w.d.unsavedIn(w) > 0 || w.editorsUnsaved() > 0)
+}
+
+// editorsUnsaved is how many of the window's tabs have an indicator editor with unsaved edits. It runs on the
+// window's goroutine, which lays those shells out.
+func (w *deskWindow) editorsUnsaved() int {
+	n := 0
+	for _, t := range w.tabs {
+		if t.sh != nil {
+			if _, unsaved := t.sh.EditorUnsaved(); unsaved {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// editorsUnsavedAll is how many tabs of all windows have an editor with unsaved edits, for a quit. It runs on
+// w's goroutine: w's own tabs are counted now, the other windows' as their last frame left them (editorsDirty),
+// since their shells belong to their own goroutines. Their editors' text changes only in their frames.
+func (d *desktop) editorsUnsavedAll(w *deskWindow) int {
+	n := w.editorsUnsaved()
+	d.mu.Lock()
+	for _, x := range d.wins {
+		if x != w && !x.dead.Load() {
+			n += int(x.editorsDirty.Load())
+		}
+	}
+	d.mu.Unlock()
+	return n
 }
 
 // requestClose closes the window, after its question when it has tabs with unsaved changes.
@@ -214,7 +244,11 @@ func (w *deskWindow) requestClose() {
 func (w *deskWindow) askCloseWindow() {
 	q := &w.ask
 	q.all.Label, q.all.Kind = "Close all", kit.Plain
-	w.openQuestion(closeWholeWindow, "Close tab?", manySentence(w.d.unsavedIn(w)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
+	text := manySentence(w.d.unsavedIn(w))
+	if w.d.unsavedIn(w) == 0 {
+		text = "The indicator editor has changes that aren't saved. Closing the window drops them."
+	}
+	w.openQuestion(closeWholeWindow, "Close tab?", text, []*kit.Button{&q.cancel, &q.all}, &q.cancel)
 	w.h.Front() // the close may have come from the Dock or the task bar, with the window out of sight
 }
 
@@ -229,7 +263,11 @@ func (w *deskWindow) askQuit() {
 		return // asked already: a second Quit keeps the question, and the answer the system waits for
 	}
 	q.all.Label, q.all.Kind = "Quit anyway", kit.Plain
-	w.openQuestion(closeApp, "Quit TradeCraft?", manySentence(w.d.unsavedIn(nil)), []*kit.Button{&q.cancel, &q.all}, &q.cancel)
+	text := manySentence(w.d.unsavedIn(nil))
+	if w.d.unsavedIn(nil) == 0 {
+		text = "The indicator editor has changes that aren't saved. Quitting drops them."
+	}
+	w.openQuestion(closeApp, "Quit TradeCraft?", text, []*kit.Button{&q.cancel, &q.all}, &q.cancel)
 }
 
 // quitByUser is the quit hook's: ⌘Q, the Dock's Quit, a logout. With tabs that have unsaved changes the
@@ -271,7 +309,7 @@ func (d *desktop) quitByUser() {
 			} else {
 				d.askToQuit()
 			}
-		case d.unsavedIn(nil) == 0:
+		case d.unsavedIn(nil) == 0 && d.editorsUnsavedAll(w) == 0:
 			d.askToQuit()
 		default:
 			d.mu.Lock()
@@ -369,6 +407,10 @@ func (w *deskWindow) closeQuestionEvents() {
 		if i < 0 {
 			return // the tab went another way meanwhile
 		}
+		if q.kind == closeEditorTab {
+			w.closeTabNow(i) // the editor's text goes with the tab; the layout is as it was
+			return
+		}
 		id, now := t.layout, time.Now()
 		w.d.state.Update(shell.Origin, func(st *state.State) {
 			if answer == closeSaved {
@@ -377,6 +419,9 @@ func (w *deskWindow) closeQuestionEvents() {
 				layouts.Discard(st, id)
 			}
 		})
+		if w.asksAboutEditor(t) {
+			return // the layout is answered for; the editor's text asks next
+		}
 		w.closeTabNow(i)
 	}
 }

@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"tradecraft/internal/ta"
 )
@@ -19,6 +21,8 @@ type Folder struct {
 
 	mu   sync.Mutex
 	errs map[string]string
+	// seen is each file's time on disk when the folder last loaded it, for Stale.
+	seen map[string]time.Time
 }
 
 // NewFolder returns the folder at dir. Nothing is loaded until LoadAll.
@@ -88,6 +92,13 @@ func (f *Folder) Load(file string) error {
 }
 
 func (f *Folder) load(file string) error {
+	// The time is read before the file is: a write that comes between the two is then seen as a change.
+	if st, serr := os.Stat(filepath.Join(f.Dir, file)); serr == nil {
+		if f.seen == nil {
+			f.seen = map[string]time.Time{}
+		}
+		f.seen[file] = st.ModTime()
+	}
 	_, err := Register(filepath.Join(f.Dir, file), IDFor(file))
 	if err != nil {
 		f.errs[file] = err.Error()
@@ -137,6 +148,44 @@ func (f *Folder) Remove(file string) error {
 		return err
 	}
 	delete(f.errs, file)
+	delete(f.seen, file)
 	ta.Unregister(IDFor(file))
 	return nil
+}
+
+// Stale is how the folder tells that another program changed it, since it watches nothing: changed is the
+// .js files whose time on disk isn't the one they were last loaded at here, a new file among them, and gone
+// those that were loaded and aren't there any more, both in the order of their names. The folder's own Save
+// and Load make a file current, also a Load that fails, so that a broken file isn't loaded at every look. The
+// caller loads the changed ones and removes the gone ones.
+func (f *Folder) Stale() (changed, gone []string) {
+	ents, err := os.ReadDir(f.Dir)
+	if err != nil {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	there := map[string]bool{}
+	for _, e := range ents {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".js") {
+			continue
+		}
+		st, err := os.Stat(filepath.Join(f.Dir, name))
+		if err != nil {
+			continue
+		}
+		there[name] = true
+		if at, ok := f.seen[name]; !ok || !at.Equal(st.ModTime()) {
+			changed = append(changed, name)
+		}
+	}
+	for name := range f.seen {
+		if !there[name] {
+			gone = append(gone, name)
+		}
+	}
+	slices.Sort(changed)
+	slices.Sort(gone)
+	return changed, gone
 }

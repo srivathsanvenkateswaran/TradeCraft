@@ -4,6 +4,8 @@ import (
 	"image"
 	"testing"
 
+	"gioui.org/io/key"
+
 	"tradecraft/internal/desktop/kit"
 )
 
@@ -17,7 +19,8 @@ func PageShortcuts(t *testing.T, goos string) (out []kit.Shortcut) {
 		}
 	}
 	for _, b := range ts.keys.added {
-		if b.Web {
+		// ⌫ and Delete are keys Gio hears in a page itself, as the drawings' ⌫: the page sends nothing on for them.
+		if b.Web && b.Name != key.NameDeleteBackward && b.Name != key.NameDeleteForward {
 			out = append(out, kit.Shortcut{Mods: ts.bindingMods(b), Key: string(b.Name)})
 		}
 	}

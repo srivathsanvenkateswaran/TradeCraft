@@ -9,6 +9,39 @@ type SeriesValue struct {
 	Pane        int
 	Name, Value string
 	Color       color.NRGBA
+	// Source is what the value is of: "" the chart's own series, a compare's symbol, "volume" the volume's
+	// row, or a study's ID. The data window puts a head over each.
+	Source string
+}
+
+// BarTime is the time of the bar the legend shows the values of: the bar under the chart's own crosshair, in
+// whichever pane the pointer is, else the bar a synced crosshair stands on (ShowCrosshairAt). ok is false
+// with neither, where the legend shows the last bar. It is a time for ValuesAt.
+func (c *Chart) BarTime() (t int64, ok bool) {
+	f := &c.last
+	if !c.lastOK || c.data == nil {
+		return 0, false
+	}
+	bar := -1
+	switch {
+	case f.hover >= 0:
+		bar = f.hover
+	case f.syncOn:
+		bar = f.synced
+	}
+	if bar < 0 || bar >= len(c.disp.times) {
+		return 0, false
+	}
+	return c.disp.times[bar] - c.data.Shift, true
+}
+
+// LastBarTime is the time of the last bar the chart shows: in a replay the bar at the cut.
+func (c *Chart) LastBarTime() (t int64, ok bool) {
+	n := len(c.disp.times)
+	if c.data == nil || n == 0 {
+		return 0, false
+	}
+	return c.disp.times[n-1] - c.data.Shift, true
 }
 
 // ValuesAt is every series', compare's and study's value at bar time t, in the legend's order and format: the
@@ -67,13 +100,13 @@ func (c *Chart) ValuesAt(t int64) []SeriesValue {
 				if first {
 					n, first = compareName(c.compares[k].Symbol), false
 				}
-				out = append(out, SeriesValue{Pane: pane, Name: n, Value: p.text, Color: p.col})
+				out = append(out, SeriesValue{Pane: pane, Name: n, Value: p.text, Color: p.col, Source: c.compares[k].Symbol})
 			}
 		}
 		if pane == 0 && len(main) > 2 && c.ShowVolume {
 			for _, p := range main[2].parts {
 				if p.perBar {
-					out = append(out, SeriesValue{Pane: 0, Name: "Vol", Value: p.text, Color: p.col})
+					out = append(out, SeriesValue{Pane: 0, Name: "Vol", Value: p.text, Color: p.col, Source: "volume"})
 				}
 			}
 		}
@@ -91,7 +124,7 @@ func (c *Chart) ValuesAt(t int64) []SeriesValue {
 				if n < len(s.Series) && s.Series[n].Label != "" {
 					name = s.Series[n].Label
 				}
-				out = append(out, SeriesValue{Pane: pane, Name: name, Value: p.text, Color: p.col})
+				out = append(out, SeriesValue{Pane: pane, Name: name, Value: p.text, Color: p.col, Source: s.ID})
 				n++
 			}
 		}

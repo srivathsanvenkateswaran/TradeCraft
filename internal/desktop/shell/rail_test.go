@@ -59,7 +59,9 @@ func TestTheRailListsRegisteredPagesInOrder(t *testing.T) {
 	// The registry's own order doesn't depend on who registered first.
 	var ids []string
 	for _, p := range railPages.list() {
-		ids = append(ids, p.ID)
+		if p.ID == "watchlist" || p.ID == "test" || p.ID == "late" { // the app's own pages are between them
+			ids = append(ids, p.ID)
+		}
 	}
 	if len(ids) != 3 || ids[0] != "watchlist" || ids[1] != "test" || ids[2] != "late" {
 		t.Errorf("the pages are %v", ids)
