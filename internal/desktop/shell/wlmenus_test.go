@@ -70,7 +70,7 @@ func TestTheRowMenusRowsInOrder(t *testing.T) {
 	if !m.IsOpen(&ts.host) || m.MinWidth != wlRowMenuWidth {
 		t.Fatalf("the menu is open %v, %v wide", m.IsOpen(&ts.host), m.MinWidth)
 	}
-	want := []string{"Flag AAPL", "Flag colour ›", "-", "Add AAPL to watchlist ›", "Add AAPL to compare", "-", "Add section…", "Add symbol"}
+	want := []string{"Flag/Unflag AAPL", "Flag colour ›", "-", "Add AAPL to watchlist ›", "Add AAPL to compare", "-", "Add section…", "Add symbol"}
 	if got := wlMenuLabels(m.Items); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}
@@ -78,7 +78,13 @@ func TestTheRowMenusRowsInOrder(t *testing.T) {
 		t.Errorf("Flag's keys are %+v, want ⌥↵", k)
 	}
 	colours := wlMenuLabels(m.Items[1].Sub)
-	if !slices.Equal(colours, []string{"Red", "Orange", "Green", "Blue", "Purple", "Cyan", "Pink"}) {
+	// tradingview.com's order and discs (measurements 48), the same in both themes.
+	for i, want := range []string{"#ff5252", "#2979ff", "#81c784", "#fbc02d", "#ba68c8", "#00e5ff", "#f48fb1"} {
+		if wlFlagColours[i].col != theme.Hex(want) {
+			t.Errorf("the colour %s is %v, want %s", wlFlagColours[i].name, wlFlagColours[i].col, want)
+		}
+	}
+	if !slices.Equal(colours, []string{"Red", "Blue", "Green", "Orange", "Purple", "Cyan", "Pink"}) {
 		t.Errorf("the colours are %q", colours)
 	}
 	for _, it := range m.Items[1].Sub {
@@ -281,7 +287,7 @@ func TestTheSelectedRowsFill(t *testing.T) {
 	if got := ts.watchlist.rowMenu.ctx.Rows; !slices.Equal(got, []string{"BINANCE:ETHUSDT", "US:AAPL"}) {
 		t.Errorf("the menu acts on %q", got)
 	}
-	if got := ts.watchlist.rowMenu.menu.Items[0].Label; got != "Flag 2 symbols" {
+	if got := ts.watchlist.rowMenu.menu.Items[0].Label; got != "Flag/Unflag 2 symbols" {
 		t.Errorf("the first row is %q", got)
 	}
 	ts.watchlist.rowMenu.menu.Close(&ts.host)

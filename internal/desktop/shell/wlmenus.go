@@ -20,8 +20,10 @@ import (
 // compare · a line · Add section… · Add symbol. Files add rows to it (MenuWatchlistRow): PR 8's alert row is
 // among the second group's. TradingView's Add note for X is left out (overview, "Out").
 //
-// TradingView draws the seven colours as a row of discs under Flag; the kit's menu has rows of one label, so
-// here they are a submenu, "Flag colour ›", each colour a row with its swatch (P).
+// tradingview.com draws the seven colours as a row of discs under Flag (48: discs of 16 in boxes of 28, in a
+// row of 42); the kit's menu has rows of one label, so here they are a submenu, "Flag colour ›", each colour a
+// row with its swatch, in tradingview.com's order and colours. A staying difference until the kit has such a
+// row.
 //
 // The menu acts on the selected rows: those ⌘ or ⇧ and a click selected, or the right-clicked row alone, which
 // is selected while its menu is open, with section 6.4's fill. Its labels name the symbol, or "2 symbols" (P).
@@ -124,12 +126,8 @@ func (s *Shell) buildRowMenu(c menuCtx, sym string) menuBuild {
 	if len(syms) > 1 {
 		name = strconv.Itoa(len(syms)) + " symbols"
 	}
-	flagged := !slices.ContainsFunc(syms, func(x string) bool { return s.flagOf(x) == "" })
-	label := "Flag " + name
-	if flagged {
-		label = "Unflag " + name
-	}
-	b.add("flag", wlRowFlag, 1, kit.MenuItem{Label: label, Keys: wlFlagKeys}, func() { s.toggleFlags(syms) })
+	// tradingview.com's row reads the same for a flagged and an unflagged symbol (measurements 48).
+	b.add("flag", wlRowFlag, 1, kit.MenuItem{Label: "Flag/Unflag " + name, Keys: wlFlagKeys}, func() { s.toggleFlags(syms) })
 	var colours []kit.MenuItem
 	var picks []func()
 	for _, col := range wlFlagColours {

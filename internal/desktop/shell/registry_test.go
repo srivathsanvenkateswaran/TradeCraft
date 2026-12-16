@@ -165,7 +165,7 @@ func TestAWatchRowMenuTakesRegisteredRows(t *testing.T) {
 		Act: func(_ *Shell, c menuCtx) { got = c }})
 	ts.rightClickWatchRow(1)
 	m := &ts.watchlist.rowMenu
-	if !m.menu.IsOpen(&ts.host) || !m.menu.Context || m.menu.MinWidth != 252 || !slices.Equal(labelsOf(m.menu.Items)[:2], []string{"Flag AAPL", "Extra AAPL"}) {
+	if !m.menu.IsOpen(&ts.host) || !m.menu.Context || m.menu.MinWidth != 252 || !slices.Equal(labelsOf(m.menu.Items)[:2], []string{"Flag/Unflag AAPL", "Extra AAPL"}) {
 		t.Fatalf("the row's menu is open %v with %q", m.menu.IsOpen(&ts.host), labelsOf(m.menu.Items))
 	}
 	if r := m.menu.Rect(); r.Min.X != ts.regions.side.Min.X+60 {
