@@ -3493,6 +3493,23 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | Extended trading hours, which bars | bars within the day of an exchange with pre- and post-market sessions: US stocks, 04:00 to 09:30 and 16:00 to 20:00 New York. Anything else is asked for as without it | (P) |
 | The shade | behind each bar that opened outside the regular session, one bar slot wide, the pane's whole height in every pane, under the grid: #222222 / #f2f2f2 | (P): no value was measured |
 
+### 38.3 Freshness, the market's item and a failed load
+
+| Part | What it is | From |
+|---|---|---|
+| The data item | after the symbol's title, the pill's item 18 high with its word and no icon: "10 min delayed" in #e65100 on a tint of #ff9800 (light); "End of day", "Delayed" (a delay nobody measured), "Stand-in" in the same colours; "Indicative data" and "Not exchange data" in #ad1457 on #e91e63 (light), #ff4081 (dark) | 32.1 for "10 min delayed", "Indicative data" and their light colours; (P) for the dark delay, #ff9100 on #ff9800 as the pre-market item, and for the other words |
+| The data item's tooltip | its word, and under it our sentence: "Delayed 10 minutes, from Yahoo: CME charges for live futures data. A key from Massive makes it live."; FRED's notice after it on FRED's charts | (P): TradingView opens a card with "Get real-time", which TradeCraft has none of |
+| A click on the data item | opens Settings › Data at the provider whose key would make it live | (P) |
+| Live data | no item, and no letter in the watchlist | TradingView's "R" is in its details only (32.8) |
+| A compare | its legend row has no item | (P) |
+| The watchlist's letter | "D" for delayed, end of day and an unmeasured delay; "S" for a stand-in and "I" for indicative and a broker's own prices; 700 10px #ff9800 in both themes, 3 after the symbol and raised 1 over its letters' top | 6.1 for "D" and its font; (P) for "S", "I", the 3 and the 1 |
+| The letter's tooltip | "Quotes are delayed by 10 min" for a delay of known minutes; else the item's word over the data item's sentence | 32.8 for the first; (P) |
+| The market item | an icon of ours in 18 and the word: Open #056656 on #089981, Pre-market #e65100 on #ff9800, Closed #464646 on #636363 (light); dark: Open #42bda8, Pre-market #ff9100, Closed #b8b8b8. Post-market #1848cc / #5b9cf6 on #2962ff and Holiday as Closed | 32.1 and section 7 for Open, Pre-market and Closed in the light theme and Open's and Pre-market's dark; (P) for the rest |
+| The market item's tooltip | "Market open. Closes in 2 h 15 min", "Pre-market. The market opens in 4 h 30 min", "Market closed for Christmas Day. Pre-market opens in 2 d 18 h", "Market open. It trades around the clock" for crypto | (P); TradingView's card with the day's hours isn't built |
+| When it changes | at the session's change, by a frame asked for that moment, with no price arriving | (P) |
+| Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
+| A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol | 14.2 for the card; (P) for the words and the link |
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.

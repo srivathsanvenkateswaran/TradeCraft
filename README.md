@@ -332,6 +332,16 @@ Settings › Symbol has **Extended trading hours**. With it on, a US stock's cha
 
 None of this was checked against real answers from Yahoo, Alpaca or Massive yet.
 
+### How current a chart is, and whether its market is open
+
+A chart whose bars aren't live says so in its legend, after the symbol's title, as TradingView's status pill does: "10 min delayed" in orange for Yahoo's CME futures, and "End of day", "Delayed", "Stand-in", "Indicative data" or "Not exchange data" for the other kinds. Its tooltip names the source, the reason and the key that would make it live ("Delayed 10 minutes, from Yahoo: CME charges for live futures data. A key from Massive makes it live."), and a click opens Settings › Data at that provider. FRED's charts have FRED's notice in that tooltip. A live chart, and one whose source says nothing of its delay (your CSV files), shows nothing. Each chart of a grid shows its own.
+
+The watchlist has TradingView's data-mode letter after a symbol whose price isn't live: **D** for delayed and end of day (tooltip "Quotes are delayed by 10 min"), and TradeCraft's own **S** for a stand-in and **I** for indicative prices, each with the same sentence as the legend's.
+
+After it comes the market's state: Open, Pre-market, Post-market, Closed or Holiday, with an icon, from TradeCraft's own tables of trading hours and holidays. It changes at the minute the session does, with no price arriving, and its tooltip says when the next change is ("Market open. Closes in 2 h 15 min"). Settings › Status line › Open market status hides it. A spread and an exchange without known hours have none.
+
+A chart that no source could load lists what was tried, in plain words: "Couldn't load NSE:XYZ on 1D." over "Upstox (not set), Angel One (not set), Yahoo (no such symbol)". When a source only lacks its key, the card has a link, "Add a key for Upstox in Settings", that opens Settings › Data at it. `/api/candles` gives the same list as `tried` in its 502.
+
 ### Settings › Data
 
 The Settings dialog ends with a Data section, TradeCraft's own, in the desktop app and in the page at `/app`. It lists every data source that takes a key, grouped as US stocks, India, Forex, Crypto, and Fundamentals and economics. Each row says what the key adds and how the key is doing: Works, Not set, Refused, Expired, Resting until a time, or Not tested.
@@ -850,9 +860,9 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - It runs on your computer. Close the laptop and alerts and paper orders stop; they are checked from the bars they missed when it opens again. To have them checked day and night, run TradeCraft's server on a machine that stays on, such as a Raspberry Pi.
 - No broker connection. Paper trading only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
-- The bar store's size is 2 GB and can't be changed yet; the setting comes with stage 4's settings. Nothing in the app shows the background fill's progress yet, only `/api/health`.
+- Nothing in the app shows the background fill's progress yet, only `/api/health`.
 - Older bars before a chart's load can't come from Kraken, BloFin, Nasdaq, Deriv or a Polygon key (its free plan's 5 requests a minute would run out after a few pages); a symbol served only by those has just the bars one load brings, up to 50,000.
-- The freshness of a chart is in its JSON only: neither the desktop app nor the pages show a badge for delayed or stand-in data yet (stage 4 adds TradingView's). Quotes and panels don't carry one yet. Yahoo's and Nasdaq's delays are "unknown" until they are measured. Limits marked as ours in [docs/data-sources.md](docs/data-sources.md#the-registry) aren't published by the source.
+- Panels other than the chart and the watchlist don't show how current their figures are yet, and a compare's legend row has no mark of its own. Yahoo's and Nasdaq's delays are "unknown" until they are measured. Limits marked as ours in [docs/data-sources.md](docs/data-sources.md#the-registry) aren't published by the source.
 - No social feed, no mobile app, no cloud sync.
 - The desktop app's replay toolbar follows what TradingView Desktop's looks like signed in (its size, buttons, the start line and Esc); what its start menu, speed and interval lists, Select date dialog and replay mode's watermark look like wasn't seen, and those are TradeCraft's own proposal. Its first available date and random bar are taken from the bars the chart has, not from the symbol's whole history.
 - Layouts have no plan limit here (TradingView's free plan keeps one saved layout and shows an upgrade dialog on Make a copy… and Create new layout…), the Layouts dialog has no favourite star, and the rename dialog has no emoji button. What TradingView's other tabs, its tab's close button and the light theme look like wasn't measured, so the light theme keeps its earlier colours.
