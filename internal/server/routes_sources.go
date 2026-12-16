@@ -100,6 +100,25 @@ type loginReply struct {
 	Row       *SourceRow `json:"row,omitempty"`
 }
 
+// Sources is the user's keys beside the providers that take them, for the host's own app: the desktop's
+// Settings › Data reads and changes them in process, as the host it is.
+func (s *Server) Sources() *Sources { return s.sources }
+
+// SourceLogin is POST /api/sources/{id}/login for the host's own app. With no answer it starts a login in
+// the browser and returns the provider's address to open; with the address the browser ended on, or the
+// day's code, it finishes the login and returns the row.
+func (s *Server) SourceLogin(ctx context.Context, id, answer string) (url string, row SourceRow, err error) {
+	reply, err := s.login(ctx, id, answer, answer)
+	if err != nil {
+		return "", SourceRow{}, err
+	}
+	r := reply.(loginReply)
+	if r.Row != nil {
+		row = *r.Row
+	}
+	return r.URL, row, nil
+}
+
 func (s *Server) login(ctx context.Context, id, paste, totp string) (any, error) {
 	p, err := s.sources.find(id)
 	if err != nil {

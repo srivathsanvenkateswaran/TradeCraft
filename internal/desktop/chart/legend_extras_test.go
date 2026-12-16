@@ -76,6 +76,12 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 		t.Errorf("the values end at %d, Sell is at %v and Buy at %v: want the buttons after the values, Sell first", last, sell, buy)
 	}
 
+	if r, ok := c.LegendExtra("market"); !ok || r != c.outRect(market) {
+		t.Errorf("LegendExtra says the mark is at %v, %v; it was drawn at %v", r, ok, market)
+	}
+	if _, ok := c.LegendExtra("nothing"); ok {
+		t.Error("LegendExtra found an extra nobody set")
+	}
 	m.hover(middle(market))
 	if tip := c.LegendTip(); tip != "Market open" {
 		t.Errorf("the mark's tooltip is %q", tip)

@@ -65,6 +65,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"ArrowUp": ArrowUp, "Reset": Reset,
 		// The Settings dialog's sections, beside the candles for Symbol (Task 49).
 		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
+		// Settings › Data (stage 4, PR 12).
+		"SettingsData": SettingsData,
 		// Go to: the calendar's step back and the time field's clock (Task 47).
 		"ChevronLeft": ChevronLeft, "Clock": Clock,
 		// The header's Undo and Redo (Task D17).
@@ -95,6 +97,9 @@ func TestTheShellsIcons(t *testing.T) {
 		"Edit": Edit,
 		// The overlay panel's head: to split view and back, and Collapse panel (stage 4's Task T25).
 		"PanelSplit": PanelSplit, "PanelOverlay": PanelOverlay, "PanelCollapse": PanelCollapse,
+		// The market item of the legend's status pill, one for each state (stage 4's Task T53).
+		"StatusOpen": StatusOpen, "StatusPre": StatusPre, "StatusPost": StatusPost, "StatusClosed": StatusClosed,
+		"StatusHoliday": StatusHoliday,
 		// The header's Alert button and a drawing's Add alert, and the rail's Alerts (stage 4's Tasks T33, T34).
 		"Alert": Alert, "RailAlerts": RailAlerts,
 	}

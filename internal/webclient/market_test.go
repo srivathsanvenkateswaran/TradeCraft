@@ -71,8 +71,9 @@ func (e *echoSource) Events(_ context.Context, symbol string, from, to int64, ki
 	return []market.ChartEvent{{Kind: market.SplitEvent, Time: from, Value: 4}}, nil
 }
 
-func (e *echoSource) Dividends(context.Context, string) ([]market.ChartEvent, error) {
-	panic("the routes have no dividends of their own: the client asks for the chart's events")
+func (e *echoSource) Dividends(_ context.Context, symbol string) ([]market.ChartEvent, error) {
+	e.asked = append(e.asked, "dividends of "+symbol)
+	return []market.ChartEvent{{Kind: market.DividendEvent, Time: 7, Value: 0.25}}, nil
 }
 
 func TestMarketOverHTTP(t *testing.T) {
@@ -148,10 +149,10 @@ func TestMarketOverHTTP(t *testing.T) {
 	wantE, _ := src.Events(ctx, "US:AAPL", 100, 200, kinds)
 	same("events", ev, wantE, err)
 
-	if _, err := m.Dividends(ctx, "US:AAPL"); err != nil {
-		t.Error(err)
-	}
-	if a := src.asked[len(src.asked)-1].([]any); !reflect.DeepEqual(a[3], []market.EventKind{market.DividendEvent, market.SplitEvent}) || a[1] != int64(0) {
-		t.Errorf("dividends asked %v", a)
-	}
+	// ADJ's dividends are the source's own (split-adjusted amounts only), not the chart's marks, which have
+	// amounts as paid too.
+	divs, err := m.Dividends(ctx, "US:AAPL")
+	asked("dividends", "dividends of US:AAPL")
+	wantD, _ := src.Dividends(ctx, "US:AAPL")
+	same("dividends", divs, wantD, err)
 }

@@ -37,6 +37,9 @@ type liveSub struct {
 	// Join is a number the page changes when another of its charts joins the stream: the last bars are
 	// sent again, as every chart gets them that joins a stream in the desktop app.
 	Join int `json:"join,omitempty"`
+	// Eth is for a chart loaded with the pre- and post-market sessions (/api/candles' eth=1): a stream of its
+	// own, whose last bars are asked for with them.
+	Eth bool `json:"eth,omitempty"`
 }
 
 // liveWant is what a page asks for one stream.
@@ -111,7 +114,7 @@ func (s *Server) liveSubscribe(r *http.Request) (any, error) {
 		default:
 			return nil, Errorf(400, "priority must be chart or watchlist")
 		}
-		key := hub.Sub{Symbol: b.Symbol, TF: b.TF, Provider: b.Provider, Kind: b.Kind}
+		key := hub.Sub{Symbol: b.Symbol, TF: b.TF, Provider: b.Provider, Kind: b.Kind, Extended: b.Eth}
 		if old, ok := want[key]; ok {
 			p, b.Join = min(p, old.prio), max(b.Join, old.join)
 		}
@@ -231,7 +234,11 @@ func (l *liveClients) count() int {
 }
 
 func liveKey(s hub.Sub) string {
-	return strings.Join([]string{s.Symbol, s.TF, s.Provider, s.Kind}, "\x00")
+	key := strings.Join([]string{s.Symbol, s.TF, s.Provider, s.Kind}, "\x00")
+	if s.Extended {
+		key += "\x00eth"
+	}
+	return key
 }
 
 // liveEvent is one update as a "live" event: the subscription it belongs to as the page named it, the
@@ -254,6 +261,6 @@ func liveEvent(u hub.Update) []byte {
 		Source string           `json:"source,omitempty"`
 		Fresh  series.Freshness `json:"fresh,omitzero"`
 		Gap    bool             `json:"gap,omitempty"`
-	}{liveSub{Symbol: u.Sub.Symbol, Provider: u.Sub.Provider, TF: u.Sub.TF, Kind: u.Sub.Kind}, state, u.Bars, u.Poll, u.Source, u.Fresh, u.Gap})
+	}{liveSub{Symbol: u.Sub.Symbol, Provider: u.Sub.Provider, TF: u.Sub.TF, Kind: u.Sub.Kind, Eth: u.Sub.Extended}, state, u.Bars, u.Poll, u.Source, u.Fresh, u.Gap})
 	return []byte(fmt.Sprintf("event: live\ndata: %s\n\n", data))
 }

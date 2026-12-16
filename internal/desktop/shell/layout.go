@@ -115,6 +115,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(s.rect.Size())
 			t := op.Offset(s.rect.Min).Push(gtx.Ops)
+			s.shadeSessions() // the bars outside the regular session, when the bars changed (extended.go)
 			s.chart.Layout(cgtx)
 			t.Pop()
 			s.placeInstant()
@@ -136,6 +137,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			return
 		}
 		s.legendEvents()
+		s.legendExtraEvents()
 		s.alertLineEvents()
 		s.scaleEvents(gtx)
 		s.anchorEvents()

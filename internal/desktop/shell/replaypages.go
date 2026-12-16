@@ -65,7 +65,7 @@ func (s *Shell) askWindow(at int64) bool {
 		return true
 	}
 	// An ask that the pages refuse, during their wait after an error, is made again (replayRetry).
-	if s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, replayContext+replayPage) {
+	if s.older.ask(s.bars(), d.Symbol, d.Tf, end, replayContext+replayPage) {
 		rs.ask = pageAsk{windowPage, end, replayContext + replayPage}
 	}
 	return true
@@ -79,7 +79,7 @@ func (s *Shell) askNewer() {
 	}
 	d := s.chart.Data()
 	end := rs.to + replayPage*replay.Duration(d.Tf)
-	if s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, replayPage) {
+	if s.older.ask(s.bars(), d.Symbol, d.Tf, end, replayPage) {
 		rs.ask = pageAsk{newerPage, end, replayPage}
 	}
 }
@@ -108,7 +108,7 @@ func (s *Shell) askLower(open int64) {
 	if len(lb.bars) > 0 && lb.from <= open {
 		end = lb.to + replayPage*dur
 	}
-	if lb.pages.ask(s.cfg.Data, d.Symbol, step, end, replayPage) {
+	if lb.pages.ask(s.barsAs(d.Tf), d.Symbol, step, end, replayPage) {
 		lb.asked = pageAsk{newerPage, end, replayPage}
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"tradecraft/internal/market"
 	"tradecraft/internal/marketinfo"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 	"tradecraft/internal/store"
 )
 
@@ -133,6 +134,7 @@ var recorded = map[string]route{
 	"fred cpi vintage":    {host: "api.stlouisfed.org", path: "/fred/series/vintagedates", query: "series_id=CPIAUCSL", file: "fred_cpi_vintage.json"},
 	"coingecko sol":       {host: "api.coingecko.com", path: "/api/v3/coins/markets", query: "symbols=sol", file: "coingecko_sol.json"},
 	"yahoo actions":       {host: "query1.finance.yahoo.com", path: "/v8/finance/chart/AAPL", query: "events=div", file: "yahoo_actions.json"},
+	"tiingo daily":        {host: "api.tiingo.com", path: "/tiingo/daily/AAPL/prices", file: "tiingo_aapl.json"},
 	"sec tickers":         {host: "www.sec.gov", path: "/files/company_tickers.json", file: "sec_tickers.json"},
 	"sec facts":           {host: "data.sec.gov", path: "/api/xbrl/companyfacts/CIK0000320193.json", file: "sec_facts.json"},
 }
@@ -552,6 +554,10 @@ func TestEventsMergeKinds(t *testing.T) {
 	}
 }
 
+// ADJ's ratios come only from amounts adjusted for the splits after them, as the bars are: Yahoo's, then
+// Tiingo's divided by its later splits. Nasdaq's history has the amounts as paid (AAPL's 2013 dividend is $3.05
+// there, 0.108929 at Yahoo) and no splits, so it marks the chart but never adjusts it; with no other source
+// answering, the adjustment has nothing to go by and says which sources it asked.
 func TestDividendsForAdjustment(t *testing.T) {
 	l, _ := localWith(t, nil, "yahoo actions", "nasdaq div history")
 	ev, err := l.Dividends(context.Background(), "US:AAPL")
@@ -561,15 +567,41 @@ func TestDividendsForAdjustment(t *testing.T) {
 	if len(ev) != 3 || ev[0].Kind != market.SplitEvent || ev[0].Value != 4 || ev[2].Kind != market.DividendEvent || ev[2].Value != 0.26 || ev[2].Time != 1762732800 {
 		t.Errorf("Yahoo's: %+v", ev)
 	}
-	// Yahoo resting: Nasdaq's history, dividends only.
+	// Yahoo resting: Nasdaq's amounts aren't used, and the error names what was asked in plain words.
 	providers.ActiveLimiter().Rest("yahoo", time.Now().Add(time.Minute), "made up")
 	httpx.Shared = httpx.NewCache(400)
 	ev, err = l.Dividends(context.Background(), "US:AAPL")
+	if err == nil {
+		t.Fatalf("with Yahoo resting the adjustment had %+v: Nasdaq's amounts as paid", ev)
+	}
+	tried := series.TriedOf(err)
+	if len(tried) != 1 || tried[0].Source != "Yahoo" || tried[0].Why != "resting" {
+		t.Errorf("the error %q tried %+v, want Yahoo resting", err, tried)
+	}
+	// The chart's marks still have Nasdaq's dividends, as paid, as TradingView's marks show them.
+	marks, err := l.Events(context.Background(), "US:AAPL", 0, 2e9, []market.EventKind{market.DividendEvent})
+	if err != nil || len(marks) != 2 || marks[1].Value != 0.26 || marks[1].Time != time.Date(2025, 11, 10, 0, 0, 0, 0, time.UTC).Unix() {
+		t.Errorf("Nasdaq's marks: %+v, %v", marks, err)
+	}
+}
+
+// Tiingo's divCash is the amount as paid: with a key and Yahoo resting, ADJ has it divided by the splits after
+// it, as Yahoo has it (AAPL's $0.82 of 2020-08-07 is 0.205 after the 4:1 split of 2020-08-31).
+func TestTiingosDividendsAreSplitAdjusted(t *testing.T) {
+	l, _ := localWith(t, testKeys{"tiingo/token": "made-up-token"}, "tiingo daily")
+	providers.ActiveLimiter().Rest("yahoo", time.Now().Add(time.Minute), "made up")
+	ev, err := l.Dividends(context.Background(), "US:AAPL")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ev) != 2 || ev[1].Value != 0.26 || ev[1].Time != time.Date(2025, 11, 10, 0, 0, 0, 0, time.UTC).Unix() {
-		t.Errorf("Nasdaq's: %+v", ev)
+	var divs []float64
+	for _, e := range ev {
+		if e.Kind == market.DividendEvent {
+			divs = append(divs, e.Value)
+		}
+	}
+	if !slices.Equal(divs, []float64{0.205, 0.205}) {
+		t.Errorf("Tiingo's dividends for ADJ are %v, want both 0.205: %+v", divs, ev)
 	}
 }
 

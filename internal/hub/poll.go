@@ -12,9 +12,21 @@ import (
 	"tradecraft/internal/series"
 )
 
-// pollKey is what a poller asks for: a symbol's last bars on an interval, whichever source its subscribers'
-// loads came from. The answer names the source that gave it (Update.Source).
-type pollKey struct{ symbol, tf string }
+// pollKey is what a poller asks for: a symbol's last bars on an interval, with the pre- and post-market
+// sessions or without, whichever source its subscribers' loads came from. The answer names the source that
+// gave it (Update.Source).
+type pollKey struct {
+	symbol, tf string
+	ext        bool
+}
+
+// withSessions is ctx for a request for the last bars of a subscription: with extended hours when it has them.
+func withSessions(ctx context.Context, ext bool) context.Context {
+	if ext {
+		return series.WithExtended(ctx)
+	}
+	return ctx
+}
 
 // poller asks for the last bars of one symbol and interval every so often, for every subscription of them
 // that is Polling: those that are never streamed, and a stream's while no host opens. Its fields are
@@ -55,7 +67,7 @@ func (h *Hub) attachLocked(e *entry) {
 	if e.poller != nil || e.dead {
 		return
 	}
-	key := pollKey{e.sub.Symbol, e.sub.TF}
+	key := pollKey{e.sub.Symbol, e.sub.TF, e.sub.Extended}
 	p := h.pollers[key]
 	if p == nil {
 		every := e.plan.Every
@@ -117,7 +129,7 @@ func (h *Hub) poll(ctx context.Context, p *poller) {
 		every := h.pollEveryLocked(p, prio)
 		h.mu.Unlock()
 		if any {
-			ch, err := h.opts.Candles(providers.WithPriority(ctx, prio), p.key.symbol, p.key.tf, pollBars)
+			ch, err := h.opts.Candles(withSessions(providers.WithPriority(ctx, prio), p.key.ext), p.key.symbol, p.key.tf, pollBars)
 			if ctx.Err() != nil {
 				return
 			}

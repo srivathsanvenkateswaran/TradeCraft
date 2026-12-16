@@ -23,6 +23,7 @@ import (
 //	GET  /api/metrics/series?symbol=&metric=&period=                   market.MetricSeries
 //	GET  /api/financials/v2?symbol=&period=                            market.Financials
 //	GET  /api/chart-events?symbol=&from=&to=&kinds=                    []market.ChartEvent
+//	GET  /api/chart-dividends?symbol=                                  []market.ChartEvent, for ADJ
 //
 // Times are RFC 3339 or YYYY-MM-DD, and UTC seconds for the chart's events. Lists are comma-separated.
 // Today's /api/news, /api/financials, /api/earnings, /api/dividends, /api/calendar and /api/screener answer
@@ -83,6 +84,10 @@ func init() {
 		})
 		s.api("GET /api/financials/v2", func(r *http.Request) (any, error) {
 			return s.Market().Financials(r.Context(), lastQuery(r, "symbol"), lastQuery(r, "period"))
+		})
+		s.api("GET /api/chart-dividends", func(r *http.Request) (any, error) {
+			// ADJ's: amounts adjusted for later splits only, which the chart's marks (above) aren't all.
+			return s.Market().Dividends(r.Context(), lastQuery(r, "symbol"))
 		})
 		s.api("GET /api/chart-events", func(r *http.Request) (any, error) {
 			from, err := int64Query(r, "from", 0)

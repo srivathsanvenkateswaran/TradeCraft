@@ -59,6 +59,8 @@ type cmpItem struct {
 	given []series.Candle
 	// resume is whether a hidden tab stopped its feed: it starts again when the tab is shown.
 	resume bool
+	// opts is what the settings asked of its latest load (extended.go).
+	opts barsOpts
 	// refreshing is whether the load under way loads a compare that has bars again (refreshCompare).
 	refreshing bool
 	// missing is what came after bars were found missing, and during what was put on the bars since the
@@ -183,6 +185,7 @@ func (s *Shell) queueCompareLoad(it *cmpItem) {
 		bars = defaultBars
 	}
 	it.load.Stop()
+	it.opts = s.optsFor(sym, tf)
 	q.wantCompare(s, sl, sym, func() {
 		it.load.Start(sym+" "+tf, func(ctx context.Context) (*loaded, error) {
 			defer q.done()
@@ -270,7 +273,7 @@ func (s *Shell) startCompareFeed(it *cmpItem) {
 			wake()
 		}
 	}
-	if f := s.cfg.Data.Live(it.sym, it.provider, it.key.tf, out); f != nil {
+	if f := s.liveFeed(it.sym, it.provider, it.key.tf, out); f != nil {
 		it.feed = f
 	}
 }
@@ -420,6 +423,7 @@ func (s *Shell) mergeCompareLive(gtx layout.Context, it *cmpItem, landed bool) b
 		if len(kept) == 0 {
 			continue
 		}
+		kept = s.adjustLive(it.sym, it.key.tf, kept) // as its load's bars are (adj.go)
 		last := it.bars[len(it.bars)-1].Time
 		// What ends at the last bar or before it isn't after the gap.
 		missing := len(it.missing) > 0 && kept[len(kept)-1].Time > last
@@ -524,7 +528,7 @@ func (s *Shell) pageCompares(gtx layout.Context) bool {
 		n := min(max(int((it.bars[0].Time-first)/step)+2, 100), olderMaxBars)
 		end := it.bars[0].Time
 		ser := it.sym + "\x00" + it.key.tf
-		if cs.older.ask(s.cfg.Data, it.sym, it.key.tf, end, n) {
+		if cs.older.ask(s.bars(), it.sym, it.key.tf, end, n) {
 			cs.paging = it
 			break
 		}

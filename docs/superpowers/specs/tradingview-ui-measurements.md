@@ -1421,7 +1421,7 @@ Two clicks within about 300 ms on a button gave results that didn't repeat; they
 | Settings › Scales and lines › Scale modes (A and L) | not built: the buttons show on the pointer, tradingview.com's default | the Settings dialog has no Scales and lines section (section 23.9); the row wasn't opened in this pass |
 | ⌥R | every pane's auto scale on again, as on tradingview.com | |
 | A new symbol or interval | every pane's auto scale on again | every load shows a new series, which 1a starts with auto scale on (section 9.1) |
-| `ADJ` | not built | TradeCraft's data has no switch between adjusted and unadjusted prices |
+| `ADJ` | built in stage 4's PR 12, section 40.2 | at the bar's right end, after the clock |
 | Letter widths | Inter's | Inter is the font |
 
 ## 10. Right-click menus
@@ -3534,6 +3534,65 @@ TradingView's; the sentences are TradeCraft's; the two icons (a bell with a plus
 | Settings › Alerts | the four rows as measured (23.7); the colour's button beside Alert lines; a slider 140 wide beside Alert volume, at 80 until set, the box off being a volume of 0 | 23.7; the slider and the 80 are ours |
 | The drawing's "Add alert…" | in the drawing's menu between Sync and Settings…, between lines; in the selected drawing's toolbar a bell between Settings and Lock, on the six tools that take an alert | not seen (M2) |
 | An indicator's and a compare's More | "Add alert on <name>…" under the indicator's row for the layout; the compare's More opens a menu 260 wide with that one row | not seen |
+
+## 40. Settings › Data and freshness on screen (stage 4's PR 12, 2026-12-16)
+
+This pull request measured nothing: its worker was not to use TradingView's apps or the owner's account. Settings › Data
+is TradeCraft's own screen, which TradingView has none of, drawn in the measured style of its Settings dialog
+(section 23); the freshness pill, the watchlist's letter, the market's item and ADJ follow sections 6.1, 9 and 32.1
+where they have a number. Everything else below is a proposal (P), in the code's comments too.
+
+### 40.1 Settings › Data
+
+| Part | What it is | From |
+|---|---|---|
+| The section | "Data", last in the sections' column, with an icon of ours (a cylinder in the 28 box); listed only where the binary wires the keys | section 23.3's tabs; (P) for the place, after TradingView's own |
+| Headings | US STOCKS, INDIA, FOREX, CRYPTO, FUNDAMENTALS AND ECONOMICS, STORED HISTORY, NETWORK: 11 sp capitals in a row of 32, a blank row of 16 between two parts | section 23.4 |
+| A provider's row | its name 14 sp semi-bold in a line of 28, at the right a dot of 8 and the state's words in 13 sp; under it what the key adds in the hints' 13 sp; 20 between two providers | (P); the hint's text is section 23.4's |
+| The state's dot | the up colour for Works and a login that holds, the down colour for Refused, #f7a600 for Expired, Resting and Not tested, a ring in the muted colour for Not set and while something is under way | (P); the amber is the header's status dot's |
+| A field's row | 50 high: the label at the left in 14 sp, wrapped before the control, and a field or a select 240 wide and 34 high at the section's right edge | section 23.4's row and controls; (P) for the 240 and the right edge |
+| A key's field | shows the stored key masked as its placeholder; what is typed is drawn as dots and isn't copied or cut | (P), as a browser's password field |
+| Buttons | the dialog's 34 high buttons in a row of 50, 8 apart: Save (the main button's fill) while something is typed or no key is set, else Test; Remove; for a daily login Log in, Log in again or Finish login | section 23.5's buttons; (P) for which show when |
+| Remove | asks in the row itself, "Remove Tiingo's key from this computer, and the data it fetched?" with Remove in the down colour and Keep | (P) |
+| "Get a free key ↗" | a 28 high outlined button under what the key adds, while no key is set | (P) |
+| The quota | "312 of 1,000 today" in 13 sp over a bar 4 high with corners 2, the accent colour on the border colour, amber from 90 % | (P) |
+| Notes | the personal-use note, the shared-limits note, the provider's attribution and the SEC's sentence in the hints' 13 sp | section 23.4's hint |
+| A paired page | the same rows without a field or a button: a set field's label and masked value in a line of 28, and a sentence at the top that keys are added on the host | data design, "The web page never holds a key" |
+| Stored history | "Keep up to (2) GB", the dialog's number field of 100 with its unit 9 after it; taken at Ok, as the number of bars is | section 23.4's number; (P) for the row |
+| Network | the pairing code in 14 sp semi-bold with "until 14:05" 12 after it; each paired browser's name over when it was last seen, with a 28 high Revoke at the right, in a row of 50 | (P) |
+| The sections' column | stays where it is while a long section scrolls in the card | section 23.2 ("the section scrolls inside it") |
+
+### 40.2 ADJ and extended trading hours
+
+| Part | What it is | From |
+|---|---|---|
+| ADJ, its place | the last thing in the bottom bar: its text with 6 at each side, 38 high, ending 4 before the bar's right edge; the clock ends where ADJ starts, with no line between | section 9's order (clock, then ADJ), 9.1's 4 at the right edge, 32.1's 38.7 × 38; (P) for the gap between the two, which wasn't measured |
+| ADJ on | the marked range tab's fill (9.1): inset 2, radius 6, #303030 / #ebebeb, under the pointer #464646 / #dbdbdb; the text keeps its colour | (P): its look when on is in "Not seen" |
+| ADJ where there are no dividends | shown, its text in the disabled colour (#555555 / #b8b8b8), no fill under the pointer, a click does nothing; the tooltip says "BINANCE:BTCUSDT has no dividends to adjust for", or "No source of dividends is set up" | (P). TradingView hides it there (9.1: BTCUSDT has none) |
+| ADJ, which bars | a day's bars and longer, of US, NSE and BSE symbols. On bars within the day the button shows the setting and its tooltip adds "Bars within the day stay as they traded." | (P) |
+| ADJ, the arithmetic | each dividend's ratio is (close − amount) / close of the last day before the ex-date, as traded; every bar before the ex-date has its open, high, low and close times the ratios of all later dividends; volume stays. A week's or a month's bar goes by the day it opens on. Splits aren't applied: the bars come split-adjusted | (help), (P) |
+| ADJ in replay | the bars are adjusted as the chart's are, for every dividend to date, also those after the cut | (P); the plan's "up to its cut" isn't built |
+| ADJ when the dividends can't be loaded | the chart shows its prices as they traded and ADJ stays unlit; its tooltip says the dividends couldn't be loaded and names the sources asked ("Yahoo (too many requests)"); a click asks again. Only split-adjusted amounts (Yahoo's, Tiingo's divided by its later splits) are used; Nasdaq's amounts as paid only mark the chart | (P) |
+| Extended trading hours, the control | Settings › Symbol › DATA MODIFICATION, a checkbox row "Extended trading hours" under "Bars to load per chart", 50 high; taken at Ok, no preview; saved as `settings.extendedHours` | (P): TradingView's own control wasn't opened ("Not seen") |
+| Extended trading hours, which bars | bars within the day of an exchange with pre- and post-market sessions: US stocks, 04:00 to 09:30 and 16:00 to 20:00 New York. Anything else is asked for as without it | (P) |
+| The shade | behind each bar that opened outside the regular session, one bar slot wide, the pane's whole height in every pane, under the grid: #222222 / #f2f2f2 | (P): no value was measured |
+
+### 40.3 Freshness, the market's item and a failed load
+
+| Part | What it is | From |
+|---|---|---|
+| The data item | after the symbol's title, the pill's item 18 high with its word and no icon: "10 min delayed" in #e65100 on a tint of #ff9800 (light); "End of day", "Delayed" (a delay nobody measured), "Stand-in" in the same colours; "Indicative data" and "Not exchange data" in #ad1457 on #e91e63 (light), #ff4081 (dark) | 32.1 for "10 min delayed", "Indicative data" and their light colours; (P) for the dark delay, #ff9100 on #ff9800 as the pre-market item, and for the other words |
+| The data item's tooltip | its word, and under it our sentence: "Delayed 10 minutes, from Yahoo: CME charges for live futures data. A key from Massive makes it live."; FRED's notice after it on FRED's charts | (P): TradingView opens a card with "Get real-time", which TradeCraft has none of |
+| A click on the data item | opens Settings › Data at the provider whose key would make it live | (P) |
+| Live data | no item, and no letter in the watchlist | TradingView's "R" is in its details only (32.8) |
+| A compare | its legend row has no item | (P) |
+| The watchlist's letter | "D" for delayed, end of day and an unmeasured delay; "S" for a stand-in and "I" for indicative and a broker's own prices; 700 10px #ff9800 in both themes, 3 after the symbol and raised 1 over its letters' top | 6.1 for "D" and its font; (P) for "S", "I", the 3 and the 1 |
+| The letter's tooltip | "Quotes are delayed by 10 min" for a delay of known minutes; else the item's word over the data item's sentence | 32.8 for the first; (P) |
+| The market item | an icon of ours in 18 and the word: Open #056656 on #089981, Pre-market #e65100 on #ff9800, Closed #464646 on #636363 (light); dark: Open #42bda8, Pre-market #ff9100, Closed #b8b8b8. Post-market #1848cc / #5b9cf6 on #2962ff and Holiday as Closed | 32.1 and section 7 for Open, Pre-market and Closed in the light theme and Open's and Pre-market's dark; (P) for the rest |
+| The market item's tooltip | "Market open. Closes in 2 h 15 min", "Pre-market. The market opens in 4 h 30 min", "Market closed for Christmas Day. Pre-market opens in 2 d 18 h", "Market open. It trades around the clock" for crypto | (P); TradingView's card with the day's hours isn't built |
+| When it changes | at the session's change, by a frame asked for that moment, with no price arriving | (P) |
+| Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
+| A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol. On a browser paired from another machine no link: the line ends ". A key for Upstox is added on the computer TradeCraft runs on." | 14.2 for the card; (P) for the words and the link |
 
 ## Not seen
 

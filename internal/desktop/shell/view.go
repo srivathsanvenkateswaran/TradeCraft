@@ -71,12 +71,17 @@ type view struct {
 	Bars        int
 	UTC         bool
 	Keep        bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
+	// ExtendedHours and Adjust are settings.extendedHours and settings.adjust (extended.go, adj.go).
+	ExtendedHours, Adjust bool
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int
 	LegendVolume            bool // the volume's value in the legend's line of prices
 	SymbolLabels            bool // the price scale's labels carry the series' symbol name (settings.look.symbolLabels)
+	// HideMarketStatus is Status line › Open market status unticked: the legend's pill has no market item
+	// (marketstatus.go). It is the look's "legendMarketStatus": false, a key state.Look keeps among its Extra.
+	HideMarketStatus bool
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -104,17 +109,19 @@ type lookValues struct {
 	MarginTop, MarginBottom int
 	LegendVolume            bool
 	SymbolLabels            bool
+	HideMarketStatus        bool
 }
 
 // look is the view's look fields.
 func (v *view) look() lookValues {
-	return lookValues{v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels}
+	return lookValues{v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels, v.HideMarketStatus}
 }
 
 // useLook gives the view's look fields lv's.
 func (v *view) useLook(lv lookValues) {
 	v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels =
 		lv.UTC, lv.VertGrid, lv.HorzGrid, lv.MarginTop, lv.MarginBottom, lv.LegendVolume, lv.SymbolLabels
+	v.HideMarketStatus = lv.HideMarketStatus
 }
 
 // applyPaneLook gives the view's look fields what the settings give, with the pane's own look over it.
@@ -138,6 +145,9 @@ func (v *view) applyPaneLook() {
 	}
 	if l.SymbolLabels != nil {
 		lv.SymbolLabels = *l.SymbolLabels
+	}
+	if shown, ok := marketStatusOf(l); ok {
+		lv.HideMarketStatus = !shown
 	}
 	v.useLook(lv)
 }
@@ -164,6 +174,9 @@ func settingsLookOf(s *state.State) lookValues {
 		}
 		lv.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
 		lv.SymbolLabels = look.SymbolLabels != nil && *look.SymbolLabels
+		if shown, ok := marketStatusOf(look); ok {
+			lv.HideMarketStatus = !shown
+		}
 		if look.MarginTop != nil {
 			lv.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
 		}
@@ -296,6 +309,8 @@ func viewOf(s *state.State, id string) view {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
 		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
+		v.ExtendedHours = st.ExtendedHours != nil && *st.ExtendedHours
+		v.Adjust = st.Adjust != nil && *st.Adjust
 	}
 	v.settingsLook, v.hasLookBase = settingsLookOf(s), true
 	v.applyPaneLook()
@@ -554,6 +569,7 @@ func (s *Shell) sync() {
 	})
 	s.leaveLayout()
 	s.tellAddress()
+	s.setBarsSettings(win)
 	oldTheme, first := s.slots[0].shown.Theme, !s.synced
 	s.grid = g
 	s.setSlots(g)
@@ -632,10 +648,13 @@ func (s *Shell) syncSlot(v view) {
 	switch {
 	case first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars:
 		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))
+	case s.asked.symbol == v.Symbol && s.asked.tf == v.TF && s.asked.opts != s.optsFor(v.Symbol, v.TF):
+		s.reloadForOpts() // extended hours or ADJ changed what its bars are (extended.go)
 	case v.UTC != old.UTC:
 		s.showZone()
 	}
 	s.syncCompares(old, first)
+	s.syncCompareOpts()
 }
 
 // showZone shows the chart in the time zone the view has now. The bars on screen get their times moved

@@ -8,7 +8,6 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/market"
-	"tradecraft/internal/state"
 )
 
 // Without a Notifier the shell has no sounds to offer, a preview does nothing, and a toast still shows.
@@ -44,25 +43,27 @@ func TestTheMissingViewOpensDataSettings(t *testing.T) {
 	pg := p.page("test", "Test page", 20)
 	pg.Layout = func(s *Shell, gtx layout.Context) layout.Dimensions { return s.missingView(gtx, m) }
 	tryRailPage(t, pg)
-	tryRow(t, &settingsSections, dataSection, 90, settingsSection{ID: dataSection, Name: "Data",
-		Layout: func(s *Shell, gtx layout.Context, _ *chartSettingsDialog) layout.Dimensions {
-			return s.th.Label(gtx, "keys, at "+s.dataFocus, kit.Roomy, s.th.Text)
-		},
-		Apply: func(*Shell, *state.State) {}})
-	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	// The section is the data settings' own (datasettings.go), on sources that have a row for the provider.
+	ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.Sources = someSources() })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.openRailPage("test")
 	ts.w.Frame()
 	if _, ok := ts.w.Find(m.What); !ok {
 		t.Fatal("the view doesn't say what is missing")
 	}
-	press(t, ts.w, "Add a finnhub key in Settings")
+	press(t, ts.w, "Add a key for Finnhub in Settings")
 	ts.w.Frame()
 	ts.w.Frame()
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("the link didn't open Settings")
 	}
-	if _, ok := ts.w.Find("keys, at finnhub"); !ok {
-		t.Error("Settings isn't on the Data section with the provider")
+	ts.settleData(t)
+	d := &ts.chartSettings
+	card := d.dialog.Rect()
+	if got := d.tabs.Labels[d.tabs.Selected]; got != "Data" {
+		t.Fatalf("Settings is on %q, not on Data", got)
+	}
+	if r, ok := ts.sources.rowRect(ts.Shell, "finnhub"); !ok || r.Min.Y < card.Min.Y || r.Min.Y > card.Min.Y+200 || ts.dataFocus != "" {
+		t.Errorf("Finnhub's row is at %v (%v) in the card %v, and the focus is %q", r, ok, card, ts.dataFocus)
 	}
 }

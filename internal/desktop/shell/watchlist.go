@@ -204,6 +204,8 @@ type watchlist struct {
 	now      time.Time
 	// drag is a row being dragged (wldrag.go).
 	drag wlDrag
+	// letters is the rows' data-mode letters that were drawn, by symbol (watchletter.go).
+	letters map[wlLetterKey]*wlLetter
 
 	named    nameDialog
 	confirm  confirmDialog
@@ -323,6 +325,7 @@ func (s *Shell) rebuildWatchlist() {
 	if len(wl.secs) == 0 { // a state without a list: the active one is made by the first symbol
 		wl.secs = append(wl.secs, wlSec{list: -1})
 	}
+	s.forgetWatchLetters()
 	for k, sec := range wl.secs {
 		ks := kit.Section{Rows: max(sec.n, 1), Plain: sec.n == 0}
 		if v.ShowAll && sec.list >= 0 {

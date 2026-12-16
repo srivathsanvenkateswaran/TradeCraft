@@ -405,7 +405,9 @@ func storeDebug(format string, a ...any) {
 // throughStore is l, the i-th link that bars makes for a, reading the store first when its bars are kept.
 func throughStore(a barsAsk, l link, i int, bars func(a barsAsk) []link) link {
 	k := storeNow.Load()
-	if l.store == nil || k == nil {
+	if l.store == nil || k == nil || extended(a.ctx) {
+		// A request with the pre- and post-market sessions is the source's own: the store's key has no
+		// session, and its bars are the regular one's.
 		return l
 	}
 	base := series.NativeBase(a.tf, l.store.natives)

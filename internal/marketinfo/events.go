@@ -2,7 +2,8 @@ package marketinfo
 
 // The marks on the chart's time scale (Settings › Events): earnings, dividends and splits from the chains that
 // serve them, economic events from the calendar, headlines from the news; and dividends and splits alone for
-// adjusting bars (ADJ): Yahoo's chart events, then Nasdaq's dividend history, then Tiingo's daily fields.
+// adjusting bars (ADJ): Yahoo's chart events, then Tiingo's daily fields, whose amounts are adjusted for later
+// splits as the bars are. The marks have Nasdaq's dividend history too, between them, with its amounts as paid.
 
 import (
 	"context"
@@ -13,51 +14,108 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 )
 
-// Dividends is symbol's dividends and splits, the oldest first: a dividend's Value is its amount, a split's
-// the new shares for one old one.
+// Dividends is symbol's dividends and splits for adjusting its bars (ADJ), the oldest first: a dividend's
+// Value is its amount adjusted for the splits after it, as the bars are, and a split's the new shares for one
+// old one. Only sources with such amounts are asked: Yahoo's chart events, then Tiingo's daily fields (which
+// tiingoDaily divides by the later splits). Nasdaq's history has the amounts as paid and no splits to adjust
+// them by, so it marks the chart (Events) and never adjusts it. When no source answers, the error names each
+// source asked in plain words (series.TriedOf) and nothing is worked out from amounts of another kind.
 func (l *Local) Dividends(ctx context.Context, symbol string) ([]market.ChartEvent, error) {
 	ctx = panel(ctx, providers.PriorityAlerts)
 	sym, class, err := resolve(ctx, symbol)
 	if err != nil {
 		return nil, err
 	}
-	actions := func(divs []providers.Dividend, splits []providers.Split) []market.ChartEvent {
-		var out []market.ChartEvent
-		for _, d := range divs {
-			out = append(out, market.ChartEvent{Kind: market.DividendEvent, Time: d.Time, Title: "Dividend", Value: d.Amount,
-				Detail: "Amount " + strconv.FormatFloat(d.Amount, 'f', -1, 64)})
+	var tried []series.Tried
+	answered := false
+	plain := func(id string, fn func(context.Context) ([]market.ChartEvent, error)) func(context.Context) ([]market.ChartEvent, error) {
+		return func(ctx context.Context) ([]market.ChartEvent, error) {
+			ev, err := fn(ctx)
+			if err != nil {
+				tried = append(tried, series.Tried{Source: providers.NameOf(id), ID: id, Why: providers.PlainWhy(err)})
+			} else {
+				answered = true
+			}
+			return ev, err
 		}
-		for _, s := range splits {
-			out = append(out, market.ChartEvent{Kind: market.SplitEvent, Time: s.Time, Title: "Split", Value: s.Ratio, Detail: splitText(s.Ratio)})
-		}
-		return out
 	}
+	t := sym.Ticker
+	got := ask(ctx, chainOf(class, providers.Actions, false), map[string]func(context.Context) ([]market.ChartEvent, error){
+		"yahoo": plain("yahoo", func(ctx context.Context) ([]market.ChartEvent, error) {
+			divs, splits, err := providers.YahooActions(shared(ctx), providers.YahooName(sym))
+			return corporateActions(divs, splits), err
+		}),
+		"tiingo": plain("tiingo", func(ctx context.Context) ([]market.ChartEvent, error) { return tiingoActions(ctx, t) }),
+	}, func(ev []market.ChartEvent) bool { return len(ev) == 0 })
+	if got.by == "" && !answered {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for _, r := range got.rests {
+			if !slices.ContainsFunc(tried, func(t series.Tried) bool { return t.ID == r.Source }) { // a failure that rests it says so already
+				tried = append(tried, series.Tried{Source: providers.NameOf(r.Source), ID: r.Source, Why: "resting"})
+			}
+		}
+		if len(tried) > 0 {
+			return nil, providers.WithTried(httpx.Upstream(0, "No source of split-adjusted dividends answered"), tried)
+		}
+	}
+	return sortedEvents(got.value), nil
+}
+
+// chartActions is symbol's dividends and splits for the chart's marks, the oldest first: as Dividends, and
+// after them Nasdaq's history, whose amounts are as paid, as TradingView's marks show them.
+func (l *Local) chartActions(ctx context.Context, sym providers.Symbol, class providers.AssetClass) []market.ChartEvent {
 	t := sym.Ticker
 	got := ask(ctx, chainOf(class, providers.Actions, false), map[string]func(context.Context) ([]market.ChartEvent, error){
 		"yahoo": func(ctx context.Context) ([]market.ChartEvent, error) {
 			divs, splits, err := providers.YahooActions(shared(ctx), providers.YahooName(sym))
-			return actions(divs, splits), err
+			return corporateActions(divs, splits), err
 		},
 		"nasdaq": func(ctx context.Context) ([]market.ChartEvent, error) {
 			return refCached(ctx, "nasdaq", "dividends:"+t, fundamentalsAge, func(ctx context.Context) ([]market.ChartEvent, error) { return nasdaqDividendHistory(ctx, t) })
 		},
-		"tiingo": func(ctx context.Context) ([]market.ChartEvent, error) {
-			return refCached(ctx, "tiingo", "actions:"+t, fundamentalsAge, func(ctx context.Context) ([]market.ChartEvent, error) {
-				divs, splits, err := providers.TiingoActions(ctx, t, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
-				return actions(divs, splits), err
-			})
-		},
+		"tiingo": func(ctx context.Context) ([]market.ChartEvent, error) { return tiingoActions(ctx, t) },
 	}, func(ev []market.ChartEvent) bool { return len(ev) == 0 })
-	out := slices.Clone(got.value)
+	return sortedEvents(got.value)
+}
+
+// tiingoActions is ticker's dividends and splits from Tiingo's daily fields, the amounts adjusted for the
+// splits after them.
+func tiingoActions(ctx context.Context, ticker string) ([]market.ChartEvent, error) {
+	return refCached(ctx, "tiingo", "actions:"+ticker, fundamentalsAge, func(ctx context.Context) ([]market.ChartEvent, error) {
+		divs, splits, err := providers.TiingoActions(ctx, ticker, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
+		return corporateActions(divs, splits), err
+	})
+}
+
+// corporateActions is divs and splits as the chart's events.
+func corporateActions(divs []providers.Dividend, splits []providers.Split) []market.ChartEvent {
+	var out []market.ChartEvent
+	for _, d := range divs {
+		out = append(out, market.ChartEvent{Kind: market.DividendEvent, Time: d.Time, Title: "Dividend", Value: d.Amount,
+			Detail: "Amount " + strconv.FormatFloat(d.Amount, 'f', -1, 64)})
+	}
+	for _, s := range splits {
+		out = append(out, market.ChartEvent{Kind: market.SplitEvent, Time: s.Time, Title: "Split", Value: s.Ratio, Detail: splitText(s.Ratio)})
+	}
+	return out
+}
+
+// sortedEvents is ev in a slice of its own, in time order; empty, not nil, for none.
+func sortedEvents(ev []market.ChartEvent) []market.ChartEvent {
+	out := slices.Clone(ev)
 	slices.SortStableFunc(out, func(a, b market.ChartEvent) int { return int(a.Time - b.Time) })
 	if out == nil {
 		out = []market.ChartEvent{}
 	}
-	return out, nil
+	return out
 }
 
 // splitText is a split's ratio as TradingView's card has it: "4:1", "1:10".
@@ -110,11 +168,7 @@ func (l *Local) Events(ctx context.Context, symbol string, from, to int64, kinds
 	in := func(t int64) bool { return t >= from && t < to }
 	out := []market.ChartEvent{}
 	if want(market.DividendEvent) || want(market.SplitEvent) {
-		actions, err := l.Dividends(ctx, sym.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range actions {
+		for _, e := range l.chartActions(ctx, sym, class) {
 			if want(e.Kind) && in(e.Time) {
 				out = append(out, e)
 			}

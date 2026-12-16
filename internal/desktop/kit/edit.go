@@ -46,7 +46,7 @@ func (f *TextField) edit(gtx layout.Context, c EditCommand) {
 	switch c {
 	case EditCut, EditCopy:
 		text := e.SelectedText()
-		if text == "" {
+		if text == "" || f.Secret {
 			break
 		}
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
