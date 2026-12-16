@@ -133,9 +133,16 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 		return yahooBefore(ctx, symbol, base, tf, limit, end)
 	}
 	iv := yahooNative[base]
+	span := "&range=" + iv[1]
+	if base == "1W" {
+		// Yahoo answers interval=1wk with range=max with a bar a month (seen on 16 Dec 2026 for ^NSEI,
+		// RELIANCE.NS, EURUSD=X and ES=F: bars of 1 Jun, 1 Jul, 1 Aug). A window from before any first trade to
+		// an hour from now, for a clock that is behind, has the weeks, as the bars before a time have.
+		span = "&period1=" + strconv.FormatInt(yahooEarliest, 10) + "&period2=" + strconv.FormatInt(time.Now().Unix()+3600, 10)
+	}
 	var j yahooChart
 	err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
-		"?interval="+iv[0]+"&range="+iv[1]+"&includePrePost="+prePost(ctx), yahooHeaders, &j)
+		"?interval="+iv[0]+span+"&includePrePost="+prePost(ctx), yahooHeaders, &j)
 	if err != nil {
 		yahooFailed(err)
 		mark("yahoo", false, err)
