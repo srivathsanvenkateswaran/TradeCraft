@@ -4,8 +4,11 @@ import (
 	"image"
 	"math"
 	"testing"
+	"time"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 )
 
 // eventAt is an event on the bar at a share of the plot.
@@ -138,5 +141,67 @@ func TestAClickOpensTheCard(t *testing.T) {
 	m.frame()
 	if n := len(c.timeEvents.drawn); n != 1 {
 		t.Errorf("%d marks are drawn under the cut, want 1", n)
+	}
+}
+
+// A day's event (earnings, an ex-date, a split: the sources give the date's 00:00 UTC) is on a bar of its date
+// on an intraday chart, wherever the axis's zone is: a US stock's first session bar of Oct 30 in New York, a
+// crypto pair's first bar of Oct 30 on an axis west or east of UTC. The bar at or before 00:00 UTC would be
+// the day before's west of UTC.
+func TestADaysEventIsOnABarOfItsDate(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	stock := func() []series.Candle {
+		var bars []series.Candle
+		for d := 1; d <= 31; d++ {
+			day := time.Date(2025, 10, d, 0, 0, 0, 0, ny)
+			if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+				continue
+			}
+			for h := 9; h < 16; h++ {
+				bars = append(bars, series.Candle{Time: time.Date(2025, 10, d, h, 30, 0, 0, ny).Unix(), Open: 1, High: 2, Low: 0.5, Close: 1.5})
+			}
+		}
+		return bars
+	}
+	crypto := func() []series.Candle {
+		var bars []series.Candle
+		for tm := time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC); tm.Month() == 10; tm = tm.Add(time.Hour) {
+			bars = append(bars, series.Candle{Time: tm.Unix(), Open: 1, High: 2, Low: 0.5, Close: 1.5})
+		}
+		return bars
+	}
+	day := time.Date(2025, 10, 30, 0, 0, 0, 0, time.UTC).Unix()
+	for _, tc := range []struct {
+		name  string
+		bars  []series.Candle
+		shift int64
+		want  string // the bar's time on the axis
+	}{
+		{"a stock, the axis in New York", stock(), -4 * 3600, "2025-10-30 09:30"},
+		{"a stock, the axis in UTC", stock(), 0, "2025-10-30 13:30"},
+		{"crypto, the axis in New York", crypto(), -4 * 3600, "2025-10-30 00:00"},
+		{"crypto, the axis in Kolkata", crypto(), 19800, "2025-10-30 00:30"}, // the hours are at :30 there
+	} {
+		c := New(shaper, Dark)
+		c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Provider: "test", Bars: tc.bars, Shift: tc.shift, Time: scale.TimeFormat{TimeVisible: true}})
+		i := c.eventBar(TimeEvent{Time: day, Day: true})
+		if got := time.Unix(c.timeAt(i), 0).UTC().Format("2006-01-02 15:04"); got != tc.want {
+			t.Errorf("%s: an Oct 30 report is on the bar of %s, want %s", tc.name, got, tc.want)
+		}
+		// An event with a time keeps the bar that holds it.
+		at := time.Date(2025, 10, 30, 14, 10, 0, 0, time.UTC).Unix()
+		if c.eventBar(TimeEvent{Time: at}) != c.barAt(at) {
+			t.Errorf("%s: an event at a time isn't on the bar that holds it", tc.name)
+		}
+	}
+	// On a daily chart a day's event is on its day's bar, as before.
+	var days []series.Candle
+	for d := 1; d <= 31; d++ {
+		days = append(days, series.Candle{Time: time.Date(2025, 10, d, 0, 0, 0, 0, time.UTC).Unix(), Open: 1, High: 2, Low: 0.5, Close: 1.5})
+	}
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1D", Provider: "test", Bars: days})
+	if i := c.eventBar(TimeEvent{Time: day, Day: true}); c.data.Bars[i].Time != day {
+		t.Errorf("on a daily chart the report is on bar %d", i)
 	}
 }

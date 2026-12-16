@@ -27,6 +27,10 @@ type TimeEvent struct {
 	Kind, Letter, Title, Detail string
 	Color                       color.NRGBA
 	Line                        color.NRGBA
+	// Day is an event with a date and no time (earnings, a dividend's ex-date, a split): Time is the date's
+	// 00:00 UTC. On an intraday chart its mark is on the first bar of that date on the axis, not the bar
+	// before it.
+	Day bool
 }
 
 // The marks' lengths in dp, as tradingview.com draws them (measurements 32.7): centred 12.5 above the time
@@ -179,7 +183,7 @@ func (c *Chart) drawTimeEvents(gtx layout.Context, f *frame) {
 	cy := float32(float64(f.bottom()) - eventRise*f.ratio)
 	lastLine := -1
 	for _, e := range c.shownTimeEvents() {
-		bar := c.barAt(e.Time)
+		bar := c.eventBar(e)
 		if bar < 0 {
 			continue
 		}
@@ -252,4 +256,23 @@ func (c *Chart) drawTimeEvents(gtx layout.Context, f *frame) {
 		call := rec.Stop()
 		drawAt(ops, call, image.Pt(int(d.centre.X)-dims.Size.X/2, int(d.centre.Y)-dims.Size.Y/2))
 	}
+}
+
+// eventBar is the bar of e's mark: the bar at or before its time; for a day's event on an intraday chart the
+// first bar of its date on the axis. The display's times are the axis's clock (Data.Shift), on which the
+// date's 00:00 is e.Time itself, so that is a bar of that date in every zone. A date after the last bar is on
+// the bar to come that its 00:00 falls in, or the one after it.
+func (c *Chart) eventBar(e TimeEvent) int {
+	if !e.Day || c.data == nil || c.tf.Seconds <= 0 || c.tf.Seconds >= 86400 {
+		return c.barAt(e.Time)
+	}
+	times := c.disp.times
+	if i, _ := slices.BinarySearch(times, e.Time); i < len(times) {
+		return i
+	}
+	i := c.barAt(e.Time - c.data.Shift)
+	if i >= len(times) && i-len(times) < len(c.future) && c.timeAt(i) < e.Time {
+		i++
+	}
+	return i
 }
