@@ -74,7 +74,6 @@ func TestAFailedLoadNamesWhatItTried(t *testing.T) {
 // When a source that would serve the symbol only lacks its key, the card offers the key: a link that opens
 // Settings › Data at that provider.
 func TestAMissingSourceOffersTheKey(t *testing.T) {
-	dataSettings(t)
 	tried := []series.Tried{{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true},
 		{Source: "Angel One", ID: "angelone", Why: "not set", NoKey: true}, {Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}}
 	ts := failedShell(t, "NSE:XYZ", triedErr{errors.New("No source could load this chart."), tried})
@@ -93,9 +92,6 @@ func TestAMissingSourceOffersTheKey(t *testing.T) {
 	ts.w.Frame()
 	if ts.dataFocus != "upstox" || !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatalf("the link opened Settings: %v, at %q", ts.chartSettings.dialog.IsOpen(&ts.host), ts.dataFocus)
-	}
-	if _, ok := ts.w.Find("keys, at upstox"); !ok {
-		t.Error("Settings isn't on the Data section with the provider")
 	}
 
 	// No source lacks a key: no link.

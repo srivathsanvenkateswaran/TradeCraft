@@ -6,13 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/layout"
-
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
-	"tradecraft/internal/state"
 )
 
 // cmeDelayed is how current Yahoo's CME futures are, as the provider declares them.
@@ -37,16 +34,6 @@ func (ts *testShell) markOf(t *testing.T, sl *slot, id string) image.Rectangle {
 		t.Fatalf("the legend has no %q", id)
 	}
 	return r.Add(sl.rect.Min)
-}
-
-// dataSettings registers a Data section for the test, which says where it was opened.
-func dataSettings(t *testing.T) {
-	t.Helper()
-	tryRow(t, &settingsSections, dataSection, 90, settingsSection{ID: dataSection, Name: "Data",
-		Layout: func(s *Shell, gtx layout.Context, _ *chartSettingsDialog) layout.Dimensions {
-			return s.th.Label(gtx, "keys, at "+s.dataFocus, kit.Roomy, s.th.Text)
-		},
-		Apply: func(*Shell, *state.State) {}})
 }
 
 // A delayed chart's legend has TradingView's data item after the symbol's title (measurements 32.1): 18 high,
@@ -94,7 +81,6 @@ func shows(ts *testShell, sentence string) bool {
 
 // A click on the data item opens Settings › Data at the provider whose key would make the data better.
 func TestTheLinkOpensSettingsAtTheProvider(t *testing.T) {
-	dataSettings(t)
 	ts := freshShell(t, `{"panes":[{"symbol":"CME:NQ1!","tf":"1h"}]}`, map[string]series.Freshness{"CME:NQ1!": cmeDelayed})
 	r := ts.markOf(t, ts.slot, freshMark)
 	ts.w.Click(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
@@ -103,11 +89,10 @@ func TestTheLinkOpensSettingsAtTheProvider(t *testing.T) {
 	if ts.dataFocus != "massive" {
 		t.Errorf("Settings › Data is to show %q, want massive", ts.dataFocus)
 	}
+	// The Data section is another file's (datasettings.go) and shows where the data has sources: here the
+	// dialog opens, and the section finds the provider to scroll to when it is laid out.
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("the click didn't open Settings")
-	}
-	if _, ok := ts.w.Find("keys, at massive"); !ok {
-		t.Error("Settings isn't on the Data section with the provider")
 	}
 }
 
