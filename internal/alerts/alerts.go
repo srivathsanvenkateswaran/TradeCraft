@@ -834,6 +834,24 @@ func Describe(a *backtest.Object, symbol any) string {
 	return backtest.String(symbol) + " " + backtest.String(backtest.Prop(a, "tf")) + ": " + strings.Join(parts, join)
 }
 
+// filled is text with a message's placeholders filled in for a fire of symbol on bar: {{ticker}} is the
+// symbol without its exchange, {{close}} the bar's close and {{time}} the bar's time in UTC. Anything else
+// in braces stays as it is written, and so does a text without any, which every alert's was before.
+func filled(text string, symbol any, bar series.Candle) string {
+	if !strings.Contains(text, "{{") {
+		return text
+	}
+	ticker := backtest.String(symbol)
+	if i := strings.LastIndexByte(ticker, ':'); i >= 0 {
+		ticker = ticker[i+1:]
+	}
+	return strings.NewReplacer(
+		"{{ticker}}", ticker,
+		"{{close}}", backtest.NumString(bar.Close),
+		"{{time}}", time.Unix(bar.Time, 0).UTC().Format(time.RFC3339),
+	).Replace(text)
+}
+
 // NotSent is what the log says of a webhook that was pending when TradeCraft stopped: it is never sent later,
 // as the alert may have been seen by then.
 const NotSent = "not sent: TradeCraft stopped before sending it"
@@ -850,7 +868,8 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 // the alert again and a webhook is sent at most once. When either file can't be written nothing is sent.
 func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, fresh series.Freshness) error {
 	price := bar.Close
-	text := "Alert: " + shortened(Describe(a, symbol)) + " (price " + backtest.NumString(price) + ")"
+	said := filled(shortened(Describe(a, symbol)), symbol, bar)
+	text := "Alert: " + said + " (price " + backtest.NumString(price) + ")"
 	event := backtest.NewObject(
 		"id", uuid(),
 		"alertId", backtest.Prop(a, "id"),
@@ -909,7 +928,7 @@ func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, f
 		sent.Delete("webhook") // what it is sent with: the outcome isn't known yet
 		payload = backtest.NewObject("alert", a.Clone(), "event", sent)
 		if plainText(a) {
-			plain = shortened(Describe(a, symbol))
+			plain = said
 		}
 	}
 	m.mu.Unlock()

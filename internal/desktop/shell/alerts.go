@@ -264,6 +264,7 @@ type alertsState struct {
 	mu      sync.Mutex
 	inbox   []func(s *Shell) // run in the next frame, in order
 	pending atomic.Int32     // requests whose answer isn't in the inbox yet
+	has     atomic.Int32     // how many alerts and log lines the shell has, for a goroutine to read
 	ctx     context.Context
 	cancel  context.CancelFunc
 
@@ -317,20 +318,28 @@ func (st *alertsState) post(s *Shell, fn func(s *Shell)) {
 	s.cfg.Wake()
 }
 
-// ask runs req on a goroutine of its own, and then, in the shell's next frame. A request of a closed shell
-// is dropped.
+// askAlerts runs req on a goroutine of its own, and then, in the shell's next frame, which it asks for. A
+// request of a closed shell is dropped.
 func (s *Shell) askAlerts(req func(ctx context.Context) func(s *Shell)) {
+	s.askAlertsQuietly(func(ctx context.Context) (func(*Shell), bool) { return req(ctx), true })
+}
+
+// askAlertsQuietly is askAlerts for a request that says whether its answer is worth a frame: one that
+// changes nothing on screen waits for the window's next frame, whenever that is.
+func (s *Shell) askAlertsQuietly(req func(ctx context.Context) (then func(s *Shell), wake bool)) {
 	st := s.alertsOf()
 	st.pending.Add(1)
 	go func() {
-		then := req(st.ctx)
+		then, wake := req(st.ctx)
 		if st.ctx.Err() == nil && then != nil {
 			st.mu.Lock()
 			st.inbox = append(st.inbox, then)
 			st.mu.Unlock()
 		}
 		st.pending.Add(-1)
-		s.cfg.Wake()
+		if wake {
+			s.cfg.Wake()
+		}
 	}()
 }
 
@@ -347,6 +356,7 @@ func (s *Shell) takeAlerts() {
 	for _, fn := range in {
 		fn(s)
 	}
+	st.has.Store(int32(len(st.list) + len(st.log)))
 }
 
 // loadAlerts asks for the list and the log.
@@ -354,10 +364,13 @@ func (s *Shell) loadAlerts() {
 	if !s.hasAlerts() {
 		return
 	}
-	data := s.cfg.Alerts
-	s.askAlerts(func(ctx context.Context) func(*Shell) {
+	data, has := s.cfg.Alerts, &s.alertsOf().has
+	s.askAlertsQuietly(func(ctx context.Context) (func(*Shell), bool) {
 		list, err := data.List(ctx)
 		log, logErr := data.Log(ctx)
+		// No alerts and no log, where the shell has none either, changes nothing on screen: a window that
+		// has nothing else to draw isn't woken for it.
+		wake := len(list)+len(log) > 0 || has.Load() > 0
 		return func(s *Shell) {
 			st := s.alertsOf()
 			if err == nil {
@@ -374,7 +387,7 @@ func (s *Shell) loadAlerts() {
 				}
 			}
 			st.rev++
-		}
+		}, wake
 	})
 }
 

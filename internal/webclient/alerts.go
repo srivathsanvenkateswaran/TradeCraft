@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/url"
 	"sync"
+
+	"tradecraft/internal/desktop/shell"
 )
 
 // Alerts is the shell's AlertsData in a page: the server's /api/alerts routes, and the "alert" events of
@@ -96,7 +98,7 @@ func (a *Alerts) Fired(fn func(event json.RawMessage)) (stop func()) {
 
 // AlertNotification is what a page that notifies about events itself (PageNotifies) says of a fired alert:
 // the event's text, the sound its alert asks for and for how long, and the alert volume of Settings › Alerts
-// as a factor, all of it when the settings have none. alerts is the list and state the state's "settings"
+// as a factor, the Settings dialog's start value when the settings have none. alerts is the list and state the state's "settings"
 // key as /api/state?keys=settings answers.
 func AlertNotification(event json.RawMessage, alerts []json.RawMessage, state []byte) (body, sound string, secs, volume float64) {
 	var ev struct {
@@ -123,7 +125,7 @@ func AlertNotification(event json.RawMessage, alerts []json.RawMessage, state []
 			} `json:"alerts"`
 		} `json:"settings"`
 	}
-	volume = 1
+	volume = shell.DefaultAlertVolume / 100.0
 	if json.Unmarshal(state, &st) == nil && st.Settings.Alerts.Volume != nil {
 		volume = min(max(*st.Settings.Alerts.Volume/100, 0), 1)
 	}

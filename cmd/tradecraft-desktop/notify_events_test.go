@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/kit"
@@ -50,8 +52,58 @@ func soundOf(name string, secs float64) func(string) (string, float64, bool) {
 	return func(string) (string, float64, bool) { return name, secs, true }
 }
 
-// One fire with three shells open is one system notification and one sound, at the alert volume, and one
-// toast: in the shown tab of the window that has the keyboard.
+// atOnce has n tell of each fire as it comes, without waiting for others to sum it with.
+func atOnce(n *eventNotifier) *eventNotifier {
+	n.after = func(_ time.Duration, f func()) { f() }
+	return n
+}
+
+// Fifty alerts that fire together are one sound and one system notification that sums them; a fire after
+// them is told on its own. An alert volume the settings don't have is the Settings dialog's start value.
+func TestABurstIsOneNotification(t *testing.T) {
+	sink := &fakeSink{}
+	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("Bell", 2), nil)
+	var flush func()
+	waits := 0
+	n.after = func(d time.Duration, f func()) {
+		if d != alertBurst {
+			t.Errorf("the burst waits %v, want %v", d, alertBurst)
+		}
+		waits++
+		flush = f
+	}
+	for i := 0; i < 50; i++ {
+		n.alert(fire(fmt.Sprintf("e%d", i)))
+	}
+	if notes, sounds := sink.counts(); notes != 0 || sounds != 0 || waits != 1 {
+		t.Fatalf("before the burst's end: %d notifications, %d sounds, %d waits", notes, sounds, waits)
+	}
+	flush()
+	if notes, sounds := sink.counts(); notes != 1 || sounds != 1 {
+		t.Fatalf("fifty fires made %d notifications and %d sounds", notes, sounds)
+	}
+	if want := "TradeCraft: 50 alerts fired: Alert: AAPL crossing 200 (price 200.1), and 49 more"; sink.notes[0] != want {
+		t.Errorf("the notification is %q, want %q", sink.notes[0], want)
+	}
+	if sink.volumes[0] != shell.DefaultAlertVolume/100.0 {
+		t.Errorf("without a volume in the settings the sound plays at %v", sink.volumes[0])
+	}
+	n.alert(fire("later"))
+	flush()
+	if notes, sounds := sink.counts(); notes != 2 || sounds != 2 || sink.notes[1] != "TradeCraft: Alert: AAPL crossing 200 (price 200.1)" {
+		t.Errorf("a fire after the burst: %d notifications, %d sounds, %q", notes, sounds, sink.notes)
+	}
+	// Stopped before the burst's end, nothing is told.
+	n.alert(fire("last"))
+	n.stop()
+	flush()
+	if notes, _ := sink.counts(); notes != 2 {
+		t.Errorf("a stopped notifier told of %d", notes)
+	}
+}
+
+// One fire with three shells open is one system notification and one sound, at the alert volume. The
+// process shows no toast for it: each shell shows its own (shell, alerttoast.go).
 func TestOneOSNotificationPerFireWithThreeWindows(t *testing.T) {
 	d, _, screens, _ := twoDesk(t)
 	d.wins[0].show(0)
@@ -59,8 +111,12 @@ func TestOneOSNotificationPerFireWithThreeWindows(t *testing.T) {
 	d.wins[1].config(modeMaximized, true)
 	sink := &fakeSink{}
 	vol := 50.0
-	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{Volume: &vol} }, soundOf("chime", 2), d.toastFocused)
+	toasts := 0
+	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{Volume: &vol} }, soundOf("chime", 2), func(string, kit.ToastKind) { toasts++ }))
 	n.alert(fire("e1"))
+	if toasts != 0 {
+		t.Errorf("the process showed %d toasts for the fire", toasts)
+	}
 	if notes, sounds := sink.counts(); notes != 1 || sounds != 1 {
 		t.Fatalf("one fire made %d notifications and %d sounds", notes, sounds)
 	}
@@ -73,7 +129,7 @@ func TestOneOSNotificationPerFireWithThreeWindows(t *testing.T) {
 func TestNotifiesWithNoWindow(t *testing.T) {
 	sink := &fakeSink{}
 	toasts := 0
-	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), func(string, kit.ToastKind) { toasts++ })
+	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), func(string, kit.ToastKind) { toasts++ }))
 	n.alert(fire("e1"))
 	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200})
 	if notes, sounds := sink.counts(); notes != 2 || sounds != 0 {
@@ -90,7 +146,7 @@ func TestNotifiesWithNoWindow(t *testing.T) {
 // The same event delivered twice is notified once; another event is another notification.
 func TestAnEventIdIsNotifiedOnce(t *testing.T) {
 	sink := &fakeSink{}
-	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("Bell", 0), nil)
+	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("Bell", 0), nil))
 	n.alert(fire("e1"))
 	n.alert(fire("e1"))
 	n.alert(fire("e2"))
@@ -102,7 +158,7 @@ func TestAnEventIdIsNotifiedOnce(t *testing.T) {
 	}
 }
 
-// Two windows, three tabs: an event's toast shows in the shown tab of the window that had the keyboard
+// Two windows, three tabs: a fill's toast shows in the shown tab of the window that had the keyboard
 // last, and in no other; a hidden tab's shell is given none to show later.
 func TestOneToastWithThreeTabs(t *testing.T) {
 	d, _, screens, _ := twoDesk(t)
@@ -112,12 +168,12 @@ func TestOneToastWithThreeTabs(t *testing.T) {
 	screens[0].Frame()
 	d.wins[0].config(modeWindowed, true)
 	n := newEventNotifier(&fakeSink{}, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), d.toastFocused)
-	n.alert(fire("e1"))
+	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200})
 	for _, s := range screens {
 		s.Frame()
 		s.Frame()
 	}
-	const text = "Alert: AAPL crossing 200 (price 200.1)"
+	const text = "Bought 1 US:AAPL at 200"
 	if _, ok := screens[0].Find(text); !ok {
 		t.Error("the focused window's shown tab has no toast")
 	}

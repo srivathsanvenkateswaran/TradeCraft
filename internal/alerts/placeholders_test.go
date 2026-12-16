@@ -1,0 +1,56 @@
+package alerts
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"tradecraft/internal/backtest"
+	"tradecraft/internal/series"
+	"tradecraft/internal/store"
+)
+
+// A message's placeholders are filled in at the fire: {{ticker}} with the symbol without its exchange,
+// {{close}} with the price that fired it and {{time}} with its bar's time. A message without any, and an
+// alert without a message, say what they said.
+func TestAMessagesPlaceholdersAreFilledIn(t *testing.T) {
+	old := store.DataDir
+	store.DataDir = t.TempDir()
+	t.Cleanup(func() { store.DataDir = old })
+	m := New()
+	m.Now = func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }
+	m.Candles = func(context.Context, string, string, int) ([]series.Candle, error) {
+		bars := make([]series.Candle, 60)
+		for i := range bars {
+			c := 100.0
+			if i == 59 {
+				c = 120.5
+			}
+			bars[i] = series.Candle{Time: int64(1767600000 + i*60), Open: c, High: c, Low: c, Close: c, Volume: 1}
+		}
+		return bars, nil
+	}
+	var texts []string
+	m.OnFire(func(e *backtest.Object) { texts = append(texts, backtest.String(backtest.Prop(e, "text"))) })
+	for _, msg := range []string{"{{ticker}} is at {{close}} since {{time}}, {{other}}", "plain words", ""} {
+		if _, err := m.Add(backtest.NewObject("symbol", "BINANCE:BTCUSDT", "left", "close", "op", "crosses", "right", 110.0, "trigger", "once", "message", msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Alert: BTCUSDT is at 120.5 since 2026-01-05T08:59:00Z, {{other}} (price 120.5)",
+		"Alert: plain words (price 120.5)",
+		"Alert: BINANCE:BTCUSDT 1m: close Crossing 110 (price 120.5)",
+	}
+	if len(texts) != len(want) {
+		t.Fatalf("%d fires: %q", len(texts), texts)
+	}
+	for i := range want {
+		if texts[i] != want[i] {
+			t.Errorf("fire %d says %q, want %q", i, texts[i], want[i])
+		}
+	}
+}

@@ -105,7 +105,7 @@ func TestAPagesNotificationOfAFire(t *testing.T) {
 		t.Errorf("the notification is %q with %q for %v s at %v", body, sound, secs, vol)
 	}
 	body, sound, _, vol = AlertNotification(json.RawMessage(`{"id":"e2","alertId":"a2","text":"t"}`), list, []byte(`{}`))
-	if body != "t" || sound != "" || vol != 1 {
+	if body != "t" || sound != "" || vol != 0.8 {
 		t.Errorf("an alert without a sound notifies %q with %q at %v", body, sound, vol)
 	}
 }
