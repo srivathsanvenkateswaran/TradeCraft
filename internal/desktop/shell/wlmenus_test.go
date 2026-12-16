@@ -138,7 +138,7 @@ func TestOptionEnterFlags(t *testing.T) {
 	ts.rightClickWatchRow(1)
 	ts.wlPickRowMenu(t, "Flag colour", "Purple")
 	r := ts.rowOf(t, "AAPL")
-	ts.w.ClickWith(float32(r.Min.X+40), float32(r.Min.Y+10), key.ModShortcut)
+	ts.w.ClickWith(float32(r.Min.X+40), float32(r.Min.Y+10), key.ModCommand) // the tests' shell is on a Mac (GOOS darwin): ⌘
 	ts.w.Frame()
 	ts.w.Press(key.NameReturn, key.ModAlt)
 	ts.w.Frame()
@@ -250,7 +250,7 @@ func TestTheSelectedRowsFill(t *testing.T) {
 	}
 	for _, tk := range []string{"ETHUSDT", "AAPL"} {
 		r := ts.rowOf(t, tk)
-		ts.w.ClickWith(float32(r.Min.X+40), float32(r.Min.Y+10), key.ModShortcut)
+		ts.w.ClickWith(float32(r.Min.X+40), float32(r.Min.Y+10), key.ModCommand) // the tests' shell is on a Mac (GOOS darwin): ⌘
 		ts.w.Frame()
 	}
 	if !ts.watchChosen("ETHUSDT") || !ts.watchChosen("AAPL") || ts.cur().shown.Symbol != "BINANCE:BTCUSDT" {

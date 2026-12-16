@@ -85,7 +85,7 @@ func init() {
 		ts.w.Frame()
 		for _, tk := range []string{"AAPL", "NVDA"} {
 			r := ts.rowOf(t, tk)
-			ts.w.ClickWith(float32(r.Min.X)+40*s, float32(r.Min.Y)+10*s, key.ModShortcut)
+			ts.w.ClickWith(float32(r.Min.X)+40*s, float32(r.Min.Y)+10*s, key.ModCommand) // the tests' shell is on a Mac (GOOS darwin): ⌘
 			ts.w.Frame()
 		}
 		ts.w.Move(1, 1)
