@@ -83,8 +83,9 @@ func regionsOf(gtx layout.Context, size image.Point, side int, rail bool, panel 
 // The chart is laid out in every frame, also when its rectangle is empty or a message covers it: its
 // Status changes only in its Layout, and what the shell shows over it is read from Status after that.
 func (s *Shell) layoutRegions(gtx layout.Context) {
+	s.alertsFrame(gtx)  // the alerts' answers and fires, and each chart's alert lines (alertlines.go)
+	s.tradingFrame(gtx) // the account's changes, each chart's order lines, and the ticket's room at the chart's right (trading.go)
 	r := s.regions
-	s.alertsFrame(gtx) // the alerts' answers and fires, and each chart's alert lines (alertlines.go)
 	// The menus' clicks first: what they change shows in this frame's header and chart.
 	s.mainMenuEvents(gtx)
 	s.tfMenuEvents(gtx)

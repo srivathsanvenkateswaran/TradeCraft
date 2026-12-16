@@ -36,6 +36,24 @@ type menuCtx struct {
 	Study      string   // the study's uid
 	Rows       []string // the watchlist's selected symbols; List is the list they are in
 	List       string
+
+	// kept is what the rows of one opened menu worked out when it opened (keep), shared by their Row, its
+	// refreshes and their Act.
+	kept map[string]any
+}
+
+// keep is what make gives the first time the opened menu asks for key: a row that shows a choice made
+// when the menu opened, such as the side of an order, does what it showed when it is picked.
+func (c menuCtx) keep(key string, make func() any) any {
+	if c.kept == nil {
+		return make()
+	}
+	if v, ok := c.kept[key]; ok {
+		return v
+	}
+	v := make()
+	c.kept[key] = v
+	return v
 }
 
 // menuRow is a registered row of a menu.
@@ -156,6 +174,9 @@ func (s *Shell) weave(m MenuID, c menuCtx, b *menuBuild, replaceOnly bool) woven
 // has the drawing's rows and the position tool's.
 func (s *Shell) weaveMenus(ms []MenuID, c menuCtx, b *menuBuild, replaceOnly bool) wovenMenu {
 	rows := slices.Clone(b.rows)
+	if c.kept == nil {
+		c.kept = map[string]any{}
+	}
 	for _, m := range ms {
 		reg := menuRows[m]
 		if reg == nil {

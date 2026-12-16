@@ -173,6 +173,10 @@ func (s *Shell) toolbarClicked(c toolbarControl) {
 		s.closeToolbarPopups()
 		s.openAlertDialog(s.seedFromDrawing(s.slot, t.id))
 		return
+	case "order":
+		s.closeToolbarPopups()
+		s.createLimitOrder(s.slot, t.id)
+		return
 	}
 	d, _, ok := s.toolbarDrawing(t.id)
 	if !ok {
@@ -505,10 +509,20 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 	if d.Locked() {
 		lock = tbUnlock // shown pressed (25.1)
 	}
-	for _, k := range [...]struct{ key, name string }{{"settings", tbSettings}, {"alert", tbAddAlert}, {"lock", lock}, {"remove", tbRemove}} {
+	for _, k := range [...]struct{ key, name string }{{"order", createLimitOrder}, {"settings", tbSettings}, {"alert", tbAddAlert}, {"lock", lock}, {"remove", tbRemove}} {
 		// Add alert is on a drawing that takes one, in a shell with alerts (alertentries.go).
 		if k.key == "alert" && !(s.hasAlerts() && d.Raw.ID != nil && s.drawingTakesAlert(s.slot, *d.Raw.ID)) {
 			continue
+		}
+		// Create limit order is on a Long or Short position, in a shell with a paper account
+		// (tradingmenus.go): TradingView's, left of Settings (25.2).
+		if k.key == "order" {
+			if !s.hasTrading() || d.Raw.ID == nil {
+				continue
+			}
+			if _, ok := s.positionLevels(s.slot, *d.Raw.ID); !ok {
+				continue
+			}
 		}
 		c := toolbarControl{key: k.key, area: t.area(k.key)}
 		c.area.Label, c.area.On = k.name, k.key == "lock" && d.Locked()
@@ -572,6 +586,8 @@ func toolbarIcon(key string, unlock bool) *icons.Icon {
 		return icons.Bin
 	case "alert":
 		return icons.Alert
+	case "order":
+		return icons.Trade
 	}
 	return nil
 }

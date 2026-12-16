@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"syscall/js"
@@ -30,6 +31,7 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/state"
 	"tradecraft/internal/state/remote"
 	"tradecraft/internal/webclient"
 )
@@ -79,13 +81,21 @@ func run() {
 	watchLeaving(st)
 	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
 	events{
-		client:     id,
-		live:       client,
-		origin:     "http:" + id,
-		state:      st.RemoteChange,
+		client: id,
+		live:   client,
+		origin: "http:" + id,
+		state: func(c state.Change) {
+			st.RemoteChange(c)
+			// The engine's writes of the account that came with no fill: an order placed, moved or
+			// cancelled on another surface, a reset.
+			if slices.Contains(c.Keys, "paper") {
+				client.PaperChanged()
+			}
+		},
 		indicators: sh.IndicatorsChanged,
 		sources:    sh.SourcesChanged,
 		alert:      client.AlertEvent,
+		paper:      client.PaperEvent,
 		// Also the first time: what was changed between the state's answer and the stream's start came
 		// with no event. A chart that couldn't load while the server was away loads now.
 		opened: func() {

@@ -104,6 +104,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Alert": Alert, "RailAlerts": RailAlerts,
 		// The rail's Object tree and indicator editor, and the header's Take a snapshot (stage 4's Tasks T47, T49, T50).
 		"RailObjecttree": RailObjecttree, "RailEditor": RailEditor, "Camera": Camera,
+		// Settings › Trading's side tab (stage 4's Task T39).
+		"Trade": Trade,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic
