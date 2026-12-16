@@ -66,9 +66,9 @@ type tradingState struct {
 	pending atomic.Int32
 	// shows is whether the account is on screen (the panel or the ticket), for a goroutine to read: an
 	// answer that changes nothing on screen wakes no window.
-	shows atomic.Bool
-	ctx     context.Context
-	cancel  context.CancelFunc
+	shows  atomic.Bool
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	button kit.Area        // the header's
 	pill   image.Rectangle // where the pill was drawn last, in px of the window
