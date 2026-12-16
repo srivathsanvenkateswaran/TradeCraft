@@ -3594,7 +3594,7 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
 | A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol. On a browser paired from another machine no link: the line ends ". A key for Upstox is added on the computer TradeCraft runs on." | 14.2 for the card; (P) for the words and the link |
 
-## 41. Object tree, data window, indicator editor, snapshots and export: proposals where sections 2, 12 and 32 have no number (stage 4's PR 11, 2026-12-16)
+## 42. Object tree, data window, indicator editor, snapshots and export: proposals where sections 2, 12 and 32 have no number (stage 4's PR 11, 2026-12-16)
 
 The chart tools' pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and
 section [A4] (TM2: the snapshot menu's and the export dialog's own looks, signed in) hasn't been measured. What it puts on
@@ -3653,7 +3653,7 @@ TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` 
 - Panel resizing by drag.
 - An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Task 38 measured the panes on TradingView's chart widget (section 17), but not a plot on the price pane; until then the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.
 
-## 40. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
+## 41. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
 
 The trading pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and section
 [A4] (TM2: the Trading panel, the order ticket, the chart's lines and Replay Trading, signed in) hasn't been measured. What it
