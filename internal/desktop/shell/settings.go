@@ -69,6 +69,7 @@ type settingsValues struct {
 	UTC                     bool
 	Bars                    int
 	LegendVolume            bool // Status line › Volume: the volume's value in the legend's line of prices
+	HideMarketStatus        bool // Status line › Open market status, unticked: no market item in the legend
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int // percent
 	// SymbolLabels is the compare's setting, which the dialog has no control for: a chart template carries it
@@ -85,6 +86,8 @@ func defaultSettings() settingsValues {
 // chartSettingsOf is the dialog's part of a view.
 func chartSettingsOf(v view) settingsValues {
 	return settingsValues{UTC: v.UTC, Bars: v.Bars, LegendVolume: v.LegendVolume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
+		HideMarketStatus: v.HideMarketStatus,
+		// The canvas's margins, and the compare's setting, which has no control here.
 		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels}
 }
 
@@ -93,6 +96,7 @@ func (sv settingsValues) preview(v *view) {
 	v.UTC, v.LegendVolume, v.VertGrid, v.HorzGrid = sv.UTC, sv.LegendVolume, sv.VertGrid, sv.HorzGrid
 	v.MarginTop, v.MarginBottom = sv.MarginTop, sv.MarginBottom
 	v.SymbolLabels = sv.SymbolLabels
+	v.HideMarketStatus = sv.HideMarketStatus
 }
 
 // chartSettingsDialog is the Settings dialog.
@@ -105,6 +109,7 @@ type chartSettingsDialog struct {
 	zone         kit.Select    // Symbol: Timezone
 	bars         kit.TextField // Symbol: Bars to load per chart
 	legendVolume kit.Checkbox  // Status line: Volume
+	marketStatus kit.Checkbox  // Status line: Open market status
 	vert, horz   kit.Checkbox  // Canvas: the grid's lines
 	top, bottom  kit.TextField // Canvas: the margins
 
@@ -147,6 +152,7 @@ func (s *Shell) initChartSettings() {
 	d.top = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
 	d.bottom = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
 	d.legendVolume.Label = "Volume"
+	d.marketStatus.Label = "Open market status"
 	d.vert.Label, d.horz.Label = "Vertical grid lines", "Horizontal grid lines"
 	d.dialog = kit.Dialog{
 		Title: settingsName, Width: settingsWidth, Margin: settingsMargin,
@@ -199,6 +205,7 @@ func (d *chartSettingsDialog) show(sv settingsValues) {
 	}
 	d.bars.SetText(strconv.Itoa(sv.Bars))
 	d.legendVolume.Value = sv.LegendVolume
+	d.marketStatus.Value = !sv.HideMarketStatus
 	d.vert.Value, d.horz.Value = sv.VertGrid, sv.HorzGrid
 	d.top.SetText(strconv.Itoa(sv.MarginTop))
 	d.bottom.SetText(strconv.Itoa(sv.MarginBottom))
@@ -406,6 +413,9 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	if d.legendVolume.Changed(gtx) {
 		d.draft.LegendVolume, changed = d.legendVolume.Value, true
 	}
+	if d.marketStatus.Changed(gtx) {
+		d.draft.HideMarketStatus, changed = !d.marketStatus.Value, true
+	}
 	if d.vert.Changed(gtx) {
 		d.draft.VertGrid, changed = d.vert.Value, true
 	}
@@ -522,6 +532,7 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		p.end(row)
 	case sectionStatus:
 		p.heading("INSTRUMENT")
+		p.check(&d.marketStatus) // before Volume, as in TradingView's list (measurements 23.7)
 		p.check(&d.legendVolume)
 	case sectionCanvas:
 		p.heading("CHART BASIC STYLES")

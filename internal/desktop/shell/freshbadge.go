@@ -22,13 +22,22 @@ import (
 // freshMark is the data item's id among the legend's extras, and its owner's name.
 const freshMark = "fresh"
 
-// The items' colours, light and dark. A delay's and the indicative data's light values and the indicative
-// data's dark one are measured (32.1); a delay's dark one wasn't ("Not seen"), and is the pre-market item's,
-// which has the delay's colour in the light theme (P). End of day, a delay nobody measured and a stand-in
-// take the delay's, and a broker's own prices the indicative data's (P).
+// pillColour is an item's colours, light and dark: its word and icon, and the colour its fill is a tint of.
+type pillColour struct{ word, tint [2]color.NRGBA }
+
+// The data items' colours. A delay's light values and the indicative data's light and dark ones are measured
+// (32.1); a delay's dark ones weren't ("Not seen"), and are the pre-market item's, which has the delay's
+// colours in the light theme (P). End of day, a delay nobody measured and a stand-in take the delay's, and a
+// broker's own prices the indicative data's (P).
 var (
-	freshDelayed    = [2]color.NRGBA{theme.Hex("#e65100"), theme.Hex("#ff9100")}
-	freshIndicative = [2]color.NRGBA{theme.Hex("#ad1457"), theme.Hex("#ff4081")}
+	freshDelayed = pillColour{
+		word: [2]color.NRGBA{theme.Hex("#e65100"), theme.Hex("#ff9100")},
+		tint: [2]color.NRGBA{theme.Hex("#ff9800"), theme.Hex("#ff9800")},
+	}
+	freshIndicative = pillColour{
+		word: [2]color.NRGBA{theme.Hex("#ad1457"), theme.Hex("#ff4081")},
+		tint: [2]color.NRGBA{theme.Hex("#e91e63"), theme.Hex("#ff4081")},
+	}
 )
 
 // freshBadge is the data item a chart's legend has: marks, made from of in the theme dark says.
@@ -63,7 +72,8 @@ func (s *Shell) showFreshBadge() {
 		if k := s.fresh.Kind; k == series.Indicative || k == series.NotExchange {
 			col = freshIndicative
 		}
-		b.marks = []chart.LegendMark{{ID: freshMark, Text: word, Tip: tipOf(word, pages.FreshTip(s.fresh)), Color: col[s.themeIndex()]}}
+		i := s.themeIndex()
+		b.marks = []chart.LegendMark{{ID: freshMark, Text: word, Tip: tipOf(word, pages.FreshTip(s.fresh)), Color: col.word[i], Tint: col.tint[i]}}
 	}
 	s.chart.SetLegendExtras(freshMark, b.marks, nil)
 }

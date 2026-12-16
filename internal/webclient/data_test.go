@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -391,4 +392,20 @@ func TestLiveUsesTheClientsDialAndClock(t *testing.T) {
 	}
 	f.Stop()
 	recv(t, f.Done())
+}
+
+// A chart the server couldn't load comes with the sources it tried, as the desktop's error has them.
+func TestAFailedChartsTriedSources(t *testing.T) {
+	tried := []series.Tried{{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true}, {Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}}
+	err := answerError(502, []byte(`{"error":"No source could load this chart. Yahoo: HTTP 404","tried":[{"source":"Upstox","id":"upstox","why":"not set","noKey":true},{"source":"Yahoo","id":"yahoo","why":"no such symbol"}]}`))
+	if got := series.TriedOf(err); !slices.Equal(got, tried) {
+		t.Errorf("tried %+v", got)
+	}
+	var se statusError
+	if !errors.As(err, &se) || se.status != 502 || err.Error() != "No source could load this chart. Yahoo: HTTP 404" {
+		t.Errorf("the error is %v (%+v)", err, se)
+	}
+	if got := series.TriedOf(answerError(502, []byte(`{"error":"no"}`))); got != nil {
+		t.Errorf("a plain answer tried %+v", got)
+	}
 }

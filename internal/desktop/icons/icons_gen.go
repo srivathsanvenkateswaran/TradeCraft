@@ -1634,6 +1634,54 @@ var (
 		3.82, 10.04,
 		9.71, 9.54,
 	}}
+	StatusClosed = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZML", coords: []float32{
+		19.5, 12,
+		19.5, 16.1421, 16.1421, 19.5, 12, 19.5,
+		7.8579, 19.5, 4.5, 16.1421, 4.5, 12,
+		4.5, 7.8579, 7.8579, 4.5, 12, 4.5,
+		16.1421, 4.5, 19.5, 7.8579, 19.5, 12,
+		8.5, 12,
+		15.5, 12,
+	}}
+	StatusHoliday = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLL", coords: []float32{
+		7, 4.5,
+		7, 19.5,
+		7, 5.5,
+		17.5, 5.5,
+		15, 9.25,
+		17.5, 13,
+		7, 13,
+	}}
+	StatusOpen = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCCCCZ", coords: []float32{
+		19.5, 12,
+		19.5, 16.1421, 16.1421, 19.5, 12, 19.5,
+		7.8579, 19.5, 4.5, 16.1421, 4.5, 12,
+		4.5, 7.8579, 7.8579, 4.5, 12, 4.5,
+		16.1421, 4.5, 19.5, 7.8579, 19.5, 12,
+		14.5, 12,
+		14.5, 13.3807, 13.3807, 14.5, 12, 14.5,
+		10.6193, 14.5, 9.5, 13.3807, 9.5, 12,
+		9.5, 10.6193, 10.6193, 9.5, 12, 9.5,
+		13.3807, 9.5, 14.5, 10.6193, 14.5, 12,
+	}}
+	StatusPost = &Icon{box: 24, stroke: 1.6, verbs: "MLMLMLL", coords: []float32{
+		4.5, 18.5,
+		19.5, 18.5,
+		12, 5.5,
+		12, 14,
+		8, 10,
+		12, 14,
+		16, 10,
+	}}
+	StatusPre = &Icon{box: 24, stroke: 1.6, verbs: "MLMLMLL", coords: []float32{
+		4.5, 18.5,
+		19.5, 18.5,
+		12, 6,
+		12, 14.5,
+		8, 10,
+		12, 6,
+		16, 10,
+	}}
 	StyleFill = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMCCCCZ", coords: []float32{
 		4.5, 13.5,
 		12.5, 5.5,
@@ -2445,6 +2493,11 @@ var all = []struct {
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},
+	{"StatusClosed", StatusClosed},
+	{"StatusHoliday", StatusHoliday},
+	{"StatusOpen", StatusOpen},
+	{"StatusPost", StatusPost},
+	{"StatusPre", StatusPre},
 	{"StyleFill", StyleFill},
 	{"StyleLine", StyleLine},
 	{"StyleText", StyleText},

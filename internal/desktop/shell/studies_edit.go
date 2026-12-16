@@ -114,7 +114,11 @@ func (s *Shell) legendTooltip(gtx layout.Context, chartAt image.Point) {
 	}
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	// A mark's tooltip (legendextras.go) may have a sentence under its name, after a line break.
-	name, desc, _ := strings.Cut(s.chart.LegendTip(), "\n")
+	tip := s.chart.LegendTip()
+	if act == chart.ActExtra {
+		tip = s.legendExtraTip(gtx, tip)
+	}
+	name, desc, _ := strings.Cut(tip, "\n")
 	t.spot.Layout(gtx, s.th, r.Size(), true, kit.Tip{Name: name, Desc: desc})
 }
 

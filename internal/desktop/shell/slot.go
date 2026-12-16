@@ -49,6 +49,10 @@ type slot struct {
 	loading bool
 	// msgButton is the button under the chart area's message, which opens symbol search.
 	msgButton kit.Button
+	// msgLink is the link in a failed load's message to the key a source lacks, and msgKey that source's
+	// provider as of the frame that drew it (loadfailure.go).
+	msgLink kit.Button
+	msgKey  string
 
 	live    liveChart  // live.go
 	studies studies    // studies.go
@@ -84,6 +88,8 @@ type slot struct {
 	// and badge the legend's data item made from it (freshbadge.go).
 	fresh series.Freshness
 	badge freshBadge
+	// market is the market item of the legend's pill: what the symbol's market does now (marketstatus.go).
+	market marketStatus
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

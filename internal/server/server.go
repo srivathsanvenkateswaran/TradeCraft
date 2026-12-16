@@ -34,6 +34,7 @@ import (
 	"tradecraft/internal/paper"
 	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
@@ -341,6 +342,11 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 				msg = strings.ReplaceAll(msg, f.dir, f.name)
 			}
 		}
+	}
+	if tried := series.TriedOf(err); len(tried) > 0 {
+		// The sources a chart's load tried, for its message: names and plain words, no text of an upstream's.
+		sendJSON(w, code, map[string]any{"error": msg, "tried": tried})
+		return
 	}
 	sendJSON(w, code, map[string]string{"error": msg})
 }

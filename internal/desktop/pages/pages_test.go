@@ -123,7 +123,7 @@ func TestTheMissingViewNamesTheKey(t *testing.T) {
 			t.Errorf("the view doesn't say %q", text)
 		}
 	}
-	b, ok := w.FindButton(keyLink("finnhub"))
+	b, ok := w.FindButton(KeyLink("finnhub"))
 	if !ok {
 		t.Fatal("no link names the key")
 	}
@@ -135,7 +135,7 @@ func TestTheMissingViewNamesTheKey(t *testing.T) {
 	// Without a provider no key would help: no link. A resting source says when it is back.
 	m = market.Missing{What: "Earnings", Why: "The source rests.", Until: time.Date(2026, 12, 16, 14, 5, 0, 0, time.UTC)}
 	w.Frame()
-	if _, ok := w.FindButton(keyLink("finnhub")); ok {
+	if _, ok := w.FindButton(KeyLink("finnhub")); ok {
 		t.Error("a link shows without a provider")
 	}
 	if _, ok := w.Find(backAt(m.Until)); !ok {

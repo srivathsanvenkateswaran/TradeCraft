@@ -82,6 +82,13 @@ type chainResult struct {
 // the first). A chain whose every source said ErrNoHistory says it too.
 func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 	var errs []string
+	var asked []series.Tried
+	source := func(l link) string {
+		if p := lookup(l.source); p != nil {
+			return declared(p).Name
+		}
+		return l.name
+	}
 	noHistory := len(chain) > 0
 	for i, l := range chain {
 		candles, err := l.fn()
@@ -94,14 +101,17 @@ func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 				return chainResult{candles, l.name, errs, l}, nil
 			}
 			errs = append(errs, l.name+": no data")
+			asked = append(asked, series.Tried{Source: source(l), ID: l.source, Why: plainWhy(nil)})
 			continue
 		}
 		errs = append(errs, l.name+": "+RedactText(err.Error()))
+		asked = append(asked, series.Tried{Source: source(l), ID: l.source, Why: plainWhy(err)})
 	}
 	if noHistory {
 		return chainResult{}, ErrNoHistory
 	}
-	return chainResult{}, statusError(502, "No source could load this chart. "+strings.Join(errs, " | "))
+	// The 502 has the sources it asked (series.TriedOf); loadCandles adds those that have no key.
+	return chainResult{}, &triedError{statusError(502, "No source could load this chart. "+strings.Join(errs, " | ")), asked}
 }
 
 var cryptoPartsRe = regexp.MustCompile(`^(.+?)(USDT|USDC|FDUSD|USD|BTC|ETH|EUR|BNB)$`)
@@ -363,10 +373,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	notes := []string{}
 	m, isMetal := metals[t]
 	if s.Exchange == "OANDA" && !hasOanda() {
-		return series.Chart{}, badInput("OANDA symbols need your own OANDA token: `tradecraft keys set oanda` adds one. See the README's own data feed section.")
+		return series.Chart{}, needsKey("oanda", badInput("OANDA symbols need your own OANDA token: `tradecraft keys set oanda` adds one. See the README's own data feed section."))
 	}
 	if s.Exchange == "FRED" && !hasKey("fred")() {
-		return series.Chart{}, badInput("FRED's series need a free FRED key: `tradecraft keys set fred` adds one.")
+		return series.Chart{}, needsKey("fred", badInput("FRED's series need a free FRED key: `tradecraft keys set fred` adds one."))
 	}
 	// The chain is the class's providers in rank order (ChainFor), each adding its links for the symbol.
 	class := classOf(s)
@@ -408,6 +418,11 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	res, err := tryChain(chain, emptyOK)
 	if err != nil {
+		var failed *triedError
+		if errors.As(err, &failed) {
+			// The chart's message names each source asked and those a key would add.
+			err = &triedError{failed.err, triedOf(class, tf, failed.tried)}
+		}
 		return series.Chart{}, err
 	}
 	if end > 0 {

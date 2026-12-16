@@ -77,6 +77,9 @@ type view struct {
 	MarginTop, MarginBottom int
 	LegendVolume            bool // the volume's value in the legend's line of prices
 	SymbolLabels            bool // the price scale's labels carry the series' symbol name (settings.look.symbolLabels)
+	// HideMarketStatus is Status line › Open market status unticked: the legend's pill has no market item
+	// (marketstatus.go). It is the look's "legendMarketStatus": false, a key state.Look keeps among its Extra.
+	HideMarketStatus bool
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -104,17 +107,19 @@ type lookValues struct {
 	MarginTop, MarginBottom int
 	LegendVolume            bool
 	SymbolLabels            bool
+	HideMarketStatus        bool
 }
 
 // look is the view's look fields.
 func (v *view) look() lookValues {
-	return lookValues{v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels}
+	return lookValues{v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels, v.HideMarketStatus}
 }
 
 // useLook gives the view's look fields lv's.
 func (v *view) useLook(lv lookValues) {
 	v.UTC, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, v.LegendVolume, v.SymbolLabels =
 		lv.UTC, lv.VertGrid, lv.HorzGrid, lv.MarginTop, lv.MarginBottom, lv.LegendVolume, lv.SymbolLabels
+	v.HideMarketStatus = lv.HideMarketStatus
 }
 
 // applyPaneLook gives the view's look fields what the settings give, with the pane's own look over it.
@@ -138,6 +143,9 @@ func (v *view) applyPaneLook() {
 	}
 	if l.SymbolLabels != nil {
 		lv.SymbolLabels = *l.SymbolLabels
+	}
+	if shown, ok := marketStatusOf(l); ok {
+		lv.HideMarketStatus = !shown
 	}
 	v.useLook(lv)
 }
@@ -164,6 +172,9 @@ func settingsLookOf(s *state.State) lookValues {
 		}
 		lv.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
 		lv.SymbolLabels = look.SymbolLabels != nil && *look.SymbolLabels
+		if shown, ok := marketStatusOf(look); ok {
+			lv.HideMarketStatus = !shown
+		}
 		if look.MarginTop != nil {
 			lv.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
 		}

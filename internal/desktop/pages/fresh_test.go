@@ -136,3 +136,14 @@ func TestTheProvidersNamesAreTheDeclaredOnes(t *testing.T) {
 		t.Errorf("a provider nobody knows is called %q", got)
 	}
 }
+
+// The sources a failed load tried, as the chart's card lists them.
+func TestTheTriedSourcesInWords(t *testing.T) {
+	got := TriedText([]series.Tried{{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true}, {Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}, {Source: "Nasdaq"}})
+	if want := "Upstox (not set), Yahoo (no such symbol), Nasdaq"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := KeyLink("upstox"); got != "Add a key for Upstox in Settings" {
+		t.Errorf("the link says %q", got)
+	}
+}

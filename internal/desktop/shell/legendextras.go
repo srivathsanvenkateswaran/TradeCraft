@@ -33,6 +33,7 @@ func (s *Shell) legendExtraEvents() {
 // when it differs from the one the chart has: every SetLegendExtras has the legend drawn anew.
 func (s *Shell) showLegendExtras(gtx layout.Context) {
 	s.showFreshBadge()
+	s.showMarketStatus(gtx)
 }
 
 // tipOf is a mark's tooltip for the chart, which keeps one text: the name, and the sentence under it after

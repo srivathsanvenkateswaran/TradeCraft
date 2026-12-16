@@ -250,7 +250,7 @@ func (s *Shell) message() (title, detail string, another bool) {
 		return "", "", false
 	}
 	if s.loadErr != nil {
-		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.loadErr.Error(), true
+		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.failureDetail(), true
 	}
 	switch s.chart.Status() {
 	case chart.NoBars:
@@ -272,6 +272,7 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 			s.header.onSymbol()
 		}
 	}
+	s.keyOfferEvents(gtx)
 	if title == "" || r.Empty() {
 		return
 	}
@@ -300,10 +301,18 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		button = m.Stop()
 		height += gtx.Dp(msgButtonGap) + buttonSize.Y
 	}
+	// The key a source lacks, offered between the text and the button (loadfailure.go).
+	offer, offered := s.keyOffer(gtx, width)
+	if offered {
+		height += gtx.Dp(msgGap) + offer.size.Y
+	}
 	// A chart too low for the whole card, as in a grid of many charts, keeps the title: the button goes first,
 	// then the line under the title (P until measurements [P]).
 	if height > r.Dy() && another {
 		another, height = false, height-gtx.Dp(msgButtonGap)-buttonSize.Y
+	}
+	if height > r.Dy() && offered {
+		offered, height = false, height-gtx.Dp(msgGap)-offer.size.Y
 	}
 	if height > r.Dy() && detail != "" {
 		detail, height = "", height-gtx.Dp(msgGap)-body.size.Y
@@ -315,6 +324,11 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		y += gtx.Dp(msgGap)
 		body.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-body.size.X)/2, y))
 		y += body.size.Y
+	}
+	if offered {
+		y += gtx.Dp(msgGap)
+		offer.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-offer.size.X)/2, y))
+		y += offer.size.Y
 	}
 	if another {
 		t := op.Offset(image.Pt(r.Min.X+(r.Dx()-buttonSize.X)/2, y+gtx.Dp(msgButtonGap))).Push(gtx.Ops)

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"strconv"
+	"strings"
 
 	"tradecraft/internal/series"
 )
@@ -97,6 +98,22 @@ func QuoteTip(f series.Freshness) string {
 		return "Quotes are delayed by " + strconv.Itoa(f.DelayMin) + " min"
 	}
 	return FreshTip(f)
+}
+
+// TriedText is the sources a chart's failed load tried, each with how it went, for the chart's message:
+// "Upstox (not set), Yahoo (no such symbol)".
+func TriedText(tried []series.Tried) string {
+	var b strings.Builder
+	for i, t := range tried {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(t.Source)
+		if t.Why != "" {
+			b.WriteString(" (" + t.Why + ")")
+		}
+	}
+	return b.String()
 }
 
 // providerNames is the providers' display names by id. The shell and the page can't import

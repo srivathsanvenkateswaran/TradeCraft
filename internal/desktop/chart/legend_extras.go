@@ -18,11 +18,12 @@ import (
 
 // LegendMark is a mark in the symbol's legend row after the title: the data's freshness, the market's state. It is
 // TradingView's status pill's item (measurements 32.1): an icon if it has one, then Text, in Color on a tint of it.
-// Tip is the tooltip LegendTip gives while the pointer is on it.
+// Tip is the tooltip LegendTip gives while the pointer is on it. Tint, when it isn't zero, is the colour the
+// fill is a tint of instead of Color: TradingView's items have a darker word on a lighter colour's tint.
 type LegendMark struct {
 	ID, Text, Tip string
 	Icon          func(gtx layout.Context, c color.NRGBA) // drawn in an 18 dp square
-	Color         color.NRGBA
+	Color, Tint   color.NRGBA
 }
 
 // LegendButton is a button in the symbol's legend row after the values, such as Buy and Sell: Text, then Sub in a
@@ -171,7 +172,11 @@ func (c *Chart) legendMarks(gtx layout.Context, f *frame, area image.Rectangle, 
 	paint.FillShape(ops, c.Theme.LegendVeil, clip.Rect(image.Rect(start, y, x, y+h)).Op())
 	for _, it := range items {
 		m := it.m
-		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(m.Color.R, m.Color.G, m.Color.B, alpha), c.Theme.Bg),
+		tint := m.Color
+		if m.Tint != (color.NRGBA{}) {
+			tint = m.Tint
+		}
+		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(tint.R, tint.G, tint.B, alpha), c.Theme.Bg),
 			kept.RRect(clip.UniformRRect(it.r, f.px(extraMarkRadius))))
 		tx := it.r.Min.X + f.px(extraMarkPadText)
 		if m.Icon != nil {

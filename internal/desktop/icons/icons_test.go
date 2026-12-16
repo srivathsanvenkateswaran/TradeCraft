@@ -95,6 +95,9 @@ func TestTheShellsIcons(t *testing.T) {
 		"Edit": Edit,
 		// The overlay panel's head: to split view and back, and Collapse panel (stage 4's Task T25).
 		"PanelSplit": PanelSplit, "PanelOverlay": PanelOverlay, "PanelCollapse": PanelCollapse,
+		// The market item of the legend's status pill, one for each state (stage 4's Task T53).
+		"StatusOpen": StatusOpen, "StatusPre": StatusPre, "StatusPost": StatusPost, "StatusClosed": StatusClosed,
+		"StatusHoliday": StatusHoliday,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic
