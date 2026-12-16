@@ -212,6 +212,24 @@ func TestFlaggedListsInTheListMenu(t *testing.T) {
 	}
 }
 
+// A flagged list whose last flag goes away isn't shown any more: the panel shows the lists again (P).
+func TestAnEmptiedFlaggedListGoes(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	ts.setFlag([]string{"US:NVDA"}, "red")
+	ts.w.Frame()
+	ts.showFlagged("red")
+	ts.w.Frame()
+	ts.setFlag([]string{"US:NVDA"}, "")
+	ts.w.Frame()
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Red list"); ok || ts.watchlist.flagShown != "" {
+		t.Error("the emptied red list is still shown")
+	}
+	if got := ts.tickers(); !slices.Contains(got, "AAPL") {
+		t.Errorf("the panel shows %q, not the lists", got)
+	}
+}
+
 // Add X to watchlist has every list; a pick adds the symbol there in one change.
 func TestAddToWatchlistSubmenu(t *testing.T) {
 	ts := watchShell(t, twoLists, 1)

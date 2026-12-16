@@ -339,6 +339,11 @@ func (s *Shell) rebuildWatchlist() {
 		}
 	}
 	wl.flagIdx = wlFlagIndex(v.Flags)
+	if wl.flagShown != "" && len(v.Flags[wl.flagShown]) == 0 {
+		// Its last flag went: a flagged list is in the menu only while it has one, and the lists come back (P).
+		wl.flagShown = ""
+		clear(wl.chosen)
+	}
 	if wl.flagShown != "" {
 		// A flagged list: its symbols from every list, under no heading.
 		syms := s.flaggedSymbols()
