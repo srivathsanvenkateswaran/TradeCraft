@@ -41,7 +41,7 @@ func (f *snapXImages) Render(ops *op.Ops, size image.Point, rect image.Rectangle
 	}
 	var b bytes.Buffer
 	png.Encode(&b, image.NewRGBA(image.Rectangle{Max: size}))
-	go done(b.Bytes(), nil)
+	done(b.Bytes(), nil)
 }
 
 func (f *snapXImages) Copy(data []byte) error {

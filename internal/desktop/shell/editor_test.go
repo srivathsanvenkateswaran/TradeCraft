@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -122,6 +123,15 @@ func (ts *testShell) toolsXSettle(t *testing.T) {
 	}
 }
 
+// codeEdXMod is the key the kit's editor takes for ⌘: the program's system's, which in a page's tests is
+// not a Mac, whatever the shell's Config says of its visitor.
+func codeEdXMod() key.Modifiers {
+	if runtime.GOOS == "darwin" {
+		return key.ModCommand
+	}
+	return key.ModCtrl
+}
+
 // codeEdXOpen opens a file from the editor's menu.
 func (ts *testShell) codeEdXOpen(t *testing.T, label string) {
 	t.Helper()
@@ -147,7 +157,7 @@ func (ts *testShell) codeEdXType(t *testing.T, text string) {
 	if !p.code.Focused() {
 		t.Fatalf("a click in the editor at %v doesn't give it the keyboard", r)
 	}
-	ts.w.Press(key.NameEnd, key.ModCommand)
+	ts.w.Press(key.NameEnd, codeEdXMod())
 	ts.w.Type(text)
 	ts.w.Frame()
 }
@@ -353,7 +363,7 @@ func TestKeysInTheEditorStayInTheEditor(t *testing.T) {
 	if !strings.HasSuffix(p.code.Text(), "a") {
 		t.Errorf("the letter isn't in the text: %q", p.code.Text()[len(p.code.Text())-10:])
 	}
-	ts.w.Press("S", key.ModCommand) // ⌘ by name: the shell is a Mac's, also where the tests run in a page
+	ts.w.Press("S", codeEdXMod())
 	ts.toolsXSettle(t)
 	if n := len(files.saved()); n != 1 {
 		t.Errorf("⌘S in the editor saved the file %d times", n)
