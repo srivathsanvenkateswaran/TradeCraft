@@ -17,7 +17,7 @@ func TestExitFrame(t *testing.T) {
 		return out
 	}
 	// The pages and tabs that are registered are listed here by the pull request that adds them.
-	if got, want := ids(railPages.rows), []string{"watchlist"}; !slices.Equal(got, want) {
+	if got, want := ids(railPages.rows), []string{"watchlist", "alerts"}; !slices.Equal(got, want) {
 		t.Errorf("the rail's pages are %v, want %v", got, want)
 	}
 	if n := len(bottomTabs.rows); n != 0 {
