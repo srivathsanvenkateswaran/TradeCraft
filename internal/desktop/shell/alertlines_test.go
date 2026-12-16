@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,6 +188,7 @@ func TestADroppedPriceIsADecimal(t *testing.T) {
 	fa.put(priceAlertJSON("a1", "BINANCE:BTCUSDT", 110, ""))
 	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(d *fakeData, c *Config) {
 		c.Alerts = fa
+		d.bars = slices.Clone(d.bars) // the bars are shared with the other tests
 		for i := range d.bars {
 			d.bars[i].Close += 0.1 // a tick of 0.1
 		}
