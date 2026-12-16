@@ -6,7 +6,7 @@ import (
 )
 
 const seedState = `{"symbol":"BINANCE:BTCUSDT","tf":"1h","watchlists":{"Main":["BINANCE:BTCUSDT","BINANCE:ETHUSDT"]},"activeWatchlist":"Main",
-	"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"id":"ema","params":{"length":21},"uid":"u1"},{"id":"macd","uid":"u2"}],"compares":["NASDAQ:MSFT"]}],
+	"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"id":"ema","params":{"length":21},"uid":"u1"},{"id":"macd","uid":"u2"}],"compare":["NASDAQ:MSFT"]}],
 	"drawings":{"BINANCE:BTCUSDT":[
 		{"id":"t1","type":"trend","points":[{"time":1700000000,"price":98.5},{"time":1700086400,"price":101}]},
 		{"id":"r1","type":"ray","points":[{"time":1700000000,"price":98.5},{"time":1700086400,"price":101}]},
