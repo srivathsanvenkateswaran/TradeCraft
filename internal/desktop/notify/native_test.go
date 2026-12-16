@@ -6,7 +6,9 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
 // fallback is a notifier that notes what it was asked.
@@ -41,6 +43,7 @@ func TestNativeOnlyInABundle(t *testing.T) {
 	}
 	d.Notify("BTC", "crossed")
 	d.Notify("ETH", "crossed")
+	n.pending.Wait()
 	if asked != 1 || !slices.Equal(posted, []string{"BTC", "ETH"}) || len(fb.got) != 0 {
 		t.Errorf("in a bundle: asked %d, posted %v, osascript %v", asked, posted, fb.got)
 	}
@@ -54,6 +57,7 @@ func TestRefusedAuthorisationFallsBack(t *testing.T) {
 	d := &Desktop{os: n}
 	d.Notify("a", "1")
 	d.Notify("b", "2")
+	n.pending.Wait()
 	if asked != 1 || len(fb.got) != 2 || d.Native() {
 		t.Errorf("refused: asked %d, osascript %v, native %v", asked, fb.got, d.Native())
 	}
@@ -65,8 +69,41 @@ func TestRefusedAuthorisationFallsBack(t *testing.T) {
 	d = &Desktop{os: n}
 	d.Notify("a", "1")
 	d.Notify("b", "2")
+	n.pending.Wait()
 	if posts != 1 || len(fb.got) != 2 || d.Native() {
 		t.Errorf("a failed post: posts %d, osascript %v, native %v", posts, fb.got, d.Native())
+	}
+}
+
+// The first notification in a bundle asks for authorisation, and the user may take minutes to answer: neither
+// that Notify (a dialog's preview, on a window's frame goroutine) nor Native waits for it, and what was sent
+// meanwhile is shown, in order, once the user has answered.
+func TestTheQuestionNeverHoldsTheCaller(t *testing.T) {
+	answer := make(chan bool)
+	var mu sync.Mutex
+	var posted []string
+	n := &nativeMac{inBundle: func() bool { return true }, authorize: func() bool { return <-answer },
+		post:     func(title, body string) error { mu.Lock(); posted = append(posted, title); mu.Unlock(); return nil },
+		fallback: &fallback{}}
+	d := &Desktop{os: n}
+	returned := make(chan struct{})
+	go func() {
+		d.Notify("BTC", "crossed")
+		d.Notify("ETH", "crossed")
+		d.Native()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Notify or Native waited for the user's answer")
+	}
+	answer <- true
+	n.pending.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(posted, []string{"BTC", "ETH"}) {
+		t.Errorf("posted %v once answered", posted)
 	}
 }
 
