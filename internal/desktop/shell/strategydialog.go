@@ -558,7 +558,7 @@ func (s *Shell) strategyDialogBody(gtx layout.Context) layout.Dimensions {
 	default:
 		y += at(0, y, func(gtx layout.Context) layout.Dimensions { return d.marks.Layout(gtx, th) }).Size.Y
 	}
-	return layout.Dimensions{Size: image.Pt(width, max(y+dp(setPadY), dp(stratBodyH)))}
+	return layout.Dimensions{Size: image.Pt(width, y+dp(setPadY))} // as high as the tab: KeepTop keeps the card's top
 }
 
 func init() {

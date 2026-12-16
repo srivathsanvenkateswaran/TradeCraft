@@ -436,3 +436,26 @@ func TestLiveSpreadFillsTheField(t *testing.T) {
 		t.Error("a Data without a spread has the button")
 	}
 }
+
+// The dialog is as high as its tab: on Properties its foot follows the last setting, without the room the
+// rule builder of Inputs takes, and the card's top stays where it was, as TradingView's settings do.
+func TestPropertiesHasNoEmptyArea(t *testing.T) {
+	ts := dialogShell(t, nil)
+	d := &ts.stratDialog
+	inputs := d.dialog.Rect()
+	press(t, ts.w, "Properties")
+	ts.w.Frame()
+	ts.w.Frame()
+	props := d.dialog.Rect()
+	fills, ok := ts.w.Find("Fill orders")
+	okBtn, ok2 := ts.w.FindButton("Ok")
+	if !ok || !ok2 {
+		t.Fatal("Properties has no Fill orders, or the dialog no Ok")
+	}
+	if gap := okBtn.Min.Y - fills.Max.Y; gap > 80 {
+		t.Errorf("between Fill orders (%v) and Ok (%v) there are %d px", fills, okBtn, gap)
+	}
+	if props.Min.Y != inputs.Min.Y || props.Dy() >= inputs.Dy() {
+		t.Errorf("on Inputs the card is %v and on Properties %v", inputs, props)
+	}
+}
