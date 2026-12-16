@@ -3,13 +3,54 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"strings"
 	"time"
 
 	"tradecraft/internal/server"
 )
+
+const pairingHelp = `  pairing                  the code and the paired browsers
+  pairing revoke <id>      unpair one browser; it sees nothing more, open pages included
+  pairing revoke all       unpair every browser
+  pairing resume           lift the pauses after wrong codes
+  pairing host-code        the host code, for a server started with -host-pairing (in Docker, say): the
+                           browser on this computer that types it is paired as this computer's own
+
+It asks the TradeCraft running on this data folder, or with --connect the one at that address, which
+answers only on its own machine. With none running it reads and changes the data folder's pairing.json.`
+
+// PairingMain is ` + "`tradecraft pairing …`" + `: argv is what follows pairing, and p the folders that the server
+// found. In a container, docker exec runs it beside the server.
+func PairingMain(p Paths, argv []string, stdout, stderr io.Writer) int {
+	a, err := parseArgs(argv, flagSpec{"json": false, "help": false, "h": false})
+	if err != nil {
+		fmt.Fprintf(stderr, "tradecraft pairing: %v\n", err)
+		return 2
+	}
+	if a.on("help") || a.on("h") {
+		fmt.Fprintf(stdout, "tradecraft pairing [list|revoke <id>|revoke all|resume|host-code]\n\n%s\n", pairingHelp)
+		return 0
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	e := &env{ctx: ctx, b: NewLocal(p, ""), paths: p, json: a.on("json"), in: strings.NewReader(""), out: stdout, errOut: stderr}
+	if err := runPairing(e, a); err != nil {
+		fmt.Fprintf(stderr, "tradecraft pairing: %v\n", err)
+		var ue usageError
+		if errors.As(err, &ue) {
+			return 2
+		}
+		return 1
+	}
+	return 0
+}
 
 // pairingReply is GET /api/pairing's answer. Code is "" when no app is running.
 type pairingReply struct {
@@ -90,8 +131,33 @@ func runPairing(e *env, a args) error {
 		}
 		fmt.Fprintln(e.out, "Pairing resumed: the pauses after wrong codes are lifted.")
 		return nil
+	case "host-code":
+		app, _, err := pairingTarget(e)
+		if err != nil {
+			return err
+		}
+		if app == nil {
+			return fmt.Errorf("TradeCraft isn't running on this data folder: a host code comes from the running server")
+		}
+		raw, err := app.do(e.ctx, http.MethodPost, "/api/pairing/host-code", nil, []byte("{}"))
+		if err != nil {
+			return err
+		}
+		if e.json {
+			return e.printJSON(raw)
+		}
+		var r struct {
+			Code  string    `json:"code"`
+			Until time.Time `json:"until"`
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		fmt.Fprintf(e.out, "Host code: %s (until %s). Type it on /pair in a browser on the computer TradeCraft runs on;\n"+
+			"it pairs that one browser as the host: keys, custom indicators, pairing others.\n", r.Code, r.Until.Local().Format("15:04"))
+		return nil
 	}
-	return usageError{fmt.Sprintf("unknown pairing command %q: list, revoke or resume", sub)}
+	return usageError{fmt.Sprintf("unknown pairing command %q: list, revoke, resume or host-code", sub)}
 }
 
 // pairingTarget is the app that answers for pairing, or (headless, with none running) the local backend.

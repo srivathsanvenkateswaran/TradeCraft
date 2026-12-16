@@ -88,10 +88,8 @@ func init() {
 			help: "  alerts list\n  alerts log                       the last times an alert fired\n  alerts add <symbol> --when 'close crossesAbove 100000' [--tf 1h] [--trigger once|oncePerBar|oncePerBarClose|oncePerMinute]\n             [--when ...] [--match all|any] [--indicator rsi=rsi,length=14] [--message TEXT] [--webhook URL]\n  alerts add --watchlist NAME --when ...      every symbol on a watchlist\n  alerts add --file alert.json                the body POST /api/alerts takes (docs/api.md)\n  alerts rm <id>...\n\n" +
 				"Headless, an alert change goes to the TradeCraft app running on the same data folder when there is\none (it checks alerts every 15 s), and into the data folder's alerts.json when there isn't.",
 			run: runAlerts},
-		{name: "pairing", args: "[list|revoke <id>|revoke all|resume]", summary: "Show the code that pairs a browser on another machine, and revoke paired browsers",
-			help: "  pairing                  the code and the paired browsers\n  pairing revoke <id>      unpair one browser; it sees nothing more, open pages included\n  pairing revoke all       unpair every browser\n  pairing resume           lift the pauses after wrong codes\n\n" +
-				"It asks the TradeCraft running on this data folder, or with --connect the one at that address, which\nanswers only on its own machine. With none running it reads and changes the data folder's pairing.json.",
-			run: runPairing},
+		{name: "pairing", args: "[list|revoke <id>|revoke all|resume|host-code]", summary: "Show the code that pairs a browser on another machine, and revoke paired browsers",
+			help: pairingHelp, run: runPairing},
 		{name: "keys", args: "list|set|remove|test|login [source]", summary: "Your own data keys: which are set, adding, removing and trying one", help: keysHelp, run: runKeys},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
