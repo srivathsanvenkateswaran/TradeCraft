@@ -25,7 +25,14 @@ const executionsOwner = "executions"
 
 // executionState is what the shell keeps of the marks it gave the charts.
 type executionState struct {
-	of map[uint64]string
+	of map[uint64]marksKey
+}
+
+// marksKey is what a chart's marks are made of.
+type marksKey struct {
+	rev, replayRev        uint64
+	replay, marks, labels bool
+	symbol, theme         string
 }
 
 // executionText is a fill in a toast's words, with its price in decimals of dec, or as short as it can be
@@ -128,7 +135,7 @@ func (s *Shell) executionMarksFrame() {
 	st := s.tradingOf()
 	es := &st.exec
 	if es.of == nil {
-		es.of = map[uint64]string{}
+		es.of = map[uint64]marksKey{}
 	}
 	for id := range es.of {
 		if s.slotByID(id) == nil {
@@ -138,8 +145,9 @@ func (s *Shell) executionMarksFrame() {
 	set := s.tradingSettings()
 	for _, sl := range s.slots {
 		_, replay := s.slotAccount(sl)
-		of := fmt.Sprint(st.rev, st.replay.rev, replay, sl.shown.Symbol, set.marks, set.markLabels, s.th.Name)
-		if es.of[sl.id] == of {
+		of := marksKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, marks: set.marks, labels: set.markLabels,
+			symbol: sl.shown.Symbol, theme: s.th.Name}
+		if was, ok := es.of[sl.id]; ok && was == of {
 			continue
 		}
 		sl.chart.SetTradeMarks(executionsOwner, s.executionMarks(sl))

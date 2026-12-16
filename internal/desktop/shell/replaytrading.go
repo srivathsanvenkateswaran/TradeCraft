@@ -190,45 +190,30 @@ func (s *Shell) replayFeed() {
 	rt := &s.tradingOf().replay
 	steps := rt.step
 	rt.step = nil
-	a := s.replayAccount()
-	if rt.bad || (len(a.Orders) == 0) {
-		// Nothing can fill; the bars are seen all the same.
-		for _, b := range steps {
-			rt.fed++
-			rt.seen[b.symbol] = b.bar
-		}
-		rt.fed -= len(steps) - countSymbols(steps)
-		return
-	}
 	shortest := map[string]int64{}
 	for _, b := range steps {
 		if d, ok := shortest[b.symbol]; !ok || b.secs < d {
 			shortest[b.symbol] = b.secs
 		}
 	}
+	a := s.replayAccount()
 	work := a.Clone()
 	at := s.rp.sess.At * 1000
 	var ex []paper.Execution
 	for _, b := range steps {
-		if b.secs != shortest[b.symbol] {
+		// A second chart of the symbol on the same interval brings the bar the first one brought.
+		if b.secs != shortest[b.symbol] || rt.seen[b.symbol] == b.bar {
 			continue
 		}
 		rt.fed++
-		ex = append(ex, work.OnForming(b.symbol, rt.seen[b.symbol], b.bar, at, series.Freshness{})...)
+		if !rt.bad && len(work.Orders) > 0 {
+			ex = append(ex, work.OnForming(b.symbol, rt.seen[b.symbol], b.bar, at, series.Freshness{})...)
+		}
 		rt.seen[b.symbol] = b.bar
 	}
 	if len(ex) > 0 {
 		s.replayCommit(work, ex)
 	}
-}
-
-// countSymbols is how many symbols steps has bars of.
-func countSymbols(steps []stepBar) int {
-	seen := map[string]bool{}
-	for _, b := range steps {
-		seen[b.symbol] = true
-	}
-	return len(seen)
 }
 
 // replayCommit takes work as the replay account and writes it to the state: one update. The fills that

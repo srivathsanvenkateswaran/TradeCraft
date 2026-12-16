@@ -487,8 +487,8 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		tk.rect = image.Rectangle{}
 		return
 	}
-	// A replay ticket goes with its replay.
-	if tk.replay && s.slotByID(tk.slotID) == nil {
+	// A replay ticket goes with its replay and with its chart.
+	if tk.replay && (!s.rp.has || s.slotByID(tk.slotID) == nil) {
 		s.closeTicket()
 		return
 	}

@@ -289,10 +289,15 @@ func TestReplayAccountOutlivesTheReplay(t *testing.T) {
 	waitReplay(t, ts)
 	ts.openBottom(replayTab)
 	ts.replayPlace(paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Market, Qty: 2}, nil)
+	ts.openTicket(btc, paper.Buy, paper.Limit, 0, "")
 	ts.w.Frame()
 	ts.stopReplay()
 	waitForAll(t, ts)
 	ts.w.Frame()
+	// The replay's ticket goes with it: a ticket left open would trade nothing.
+	if tk := &ts.tradingOf().ticket; tk.open {
+		t.Errorf("after the replay its ticket is still open, the replay account's %v", tk.replay)
+	}
 	if a := ts.replayAccount(); a.Positions[btc].Qty != 2 {
 		t.Fatalf("after the replay the account's positions are %+v", a.Positions)
 	}

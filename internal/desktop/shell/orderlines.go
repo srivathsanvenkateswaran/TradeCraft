@@ -43,9 +43,25 @@ var (
 
 // orderLineState is what the shell keeps of the lines it gave the charts.
 type orderLineState struct {
-	of   map[uint64]string
+	of   map[uint64]lineKey
 	set  map[uint64][]chart.PriceLine
 	sets int // how often a chart was given lines
+}
+
+// lineKey is what a chart's lines are made of: they are made again when it changes, and a frame that
+// changes nothing of it costs a comparison.
+type lineKey struct {
+	rev, replayRev uint64
+	replay         bool
+	symbol, theme  string
+	last           float64
+	set            tradingValues
+	// The open ticket, whose market order is projected.
+	ticket, ticketReplay bool
+	ticketSymbol, modify string
+	ticketSide           paper.Side
+	ticketTab            int
+	ticketQty            string
 }
 
 // slotAccount is the account whose positions and orders sl's chart shows: the replay account while the
@@ -193,7 +209,7 @@ func (s *Shell) orderLinesFrame() {
 	st := s.tradingOf()
 	ls := &st.lines
 	if ls.of == nil {
-		ls.of, ls.set = map[uint64]string{}, map[uint64][]chart.PriceLine{}
+		ls.of, ls.set = map[uint64]lineKey{}, map[uint64][]chart.PriceLine{}
 	}
 	for id := range ls.of {
 		if s.slotByID(id) == nil {
@@ -208,9 +224,13 @@ func (s *Shell) orderLinesFrame() {
 		if replay {
 			last, _ = s.replayPrice(sl.shown.Symbol)
 		}
-		of := fmt.Sprint(st.rev, st.replay.rev, replay, sl.shown.Symbol, last, s.tradingSettings(), s.th.Name,
-			tk.open, tk.symbol, tk.side, tk.tabs.Selected, tk.qty.Text(), tk.modify, tk.replay)
-		if ls.of[sl.id] == of {
+		of := lineKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, symbol: sl.shown.Symbol, theme: s.th.Name, last: last,
+			set: s.tradingSettings(), ticket: tk.open}
+		if tk.open {
+			of.ticketReplay, of.ticketSymbol, of.modify = tk.replay, tk.symbol, tk.modify
+			of.ticketSide, of.ticketTab, of.ticketQty = tk.side, tk.tabs.Selected, tk.qty.Text()
+		}
+		if was, ok := ls.of[sl.id]; ok && was == of {
 			continue
 		}
 		lines := s.orderLines(sl)

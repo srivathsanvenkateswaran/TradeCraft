@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"fmt"
-
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/paper"
 )
@@ -18,23 +16,37 @@ const buySellOwner = "trading"
 
 // buySell is what the shell keeps of the buttons it gave the charts.
 type buySell struct {
-	of  map[uint64]string
+	of  map[uint64]buySellKey
 	set map[uint64][]chart.LegendButton
+}
+
+// buySellKey is what a chart's buttons are made of.
+type buySellKey struct {
+	on, has, replay bool
+	symbol, theme   string
+	last            float64
+}
+
+// buySellOf is what sl's chart's buttons are made of: whether they show, and the price they say.
+func (s *Shell) buySellOf(sl *slot) buySellKey {
+	k := buySellKey{on: s.hasTrading() && s.tradingSettings().buySell, symbol: sl.shown.Symbol, theme: s.th.Name}
+	if !k.on {
+		return buySellKey{}
+	}
+	k.last, k.has = s.tradingPrice(k.symbol)
+	if _, k.replay = s.slotAccount(sl); k.replay {
+		k.last, k.has = s.replayPrice(k.symbol)
+	}
+	return k
 }
 
 // buySellButtons is the buttons sl's chart shows.
 func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
-	if !s.hasTrading() || !s.tradingSettings().buySell {
+	k := s.buySellOf(sl)
+	if !k.on || !k.has {
 		return nil
 	}
-	sym := sl.shown.Symbol
-	last, ok := s.tradingPrice(sym)
-	if _, replay := s.slotAccount(sl); replay {
-		last, ok = s.replayPrice(sym)
-	}
-	if !ok {
-		return nil
-	}
+	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
 	return []chart.LegendButton{
 		{ID: "sell", Text: "Sell", Sub: text, Fill: s.th.Down},
@@ -46,7 +58,7 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 func (s *Shell) buySellFrame() {
 	bs := &s.tradingOf().bs
 	if bs.of == nil {
-		bs.of, bs.set = map[uint64]string{}, map[uint64][]chart.LegendButton{}
+		bs.of, bs.set = map[uint64]buySellKey{}, map[uint64][]chart.LegendButton{}
 	}
 	for id := range bs.of {
 		if s.slotByID(id) == nil {
@@ -55,11 +67,11 @@ func (s *Shell) buySellFrame() {
 		}
 	}
 	for _, sl := range s.slots {
-		buttons := s.buySellButtons(sl)
-		of := fmt.Sprint(buttons)
-		if bs.of[sl.id] == of {
+		of := s.buySellOf(sl)
+		if was, ok := bs.of[sl.id]; ok && was == of {
 			continue
 		}
+		buttons := s.buySellButtons(sl)
 		sl.chart.SetLegendExtras(buySellOwner, nil, buttons)
 		bs.of[sl.id], bs.set[sl.id] = of, buttons
 	}
