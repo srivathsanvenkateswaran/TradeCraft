@@ -1,0 +1,26 @@
+{
+  "fiveCharts": {
+    "headers": {
+      "X-TradeCraft-Layout": "five"
+    },
+    "body": {
+      "panesChanged": {
+        "0": {
+          "tf": "15m"
+        }
+      }
+    }
+  },
+  "unknownGrid": {
+    "headers": {
+      "X-TradeCraft-Layout": "later"
+    },
+    "body": {
+      "panesChanged": {
+        "0": {
+          "tf": "1W"
+        }
+      }
+    }
+  }
+}

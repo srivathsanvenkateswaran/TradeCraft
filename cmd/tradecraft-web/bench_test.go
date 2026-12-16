@@ -158,6 +158,11 @@ func TestMeasurements(t *testing.T) {
 		{"pan-drawings", map[string]float64{"frames": 3, "visible": 1250}, map[string]float64{"drawings": 200}},
 		{"idle-drawings", nil, map[string]float64{"seconds": 2.5, "drawings": 200}},
 		{"memory-drawings", nil, map[string]float64{"seconds": 2.5, "drawings": 1000}},
+		// Stage 3's grids: four charts with one of them panning, and 16 loading and then idle. A quarter of the
+		// page holds about 700 of the 1,280 bars that the pan asks for, at the closest spacing.
+		{"pan-grid", map[string]float64{"frames": 3, "visible": 600}, map[string]float64{"charts": 4}},
+		{"load-grid", map[string]float64{"lastChartMs": 0}, map[string]float64{"charts": 16}},
+		{"idle-grid", nil, map[string]float64{"seconds": 2.5, "charts": 16}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			result, paths := measure(t, tc.mode, srv)
@@ -176,11 +181,20 @@ func TestMeasurements(t *testing.T) {
 				t.Errorf("%v frames without input", n)
 			}
 			loaded := false
+			// A grid's charts have 3,000 bars each, and each its own slice of the fixture (webbench).
+			n, _ := result["charts"].(float64)
+			charts, slices := int(n), map[string]bool{}
 			for _, p := range paths {
-				loaded = loaded || p == "GET /api/candles?limit=50000&symbol=BINANCE%3ABTCUSDT&tf=1h"
+				loaded = loaded || p == "GET /api/candles?limit=50000&symbol=BINANCE%3ABTCUSDT&tf=1h" && charts == 0
+				if rest, ok := strings.CutPrefix(p, "GET /api/candles?limit=3000&symbol=BINANCE%3ABTCUSDT"); ok && charts > 0 {
+					slices[rest] = true
+				}
 				if !strings.HasPrefix(p, "GET ") && p != "POST /api/indicators/compute" || strings.Contains(p, "quotes") {
 					t.Errorf("the server was asked %s", p)
 				}
+			}
+			if charts > 0 {
+				loaded = len(slices) == charts
 			}
 			if !loaded {
 				t.Errorf("the chart's bars weren't asked for: %q", paths)

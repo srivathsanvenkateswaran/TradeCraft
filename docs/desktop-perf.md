@@ -344,7 +344,7 @@ that ends a quarter of 3,000 bars before the one before it (`fixtureData`, "DEMO
 stay still. Crosshair sync is on in that layout (its default), so the idle run has it on; the pointer over one chart is timed by the shell's
 `TestGridOpBuildBudget` in a test window, which CI's perf job runs, and `TestASyncedCrosshairRebuildsNoBody` shows that the
 synced crosshair builds no chart's body. A click with time sync on is covered by `TestTimeSyncBuildsEachBodyOncePerFrame`
-(each of 16 charts builds its body at most once in the frame after the click); its frame time (12 ms, P) wasn't measured in a window, since `perf.sh` has no scripted click. Stage 3's PR 12, which checks the limits, measures it. Panning one of 16 charts under date range sync is covered the same way by `TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame`.
+(each of 16 charts builds its body at most once in the frame after the click), by `TestTimeSyncClickOpBuildBudget` in CI's perf job (the op build of a click's frames), and in the window by `perf.sh grid`'s third run, below. Panning one of 16 charts under date range sync is covered the same way by `TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame`.
 
 Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 0eabd3bf, with `caffeinate -di cmd/tradecraft-desktop/perf.sh grid`:
 
@@ -531,6 +531,44 @@ Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 62905745, wit
 
 Both are inside the overview's bounds (no frame but the clock's while idle; panning frame p99 at most 8 ms).
 
+### Stage 3: a click with time sync on
+
+`perf.sh grid` runs the window as `-shell -fixture … -grid 16c4 -sync-click`: the layout has time sync on, and its
+charts the same stretch of time (each ends 75 bars before the one before it, `DEMO~k/40`, so that a click's moment
+is on every chart; with the quarter slices of the other runs the oldest and the newest share no hour). Once every
+chart shows its bars, the window clicks the last chart in every other frame for 10 s, at two places in turn
+(`Shell.ClickForTime`), and each click moves the other 15. `TestTimeSyncClickOpBuildBudget` does the same in a test
+window without a GPU.
+
+Measured on 2026-12-16 between 00:31 and 00:35 IST on the reference Mac at commit d68dac86 and 701bc497, **at a load
+average of 5 to 11** from other agents' builds and tests:
+
+| Run | Clicks | Build p50, p99 | Frame p50, p99 | Bound |
+| --- | --- | ---: | ---: | --- |
+| `TestTimeSyncClickOpBuildBudget`, 200 clicks, op build only | 1.00 body builds per chart and click | 1.10, 1.54 ms (the moving frames) | - | 12 ms (CI 24) |
+| `perf.sh grid`, 16 charts, a click in every other frame | 293, 1.00 body builds per chart and click | -, 4.23 ms | -, **24.58 ms** | frame p99 12 ms (P) |
+| The same, run alone | 301 | 2.38, 3.55 ms | 14.40, **18.13 ms**; the moving frames 15.17, 18.36 ms | |
+| The same with the pointer only, no click (`-sync-hover`; measured with a trial build of it before the flag was added) | 0 body builds | 1.65, 2.69 ms | 12.57, **17.66 ms** | the pointer over one of 16: frame p99 8 ms |
+
+Measured again on 2026-12-16 at 01:03 to 01:05 IST at commit 9d503f09, with `caffeinate -di cmd/tradecraft-desktop/perf.sh grid`,
+at a load average of 2.8 to 4.0:
+
+| Run | Most bars in view | Build p99 | Frame p99 | fps | Peak footprint, MB | Footprint, MB | Idle over 10 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts of 3,000 bars, idle | - | - | - | - | - | 116 at 20 s, 116 at 29 s | 0.32 ms, 0 frames |
+| Shell, 16 charts, panning one with 1,280 bars | 276 | 1.25 ms | 6.11 ms | 60.0 | 231 | - | - |
+| Shell, 16 charts, time sync, a click in every other frame | 300 clicks, 1.00 body builds per chart and click | 1.73 ms | **8.18 ms** | - | 247 | - | - |
+| Shell, 16 charts, the pointer moving over one, no click | 301 moves, 0.00 body builds | 1.40 ms | **7.94 ms** | - | 244 | - | - |
+
+At that load both hold: the click's frames have 8.18 ms at p99 against 12 ms, and the pointer's 7.94 ms against
+8 ms, with little to spare. So the misses of the first runs were the load's. Where the time goes when the Mac is
+busy: a CPU profile of the click run at a load of 5 to 8 (10 s, 600 frames) has 2.0 s in Metal's `newBuffer` and
+2.2 s in `CFRelease` under Gio's `gpu.buildPath` and `opCache.frame`. Every frame makes new vertex buffers for the
+paths it hasn't drawn before and frees those of the frame before: with the crosshair synced, each of the 16 charts
+draws a new crosshair with its time label and its legend another bar's values, as new text. Keeping such paths from frame
+to frame is what "Stage 3: paths kept between frames" below did, after these runs; the runs above are of the window
+before it.
+
 ### Stage 3: paths kept between frames
 
 The window lays out every frame in full, and only the charts' bodies and legends were recorded into op lists
@@ -574,4 +612,22 @@ pointer run's profile after the change, Metal's buffer calls fell from about 2.2
 
 ### Stage 3: an inactive tab
 
-Not measured yet. The overview's bound is at most 40 MB over the window without it for an inactive tab with 4 charts (P). On 2026-12-15, when the tabs were built, the reference Mac's display was asleep and Gio can't open a window then, so the run is still to do: on a temp `-home` with `-port 0`, one window with a tab of 4 charts, read its footprint once it has loaded; add 4 more tabs of 4 charts each, show each once so that it loads, go back to the first, and read the footprint again after 20 s. A fifth of the difference is one inactive tab. What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). A hidden tab keeps its bars, so its charts cost what the table above gives a chart of 3,000 bars: about 133 MB for 16, some 8 MB each.
+`perf.sh tabs` runs the window as `-shell -fixture … -tabs 1` and `-tabs 5`: tabs of four charts, each chart on its own
+3,000 bars, each tab shown until its charts have their bars and then hidden, and the first shown again. It reads the
+footprint 20 s and 29 s after that. Four tabs are hidden in the second run, so a quarter of the difference is one.
+
+Measured on 2026-12-16 at 01:05 IST at commit 9d503f09, with `caffeinate -di cmd/tradecraft-desktop/perf.sh tabs`,
+at a load average of 3.2 to 4.2:
+
+| Run | Footprint, MB |
+| --- | ---: |
+| Shell, one tab of 4 charts | 93 at 20 s, 93 at 29 s |
+| Shell, 5 tabs of 4 charts, the first shown | 114 at 20 s, 114 at 29 s |
+
+Four hidden tabs add 21 MB, about 5.25 MB each, against the bound of 40 MB a tab (P). A first run at 00:29 at a
+load of 9 to 12 had 110 and 112 to 119 MB, still rising, and isn't to be used. The measured shell's charts are
+slices of one array of the fixture's bars, which the shell copies only when it changes them, so a hidden tab here
+doesn't pay for its own bars; a tab on the network would, about 0.6 MB for 12,000 bars, and is still far within the
+bound.
+
+What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). The estimate written before `-tabs` existed, some 8 MB a hidden tab from the footprint of 16 charts, is replaced by the run above.

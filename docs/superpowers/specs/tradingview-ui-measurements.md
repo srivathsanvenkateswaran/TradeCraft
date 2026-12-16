@@ -3411,6 +3411,20 @@ The window page `app/window/index.html` and the tab menu page; one tab. Replaces
 | A tab's price in a replay | the replay's last bar's close, with no change, one step behind the chart while playing | the change would have to be read from the day before the cut, which a tab doesn't load |
 | Layouts dialog, the sort button's mark | an arrow with three lines, drawn here | no icon is copied |
 
+## 36. Stage 3 beside tradingview.com and TradingView Desktop (stage 3's PR 12, 2026-12-15)
+
+Stage 3's last pull request was to put every screen the stage touched beside TradingView in both themes at
+1280 × 800. What could be compared was compared before it: tradingview.com as a visitor in section 31, the help
+pages for what only a paid plan shows in section 33, and TradingView Desktop signed in to the owner's free account
+in section 35, whose pass changed the Save button, the Manage layouts menu, the Layouts and rename dialogs, the
+replay toolbar and the tab strip (pull request #77). 35.6 lists what stays different on purpose.
+
+PR 12 itself compared nothing new. Its worker was not to use the owner's account or TradingView Desktop, and what is
+left to see needs one of them or a paid plan: the Layout setup menu and the grids beyond one chart, the active
+chart's frame and the splitters, a synced crosshair, the Compare dialog on a chart with three compares, replay's
+start menu and lists, the templates' menus and dialogs, the Style tab, the light theme of every one of these, and
+the rest under "Not seen" below. Until somebody looks, the overview's proposals (P) stand for them.
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.

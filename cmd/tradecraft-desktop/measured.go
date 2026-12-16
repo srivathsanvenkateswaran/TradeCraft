@@ -71,6 +71,8 @@ func parseIndicators(s string) ([]measuredIndicator, error) {
 //
 // A symbol with a slice number after the fixture's, "DEMO~3", has bars that end that many times a quarter of
 // the limit earlier: the charts of a grid (-grid) each have their own bars, as charts of their own symbols do.
+// "DEMO~3/40" ends three fortieths of the limit earlier: the charts of -sync-click, which a click's moment
+// has to be on.
 type fixtureData struct {
 	bars []series.Candle
 }
@@ -82,8 +84,13 @@ func (f fixtureData) Candles(_ context.Context, symbol, tf string, limit int) (s
 	}
 	end := len(f.bars)
 	if _, k, ok := strings.Cut(symbol, "~"); ok {
-		if i, err := strconv.Atoi(k); err == nil && i > 0 {
-			end = max(min(limit, end), end-i*limit/4)
+		k, parts, hasParts := strings.Cut(k, "/")
+		n := 4
+		if hasParts {
+			n, _ = strconv.Atoi(parts)
+		}
+		if i, err := strconv.Atoi(k); err == nil && i > 0 && n > 0 {
+			end = max(min(limit, end), end-i*limit/n)
 		}
 	}
 	n := min(limit, end)
@@ -114,11 +121,16 @@ func (fixtureData) Live(string, string, string, func(live.Update)) shell.Feed { 
 
 // measuredShell is the shell that -shell opens, and the temp folder its state is in.
 type measuredShell struct {
-	replay *replayBench // -replay's, nil without it
-	dir    string
-	state  *state.Store
-	shell  *shell.Shell
-	view   atomic.Uintptr // the window's view, for visible.Visible
+	replay    *replayBench    // -replay's, nil without it
+	syncClick *syncClickBench // -sync-click's, nil without it
+	tabs      *tabsBench      // -tabs', nil without it
+	dir       string
+	state     *state.Store
+	shell     *shell.Shell   // the one shown
+	view      atomic.Uintptr // the window's view, for visible.Visible
+	// newShell makes a shell on the measured state, bound to a layout's id ("" for the open layout's).
+	newShell func(layoutID string) *shell.Shell
+	wake     func() // the window's Invalidate
 }
 
 // openMeasured reads the fixture, writes the state that the flags say into a new temp folder and opens the
@@ -136,9 +148,12 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &measuredShell{dir: dir}
+	m := &measuredShell{dir: dir, wake: wake}
 	if o.replay > 0 {
 		m.replay = &replayBench{speed: o.replay}
+	}
+	if o.syncClick {
+		m.syncClick = &syncClickBench{wake: wake, hoverOnly: o.syncHover}
 	}
 	if err := os.WriteFile(filepath.Join(dir, state.File), b, 0o644); err != nil {
 		os.RemoveAll(dir)
@@ -148,11 +163,20 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	m.shell = shell.New(shell.Config{
-		State: m.state, Data: fixtureData{bars}, GOOS: runtime.GOOS, Now: time.Now, Wake: wake,
-		Visible: func() bool { return visible.Visible(m.view.Load()) },
-		DataDir: dir,
-	})
+	m.newShell = func(layoutID string) *shell.Shell {
+		return shell.New(shell.Config{
+			State: m.state, Data: fixtureData{bars}, GOOS: runtime.GOOS, Now: time.Now, Wake: wake,
+			Visible: func() bool { return visible.Visible(m.view.Load()) },
+			DataDir: dir, LayoutID: layoutID,
+		})
+	}
+	if o.tabs > 0 {
+		m.tabs = &tabsBench{shells: make([]*shell.Shell, o.tabs)}
+		m.tabs.shells[0] = m.newShell(tabLayoutID(0))
+		m.shell = m.tabs.shells[0]
+		return m, nil
+	}
+	m.shell = m.newShell("")
 	return m, nil
 }
 
@@ -192,6 +216,32 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 		st["layout"], st["panes"] = state.BrowserGrid(o.grid), panes // the top-level key has the browser's id
 		st["settings"].(map[string]any)["bars"] = 3000
 	}
+	if o.syncClick { // -sync-click: the charts on the same stretch of time, and the layout's time synced
+		panes := st["panes"].([]any)
+		for i := 1; i < len(panes); i++ {
+			panes[i].(map[string]any)["symbol"] = fixture.Symbol + "~" + strconv.Itoa(i) + "/40"
+		}
+		st["layoutId"] = "perf"
+		st["layouts"] = map[string]any{"perf": map[string]any{
+			"layout": o.grid, "panes": panes, "active": 0, "sync": map[string]any{"time": true},
+		}}
+	}
+	if o.tabs > 0 { // -tabs: a layout of four charts for each tab, each chart on its own slice
+		layouts := map[string]any{}
+		for t := range o.tabs {
+			panes := make([]any, 4)
+			for i := range panes {
+				sym := fixture.Symbol
+				if k := 4*t + i; k > 0 {
+					sym += "~" + strconv.Itoa(k)
+				}
+				panes[i] = map[string]any{"symbol": sym, "tf": fixture.Tf, "type": o.typ.ID(), "indicators": inds}
+			}
+			layouts[tabLayoutID(t)] = map[string]any{"name": "Tab " + strconv.Itoa(t+1), "layout": "4", "panes": panes, "active": 0}
+		}
+		st["layoutId"], st["layouts"] = tabLayoutID(0), layouts
+		st["settings"].(map[string]any)["bars"] = 3000
+	}
 	if o.replay > 0 { // -replay: the open layout has a replay of all its charts, which the shell resumes paused
 		grid := "s"
 		if o.grid != "" {
@@ -208,7 +258,7 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 		st["drawings"] = map[string]any{fixture.Symbol: bench.Drawings(bars, o.drawings)}
 	}
 	b, err := json.Marshal(st)
-	if err != nil || o.replay == 0 {
+	if err != nil || st["layouts"] == nil {
 		return b, err
 	}
 	// With layouts the top-level keys are the open layout's mirror, as the store derives it.
@@ -224,9 +274,17 @@ func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 // every chart's own slice, so that each asks for its window and pages as a replay into the past does.
 const measuredReplayBack = 20000
 
-// close stops the shell, then the state, and removes the temp folder.
+// close stops the shells, then the state, and removes the temp folder.
 func (m *measuredShell) close() error {
-	m.shell.Close()
+	if m.tabs != nil {
+		for _, sh := range m.tabs.shells {
+			if sh != nil {
+				sh.Close()
+			}
+		}
+	} else {
+		m.shell.Close()
+	}
 	err := m.state.Close()
 	return errors.Join(err, os.RemoveAll(m.dir))
 }
@@ -288,15 +346,23 @@ func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 			if name, ok := modeName(mode); ok {
 				m.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
 			}
+			if m.tabs.beforeFrame(m) { // -tabs shows each tab in turn, and then the first
+				fmt.Println("BENCH tabs ready")
+				time.AfterFunc(tabsHold, func() { // perf.sh reads the footprint meanwhile
+					end.Store(true)
+					w.Invalidate()
+				})
+			}
 			gtx := app.NewContext(&ops, e)
-			m.replay.beforeFrame(m.shell) // -replay plays once the charts show
+			m.replay.beforeFrame(m.shell)    // -replay plays once the charts show
+			m.syncClick.beforeFrame(m.shell) // -sync-click clicks once they show
 			benching := d.step(m.shell)
 			d.hover(m.shell, gtx)
 			m.shell.Layout(gtx)
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			d.frameDone(m.shell, build, time.Since(t0), benching)
-			if m.replay.frameDone(m.shell, build, time.Since(t0)) {
+			if m.replay.frameDone(m.shell, build, time.Since(t0)) || m.syncClick.frameDone(m.shell, build, time.Since(t0)) {
 				return nil // measured: the window ends
 			}
 			left.giveBack(m.shell)

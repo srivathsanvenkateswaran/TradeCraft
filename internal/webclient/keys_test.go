@@ -383,3 +383,82 @@ func TestComposingKeysAreNotShortcuts(t *testing.T) {
 		}
 	}
 }
+
+// ⌘S saves the layout (measurements 31.7), so the browser doesn't save the page: Ctrl+S where the system isn't a
+// Mac. With a field of the app focused the app does nothing with it, and the browser's dialog stays shut too.
+func TestCmdSIsTheLayoutsInThePage(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		in              Key
+		key             string
+		forward, cancel bool
+	}{
+		{"⌘S", Key{Key: "s", Code: "KeyS", Meta: true, Mac: true}, "s", true, true},
+		{"Ctrl+S", Key{Key: "s", Code: "KeyS", Ctrl: true}, "s", true, true},
+		{"Ctrl+S held", Key{Key: "s", Code: "KeyS", Ctrl: true, Repeat: true}, "s", true, true},
+		{"⌘S with a Cyrillic letter", Key{Key: "ы", Code: "KeyS", Meta: true, Mac: true}, "s", true, true},
+		{"⌘S in a field", Key{Key: "s", Code: "KeyS", Meta: true, Mac: true, OnTextArea: true}, "", false, true},
+		{"Ctrl+S in a field", Key{Key: "s", Code: "KeyS", Ctrl: true, OnTextArea: true}, "", false, true},
+		// The other system's form isn't the app's.
+		{"Ctrl+S on a Mac", Key{Key: "s", Code: "KeyS", Ctrl: true, Mac: true}, "", false, false},
+		{"the Windows key with S", Key{Key: "s", Code: "KeyS", Meta: true}, "", false, false},
+		{"⇧⌘S", Key{Key: "S", Code: "KeyS", Meta: true, Shift: true, Mac: true}, "", false, false},
+		{"⌘S while an input method works", Key{Key: "s", Code: "KeyS", Meta: true, Mac: true, Composing: true}, "", false, false},
+	} {
+		if key, forward, cancel := Forward(c.in); key != c.key || forward != c.forward || cancel != c.cancel {
+			t.Errorf("%s: %q %v %v, want %q %v %v", c.name, key, forward, cancel, c.key, c.forward, c.cancel)
+		}
+	}
+	// A Mac's browser sends no release of S while ⌘ is down, so ⌘'s is what ends the press, under the name that
+	// Gio has for it in a page.
+	if key, forward, cancel := Forward(Key{Key: "Meta", Code: "MetaLeft", Mac: true}); key != "OS" || !forward || cancel {
+		t.Errorf("⌘'s release: %q %v %v", key, forward, cancel)
+	}
+}
+
+// "." opens the Load layout dialog, and tradingview.com cancels it (measurements 26). A layout that has the dot
+// with Shift, as the French one, types it all the same, so the app gets it without Shift.
+func TestDotOpensLoadInThePage(t *testing.T) {
+	for _, in := range []Key{{Key: ".", Code: "Period"}, {Key: ".", Code: "Comma", Shift: true}} {
+		if key, forward, cancel := Forward(in); key != "." || !forward || !cancel || ForwardShift(key, in.Shift) {
+			t.Errorf("%+v: %q %v %v, with Shift %v", in, key, forward, cancel, ForwardShift(key, in.Shift))
+		}
+	}
+	if _, forward, cancel := Forward(Key{Key: ".", Code: "Period", Repeat: true}); forward || !cancel {
+		t.Errorf("a dot that repeats: %v %v", forward, cancel)
+	}
+	if _, forward, cancel := Forward(Key{Key: ".", Code: "Period", OnTextArea: true}); forward || cancel {
+		t.Errorf("a dot in a field: %v %v", forward, cancel)
+	}
+}
+
+// ⌥↵ maximizes the active chart.
+func TestOptionEnterMaximizesInThePage(t *testing.T) {
+	for _, in := range []Key{
+		{Key: "Enter", Code: "Enter", Alt: true, Mac: true},
+		{Key: "Enter", Code: "Enter", Alt: true},
+		{Key: "Enter", Code: "NumpadEnter", Alt: true},
+	} {
+		if key, forward, cancel := Forward(in); key != "Enter" || !forward || !cancel {
+			t.Errorf("%+v: %q %v %v", in, key, forward, cancel)
+		}
+	}
+	for _, in := range []Key{
+		{Key: "Enter", Code: "Enter", Alt: true, Shift: true},
+		{Key: "Enter", Code: "Enter", Alt: true, OnTextArea: true},
+	} {
+		if key, forward, cancel := Forward(in); forward || cancel {
+			t.Errorf("%+v: %q %v %v", in, key, forward, cancel)
+		}
+	}
+}
+
+// ⇧↓ plays and pauses the replay, ⇧→ steps it.
+func TestTheReplayKeysInThePage(t *testing.T) {
+	for _, name := range []string{"ArrowDown", "ArrowRight"} {
+		key, forward, cancel := Forward(Key{Key: name, Code: name, Shift: true})
+		if key != name || !forward || !cancel || !ForwardShift(key, true) {
+			t.Errorf("⇧%s: %q %v %v, with Shift %v", name, key, forward, cancel, ForwardShift(key, true))
+		}
+	}
+}

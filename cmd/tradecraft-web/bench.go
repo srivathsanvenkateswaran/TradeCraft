@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall/js"
@@ -47,7 +48,17 @@ var benches = map[string]string{
 	"pan-drawings":    "",
 	"idle-drawings":   "",
 	"memory-drawings": "",
+	// Stage 3's grids, as gridOf has them: each chart on its own 3,000 bars of the fixture (webbench's "~k").
+	"pan-grid":  "",
+	"load-grid": "",
+	"idle-grid": "",
 }
+
+// gridOf is the grid of the measurements that have several charts: the browser's id of it, and how many.
+var gridOf = map[string]struct {
+	id     string
+	charts int
+}{"pan-grid": {"4", 4}, "load-grid": {"16", 16}, "idle-grid": {"16", 16}}
 
 // drawingsOf is how many generated drawings the measurements that have some put on the chart.
 var drawingsOf = map[string]int{"pan-drawings": 200, "idle-drawings": 200, "memory-drawings": 1000}
@@ -129,6 +140,8 @@ func (m *measurement) Do(ctx context.Context, r webclient.Request) (int, []byte,
 		return status, body, err
 	}
 	switch {
+	case path == "/api/state" && gridOf[m.mode].charts > 0:
+		body = m.gridState()
 	case path == "/api/state":
 		list := m.generated(ctx)
 		body = []byte(`{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","type":"candles","indicators":[` + benches[m.mode] +
@@ -176,13 +189,20 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 	if m.started || !sh.Loaded() || len(bars) > 0 && m.mode != "load" && !sh.Settled() {
 		return
 	}
+	charts := gridOf[m.mode].charts
+	if shown, n := sh.ChartsShown(); charts > 0 && len(bars) > 0 && (n != charts || shown < n) {
+		return // a grid is measured once every chart shows its bars
+	}
 	m.started = true
 	switch {
 	case len(bars) == 0:
 		m.tell(map[string]any{"error": "the chart didn't load, so there is nothing to measure"})
 	case m.mode == "load":
 		m.tellLoad(len(bars))
-	case m.mode == "idle" || m.mode == "idle-drawings" || m.mode == "memory-drawings":
+	case m.mode == "load-grid":
+		// From the time origin of the page, as boot.js's first-chart mark is.
+		m.tell(map[string]any{"bars": len(bars), "lastChartMs": float(js.Global().Get("performance").Call("now"))})
+	case m.mode == "idle" || m.mode == "idle-drawings" || m.mode == "memory-drawings" || m.mode == "idle-grid":
 		go m.idle()
 	case m.mode == "decode":
 		go m.decodes(len(bars))
@@ -194,6 +214,25 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 		m.pan.Start(now)
 		time.AfterFunc(10*time.Millisecond, m.wake) // not here: see step
 	}
+}
+
+// gridState is the state of a grid measurement: gridOf's charts of BINANCE:BTCUSDT on 1h, each on its own
+// 3,000 bars, the first on the fixture's last ones.
+func (m *measurement) gridState() []byte {
+	g := gridOf[m.mode]
+	panes := make([]map[string]any, g.charts)
+	for i := range panes {
+		sym := "BINANCE:BTCUSDT"
+		if i > 0 {
+			sym += "~" + strconv.Itoa(i)
+		}
+		panes[i] = map[string]any{"symbol": sym, "tf": "1h", "type": "candles", "indicators": []any{}}
+	}
+	b, _ := json.Marshal(map[string]any{
+		"layout": g.id, "panes": panes, "active": 0,
+		"settings": map[string]any{"theme": "dark", "volume": true, "bars": 3000},
+	})
+	return b
 }
 
 // generated is the state's "drawings" member for a measurement that has drawings, with a comma before it,
@@ -326,6 +365,9 @@ func (m *measurement) tell(result map[string]any) {
 	result["bench"] = m.mode
 	if n := drawingsOf[m.mode]; n > 0 {
 		result["drawings"] = n
+	}
+	if g := gridOf[m.mode]; g.charts > 0 {
+		result["charts"] = g.charts
 	}
 	result["window"] = fmt.Sprintf("%vx%v@%v", float(window.Get("innerWidth")), float(window.Get("innerHeight")), pixelRatio())
 	result["clockMs"] = clockStep().Seconds() * 1000

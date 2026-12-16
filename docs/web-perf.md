@@ -212,6 +212,9 @@ program is in step 1's output. The other results are read in step 4.
 | `/app?bench=pan-drawings` | panning candles with 1,280 bars in view and 200 generated drawings, all 17 tools in turn | 10 s |
 | `/app?bench=idle-drawings` | the frames of a page that nobody touches, with the same 200 drawings | 15 s |
 | `/app?bench=memory-drawings` | the same idle page with 1,000 drawings: read `memoryMB` | 15 s |
+| `/app?bench=pan-grid` | panning one of four charts, each on its own 3,000 bars, with 1,280 bars asked for (a quarter of the page holds about 715) | 10 s |
+| `/app?bench=load-grid` | 16 charts: `lastChartMs`, from the start of the navigation to the frame in which the last of them shows its bars | 2 s |
+| `/app?bench=idle-grid` | the frames of 16 idle charts | 15 s |
 
    A result with `"hidden":true` doesn't count: the tab couldn't be seen for a while.
 
@@ -306,3 +309,28 @@ Recorded, without a limit:
 
 The first visit's first run took 351 ms; the program is 532,605 bytes larger than at 2942a00, from what stage 2
 added to the page.
+
+## Stage 3: a grid of charts
+
+The page's grid measurements give each chart its own 3,000 bars of the fixture: webbench ends a symbol with `~k`
+after it k quarters of 3,000 bars before the fixture's end, whatever a request's limit, so that a live poll stays in the slice.
+
+2026-12-16, 01:06 to 01:08 IST, at commit 9d503f09, on the reference Mac at a load average of 3.2 to 3.9. Chrome 159
+was driven by Playwright 1.66 headless (`channel: "chrome"`, a temporary profile), 1280 × 800 at 2×, with webbench on
+port 3795. In the same setup one chart's `pan` made 60.1 fps and the cached first chart took 391 ms (252 ms headed,
+in the run at the top). A first run at 00:36 at a load of 7.6 to 10.4 had 52.1 fps for `pan-grid`, 54.4 for `pan`
+and 1,202 ms for `load-grid`; it isn't to be used.
+
+| | Limit in Chrome | Chrome 159, headless |
+| --- | --- | ---: |
+| The page's program with gzip (`build.json`, Go 1.27.5) | 8,000,000 bytes; stage 3 adds at most 300 KB (P) | **6,527,972 bytes, 580,168 over stage 2's end** |
+| Panning one of 4 charts (`pan-grid`), median of five | 55 fps | 60.1 fps |
+| The same: build p99, frame p99 | | 3.4, 8.9 ms |
+| 16 charts, cached, until the last shows its bars (`load-grid`), median of five after three | | 533 ms (one chart's first chart: 391 ms) |
+| 16 charts idle for 10 s (`idle-grid`), three runs at 00:38, load 9 | 0 frames | 0, 0, 1 (the clock's minute) |
+| WebAssembly memory with 16 charts | | 38 to 59 MB |
+
+The size misses its proposed bound. Stage 2's last commit, c51c7906, built with the same Go, is 5,947,804 bytes,
+so stage 3 adds 580,168. The growth is the stage's own code that the page carries as the window does: about 16,900
+lines of Go more in the shell, the chart, the icons, the state, the layouts and replay packages, at about the rate
+of stage 2's 537 KB for 18,800 lines. Nothing else in the page grew.
