@@ -22,23 +22,26 @@ import (
 	"tradecraft/internal/market"
 )
 
-// An event's card (measurements 32.7): a card 308 wide above the mark, with a section for each kind of the
-// mark's events. Each section has its title, 18/24 at 600, and rows of a label and a value 14/22 with the
-// values at 132 from the labels; section labels are 11/16 muted. Earnings & Revenue has Date and Period
-// Ending, then EARNINGS and REVENUE each with Reported, Estimate and Surprise (the amount and the percent, in
-// the up or down colour at 700); Dividends has Ex-dividend date and Amount; Latest updates has the headlines,
-// each opening its publisher's page. A row is highlighted only under the pointer, and only a row that does
-// something is.
+// An event's card (measurements 32.7 and 48): a card 300 wide above the mark, with corners of 10 and a stripe
+// of 4 at its left in the mark's colour, 16 of room inside it. It has a section for each kind of the mark's
+// events. Each section has its title, 18/24 at 600, and rows of a label and a value 14/22 with the values at
+// 132 from the labels; section labels are 11/16 muted. Earnings & Revenue has Date ("Mon 02 Nov '26") and
+// Period Ending ("Sep '26"), then EARNINGS and REVENUE each with Reported, Estimate and Surprise (the amount
+// and the percent, "0.111 (5.56%)", name and figures in the up or down colour at 700); Dividends has
+// Ex-dividend date and Amount; Latest updates has the headlines, each opening its publisher's page. A row is
+// highlighted only under the pointer, and only a row that does something is.
 //
-// Beside tradingview.com (P): no kind's icon before the title, no "Earnings call", no Standardized EPS, no
-// "See all … earnings" and no key facts (no source has them); a split has Date and Ratio, an economic event its
-// title over Date, Actual, Forecast and Prior (neither was seen); and our "Add alert on EPS…" and "Add alert on
-// revenue…" (34.3) end an earnings card, in the accent colour.
+// Beside tradingview.com: no kind's icon before the title (its art), no "Earnings call", no Standardized EPS,
+// no "See all … earnings", no dividend's Payment date and no key facts (no source has them); a split has Date
+// and Ratio, an economic event its title over Date, Actual, Forecast and Prior (neither was seen); and our
+// "Add alert on EPS…" and "Add alert on revenue…" (34.3) end an earnings card, in the accent colour.
 
-// The card's lengths in dp: 32.7 where measured, (P) where not.
+// The card's lengths in dp: 32.7 and 48 where measured, (P) where not.
 const (
-	evCardWidth   = 308
-	evCardPad     = 16 // (P)
+	evCardWidth   = 300
+	evCardRadius  = 10
+	evCardStripe  = 4
+	evCardPad     = 16
 	evCardTitle   = 24 // 18/24
 	evCardLine    = 22 // 14/22
 	evCardSection = 16 // 11/16
@@ -77,6 +80,7 @@ type evCard struct {
 	rows   []evCardRow
 	clicks []widget.Clickable
 	events []chart.TimeEvent // the mark's
+	stripe color.NRGBA       // the first of them's colour, at the card's left edge
 	picked int               // a row clicked and not yet taken, or -1
 }
 
@@ -155,11 +159,12 @@ func (s *Shell) evSurprise(actual, estimate *float64, amount func(float64) strin
 	if !evKnown(actual) || !evKnown(estimate) {
 		return row
 	}
+	// tradingview.com writes a beat without a plus, "0.111 (5.56%)" (48); a miss has its minus.
 	d := *actual - *estimate
-	row.value = evSigned(d, amount)
+	row.value = strings.TrimPrefix(evSigned(d, amount), "+")
 	if *estimate != 0 {
 		pct, _ := pages.Percent(d / math.Abs(*estimate) * 100)
-		row.value += " (" + pct + ")"
+		row.value += " (" + strings.TrimPrefix(pct, "+") + ")"
 	}
 	row.strong = true
 	row.col = s.th.Up
@@ -167,6 +172,15 @@ func (s *Shell) evSurprise(actual, estimate *float64, amount func(float64) strin
 		row.col = s.th.Down
 	}
 	return row
+}
+
+// evPeriod is a period's month as the card writes it, "Sep '26" for the sources' "Sep 2026"; anything else
+// as it came.
+func evPeriod(p string) string {
+	if t, err := time.Parse("Jan 2006", p); err == nil {
+		return t.Format("Jan '06")
+	}
+	return p
 }
 
 // evKnown is whether v is a figure.
@@ -203,7 +217,7 @@ func (s *Shell) cardRows(sl *slot, events []market.ChartEvent) []evCardRow {
 		if evDay(e.Kind) { // a date at 00:00 UTC: west of UTC it would read as the day before
 			at = at.UTC()
 		}
-		date := at.Format("Jan 2, 2006")
+		date := at.Format("Mon 02 Jan '06")
 		field := func(label, value string) evCardRow { return evCardRow{kind: evRowField, label: label, value: value} }
 		switch e.Kind {
 		case market.HeadlineEvent:
@@ -214,7 +228,7 @@ func (s *Shell) cardRows(sl *slot, events []market.ChartEvent) []evCardRow {
 		case market.EarningsEvent:
 			add(field("Date", date))
 			if e.Period != "" {
-				add(field("Period Ending", e.Period))
+				add(field("Period Ending", evPeriod(e.Period)))
 			}
 			add(evCardRow{kind: evRowSection, label: "EARNINGS"}, field("Reported", evFigure(e.EPSActual)), field("Estimate", evFigure(e.EPSEstimate)),
 				s.evSurprise(e.EPSActual, e.EPSEstimate, func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }))
@@ -266,12 +280,19 @@ func (k *evCard) layout(gtx layout.Context, th *kit.Theme) layout.Dimensions {
 		h += k.rows[i].height()
 	}
 	size := image.Pt(min(dp(evCardWidth), gtx.Constraints.Max.X), min(dp(unit.Dp(h)), gtx.Constraints.Max.Y))
-	kit.MenuCard(gtx, th, image.Rectangle{Max: size})
+	kit.MenuCardRounded(gtx, th, image.Rectangle{Max: size}, evCardRadius)
+	if k.stripe.A != 0 {
+		// The stripe: the card's left 4, inside its round corners.
+		round := clip.UniformRRect(image.Rectangle{Max: size}, dp(evCardRadius)).Push(gtx.Ops)
+		kit.Fill(gtx, image.Rect(0, 0, dp(evCardStripe), size.Y), 0, k.stripe)
+		round.Pop()
+	}
 	if len(k.clicks) < len(k.rows) {
 		k.clicks = make([]widget.Clickable, len(k.rows))
 	}
-	pad := dp(evCardPad)
-	inner := size.X - 2*pad
+	// The texts start 16 after the stripe and end 16 before the card's right edge.
+	pad, right := dp(evCardStripe+evCardPad), dp(evCardPad)
+	inner := size.X - pad - right
 	y := pad
 	text := func(g layout.Context, x, y, w int, s string, st kit.TextStyle, col color.NRGBA) {
 		defer op.Offset(image.Pt(x, y)).Push(g.Ops).Pop()
@@ -291,7 +312,7 @@ func (k *evCard) layout(gtx layout.Context, th *kit.Theme) layout.Dimensions {
 		case evRowSection:
 			text(gtx, pad, y+dp(evCardGap), inner, r.label, kit.Tiny, th.Muted)
 		case evRowLine:
-			kit.Fill(gtx, image.Rect(pad, y+dp(evCardGap), size.X-pad, y+dp(evCardGap)+max(1, dp(1))), 0, th.Border)
+			kit.Fill(gtx, image.Rect(pad, y+dp(evCardGap), size.X-right, y+dp(evCardGap)+max(1, dp(1))), 0, th.Border)
 		case evRowField, evRowName:
 			lh := th.Measure(gtx, "", kit.Roomy).Y
 			ty := y + (rh-lh)/2
@@ -299,20 +320,26 @@ func (k *evCard) layout(gtx layout.Context, th *kit.Theme) layout.Dimensions {
 				text(gtx, pad, ty, inner, r.label, kit.Heavy, th.Text)
 				break
 			}
-			text(gtx, pad, ty, dp(evCardValueX)-dp(8), r.label, kit.Roomy, th.Text)
 			col := r.col
 			if col.A == 0 {
 				col = th.Text
 			}
 			vx := pad + dp(evCardValueX)
 			if r.strong {
-				t := op.Offset(image.Pt(vx, y)).Push(gtx.Ops)
-				g := gtx
-				g.Constraints.Max.X = max(0, size.X-pad-vx)
-				th.Centred(g, r.value, 14, font.Bold, rh, col)
-				t.Pop()
+				// The name is in the figures' colour and weight, as tradingview.com's Surprise is.
+				for _, part := range [2]struct {
+					x, w int
+					s    string
+				}{{pad, dp(evCardValueX) - dp(8), r.label}, {vx, size.X - right - vx, r.value}} {
+					t := op.Offset(image.Pt(part.x, y)).Push(gtx.Ops)
+					g := gtx
+					g.Constraints.Max.X = max(0, part.w)
+					th.Centred(g, part.s, 14, font.Bold, rh, col)
+					t.Pop()
+				}
 			} else {
-				text(gtx, vx, ty, size.X-pad-vx, r.value, kit.Roomy, col)
+				text(gtx, pad, ty, dp(evCardValueX)-dp(8), r.label, kit.Roomy, th.Text)
+				text(gtx, vx, ty, size.X-right-vx, r.value, kit.Roomy, col)
 			}
 		case evRowHeadline, evRowLink:
 			t := op.Offset(image.Pt(dp(4), y)).Push(gtx.Ops)

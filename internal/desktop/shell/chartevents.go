@@ -432,6 +432,7 @@ func (c *chartEvents) openCard(s *Shell, sl *slot, evs []chart.TimeEvent, at ima
 	}
 	k := &c.card
 	k.rows, k.events, k.picked = rows, evs, -1
+	k.stripe = evs[0].Color // the card's left edge is its mark's colour
 	k.clicks = make([]widget.Clickable, len(rows))
 	th := s.th
 	k.popup = kit.Popup{At: at.Add(sl.rect.Min), Place: kit.Above, Gap: 4, Content: func(gtx layout.Context) layout.Dimensions { return k.layout(gtx, th) }}

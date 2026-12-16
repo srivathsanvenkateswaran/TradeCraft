@@ -254,14 +254,23 @@ func TestAnEarningsMarkOpensAnEarningsAlert(t *testing.T) {
 	ts := evShell(t, evChart, &evMarket{}, func(_ *fakeData, cfg *Config) { cfg.Alerts = fa })
 	beat := ts.evOf(t, 0, "earnings", 1)
 	rows := ts.evClick(t, 0, beat.ID)
-	day := time.Unix(evAt(-100*time.Hour), 0).UTC().Format("Jan 2, 2006")
-	want := []string{"Earnings & Revenue", "Date | " + day, "Period Ending | Dec 2025", "EARNINGS", "Reported | 2.31", "Estimate | 2.10",
-		"Surprise | +0.21 (+10.00%)", "REVENUE", "Reported | 124.3 B", "Estimate | 118.2 B", "Surprise | +6.1 B (+5.16%)",
+	// tradingview.com's card (measurements 48) writes a day as "Mon 02 Nov '26" and a period as "Sep '26", and
+	// a beat's surprise without a plus, "0.111 (5.56%)".
+	day := time.Unix(evAt(-100*time.Hour), 0).UTC().Format("Mon 02 Jan '06")
+	want := []string{"Earnings & Revenue", "Date | " + day, "Period Ending | Dec '25", "EARNINGS", "Reported | 2.31", "Estimate | 2.10",
+		"Surprise | 0.21 (10.00%)", "REVENUE", "Reported | 124.3 B", "Estimate | 118.2 B", "Surprise | 6.1 B (5.16%)",
 		"Add alert on EPS…", "Add alert on revenue…"}
 	if !slices.Equal(rows, want) {
 		t.Fatalf("the card is\n%q, want\n%q", rows, want)
 	}
 	c := &ts.newsOf().ev
+	// 300 wide, with a stripe of 4 at its left in the mark's colour.
+	if got := c.card.Rect().Dx(); got != 300 {
+		t.Errorf("the card is %d wide, want 300", got)
+	}
+	if c.card.stripe != beat.Color || beat.Color.A == 0 {
+		t.Errorf("the card's stripe is %v, the mark's colour %v", c.card.stripe, beat.Color)
+	}
 	for _, r := range c.card.rows {
 		if r.label == "Surprise" && r.col != ts.th.Up {
 			t.Errorf("a beat's surprise is %v, want the up colour", r.col)
@@ -285,7 +294,7 @@ func TestAnEarningsMarkOpensAnEarningsAlert(t *testing.T) {
 	d.dialog.Close(&ts.host)
 	ts.w.Frame()
 	rows = ts.evClick(t, 0, ts.evOf(t, 0, "dividend", 0).ID)
-	if want := []string{"Dividends", "Ex-dividend date | " + time.Unix(evAt(-70*time.Hour), 0).UTC().Format("Jan 2, 2006"), "Amount | 0.26"}; !slices.Equal(rows, want) {
+	if want := []string{"Dividends", "Ex-dividend date | " + time.Unix(evAt(-70*time.Hour), 0).UTC().Format("Mon 02 Jan '06"), "Amount | 0.26"}; !slices.Equal(rows, want) {
 		t.Errorf("the dividend's card is %q, want %q", rows, want)
 	}
 }
@@ -322,7 +331,7 @@ func TestADaysEventsCardHasItsDate(t *testing.T) {
 		t.Errorf("an earnings mark isn't a day's: %+v", e)
 	}
 	rows := ts.evClick(t, 0, ts.evOf(t, 0, "earnings", 0).ID)
-	if !slices.Contains(rows, "Date | Jan 4, 2026") {
+	if !slices.Contains(rows, "Date | Sun 04 Jan '26") {
 		t.Errorf("the Jan 4 report's card reads %q", rows)
 	}
 }
