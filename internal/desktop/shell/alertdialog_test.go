@@ -805,3 +805,12 @@ func TestACreatesAnswerClosesOnlyItsDialog(t *testing.T) {
 		t.Error("the first create's answer closed the second dialog")
 	}
 }
+
+// The alert dialog's market has no details and no news.
+func (figuresMarket) Details(context.Context, string) (market.Details, error) {
+	return market.Details{}, errNoAnswer
+}
+
+func (figuresMarket) News(context.Context, market.NewsQuery) (market.NewsPage, error) {
+	return market.NewsPage{}, errNoAnswer
+}
