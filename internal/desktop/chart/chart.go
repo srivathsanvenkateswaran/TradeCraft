@@ -276,6 +276,7 @@ type Chart struct {
 	pAxis     paneAxisState  // the indicator panes' axes (panedrag.go)
 	plines    priceLineState // the app's price lines (pricelines.go)
 
+	extras     legendExtras   // what the owners put in the legend's first row (legend_extras.go)
 	trades     tradeState     // the trade marks (trademarks.go)
 	timeEvents timeEventState // the events on the time scale (timeevents.go)
 }
