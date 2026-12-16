@@ -42,7 +42,7 @@ func TestNumbers(t *testing.T) {
 	}
 }
 
-// A statement's or a report's figure is written as tradingview.com's legend writes a volume (measurements 16:
+// A statement's or a report's figure is written as tradingview.com's legend writes a volume (measurements 29.1:
 // up to two decimals and a space before the letter, "37.18 K", "4.49 T"), and one under a thousand with two
 // decimals, as an EPS is.
 func TestMoney(t *testing.T) {

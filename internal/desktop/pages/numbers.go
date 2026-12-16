@@ -109,7 +109,7 @@ func Ticker(symbol string) string {
 }
 
 // Money is a figure of a statement, a report or a calendar as tradingview.com's legend writes a volume
-// (measurements 16): from a thousand up to two decimals, without a 0 at the end, and a space before K, M, B or
+// (measurements 29.1): from a thousand up to two decimals, without a 0 at the end, and a space before K, M, B or
 // T ("416.2 B", "37.18 K", "3.88 T"); under a thousand with two decimals, as an EPS is ("6.08"). A number that
 // rounds up to a thousand of its unit is written in the next one. A fall has U+2212, and no value is "—". (P)
 // for the statements and the calendars, whose figures weren't measured: Amount is the screener's shorter form.
