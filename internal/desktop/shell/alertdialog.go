@@ -280,7 +280,7 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 			continue
 		}
 		def, ok := s.indicatorDef(*ind.ID)
-		if !ok {
+		if _, kind := studyKindOf(*ind.ID); !ok || kind { // the alerts' checks compute only the library's studies
 			continue
 		}
 		name := names[*ind.UID]

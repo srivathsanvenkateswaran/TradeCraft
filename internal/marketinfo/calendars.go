@@ -350,6 +350,16 @@ func earnings(ctx context.Context, from, to time.Time) market.CalendarPage {
 						v := float64(*n)
 						row.EPSEstimate = &v
 					}
+					if e.MarketCap != nil {
+						v := float64(*e.MarketCap)
+						row.MarketCap = &v
+					}
+					switch e.When {
+					case "Before the open":
+						row.Hour = market.BeforeOpen
+					case "After the close":
+						row.Hour = market.AfterClose
+					}
 					out = append(out, row)
 				}
 				return out, nil

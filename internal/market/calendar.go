@@ -42,6 +42,10 @@ type CalendarRow struct {
 	Forecast string `json:"forecast,omitempty"`
 	Previous string `json:"previous,omitempty"`
 
+	// Hour is when in the day a company reports, where its source says: BeforeOpen or AfterClose.
+	Hour      ReportHour `json:"hour,omitempty"`
+	MarketCap *float64   `json:"marketCap,omitempty"` // the company's, in its currency
+
 	EPSEstimate     *float64 `json:"epsEstimate,omitempty"`
 	EPSActual       *float64 `json:"epsActual,omitempty"`
 	RevenueEstimate *float64 `json:"revenueEstimate,omitempty"`
@@ -54,6 +58,14 @@ type CalendarRow struct {
 	Price  string `json:"price,omitempty"`  // an IPO's range: "$17.00-19.00"
 	Shares string `json:"shares,omitempty"` // an IPO's offered shares
 }
+
+// ReportHour is when in the day earnings come out.
+type ReportHour string
+
+const (
+	BeforeOpen ReportHour = "before-open"
+	AfterClose ReportHour = "after-close"
+)
 
 // CalendarPage is a calendar's rows, the earliest first.
 type CalendarPage struct {

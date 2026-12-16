@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/market"
 	"tradecraft/internal/series"
 )
 
@@ -104,7 +105,7 @@ func finnhubNews(ctx context.Context, ticker string, from, to time.Time) ([]News
 func finnhubEarnings(ctx context.Context, from, to time.Time) ([]CalendarRow, error) {
 	var j struct {
 		EarningsCalendar []struct {
-			Date, Symbol                                           string
+			Date, Symbol, Hour                                     string
 			EpsActual, EpsEstimate, RevenueActual, RevenueEstimate *float64
 		}
 	}
@@ -114,8 +115,15 @@ func finnhubEarnings(ctx context.Context, from, to time.Time) ([]CalendarRow, er
 	var out []CalendarRow
 	for _, r := range j.EarningsCalendar {
 		if t, err := time.Parse("2006-01-02", r.Date); err == nil {
-			out = append(out, CalendarRow{Time: t, Country: "US", Symbol: "US:" + r.Symbol, EPSActual: r.EpsActual, EPSEstimate: r.EpsEstimate,
-				RevenueActual: r.RevenueActual, RevenueEstimate: r.RevenueEstimate})
+			row := CalendarRow{Time: t, Country: "US", Symbol: "US:" + r.Symbol, EPSActual: r.EpsActual, EPSEstimate: r.EpsEstimate,
+				RevenueActual: r.RevenueActual, RevenueEstimate: r.RevenueEstimate}
+			switch r.Hour { // "bmo", "amc", "dmh" (during the session, which says no more than none)
+			case "bmo":
+				row.Hour = market.BeforeOpen
+			case "amc":
+				row.Hour = market.AfterClose
+			}
+			out = append(out, row)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b CalendarRow) int { return a.Time.Compare(b.Time) })

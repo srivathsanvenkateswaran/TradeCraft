@@ -80,6 +80,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 		plot.Pop()
 	}
 	c.addPriceLineInput(gtx)
+	c.addTimeEventInput(gtx)
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.priceAxis)
 	if c.canStretchPrice() {
@@ -175,7 +176,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				break // the plus button's, a navigation button's or a line between panes (plusbutton.go)
 			}
 			// The app's price lines are over the drawings, and take a press on them first (pricelines.go).
-			if startsDrag(e) && c.priceLinePress(e.Position) {
+			if startsDrag(e) && (c.priceLinePress(e.Position) || c.timeEventPress(e.Position)) { // and an event's mark (timeevents.go)
 				c.pressTaken = true
 				break
 			}
@@ -212,7 +213,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.hover = e.Position
-			if c.priceLineRelease(e.Position) {
+			if c.priceLineRelease(e.Position) || c.timeEventRelease(e.Position) {
 				break
 			}
 			if c.drawRelease(e.Position, mods) {
@@ -233,6 +234,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.pick.pressed = false
 			c.drawCancel()
 			c.priceLineCancel()
+			c.timeEventCancel()
 			c.holdEnd()
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
