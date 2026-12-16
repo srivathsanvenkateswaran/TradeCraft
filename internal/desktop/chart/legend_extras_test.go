@@ -31,8 +31,8 @@ func drawnTextOf(t *testing.T, c *Chart, s string) image.Rectangle {
 	return image.Rectangle{}
 }
 
-// The marks go after the title, before the values, and the buttons after the values, each owner's in the order of
-// the owners' names whatever order they came in; a click on one reports its id. Without any the legend's
+// The marks go after the title, before the values, and the buttons on a line of their own under the values, each
+// owner's in the order of the owners' names whatever order they came in; a click on one reports its id. Without any the legend's
 // recording is the one it was before, byte for byte.
 func TestLegendExtrasAfterTheTitle(t *testing.T) {
 	c, m := legendMouse()
@@ -50,8 +50,8 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 	}
 
 	c.SetLegendExtras("trade", nil, []LegendButton{
-		{ID: "sell", Text: "101.50", Sub: "Sell", Fill: theme.Hex("#f23645")},
-		{ID: "buy", Text: "101.52", Sub: "Buy", Fill: theme.Hex("#2962ff")},
+		{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+		{ID: "buy", Text: "Buy", Sub: "101.52", Color: theme.Hex("#2962ff")},
 	})
 	c.SetLegendExtras("status", []LegendMark{{ID: "market", Text: "Open", Tip: "Market open", Color: theme.Hex("#089981")}}, nil)
 	c.SetLegendExtras("fresh", []LegendMark{{ID: "delayed", Text: "15 min delayed", Color: theme.Hex("#ff9800")}}, nil)
@@ -71,9 +71,23 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 			last = max(last, d.r.Max.X)
 		}
 	}
+	// TradingView Desktop's buttons (measurements 46.2): 4 under the values' line, 34 high, the first where the
+	// title's text starts, the next 8 after it.
 	sell, buy := extraHit(t, c, "sell"), extraHit(t, c, "buy")
-	if !(last <= sell.Min.X && sell.Max.X <= buy.Min.X) {
-		t.Errorf("the values end at %d, Sell is at %v and Buy at %v: want the buttons after the values, Sell first", last, sell, buy)
+	px := c.last.px
+	if sell.Min.Y != px(4+24+4) || sell.Dy() != px(34) || sell.Min.X != title.Min.X {
+		t.Errorf("Sell is at %v, the values' line at %v and the title at %v: want it 4 under the line, 34 high, at the title's left", sell, open, title)
+	}
+	if buy.Min.X != sell.Max.X+px(8) || buy.Min.Y != sell.Min.Y || buy.Dy() != sell.Dy() {
+		t.Errorf("Buy is at %v, Sell at %v: want Buy 8 after Sell on its line", buy, sell)
+	}
+	if last == 0 {
+		t.Error("no values were drawn")
+	}
+	// The price is over the name, which is in capitals.
+	price, name := drawnTextOf(t, c, "101.50"), drawnTextOf(t, c, "SELL")
+	if !(price.In(sell) && name.In(sell) && price.Max.Y <= name.Min.Y+px(1)) {
+		t.Errorf("the price is at %v and the name at %v in %v: want the price over the name", price, name, sell)
 	}
 
 	if r, ok := c.LegendExtra("market"); !ok || r != c.outRect(market) {
@@ -120,8 +134,8 @@ func TestLegendExtrasFitANarrowChart(t *testing.T) {
 		m := newMouse(c)
 		m.gtx.Constraints = layout.Exact(image.Pt(width, 500))
 		c.SetLegendExtras("trade", nil, []LegendButton{
-			{ID: "sell", Text: "101.50", Sub: "Sell", Fill: theme.Hex("#f23645")},
-			{ID: "buy", Text: "101.52", Sub: "Buy", Fill: theme.Hex("#2962ff")},
+			{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+			{ID: "buy", Text: "Buy", Sub: "101.52", Color: theme.Hex("#2962ff")},
 		})
 		c.SetLegendExtras("status", []LegendMark{{ID: "market", Text: "Open", Color: theme.Hex("#089981")},
 			{ID: "delayed", Text: "15 min delayed", Color: theme.Hex("#ff9800")}}, nil)
@@ -158,5 +172,27 @@ func TestTheSameTradeMarksBuildNoBody(t *testing.T) {
 	m.frame()
 	if c.BodyBuilds() == builds {
 		t.Error("other marks didn't build the body")
+	}
+}
+
+// The rows under the symbol's start 4 under the buttons, as TradingView Desktop's do (measurements 46.2), and
+// without buttons where they always did.
+func TestLegendRowsStartUnderTheButtons(t *testing.T) {
+	c, m := legendMouse(emaStudy(2000))
+	m.frame()
+	plain, ok := hitOf(c, actRow, "e1")
+	if !ok {
+		t.Fatal("the study has no row")
+	}
+	c.SetLegendExtras("trade", nil, []LegendButton{
+		{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+		{ID: "buy", Text: "Buy", Sub: "101.52", Color: theme.Hex("#2962ff")},
+	})
+	m.frame()
+	row, ok := hitOf(c, actRow, "e1")
+	sell := extraHit(t, c, "sell")
+	px := c.last.px
+	if !ok || row.Min.Y-plain.Min.Y != px(4+34+4) {
+		t.Errorf("the study's row is at %v with the buttons (Sell %v) and at %v without: want it %d lower", row, sell, plain, px(42))
 	}
 }

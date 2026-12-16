@@ -152,14 +152,11 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 
 	textX := x0 + f.px(legendPad)
 	hasMarks := c.extras.hasMarks()
-	// The owners' marks take their room from the title, which is cut short for them, and the buttons
-	// theirs from the values' line. Without either both are 0 and the row is as it always was.
-	mw, bw := 0, 0
+	// The owners' marks take their room from the title, which is cut short for them. The buttons have a line of
+	// their own under the values (legend_extras.go).
+	mw := 0
 	if hasMarks {
 		mw = c.legendMarksWidth(gtx, f)
-	}
-	if c.extras.hasButtons() {
-		bw = c.legendButtonsWidth(gtx, f)
 	}
 	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad)-mw)
 	title := c.partPiece(gtx, &titlePart)
@@ -187,9 +184,9 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	// Where the values are: beside the title, or under it.
 	x1 = min(x1, area.Max.X)
 	vx, vy, vh := head+f.px(legendValueGap), y, h
-	if len(values) > 0 && vx+width+bw > x1 {
+	if len(values) > 0 && vx+width > x1 {
 		vx, vy, vh = x0+f.px(legendValueGap), y+h, f.px(legendRowH+legendValuesH)-h
-		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx-bw)
+		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx)
 	}
 
 	box := image.Rect(x0, y, titleEnd, y+h)
@@ -233,12 +230,12 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 			x = vx + width
 		}
 	}
-	if c.extras.hasButtons() {
-		// After the values, on their line (legend_extras.go).
-		x = c.legendButtons(gtx, f, area, x, vy, vh)
-	}
 	if c.Loading {
 		c.loadingDots(gtx, f, x, vy+vh/2)
+	}
+	if c.extras.hasButtons() {
+		// On a line of their own under the values, from where the title's text starts (legend_extras.go).
+		return vy, c.legendButtons(gtx, f, area, textX, vy+vh)
 	}
 	return vy, vy + vh
 }
@@ -639,7 +636,7 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	// for a row under them, and the opened legend's control where a row leaves none under it. A line that ends
 	// too near the pane's edge for it has it higher up, beside the title.
 	fullEnd := f.bottom() + f.px(rowSlack)
-	lines, under := main[:2], f.px(legendX+legendRowH+legendValuesH)+1 // a pixel for rounding
+	lines, under := main[:2], f.px(legendX+legendRowH+legendValuesH)+c.legendButtonsHeight(f)+1 // a pixel for rounding
 	chipW := c.chipWidth(gtx, f, len(rows))
 	control := max(chipW, f.px(toggleW))
 	x1, titleX1 := f.size.X, f.size.X

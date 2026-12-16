@@ -4,10 +4,11 @@ import (
 	"strings"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/paper"
 )
 
-// Buy and Sell in the chart's status line: two buttons beside the symbol's values, through the chart's
+// Buy and Sell in the chart's status line: two buttons on a line under the symbol's values, through the chart's
 // legend buttons (owner "trading"), while Settings › Trading's Buy/sell buttons is on. TradingView's show
 // the bid and the ask; TradeCraft's sources give one price, so both show the last (P). A click opens the
 // ticket on that side, and with One-click trading it places a market order for the ticket's quantity at
@@ -29,6 +30,13 @@ func init() {
 		})
 	}
 }
+
+// The buttons' colours, as measured on TradingView Desktop in the dark theme (measurements 46.2): Sell's red
+// and Buy's blue, not the candles' green. The light theme's weren't seen and are the same (P).
+var (
+	buySellSell = theme.Hex("#f23645")
+	buySellBuy  = theme.Hex("#2962ff")
+)
 
 // buySell is what the shell keeps of the buttons it gave the charts.
 type buySell struct {
@@ -65,8 +73,8 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
 	return []chart.LegendButton{
-		{ID: buySellPre + "sell", Text: "Sell", Sub: text, Fill: s.th.Down},
-		{ID: buySellPre + "buy", Text: "Buy", Sub: text, Fill: s.th.Up},
+		{ID: buySellPre + "sell", Text: "Sell", Sub: text, Color: buySellSell},
+		{ID: buySellPre + "buy", Text: "Buy", Sub: text, Color: buySellBuy},
 	}
 }
 

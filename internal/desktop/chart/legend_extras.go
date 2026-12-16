@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -26,11 +27,12 @@ type LegendMark struct {
 	Color, Tint   color.NRGBA
 }
 
-// LegendButton is a button in the symbol's legend row after the values, such as Buy and Sell: Text, then Sub in a
-// smaller size, in black or white on Fill.
+// LegendButton is a button on a line of its own under the symbol's values, such as Sell and Buy: TradingView
+// Desktop's (measurements 46.2), a box with a line of 1 in Color around the pane's colour, Sub (the price) at 600
+// over Text (the name) in capitals, both in Color.
 type LegendButton struct {
 	ID, Text, Sub string
-	Fill          color.NRGBA
+	Color         color.NRGBA
 }
 
 // extraPrefix starts the legend target of a mark or a button, before its ID: no study's ID has it.
@@ -44,12 +46,21 @@ const (
 	extraMarkPadL    = 2.0 // before the icon
 	extraMarkPadText = 6.0 // before a text without an icon (P) and after the text
 	extraMarkIcon    = 18.0
-	extraMarkText    = 12   // sp
-	extraGap         = 4.0  // between two extras, and between them and what is before them (P)
-	extraButtonPad   = 6.0  // between a button's text and its ends (P)
-	extraButtonSub   = 11   // sp, Sub's size (P)
-	extraButtonR     = 4.0  // its corners (P)
-	extraSubGap      = 4.0  // between Text and Sub (P)
+	extraMarkText    = 12  // sp
+	extraGap         = 4.0 // between two extras, and between them and what is before them (P)
+	// The buttons, as measured on TradingView Desktop (46.2): 34 high with corners of 6 and a line of 1, 10
+	// between the line and the texts, the price 12/16 at 600 over the name 11/12 in capitals, 4 over and under
+	// the line of buttons, 8 between a button and the spread, which TradeCraft has none of: 8 between two (P).
+	extraButtonH     = 34.0
+	extraButtonPad   = 11.0 // the line and the 10 inside it
+	extraButtonR     = 6.0
+	extraButtonGap   = 8.0
+	extraButtonsPad  = 4.0  // over and under the buttons' line
+	extraButtonTop   = 2.0  // the price's line starts here
+	extraButtonSubH  = 16.0 // the price's line
+	extraButtonNameH = 12.0 // the name's line
+	extraButtonSub   = 12   // sp, the price
+	extraButtonName  = 11   // sp, the name
 	extraMarkAlpha   = 0.15 // the tint of a mark's colour in the light theme, 0.20 in the dark one (32.1)
 	extraMarkAlphaDk = 0.20
 )
@@ -194,63 +205,60 @@ func (c *Chart) legendMarks(gtx layout.Context, f *frame, area image.Rectangle, 
 	return x
 }
 
-// legendButtons draws the buttons from x on, in a row at y h high, and returns where the last one ends.
-func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle, x, y, h int) int {
+// legendButtons draws the buttons from x on, in a line that starts at y, and returns where the line ends with the
+// room under it: the next row's top.
+func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle, x, y int) int {
 	l, ops, e := &c.leg, gtx.Ops, &c.extras
-	bh := f.px(legendButtonH)
-	top := y + (h-bh)/2
+	top, bh := y+f.px(extraButtonsPad), f.px(extraButtonH)
+	first := true
 	for _, o := range e.owners {
 		for k := range e.buttons[o] {
 			b := &e.buttons[o][k]
-			fg := contrast(b.Fill)
-			main, mainSize := c.text(gtx, b.Text, legendText, fg, font.Normal)
-			var sub op.CallOp
-			var subSize image.Point
-			w := f.px(extraButtonPad) + mainSize.X + f.px(extraButtonPad)
-			if b.Sub != "" {
-				sub, subSize = c.text(gtx, b.Sub, unit.Sp(extraButtonSub), countdownColor(b.Fill), font.Normal)
-				w += f.px(extraSubGap) + subSize.X
-			}
-			x += f.px(extraGap)
-			r := image.Rect(x, top, x+w, top+bh)
 			t := legendTarget{act: ActExtra, study: extraPrefix + b.ID, ok: true}
-			rad := f.px(extraButtonR)
-			paint.FillShape(ops, b.Fill, kept.RRect(clip.UniformRRect(r, rad)))
+			// Under the pointer the box is filled with its colour and the texts are the pane's (P: the wall
+			// TradingView Desktop put over its window on 16 Dec 2026 let no pointer through).
+			fg, bg := b.Color, c.Theme.Bg
 			if l.hover == t {
+				fg, bg = contrast(b.Color), b.Color
+			}
+			name := strings.ToUpper(b.Text)
+			sub, subSize := c.text(gtx, b.Sub, unit.Sp(extraButtonSub), fg, font.SemiBold)
+			main, mainSize := c.text(gtx, name, unit.Sp(extraButtonName), fg, font.Normal)
+			inner := max(subSize.X, mainSize.X)
+			w := inner + 2*f.px(extraButtonPad)
+			if !first {
+				x += f.px(extraButtonGap)
+			}
+			first = false
+			r := image.Rect(x, top, x+w, top+bh)
+			rad, line := f.px(extraButtonR), f.lineWidth()
+			paint.FillShape(ops, b.Color, kept.RRect(clip.UniformRRect(r, rad)))
+			paint.FillShape(ops, bg, kept.RRect(clip.UniformRRect(r.Inset(line), max(0, rad-line))))
+			if l.hover == t && l.press == t {
 				over := fg
-				over.A = 0x1a // a tenth of the text's colour over the fill under the pointer (P)
-				if l.press == t {
-					over.A = 0x33
-				}
+				over.A = 0x33
 				paint.FillShape(ops, over, kept.RRect(clip.UniformRRect(r, rad)))
 			}
 			tx := r.Min.X + f.px(extraButtonPad)
-			drawAt(ops, main, image.Pt(tx, r.Min.Y+(r.Dy()-mainSize.Y)/2))
-			if b.Sub != "" {
-				drawAt(ops, sub, image.Pt(tx+mainSize.X+f.px(extraSubGap), r.Min.Y+(r.Dy()-subSize.Y)/2))
-			}
+			subY := r.Min.Y + f.px(extraButtonTop) + (f.px(extraButtonSubH)-subSize.Y)/2
+			l.drew(piece{call: sub, size: subSize, text: b.Sub}, image.Pt(tx+(inner-subSize.X)/2, subY))
+			drawAt(ops, sub, image.Pt(tx+(inner-subSize.X)/2, subY))
+			mainY := r.Min.Y + f.px(extraButtonTop+extraButtonSubH) + (f.px(extraButtonNameH)-mainSize.Y)/2
+			l.drew(piece{call: main, size: mainSize, text: name}, image.Pt(tx+(inner-mainSize.X)/2, mainY))
+			drawAt(ops, main, image.Pt(tx+(inner-mainSize.X)/2, mainY))
 			l.hit(t, r.Intersect(area))
 			x += w
 		}
 	}
-	return x
+	return top + bh + f.px(extraButtonsPad)
 }
 
-// legendButtonsWidth is how wide legendButtons draws the buttons, with the gap before each.
-func (c *Chart) legendButtonsWidth(gtx layout.Context, f *frame) int {
-	w := 0
-	for _, o := range c.extras.owners {
-		for k := range c.extras.buttons[o] {
-			b := &c.extras.buttons[o][k]
-			_, main := c.text(gtx, b.Text, legendText, color.NRGBA{}, font.Normal)
-			w += f.px(extraGap) + f.px(extraButtonPad) + main.X + f.px(extraButtonPad)
-			if b.Sub != "" {
-				_, sub := c.text(gtx, b.Sub, unit.Sp(extraButtonSub), color.NRGBA{}, font.Normal)
-				w += f.px(extraSubGap) + sub.X
-			}
-		}
+// legendButtonsHeight is how high the buttons' line is with the room over and under it, or 0 without buttons.
+func (c *Chart) legendButtonsHeight(f *frame) int {
+	if !c.extras.hasButtons() {
+		return 0
 	}
-	return w
+	return f.px(extraButtonsPad) + f.px(extraButtonH) + f.px(extraButtonsPad)
 }
 
 // legendMarksWidth is how wide legendMarks draws the marks, with the gap before each.

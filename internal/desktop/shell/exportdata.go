@@ -470,7 +470,9 @@ func (s *Shell) layoutExportData(gtx layout.Context) layout.Dimensions {
 	})
 	if custom {
 		// The pattern's letters, on a line of their own: in the field's label they were cut off.
-		row(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, exportPatternHint, kit.Small, th.Muted) })
+		row(func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, exportPatternHint, kit.Small, th.Muted)
+		})
 	}
 	row(field("Columns", func(gtx layout.Context) layout.Dimensions {
 		x, yy, line := 0, 0, 0
