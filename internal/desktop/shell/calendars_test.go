@@ -418,21 +418,14 @@ func TestTheNextBadgeMovesOn(t *testing.T) {
 	}
 }
 
-// The Calendars panel leaves the rail beside it, as TradingView's does, and its buttons work: Calendars
-// closes the panel.
-func TestCalendarsLeaveTheRail(t *testing.T) {
+// The Calendars panel is TradingView's overlay panel: the window's right half, over the header and the rail
+// (measurements 32.4 and TM1's note on decision 2), like the screener's.
+func TestCalendarsCoverTheRightHalf(t *testing.T) {
 	ts := calShell(t, calChart, &calMarket{}, nil)
-	rail := ts.regions.rail
-	if rail.Empty() || ts.over.rect.Max.X != rail.Min.X-railLine || ts.over.rect.Min.X != 640 {
-		t.Fatalf("the panel is at %v and the rail at %v", ts.over.rect, rail)
+	if ts.over.rect.Min.X != 640 || ts.over.rect.Max.X != 1280 || ts.over.rect.Min.Y != 0 {
+		t.Fatalf("the panel is at %v, want the right half from the top", ts.over.rect)
 	}
-	r, ok := ts.w.FindButton(calendarsName)
-	if !ok || !r.In(rail) {
-		t.Fatalf("the rail's Calendars button is at %v", r)
-	}
-	ts.w.Click(centre(r))
-	ts.w.Frame()
-	if _, open := ts.overlayPage(); open {
-		t.Error("the rail's button didn't close the panel")
+	if _, open := ts.overlayPage(); !open {
+		t.Fatal("the panel isn't open")
 	}
 }

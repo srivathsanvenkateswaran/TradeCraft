@@ -35,7 +35,7 @@ import (
 // listing or Categories; the date picker, "Coming soon", the earnings' buttons and the IPO top lists aren't
 // built; columns no source fills (dividend yield, and market cap and the time of day where the source has
 // neither) aren't shown. When a report is due is a Time column of words ("Before open", "After close") where
-// tradingview.com has an icon (P). The panel ends at the rail, which stays beside it (see overlaypanel.go).
+// tradingview.com has an icon (P). Like the screener's, the panel covers the window's right half with the rail, as measured (32.4).
 
 const (
 	calendarsID   = "calendars"
@@ -116,7 +116,7 @@ type calendarsPage struct {
 
 func init() {
 	addRailPage(railPage{
-		ID: calendarsID, Name: calendarsName, Order: 80, Overlay: true, KeepRail: true,
+		ID: calendarsID, Name: calendarsName, Order: 80, Overlay: true,
 		Icon:   func(gtx layout.Context, c color.NRGBA) { icons.RailCalendars.Draw(gtx, railIcon, c) },
 		Shown:  (*Shell).hasMarket,
 		Layout: (*Shell).layoutCalendars,
