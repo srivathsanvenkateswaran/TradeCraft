@@ -644,9 +644,9 @@ func TestTheAlertDialogKeepsItsChart(t *testing.T) {
 	if len(ts.slots) != 2 {
 		t.Fatalf("the grid has %d charts", len(ts.slots))
 	}
-	for _, sl := range ts.slots {
-		ts.within(sl, func() { waitForLoad(t, ts.Shell, ts.w, ts.data) })
-	}
+	// Both charts' bars: alertShell waited for the active chart's, and the other's may have come with them,
+	// its wake taken by then. waitForLoad would wait for a wake that has already come.
+	waitForAll(t, ts)
 	first, second := ts.slots[0], ts.slots[1]
 	ts.activate(second)
 	ts.w.Frame()

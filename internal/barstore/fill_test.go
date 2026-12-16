@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -233,9 +234,22 @@ func TestFillNeverDelaysAChart(t *testing.T) {
 }
 
 func TestAChartGoesBeforeAScreener(t *testing.T) {
+	chartBeforeScreener(t, nil)
+}
+
+// A fill whose keep fails (Windows: a virus scanner has the new file open, so it can't be renamed) is tried
+// again later: the source is asked more than once for it, and the others still go in their order.
+func TestAChartGoesBeforeAScreenerAfterAFailedKeep(t *testing.T) {
+	chartBeforeScreener(t, func(s *Store) { s.disk = &renameFailsOnce{disk: s.disk} })
+}
+
+func chartBeforeScreener(t *testing.T, change func(*Store)) {
 	now := at("2026-12-15 12:00")
 	src := &fakeDaily{id: "tiingo", listed: at("2020-01-01 00:00"), now: func() int64 { return now }, block: make(chan struct{})}
-	f, _ := fillerAt(t, "2026-12-15 12:00", src)
+	f, s := fillerAt(t, "2026-12-15 12:00", src)
+	if change != nil {
+		change(s)
+	}
 	f.Want("FIRST", "backtest")
 	waitFor(t, "the first request", func() bool { return len(src.calls()) == 1 })
 	f.Want("SCREENED", "screener")
@@ -243,14 +257,33 @@ func TestAChartGoesBeforeAScreener(t *testing.T) {
 	f.Want("CHARTED", "chart")
 	f.Want("WATCHED", "watchlist")
 	close(src.block)
-	waitFor(t, "all five", func() bool { return len(src.calls()) == 5 })
+	// Each symbol's first request, in order: a failed fill is asked for again, so there can be more than five.
 	var order []string
-	for _, c := range src.calls() {
-		order = append(order, c[0].(string))
-	}
+	waitFor(t, "all five", func() bool {
+		order = order[:0]
+		for _, c := range src.calls() {
+			if sym := c[0].(string); !slices.Contains(order, sym) {
+				order = append(order, sym)
+			}
+		}
+		return len(order) == 5
+	})
 	if want := []string{"FIRST", "CHARTED", "WATCHED", "BACKTESTED", "SCREENED"}; !slices.Equal(order, want) {
 		t.Fatalf("filled %v, want %v", order, want)
 	}
+}
+
+// renameFailsOnce is a disk whose first rename fails.
+type renameFailsOnce struct {
+	disk
+	done atomic.Bool
+}
+
+func (d *renameFailsOnce) rename(from, to string) error {
+	if d.done.CompareAndSwap(false, true) {
+		return errors.New("the file is in use by another process")
+	}
+	return d.disk.rename(from, to)
 }
 
 func TestAFailedFillIsTriedLater(t *testing.T) {
