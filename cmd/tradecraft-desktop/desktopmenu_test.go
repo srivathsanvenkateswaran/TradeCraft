@@ -3,12 +3,15 @@ package main
 import (
 	"errors"
 	"image"
+	"runtime"
 	"slices"
 	"testing"
 
 	"gioui.org/layout"
 
+	"tradecraft/internal/desktop/autostart"
 	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/desktop/shell"
 )
 
 // A test that doesn't put its own in gets an error, never the real user's LaunchAgents, registry or autostart
@@ -16,6 +19,7 @@ import (
 func init() {
 	autostartEnabled = func(string) (bool, error) { return false, errors.New("a test used the real launch at login") }
 	autostartSet = func(bool, string) error { return errors.New("a test used the real launch at login") }
+	autostartOpen = func() error { return errors.New("a test opened the real System Settings") }
 }
 
 // fakeLogin stands in for launch at login: what was asked, and whether this executable is registered.
@@ -146,5 +150,36 @@ func TestAnAppImageRegistersTheImageFile(t *testing.T) {
 	t.Setenv("APPIMAGE", image)
 	if exe, _ := executable(); exe != "/opt/tc/bin/tradecraft" {
 		t.Errorf("APPIMAGE was used on another system: %q", exe)
+	}
+}
+
+// A Mac's login item that waits for the user's approval reaches the shell as such, which then says so and
+// offers to open Login Items (on a Mac only).
+func TestALoginItemWaitingReachesTheShell(t *testing.T) {
+	useFakeLogin(t)
+	autostartEnabled = func(string) (bool, error) { return false, autostart.ErrNeedsApproval }
+	autostartSet = func(bool, string) error { return autostart.ErrNeedsApproval }
+	h := (&desktop{}).hooks()
+	if on, err := h.LoginItem(); on || !errors.Is(err, shell.ErrLoginNeedsApproval) {
+		t.Errorf("LoginItem = %v, %v", on, err)
+	}
+	if err := h.SetLoginItem(true); !errors.Is(err, shell.ErrLoginNeedsApproval) {
+		t.Errorf("SetLoginItem = %v", err)
+	}
+	if (runtime.GOOS == "darwin") != (h.OpenLoginItems != nil) {
+		t.Errorf("OpenLoginItems on %s: %v", runtime.GOOS, h.OpenLoginItems != nil)
+	}
+}
+
+// A dev build never checks for updates, so its main menu has no switch for it.
+func TestTheUpdateSwitchOnlyWhereUpdatesAreChecked(t *testing.T) {
+	if (&desktop{}).hooks().CheckUpdates != nil {
+		t.Error("a dev build has the Check for updates switch")
+	}
+	old := updatesChecked
+	t.Cleanup(func() { updatesChecked = old })
+	updatesChecked = func() bool { return true }
+	if (&desktop{}).hooks().CheckUpdates == nil {
+		t.Error("a release build has no Check for updates switch")
 	}
 }

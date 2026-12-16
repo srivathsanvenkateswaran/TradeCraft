@@ -24,11 +24,11 @@ case $got in
 esac
 
 home=$(mktemp -d)
-log=$home/server.log
+log=$(mktemp) # beside the home: TRADECRAFT_ROOT takes only an empty folder or TradeCraft's own
 pid=
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  rm -rf "$home"
+  rm -rf "$home" "$log"
 }
 trap cleanup EXIT
 

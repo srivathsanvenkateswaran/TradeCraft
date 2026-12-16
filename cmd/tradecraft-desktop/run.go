@@ -64,6 +64,11 @@ var marketSource market.Source
 // same process. A second launch on the folder brings the first one's window forward and returns nil; a launch
 // on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
 // from before the window opens: the window's goroutine ends the process.
+//
+// The first run of an installed copy, whose folder has no state.json yet, shows the first run's screen
+// (firstrun.go) between taking the folder's lock and opening the state: an import after state.Open would be
+// written over by the state's next save. No window draws before app.Main, so that run starts app.Main first
+// and opens the app from the screen's goroutine.
 func runShell(o *options) error {
 	env := paths.OS()
 	env.RootFlag = "-home"
@@ -75,47 +80,106 @@ func runShell(o *options) error {
 		return err
 	}
 	nativewin.Displays() // the first read, on the main thread (nativewin_darwin.go)
+	setAppID()           // Windows: the AUMID, before the first window (appid_windows.go)
+	var cur atomic.Pointer[desktop]
+	if wantFirstRun(home) {
+		writer, err := lockFolder(home.DataDir)
+		if err != nil {
+			return launchFailed(err, home)
+		}
+		hookProcess(&cur, o)
+		go func() {
+			if !runFirstRun(home, writer) {
+				writer.Release()
+				os.Exit(0) // closed without an answer: nothing was written
+			}
+			d, err := open(home, writer, o.port, &providerData{}, gioMaker{})
+			if err != nil {
+				log.Fatal(err)
+			}
+			cur.Store(d)
+			startDesktop(d, o)
+		}()
+		app.Main() // doesn't return
+		return nil
+	}
 	d, err := launchWith(home, o.port, &providerData{}, gioMaker{})
+	if err != nil {
+		return launchFailed(err, home)
+	}
+	cur.Store(d)
+	hookProcess(&cur, o)
+	startDesktop(d, o)
+	app.Main() // doesn't return: the goroutine startDesktop starts ends the process
+	return nil
+}
+
+// launchFailed is what runShell does with launch's error: nothing for a window that came forward, the
+// "already running" window for a folder another process writes, else the error.
+func launchFailed(err error, home paths.Home) error {
 	var held *instance.Held
 	switch {
 	case errors.Is(err, single.ErrRaised):
 		return nil
 	case errors.As(err, &held):
 		runRunning(held, errors.Is(err, single.ErrHeadless)) // doesn't return
-	case err != nil:
-		if home.DataDirFromEnv {
-			err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
-		}
-		return err
 	}
+	if home.DataDirFromEnv {
+		err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
+	}
+	return err
+}
 
+// hookProcess gives AppKit what must be in place before app.Main: the quit's hook, the Dock's reopen and the
+// menu bar. Each goes to the desktop in cur, which is nil while the first run's screen shows: a quit then ends
+// the process once an import under way has ended, and the menu bar does nothing.
+func hookProcess(cur *atomic.Pointer[desktop], o *options) {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
-	quit.Hook(d.quitByUser)
-	// On Windows a logout, a shutdown and an installer that replaces the running copy ask nothing: the app
-	// stops, unsaved layouts stay as drafts, and the state is saved before Windows gets its answer.
-	if err := quit.OnSessionEnd(d.askToQuit, d.stopped); err != nil {
-		log.Printf("a logout or an update may end TradeCraft before its last changes are saved: %v", err)
-	}
+	quit.Hook(func() {
+		if d := cur.Load(); d != nil {
+			d.quitByUser()
+			return
+		}
+		go exitAfterImport(0) // the hook mustn't block the main thread
+	})
 	// A click on the Dock's icon while no window is open opens the last one again, as TradingView Desktop does.
-	if !nativewin.OnReopen(d.reopenWindow) && runtime.GOOS == "darwin" {
+	if !nativewin.OnReopen(func() {
+		if d := cur.Load(); d != nil {
+			d.reopenWindow()
+		}
+	}) && runtime.GOOS == "darwin" {
 		log.Print("a click on the Dock's icon won't open a window while none is open: Gio's application delegate didn't take the reopen handler")
 	}
 	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
-	installMenu(d)
-	// -idle and -timing: an idle measurement stops the app as a quit does.
-	d.diag = o.diag.start()
-	d.diag.attach(d.wake, d.askToQuit)
+	installMenu(cur)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
 		signal.Stop(sig)
-		d.askToQuit()
+		if d := cur.Load(); d != nil {
+			d.askToQuit()
+			return
+		}
+		exitAfterImport(1)
 	}()
+}
 
+// startDesktop starts what runs once the app is open: the session's end on Windows, the measurements, the
+// windows' loops, the update check, and the goroutine that ends the process after a quit.
+func startDesktop(d *desktop, o *options) {
+	// On Windows a logout, a shutdown and an installer that replaces the running copy ask nothing: the app
+	// stops, unsaved layouts stay as drafts, and the state is saved before Windows gets its answer.
+	if err := quit.OnSessionEnd(d.askToQuit, d.stopped); err != nil {
+		log.Printf("a logout or an update may end TradeCraft before its last changes are saved: %v", err)
+	}
+	// -idle and -timing: an idle measurement stops the app as a quit does.
+	d.diag = o.diag.start()
+	d.diag.attach(d.wake, d.askToQuit)
 	collectSooner()
 	d.startLoops()
+	d.startUpdates(appUpdates())
 	go func() {
 		// A quit ends every window's loop; then the app stops in order and the process ends. Closing the
 		// last window asks for the quit itself, except on a Mac.
@@ -129,8 +193,6 @@ func runShell(o *options) error {
 		}
 		os.Exit(0)
 	}()
-	app.Main() // doesn't return: the goroutine above ends the process
-	return nil
 }
 
 // desktop is what runs besides the windows: the right to write the data folder, the state, the server, the
@@ -186,6 +248,8 @@ type desktop struct {
 	// stateGen counts the state's changes, for what is read from it when it changed: the tabs' titles.
 	stateGen  atomic.Uint64
 	stopState func()
+	// updates is the update check's loop (updates.go), under mu; nil when it doesn't run.
+	updates *deskUpdates
 	// tabQuote is the tabs' prices by symbol, as the last quote request brought them (tabquotes.go); the map is
 	// never changed once it is stored. quotesStop ends the request loop, which quotesDone says has ended.
 	tabQuote    atomic.Pointer[map[string]shell.TabTitle]
@@ -275,7 +339,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	d.raise.wake, d.raise.quitting = d.wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Keys: k, Bars: server.OpenBars(writer), Raise: d.raiseOrOpen,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Keys: k, Bars: server.OpenBars(writer, home.CacheDir), Raise: d.raiseOrOpen,
 		CustomChanged: d.customChanged, Live: liveOptions, Market: marketOf(data),
 	})
 	d.srv.Shutdown = d.askToQuit
@@ -462,6 +526,7 @@ func (d *desktop) close() error {
 		}
 		d.closePages() // a page's goroutines end before the server they ask
 		d.noteSeenLayout()
+		d.stopUpdates() // before the preferences, which it writes
 		d.prefs.Close()
 		d.stopNotify() // before the server stops its engines
 		d.sink.StopSound()

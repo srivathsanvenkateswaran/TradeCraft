@@ -14,6 +14,7 @@ import (
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/market"
 	"tradecraft/internal/series"
 	"tradecraft/internal/store"
 )
@@ -167,5 +168,50 @@ func TestTheBenchHasAGridScenario(t *testing.T) {
 		if n := len(poll.Candles); n == 0 || n > 10 || poll.Candles[n-1].Time != bars[end-1].Time {
 			t.Errorf("%s: a poll's last bar is at %d, want %d", sym, poll.Candles[len(poll.Candles)-1].Time, bars[end-1].Time)
 		}
+	}
+}
+
+// Stage 4's panels (PR 16's T71): the screener's page has 6,000 US rows to page through, sorted as asked, and
+// the stock heatmap 500 tiles in 11 sectors, the largest first, so that /app/screener/?bench=screener and
+// /app/heatmap/stock/?bench=heatmap measure the page's scroll and draw, as the screener's and the heatmap's
+// own perf tests measure them in a window.
+func TestTheBenchHasAPanelsScenario(t *testing.T) {
+	do := openTest(t, false)
+	res, body := do("POST", "/api/screen", `{"market":"us","columns":["close","change","market_cap","sector"],"sort":"change","desc":true,"offset":5950,"limit":100}`)
+	var p market.ScreenPage
+	if err := json.Unmarshal([]byte(body), &p); err != nil || res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if p.Total != benchRows || len(p.Rows) != 50 || len(p.Columns) != 4 || p.Columns[3].Kind != "text" {
+		t.Fatalf("the screener's last page: %d of %d rows, columns %+v", len(p.Rows), p.Total, p.Columns)
+	}
+	for i := 1; i < len(p.Rows); i++ {
+		if p.Rows[i].Values["change"] > p.Rows[i-1].Values["change"] {
+			t.Fatalf("rows %d and %d aren't sorted by change, highest first", i-1, i)
+		}
+	}
+	if p.Rows[0].Texts["sector"] == "" || p.Rows[0].Name == "" || p.Rows[0].Values["market_cap"] <= 0 {
+		t.Errorf("a row: %+v", p.Rows[0])
+	}
+	_, body = do("POST", "/api/screen", `{"market":"us","offset":0,"limit":100}`)
+	json.Unmarshal([]byte(body), &p)
+	if len(p.Rows) != 100 || len(p.Columns) == 0 {
+		t.Errorf("the first page without columns asked: %d rows, %d columns", len(p.Rows), len(p.Columns))
+	}
+
+	res, body = do("GET", "/api/heatmap?market=us", "")
+	var h market.HeatmapPage
+	if err := json.Unmarshal([]byte(body), &h); err != nil || res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	groups := map[string]bool{}
+	for i, tl := range h.Tiles {
+		groups[tl.Group] = true
+		if i > 0 && tl.Size > h.Tiles[i-1].Size || tl.Symbol == "" || tl.Price <= 0 {
+			t.Fatalf("tile %d: %+v", i, tl)
+		}
+	}
+	if len(h.Tiles) != benchTiles || len(groups) != 11 {
+		t.Errorf("the heatmap has %d tiles in %d sectors", len(h.Tiles), len(groups))
 	}
 }

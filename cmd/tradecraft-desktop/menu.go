@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sync/atomic"
+
 	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/shell"
@@ -20,14 +22,27 @@ var menuCommands = map[macmenu.Command]shell.Command{
 	macmenu.Copy:        shell.CmdCopy,
 	macmenu.Paste:       shell.CmdPaste,
 	macmenu.SelectAll:   shell.CmdSelectAll,
+	macmenu.About:       shell.CmdAbout,
 }
 
 // installMenu gives the app the macOS menu bar, whose items go to the shown tab of the window that last had
 // the keyboard. The functions run on AppKit's main thread: Do only queues the command for that window's next
 // frame, and Enabled and Checked read what the shell noted, so none of them waits for a window's goroutine.
 // Elsewhere it does nothing.
-func installMenu(d *desktop) {
-	macmenu.Install(d.menuDo, d.menuEnabled, d.menuChecked)
+//
+// cur is the desktop, nil while the first run's screen shows: then every item that is the app's is off.
+func installMenu(cur *atomic.Pointer[desktop]) {
+	macmenu.Install(func(c macmenu.Command) {
+		if d := cur.Load(); d != nil {
+			d.menuDo(c)
+		}
+	}, func(c macmenu.Command) bool {
+		d := cur.Load()
+		return d != nil && d.menuEnabled(c)
+	}, func(c macmenu.Command) bool {
+		d := cur.Load()
+		return d != nil && d.menuChecked(c)
+	})
 }
 
 func (d *desktop) menuDo(c macmenu.Command) {

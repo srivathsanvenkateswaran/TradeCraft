@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +27,10 @@ type Home struct {
 	DataDir        string // absolute: QT_DATA_DIR when set, else Root/data
 	CustomDir      string // Root/custom
 	DataDirFromEnv bool
+	// CacheDir holds what can be fetched again, the bar store among it: an installed copy's is the OS's
+	// cache folder, os.UserCacheDir()/TradeCraft, which stays out of backups and of a roaming Windows
+	// profile; every other home's, and one whose data folder QT_DATA_DIR names, is DataDir/cache.
+	CacheDir string
 }
 
 // Env is what Resolve reads from the process. Tests fill it in.
@@ -34,6 +39,9 @@ type Env struct {
 	Executable    func() (string, error)
 	Getwd         func() (string, error)
 	UserConfigDir func() (string, error)
+	// UserCacheDir is the OS's cache folder, for an installed copy's cache. nil, or an error, keeps the cache
+	// in the data folder.
+	UserCacheDir func() (string, error)
 	// RootFlag is the flag that gives Resolve its root, as an error about that folder names it: "-home" for
 	// the desktop app. "--root" when empty.
 	RootFlag string
@@ -41,14 +49,15 @@ type Env struct {
 
 // OS is the environment of this process.
 func OS() Env {
-	return Env{Getenv: os.Getenv, Executable: os.Executable, Getwd: os.Getwd, UserConfigDir: os.UserConfigDir}
+	return Env{Getenv: os.Getenv, Executable: os.Executable, Getwd: os.Getwd, UserConfigDir: os.UserConfigDir, UserCacheDir: os.UserCacheDir}
 }
 
 // Resolve finds the home. root is the --root flag, "" when not given. The first of these that applies
 // wins: root, TRADECRAFT_ROOT, a portable copy, the checkout that holds the executable, the checkout
-// that holds the working directory, the user's config folder. QT_DATA_DIR replaces only the data
-// folder, and is also the home when there is no config folder (a service without HOME). Relative paths
-// are relative to the process's working directory. Resolve creates nothing.
+// that holds the working directory, the user's config folder. The cache folder follows (Home.CacheDir).
+// QT_DATA_DIR replaces only the data folder, and is also the home when there is no config folder (a service
+// without HOME). Relative paths are relative to the process's working directory. A root given by the flag or
+// TRADECRAFT_ROOT has to be a folder TradeCraft may take (adoptable). Resolve creates nothing.
 func Resolve(root string, e Env) (Home, error) {
 	data := e.Getenv("QT_DATA_DIR")
 	if data != "" {
@@ -67,7 +76,72 @@ func Resolve(root string, e Env) (Home, error) {
 		h.DataDir = filepath.Join(h.Root, "data")
 	}
 	h.CustomDir = filepath.Join(h.Root, "custom")
+	h.CacheDir = filepath.Join(h.DataDir, "cache")
+	if h.Kind == Installed && !h.DataDirFromEnv && e.UserCacheDir != nil {
+		if dir, err := e.UserCacheDir(); err == nil && dir != "" {
+			h.CacheDir = filepath.Join(dir, "TradeCraft")
+		}
+	}
 	return h, nil
+}
+
+// dataFiles is what only TradeCraft writes in a data folder (internal/instance's own files and its lock).
+var dataFiles = []string{"state.json", "alerts.json", "alert-log.json", "desktop.json", "usage.json", "secrets.json",
+	"pairing.json", "feeds.json", "tradecraft.lock", "tradecraft-app.json"}
+
+// strayFiles is what a system leaves in any folder it shows, and what keeps an empty folder in an image or a
+// repository (the Docker image's /tradecraft has .keep) or a file system's root (a volume's lost+found).
+var strayFiles = []string{".DS_Store", "Thumbs.db", "desktop.ini", ".keep", ".gitkeep", "lost+found"}
+
+// adoptable is whether --root or TRADECRAFT_ROOT may make dir the home: a checkout, a portable copy, a folder
+// whose data/ TradeCraft wrote, or one that holds nothing but an empty data/ and an empty custom/ (a system's
+// stray files aside). Any other folder (a project of the user's, the home folder) would get a data/ and have its
+// custom/*.js loaded. TradeCraft itself writes nothing in custom/: a .js file there is somebody's indicator, and
+// in a folder without TradeCraft's data it can't be told from another project's script, so it isn't adopted.
+func adoptable(dir string) bool {
+	if IsCheckout(dir) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, "portable.txt")); err == nil {
+		return true
+	}
+	data, err := os.ReadDir(filepath.Join(dir, "data"))
+	others := 0 // in data/, besides a system's stray files
+	for _, e := range data {
+		switch {
+		case slices.Contains(dataFiles, e.Name()):
+			return true
+		case !slices.Contains(strayFiles, e.Name()):
+			others++
+		}
+	}
+	entries, err2 := os.ReadDir(dir)
+	if err2 != nil {
+		return false
+	}
+	for _, e := range entries {
+		switch n := e.Name(); {
+		case n == "custom" && e.IsDir() && onlyStray(filepath.Join(dir, n)), slices.Contains(strayFiles, n):
+		case n == "data" && e.IsDir() && err == nil && others == 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// onlyStray is whether dir holds nothing but a system's stray files.
+func onlyStray(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !slices.Contains(strayFiles, e.Name()) {
+			return false
+		}
+	}
+	return true
 }
 
 func findRoot(root, data string, e Env) (Home, error) {
@@ -85,6 +159,9 @@ func findRoot(root, data string, e Env) (Home, error) {
 		}
 		if !isDir(dir) {
 			return Home{}, fmt.Errorf("%s: there is no folder %s", from, dir)
+		}
+		if !adoptable(dir) {
+			return Home{}, fmt.Errorf("%s: %s isn't a TradeCraft folder: give an empty folder, a TradeCraft checkout or portable copy, or a folder whose data/ TradeCraft wrote", from, dir)
 		}
 		return Home{Kind: Root, Root: dir}, nil
 	}

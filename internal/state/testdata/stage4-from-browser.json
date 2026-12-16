@@ -1,0 +1,42 @@
+{
+  "chartAndList": {
+    "headers": {
+      "X-TradeCraft-Layout": "main"
+    },
+    "body": {
+      "listsChanged": {
+        "watchlists": {
+          "Main": {
+            "from": [
+              "###TECH",
+              "NASDAQ:AAPL",
+              "NASDAQ:MSFT",
+              "###CRYPTO",
+              "BINANCE:BTCUSDT"
+            ],
+            "to": [
+              "###TECH",
+              "NASDAQ:MSFT",
+              "###CRYPTO",
+              "BINANCE:BTCUSDT",
+              "NASDAQ:AAPL"
+            ]
+          }
+        }
+      },
+      "panesChanged": {
+        "0": {
+          "tf": "15m"
+        }
+      }
+    }
+  },
+  "paperOrder": {
+    "symbol": "NASDAQ:MSFT",
+    "side": "buy",
+    "type": "limit",
+    "price": 395,
+    "qty": 3,
+    "cid": "browser-order-1"
+  }
+}

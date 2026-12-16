@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"image"
 	"net/url"
 	"strings"
@@ -23,16 +24,23 @@ type DesktopHooks struct {
 	// FollowSystem starts or stops showing the system's appearance (ShowTheme). It is called when the
 	// Color theme is picked as System, and with false when Dark or Light is picked.
 	FollowSystem func(on bool)
-	// LoginItem is whether this executable starts at login: autostart.Enabled for it.
+	// LoginItem is whether this executable starts at login: autostart.Enabled for it. ErrLoginNeedsApproval is
+	// a Mac's login item that waits for the user to allow it.
 	LoginItem func() (bool, error)
-	// SetLoginItem turns it on or off.
+	// SetLoginItem turns it on or off, with ErrLoginNeedsApproval for one that then waits for the user.
 	SetLoginItem func(on bool) error
+	// OpenLoginItems opens System Settings at Login Items, where such an item is allowed. nil where there is
+	// none (every system but macOS).
+	OpenLoginItems func() error
 	// SetProxy applies a proxy URL, "" for none, and gives back the URL to save: it has no password, which the
 	// host keeps in the system's credential store. The error says why a URL can't be used, or its password
 	// can't be kept; then nothing changed.
 	SetProxy func(raw string) (keep string, err error)
 	// ProxySaved is whether a password is kept for a saved proxy URL.
 	ProxySaved func(url string) bool
+	// CheckUpdates is told when the main menu's "Check for updates" switch turns the update check on or off
+	// (updatenotice.go). nil leaves the switch out: a build that never checks.
+	CheckUpdates func(on bool)
 }
 
 // The theme preference's value for following the system.
@@ -105,25 +113,69 @@ func (s *Shell) colorThemePicked(row int) {
 	}
 }
 
+// ErrLoginNeedsApproval is the hooks' word for a Mac's login item that waits for the user to allow it in System
+// Settings › General › Login Items (autostart.ErrNeedsApproval): nothing launches at login until then.
+var ErrLoginNeedsApproval = errors.New("launch at login waits for your approval in Login Items")
+
+// The Launch at login row's second line while the login item waits for approval, and the toast that offers to
+// open the pane (P).
+const (
+	loginApprovalDetail = "Waiting for your approval in Login Items"
+	loginApprovalToast  = "Allow TradeCraft in System Settings › General › Login Items to launch it at login."
+	loginItemsAction    = "Open Login Items"
+	loginToastID        = "login-items"
+)
+
 // loginRow reads the Launch at login switch from the system, as the menu opens: what is registered may
-// have changed since, and reads as on only when it names this executable. An entry that can't be read is off.
-func (s *Shell) loginRow() bool {
+// have changed since, and reads as on only when it names this executable. An entry that can't be read is off,
+// and so is one that waits for the user's approval, which waiting says.
+func (s *Shell) loginRow() (on, waiting bool) {
 	h := s.cfg.Desktop
 	if h == nil || h.LoginItem == nil {
-		return false
+		return false, false
 	}
 	on, err := h.LoginItem()
-	return err == nil && on
+	return err == nil && on, errors.Is(err, ErrLoginNeedsApproval)
 }
 
-// toggleLogin switches launch at login. An error is a toast, and the switch shows what the system has.
+// syncLoginRow shows the switch as the system has it, with a second line while it waits for approval.
+func (s *Shell) syncLoginRow(it *kit.MenuItem) {
+	on, waiting := s.loginRow()
+	it.On, it.Detail = on, ""
+	if waiting {
+		it.Detail = loginApprovalDetail
+	}
+}
+
+// toggleLogin switches launch at login. An error is a toast, and the switch shows what the system has. A login
+// item that waits for approval is a toast that offers to open Login Items.
 func (s *Shell) toggleLogin(on bool) {
 	h := s.cfg.Desktop
 	if h == nil || h.SetLoginItem == nil {
 		return
 	}
-	if err := h.SetLoginItem(on); err != nil {
+	err := h.SetLoginItem(on)
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrLoginNeedsApproval):
+		o := kit.ToastOptions{ID: loginToastID, Text: loginApprovalToast, Close: true, Stay: true}
+		if h.OpenLoginItems != nil {
+			o.Action = loginItemsAction
+		}
+		s.host.ToastWith(o)
+	default:
 		s.host.ToastFor("Launch at login couldn't be changed: "+err.Error(), kit.Failure, 0)
+	}
+}
+
+// openLoginItems is the approval toast's button.
+func (s *Shell) openLoginItems() {
+	h := s.cfg.Desktop
+	if h == nil || h.OpenLoginItems == nil {
+		return
+	}
+	if err := h.OpenLoginItems(); err != nil {
+		s.host.ToastFor("Login Items couldn't be opened: "+err.Error(), kit.Failure, 0)
 	}
 }
 

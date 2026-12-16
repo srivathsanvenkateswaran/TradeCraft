@@ -215,6 +215,9 @@ program is in step 1's output. The other results are read in step 4.
 | `/app?bench=pan-grid` | panning one of four charts, each on its own 3,000 bars, with 1,280 bars asked for (a quarter of the page holds about 715) | 10 s |
 | `/app?bench=load-grid` | 16 charts: `lastChartMs`, from the start of the navigation to the frame in which the last of them shows its bars | 2 s |
 | `/app?bench=idle-grid` | the frames of 16 idle charts | 15 s |
+| `/app?bench=backtest` | EMA cross (9/21) run in the page on the 50,000 bars: `backtestMs`, and the frames meanwhile | 2 s |
+| `/app?bench=screener` | the screener's page on webbench's 6,000 rows; from 5 s after the first frame, for 10 s, the frames a wheel over the rows makes (`window.tcBenchStarted` says when to start it) | 15 s |
+| `/app?bench=heatmap` | the stock heatmap's page on webbench's 500 tiles, the same with the pointer moving over the tiles | 15 s |
 
    A result with `"hidden":true` doesn't count: the tab couldn't be seen for a while.
 
@@ -348,7 +351,7 @@ and `longestGapMs` the longest wait between two of them.
 
 | | Limit in Chrome | Measured |
 | --- | --- | ---: |
-| A backtest of 50,000 bars in the page (`backtestMs`) | 1,500 ms (P) | not measured in Chrome yet |
+| A backtest of 50,000 bars in the page (`backtestMs`), Chromium 159 headless, median of five | 1,500 ms (P) | 15.0 ms (10.9 to 15.6), at 885d0b60 (section below) |
 | The same engine as WebAssembly in Node 26, without the page, best of three | | 26 to 50 ms for the five examples |
 | The same natively on the reference Mac | | 5 to 10 ms |
 
@@ -356,8 +359,8 @@ and `longestGapMs` the longest wait between two of them.
 time `backtest.Backtest` alone on the fixture's 50,000 bars, for each example strategy (309 to 1,119 trades). They say
 that the bound has two orders of magnitude of room; they aren't the page's number, which also has the frames between
 the engine's slices. `TestMeasurements/backtest` runs the measurement in Node on a fake browser and checks that the
-report comes and that frames were drawn while it ran. The Chrome row needs the run of "A run, step by step" above with
-`/app?bench=backtest`, five times.
+report comes and that frames were drawn while it ran. The Chrome row was taken with the run of "A run, step by step"
+above, in "Stage 4: the limits" below.
 
 ## Stage 4's page
 
@@ -368,3 +371,51 @@ out (`-ldflags=-s -w`, `-trimpath`), so staying under 8 MB would have meant leav
 page or splitting the page into parts loaded later. The tables above keep the limit each was measured against.
 `TestThePageFitsItsLimit` holds the new one, and each pull request's `wasm` job prints the size.
 
+
+## Stage 4: the limits
+
+2026-12-16, 19:21 to 19:35 IST, at commit 885d0b60 (stage 4's last feature merged, with PR 16's page changes), on
+the reference Mac (Apple M4) at a load average of 3.8 to 4.7 while Chromium ran and 4.0 to 5.3 while Firefox and WebKit
+did: a Firefox tab of the owner's held one core all the time. webbench ran on port 3795 without `-fresh`. The browsers
+were Playwright's own builds, headless, with a temporary profile each, 1280 × 800 at 2×, driven by a script of
+Playwright 1.65.1 (Chromium) and 1.49.1 (Firefox and WebKit, the builds that were installed):
+
+- **Chromium 159.0.8154.6** (Playwright's build 1255), started with `--use-angle=metal --ignore-gpu-blocklist`. Without
+  those two switches headless Chromium draws WebGL in software, and `?bench=pan` made 8.7 fps; with them it made 60.0 fps
+  in five runs, as the headed Chrome of the tables above. Every Chromium number below is the median of five runs.
+- **Firefox 132.0 and WebKit 18.2** as Playwright 1.49.1 ships them, three runs each. Their numbers are recorded, not
+  limited. Firefox 132 gave these pages a pixel ratio of 1 (`1280x800@1`), as it did in the section above.
+
+The screener's and the heatmap's frames come from input: the script dispatches one wheel step (100 px down) or one
+pointer move on Gio's canvas in each animation frame, from the moment the page sets `window.tcBenchStarted`. Playwright's
+own `mouse.wheel` goes through a round trip each time, about ten a second, and measured that rate instead (10 to 12 fps).
+
+| | Limit in Chrome | Chromium 159 | Firefox 132 | WebKit 18.2 |
+| --- | --- | ---: | ---: | ---: |
+| The page's program with gzip (`build.json`, Go 1.27.5) | 9,000,000 bytes; stage 4 adds at most 700 KB to stage 3's 6,527,972 (P) | **8,266,979 bytes, 1,739,007 over stage 3's** | | |
+| The screener's page, scrolling 6,000 rows (`?bench=screener`) | 55 fps (the pan's) | 59.8 fps | 23.4 fps | 59.7 fps |
+| The same: frame p50, p99 | 8 ms at p99 (T61, the window's) | 4.8, 8.9 ms | 37.6, 65.4 ms | 4.7, 8.3 ms |
+| The same: build p50, p99 | | 1.9, 4.6 ms | 14.9, 28.5 ms | 1.7, 4.2 ms |
+| The heatmap's page, the pointer over 500 tiles (`?bench=heatmap`) | 55 fps | 59.8 fps | 59.5 fps | 59.5 fps |
+| The same: frame p50, p99 | | 1.9, 4.3 ms | 11.1, 14.3 ms | 3.9, 5.4 ms |
+| A backtest of 50,000 bars (`?bench=backtest`, `backtestMs`) | 1,500 ms (P) | 15.0 ms | 60.1 ms | 19.7 ms |
+| The same: the longest wait between two frames while the strategy was due or ran (`longestGapMs`) | | 145 ms | 1,091 ms | 211 ms |
+| Panning 1,280 candles (`?bench=pan`), for comparison with the tables above | 55 fps | 60.0 fps | | |
+
+The size misses its proposed bound by 1,039,007 bytes and is within the limit of 9,000,000 that "Stage 4's page"
+above set. Stage 4 added the alerts, paper trading, strategies and their tester, the object tree, data window, editor and
+snapshots, the watchlist's details, and the screener, heatmap, news, calendars and financials pages to the page, as the
+window has them.
+
+A backtest itself takes 15 ms in Chromium, two orders of magnitude under its bound. `longestGapMs` counts from the
+frame in which the strategy became due, which is while the chart's 50,000 bars are still being laid out the first time:
+the 145 ms is that first layout of the chart, not the run. The 1,091 ms in Firefox 132 is the same, at that build's
+speed (its decoding of the bars took 893 ms in the section above).
+
+The screener's frame p99 of 8.9 ms in Chromium is over T61's 8 ms, which is the window's bound for a frame's build. The
+page's "frame" also has the submission to WebGL in it; its build p99, which is what T61 bounds, is 4.6 ms.
+
+Firefox 132 scrolls the screener at 23 fps: its build of a frame of rows takes 15 ms at p50, the same factor of about
+eight over Chrome that the section above found for this build on every other measurement. Firefox 162, the current one,
+was within 1.2 to 1.7 times Chrome there, and wasn't run for stage 4: it isn't one of Playwright's builds. Safari itself
+is the owner's to check (docs/superpowers/checks/stage-4.md).

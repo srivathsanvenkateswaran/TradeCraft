@@ -93,12 +93,17 @@ func procEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "QT_DATA_DIR", "QT_OFFLINE", "TRADECRAFT_URL", "TRADECRAFT_ROOT", "PORT", "TRADECRAFT_MCP_ALLOW_WEBHOOKS":
+		case "QT_DATA_DIR", "QT_OFFLINE", "TRADECRAFT_URL", "TRADECRAFT_ROOT", "PORT", "TRADECRAFT_MCP_ALLOW_WEBHOOKS",
+			"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA":
 			continue
 		}
 		env = append(env, kv)
 	}
-	// Never this machine's own credential store: these are real binaries, which would use it.
+	// Never this machine's own credential store: these are real binaries, which would use it. Nor the user's
+	// installed home, which a binary outside a checkout finds: the config and cache folders are the test's.
+	home := filepath.Join(testData, "proc-home")
+	env = append(env, "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+		"APPDATA="+filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"))
 	return append(append(env, "QT_OFFLINE=1", "TC_KEY_STORE=file"), extra...)
 }
 
@@ -391,9 +396,9 @@ func TestProcessMCPFromForeignFolder(t *testing.T) {
 	}
 }
 
-// Without any checkout (the binary copied out of one, run from another project), headless writes
-// are refused with a reason instead of landing in the working directory.
-func TestProcessNoCheckoutRefusesWrites(t *testing.T) {
+// Without any checkout (the binary copied out of one, run from another project), the binary uses the
+// installed home, as the app does: the write lands there, under its lock, and never in the working directory.
+func TestProcessNoCheckoutUsesTheInstalledHome(t *testing.T) {
 	binaries(t)
 	lone := filepath.Join(t.TempDir(), filepath.Base(cliBin))
 	b, err := os.ReadFile(cliBin)
@@ -404,21 +409,22 @@ func TestProcessNoCheckoutRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := foreignProject(t)
+	env := procEnv()
 	cmd := exec.Command(lone, "alerts", "add", "BTCUSDT", "--when", "close > 1")
-	cmd.Dir, cmd.Env = foreign, procEnv()
+	cmd.Dir, cmd.Env = foreign, env
 	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "no TradeCraft data folder") {
+	if err != nil || !strings.Contains(string(out), "Saved to") {
 		t.Errorf("alerts add without a checkout: %v %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(foreign, "data")); err == nil {
 		t.Errorf("data/ was created in the working directory")
 	}
 	cmd = exec.Command(lone, "health", "--json")
-	cmd.Dir, cmd.Env = foreign, procEnv()
+	cmd.Dir, cmd.Env = foreign, env
 	out, err = cmd.Output()
 	var h map[string]any
-	if err != nil || json.Unmarshal(out, &h) != nil || h["root"] != "" || h["problem"] == "" {
-		t.Errorf("health without a checkout should work and say why there's no folder: %v %s", err, out)
+	if err != nil || json.Unmarshal(out, &h) != nil || !strings.HasPrefix(fmt.Sprint(h["root"]), filepath.Join(testData, "proc-home")) {
+		t.Errorf("health without a checkout should name the installed home: %v %s", err, out)
 	}
 	if strings.Contains(string(out), "FOREIGN") || strings.Contains(string(out), "evil") {
 		t.Errorf("the foreign folder's custom JS loaded: %s", out)

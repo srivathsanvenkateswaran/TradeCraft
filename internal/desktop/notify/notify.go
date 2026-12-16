@@ -4,10 +4,10 @@
 // paper execution, and its sound. The process notifies once per event, whether or not a window is open;
 // the shells show only toasts, and never import this package.
 //
-// macOS is notified through osascript until stage 5 signs an app bundle, Linux through the desktop's
-// org.freedesktop.Notifications service, and Windows not yet (its toasts need the installer's
-// AppUserModelID): there a notification is the sound alone. The command and the D-Bus call are built in
-// this file and notify_os.go, so that their tests run on every system; notify_<system>.go only picks one.
+// macOS is notified through its notification centre from the app's bundle, else osascript; Linux through
+// the desktop's org.freedesktop.Notifications service; Windows by a WinRT toast under the installer's
+// AppUserModelID, else the sound alone (native.go). The command, the D-Bus call and the decisions are built in
+// this file, notify_os.go and native.go, so that their tests run on every system; notify_<system>.go only picks one.
 package notify
 
 import (
@@ -35,8 +35,8 @@ type notifier interface {
 // New is the notifications of the system this runs on.
 func New() *Desktop { return &Desktop{os: osNotifier(), play: sounds.Play} }
 
-// Notify shows the system's notification, with nothing on a system that has none yet (Windows, until
-// stage 5). The error is the system's: no notification service, say.
+// Notify shows the system's notification, with nothing where there is none (a portable Windows copy). The
+// error is the system's: no notification service, say.
 func (d *Desktop) Notify(title, body string) error { return d.os.notify(title, body) }
 
 // PlaySound plays the sound called name, one of Sounds, at volume from 0 to 1, repeated for secs seconds

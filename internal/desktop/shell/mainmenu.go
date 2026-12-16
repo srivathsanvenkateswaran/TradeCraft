@@ -91,7 +91,7 @@ func (s *Shell) toggleMainMenu() {
 	m.menu.Flush = true // from the window's top, where its button is
 	s.syncMainMenu()
 	if m.login >= 0 {
-		m.menu.Items[m.login].On = s.loginRow() // read as it opens: what is registered may have changed
+		s.syncLoginRow(&m.menu.Items[m.login]) // read as it opens: what is registered may have changed
 	}
 	m.menu.Open(&s.host, &s.header.menu.Button)
 }
@@ -141,7 +141,7 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 			})
 		case m.login:
 			s.toggleLogin(!m.menu.Items[m.login].On)
-			m.menu.Items[m.login].On = s.loginRow() // what the system has now, which a failure leaves as it was
+			s.syncLoginRow(&m.menu.Items[m.login]) // what the system has now, which a failure leaves as it was
 		default:
 			m.woven.toggle(i, m.menu.Items) // a registered switch row
 		}

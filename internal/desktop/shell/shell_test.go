@@ -343,6 +343,9 @@ type testShell struct {
 	mem   *memPrefs // the PrefsStore
 	// under, when set, is laid out in every frame before the shell, under it: a test's own widgets.
 	under func(gtx layout.Context)
+	// atop, when set, is laid out in every frame after the shell, over it: a window of the desktop's own that a
+	// golden image shows, such as the first run's.
+	atop func(gtx layout.Context)
 	// below, when set, is laid out in a strip of belowStrip px under the shell, which then has the rest of
 	// the window: a test's own widgets, where nothing of the shell is over them.
 	below func(gtx layout.Context)
@@ -434,6 +437,9 @@ func openShellOn(t *testing.T, store *state.Store, prefs *memPrefs, size image.P
 		start := time.Now()
 		ts.Layout(gtx)
 		ts.layoutTook = time.Since(start)
+		if ts.atop != nil {
+			ts.atop(gtx)
+		}
 		if ts.frameTimes != nil {
 			*ts.frameTimes = append(*ts.frameTimes, ts.layoutTook)
 		}

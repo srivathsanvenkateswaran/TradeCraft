@@ -96,6 +96,34 @@ func (r *PageRouter) ChartMoved(path string) bool {
 	return r.page == ""
 }
 
+// PageShelf keeps the page that the visitor left for the chart, so that Back finds it as it was left: a
+// screener's filters, its sort and its scroll. It keeps one, the last; a page that isn't shown isn't laid
+// out and asks for nothing (pages.Env). Opening another page closes it.
+type PageShelf struct {
+	addr string
+	page interface{ Close() }
+}
+
+// Leave puts page, shown at addr, on the shelf, in the place of the one that was there.
+func (s *PageShelf) Leave(addr string, page interface{ Close() }) {
+	if s.page != nil && s.page != page {
+		s.page.Close()
+	}
+	s.addr, s.page = addr, page
+}
+
+// Take is the page left at addr, which comes off the shelf, or nil: then the shelf's page is closed, as
+// another one is shown.
+func (s *PageShelf) Take(addr string) interface{ Close() } {
+	p := s.page
+	s.page = nil
+	if p != nil && s.addr != addr {
+		p.Close()
+		return nil
+	}
+	return p
+}
+
 // SoundGate holds a page's sounds until its first click or key: browsers play no audio before a gesture.
 // The first sound that has to wait is said once, in a toast; a newer one takes the place of one that waits.
 type SoundGate struct {
@@ -126,6 +154,57 @@ func (g *SoundGate) Gesture() string {
 	name := g.waiting
 	g.waiting = ""
 	return name
+}
+
+// NotifyGate decides what a page does about the browser's notification for an event, by the browser's
+// permission ("granted", "default", "denied", or "" where there is no Notification API). It asks the browser
+// once, at the first event, and never again: a question the visitor dismissed or refused isn't put again.
+// A refusal, or a browser that blocks the page, is said once in a toast with how to allow it; the alert's
+// own toast is shown whatever this says.
+type NotifyGate struct {
+	asked bool // the browser was asked
+	told  bool // the toast that notifications are blocked was said
+}
+
+// NotifyBlocked is what the page says once when the browser blocks its notifications (our words).
+const NotifyBlocked = "This browser blocks TradeCraft's notifications. To get them, allow notifications for this site in the browser's site settings."
+
+// Want is what to do for an event: show the notification, ask the browser's permission (whose answer goes to
+// Answered), and the toast to say, "" for none.
+func (g *NotifyGate) Want(permission string) (show, ask bool, say string) {
+	switch permission {
+	case "granted":
+		return true, false, ""
+	case "default":
+		if !g.asked {
+			g.asked = true
+			return false, true, ""
+		}
+	case "denied":
+		g.asked = true
+		return false, false, g.blocked()
+	}
+	return false, false, ""
+}
+
+// Answered is the browser's answer to the question Want asked: whether to show the event's notification now,
+// and the toast to say.
+func (g *NotifyGate) Answered(permission string) (show bool, say string) {
+	switch permission {
+	case "granted":
+		return true, ""
+	case "denied":
+		return false, g.blocked()
+	}
+	return false, ""
+}
+
+func (g *NotifyGate) blocked() string {
+	if g.told {
+		return ""
+	}
+	g.told = true
+	return NotifyBlocked
 }
 
 // PageNotifies is whether a page notifies about events itself: not when its host says that its desktop
