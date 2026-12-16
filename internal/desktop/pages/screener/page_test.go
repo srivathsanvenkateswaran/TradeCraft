@@ -664,3 +664,56 @@ func TestThePageTakesTheEditMenu(t *testing.T) {
 		t.Error("the page takes Paste after its dialog closed")
 	}
 }
+
+// In the overlay the filters are behind one Filters button, 96 × 34, which says how many are set (32.5);
+// a click shows the pills under it, and another hides them.
+func TestTheOverlaysFiltersButton(t *testing.T) {
+	fake := scrUS()
+	h := scrOpen(t, "/screener/", fake, Options{Compact: true}, image.Pt(640, 734))
+	h.frames(2)
+	b, ok := h.w.FindButton(filtersName)
+	if !ok || b.Dx() != 96 || b.Dy() != 34 {
+		t.Fatalf("the Filters button is at %v, want 96 × 34", b)
+	}
+	sel, _ := h.w.FindButton("Overview")
+	if sel.Min.Y != b.Min.Y || sel.Min.X <= b.Max.X {
+		t.Errorf("the column sets' dropdown at %v isn't beside Filters at %v", sel, b)
+	}
+	// Pills whose names no column of the table has.
+	for _, pill := range []string{"RSI (14)", "Tech rating", customName, "US"} {
+		if _, ok := h.w.FindButton(pill); ok {
+			t.Errorf("the pill %q shows before Filters is pressed", pill)
+		}
+	}
+	top := h.p.tableRect.Min.Y
+	h.press(filtersName)
+	if _, ok := h.w.FindButton("RSI (14)"); !ok || h.p.tableRect.Min.Y <= top {
+		t.Fatal("Filters didn't show the pills over the table")
+	}
+	if _, ok := h.w.FindButton("US"); !ok {
+		t.Error("the market switch isn't with the pills")
+	}
+	h.press("Mkt cap")
+	h.pressText("Mega")
+	h.press("Price")
+	h.pressText("Above 100")
+	if q := fake.last(t); len(q.Filters) != 2 {
+		t.Fatalf("two pills asked %+v", q.Filters)
+	}
+	if _, ok := h.w.Find("2"); !ok {
+		t.Error("the Filters button doesn't count the filters")
+	}
+	h.press(filtersName)
+	if _, ok := h.w.FindButton("Mkt cap ≥ 200B"); ok || h.p.tableRect.Min.Y != top {
+		t.Error("a second click on Filters left the pills")
+	}
+	if _, ok := h.w.Find("2"); !ok {
+		t.Error("with the pills hidden the button lost its count")
+	}
+	// The page has its pills always, and no Filters button.
+	p := scrOpen(t, "/screener/", scrUS(), Options{}, image.Pt(1280, 800))
+	p.frames(2)
+	if _, ok := p.w.FindButton(filtersName); ok {
+		t.Error("the page has a Filters button")
+	}
+}

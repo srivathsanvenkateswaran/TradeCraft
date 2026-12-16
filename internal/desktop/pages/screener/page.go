@@ -46,6 +46,7 @@ const (
 	clearName   = "Clear filters"
 	retryName   = "Try again"
 	refreshName = "Refresh"
+	filtersName = "Filters"
 	saveName    = "Save"
 	saveAsName  = "Save screen as…"
 	renameName  = "Rename…"
@@ -167,6 +168,8 @@ type page struct {
 	pillMenu    scrMenu
 	tabs        map[string]*kit.Area
 	tabSel      kit.Select
+	filtersBtn  kit.Area
+	filtersOpen bool // the overlay shows its pills
 	refreshBtn  kit.Button
 	clear       kit.Button
 	retry       kit.Button
@@ -681,6 +684,10 @@ func (p *page) events(gtx layout.Context) {
 			p.setMarket(scrStockMarkets[v].id)
 		}
 	}
+	// The overlay's Filters button shows and hides the pills.
+	if p.filtersBtn.Clicked(gtx) {
+		p.filtersOpen = !p.filtersOpen
+	}
 	// The pills.
 	for _, d := range scrFiltersFor(p.scr.Market, p.lacking) {
 		a := p.pillArea(d.Column)
@@ -874,6 +881,8 @@ const (
 	scrTabPad   = 12
 	scrRowGap   = 12
 	scrChevron  = 18
+	scrFiltersW = 96 // the overlay's Filters button (32.5)
+	scrBadge    = 14 // and its count
 	scrNameSize = 24 // the screen's name on the page: 24px/28px 600
 	scrNameCmp  = 20 // and in the overlay: 20px/24px 600
 )
@@ -941,7 +950,132 @@ func (p *page) layoutHead(gtx layout.Context, width int) int {
 	}
 	y += dp(scrNameH) + dp(8)
 
-	// The market switch and the pills, on as many rows as they need.
+	if p.opt.Compact {
+		// The overlay: Filters, the column sets' dropdown, and at the right the line and the refresh button
+		// (32.5); the pills under them while Filters is on.
+		x := p.layoutFiltersButton(gtx, image.Pt(pad, y)) + dp(scrPillGap)
+		sel := &p.tabSel
+		sel.Kind = kit.Plain
+		sel.Options = sel.Options[:0]
+		for i, t := range p.shownTabs() {
+			sel.Options = append(sel.Options, t.Name)
+			if t.ID == p.scr.shownTab() {
+				sel.Value = i
+			}
+		}
+		t := op.Offset(image.Pt(pad+x, y)).Push(gtx.Ops)
+		x += sel.Layout(gtx, th).Size.X
+		t.Pop()
+		p.layoutLine(gtx, pad+x, y, width)
+		y += dp(scrPillH) + dp(4)
+		if p.filtersOpen {
+			y = p.layoutPills(gtx, y+dp(4), width) + dp(4)
+		}
+	} else {
+		// The page: the pills, then the column sets as tabs with the line and the refresh button at the right.
+		y = p.layoutPills(gtx, y, width) + dp(scrRowGap)
+		x := pad
+		for _, tab := range p.shownTabs() {
+			a := p.tabArea(tab.ID)
+			a.Label = tab.Name
+			on := tab.ID == p.scr.shownTab()
+			st := kit.Roomy
+			if on {
+				st = kit.Heavy
+			}
+			lw := th.Measure(gtx, tab.Name, st)
+			w := lw.X + 2*dp(scrTabPad)
+			t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			box := image.Rect(0, 0, w, dp(scrPillH))
+			if on || a.Hovered() {
+				kit.Fill(gtx, box, dp(scrTabR), th.Hover)
+			}
+			lt := op.Offset(image.Pt(dp(scrTabPad), (dp(scrPillH)-lw.Y)/2)).Push(gtx.Ops)
+			th.Label(gtx, tab.Name, st, th.Text)
+			lt.Pop()
+			a.Layout(gtx, th, box.Max, scrTabR)
+			t.Pop()
+			x += w + dp(4)
+		}
+		p.layoutLine(gtx, x, y, width)
+		y += dp(scrPillH) + dp(4)
+	}
+
+	// What the rows lack, when there are rows: one line, with the link to the key that would fill it.
+	if m := p.missing; m != nil && p.total > 0 {
+		y += dp(4)
+		text := m.What
+		if m.Why != "" {
+			text += ": " + m.Why
+		}
+		linkW := 0
+		if m.Provider != "" && p.opt.Settings != nil {
+			p.keyLink.Kind, p.keyLink.Size, p.keyLink.Label = kit.Plain, kit.Compact, pages.KeyLink(m.Provider)
+			mm := op.Record(gtx.Ops)
+			d := p.keyLink.Layout(gtx, th)
+			call := mm.Stop()
+			linkW = d.Size.X + dp(12)
+			t := op.Offset(image.Pt(width-pad-d.Size.X, y)).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			t.Pop()
+		}
+		lg := gtx
+		lg.Constraints = layout.Constraints{Max: image.Pt(max(0, room-linkW), 1<<16)}
+		t := op.Offset(image.Pt(pad, y+dp(4))).Push(gtx.Ops)
+		d := th.Wrapped(lg, text, kit.Small, th.Muted)
+		t.Pop()
+		y += max(d.Size.Y+dp(8), dp(28))
+	}
+	return y
+}
+
+// layoutFiltersButton draws the overlay's Filters button at at and returns its width: 96 × 34 with corners
+// of 8 and a line of 1, and the count of the screen's filters in a badge of 14 (32.5).
+func (p *page) layoutFiltersButton(gtx layout.Context, at image.Point) int {
+	th := p.env.Theme
+	dp := gtx.Dp
+	a := &p.filtersBtn
+	a.Label, a.On = filtersName, p.filtersOpen
+	size := image.Pt(dp(scrFiltersW), dp(scrPillH))
+	defer op.Offset(at).Push(gtx.Ops).Pop()
+	box := image.Rectangle{Max: size}
+	if a.Hovered() || p.filtersOpen {
+		kit.Fill(gtx, box, dp(scrPillR), th.Hover)
+	}
+	kit.Border(gtx, box, dp(scrPillR), th.Border)
+	n := p.shownFilters()
+	ls := th.Measure(gtx, filtersName, kit.Roomy)
+	badge := 0
+	if n > 0 {
+		badge = dp(scrBadge) + dp(6)
+	}
+	x := (size.X - ls.X - badge) / 2
+	lt := op.Offset(image.Pt(x, (size.Y-ls.Y)/2)).Push(gtx.Ops)
+	th.Label(gtx, filtersName, kit.Roomy, th.Text)
+	lt.Pop()
+	if n > 0 {
+		r := image.Rect(0, 0, dp(scrBadge), dp(scrBadge)).Add(image.Pt(x+ls.X+dp(6), (size.Y-dp(scrBadge))/2))
+		kit.Fill(gtx, r, dp(scrBadge)/2, th.ToggleOnBg)
+		bg := gtx
+		bg.Constraints = layout.Constraints{Max: r.Size()}
+		m := op.Record(gtx.Ops)
+		d := th.Centred(bg, strconv.Itoa(n), 10, font.Medium, r.Dy(), th.ToggleOnText)
+		call := m.Stop()
+		bt := op.Offset(r.Min.Add(image.Pt((r.Dx()-d.Size.X)/2, 0))).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		bt.Pop()
+	}
+	a.Layout(gtx, th, size, scrPillR)
+	return size.X
+}
+
+// layoutPills draws the market switch and the pills from y down, on as many rows as they need, and returns
+// where the last row ends.
+func (p *page) layoutPills(gtx layout.Context, y, width int) int {
+	th := p.env.Theme
+	dp := gtx.Dp
+	pad := dp(scrPad)
+	room := max(0, width-2*pad)
 	x := pad
 	place := func(w int) image.Point {
 		if x > pad && x+w > width-pad {
@@ -1001,49 +1135,15 @@ func (p *page) layoutHead(gtx layout.Context, width int) int {
 		a.Layout(gtx, th, box.Max, scrPillR)
 		t.Pop()
 	}
-	y += dp(scrPillH) + dp(scrRowGap)
+	return y + dp(scrPillH)
+}
 
-	// The column sets, and at the row's right the line that says whose data it is and the refresh button.
-	tabs := p.shownTabs()
-	x = pad
-	if p.opt.Compact {
-		sel := &p.tabSel
-		sel.Kind = kit.Plain
-		sel.Options = sel.Options[:0]
-		for i, t := range tabs {
-			sel.Options = append(sel.Options, t.Name)
-			if t.ID == p.scr.shownTab() {
-				sel.Value = i
-			}
-		}
-		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		x += sel.Layout(gtx, th).Size.X
-		t.Pop()
-	} else {
-		for _, tab := range tabs {
-			a := p.tabArea(tab.ID)
-			a.Label = tab.Name
-			on := tab.ID == p.scr.shownTab()
-			st := kit.Roomy
-			if on {
-				st = kit.Heavy
-			}
-			lw := th.Measure(gtx, tab.Name, st)
-			w := lw.X + 2*dp(scrTabPad)
-			t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-			box := image.Rect(0, 0, w, dp(scrPillH))
-			if on || a.Hovered() {
-				kit.Fill(gtx, box, dp(scrTabR), th.Hover)
-			}
-			lt := op.Offset(image.Pt(dp(scrTabPad), (dp(scrPillH)-lw.Y)/2)).Push(gtx.Ops)
-			th.Label(gtx, tab.Name, st, th.Text)
-			lt.Pop()
-			a.Layout(gtx, th, box.Max, scrTabR)
-			t.Pop()
-			x += w + dp(4)
-		}
-	}
-	rx := width - pad - dp(34)
+// layoutLine draws, in the row at y, the refresh button at the right and before it the line that says
+// whose data it is, in the room after x.
+func (p *page) layoutLine(gtx layout.Context, x, y, width int) {
+	th := p.env.Theme
+	dp := gtx.Dp
+	rx := width - dp(scrPad) - dp(34)
 	if rx > x {
 		t := op.Offset(image.Pt(rx, y)).Push(gtx.Ops)
 		bg := gtx
@@ -1061,34 +1161,6 @@ func (p *page) layoutHead(gtx layout.Context, width int) int {
 		call.Add(gtx.Ops)
 		t.Pop()
 	}
-	y += dp(scrPillH) + dp(4)
-
-	// What the rows lack, when there are rows: one line, with the link to the key that would fill it.
-	if m := p.missing; m != nil && p.total > 0 {
-		y += dp(4)
-		text := m.What
-		if m.Why != "" {
-			text += ": " + m.Why
-		}
-		linkW := 0
-		if m.Provider != "" && p.opt.Settings != nil {
-			p.keyLink.Kind, p.keyLink.Size, p.keyLink.Label = kit.Plain, kit.Compact, pages.KeyLink(m.Provider)
-			mm := op.Record(gtx.Ops)
-			d := p.keyLink.Layout(gtx, th)
-			call := mm.Stop()
-			linkW = d.Size.X + dp(12)
-			t := op.Offset(image.Pt(width-pad-d.Size.X, y)).Push(gtx.Ops)
-			call.Add(gtx.Ops)
-			t.Pop()
-		}
-		lg := gtx
-		lg.Constraints = layout.Constraints{Max: image.Pt(max(0, room-linkW), 1<<16)}
-		t := op.Offset(image.Pt(pad, y+dp(4))).Push(gtx.Ops)
-		d := th.Wrapped(lg, text, kit.Small, th.Muted)
-		t.Pop()
-		y += max(d.Size.Y+dp(8), dp(28))
-	}
-	return y
 }
 
 // freshLine is the line over the table: how many symbols, whose data, how old, and when it came.

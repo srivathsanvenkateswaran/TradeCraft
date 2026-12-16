@@ -78,6 +78,9 @@ func TestExitPages(t *testing.T) {
 		ts.w.Click(centre(r))
 		ts.scrXWait(t, "Apple Inc.")
 	}
+	press(t, ts.w, "Filters") // the overlay's pills are behind it
+	ts.w.Frame()
+	ts.w.Frame()
 	pick("Mkt cap", "Mega")
 	pick("Price", "Above 100")
 	if q := mk.asked(); len(q[len(q)-1].Filters) != 2 {
