@@ -70,6 +70,9 @@ type marketStatus struct {
 	exchange sessions.Exchange
 	status   market.MarketStatus
 	next     time.Time // zero when nothing changes (crypto) or the symbol has no hours
+	// wake is the frame asked for at the change, on the window's clock, and wakeFor the change it was asked
+	// for, on the shell's: that frame shows it whatever the two clocks say then (showMarketStatus).
+	wake, wakeFor time.Time
 
 	shown marketShown
 	marks []chart.LegendMark
@@ -89,6 +92,10 @@ func (s *Shell) statusFor(symbol string, now time.Time) (market.MarketStatus, ti
 	return market.MarketStatus(st.State), st.Next
 }
 
+// marketLag is how far behind the window's clock the shell's may be at the frame asked for at a change, for
+// that frame to show it.
+const marketLag = time.Second
+
 // showMarketStatus gives the chart the shell works on its market item for this frame, and asks for the frame
 // at which the market's state changes next.
 func (s *Shell) showMarketStatus(gtx layout.Context) {
@@ -99,15 +106,28 @@ func (s *Shell) showMarketStatus(gtx layout.Context) {
 	}
 	if symbol != m.symbol {
 		m.symbol, m.exchange = symbol, sessions.For(symbol)
+		m.wake, m.wakeFor = time.Time{}, time.Time{} // another market's change
 	}
+	// The state is read on the shell's clock, and the frame for its change asked for on the window's, by how
+	// long it is until then. The frame asked for comes when the window's clock says; the shell's, read later in
+	// the frame or another clock, may then be a moment short of the change. That frame is the change's: it is
+	// read as of the change, so that it shows it and doesn't ask for more frames a moment apart. A shell clock
+	// further behind than marketLag is taken at its word.
 	now := s.cfg.Now()
+	if !m.wake.IsZero() && !gtx.Now.Before(m.wake) {
+		if now.Before(m.wakeFor) && m.wakeFor.Sub(now) < marketLag {
+			now = m.wakeFor
+		}
+		m.wake, m.wakeFor = time.Time{}, time.Time{}
+	}
 	st := m.exchange.StatusAt(now)
 	m.status, m.next = market.MarketStatus(st.State), st.Next
 	want := marketShown{set: true, dark: s.themeIndex() == 1}
 	if _, ok := marketLooks[m.status]; ok && !s.shown.HideMarketStatus {
 		want.status = m.status
 		if m.next.After(now) {
-			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(m.next.Sub(now))})
+			m.wake, m.wakeFor = gtx.Now.Add(m.next.Sub(now)), m.next
+			gtx.Execute(op.InvalidateCmd{At: m.wake})
 		}
 	}
 	if want == m.shown {

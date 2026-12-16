@@ -151,6 +151,33 @@ func TestTheIconChangesOnTime(t *testing.T) {
 	}
 }
 
+// The frame asked for at the change shows it, also when the shell's clock reads a little behind the window's
+// there (it is read later in the frame than the window's moment, or is another clock): the item doesn't stay
+// and ask for a few more frames a moment apart.
+func TestTheChangeShowsOnTheFrameAskedFor(t *testing.T) {
+	at := newYork(t, 2026, 12, 15, 15, 59, 59)
+	now := &atomic.Int64{}
+	now.Store(at.UnixNano())
+	ts := openTestShellWith(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive, f.bars = true, closedBars
+		cfg.Now = func() time.Time { return time.Unix(0, now.Load()) }
+	})
+	waitForAll(t, ts)
+	ts.w.Frame()
+	due, ok := ts.w.Wakeup()
+	if want := ts.w.Now().Add(time.Second); !ok || !due.Equal(want) {
+		t.Fatalf("the next frame is asked for %v (%v), want %v", due, ok, want)
+	}
+	now.Add(int64(time.Second - 3*time.Millisecond)) // 3 ms behind the window's clock
+	ts.w.Advance(time.Second)
+	if got := ts.slot.market.marks[0].Text; got != "Post-market" {
+		t.Errorf("on the frame asked for the item says %q, want Post-market", got)
+	}
+	if due, ok := ts.w.Wakeup(); ok && due.Sub(ts.w.Now()) < time.Second {
+		t.Errorf("another frame is asked for %v after it", due.Sub(ts.w.Now()))
+	}
+}
+
 // Of the charts of a grid, the soonest change is the frame the window is asked for.
 func TestTheSoonestChartsChangeIsAskedFor(t *testing.T) {
 	at := time.Date(2026, 12, 15, 9, 59, 0, 0, time.UTC) // NSE closes in a minute, New York's pre-market is hours away
