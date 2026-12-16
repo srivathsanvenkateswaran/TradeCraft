@@ -215,3 +215,39 @@ func TestLinksAreNotFollowed(t *testing.T) {
 		}
 	}
 }
+
+// A second try of an unfinished import that fails too takes away what both copied, so the folder can be
+// imported into again from anywhere.
+func TestAFailedRetryTakesBackTheFirstTriesFiles(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a file's mode doesn't stop its owner reading it here")
+	}
+	root, to := earlier(t), installed(t)
+	if _, err := Import(root, to, now, fileKeys); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(to.DataDir, "state.json")) // the first try stopped before its last file
+	bad := filepath.Join(root, "data", "zz-unreadable.json")
+	write(t, `{"z":1}`, bad)
+	if err := os.Chmod(bad, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(bad, 0o600)
+	if _, err := Import(root, to, now, fileKeys); err == nil {
+		t.Fatal("the retry didn't fail")
+	}
+	var left []string
+	filepath.WalkDir(to.Root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			left = append(left, d.Name())
+		}
+		return nil
+	})
+	if len(left) != 0 {
+		t.Errorf("a failed retry left %v", left)
+	}
+	os.Chmod(bad, 0o600)
+	if _, err := Import(earlier(t), to, now, fileKeys); err != nil {
+		t.Errorf("another folder into the emptied home: %v", err)
+	}
+}

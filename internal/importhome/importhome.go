@@ -170,7 +170,8 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 
 	// Only an earlier import of the same folder that didn't end may have left these files.
 	marker := filepath.Join(to.DataDir, FromFile)
-	if !resumes(marker, root) {
+	resuming := resumes(marker, root)
+	if !resuming {
 		for _, f := range files {
 			if _, err := os.Lstat(f[1]); err == nil {
 				return r, ErrHasState
@@ -183,6 +184,14 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 
 	var copied []string // the files this import wrote, to take away again if it fails
 	var stored []string // the providers whose keys it stored
+	if resuming {
+		// What the unfinished import copied is the import's too: a failure takes it away with the rest.
+		for _, f := range files {
+			if _, err := os.Lstat(f[1]); err == nil {
+				copied = append(copied, f[1])
+			}
+		}
+	}
 	defer func() {
 		if err != nil {
 			if still := undo(to, open, marker, copied, stored); still != "" {
@@ -200,7 +209,9 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 		if err := copyFile(f[0], f[1]); err != nil {
 			return r, fmt.Errorf("couldn't copy %s: %w", names[i], err)
 		}
-		copied = append(copied, f[1])
+		if !slices.Contains(copied, f[1]) {
+			copied = append(copied, f[1])
+		}
 		r.Files = append(r.Files, names[i])
 	}
 	slices.Sort(r.Files)
