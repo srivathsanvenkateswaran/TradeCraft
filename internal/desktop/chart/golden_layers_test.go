@@ -41,6 +41,14 @@ func renderLayers(gc goldenCase) func(t *testing.T, c *Chart, size image.Point, 
 			c.SetTradeMarks("strategy:Cross", tradeMarks(c))
 			i := visibleBar(c, 0.85)
 			c.SetTradeMarks("executions", []TradeMark{{Time: c.data.Bars[i].Time, Price: c.data.Bars[i].Close, Up: true, Color: theme.Hex("#089981")}})
+		case "session-shade":
+			out := make([]bool, len(c.data.Bars))
+			for _, span := range [][2]float64{{0.2, 0.35}, {0.6, 0.7}} {
+				for i := visibleBar(c, span[0]); i <= visibleBar(c, span[1]); i++ {
+					out[i] = true
+				}
+			}
+			c.SetSessionShade(out)
 		}
 		lay()
 		return goldentest.Render(t, &ops, px)

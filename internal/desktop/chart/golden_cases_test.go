@@ -54,8 +54,8 @@ type goldenCase struct {
 	// Stage3 is for stage 3's scenes of one chart (golden_cases_stage3_test.go), posed as golden_stage3_test.go
 	// says.
 	Stage3 string
-	// Layers is for stage 4's chart layers (golden_cases_layers_test.go): "price-lines" or "trade-marks", posed as
-	// golden_layers_test.go says.
+	// Layers is for stage 4's chart layers (golden_cases_layers_test.go): "price-lines" or "trade-marks", and
+	// "session-shade" (golden_cases_shade_test.go), posed as golden_layers_test.go says.
 	Layers string
 }
 
