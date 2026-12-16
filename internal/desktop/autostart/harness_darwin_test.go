@@ -8,8 +8,12 @@ import (
 )
 
 // A test that forgets newHarness gets an error, not the real LaunchAgents folder.
+// Nor SMAppService: the test binary is never registered.
 func init() {
 	launchAgentsDir = func() (string, error) { return "", errors.New("a test used the real LaunchAgents folder") }
+	mainApp = appService{usable: func() bool { return false }, status: func() int { return smNotRegistered },
+		register:   func() error { return errors.New("a test used the real SMAppService") },
+		unregister: func() error { return errors.New("a test used the real SMAppService") }}
 }
 
 // newHarness points the LaunchAgents folder at a temp folder.
