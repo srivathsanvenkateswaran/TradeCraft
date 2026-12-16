@@ -103,7 +103,7 @@ func TestExitTester(t *testing.T) {
 	}
 	press(t, ts.w, quantRunName)
 	waitForQuant(t, ts)
-	if q := ts.slot.strat.quant; q.res == nil || q.err != nil || len(q.res.Gates) == 0 {
+	if q := &ts.slot.strat.quant; q.res == nil || q.err != nil || len(q.res.Gates) == 0 {
 		t.Errorf("the quant checks ended with %+v, %v", q.res, q.err)
 	}
 	ts.exportTrades()
