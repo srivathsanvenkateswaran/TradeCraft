@@ -25,6 +25,7 @@ func entryShell(t *testing.T) (*testShell, *alertsFake) {
 	ts := openTestShellWith(t, js, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.Alerts = fa })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.settleAlerts(t)
+	waitForStudies(t, ts)
 	return ts, fa
 }
 

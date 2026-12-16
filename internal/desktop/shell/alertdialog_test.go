@@ -62,6 +62,7 @@ func dialogShell(t *testing.T, fa *alertsFake, more ...func(*Config)) (*testShel
 	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.settleAlerts(t)
+	waitForStudies(t, ts)
 	return ts, n
 }
 

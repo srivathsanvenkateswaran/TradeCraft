@@ -63,8 +63,12 @@ func TestAFireShowsAToast(t *testing.T) {
 	ts.settleAlerts(t)
 	fa.fire(fireOf("e2", "q1", "quiet one"))
 	ts.settleAlerts(t)
-	if _, ok := ts.w.Find("quiet one"); ok {
+	// The log, which is open, has its line; a toast would have the alert's name over it.
+	if _, ok := ts.w.Find("quiet"); ok {
 		t.Error("an alert with its toast off showed one")
+	}
+	if _, ok := ts.w.Find("quiet one"); !ok {
+		t.Error("the open log doesn't have the fire")
 	}
 }
 

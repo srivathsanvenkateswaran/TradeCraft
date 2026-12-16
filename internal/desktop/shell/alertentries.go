@@ -10,6 +10,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
 )
 
@@ -96,7 +97,7 @@ func init() {
 			if c.Slot == nil || s.seedFromStudy(c.Slot, c.Study).Study == "" {
 				return kit.MenuItem{}, false
 			}
-			return kit.MenuItem{Label: "Add alert on " + studyShortName(c.Slot, c.Study) + "…"}, true
+			return kit.MenuItem{Label: "Add alert on " + s.studyShortName(c.Slot, c.Study) + "…"}, true
 		}),
 		Act: func(s *Shell, c menuCtx) {
 			s.openAlertOn(c.Slot, func(sl *slot) alertSeed { return s.seedFromStudy(sl, c.Study) })
@@ -125,13 +126,17 @@ func init() {
 }
 
 // studyShortName is the name the legend has for the study with the uid, without its inputs.
-func studyShortName(sl *slot, uid string) string {
+func (s *Shell) studyShortName(sl *slot, uid string) string {
 	for _, st := range sl.chart.Studies() {
 		if st.ID == uid {
 			return st.Name
 		}
 	}
+	// Not computed yet: its definition's name, as the legend will have it.
 	if ind, ok := studyOf(sl, uid); ok && ind.ID != nil {
+		if def, ok := s.indicatorDef(*ind.ID); ok {
+			return indicators.ShortName(def)
+		}
 		return *ind.ID
 	}
 	return uid

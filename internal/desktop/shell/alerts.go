@@ -260,6 +260,8 @@ type alertsState struct {
 	log    []alertEvent
 	loaded bool   // the list was answered once
 	rev    uint64 // counts the list's and the log's changes, for what is made of them
+	// loading is whether a request for the list is out, and reload whether another was wanted meanwhile.
+	loading, reload bool
 
 	mu      sync.Mutex
 	inbox   []func(s *Shell) // run in the next frame, in order
@@ -359,12 +361,20 @@ func (s *Shell) takeAlerts() {
 	st.has.Store(int32(len(st.list) + len(st.log)))
 }
 
-// loadAlerts asks for the list and the log.
+// loadAlerts asks for the list and the log. One request is under way at a time: a second one while the
+// first is out is made when that one's answer is in, so that the answer taken last was also asked last,
+// and an older list never takes a newer one's place.
 func (s *Shell) loadAlerts() {
 	if !s.hasAlerts() {
 		return
 	}
-	data, has := s.cfg.Alerts, &s.alertsOf().has
+	st := s.alertsOf()
+	if st.loading {
+		st.reload = true
+		return
+	}
+	st.loading = true
+	data, has := s.cfg.Alerts, &st.has
 	s.askAlertsQuietly(func(ctx context.Context) (func(*Shell), bool) {
 		list, err := data.List(ctx)
 		log, logErr := data.Log(ctx)
@@ -387,6 +397,11 @@ func (s *Shell) loadAlerts() {
 				}
 			}
 			st.rev++
+			st.loading = false
+			if st.reload {
+				st.reload = false
+				s.loadAlerts()
+			}
 		}, wake
 	})
 }

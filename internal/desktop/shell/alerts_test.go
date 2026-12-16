@@ -144,20 +144,27 @@ func alertShell(t *testing.T, stateJSON string, fa *alertsFake) *testShell {
 	ts := openTestShellWith(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.Alerts = fa })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.settleAlerts(t)
+	waitForStudies(t, ts) // the indicators' definitions and values, which the seeds and the dialog's lists read
 	return ts
 }
 
-// settleAlerts waits for what the shell asked of its alerts and lays out the frame that takes the answers.
+// settleAlerts waits for what the shell asked of its alerts and lays out the frame that takes the answers,
+// until a frame leaves nothing asked: an answer may ask again.
 func (ts *testShell) settleAlerts(t *testing.T) {
 	t.Helper()
 	end := time.Now().Add(5 * time.Second)
-	for ts.alertsOf().pending.Load() > 0 {
-		if time.Now().After(end) {
-			t.Fatal("the alerts' answers didn't come")
+	for {
+		for ts.alertsOf().pending.Load() > 0 {
+			if time.Now().After(end) {
+				t.Fatal("the alerts' answers didn't come")
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(time.Millisecond)
+		ts.w.Frame()
+		if st := ts.alertsOf(); st.pending.Load() == 0 && !st.loading {
+			return
+		}
 	}
-	ts.w.Frame()
 }
 
 const earningsAlert = `{"id":"e1","symbol":"US:AAPL","tf":"1D","conditions":[{"figure":"eps","when":"beats","value":1}],
