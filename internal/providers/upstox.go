@@ -359,6 +359,19 @@ func indiaBatch(id string, quotes func(ctx context.Context, keys []string) (map[
 // indiaIndices are the indices that have a name of their own on Yahoo.
 var indiaIndices = map[string]string{"NSE:NIFTY": "^NSEI", "NSE:BANKNIFTY": "^NSEBANK", "BSE:SENSEX": "^BSESN"}
 
+// yahooThousands is whether Yahoo counts the volume of its symbol y in thousands of shares, as it does for
+// India's indices: ^NSEI's day of 15 Dec 2026 came as 267900 where tradingview.com has 267.88 M, ^BSESN's as
+// 12200 against 12.17 M and ^NSEBANK's as 241500 against 241.49 M, and likewise on each day of 2 to 15 Dec,
+// on the weeks and on the months. Its stocks' volume is in shares.
+func yahooThousands(y string) bool {
+	for _, index := range indiaIndices {
+		if y == index {
+			return true
+		}
+	}
+	return false
+}
+
 // isIndia is whether s is listed on the NSE or the BSE, by its own name or by Yahoo's.
 func isIndia(s Symbol) bool {
 	return s.Exchange == "NSE" || s.Exchange == "BSE" || s.Exchange == "YAHOO" && indiaID(s) != s.ID
