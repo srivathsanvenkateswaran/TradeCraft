@@ -70,9 +70,9 @@ type view struct {
 	Volume      bool
 	Bars        int
 	UTC         bool
+	Keep        bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// ExtendedHours and Adjust are settings.extendedHours and settings.adjust (extended.go, adj.go).
 	ExtendedHours, Adjust bool
-	Keep                  bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
