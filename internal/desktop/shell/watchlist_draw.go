@@ -75,7 +75,10 @@ func (s *Shell) layoutWatchHeadRow(gtx layout.Context, width int) {
 	wl, th, v := &s.watchlist, s.th, &s.shown
 	dp := gtx.Dp
 	name := v.ActiveList
-	if v.ShowAll {
+	switch {
+	case wl.flagShown != "":
+		name = flagListName(wl.flagShown)
+	case v.ShowAll:
 		name = wlAllLists
 	}
 
@@ -254,6 +257,12 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		room := max(0, gtx.Constraints.Max.X-indent)
 		lgtx := gtx
 		lgtx.Constraints.Max.X = 1 << 20
+		if f := wl.flagIdx[row.sym]; f != "" {
+			// The flag, at the row's left before the symbol: out of the table's pad, which the row has under it.
+			t := op.Offset(image.Pt(-dp(wlCellPad), 0)).Push(gtx.Ops)
+			s.layoutFlagMark(gtx, f, th.Measure(gtx, "", kit.Roomy).Y)
+			t.Pop()
+		}
 		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
 		defer clip.Rect{Max: image.Pt(room, gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
@@ -283,7 +292,10 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		size := dp(wlRemove)
 		b := &wl.remove
 		b.Label = "Remove " + row.ticker
-		wl.removeOf.list, wl.removeOf.sym = s.shown.Lists[row.list].Name, row.sym
+		wl.removeOf.list, wl.removeOf.sym = "", row.sym
+		if row.list >= 0 && row.list < len(s.shown.Lists) {
+			wl.removeOf.list = s.shown.Lists[row.list].Name
+		}
 		fill, icon := th.Hover, cols.removeIcon
 		if b.Hovered() {
 			fill, icon = th.StarHover, th.Text

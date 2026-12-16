@@ -45,16 +45,16 @@ func (s *Shell) headlineRows(items []market.NewsItem) []headlineRow {
 			if meta != "" {
 				meta += " · "
 			}
-			meta += ageText(now.Sub(it.Time))
+			meta += headlineAge(now.Sub(it.Time))
 		}
 		rows = append(rows, headlineRow{Title: it.Title, Meta: meta, URL: it.URL})
 	}
 	return rows
 }
 
-// ageText is how old a headline is, as TradingView writes it (P): "just now", "13 minutes ago", "2 hours
+// headlineAge is how old a headline is, as TradingView writes it (P): "just now", "13 minutes ago", "2 hours
 // ago", "3 days ago", "1 day ago".
-func ageText(d time.Duration) string {
+func headlineAge(d time.Duration) string {
 	plural := func(n int, unit string) string {
 		if n == 1 {
 			return "1 " + unit + " ago"

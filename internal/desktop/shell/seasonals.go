@@ -127,7 +127,7 @@ func (s *Shell) layoutSeasonals(gtx layout.Context, y, width int) int {
 			if avg.Avg < 0 {
 				col = th.Down
 			}
-			v := minusSign(watch.FormatPct(avg.Avg))
+			v := detailsMinus(watch.FormatPct(avg.Avg))
 			up := strconv.Itoa(int(avg.UpPct+0.5)) + "% up"
 			uw := th.Measure(gtx, up, kit.Small).X
 			s.detailsLine(gtx, width-x-uw, y, up, kit.Small, th.Muted, seasonsRow)

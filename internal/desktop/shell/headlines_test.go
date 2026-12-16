@@ -22,7 +22,7 @@ func TestHeadlineRows(t *testing.T) {
 		}
 	}
 	for d, w := range map[time.Duration]string{30 * time.Second: "just now", time.Minute: "1 minute ago", 2 * time.Hour: "2 hours ago", 72 * time.Hour: "3 days ago"} {
-		if got := ageText(d); got != w {
+		if got := headlineAge(d); got != w {
 			t.Errorf("%v is %q, want %q", d, got, w)
 		}
 	}

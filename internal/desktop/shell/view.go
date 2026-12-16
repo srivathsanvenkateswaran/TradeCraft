@@ -91,6 +91,8 @@ type view struct {
 	Lists      []watchList
 	ActiveList string
 	ShowAll    bool
+	// Flags is the state's watchlistFlags, a copy: the symbols flagged in each colour (wlflags.go).
+	Flags map[string][]string
 	// settingsLook is what settings.look and settings.utc give every chart, and paneLook the chart's own look over
 	// it (H4): setPane puts the second over the first into the fields above.
 	settingsLook lookValues
@@ -322,6 +324,7 @@ func viewOf(s *state.State, id string) view {
 	}
 	v.ActiveList = activeList(s, lists)
 	v.ShowAll = s.WatchlistShowAll != nil && *s.WatchlistShowAll
+	v.Flags = wlCloneFlags(s.WatchlistFlags)
 	return v
 }
 
@@ -546,7 +549,7 @@ func (s *Shell) stateChanged(c state.Change) {
 // viewKey is whether viewOf reads the top-level key.
 func viewKey(key string) bool {
 	switch key {
-	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings", "layout", "layouts", "layoutId":
+	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "watchlistFlags", "drawings", "layout", "layouts", "layoutId":
 		return true
 	}
 	return false

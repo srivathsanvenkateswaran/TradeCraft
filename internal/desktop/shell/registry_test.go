@@ -152,31 +152,27 @@ func (ts *testShell) rightClickWatchRow(i int) {
 	ts.w.Frame()
 }
 
-// A menu nobody has registered a row for doesn't open: a watchlist row's right-click menu. With a row it
-// opens at the pointer, 252 wide, and the row's Act has the row's symbol and its list (measurements 6.2).
-func TestAMenuWithoutRowsDoesntOpen(t *testing.T) {
+// A watchlist row's right-click menu opens at the pointer, 252 wide (measurements 6.2), with its own rows
+// (wlmenus.go) and a registered one among them, whose Act has the row's symbol and its list.
+func TestAWatchRowMenuTakesRegisteredRows(t *testing.T) {
 	ts := openTestShell(t, watchRowsState, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	ts.rightClickWatchRow(1)
-	if ts.host.Any() {
-		t.Fatal("a right click on a watchlist row opened something with no row registered")
-	}
 	var got menuCtx
-	tryMenuRow(t, MenuWatchlistRow, menuRow{ID: "flag", Order: 10, Group: 1,
+	tryMenuRow(t, MenuWatchlistRow, menuRow{ID: "extra", Order: 15, Group: 1,
 		Row: func(_ *Shell, c menuCtx) (kit.MenuItem, bool) {
-			return kit.MenuItem{Label: "Flag " + ticker(c.Symbol)}, true
+			return kit.MenuItem{Label: "Extra " + ticker(c.Symbol)}, true
 		},
 		Act: func(_ *Shell, c menuCtx) { got = c }})
 	ts.rightClickWatchRow(1)
 	m := &ts.watchlist.rowMenu
-	if !m.menu.IsOpen(&ts.host) || !m.menu.Context || m.menu.MinWidth != 252 || !slices.Equal(labelsOf(m.menu.Items), []string{"Flag AAPL"}) {
+	if !m.menu.IsOpen(&ts.host) || !m.menu.Context || m.menu.MinWidth != 252 || !slices.Equal(labelsOf(m.menu.Items)[:2], []string{"Flag AAPL", "Extra AAPL"}) {
 		t.Fatalf("the row's menu is open %v with %q", m.menu.IsOpen(&ts.host), labelsOf(m.menu.Items))
 	}
 	if r := m.menu.Rect(); r.Min.X != ts.regions.side.Min.X+60 {
 		t.Errorf("the menu is at %v, want at the pointer", r)
 	}
 	r := m.menu.Rect()
-	ts.w.Click(float32(r.Min.X+50), float32(r.Min.Y+16))
+	ts.w.Click(float32(r.Min.X+50), float32(r.Min.Y+6+32+16))
 	ts.w.Frame()
 	if got.Symbol != "US:AAPL" || got.List != "Main" || !slices.Equal(got.Rows, []string{"US:AAPL"}) {
 		t.Errorf("the pick had %+v", got)

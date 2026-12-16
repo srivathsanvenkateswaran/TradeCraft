@@ -522,7 +522,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		y += s.detailsLine(gtx, x, y, strings.Join(name, " · "), kit.Small, th.Text, 22).Y
 	}
 	if d.Type != "" {
-		y += s.detailsLine(gtx, x, y, typeWord(d.Type), kit.Small, theme.Hex("#8c8c8c"), 17).Y
+		y += s.detailsLine(gtx, x, y, detailsTypeWord(d.Type), kit.Small, theme.Hex("#8c8c8c"), 17).Y
 	}
 	var sector []string
 	for _, v := range []string{d.Sector, d.Industry} {
@@ -562,7 +562,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		case chg < 0 || chg == 0 && pct < 0:
 			col = th.Down
 		}
-		text := minusSign(watch.FormatChangeAs(chg, last)) + "  " + minusSign(watch.FormatPct(pct))
+		text := detailsMinus(watch.FormatChangeAs(chg, last)) + "  " + detailsMinus(watch.FormatPct(pct))
 		s.detailsBig(gtx, x, y, text, 16, font.SemiBold, col, 24)
 		y += dp(24)
 	}
@@ -592,7 +592,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		}{{"Volume", d.Volume}, {"Avg. volume (30D)", d.AvgVolume30}} {
 			cx := x + i*half
 			s.detailsLine(gtx, cx, y, st.name, kit.Small, th.Muted, 16)
-			s.detailsLine(gtx, cx, y+dp(16), volumeText(st.v), kit.Body, th.Text, 18)
+			s.detailsLine(gtx, cx, y+dp(16), detailsVolume(st.v), kit.Body, th.Text, 18)
 		}
 		y += dp(34)
 	}
@@ -633,8 +633,8 @@ func (s *Shell) detailsMissing(gtx layout.Context, y, width int, m market.Missin
 	return h
 }
 
-// typeWord is a Details' type as the pane names it.
-func typeWord(t string) string {
+// detailsTypeWord is a Details' type as the pane names it.
+func detailsTypeWord(t string) string {
 	switch t {
 	case "forex":
 		return "Forex"
@@ -655,8 +655,8 @@ func typeWord(t string) string {
 	return strings.ToUpper(t[:1]) + t[1:]
 }
 
-// volumeText is a volume in the pane: 51.23M from a million up, 18.25K from a thousand, the number below (P).
-func volumeText(v float64) string {
+// detailsVolume is a volume in the pane: 51.23M from a million up, 18.25K from a thousand, the number below (P).
+func detailsVolume(v float64) string {
 	switch a := math.Abs(v); {
 	case a >= 1e6:
 		return watch.FormatPrice(v)
@@ -666,8 +666,8 @@ func volumeText(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-// minusSign writes a fall with U+2212, as TradingView's numbers have it (6.4).
-func minusSign(s string) string {
+// detailsMinus writes a fall with U+2212, as TradingView's numbers have it (6.4).
+func detailsMinus(s string) string {
 	if rest, ok := strings.CutPrefix(s, "-"); ok {
 		return "−" + rest
 	}

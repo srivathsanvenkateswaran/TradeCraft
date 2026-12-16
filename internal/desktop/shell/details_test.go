@@ -153,13 +153,13 @@ func (ts *testShell) detailsText(t *testing.T, text string) image.Rectangle {
 	return r
 }
 
-const aaplChart = `{"panes":[{"symbol":"US:AAPL","tf":"1D"}],"watchlists":{"Main":["US:AAPL","BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
+const detailsAAPLChart = `{"panes":[{"symbol":"US:AAPL","tf":"1D"}],"watchlists":{"Main":["US:AAPL","BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
 
 // The split handle is 5 high with ns-resize at 378 of a 758 high panel; dragging it makes the details higher,
 // and the height is remembered.
 func TestTheSplitHandle(t *testing.T) {
 	prefs := &memPrefs{}
-	ts, _ := detailsShell(t, aaplChart, newDetailsMarket(), prefs)
+	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), prefs)
 	side := ts.regions.side
 	h := ts.watchlist.details.handle
 	if h.Dy() != detailsHandle || h.Min.Y-side.Min.Y != side.Dy()*detailsListShare/detailsShareOf {
@@ -189,7 +189,7 @@ func TestTheSplitHandle(t *testing.T) {
 // The head has the ticker; under it the name and the exchange in a line of 22, the type in one of 17, and the
 // sector and the industry in one of 17 (6.4, 32.8).
 func TestTheHead(t *testing.T) {
-	ts, _ := detailsShell(t, aaplChart, newDetailsMarket(), nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	d := ts.detailsRect()
 	tk := ts.detailsText(t, "AAPL")
 	if tk.Min.Y-d.Min.Y > detailsHead {
@@ -211,7 +211,7 @@ func TestTheHead(t *testing.T) {
 
 // The price is 28 on a line of 36 with its currency after it, and the change 16 on a line of 24.
 func TestThePriceAndChange(t *testing.T) {
-	ts, _ := detailsShell(t, aaplChart, newDetailsMarket(), nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	price := ts.detailsText(t, "189.25")
 	cur := ts.detailsText(t, "USD")
 	chg := ts.detailsText(t, "+1.25  +0.66%")
@@ -225,7 +225,7 @@ func TestThePriceAndChange(t *testing.T) {
 
 // The session's line says what the market does now, as the legend's market item has it, on a line of 18.
 func TestTheSessionLine(t *testing.T) {
-	ts, _ := detailsShell(t, aaplChart, newDetailsMarket(), nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	st, _ := ts.statusFor("US:AAPL", testStart)
 	word := detailsSessionWords[st].word
 	if word == "" {
@@ -239,7 +239,7 @@ func TestTheSessionLine(t *testing.T) {
 
 // Volume and Avg. volume (30D) come first, then the key stats the source has.
 func TestKeyStats(t *testing.T) {
-	ts, _ := detailsShell(t, aaplChart, newDetailsMarket(), nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	vol := ts.detailsText(t, "Volume")
 	avg := ts.detailsText(t, "Avg. volume (30D)")
 	ts.detailsText(t, "51.23M")
@@ -271,7 +271,7 @@ func (ts *testShell) scrollDetailsTo(t *testing.T, text string) {
 // The headlines are under the stats: a row's title, then its source and age; a click opens the publisher's
 // page.
 func TestHeadlinesUnderTheStats(t *testing.T) {
-	ts, opened := detailsShell(t, aaplChart, newDetailsMarket(), nil)
+	ts, opened := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	ts.scrollDetailsTo(t, "Reuters · 2 hours ago")
 	title := ts.detailsText(t, "Apple's shares rise ahead of its results")
 	meta := ts.detailsText(t, "Reuters · 2 hours ago")
@@ -309,7 +309,7 @@ func TestAMissingSectionSaysWhy(t *testing.T) {
 func TestTheChartsSymbolDrivesIt(t *testing.T) {
 	m := newDetailsMarket()
 	m.hold["US:AAPL"] = true
-	ts, _ := detailsShell(t, aaplChart, m, nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, m, nil)
 	for range 3 {
 		ts.w.Frame()
 	}
@@ -346,7 +346,7 @@ func TestAnotherActiveChartDrivesIt(t *testing.T) {
 func TestNothingAskedWhileCollapsed(t *testing.T) {
 	m := newDetailsMarket()
 	prefs := &memPrefs{}
-	ts, _ := detailsShell(t, aaplChart, m, prefs)
+	ts, _ := detailsShell(t, detailsAAPLChart, m, prefs)
 	press(t, ts.w, detailsCollapseName)
 	ts.w.Frame()
 	if ts.detailsRect().Dy() != detailsHead {
@@ -372,7 +372,7 @@ func TestNothingAskedWhileCollapsed(t *testing.T) {
 // A hidden tab's details ask nothing; shown again, they ask for what the chart shows then.
 func TestNothingAskedWhileTheTabIsHidden(t *testing.T) {
 	m := newDetailsMarket()
-	ts, _ := detailsShell(t, aaplChart, m, nil)
+	ts, _ := detailsShell(t, detailsAAPLChart, m, nil)
 	ts.SetHidden(true)
 	sym := "BINANCE:BTCUSDT"
 	ts.store.Update("other", func(st *state.State) { st.Panes[0].Symbol = &sym })
