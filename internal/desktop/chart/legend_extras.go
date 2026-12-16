@@ -207,10 +207,19 @@ func (c *Chart) legendMarks(gtx layout.Context, f *frame, area image.Rectangle, 
 
 // legendButtons draws the buttons from x on, in a line that starts at y, and returns where the line ends with the
 // room under it: the next row's top.
-func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle, x, y int) int {
+//
+// The line ends before x1, where the chip of the rows that don't fit can be: a button that doesn't fit before it
+// whole is left out with those after it, as a price is (fitPrices), and in a pane too low for the line there are
+// none, and no line (P: TradingView Desktop's legend at such sizes couldn't be seen on 16 Dec 2026).
+func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle, x, x1, y int) int {
 	l, ops, e := &c.leg, gtx.Ops, &c.extras
 	top, bh := y+f.px(extraButtonsPad), f.px(extraButtonH)
+	if top+bh > area.Max.Y {
+		return y
+	}
+	x1 = min(x1, area.Max.X)
 	first := true
+owners:
 	for _, o := range e.owners {
 		for k := range e.buttons[o] {
 			b := &e.buttons[o][k]
@@ -226,9 +235,17 @@ func (c *Chart) legendButtons(gtx layout.Context, f *frame, area image.Rectangle
 			main, mainSize := c.text(gtx, name, unit.Sp(extraButtonName), fg, font.Normal)
 			inner := max(subSize.X, mainSize.X)
 			w := inner + 2*f.px(extraButtonPad)
+			gap := 0
 			if !first {
-				x += f.px(extraButtonGap)
+				gap = f.px(extraButtonGap)
 			}
+			if x+gap+w > x1 {
+				if first {
+					return y
+				}
+				break owners
+			}
+			x += gap
 			first = false
 			r := image.Rect(x, top, x+w, top+bh)
 			rad, line := f.px(extraButtonR), f.lineWidth()

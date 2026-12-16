@@ -235,7 +235,7 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 	if c.extras.hasButtons() {
 		// On a line of their own under the values, from where the title's text starts (legend_extras.go).
-		return vy, c.legendButtons(gtx, f, area, textX, vy+vh)
+		return vy, c.legendButtons(gtx, f, area, textX, x1, vy+vh)
 	}
 	return vy, vy + vh
 }

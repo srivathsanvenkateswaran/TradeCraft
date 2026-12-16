@@ -196,3 +196,48 @@ func TestLegendRowsStartUnderTheButtons(t *testing.T) {
 		t.Errorf("the study's row is at %v with the buttons (Sell %v) and at %v without: want it %d lower", row, sell, plain, px(42))
 	}
 }
+
+// On a pane too narrow for them the buttons end before the chip of the rows that don't fit: a button that
+// doesn't fit before it whole is left out, as a price that doesn't fit is (fitPrices), never drawn under the
+// chip or cut at the pane's edge. TradingView Desktop's legend at such a width couldn't be seen (P).
+func TestLegendButtonsStayClearOfTheChip(t *testing.T) {
+	wide := smallMouse(t, 900, 600)
+	wide.c.SetLegendExtras("trade", nil, []LegendButton{
+		{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+		{ID: "buy", Text: "Buy", Sub: "101.52", Color: theme.Hex("#2962ff")},
+	})
+	wide.frame()
+	full := map[string]image.Point{"sell": extraHit(t, wide.c, "sell").Size(), "buy": extraHit(t, wide.c, "buy").Size()}
+	sawChip, sawDropped := false, false
+	for _, size := range [][2]int{{290, 170}, {240, 150}, {200, 120}, {160, 120}, {120, 100}} {
+		m := smallMouse(t, size[0], size[1])
+		c := m.c
+		c.SetLegendExtras("trade", nil, []LegendButton{
+			{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+			{ID: "buy", Text: "Buy", Sub: "101.52", Color: theme.Hex("#2962ff")},
+		})
+		m.frame()
+		chip, chipOK := foldChip(c)
+		sawChip = sawChip || chipOK
+		area := c.last.legendArea()
+		for _, id := range []string{"sell", "buy"} {
+			r, ok := hitOf(c, ActExtra, extraPrefix+id)
+			if !ok {
+				sawDropped = true
+				continue
+			}
+			if r.Size() != full[id] {
+				t.Errorf("%v: %s is cut to %v, want all of %v or none", size, id, r, full[id])
+			}
+			if chipOK && r.Overlaps(chip) {
+				t.Errorf("%v: %s at %v runs under the chip at %v", size, id, r, chip)
+			}
+			if r.Max.X > area.Max.X {
+				t.Errorf("%v: %s at %v is past the legend's edge %d", size, id, r, area.Max.X)
+			}
+		}
+	}
+	if !sawChip || !sawDropped {
+		t.Errorf("the sizes tried never had a chip (%v) or a button left out (%v)", sawChip, sawDropped)
+	}
+}
