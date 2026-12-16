@@ -315,7 +315,7 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 				delete(next, sym)
 				changed = true
 			}
-		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct):
+		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct) && old.fresh == q.Fresh:
 			next[sym] = old
 		default:
 			n := newWlQuote(sym, q, old)
@@ -350,13 +350,15 @@ type wlQuote struct {
 	measured unit.Metric
 	// The UI thread's, set after the quote is handed over: when the flash is due.
 	flashAt time.Time
+	// fresh is how current the source said the price is: the row's data-mode letter (watchletter.go).
+	fresh series.Freshness
 }
 
 // newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The day's
 // change in the price's unit is what the percent says of the price before it. The texts are
 // tradingview.com's: no sign for a rise, and a minus sign, not a hyphen, for a fall.
 func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
-	w := &wlQuote{price: q.Price, pct: q.ChangePct, flashFrom: -1}
+	w := &wlQuote{price: q.Price, pct: q.ChangePct, flashFrom: -1, fresh: q.Fresh}
 	w.change = q.Price - q.Price/(1+q.ChangePct/100)
 	if math.IsNaN(w.change) || math.IsInf(w.change, 0) {
 		w.change = math.NaN()
@@ -507,7 +509,7 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 		pct = q.pct
 	}
 	old := wl.fed[sym]
-	if old != nil && old.price == p && sameNumber(old.pct, pct) {
+	if old != nil && old.price == p && sameNumber(old.pct, pct) && (q == nil || old.fresh == q.fresh) {
 		return old
 	}
 	shown := old
@@ -529,7 +531,7 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 // quote, worked out for p; without one, the price alone. shown is what the row showed before.
 func feedQuote(sym string, p float64, q, shown *wlQuote) *wlQuote {
 	if q != nil {
-		return newWlQuote(sym, Quote{Price: p, ChangePct: q.pct}, shown)
+		return newWlQuote(sym, Quote{Price: p, ChangePct: q.pct, Fresh: q.fresh}, shown)
 	}
 	f := &wlQuote{price: p, change: math.NaN(), pct: math.NaN(), flashFrom: -1}
 	f.text = [wlCols]string{wlLast: priceText(sym, p), wlChg: wlNoQuote, wlPct: wlNoQuote}

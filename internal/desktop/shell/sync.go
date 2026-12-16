@@ -243,7 +243,7 @@ func (s *Shell) syncTime(gtx layout.Context) {
 		for _, sl := range s.slots {
 			if sl != src {
 				at := t
-				sl.timeAt, sl.timeKey = &at, loadKey{sl.shown.Symbol, sl.shown.TF}
+				sl.timeAt, sl.timeKey = &at, s.keyOf(sl.shown.Symbol, sl.shown.TF)
 			}
 		}
 	}

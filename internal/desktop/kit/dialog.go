@@ -61,6 +61,11 @@ type Dialog struct {
 	Width unit.Dp // another width than those two, or 0
 	// Body draws the body, gtx.Constraints.Max.X wide.
 	Body layout.Widget
+	// Pinned, when set, is drawn over the body's left part and stays where it is while the body scrolls, as
+	// the sections' column of tradingview.com's chart Settings beside a long section: the Body leaves it the
+	// room. The body counts as at least as high as it is. In a card too low for all of it, it moves up with
+	// the body just as far as its end needs. It is laid out after the Body, with the same constraints.
+	Pinned layout.Widget
 	// Fitted is for a body that scrolls itself, such as a field over a List. It gets all of the card's width,
 	// for rows from edge to edge, and in Max.Y the room there is in the window. It stays within that, and the
 	// dialog doesn't scroll it.
@@ -152,6 +157,10 @@ func (d *Dialog) Rect() image.Rectangle { return d.popup.Rect() }
 // BodyAt is where the body's origin was drawn last, in pixels of the window: what the body draws at a place
 // of its own is that far from the window's corner.
 func (d *Dialog) BodyAt() image.Point { return d.popup.Rect().Min.Add(d.bodyAt) }
+
+// ScrollTo scrolls the body so that y, in device pixels from its top, is at the top of what shows, or as near
+// to it as the body's height lets it be. A Body may call it while it is laid out: that frame shows it.
+func (d *Dialog) ScrollTo(y int) { d.off = max(0, y) }
 
 // IsOpen is whether the dialog is open.
 func (d *Dialog) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&d.popup) }
@@ -272,6 +281,14 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 		content = d.Body(bgtx).Size.Y
 	}
 	body := m.Stop()
+	pinnedH := 0
+	var pinned op.CallOp
+	if d.Pinned != nil {
+		m := op.Record(gtx.Ops)
+		pinnedH = d.Pinned(bgtx).Size.Y
+		pinned = m.Stop()
+		content = max(content, pinnedH)
+	}
 	view := min(content, room)
 	d.most = content - view
 
@@ -326,6 +343,11 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	at := op.Offset(d.bodyAt).Push(gtx.Ops)
 	body.Add(gtx.Ops)
 	at.Pop()
+	if d.Pinned != nil {
+		at := op.Offset(image.Pt(left, top-min(off, max(0, pinnedH-view)))).Push(gtx.Ops)
+		pinned.Add(gtx.Ops)
+		at.Pop()
+	}
 	if d.most > 0 {
 		at = op.Offset(image.Pt(width-gtx.Dp(scrollbarWidth), top)).Push(gtx.Ops)
 		bar.Add(gtx.Ops)

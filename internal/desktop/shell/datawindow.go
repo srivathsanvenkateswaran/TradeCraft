@@ -40,8 +40,8 @@ const (
 	dataWinXGap  = 8 // between a head's icon and its title, and between a name and its value (P)
 )
 
-// dataRow is a row of the window: a source's head, or a name and its value.
-type dataRow struct {
+// windowRow is a row of the window: a source's head, or a name and its value.
+type windowRow struct {
 	head        bool
 	name, value string
 	col         color.NRGBA // the value's
@@ -50,7 +50,7 @@ type dataRow struct {
 
 // dataWindow is the data window's state.
 type dataWindow struct {
-	rows []dataRow
+	rows []windowRow
 	at   int64 // the bar the rows are of
 	has  bool  // whether there was one
 	list layout.List
@@ -101,7 +101,7 @@ func dataTitle(sym, tf string) string {
 }
 
 // dataRows is the window's rows for the chart the shell works on, at its bar.
-func (s *Shell) dataRows(rows []dataRow) ([]dataRow, int64, bool) {
+func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 	c := s.chart
 	at, ok := dataBar(c)
 	if !ok {
@@ -109,15 +109,15 @@ func (s *Shell) dataRows(rows []dataRow) ([]dataRow, int64, bool) {
 	}
 	d := c.Data()
 	shown := time.Unix(at+d.Shift, 0).UTC()
-	rows = append(rows, dataRow{name: "Date", value: shown.Format("Mon 02 Jan '06"), col: s.th.Text})
+	rows = append(rows, windowRow{name: "Date", value: shown.Format("Mon 02 Jan '06"), col: s.th.Text})
 	if series.IsIntraday(s.shown.TF) {
-		rows = append(rows, dataRow{name: "Time", value: shown.Format("15:04"), col: s.th.Text})
+		rows = append(rows, windowRow{name: "Time", value: shown.Format("15:04"), col: s.th.Text})
 	}
 	source, first := "", true
 	for _, v := range c.ValuesAt(at) {
 		if first || v.Source != source {
 			source, first = v.Source, false
-			head := dataRow{head: true}
+			head := windowRow{head: true}
 			switch {
 			case v.Source == "":
 				head.name, head.icon = dataTitle(s.shown.Symbol, s.shown.TF), icons.TypeCandles
@@ -140,7 +140,7 @@ func (s *Shell) dataRows(rows []dataRow) ([]dataRow, int64, bool) {
 		case v.Source != "" && name == ticker(v.Source):
 			name = "Close" // a compare's own value
 		}
-		rows = append(rows, dataRow{name: name, value: v.Value, col: v.Color})
+		rows = append(rows, windowRow{name: name, value: v.Value, col: v.Color})
 	}
 	return rows, at, true
 }

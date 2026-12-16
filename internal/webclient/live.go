@@ -42,8 +42,22 @@ const (
 	liveProbe = 45 * time.Second
 )
 
-// liveKey names one stream as the server does.
-type liveKey struct{ symbol, provider, tf string }
+// liveKey names one stream as the server does. eth is for a chart loaded with the pre- and post-market
+// sessions, whose last bars are other bars than those of the same symbol and interval without them.
+type liveKey struct {
+	symbol, provider, tf string
+	eth                  bool
+}
+
+// candles is c's request for the stream's last bars: with extended hours when the stream has them.
+func (k liveKey) candles(c *Client) func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	if !k.eth {
+		return c.pollCandles
+	}
+	return func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+		return c.pollCandles(series.WithExtended(ctx), symbol, tf, limit)
+	}
+}
 
 // pageLive is the page's subscriptions.
 type pageLive struct {
@@ -140,8 +154,7 @@ func liveSource(p live.Plan) string {
 // join adds a chart to its stream. The chart has just loaded its bars, and a bar may have closed since:
 // the stream's last bars are asked for, of the server with a new join number, or with a request of the
 // chart's own when the page feeds the stream itself.
-func (l *pageLive) join(c *Client, symbol, provider, tf string, out func(live.Update)) shell.Feed {
-	key := liveKey{symbol, provider, tf}
+func (l *pageLive) join(c *Client, key liveKey, out func(live.Update)) shell.Feed {
 	f := &pageFeed{c: c, out: out, done: make(chan struct{})}
 	l.mu.Lock()
 	if l.entries == nil {
@@ -186,7 +199,7 @@ func (l *pageLive) lastBars(c *Client, f *pageFeed) {
 		case <-ctx.Done():
 		}
 	}()
-	ch, err := c.pollCandles(ctx, f.e.key.symbol, f.e.key.tf, 5)
+	ch, err := f.e.key.candles(c)(ctx, f.e.key.symbol, f.e.key.tf, 5)
 	cancel()
 	l.mu.Lock()
 	state := f.e.state
@@ -258,11 +271,12 @@ func (l *pageLive) post(c *Client) {
 			Provider string `json:"provider"`
 			TF       string `json:"tf"`
 			Join     int    `json:"join"`
+			Eth      bool   `json:"eth,omitempty"`
 		}
 		subs := []sub{}
 		for key, e := range l.entries {
 			if e.own == nil || e.probe {
-				subs = append(subs, sub{key.symbol, key.provider, key.tf, e.join})
+				subs = append(subs, sub{key.symbol, key.provider, key.tf, e.join, key.eth})
 			}
 		}
 		if len(subs) == 0 && !l.has {
@@ -271,7 +285,13 @@ func (l *pageLive) post(c *Client) {
 		}
 		l.mu.Unlock()
 		slices.SortFunc(subs, func(a, b sub) int {
-			return cmpStrings(a.Symbol, b.Symbol, a.TF, b.TF, a.Provider, b.Provider)
+			if c := cmpStrings(a.Symbol, b.Symbol, a.TF, b.TF, a.Provider, b.Provider); c != 0 || a.Eth == b.Eth {
+				return c
+			}
+			if b.Eth {
+				return -1 // the regular session's stream first
+			}
+			return 1
 		})
 		body, _ := json.Marshal(map[string]any{"client": c.ClientID, "subs": subs})
 		var answer struct {
@@ -383,7 +403,7 @@ func (l *pageLive) dial(c *Client, key liveKey, always bool) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	e.stop = stop
-	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
+	deps := live.Deps{Dial: c.Dial, Candles: key.candles(c), Repair: c.Candles, After: c.after, Now: c.Now}
 	// Under the lock, so that an update of the hub's that comes now finds own set and is dropped. Start
 	// only starts a goroutine: its first update waits for the lock in deliver.
 	e.ownGen++
@@ -520,6 +540,7 @@ func (c *Client) LiveEvent(data []byte) {
 		Symbol   string          `json:"symbol"`
 		Provider string          `json:"provider"`
 		TF       string          `json:"tf"`
+		Eth      bool            `json:"eth"`
 		Kind     string          `json:"kind"`
 		State    string          `json:"state"`
 		Bars     []series.Candle `json:"bars"`
@@ -546,7 +567,7 @@ func (c *Client) LiveEvent(data []byte) {
 		// four bars it missed and loads the chart again when more are missing.
 		u.Poll = true
 	}
-	key := liveKey{ev.Symbol, ev.Provider, ev.TF}
+	key := liveKey{ev.Symbol, ev.Provider, ev.TF, ev.Eth}
 	l := &c.live
 	l.mu.Lock()
 	e := l.entries[key]

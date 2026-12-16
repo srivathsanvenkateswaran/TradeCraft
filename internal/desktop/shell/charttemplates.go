@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
@@ -21,7 +22,19 @@ import (
 
 // desktopLookKeys are the keys of a look that the desktop reads: the dialog's, and symbolLabels, which
 // Compare sets.
-var desktopLookKeys = map[string]bool{"grid": true, "marginTop": true, "marginBottom": true, "legendVolume": true, "utc": true, "symbolLabels": true}
+var desktopLookKeys = map[string]bool{"grid": true, "marginTop": true, "marginBottom": true, "legendVolume": true, "utc": true, "symbolLabels": true,
+	marketStatusKey: true}
+
+// marketStatusKey is the look's key for Settings › Status line › Open market status: false hides the legend's
+// market item, and a look without the key shows it. state.Look has no field for it, so it is one of the
+// look's Extra keys, which the desktop reads here and today's browser version keeps without reading.
+const marketStatusKey = "legendMarketStatus"
+
+// marketStatusOf is what l says of the market item, and whether it says anything.
+func marketStatusOf(l *state.Look) (shown, ok bool) {
+	raw := l.Extra[marketStatusKey]
+	return shown, raw != nil && json.Unmarshal(raw, &shown) == nil
+}
 
 // parseTemplateLook is the dialog's values after a template's look is put over base, and the template's keys
 // that the desktop doesn't read.
@@ -52,6 +65,9 @@ func parseTemplateLook(raw json.RawMessage, base settingsValues) (settingsValues
 	if json.Unmarshal(m["symbolLabels"], &b) == nil && m["symbolLabels"] != nil {
 		v.SymbolLabels = b
 	}
+	if json.Unmarshal(m[marketStatusKey], &b) == nil && m[marketStatusKey] != nil {
+		v.HideMarketStatus = !b
+	}
 	extra := map[string]json.RawMessage{}
 	for k, val := range m {
 		if !desktopLookKeys[k] {
@@ -79,6 +95,7 @@ func templateLookJSON(v settingsValues, extra map[string]json.RawMessage) json.R
 	put("legendVolume", v.LegendVolume)
 	put("utc", v.UTC)
 	put("symbolLabels", v.SymbolLabels)
+	put(marketStatusKey, !v.HideMarketStatus)
 	b, _ := json.Marshal(m)
 	return b
 }
@@ -223,6 +240,15 @@ func writeLook(p *state.Pane, was, now settingsValues, base lookValues) {
 		l.SymbolLabels = nil
 		if now.SymbolLabels != base.SymbolLabels {
 			l.SymbolLabels = &now.SymbolLabels
+		}
+	}
+	if now.HideMarketStatus != was.HideMarketStatus {
+		delete(l.Extra, marketStatusKey)
+		if now.HideMarketStatus != base.HideMarketStatus {
+			if l.Extra == nil {
+				l.Extra = map[string]json.RawMessage{}
+			}
+			l.Extra[marketStatusKey] = json.RawMessage(strconv.FormatBool(!now.HideMarketStatus))
 		}
 	}
 	p.Look = l

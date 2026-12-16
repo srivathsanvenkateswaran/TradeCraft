@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state/remote"
 )
 
@@ -198,6 +199,8 @@ func answerError(status int, body []byte) error {
 		StaleLayout bool         `json:"staleLayout"`
 		Late        bool         `json:"late"`
 		Taken       remote.Taken `json:"taken"`
+		// Tried is the sources a chart's load asked, when no source could load it.
+		Tried []series.Tried `json:"tried"`
 	}
 	known := json.Unmarshal(body, &e) == nil
 	if status == 422 && known && e.NoHistory {
@@ -206,8 +209,20 @@ func answerError(status int, body []byte) error {
 	if !known {
 		return statusError{status: status, text: text}
 	}
+	if len(e.Tried) > 0 {
+		return triedError{statusError{status, text, e.StaleLayout, e.Late, e.Taken}, e.Tried}
+	}
 	return statusError{status, text, e.StaleLayout, e.Late, e.Taken}
 }
+
+// triedError is a failed chart's answer with the sources the server tried (series.TriedOf).
+type triedError struct {
+	statusError
+	tried []series.Tried
+}
+
+func (e triedError) Unwrap() error         { return e.statusError }
+func (e triedError) Tried() []series.Tried { return e.tried }
 
 // noHistoryError is the server's text for shell.ErrNoHistory.
 type noHistoryError struct{ text string }

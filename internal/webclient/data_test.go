@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,6 +76,12 @@ func TestQuotes(t *testing.T) {
 	got, err := c.Quotes(context.Background(), []string{"A", "B", "C"})
 	if err != nil || len(got) != 3 {
 		t.Fatalf("%+v, %v", got, err)
+	}
+	// How current a quote is comes with it, for the watchlist's letter.
+	delayed := series.Freshness{Kind: series.Delayed, DelayMin: 10, Source: "Yahoo", Reason: "CME charges for live futures data", Fix: "massive"}
+	d := serve(t, map[string]any{"/api/quotes?symbols=D": map[string]providers.Quote{"D": {Price: 2, ChangePct: 1, Fresh: delayed}}})
+	if q, err := d.Quotes(context.Background(), []string{"D"}); err != nil || q["D"] != (shell.Quote{Price: 2, ChangePct: 1, Fresh: delayed}) {
+		t.Errorf("a delayed quote: %+v, %v", q, err)
 	}
 	if got["A"] != (shell.Quote{Price: 1.5, ChangePct: -2}) || got["B"] != (shell.Quote{Err: "no data"}) {
 		t.Errorf("%+v", got)
@@ -385,4 +392,20 @@ func TestLiveUsesTheClientsDialAndClock(t *testing.T) {
 	}
 	f.Stop()
 	recv(t, f.Done())
+}
+
+// A chart the server couldn't load comes with the sources it tried, as the desktop's error has them.
+func TestAFailedChartsTriedSources(t *testing.T) {
+	tried := []series.Tried{{Source: "Upstox", ID: "upstox", Why: "not set", NoKey: true}, {Source: "Yahoo", ID: "yahoo", Why: "no such symbol"}}
+	err := answerError(502, []byte(`{"error":"No source could load this chart. Yahoo: HTTP 404","tried":[{"source":"Upstox","id":"upstox","why":"not set","noKey":true},{"source":"Yahoo","id":"yahoo","why":"no such symbol"}]}`))
+	if got := series.TriedOf(err); !slices.Equal(got, tried) {
+		t.Errorf("tried %+v", got)
+	}
+	var se statusError
+	if !errors.As(err, &se) || se.status != 502 || err.Error() != "No source could load this chart. Yahoo: HTTP 404" {
+		t.Errorf("the error is %v (%+v)", err, se)
+	}
+	if got := series.TriedOf(answerError(502, []byte(`{"error":"no"}`))); got != nil {
+		t.Errorf("a plain answer tried %+v", got)
+	}
 }

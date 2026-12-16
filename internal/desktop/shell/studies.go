@@ -686,7 +686,7 @@ func (s *Shell) mtfLate(symbol string) func(tf string) int64 {
 // quiet also when they don't. The caller
 // holds mtfMu. It may run on a run's goroutine, so it reads nothing of the slot the shell works on.
 func (s *Shell) loadMTF(st *studies, k mtfKey, e *mtfBarsOf, quiet bool) {
-	data, now := s.cfg.Data, s.cfg.Now
+	data, now := s.bars(), s.cfg.Now
 	ctx, cancel := context.WithTimeout(st.ctx, loadTimeout)
 	e.loading, e.cancel = true, cancel
 	asked := now()

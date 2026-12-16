@@ -109,7 +109,7 @@ func (s *Shell) startFeed(d *chart.Data) {
 			s.tellHidden(d.Symbol, u.Bars[n-1].Close)
 		}
 	}
-	if f := s.cfg.Data.Live(d.Symbol, d.Provider, d.Tf, out); f != nil {
+	if f := s.liveFeed(d.Symbol, d.Provider, d.Tf, out); f != nil {
 		l.feed = f
 	}
 }
@@ -268,6 +268,7 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update, landed bool)
 		if len(kept) == 0 {
 			continue
 		}
+		kept = s.adjustLive(d.Symbol, d.Tf, kept) // as the load's bars are (adj.go)
 		missing := len(l.missing) > 0
 		if !missing && tfErr == nil && gap(u.Poll, u.Bars[0].Time, kept, last, tf) {
 			logf("%s on %s: bars are missing after %s UTC, loading the chart again", d.Symbol, d.Tf, time.Unix(last, 0).UTC().Format(time.DateTime))
@@ -414,6 +415,7 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 		d.Bars, _ = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
 	}
 	s.chart.ReplaceSeries(d)
+	s.fresh = r.Val.fresh // the source may have changed since the load: a key added, a source that rests
 	s.live.moved = false
 	s.live.mu.Lock()
 	s.live.saidIt = false // the socket's last bar isn't on the chart any more

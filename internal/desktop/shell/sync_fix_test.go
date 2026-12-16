@@ -57,7 +57,7 @@ func TestARangeTabSurvivesAnActivationBeforeTheLoads(t *testing.T) {
 func TestAZeroBarLoadClearsTheFollowersWait(t *testing.T) {
 	ts, _ := rangeGrid(t)
 	sl := ts.slots[3]
-	sl.follow = follow{tab: tabOf(t, "1M"), key: loadKey{sl.shown.Symbol, "30m"}}
+	sl.follow = follow{tab: tabOf(t, "1M"), key: loadKey{symbol: sl.shown.Symbol, tf: "30m"}}
 	ts.data.mu.Lock()
 	ts.data.bars = nil
 	ts.data.mu.Unlock()
