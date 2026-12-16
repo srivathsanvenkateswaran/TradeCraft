@@ -89,10 +89,27 @@ func TestTheLinkOpensSettingsAtTheProvider(t *testing.T) {
 	if ts.dataFocus != "massive" {
 		t.Errorf("Settings › Data is to show %q, want massive", ts.dataFocus)
 	}
-	// The Data section is another file's (datasettings.go) and shows where the data has sources: here the
-	// dialog opens, and the section finds the provider to scroll to when it is laid out.
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("the click didn't open Settings")
+	}
+
+	// With sources the dialog is on the Data section (datasettings.go), scrolled to the provider's row.
+	ts = openTestShellWith(t, `{"panes":[{"symbol":"CME:NQ1!","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
+		f.fresh, f.bars = cmeDelayed, closedBars
+		c.Sources = someSources()
+	})
+	waitForAll(t, ts)
+	r = ts.markOf(t, ts.slot, freshMark)
+	ts.w.Click(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
+	ts.w.Frame()
+	ts.settleData(t)
+	d := &ts.chartSettings
+	if !d.dialog.IsOpen(&ts.host) || d.tabs.Labels[d.tabs.Selected] != "Data" {
+		t.Fatalf("Settings is open: %v, on %q", d.dialog.IsOpen(&ts.host), d.tabs.Labels[d.tabs.Selected])
+	}
+	card := d.dialog.Rect()
+	if row, ok := ts.sources.rowRect(ts.Shell, "massive"); !ok || row.Min.Y < card.Min.Y || row.Min.Y > card.Min.Y+200 {
+		t.Errorf("Massive's row is at %v (%v) in the card %v", row, ok, card)
 	}
 }
 
