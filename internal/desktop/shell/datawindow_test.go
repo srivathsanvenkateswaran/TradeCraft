@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+
+	"tradecraft/internal/desktop/chart"
 )
 
 // dataWinXShell is treeXShell with the page on its Data window tab.
@@ -177,5 +179,33 @@ func TestOptionDOpensIt(t *testing.T) {
 	}
 	if _, ok := ts.w.Find("Close"); !ok {
 		t.Error("the data window's rows aren't on screen")
+	}
+}
+
+// Only a study of one plot is named by its short name. A study of several whose others have no values here
+// (an output its run left out) keeps its one remaining plot's own name, "Basis", not the study's.
+func TestOneRemainingPlotKeepsItsName(t *testing.T) {
+	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"b1","id":"bb","params":{}},{"uid":"e1","id":"ema","params":{"length":21}}]}],"active":0}`)
+	studies := slices.Clone(ts.chart.Studies())
+	i := slices.IndexFunc(studies, func(st chart.Study) bool { return st.ID == "b1" })
+	if i < 0 {
+		t.Fatalf("no BB study: %+v", studies)
+	}
+	j := slices.IndexFunc(studies[i].Series, func(sr chart.Series) bool { return sr.Label == "Basis" })
+	if j < 0 {
+		t.Fatalf("BB has no Basis: %+v", studies[i].Series)
+	}
+	studies[i].Series = studies[i].Series[j : j+1]
+	ts.chart.SetStudies(studies)
+	rows, _, ok := ts.dataRows(nil)
+	if !ok {
+		t.Fatal("no rows")
+	}
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.name)
+	}
+	if !slices.Contains(names, "Basis") || !slices.Contains(names, "EMA") {
+		t.Errorf("the rows are %q, want BB's one plot as Basis and the EMA as EMA", names)
 	}
 }

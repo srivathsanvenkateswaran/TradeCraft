@@ -130,8 +130,9 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 					if st.ID == v.Source {
 						head.name, head.icon = strings.TrimSpace(st.Name+" "+st.Args), icons.Indicators
 						// A study of one plot is named by itself, "EMA", as the export's column is: the plot's own
-						// name is the study's long one.
-						if i+1 == len(values) || values[i+1].Source != v.Source {
+						// name is the study's long one. One of several plots that alone has a value here keeps
+						// its own name ("Basis").
+						if s.onePlot(st) && (i+1 == len(values) || values[i+1].Source != v.Source) {
 							short = st.Name
 						}
 					}
@@ -151,6 +152,20 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 		rows = append(rows, windowRow{name: name, value: v.Value, col: v.Color})
 	}
 	return rows, at, true
+}
+
+// onePlot is whether st's indicator has one plot by its definition, or, for one without a definition the
+// shell knows, whether st has one series.
+func (s *Shell) onePlot(st chart.Study) bool {
+	for _, in := range s.shown.Indicators {
+		if in.UID == nil || *in.UID != st.ID || in.ID == nil {
+			continue
+		}
+		if d, ok := s.indicatorDef(*in.ID); ok {
+			return len(d.Outputs) == 1
+		}
+	}
+	return len(st.Series) == 1
 }
 
 // layoutDataWindow draws the data window for the chart the shell works on, in the constraints' Max.
