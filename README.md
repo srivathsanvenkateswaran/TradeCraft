@@ -546,7 +546,7 @@ Measured in that Chrome with 50,000 one-hour bars, at a window of 1280 × 800 ([
 
 | | Limit | Measured |
 | --- | --- | ---: |
-| Size of the program with gzip | 8 MB | 5.41 MB |
+| Size of the program with gzip | 9 MB (8 MB until stage 4) | 5.41 MB |
 | First chart, first visit | 2 s | 233 ms |
 | First chart, cached | 1 s | 252 ms |
 | Panning 1,280 candles | 55 frames a second | 60.1 |

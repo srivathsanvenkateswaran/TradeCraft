@@ -358,3 +358,13 @@ that the bound has two orders of magnitude of room; they aren't the page's numbe
 the engine's slices. `TestMeasurements/backtest` runs the measurement in Node on a fake browser and checks that the
 report comes and that frames were drawn while it ran. The Chrome row needs the run of "A run, step by step" above with
 `/app?bench=backtest`, five times.
+
+## Stage 4's page
+
+On 2026-12-16 the limit on the page's program with gzip went from 8,000,000 bytes to 9,000,000. With stage 4's
+watchlist merged (commit 1ba00de6) the page was 7,999,770 bytes, and the screener and heatmap alone add about
+143 KB; the news, calendars and financials pages come after them. The program's debug information was already left
+out (`-ldflags=-s -w`, `-trimpath`), so staying under 8 MB would have meant leaving out about 40 % of a stage 4
+page or splitting the page into parts loaded later. The tables above keep the limit each was measured against.
+`TestThePageFitsItsLimit` holds the new one, and each pull request's `wasm` job prints the size.
+
