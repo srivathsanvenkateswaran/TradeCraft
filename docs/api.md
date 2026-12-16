@@ -138,7 +138,7 @@ Your own keys for the sources that take one (README, "Your own data feed"). No a
 
 ## Alerts and webhooks
 
-Alerts run inside the app every 15 seconds, as long as it's running.
+Alerts run inside the app, on the computer running TradeCraft, as long as it's running: each alert's symbol and interval is subscribed to the app's live streams, and an update of a symbol checks that symbol's alerts at once. Each stream keeps a window of its last bars, loaded when it starts, after a gap and when the app starts, and advanced by the updates, so a check asks the source for nothing.
 
 | Request | Does |
 |---|---|
@@ -146,30 +146,66 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 | `POST /api/alerts` | Adds one (body below) and returns it with its `id` |
 | `PATCH /api/alerts/<id>` | Changes fields, e.g. `{ "active": false }` |
 | `DELETE /api/alerts/<id>` | Deletes it |
-| `GET /api/alerts/log` | The last 500 times an alert fired |
-| `POST /api/alerts/check` | Checks every alert now instead of waiting |
+| `GET /api/alerts/log` | The last 500 times an alert fired or was turned off by its expiry |
+| `POST /api/alerts/check` | Checks every alert now, on its last bar, as earlier versions did every 15 seconds |
 | `POST /api/webhook-test` | Body `{ "url": "..." }`. Sends a test message there, from this computer only, and returns `{ ok, status }`, with `redirectsTo` when the answer is a redirect |
 | `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the state's events and, for a client that subscribes, live prices (see Live prices) |
 
 ```json
 {
   "symbol": "BINANCE:BTCUSDT", "tf": "1h",
-  "conditions": [{ "left": "close", "op": "crossesAbove", "right": 100000 }],
+  "conditions": [{ "left": "rsi", "op": "crossesAbove", "right": 70 }],
   "match": "all",
-  "indicators": {},
+  "indicators": { "rsi": { "id": "rsi", "params": { "length": 14 } } },
   "trigger": "oncePerBarClose",
-  "webhook": "https://your-server.example/hook",
-  "message": "BTC closed above 100k"
+  "name": "BTC overbought",
+  "expires": "2027-03-01T00:00:00.000Z",
+  "notify": { "app": true, "toast": true, "sound": "chime", "soundSecs": 2, "webhook": "https://your-server.example/hook", "plainText": false },
+  "message": "BTC RSI closed above 70"
 }
 ```
 
-- `op`: `>`, `<`, `>=`, `<=`, `crossesAbove`, `crossesBelow`, `crosses`. Up to 5 conditions; `match` is `all` or `any`.
-- `trigger`: `once` (then it switches off), `oncePerBar` or `oncePerBarClose`.
+- `op`: `>`, `<`, `>=`, `<=`, `crossesAbove`, `crossesBelow`, `crosses`, and TradingView's `enteringChannel`, `exitingChannel`, `insideChannel` and `outsideChannel` (the condition's `right` and `right2` bound the channel, in either order; its edges are inside), and `movingUp`, `movingDown`, `movingUpPct` and `movingDownPct` (by `right`, a value or a percentage, from the lowest or highest of the `bars` bars before). Up to 5 conditions, all of which must hold (`match: "all"`); an alert saved with `match: "any"` keeps it.
+- Operands: a number, a price field (`close`, `open`, ...), an indicator under `indicators`, a drawn line `{ "line": { t1, p1, t2, p2, extend } }`, which with `"drawing": "<id>"` beside it follows that drawing's saved points at each check (the drawing's points in the symbol's own drawings, a layout's or a chart's, the saved copy and not a draft; a drawing that is gone leaves the last line), a compare symbol's price `{ "symbol": "US:MSFT", "field": "close" }`, whose bars are subscribed beside the alert's own, and a valuation metric `{ "financial": "price_earnings", "period": "TTM" }` (`period` is `FQ`, `FY` or `TTM`), on a stock only, stepping at report dates. The metrics are `market_cap`, `price_earnings`, `price_earnings_growth`, `price_book`, `price_tangible_book`, `price_sales`, `price_cash_flow`, `price_free_cash_flow`, `dividend_yield`, `buyback_yield` and `earnings_yield`; statement lines take no alert. Of these the app's company data (`/api/metrics/series`) gives P/E and the earnings yield today, worked out on each bar from the close and the trailing twelve months' diluted EPS that SEC EDGAR files (`earnings_per_share_diluted`, TTM whatever `period` says; no P/E where the EPS is 0 or less). An alert on one of the others is refused when it is added or edited to use it, with the reason; one saved before still loads and has `error` saying why, as does an alert on a symbol without those figures. Earnings alerts read the earnings calendar (`/api/calendars/earnings`).
+- Earnings: a condition `{ "figure": "eps" | "revenue", "when": "published" | "beats" | "misses" | "greater" | "less", "value": N }` fires when the report is published (`beats` and `misses` by at least N % against the estimate, `greater` and `less` than N). It is the alert's only condition, on one symbol listed on NYSE, NASDAQ or AMEX, and `expires` is `"nextReport"` (turned off after that report) or `null` (never).
+- `trigger`: `once` (then it switches off, `stopReason: "triggered"`), `oncePerBar`, `oncePerBarClose`, or `oncePerMinute` (TradingView's Once Per Minute, and its Every Time for a price alert). A price alert, one condition of `close` against a number, takes `once` and `oncePerMinute` only: the other two are refused, as TradingView offers them only for alerts that go by an interval. A check covers the bars that closed since the last bar it was checked on (`checkedTo`, and `checkedToBySymbol` for a watchlist alert) and the bar forming: after a gap, a wake from sleep or a restart, the missed bars are checked, and a crossing among them fires once at most, on the bar it happened on. Only bars that closed in the last day count, as TradingView fires nothing older. Restarting an alert, or giving it another interval, symbol or watchlist, checks it from then on, not on the bars from while it was off or elsewhere, and a symbol taken off a watchlist and put back is checked from when it came back. A watchlist alert checks the first 500 symbols of its list.
+- `expires`: when the alert turns itself off (`active: false`, `stopReason: "expired"`, and a line in the alert log), or `null` for never. A watchlist alert can't be open-ended. Restarting an expired alert (`{ "active": true }`) clears `stopReason`; if `expires` is still past, the next check stops it again. An alert over a year old that hasn't fired or been edited (`editedAt`, set by every change) for a year is turned off with `stopReason: "stale"`.
+- `name`: the alert's name. `editedAt` is the server's.
 - `watchlist`: send the name of one of your watchlists instead of `symbol` and the alert checks every symbol on it. `once` then means once per symbol, and each event's `symbol` says which one fired.
-- `webhook`: when it fires, the app POSTs JSON to this URL. Discord, Slack and Telegram URLs get their own message format; any other URL gets `{ text, alert, event }`, where `event` is `{ alertId, symbol, tf, text, price, barTime, at }`. That's the hook for your own code: point it at a small server of yours and act on the alert there. A redirect isn't followed and counts as a failure, so give the final address: TradeCraft's log on this computer names the server it leads to, and `POST /api/webhook-test` the whole address. Only this computer sets or changes it: from a paired browser another address is `403`, an edit leaves the alert's webhook as it is, and `webhook` reads `set on the host` in the answers. A paired browser can change everything else of an alert that has a webhook: when it fires, its `message`, `symbol`, conditions and any other field, and it can make it fire again. So code that acts on these messages shouldn't trust more than it would trust everyone you paired.
+- `notify`: how a fire is told: `app`, `toast`, `sound` and `soundSecs` are the apps', and `webhook` and `plainText` the server's. With `plainText` the webhook gets the alert's message alone (its conditions in words when it has none) with `Content-Type: text/plain`. The top-level `webhook`, which earlier versions write, is used when `notify.webhook` is empty.
+- Write before sending: when an alert fires, its new state is saved to `alerts.json`, then its event to the alert log with `webhook: "pending"`, and only then is the webhook sent and the event told. A webhook is sent at most once: if TradeCraft stops between saving and sending, the next start marks it `not sent: TradeCraft stopped before sending it` and doesn't send it. Each event has `fresh` when the price that fired it is marked (delayed, for one).
+- `webhook`: when it fires, the app POSTs JSON to this URL. Discord, Slack and Telegram URLs get their own message format; any other URL gets `{ text, alert, event }`, where `event` is `{ alertId, symbol, tf, text, price, barTime, at }`. That's the hook for your own code: point it at a small server of yours and act on the alert there. A redirect isn't followed and counts as a failure, so give the final address: TradeCraft's log on this computer names the server it leads to, and `POST /api/webhook-test` the whole address. Only this computer sets or changes it, and `notify.webhook` and `notify.plainText` alike (a paired browser's `notify` keeps the host's two, also when it sends `null`): from a paired browser another address is `403`, an edit leaves the alert's webhook as it is, and `webhook` reads `set on the host` in the answers. A paired browser can change everything else of an alert that has a webhook: when it fires, its `message`, `symbol`, conditions and any other field, and it can make it fire again. So code that acts on these messages shouldn't trust more than it would trust everyone you paired.
 - Pace: one webhook address gets up to 150 messages at once and then one every 2 seconds, three times over: once from the alerts made or last edited on this computer, once from those of them that check a watchlist (a paired browser can make a watchlist as long as it likes), and once from the alerts that a paired browser made or last edited. Only the server marks the last kind, with `pairedEdit: true`: a paired browser's add or edit sets it whatever the body says, and an edit on this computer removes it. Stopping or restarting an alert (`active`, with `lastBar` null and `lastBars` empty) leaves the mark as it is, from either side. To take the mark off, edit the alert from this computer, for example `PATCH /api/alerts/<id>` with its `message`. A message over the pace isn't sent: `webhook` in the alert log reads `held back`, with the reason on the first one, and TradeCraft's log on this computer has the reason too, once each time a pace runs out, naming the address by its scheme and the last two labels of its host only. In Discord a message mentions nobody and is cut to 2,000 characters, and Slack (`hooks.slack.com` and `hooks.slack-gov.com`) shows its `&`, `<` and `>` as they are.
 - `message`: up to 4,000 characters. The whole alert, without `lastBars`, is up to 64 KB as JSON when it is added or edited. `lastBars`, which a watchlist alert keeps one key in for each symbol that fired, is the server's own: an edit can only empty it, with `{}` or `null`. An alert that is stopped, deleted or given another symbol, timeframe or watchlist while a check runs doesn't fire in that check. One saved larger by an earlier version still runs, and can be stopped, restarted, made smaller and deleted.
 - Bars: an alert is checked on at least the newest 400 bars, and on more when its indicators need them for the value a chart with a long history shows: two whole periods before the current one for those that begin anew each trading day, week, month or year (by the exchange's trading day, as the indicators go by it) (VWAP, TWAP, pivot points, the previous period's high and low, the volume profiles), the bars back to an anchored VWAP's anchor, and enough for an average to settle, up to 50,000. Alerts on one symbol and timeframe share one load, and later checks ask only for the newest bars, unless they don't join on to those kept or the source changed the older ones. When the source has too few, `error` on the alert says so, and a condition that needs them is neither true nor false (so with `match: "any"` the others can still fire it). `error` goes once a check works again. `POST /api/scan` loads its bars the same way, and gives such a symbol that `error` in its row.
+
+## Paper trading
+
+The app holds the paper account and fills its orders as prices arrive, with every window closed: a limit or stop order fills from the path the price took (a wick between two updates reaches it), and after the stream was down, or the app was stopped, from the bars it missed, each by its path. A fill is saved before it is shown. Every answer below is the account afterwards, in the JSON the state keeps under `paper`:
+
+```json
+{ "initial": 100000, "cash": 98990, "feePct": 0,
+  "positions": { "US:AAPL": { "qty": 10, "avg": 101 } },
+  "orders": [{ "id": "o1800000005000", "symbol": "US:AAPL", "side": "sell", "type": "limit", "price": 110, "qty": 10, "placed": 1800000005000, "cid": "k3" }],
+  "history": [{ "time": 1800000005000, "symbol": "US:AAPL", "side": "buy", "qty": 10, "price": 101, "fee": 0, "realized": 0, "note": "" }],
+  "checkedTo": 1800000005000 }
+```
+
+| Request | Does |
+|---|---|
+| `GET /api/paper` | The account |
+| `POST /api/paper/orders` | Places `{ symbol, side, type, qty, price, stopPrice, takeProfit, stopLoss, note, cid }`. `side` is `buy` or `sell`; `type` is `market`, `limit`, `stop` (its trigger in `price`) or `stopLimit` (the trigger in `stopPrice`, the limit in `price`). `takeProfit` and `stopLoss` are prices: they become orders of their own that wait for this one to fill. A market order fills at the last price. A second request with the same `cid` is the first one, and places nothing, so a retry is safe |
+| `PATCH /api/paper/orders/<id>` | Changes `price`, `stopPrice`, `qty` or `note` of a working order |
+| `DELETE /api/paper/orders/<id>` | Cancels it, and the brackets that wait for it |
+| `POST /api/paper/positions/<symbol>/close` | `{ "qty": 1 }` closes that much of the position at the last price, all of it for `0` or none |
+| `POST /api/paper/positions/<symbol>/reverse` | Turns the position the other way at the last price |
+| `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission and the client ids it has seen. This computer only: a paired browser gets `403` |
+
+- An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing, and so is a change of `qty` past it. An account has up to 500 working orders, an order's stop loss and take profit counted, and follows up to 100 symbols; an order past either is refused before a source is asked for its price. `id`, `placed`, `bracket`, `parent` and `oco` in a request are the account's own and are ignored.
+- An order only acts on prices from after it was placed: after a gap or a restart, the bars missed before it was placed don't fill it, and one placed while a missed bar was forming acts on that bar's close. A limit moved through the price fills at the price, and a stop limit whose limit is through its stop fills at the stop. A restart more than a day after the app last saw the symbol checks the last day's bars only, and TradeCraft's log says so. When the source doesn't answer for the bars missed, nothing fills on that symbol while it is asked again (30 s, then 1 and 2 minutes apart), a market order takes the stream's price meanwhile, and after 5 minutes the log says so and fills go on from the live prices.
+- Each fill is a `paper` event on `/api/events`: the history's entry, `{ time, symbol, side, qty, price, fee, realized, note, cid }`, with `afterGap: true` when it filled on bars that came after a gap, and `delayed: true` with `fresh` when the price was delayed.
+- `checkedTo` is the time of the app's last write of the account, in Unix ms, which it also writes when it stops after seeing prices. A symbol whose missed bars weren't checked yet keeps it at its last bar seen, so the next start checks them. At its next start the bars after it are the ones it didn't see.
+- Only the app writes `paper`. A `PATCH` or `PUT /api/state` with `paper` beside other keys applies the others and answers `"ignored": ["paper"]`; with `paper` alone it is 409, `{ error, paper: true }`, unless `paper` is the account as it is. `paper` in the bodies under a numbered request's `after` is dropped the same way. `replayPaper`, the browser's replay practice account, is the browser's own.
 
 ## Saved charts, lists and drawings
 

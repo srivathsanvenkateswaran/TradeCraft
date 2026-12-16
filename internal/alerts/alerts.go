@@ -52,11 +52,13 @@ func bad(format string, a ...any) error { return &Error{Status: 400, Msg: fmt.Sp
 // typeError is a JS TypeError: no status, so the server answers 500.
 func typeError(msg string) error { return &Error{Status: 500, Msg: msg} }
 
-// Triggers are how often an alert may fire.
-var Triggers = []string{"once", "oncePerBar", "oncePerBarClose"}
+// Triggers are how often an alert may fire: TradingView's Only Once, Once Per Bar, Once Per Bar Close and Once
+// Per Minute (its Every Time for a price alert).
+var Triggers = []string{"once", "oncePerBar", "oncePerBarClose", TriggerOncePerMinute}
 
-// Ops are the operators an alert condition can use.
-var Ops = backtest.Ops
+// TriggerOncePerMinute fires an alert at most once a minute while its condition holds: TradingView's Once Per
+// Minute, and its Every Time for a price alert.
+const TriggerOncePerMinute = "oncePerMinute"
 
 // maxLog is how many fired alerts the log keeps.
 const maxLog = 500
@@ -85,6 +87,11 @@ type Manager struct {
 	flight   *flight
 	edits    uint64           // with m.mu: how often an alert was added, edited or deleted, or all loaded
 	kept     map[string]*kept // by symbol and timeframe; only a check, one at a time, uses it
+
+	streamState
+	from    string // the data folder that Load read
+	market  Market // company data for financial operands and earnings alerts; nil for none
+	metrics map[string]metricCache
 
 	loopMu sync.Mutex
 	cancel context.CancelFunc
@@ -120,19 +127,59 @@ func Default() *Manager {
 
 // New returns an empty manager; call Load to read the saved alerts.
 func New() *Manager {
-	return &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
+	m := &Manager{listeners: map[int]func(*backtest.Object){}, paces: map[string]*pace{}}
+	m.hookCtx, m.hookCancel = context.WithCancel(context.Background())
+	m.loadSlots = make(chan struct{}, maxLoads)
+	return m
 }
 
 // Load (re)reads data/alerts.json and data/alert-log.json, as the Node app does when it starts.
+// A webhook that was pending when the last process stopped is marked NotSent, and never sent.
 func (m *Manager) Load() {
+	defer m.moved()
 	a, l := readList("alerts"), readList("alert-log")
+	pending := false
+	for _, e := range l {
+		if backtest.Prop(e, "webhook") == "pending" {
+			e.Set("webhook", NotSent)
+			pending = true
+		}
+	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, x := range m.alerts {
 		x.Set("active", false) // a check that is running may still have it
 	}
 	m.alerts, m.log = a, l
+	m.from = store.DataDir
 	m.edits++
+	m.gen++ // a webhook under way doesn't write its outcome into this log
+	if pending {
+		if err := writeList("alert-log", l); err != nil {
+			log.Printf("couldn't mark the alert webhooks that weren't sent in alert-log.json: %v", err)
+		}
+	}
+	retired := false
+	now := m.now()
+	for _, x := range a {
+		retired = m.retireLocked(x, now) || retired
+	}
+	if retired {
+		if err := m.save(); err != nil {
+			log.Printf("couldn't save the alerts that were turned off: %v", err)
+		}
+	}
+}
+
+// LoadIfMoved is Load when the data folder isn't the one the alerts were read from: a server made on another
+// folder (the tests make many) doesn't check the alerts of the last one.
+func (m *Manager) LoadIfMoved() {
+	m.mu.Lock()
+	moved := m.from != store.DataDir
 	m.mu.Unlock()
+	if moved {
+		m.Load()
+	}
 }
 
 // Files that were there and gave no list when they were read, by their paths. writeList moves a damaged one
@@ -259,7 +306,13 @@ func uuid() string {
 }
 
 // save writes the alerts. Call with m.mu held.
-func (m *Manager) save() error { return writeList("alerts", m.alerts) }
+func (m *Manager) save() error {
+	err := writeList("alerts", m.alerts)
+	if err == nil {
+		m.dirty = false
+	}
+	return err
+}
 
 func cloneList(list []*backtest.Object) []*backtest.Object {
 	out := make([]*backtest.Object, len(list))
@@ -315,7 +368,13 @@ func ConditionsOf(a any) []any {
 	if c, ok := backtest.Prop(a, "conditions").([]any); ok && len(c) > 0 {
 		return c
 	}
-	return []any{backtest.NewObject("left", backtest.Prop(a, "left"), "op", backtest.Prop(a, "op"), "right", backtest.Prop(a, "right"))}
+	c := backtest.NewObject("left", backtest.Prop(a, "left"), "op", backtest.Prop(a, "op"), "right", backtest.Prop(a, "right"))
+	for _, k := range []string{"right2", "bars"} {
+		if v := backtest.Prop(a, k); v != backtest.Undefined {
+			c.Set(k, v)
+		}
+	}
+	return []any{c}
 }
 
 // jsWhite is JS's \s; Go's \s is ASCII only.
@@ -371,8 +430,12 @@ func shortened(text string) string {
 }
 
 func validTrigger(a *backtest.Object) error {
-	if t, _ := backtest.Prop(a, "trigger").(string); !slices.Contains(Triggers, t) {
+	t, _ := backtest.Prop(a, "trigger").(string)
+	if !slices.Contains(Triggers, t) {
 		return bad("Unknown trigger %q. Use one of %s", backtest.String(backtest.Prop(a, "trigger")), strings.Join(Triggers, ", "))
+	}
+	if (t == "oncePerBar" || t == "oncePerBarClose") && !IntervalDependent(a) {
+		return &Error{Status: 400, Msg: errPriceTrigger.Error()}
 	}
 	return nil
 }
@@ -403,6 +466,9 @@ func validate(a *backtest.Object) error {
 	if w := backtest.Prop(a, "webhook"); backtest.Truthy(w) && !webhookRe.MatchString(backtest.String(w)) {
 		return bad("Webhook must be an http(s) URL")
 	}
+	if err := validNotify(a); err != nil {
+		return err
+	}
 	var inds any
 	if v := backtest.Prop(a, "indicators"); backtest.Truthy(v) {
 		inds = v
@@ -411,6 +477,12 @@ func validate(a *backtest.Object) error {
 		if c == nil {
 			return typeError("Cannot read properties of null (reading 'right')")
 		}
+		if backtest.IsObject(c) && backtest.Prop(c, "figure") != backtest.Undefined {
+			if err := validFigure(a, c, conds); err != nil {
+				return err
+			}
+			continue
+		}
 		r := backtest.Prop(c, "right")
 		if backtest.IsNullish(r) || r == "" {
 			return bad("An alert needs something to compare against")
@@ -418,7 +490,10 @@ func validate(a *backtest.Object) error {
 		if op := backtest.Prop(c, "op"); !isOp(op) {
 			return bad("Unknown operator %q. Use one of %s", backtest.String(op), strings.Join(Ops, ", "))
 		}
-		test, err := backtest.ConditionFn(Probe, inds, nil)(c)
+		if err := validOperands(c); err != nil {
+			return err
+		}
+		test, err := conditionFn(Probe, inds, nil, nil)(c)
 		if err == nil {
 			_, err = test(len(Probe) - 1)
 		}
@@ -426,7 +501,7 @@ func validate(a *backtest.Object) error {
 			return bad("%s", err.Error())
 		}
 	}
-	return nil
+	return validExpiry(a)
 }
 
 // orValue is a || b.
@@ -541,6 +616,14 @@ func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 		"lastBar", nil,
 		"fired", 0.0,
 	)
+	// TradingView's fields, only when they are sent: an alert from today's browser version has the keys it
+	// had.
+	for _, k := range []string{"right2", "bars", "name", "expires", "notify"} {
+		if in.Has(k) && !(k != "expires" && backtest.IsNullish(p(k))) {
+			a.Set(k, backtest.Clone(p(k)))
+		}
+	}
+	a.Set("editedAt", isoTime(m.now()))
 	if by == Paired {
 		a.Set(pairedMark, true)
 	}
@@ -550,6 +633,10 @@ func (m *Manager) AddAs(input any, by Sender) (*backtest.Object, error) {
 	if err := tooLarge(a); err != nil {
 		return nil, err
 	}
+	if err := m.checkListing(a); err != nil {
+		return nil, err
+	}
+	defer m.moved()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.alerts = append(m.alerts, a)
@@ -595,6 +682,10 @@ func onOff(patch *backtest.Object) bool {
 // before there was a limit can be stopped and shortened. lastBars can only be emptied. A paired browser's edit
 // marks the alert, and one of the host's takes the mark off; switching it on or off leaves the mark as it is.
 func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backtest.Object, error) {
+	defer m.moved()
+	if err := m.checkPatchListing(id, patch); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var a *backtest.Object
@@ -631,10 +722,32 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 		return nil, err
 	}
 	was := backtest.Prop(a, pairedMark) == true // before the patch, which may have the key too
+	restarted := backtest.Prop(patch, "active") == true && !backtest.Truthy(backtest.Prop(a, "active"))
+	moves := false
+	for _, k := range []string{"tf", "symbol", "watchlist"} {
+		moves = moves || patch.Has(k) && !same(backtest.Prop(a, k), backtest.Prop(patch, k))
+	}
+	changed := false
 	for _, k := range patch.Keys() {
+		if k != "editedAt" && (!a.Has(k) || !same(backtest.Prop(a, k), backtest.Prop(patch, k))) {
+			changed = true
+		}
 		a.Set(k, backtest.Clone(backtest.Prop(patch, k)))
 	}
 	a.Set("id", id)
+	if restarted || moves { // checked from now on, not on the bars while it was off or elsewhere
+		a.Delete("checkedTo")
+		a.Delete("checkedToBySymbol")
+	}
+	if moves {
+		a.Delete("lastBar")
+	}
+	if backtest.Prop(patch, "active") == true {
+		a.Delete("stopReason") // restarted: the next check stops it again if it is still past its expiry
+	}
+	if changed {
+		a.Set("editedAt", isoTime(m.now()))
+	}
 	m.edits++
 	if onOff && was || !onOff && by == Paired {
 		a.Set(pairedMark, true)
@@ -647,6 +760,33 @@ func (m *Manager) UpdateAs(id string, patch *backtest.Object, by Sender) (*backt
 	return a.Clone(), nil
 }
 
+// checkPatchListing is checkListing for the alert as patch would make it, when patch changes what it is on.
+// Call without m.mu.
+func (m *Manager) checkPatchListing(id string, patch *backtest.Object) error {
+	touches := false
+	for _, k := range []string{"symbol", "left", "right", "right2", "conditions"} {
+		touches = touches || patch.Has(k)
+	}
+	if !touches {
+		return nil
+	}
+	m.mu.Lock()
+	var merged *backtest.Object
+	for _, x := range m.alerts {
+		if backtest.StrictEqual(backtest.Prop(x, "id"), id) {
+			merged = x.Clone()
+		}
+	}
+	m.mu.Unlock()
+	if merged == nil {
+		return nil // UpdateAs says there is none
+	}
+	for _, k := range patch.Keys() {
+		merged.Set(k, backtest.Prop(patch, k))
+	}
+	return m.checkListing(merged)
+}
+
 // same reports whether two values are the same JSON.
 func same(a, b any) bool {
 	x, err := backtest.Marshal(a)
@@ -656,6 +796,7 @@ func same(a, b any) bool {
 
 // Remove deletes an alert (no error when there is none) and saves.
 func (m *Manager) Remove(id string) error {
+	defer m.moved()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	kept := m.alerts[:0:0]
@@ -671,19 +812,8 @@ func (m *Manager) Remove(id string) error {
 	return m.save()
 }
 
-var opWords = map[string]string{
-	">": "is above", "<": "is below", ">=": "is at or above", "<=": "is at or below",
-	"crossesAbove": "crosses above", "crossesBelow": "crosses below", "crosses": "crosses",
-}
-
-// Describe is the alert's text: its message, or its conditions in words.
+// Describe is the alert's text: its message, or its conditions in TradingView's words.
 func Describe(a *backtest.Object, symbol any) string {
-	name := func(o any) string {
-		if backtest.IsObject(o) && backtest.Truthy(backtest.Prop(o, "line")) {
-			return "your drawn line"
-		}
-		return backtest.String(o)
-	}
 	if msg := backtest.Prop(a, "message"); backtest.Truthy(msg) {
 		if backtest.Truthy(backtest.Prop(a, "watchlist")) {
 			return backtest.String(symbol) + ": " + backtest.String(msg)
@@ -692,23 +822,33 @@ func Describe(a *backtest.Object, symbol any) string {
 	}
 	var parts []string
 	for _, c := range ConditionsOf(a) {
-		op := backtest.Prop(c, "op")
-		word := backtest.String(op)
-		if s, ok := op.(string); ok && opWords[s] != "" {
-			word = opWords[s]
-		}
-		parts = append(parts, name(backtest.Prop(c, "left"))+" "+word+" "+name(backtest.Prop(c, "right")))
+		parts = append(parts, describeCondition(c))
 	}
 	join := " and "
 	if backtest.Prop(a, "match") == "any" {
 		join = " or "
 	}
+	if isEarnings(a) {
+		return backtest.String(symbol) + ": " + strings.Join(parts, join)
+	}
 	return backtest.String(symbol) + " " + backtest.String(backtest.Prop(a, "tf")) + ": " + strings.Join(parts, join)
 }
 
-// fire logs one alert firing, sends its webhook and tells the listeners. Call with m.mu held; it
-// lets go of the lock while the webhook is sent.
+// NotSent is what the log says of a webhook that was pending when TradeCraft stopped: it is never sent later,
+// as the alert may have been seen by then.
+const NotSent = "not sent: TradeCraft stopped before sending it"
+
+// fire logs one alert firing, sends its webhook and tells the listeners. Call with m.mu held; it lets go of the
+// lock while the webhook is sent and the listeners run.
 func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error {
+	return m.fireFresh(a, bar, symbol, series.Freshness{})
+}
+
+// fireFresh is fire with the freshness of the price that fired it. What it does is written before it is sent
+// (overview decision 7a): the alert's new state goes to alerts.json first, then the event to alert-log.json with
+// its webhook "pending", and only then is the webhook sent and the listeners told, so that a crash never fires
+// the alert again and a webhook is sent at most once. When either file can't be written nothing is sent.
+func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, fresh series.Freshness) error {
 	price := bar.Close
 	text := "Alert: " + shortened(Describe(a, symbol)) + " (price " + backtest.NumString(price) + ")"
 	event := backtest.NewObject(
@@ -721,36 +861,102 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 		"barTime", float64(bar.Time),
 		"at", isoTime(m.now()),
 	)
+	if fresh.Kind != "" {
+		event.Set("fresh", freshObject(fresh))
+	}
 	at, _ := event.Get("at")
 	a.Set("fired", backtest.Num(backtest.Prop(a, "fired"))+1)
 	a.Set("lastFiredAt", at)
-	if backtest.Prop(a, "trigger") == "once" && !backtest.Truthy(backtest.Prop(a, "watchlist")) {
+	if backtest.Prop(a, "trigger") == "once" && !backtest.Truthy(backtest.Prop(a, "watchlist")) && !isEarnings(a) {
 		a.Set("active", false)
+		a.Set("stopReason", "triggered")
 	}
-	if hook := backtest.Prop(a, "webhook"); !backtest.Truthy(hook) {
-		// nothing to send
-	} else if held := m.hold(backtest.String(hook), paceOf(a)); held != "" {
-		event.Set("webhook", held)
-	} else {
-		payload := backtest.NewObject("alert", a.Clone(), "event", event.Clone())
-		m.mu.Unlock()
-		err := m.sendWebhook(backtest.String(hook), text, payload)
-		m.mu.Lock()
-		if err != nil {
-			event.Set("webhook", "failed: "+err.Error())
+	saved := m.save()
+	hook := webhookOf(a)
+	send := false
+	switch {
+	case hook == "":
+	case saved != nil:
+		event.Set("webhook", "not sent: the alert couldn't be saved first")
+	default:
+		if held := m.hold(hook, paceOf(a)); held != "" {
+			event.Set("webhook", held)
 		} else {
-			event.Set("webhook", "sent")
+			event.Set("webhook", "pending")
+			send = true
 		}
 	}
 	m.log = append([]*backtest.Object{event}, m.log...)
 	if len(m.log) > maxLog {
 		m.log = m.log[:maxLog]
 	}
-	err := writeList("alert-log", m.log)
-	for _, fn := range m.listeners {
-		fn(event.Clone()) // also when the log can't be saved
+	logged := writeList("alert-log", m.log)
+	if saved != nil || logged != nil {
+		if send {
+			event.Set("webhook", "not sent: the alert log couldn't be saved first")
+		}
+		return errors.Join(saved, logged)
 	}
+	gen, ctx := m.gen, m.hookCtx
+	listeners := make([]func(*backtest.Object), 0, len(m.listeners))
+	for _, fn := range m.listeners {
+		listeners = append(listeners, fn)
+	}
+	var payload *backtest.Object
+	plain := ""
+	if send {
+		sent := event.Clone()
+		sent.Delete("webhook") // what it is sent with: the outcome isn't known yet
+		payload = backtest.NewObject("alert", a.Clone(), "event", sent)
+		if plainText(a) {
+			plain = shortened(Describe(a, symbol))
+		}
+	}
+	m.mu.Unlock()
+	var err error
+	if send {
+		var e error
+		if plain != "" {
+			e = m.sendPlain(ctx, hook, plain)
+		} else {
+			e = m.sendWebhook(ctx, hook, text, payload)
+		}
+		if e != nil {
+			err = errors.New("failed: " + e.Error())
+		}
+	}
+	m.mu.Lock()
+	if send && m.gen == gen { // after Stop or Load the entry stays pending, and the next start says it wasn't sent
+		if err != nil {
+			event.Set("webhook", err.Error())
+		} else {
+			event.Set("webhook", "sent")
+		}
+		err = writeList("alert-log", m.log)
+	} else {
+		err = nil
+	}
+	told := event.Clone()
+	m.mu.Unlock()
+	for _, fn := range listeners {
+		fn(told.Clone())
+	}
+	m.mu.Lock()
 	return err
+}
+
+// freshObject is f as the JSON of an alert's event.
+func freshObject(f series.Freshness) *backtest.Object {
+	o := backtest.NewObject("kind", string(f.Kind))
+	if f.DelayMin > 0 {
+		o.Set("delayMin", float64(f.DelayMin))
+	}
+	for _, kv := range [][2]string{{"venue", f.Venue}, {"source", f.Source}, {"reason", f.Reason}, {"fix", f.Fix}} {
+		if kv[1] != "" {
+			o.Set(kv[0], kv[1])
+		}
+	}
+	return o
 }
 
 // Evaluate checks every active alert once. Overlapping calls share one run: the timer and a manual
@@ -791,8 +997,10 @@ func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) (se
 // nothing.
 func (m *Manager) UseState(st *state.Store) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.state = st
+	m.mu.Unlock()
+	m.watchState()
+	m.moved()
 }
 
 // watchlists is the watchlists as they are now.
@@ -847,35 +1055,32 @@ func (g *group) settled(k *kept) bool {
 }
 
 func (m *Manager) evaluateOnce(ctx context.Context) error {
-	lists := m.watchlists()
+	lists := m.lists()
 	var groups []*group
 	byKey := map[string]*group{}
 	now := m.now()
 	m.mu.Lock()
+	retired := false
 	for _, a := range m.alerts {
 		if !backtest.Truthy(backtest.Prop(a, "active")) {
 			continue
 		}
-		var symbols []any
-		if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
-			list, _ := backtest.Prop(lists, backtest.String(w)).([]any)
-			for _, s := range list {
-				dup := false
-				for _, x := range symbols {
-					if backtest.StrictEqual(x, s) {
-						dup = true
-						break
-					}
-				}
-				if !dup {
-					symbols = append(symbols, s)
-				}
-			}
-		} else {
-			symbols = []any{backtest.Prop(a, "symbol")}
+		if m.retireLocked(a, now) {
+			retired = true
+			continue
 		}
-		for _, s := range symbols {
-			symbol, tf := backtest.String(s), backtest.String(backtest.Prop(a, "tf"))
+		if isEarnings(a) {
+			continue // checkEarnings has them
+		}
+		m.followDrawingsLocked(a)
+		var symbols []string
+		if w := backtest.Prop(a, "watchlist"); backtest.Truthy(w) {
+			symbols = lists[backtest.String(w)]
+		} else {
+			symbols = []string{backtest.String(backtest.Prop(a, "symbol"))}
+		}
+		for _, symbol := range symbols {
+			tf := backtest.String(backtest.Prop(a, "tf"))
 			k := symbol + "|" + tf
 			g := byKey[k]
 			if g == nil {
@@ -930,10 +1135,12 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 		edits, copies := m.edits, cloneList(g.alerts)
 		m.mu.Unlock()
 		now := m.now()
+		e := m.checkEnv(ctx, g.symbol, g.tf, nil)
 		verdicts := make([]verdict, len(copies))
 		for i, a := range copies {
-			verdicts[i] = judge(a, k, g.needs[i].Of(k.id), now)
+			verdicts[i] = judge(a, k, g.needs[i].Of(k.id), now, e.env())
 		}
+		e.offline = true // what follows has m.mu: only what was fetched
 		m.mu.Lock()
 		for i, a := range g.alerts {
 			if !g.still(i) {
@@ -942,13 +1149,17 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 			checked[a] = true
 			v := verdicts[i]
 			if m.edits != edits { // fire lets go of m.mu while a webhook is sent
-				v = judge(a, k, g.needs[i].Of(k.id), now)
+				v = judge(a, k, g.needs[i].Of(k.id), now, e.env())
 			}
 			if err := m.settle(a, v, g.symbol); err != nil && failed[a] == "" {
 				failed[a] = err.Error()
 			}
 		}
 		m.mu.Unlock()
+	}
+	m.checkEarnings(ctx)
+	if retired {
+		defer m.moved()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1008,49 +1219,77 @@ type verdict struct {
 // indicators the bars give no value on its bar is neither true nor false: with match "all" the alert doesn't
 // fire, with "any" the others may fire it, and short says why. It only reads a, so it runs on a copy without
 // m.mu: an indicator over many bars takes time, and the API waits while m.mu is held.
-func judge(a *backtest.Object, k *kept, needs Needs, now time.Time) (v verdict) {
+func judge(a *backtest.Object, k *kept, needs Needs, now time.Time, e *env) (v verdict) {
+	j := prepare(a, k, needs, now, e)
+	v.bars = j.bars
+	if j.err != nil {
+		v.err = j.err
+		return v
+	}
+	i := len(j.bars) - 1
+	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
+		i = len(j.bars) - 2
+	}
+	v.ok, v.short, v.err = j.at(i)
+	return v
+}
+
+// judging is an alert's conditions built on the bars that its indicators need, to be worked out on any of them.
+type judging struct {
+	bars  []series.Candle
+	first bool // the source has no bars before bars[0]
+	conds []any
+	tests []func(int) (bool, error)
+	needs Needs
+	tf    string
+	any   bool
+	err   error // a condition that can't be built
+}
+
+// prepare builds a's conditions on the bars that its own indicators need of k's, at now.
+func prepare(a *backtest.Object, k *kept, needs Needs, now time.Time, e *env) *judging {
 	bars, first := k.bars, k.first
 	if w := needs.Load(now); w < len(bars) {
 		bars, first = bars[len(bars)-w:], false // what this alert needs, not the most of its symbol's alerts
 	}
-	v.bars = bars
-	i := len(bars) - 1
-	if backtest.Prop(a, "trigger") == "oncePerBarClose" {
-		i = len(bars) - 2
-	}
+	j := &judging{bars: bars, first: first, needs: needs, tf: backtest.String(backtest.Prop(a, "tf")), any: backtest.Prop(a, "match") == "any"}
 	var inds any
 	if x := backtest.Prop(a, "indicators"); !backtest.IsNullish(x) {
 		inds = x
 	}
-	tf := backtest.String(backtest.Prop(a, "tf"))
-	build := backtest.ConditionFn(bars, inds, backtest.On(k.id, tf))
-	anyMatch := backtest.Prop(a, "match") == "any"
-	some, all := false, true
+	build := conditionFn(bars, inds, backtest.On(k.id, j.tf), e)
 	for _, c := range ConditionsOf(a) {
 		t, err := build(c)
 		if err != nil {
-			v.err = err
-			return v
+			j.err = err
+			return j
 		}
-		if why := needs.Short(c, bars, i, first, tf); why != "" {
-			if v.short == nil {
-				v.short = errors.New(why)
+		j.conds, j.tests = append(j.conds, c), append(j.tests, t)
+	}
+	return j
+}
+
+// at is whether the conditions hold on bar i. short says why one of them has no value there.
+func (j *judging) at(i int) (ok bool, short, err error) {
+	some, all := false, true
+	for n, c := range j.conds {
+		if why := j.needs.Short(c, j.bars, i, j.first, j.tf); why != "" {
+			if short == nil {
+				short = errors.New(why)
 			}
 			all = false
 			continue
 		}
-		ok, err := t(i)
+		hit, err := j.tests[n](i)
 		if err != nil {
-			v.err = err
-			return v
+			return false, short, err
 		}
-		some, all = some || ok, all && ok
+		some, all = some || hit, all && hit
 	}
-	v.ok = all
-	if anyMatch {
-		v.ok = some
+	if j.any {
+		return some, short, nil
 	}
-	return v
+	return all, short, nil
 }
 
 // settle fires a if v holds and its trigger lets it, and returns what a's error is to say. Call with m.mu held.
@@ -1088,6 +1327,10 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 			if last.Has(symbol) {
 				return nil, nil
 			}
+		} else if trigger == TriggerOncePerMinute {
+			if m.withinMinute(a) {
+				return nil, nil
+			}
 		} else if backtest.StrictEqual(backtest.Prop(last, symbol), barTime) {
 			return nil, nil
 		}
@@ -1100,7 +1343,11 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 	if !backtest.Truthy(backtest.Prop(a, "active")) {
 		return nil, nil
 	}
-	if trigger != "once" && backtest.StrictEqual(backtest.Prop(a, "lastBar"), barTime) {
+	if trigger == TriggerOncePerMinute {
+		if m.withinMinute(a) {
+			return nil, nil
+		}
+	} else if last, ok := backtest.Prop(a, "lastBar").(float64); trigger != "once" && ok && barTime <= last { // a floor, as the stream's
 		return nil, nil
 	}
 	ok, err := test(i)
@@ -1109,6 +1356,12 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 	}
 	a.Set("lastBar", barTime)
 	return m.fire(a, bar, backtest.Prop(a, "symbol")), nil
+}
+
+// withinMinute is whether a fired less than a minute ago.
+func (m *Manager) withinMinute(a *backtest.Object) bool {
+	t, err := time.Parse(time.RFC3339Nano, backtest.String(backtest.Prop(a, "lastFiredAt")))
+	return err == nil && m.now().Sub(t) < time.Minute
 }
 
 // Start runs Evaluate every interval (15 s in the app), the first time 2 s from now. A second Start
@@ -1138,15 +1391,17 @@ func (m *Manager) Start(interval time.Duration) {
 	}()
 }
 
-// Stop ends the loop Start began, waiting for a check in progress to finish.
+// Stop ends the loop Start began, waiting for a check in progress to finish, and the checks as prices arrive
+// that UseHub began: their subscriptions end, a webhook under way is cancelled and its log entry stays pending,
+// and what the checks changed is written.
 func (m *Manager) Stop() {
 	m.loopMu.Lock()
 	cancel, done := m.cancel, m.done
 	m.cancel, m.done = nil, nil
 	m.loopMu.Unlock()
-	if cancel == nil {
-		return
+	if cancel != nil {
+		cancel()
+		<-done
 	}
-	cancel()
-	<-done
+	m.stopFeed()
 }

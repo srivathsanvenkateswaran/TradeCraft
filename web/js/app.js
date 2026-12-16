@@ -1,4 +1,5 @@
-import { api, download, esc, ticker, exchange } from "./api.js";
+import { api, download, esc, ticker, exchange, fmtNum, fmtPrice } from "./api.js";
+import { onStateEvent, saveErrorText } from "./paperclient.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
 import { adoptInto } from "./drawings-merge.js";
@@ -11,8 +12,8 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, outputColour } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, layoutHeaders, paneLike, Saver, snapshot } from "./persist.js";
-import { GRIDS, chartCount, gridFor } from "./layouts.js";
+import { checkServer, drawingsToSave, layoutHeaders, Saver, snapshot } from "./persist.js";
+import { GRIDS, chartCount, gridFor, panesFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -134,7 +135,7 @@ class App {
       // The save merged another client's drawings into these symbols' lists: show them.
       onDrawings: (symbols) => this.showDrawings(symbols),
       onError: (e) =>
-        e.staleLayout ? this.toast(STALE_LAYOUT, "err", 3600000) : this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
+        e.staleLayout ? this.toast(STALE_LAYOUT, "err", 3600000) : this.toast(saveErrorText(e), "err", e.paper ? 3600000 : 8000),
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.saver.save();
@@ -240,18 +241,14 @@ class App {
     }[cells];
     grid.style.gridTemplateColumns = cols;
     grid.style.gridTemplateRows = rows;
-    const cfgs = this.panes.length
-      ? this.panes.map((p) => p.cfg)
-      : this.state.panes;
+    const cfgs = panesFor(layout, this.panes.length ? this.panes.map((p) => p.cfg) : this.state.panes);
     while (this.panes.length > count) this.panes.pop().destroy();
-    const tfs = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
     for (let i = 0; i < count; i++) {
       if (this.panes[i]) continue;
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
-      const base = cfgs[i] || paneLike(cfgs[0], tfs[i % tfs.length]);
-      const pane = new ChartPane(this, el, base);
+      const pane = new ChartPane(this, el, cfgs[i]);
       this.panes.push(pane);
       pane.load();
     }
@@ -884,6 +881,21 @@ class App {
       if ("Notification" in window && Notification.permission === "granted")
         new Notification("TradeCraft alert", { body: e.text });
       this.panels?.onAlertFired?.(e);
+    });
+    // The paper account is the server's: it fills orders as prices arrive. A change of it comes as a state
+    // event, and the page takes the account as the server has it, without sending it back.
+    es.addEventListener("state", (m) => {
+      let data;
+      try {
+        data = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      onStateEvent(this, data).catch(() => {});
+    });
+    es.addEventListener("paper", (m) => {
+      const x = JSON.parse(m.data);
+      this.toast(`Paper ${x.side} ${fmtNum(x.qty, 4)} ${ticker(x.symbol)} at ${fmtPrice(x.price)}${x.delayed ? " (delayed price)" : ""}`);
     });
   }
 

@@ -126,28 +126,34 @@ const account = () => ({
   orders: [...later(), { id: "k1", symbol: "X", side: "buy", type: "limit", price: 5, qty: 1, oco: "o" }, { id: "k2", symbol: "X", side: "sell", type: "limit", price: 9, qty: 1 }],
 });
 
-test("orders this page doesn't know aren't drawn or filled, and stay", async () => {
+test("orders this page doesn't know aren't drawn, and the live account isn't filled here", async () => {
   const app = bareApp({ paper: account() });
-  const before = later();
   let html = await drawn(app, (p) => p.showBottom("paper"));
   assert.match(html, /data-cancel="k1"/);
   assert.doesNotMatch(html, /data-cancel="u|stop_limit|trailing/);
   await drawn(app, () => app.priceListeners.forEach((f) => f("X", 4)));
-  const { paper } = app.state;
-  assert.deepEqual(paper.history.map((h) => h.side), ["buy"], "only k1 fills");
-  assert.deepEqual(paper.orders.filter((o) => !o?.id.startsWith("k")), before);
-  assert.deepEqual(paper.orders.filter((o) => o?.id.startsWith("k")).map((o) => o.id), ["k2"]);
+  assert.deepEqual(app.state.paper, account(), "the server fills the live account, not the page");
 });
 
-test("closing a position and cancelling an order leave the others", async () => {
+test("closing a position and cancelling an order go to the server", async () => {
+  const was = globalThis.fetch;
+  const asked = [];
+  const answer = { ...account(), orders: later(), positions: {} };
+  globalThis.fetch = async (url, init) => (asked.push(`${init?.method} ${url}`), new Response(JSON.stringify(answer)));
   const app = bareApp({ paper: account() });
-  await drawn(app, (p, el) => {
-    p.showBottom("paper");
-    const click = (data) => el("#bottomBody").onclick({ target: { closest: (sel) => (sel === `[data-${Object.keys(data)[0]}]` ? { dataset: data } : null) } });
-    click({ cancel: "k2" });
-    click({ close: "X" });
-  });
-  assert.deepEqual(app.state.paper.orders, later());
+  try {
+    await drawn(app, (p, el) => {
+      p.showBottom("paper");
+      const click = (data) => el("#bottomBody").onclick({ target: { closest: (sel) => (sel === `[data-${Object.keys(data)[0]}]` ? { dataset: data } : null) } });
+      click({ cancel: "k2" });
+      click({ close: "X" });
+    });
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.ok(asked.includes("DELETE /api/paper/orders/k2"), asked.join(", "));
+  assert.ok(asked.includes("POST /api/paper/positions/X/close"), asked.join(", "));
+  assert.deepEqual(app.state.paper, answer, "the page shows the account the server answered");
 });
 
 test("the replay's account keeps them too", async () => {

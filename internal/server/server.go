@@ -31,6 +31,8 @@ import (
 	"tradecraft/internal/keys"
 	"tradecraft/internal/market"
 	"tradecraft/internal/marketinfo"
+	"tradecraft/internal/paper"
+	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -78,8 +80,9 @@ type Server struct {
 	cfg    Config
 	mux    *routeMux
 	events *Events
-	hub    *hub.Hub    // the live streams, once for the desktop's charts, every page, alerts and fills
-	live   liveClients // the pages' subscriptions (routes_live.go)
+	hub    *hub.Hub       // the live streams, once for the desktop's charts, every page, alerts and fills
+	paper  *engine.Engine // the live paper account, filled as prices arrive; nil without a state
+	live   liveClients    // the pages' subscriptions (routes_live.go)
 
 	state     *state.Store // nil when it couldn't be opened
 	stateErr  error        // why
@@ -160,6 +163,8 @@ func New(cfg Config) *Server {
 	}
 	if s.state != nil {
 		s.unwatch = s.state.Subscribe(s.stateChanged)
+		s.paper = engine.New(s.state, s.hub, nil)
+		s.paper.OnExecution(func(x paper.Execution) { s.events.Broadcast("paper", x) })
 	}
 	if s.market = cfg.Market; s.market == nil {
 		s.market = marketinfo.NewLocal()
@@ -219,14 +224,20 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		s.unwatch()
 	}
 	s.events.Close()
-	// The live streams end without a wait: their sockets are closed, not said goodbye to.
-	s.hub.Close()
-	s.oauth.stop()
-	hs.Shutdown(ctx)
+	// The engines stop before the hub that feeds them, in this order: the alert manager, then the paper
+	// engine. The alert manager's webhooks under way are cancelled, and their log entries say so at the next
+	// start.
 	select {
 	case <-checker:
 	case <-ctx.Done():
 	}
+	if s.paper != nil {
+		s.paper.Stop()
+	}
+	// The live streams end without a wait: their sockets are closed, not said goodbye to.
+	s.hub.Close()
+	s.oauth.stop()
+	hs.Shutdown(ctx)
 	s.stopBars()
 	if s.cfg.Keys != nil {
 		s.cfg.Keys.Close()

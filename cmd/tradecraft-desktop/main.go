@@ -131,6 +131,9 @@ type options struct {
 	drawings   int                 // -drawings: generated drawings on the measured shell's chart
 	grid       string              // -grid: the measured shell's grid of charts, TradingView's id
 	replay     float64             // -replay: the measured shell plays a replay of all its charts at this speed
+	syncClick  bool                // -sync-click: the measured grid has time sync, and the window clicks a chart in every other frame
+	syncHover  bool                // -sync-hover: with -sync-click, the pointer moves and nothing clicks
+	tabs       int                 // -tabs: the measured window has this many tabs of four charts each
 }
 
 // printsAndExits is whether the command line only has the program print something and end: -version, -h or
@@ -185,6 +188,9 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs.IntVar(&o.drawings, "drawings", 0, "with -shell: put this many generated drawings on the chart, all 17 tools in turn")
 	fs.StringVar(&o.grid, "grid", "", "with -shell: show a grid of charts, TradingView's `id` (16c4 is four by four), each on its own 3,000 bars of the fixture")
 	fs.Float64Var(&o.replay, "replay", 0, "with -shell: play a replay of all the charts at this `speed` in steps a second (10 is TradingView's fastest), from 20,000 bars before the fixture's end; from the first step shown, time the frames for 10s, print them and the steps shown and exit")
+	fs.BoolVar(&o.syncClick, "sync-click", false, "with -shell and -grid: give the grid time sync, its charts the same stretch of time, and click its last chart in every other frame once they show; time the frames for 10s, print them and exit")
+	fs.BoolVar(&o.syncHover, "sync-hover", false, "with -sync-click: move the pointer between the same two places and click nothing, so that only the synced crosshair changes")
+	fs.IntVar(&o.tabs, "tabs", 0, "with -shell: open this many tabs of four charts each, show each until its charts show and go back to the first, then print \"BENCH tabs ready\"; for the footprint of hidden tabs")
 	fs.Func("indicators", "with -shell: the indicators on the chart, as `id[:length],...` (e.g. ema:21,rsi,macd)", func(s string) (err error) {
 		o.indicators, err = parseIndicators(s)
 		return err
@@ -256,8 +262,23 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	if set["replay"] && (set["bench"] || set["idle"]) {
 		return nil, errors.New("-replay measures the replay itself: it doesn't go with -bench or -idle")
 	}
+	if set["sync-click"] && (!set["grid"] || set["bench"] || set["idle"] || set["replay"]) {
+		return nil, errors.New("-sync-click measures the clicks of a -grid itself: it needs -grid and doesn't go with -bench, -idle or -replay")
+	}
+	if set["sync-hover"] && !set["sync-click"] {
+		return nil, errors.New("-sync-hover changes -sync-click's run, and goes with it only")
+	}
+	if set["tabs"] && (o.tabs < 1 || set["grid"] || set["bench"] || set["idle"] || set["replay"] || set["sync-click"]) {
+		return nil, errors.New("-tabs takes a number of tabs of four charts, and doesn't go with -grid, -bench, -idle, -replay or -sync-click")
+	}
+	if o.syncClick || o.tabs > 0 {
+		o.diag.timing = true // perf.sh waits for the first chart frame's line
+	}
 	if o.shell {
 		return o, checkShell(set)
+	}
+	if set["sync-click"] || set["tabs"] {
+		return nil, errors.New("-sync-click and -tabs only work with -shell")
 	}
 	if set["replay"] {
 		return nil, errors.New("-replay only works with -shell")
@@ -299,7 +320,7 @@ var appMeasures = map[string]bool{"idle": true, "timing": true, "launch-ns": tru
 
 // shellTakes is the flags that go with -shell besides 1a's measurement flags: the shell has no place for
 // the others, and it has no data folder or server for -home and -port.
-var shellTakes = map[string]bool{"shell": true, "fixture": true, "indicators": true, "drawings": true, "grid": true, "replay": true, "type": true, "theme": true, "volume": true}
+var shellTakes = map[string]bool{"shell": true, "fixture": true, "indicators": true, "drawings": true, "grid": true, "replay": true, "sync-click": true, "sync-hover": true, "tabs": true, "type": true, "theme": true, "volume": true}
 
 // checkShell is whether the flags in set go with -shell, which the window then opens.
 func checkShell(set map[string]bool) error {

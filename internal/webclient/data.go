@@ -193,6 +193,6 @@ func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.
 	if c.ClientID != "" {
 		return c.live.join(c, symbol, provider, tf, out)
 	}
-	deps := live.Deps{Dial: c.Dial, Candles: c.Candles, After: c.after, Now: c.Now}
+	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
 	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
 }
