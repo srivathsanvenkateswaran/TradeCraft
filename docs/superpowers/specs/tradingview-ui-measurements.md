@@ -3535,6 +3535,45 @@ TradingView's; the sentences are TradeCraft's; the two icons (a bell with a plus
 | The drawing's "Add alert…" | in the drawing's menu between Sync and Settings…, between lines; in the selected drawing's toolbar a bell between Settings and Lock, on the six tools that take an alert | not seen (M2) |
 | An indicator's and a compare's More | "Add alert on <name>…" under the indicator's row for the layout; the compare's More opens a menu 260 wide with that one row | not seen |
 
+## 40. Object tree, data window, indicator editor, snapshots and export: proposals where sections 2, 12 and 32 have no number (stage 4's PR 11, 2026-12-16)
+
+The chart tools' pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and
+section [A4] (TM2: the snapshot menu's and the export dialog's own looks, signed in) hasn't been measured. What it puts on
+screen follows the sections above where they have a number (2 for Take a snapshot's place and size, 6.3 for the rail, 10 for
+the chart menu's "Object tree", 12 and 32.15 for `⌥D`, `⌥⌘S` and `⇧⌘S`, 32.2 for the page's head, 32.3 for the tree's and the
+data window's rows, 32.4 for the overlay panel and the editor's line numbers and text, 32.14 for the snapshot menu), and
+these proposals where they don't. Each is (P) in the code's comments. Names are TradingView's; the sentences are
+TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` for the editor, a camera) are our own.
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The tree's order | the series, the compares, the indicators on the price, the volume, then the symbol's drawings in the order the state has them; 32.3 was read with a series and a volume | 32.3 |
+| A chart with an indicator pane | a row for each pane, "Main pane" and "Pane 2" on, without an icon or buttons, and what the pane holds one level in, 16 further right; a chart of one pane has no pane rows | not seen |
+| A compare's row | the symbol without its exchange, with Hide and Remove | not seen |
+| A drawing's row | the tool's icon and name, its text's first line after it in the muted colour; Hide, Lock and Remove under the pointer; 32.3 saw no lock on a study | not seen |
+| A hidden or locked row | the crossed eye and the closed lock stay without the pointer, and a hidden row's name is in the muted colour; the drawing column's Hide and Lock show the same in every row they cover | not seen |
+| A row's icon | 24 in the row's box of 28; a button's fill under the pointer is the step button's, with corners of 4 | 32.3 has the boxes |
+| The page's head | the Alerts page's control (32.2) and 12 under it; TradingView's toolbar over the tree isn't built | 32.2 |
+| The chart's own series | no Hide: the app can't hide a chart's series; a click on a study's row selects it in the tree only | 32.3 has Hide, and the selection on the chart |
+| Undo of the eye | "hide trendline" and "show trendline" | 30.6's form; the labels weren't read |
+| The data window's head of a source | the tree's icon at 18, 8 before the title; no Hide data button; a compare's value is named Close | 32.3 |
+| The data window's date | "Mon 22 Sep '25", and a Time row "20:00" for an interval under a day, in the chart's zone | the time axis' tag |
+| The data window without "Last day change" | left out: it needs the day's bars beside the chart's | 32.3 has it |
+| The editor's name | "Indicator editor": Pine Editor is TradingView's product, and the files are JavaScript | 32.4 |
+| The editor's head | the indicator's name in a field, Save, "Save and add to chart" and Open with the files, in a row of 34 with 12 under it; a line of 12 muted about what an indicator may do | today's browser version's tab; 32.4 has the name at 20 px over two buttons and Publish script |
+| The editor's text | Go Mono 13 on lines of 18, numbers in a column 39 wide ending 8 before its edge, the caret's line's number in the text colour; no minimap | 32.4 (Menlo, which isn't ours to ship) |
+| The editor's colours | keywords in the accent colour, strings in the up colour, numbers and regular expressions in the warning colour, comments muted | not measured |
+| An error's line | a tint of the down colour over the line, its number in the down colour, the message under the editor | not seen |
+| The find field | a card 300 × 44 at the editor's top right: a field, "1 of 3" and a close button | not seen (Monaco's) |
+| Tab | two spaces, as today's browser version; a tab character is drawn to the next stop of 4 | today's browser version |
+| A file changed on disk | looked for every 2 s while an editor is open in the desktop app; without edits it is loaded, with edits a question with Reload and "Keep my edits" | overview, decision 24 |
+| Closing a tab with unsaved edits | "Close tab?" with "Close without saving" alone | 22.2's question |
+| The snapshot's menu | 224 wide under the button with the kit's header "Chart snapshot" and the two rows a local program can do; the header is drawn as the kit draws every menu header | 32.14 |
+| The snapshot's picture | the chart area as the window has it, every chart of a grid or the maximized one, at the window's scale; `SYMBOL_2026-12-16_10-30-00.png` | not seen: needs a download |
+| Copy image where it can't | the row greyed with a hint that names `wl-copy` and `xclip` | overview, decision 29 |
+| Export chart data | in Manage layouts after Rename; a dialog with the chart, Time format (UNIX timestamp, ISO time, then today's own three), and today's options under them; the file's head `time,open,high,low,close,volume` and each plot by its title | overview, decision 33; [A4] not measured |
+| Import bars and PTQ | rows of the main menu in a group of their own; the PTQ tab's lines are today's browser version's tab as text | ours |
+
 ## Not seen
 
 - Left over from section 35 (2026-12-15, TradingView Desktop signed in): the globe button and its menu (not present on a one-chart layout), a drawing's right-click menu (none on the chart), Share layout's behaviour, the Autosave-off flow, the delete question and the Layouts dialog's default sort, the first-save question, a long layout name on the Save button, how many layouts Recently used lists, the Layouts dialog's favourite star in use, the replay's start menu, speed and interval lists, Select date dialog, watermark and legend in replay, other tabs' fills and a tab's close button, the names under the tab tags' last three colours, "Sync crosshair across windows" (Settings not opened), and every light theme value.
