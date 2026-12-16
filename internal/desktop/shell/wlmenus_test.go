@@ -35,6 +35,8 @@ func (ts *testShell) wlPickRowMenu(t *testing.T, label, sub string) {
 	if i < 0 {
 		t.Fatalf("the row menu has no %q: %q", label, wlMenuLabels(w.menu.Items))
 	}
+	// As a pick does: the menu closes, then the row does what it is for.
+	w.menu.Close(&ts.host)
 	if sub == "" {
 		w.woven.pick(i)
 	} else {
@@ -44,7 +46,6 @@ func (ts *testShell) wlPickRowMenu(t *testing.T, label, sub string) {
 		}
 		w.woven.pickSub(i, j)
 	}
-	w.menu.Close(&ts.host)
 	ts.w.Frame()
 }
 

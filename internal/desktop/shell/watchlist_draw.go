@@ -322,6 +322,9 @@ func (s *Shell) layoutWatchHead(gtx layout.Context, h *wlHead) layout.Dimensions
 		return layout.Dimensions{Size: size}
 	}
 	sc := wl.secs[h.sec]
+	if sc.section != "" {
+		return s.layoutSectionHead(gtx, h)
+	}
 	name := s.shown.Lists[sc.list].Name
 	line := max(1, dp(1))
 	fill := th.Bg

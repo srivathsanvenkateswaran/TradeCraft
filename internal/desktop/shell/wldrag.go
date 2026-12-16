@@ -246,8 +246,11 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 	k, stuck := wl.table.Stuck()
 	pinned := i < 0 && k == sec
 	switch {
-	case i < 0 && upper && sec > 0 && wl.secs[sec-1].list >= 0: // the end of the list above
+	case i < 0 && upper && sec > 0 && wl.secs[sec-1].list >= 0: // the end of the list or the section above
 		drop = wlDrop{ok: true, list: wl.secs[sec-1].name, mark: wl.flatOf(sec, -1)}
+		if wl.secs[sec-1].list == sc.list { // a section of the same list: before this section's entry
+			drop.before = wl.secs[sec-1].next
+		}
 		if pinned {
 			drop.pinned, drop.pinY = true, max(stuck.Min.Y, stuck.Max.Y-max(1, gtx.Dp(wlRowHeight)))
 		}
@@ -275,7 +278,8 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 // its place there.
 func (wl *watchlist) dropBefore(sec, i int) wlDrop {
 	d, sc := &wl.drag, wl.secs[sec]
-	drop := wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i)}
+	// After the section's last row is before the entry that follows it: the next section's, or the list's end.
+	drop := wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i), before: sc.next}
 	for k := i; k < sc.n; k++ {
 		if sym := wl.rows[sc.from+k].sym; sym != d.sym || sc.name == d.list {
 			drop.before = sym

@@ -232,6 +232,3 @@ func init() {
 		}})
 	})
 }
-
-// openSection asks for a section's name, to add it to list after the entry after (T58).
-func (d *nameDialog) openSection(s *Shell, list, after string) {}
