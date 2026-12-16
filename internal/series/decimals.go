@@ -125,6 +125,9 @@ var currencies = func() map[string]bool {
 	return m
 }()
 
+// IsIndiaIndex is whether symbol (NSE:NIFTY, BSE:SENSEX) is an index of one of India's two exchanges.
+func IsIndiaIndex(symbol string) bool { return indiaIndices[symbol] }
+
 // indiaIndices is the indices of India's two exchanges, by the names their brokers' lists give them, without spaces.
 // They are written out because funds are named after them: NSE:NIFTYBEES is a share.
 var indiaIndices = func() map[string]bool {
