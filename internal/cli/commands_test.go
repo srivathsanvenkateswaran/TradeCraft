@@ -161,7 +161,7 @@ func TestScreenerQuoteSearchCommands(t *testing.T) {
 
 func TestAlertsCommands(t *testing.T) {
 	clearAlerts(t)
-	out, errOut, code := run(t, "", "alerts", "add", "btc", "--tf", "1h", "--when", "close crossesAbove 100000", "--message", "BTC 100k", "--trigger", "oncePerBarClose", "--json")
+	out, errOut, code := run(t, "", "alerts", "add", "btc", "--tf", "1h", "--when", "open crossesAbove 100000", "--message", "BTC 100k", "--trigger", "oncePerBarClose", "--json")
 	if code != 0 {
 		t.Fatal(errOut)
 	}

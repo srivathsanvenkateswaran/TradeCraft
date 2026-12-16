@@ -286,7 +286,8 @@ const KEEPALIVE_BYTES = 60000;
  *   onError(e)              a save failed. Called once for the edits made since the last time. With
  *                           e.staleLayout the server refused the page's charts because they can't be
  *                           put in a layout. They aren't sent again and the rest is: the page must
- *                           be reloaded to save charts
+ *                           be reloaded to save charts. With e.paper the server refused the page's
+ *                           copy of the paper account, which only it writes: "paper" isn't sent again
  *   fetchDrawings()         resolves to { rev, drawings }: the server's drawings and their
  *                           revision. Given, a changed symbol's list is merged with the server's
  *                           current one before it is sent (see sendMerged), so a stale list from
@@ -328,6 +329,9 @@ export class Saver {
     // every other key are saved as before: they belong to no layout.
     this.stale = false;
     this.refused = ""; // the charts at the refusal, or at the last chartsChanged since
+    // The server refused this page's paper account: the server fills the orders and writes it. It isn't
+    // sent again.
+    this.paperRefused = false;
     this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PATCHes
   }
 
@@ -417,6 +421,7 @@ export class Saver {
       next.panes = [];
     } else this.own = null;
     if (this.stale) for (const k of [...CHART_KEYS, "panesChanged"]) delete patch[k];
+    if (this.paperRefused) delete patch.paper;
     return { patch: Object.keys(patch).length ? patch : null, next };
   }
 
@@ -602,6 +607,12 @@ export class Saver {
       // so what it had beside the charts goes again, now, and isn't a failure of the server's.
       this.stale = true;
       this.refused = chartsText(this.state);
+      this.onError(error);
+      error = undefined;
+    }
+    if (error?.paper && !this.paperRefused) {
+      // As with the charts: the rest of the edits go again, without "paper".
+      this.paperRefused = true;
       this.onError(error);
       error = undefined;
     }

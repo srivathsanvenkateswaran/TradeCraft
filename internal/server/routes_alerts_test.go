@@ -124,3 +124,17 @@ func TestAlertRoutes(t *testing.T) {
 		t.Errorf("alerts.json %s", raw)
 	}
 }
+
+// POST /api/alerts/check stays public API (docs/api.md) now that alerts are checked as prices arrive.
+func TestTheCheckRouteStillWorks(t *testing.T) {
+	_, do := testServer(t)
+	if code, b := do("POST", "/api/alerts", `{"symbol":"BINANCE:BTCUSDT","tf":"1D","left":"open","op":">","right":1,"trigger":"oncePerBar"}`); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	if code, b := do("POST", "/api/alerts/check", ""); code != 200 || string(b) != `{"ok":true}` {
+		t.Fatalf("check: %d %s", code, b)
+	}
+	if _, b := do("GET", "/api/alerts/log", ""); strings.Count(string(b), `"alertId"`) != 1 {
+		t.Errorf("the check fired nothing: %s", b)
+	}
+}

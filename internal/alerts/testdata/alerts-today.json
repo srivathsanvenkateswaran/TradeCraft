@@ -1,0 +1,58 @@
+[
+  {
+    "id": "6f1f6b8e-1b7a-4bde-9d0e-3a8f0c2b1d11",
+    "symbol": "",
+    "watchlist": "Main",
+    "tf": "1h",
+    "left": "close",
+    "op": ">",
+    "right": {
+      "line": {
+        "t1": 1700000000,
+        "p1": 98.5,
+        "t2": 1700086400,
+        "p2": 101,
+        "extend": "right"
+      }
+    },
+    "match": "all",
+    "indicators": {},
+    "trigger": "once",
+    "webhook": "https://example.com/hook?a=1&b=<2>",
+    "message": "",
+    "active": true,
+    "createdAt": "2026-11-30T09:15:00.000Z",
+    "lastBar": null,
+    "fired": 2,
+    "lastBars": {
+      "BINANCE:BTCUSDT": 1764460800,
+      "NASDAQ:AAPL": 1764460800
+    },
+    "lastFiredAt": "2026-11-30T09:16:00.512Z"
+  },
+  {
+    "id": "a",
+    "symbol": "X",
+    "tf": "1D",
+    "left": "close",
+    "op": "crossesAbove",
+    "conditions": [],
+    "match": "any",
+    "indicators": {
+      "rsi": {
+        "id": "rsi",
+        "params": {
+          "length": 14
+        }
+      }
+    },
+    "trigger": "oncePerBar",
+    "webhook": "",
+    "message": "Ünïcode \"quoted\" \\ tab\t",
+    "active": false,
+    "createdAt": "2026-11-30T09:15:00.000Z",
+    "lastBar": 1764460800,
+    "fired": 0,
+    "error": "Unknown operand \"x\""
+  }
+]

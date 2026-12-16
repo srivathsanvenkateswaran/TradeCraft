@@ -4,21 +4,22 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 )
 
-// Alerts (internal/alerts): kept and checked on the server every 15 s, so they fire with the tab
-// closed. A fired alert pops up in the browser through the event stream.
+// Alerts (internal/alerts): kept and checked on the server as each price arrives from the hub, so they fire
+// with every window closed. A fired alert pops up in the browser through the event stream.
 func init() {
 	register(func(s *Server) {
 		m := alerts.Default()
+		m.LoadIfMoved()
 		m.UseState(s.state)
+		m.UseMarket(alerts.FromMarket(s.Market())) // financial figures and earnings
 		m.OnFire(func(e *backtest.Object) { s.Events().Broadcast("alert", e) })
 		s.OnHealth(func(h map[string]any) { h["alerts"] = m.ActiveCount() })
-		m.Start(15 * time.Second)
+		m.UseHub(s.hub)
 
 		// Like server.js, these match the path first and the method inside.
 		s.api("/api/alerts", func(r *http.Request) (any, error) {
@@ -36,7 +37,7 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				if err := checkWebhook(r, body); err != nil {
+				if err := checkWebhook(r, body, nil); err != nil {
 					return nil, err
 				}
 				return alertReply(r)(m.AddAs(body, sender(r)))
@@ -66,7 +67,13 @@ func init() {
 				if err != nil {
 					return nil, err
 				}
-				if err := checkWebhook(r, body); err != nil {
+				var was *backtest.Object
+				for _, a := range m.List() {
+					if backtest.Prop(a, "id") == id {
+						was = a
+					}
+				}
+				if err := checkWebhook(r, body, was); err != nil {
 					return nil, err
 				}
 				return alertReply(r)(m.UpdateAs(id, body, sender(r)))
@@ -80,17 +87,22 @@ func init() {
 // secret. It isn't an address, so that nobody takes it for one.
 const webhookSet = "set on the host"
 
-// maskWebhook hides the address of a's webhook, if it has one.
+// maskWebhook hides the address of a's webhooks, the one today's browser version sets and notify's, if it has
+// them.
 func maskWebhook(a *backtest.Object) {
 	if backtest.Truthy(backtest.Prop(a, "webhook")) {
 		a.Set("webhook", webhookSet)
+	}
+	if n, ok := backtest.Prop(a, "notify").(*backtest.Object); ok && backtest.Truthy(backtest.Prop(n, "webhook")) {
+		n.Set("webhook", webhookSet)
 	}
 }
 
 // checkWebhook refuses a webhook in an alert that doesn't come from the host: it makes this computer send
 // requests. Everything else of an alert is a paired browser's to change, so what an editor sends for a
-// webhook that it left alone (nothing, or the mask) is taken out, and the alert keeps the one it has.
-func checkWebhook(r *http.Request, body *backtest.Object) error {
+// webhook that it left alone (nothing, or the mask) is taken out, and the alert keeps the one it has. was is
+// the alert an edit changes, nil for a new one: notify is sent whole, so its webhook is put back from was.
+func checkWebhook(r *http.Request, body, was *backtest.Object) error {
 	if fromHost(r) {
 		return nil
 	}
@@ -98,6 +110,27 @@ func checkWebhook(r *http.Request, body *backtest.Object) error {
 		return hostOnly(r, "set an alert's webhook")
 	}
 	body.Delete("webhook")
+	if !body.Has("notify") {
+		return nil
+	}
+	n, ok := backtest.Prop(body, "notify").(*backtest.Object)
+	if !ok {
+		n = backtest.NewObject() // notify null: the host's webhook and how it is sent stay
+		body.Set("notify", n)
+	}
+	if w := backtest.Prop(n, "webhook"); backtest.Truthy(w) && w != webhookSet {
+		return hostOnly(r, "set an alert's webhook")
+	}
+	// The webhook and whether it gets plain text are the host's: they are put back from the alert as it is.
+	n.Delete("webhook")
+	n.Delete("plainText")
+	old := backtest.Prop(was, "notify")
+	if w := backtest.Prop(old, "webhook"); backtest.Truthy(w) {
+		n.Set("webhook", w)
+	}
+	if pt := backtest.Prop(old, "plainText"); pt != backtest.Undefined {
+		n.Set("plainText", pt)
+	}
 	return nil
 }
 

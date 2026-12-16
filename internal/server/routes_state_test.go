@@ -293,6 +293,7 @@ func newServer(t *testing.T, cfg server.Config) *server.Server {
 	cfg.Web = fstest.MapFS{"index.html": {Data: []byte("ok")}}
 	s := server.New(cfg)
 	alerts.Default().Stop()
+	t.Cleanup(func() { s.Hub().Close(); <-s.Hub().Done() })
 	return s
 }
 
