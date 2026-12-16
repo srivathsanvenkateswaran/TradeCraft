@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -53,9 +54,10 @@ func OS() Env {
 
 // Resolve finds the home. root is the --root flag, "" when not given. The first of these that applies
 // wins: root, TRADECRAFT_ROOT, a portable copy, the checkout that holds the executable, the checkout
-// that holds the working directory, the user's config folder. The cache folder follows (Home.CacheDir). QT_DATA_DIR replaces only the data
-// folder, and is also the home when there is no config folder (a service without HOME). Relative paths
-// are relative to the process's working directory. Resolve creates nothing.
+// that holds the working directory, the user's config folder. The cache folder follows (Home.CacheDir).
+// QT_DATA_DIR replaces only the data folder, and is also the home when there is no config folder (a service
+// without HOME). Relative paths are relative to the process's working directory. A root given by the flag or
+// TRADECRAFT_ROOT has to be a folder TradeCraft may take (adoptable). Resolve creates nothing.
 func Resolve(root string, e Env) (Home, error) {
 	data := e.Getenv("QT_DATA_DIR")
 	if data != "" {
@@ -83,6 +85,48 @@ func Resolve(root string, e Env) (Home, error) {
 	return h, nil
 }
 
+// dataFiles is what only TradeCraft writes in a data folder (internal/instance's own files and its lock).
+var dataFiles = []string{"state.json", "alerts.json", "alert-log.json", "desktop.json", "usage.json", "secrets.json",
+	"pairing.json", "feeds.json", "tradecraft.lock", "tradecraft-app.json"}
+
+// strayFiles is what a system leaves in any folder it shows.
+var strayFiles = []string{".DS_Store", "Thumbs.db", "desktop.ini"}
+
+// adoptable is whether --root or TRADECRAFT_ROOT may make dir the home: a checkout, a portable copy, a folder
+// whose data/ TradeCraft wrote, or one that holds nothing but an empty data/ and custom/. Any other folder (a
+// project of the user's, the home folder) would get a data/ and have its custom/*.js loaded.
+func adoptable(dir string) bool {
+	if IsCheckout(dir) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, "portable.txt")); err == nil {
+		return true
+	}
+	data, err := os.ReadDir(filepath.Join(dir, "data"))
+	others := 0 // in data/, besides a system's stray files
+	for _, e := range data {
+		switch {
+		case slices.Contains(dataFiles, e.Name()):
+			return true
+		case !slices.Contains(strayFiles, e.Name()):
+			others++
+		}
+	}
+	entries, err2 := os.ReadDir(dir)
+	if err2 != nil {
+		return false
+	}
+	for _, e := range entries {
+		switch n := e.Name(); {
+		case n == "custom" && e.IsDir(), slices.Contains(strayFiles, n):
+		case n == "data" && e.IsDir() && err == nil && others == 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func findRoot(root, data string, e Env) (Home, error) {
 	from := e.RootFlag
 	if from == "" {
@@ -98,6 +142,9 @@ func findRoot(root, data string, e Env) (Home, error) {
 		}
 		if !isDir(dir) {
 			return Home{}, fmt.Errorf("%s: there is no folder %s", from, dir)
+		}
+		if !adoptable(dir) {
+			return Home{}, fmt.Errorf("%s: %s isn't a TradeCraft folder: give an empty folder, a TradeCraft checkout or portable copy, or a folder whose data/ TradeCraft wrote", from, dir)
 		}
 		return Home{Kind: Root, Root: dir}, nil
 	}

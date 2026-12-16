@@ -41,7 +41,7 @@ const aboutNotice = `TradeCraft is an independent project. It is not affiliated 
 const (
 	aboutLicence  = "Free and open source, under the MIT or Apache 2.0 licence."
 	aboutMarket   = "Market data comes from each provider under its own terms. Nothing in TradeCraft is financial advice."
-	aboutCoinGeck = "Data from CoinGecko"
+	aboutCoinGeck = "Data provided by CoinGecko" // as providers' CoinGecko attribution (Terms.Attribution) says it
 	aboutRepo     = "https://github.com/srivathsanvenkateswaran/TradeCraft"
 )
 

@@ -95,7 +95,7 @@ func TestAboutHasTheDataNotices(t *testing.T) {
 			t.Errorf("the dialog doesn't show %q", s)
 		}
 	}
-	press(t, ts.w, "Data from CoinGecko")
+	press(t, ts.w, "Data provided by CoinGecko")
 	ts.w.Frame()
 	if got := opened(); len(got) != 1 || got[0] != "https://www.coingecko.com/" {
 		t.Errorf("CoinGecko's line opened %v", got)

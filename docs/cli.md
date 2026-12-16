@@ -15,7 +15,7 @@ Like the app, it reads data and runs research. Nothing in it places an order, ar
 
 The TradeCraft folder is found in this order, the same rules as the desktop app and `tradecraft-server`:
 
-1. `--root DIR` or `TRADECRAFT_ROOT`: any folder that exists, as the app's `-home`. A folder that doesn't exist stops the CLI with exit code 2.
+1. `--root DIR` or `TRADECRAFT_ROOT`: a folder that exists, as the app's `-home`, and that TradeCraft can take: an empty one, a checkout, a portable copy, or one whose `data/` TradeCraft wrote. Any other folder, such as another project's, isn't given a `data/` or its `custom/*.js` loaded: like a folder that doesn't exist, it stops the CLI with exit code 2.
 2. A portable copy: `portable.txt`, or a `data` folder, beside the binary.
 3. The checkout the binary sits in, so `bin/tradecraft-cli` uses its own checkout wherever you start it. An AI agent starts the MCP server from whatever project it has open, and that project must not stand in for TradeCraft.
 4. The checkout holding the working directory (for `go run ./cmd/tradecraft-cli` inside the repo).

@@ -3793,7 +3793,7 @@ TradingView Desktop's About window wasn't measured for this pull request: the pl
 | The dialog | The kit's dialog, 400 wide, titled "About TradeCraft", with its close button; Esc and a press beside it close it | the plan's fallback |
 | The app's part | Centred: the mark at 64, 12, "TradeCraft" at 15 semi-bold, 4, "Version 0.1.0 (a1b2c3d4e5f6)" at 13 muted, 12, the licence's line at 12, 12, "Open-source licences" and "Source code" in the dialog's button size, 8 apart, 20 | not measured |
 | A line | 1 in the border colour across the body, 20 under it | ours |
-| The data's part | Left-aligned at 12 muted, 4 apart: FRED's sentence as its terms give it, "Data from CoinGecko" as the compact button that Settings › Data draws, the sentence on market data and advice, then 12 and NOTICE's sentences whole | the data design's terms; NOTICE |
+| The data's part | Left-aligned at 12 muted, 4 apart: FRED's sentence as its terms give it, "Data provided by CoinGecko" (the CoinGecko attribution in internal/providers) as the compact button that Settings › Data draws, the sentence on market data and advice, then 12 and NOTICE's sentences whole | the data design's terms; NOTICE |
 | Open-source licences | The kit's wide dialog (840) over the About dialog, the notices a line a row of 17 at 12, broken at 100 characters, 20 in from each side, from the top each time it opens | ours |
 
 **The first run.**
@@ -3803,10 +3803,18 @@ TradingView Desktop's About window wasn't measured for this pull request: the pl
 | The window | 480 × 360, its own, titled "TradeCraft", not resizable, in the dark theme | ours: TradingView Desktop signs in instead |
 | Its content | 32 in from every edge: the mark at 64 centred, 16, "Welcome to TradeCraft" at 15 semi-bold centred, 8, one muted paragraph at 13, 24, "Import from an earlier TradeCraft folder…" as a primary button the width of the column, 8, "Start fresh" as a plain one, 16, then "Importing…" in the muted colour or a refusal in the down colour | ours |
 | After an import with keys to enter | "Imported", the sentence that names Settings › Data, the providers on one line joined by commas, 24, "Continue" | ours |
+| After an import whose secrets.json couldn't be read | "Imported", then "The earlier folder's keys couldn't be read, so none of them came along. Enter them again in Settings › Data." muted, 24, "Continue" | ours |
 
 **The update notice.**
 
 | Part | Proposal (P) | From |
 |---|---|---|
 | The toast | The kit's toast with a close button: "TradeCraft 0.2.0 is available." at 13, 8, a compact primary "Download" button under it at the left. It stays until Download or × | ours: TradingView Desktop updates itself |
-| The switch | "Check for updates" in the main menu after Proxy… (order 55), with the globe icon and the menu's switch, on by default; the desktop only | overview decision 5 |
+| The switch | "Check for updates" in the main menu after Proxy… (order 55), with the globe icon and the menu's switch, on by default; the desktop only, and not in a dev build or with TC_NO_UPDATE_CHECK=1, which never check | overview decision 5 |
+
+**Launch at login waiting for approval (macOS).**
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The row | The switch off, with "Waiting for your approval in Login Items" as the row's second line (the menu's Detail, which makes the row 48 high) | ours |
+| Turning it on | The kit's toast with a close button that stays: "Allow TradeCraft in System Settings › General › Login Items to launch it at login." and a compact primary "Open Login Items" button, which opens that pane | ours |
