@@ -2,9 +2,6 @@ package shell
 
 import (
 	"image"
-	"net/url"
-	"strconv"
-	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -12,6 +9,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/market"
 )
 
@@ -20,7 +18,8 @@ import (
 // system's browser (overview, decision 19): TradingView opens its own News view, whose stories TradeCraft
 // doesn't have. "More news" under them opens News Flow (PR 15), where TradingView opens that view.
 //
-// headlineRows makes the rows, and News Flow's page lays out the same.
+// headlineRows makes the rows; the link's check and the age's words are the pages' (pages/headlines.go), which
+// News Flow's rows have too.
 
 // headlineRow is a headline as a row shows it: the title, "Reuters · 2 hours ago", and where a click goes.
 type headlineRow struct {
@@ -46,42 +45,15 @@ func (s *Shell) headlineRows(items []market.NewsItem) []headlineRow {
 			if meta != "" {
 				meta += " · "
 			}
-			meta += headlineAge(now.Sub(it.Time))
+			meta += pages.HeadlineAge(now.Sub(it.Time))
 		}
-		rows = append(rows, headlineRow{Title: it.Title, Meta: meta, URL: WebURL(it.URL)})
+		rows = append(rows, headlineRow{Title: it.Title, Meta: meta, URL: pages.WebURL(it.URL)})
 	}
 	return rows
 }
 
-// WebURL is u when it is an absolute http or https URL with a host and no user, and "" otherwise: a
-// headline's link comes from a feed, and only a web page is opened from it.
-func WebURL(u string) string {
-	p, err := url.Parse(u)
-	if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil {
-		return ""
-	}
-	return p.String()
-}
-
-// headlineAge is how old a headline is, as TradingView writes it (P): "just now", "13 minutes ago", "2 hours
-// ago", "3 days ago", "1 day ago".
-func headlineAge(d time.Duration) string {
-	plural := func(n int, unit string) string {
-		if n == 1 {
-			return "1 " + unit + " ago"
-		}
-		return strconv.Itoa(n) + " " + unit + "s ago"
-	}
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return plural(int(d/time.Minute), "minute")
-	case d < 24*time.Hour:
-		return plural(int(d/time.Hour), "hour")
-	}
-	return plural(int(d/(24*time.Hour)), "day")
-}
+// WebURL is pages.WebURL: u when it is an absolute http or https URL with a host and no user, "" otherwise.
+func WebURL(u string) string { return pages.WebURL(u) }
 
 // layoutHeadlines draws the headlines' part of the column at y, width px wide, and returns its height: the
 // title, the rows, More news; or what is missing and why.
