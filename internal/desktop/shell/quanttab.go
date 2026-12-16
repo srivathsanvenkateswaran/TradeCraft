@@ -307,10 +307,16 @@ func (s *Shell) layoutQuantTab(gtx layout.Context, run *strategyRun) {
 		// A row: the first cell has the room the others leave, each of the others a column.
 		colW := min(gtx.Dp(quantCol), gtx.Constraints.Max.X/(len(l.cells)+1))
 		first := gtx.Constraints.Max.X - colW*(len(l.cells)-1)
+		gate := len(l.cells) == 3 // a check: its name, what it found, and Pass or Fail at the right
 		for k, cell := range l.cells {
 			x, w := 0, first
 			if k > 0 {
 				x, w = first+(k-1)*colW, colW
+			}
+			if gate {
+				mark := gtx.Dp(quantMark)
+				name := (gtx.Constraints.Max.X - mark) * 3 / 10
+				x, w = []int{0, name, gtx.Constraints.Max.X - mark}[k], []int{name, gtx.Constraints.Max.X - mark - name, mark}[k]
 			}
 			c := col
 			if k == len(l.cells)-1 && l.tone != toneNone {
@@ -329,5 +335,8 @@ func (s *Shell) layoutQuantTab(gtx layout.Context, run *strategyRun) {
 	})
 }
 
-// quantCol is a column of a row of the tab, in dp (P).
-const quantCol = 130
+// quantCol is a column of a row of the tab, and quantMark a check's Pass or Fail, in dp (P).
+const (
+	quantCol  = 130
+	quantMark = 56
+)

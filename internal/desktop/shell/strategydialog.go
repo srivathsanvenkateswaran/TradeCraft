@@ -59,7 +59,7 @@ func fillOf(v string) int { return max(0, slices.Index(fillValues, v)) }
 
 // The dialog's lengths in dp (P).
 const (
-	stratDialogW = 760
+	stratDialogW = 840
 	stratBodyH   = 420
 	stratField   = 120
 	stratRow     = 44

@@ -352,7 +352,7 @@ func (b *ruleBuilder) choiceOf(o ruleOperand) int {
 // The form's lengths in dp (P: TradingView has no rule builder).
 const (
 	ruleRowH     = 40
-	ruleOperandW = 168
+	ruleOperandW = 180
 	ruleNumber   = 64
 	ruleOutput   = 96
 	ruleOp       = 132
