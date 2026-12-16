@@ -46,6 +46,7 @@ const (
 	closeOneTab closeKind = iota
 	closeWholeWindow
 	closeApp
+	closeEditorTab // one tab whose indicator editor has unsaved edits (closeeditor.go)
 )
 
 type closeAnswer uint8
@@ -368,6 +369,10 @@ func (w *deskWindow) closeQuestionEvents() {
 		i := slices.Index(w.tabs, t)
 		if i < 0 {
 			return // the tab went another way meanwhile
+		}
+		if q.kind == closeEditorTab {
+			w.closeTabNow(i) // the editor's text goes with the tab; the layout is as it was
+			return
 		}
 		id, now := t.layout, time.Now()
 		w.d.state.Update(shell.Origin, func(st *state.State) {

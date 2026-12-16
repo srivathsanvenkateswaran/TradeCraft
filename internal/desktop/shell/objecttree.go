@@ -57,7 +57,9 @@ const (
 // editor, the snapshot's menu and the export's dialog. It is made when it is first asked for and goes with
 // the shell, so that the Shell needs no field for it.
 type chartTools struct {
-	tree objectTreePage
+	tree   objectTreePage
+	queue  toolsQueue
+	editor editorPage
 }
 
 var chartToolStates sync.Map // *Shell to *chartTools
@@ -97,7 +99,12 @@ func init() {
 		Act: func(s *Shell, _ menuCtx) { s.openObjectTree(0) },
 	})
 	addShellInit("charttools", func(s *Shell) {
-		s.onClose(func() { chartToolStates.Delete(s) })
+		s.onClose(func() {
+			t := s.toolsOf()
+			t.queue.close()
+			t.editor.close()
+			chartToolStates.Delete(s)
+		})
 		// Delete with a row selected that isn't a drawing's removes what the row is, while the tree has the
 		// keyboard: a selected drawing is the chart's own, which the drawings' key removes.
 		for _, name := range []key.Name{key.NameDeleteBackward, key.NameDeleteForward} {
