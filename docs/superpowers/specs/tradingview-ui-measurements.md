@@ -3610,7 +3610,7 @@ TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` 
 | A chart with an indicator pane | a row for each pane, "Main pane" and "Pane 2" on, without an icon or buttons, and what the pane holds one level in, 16 further right; a chart of one pane has no pane rows | not seen |
 | A compare's row | the symbol without its exchange, with Hide and Remove | not seen |
 | A drawing's row | the tool's icon and name, its text's first line after it in the muted colour; Hide, Lock and Remove under the pointer; 32.3 saw no lock on a study | not seen |
-| A hidden or locked row | the crossed eye and the closed lock stay without the pointer, and a hidden row's name is in the muted colour; the drawing column's Hide and Lock show the same in every row they cover | not seen |
+| A hidden or locked row | the crossed eye and the closed lock stay without the pointer, and a hidden row's name is in the muted colour; the drawing column's Hide and Lock dim every row they cover and are named in its tips, "Hide (all drawings are hidden)" and "Lock (all drawings are locked)", while the eye and the lock stay the row's own, which a click toggles | not seen |
 | A row's icon | 24 in the row's box of 28; a button's fill under the pointer is the step button's, with corners of 4 | 32.3 has the boxes |
 | The page's head | the Alerts page's control (32.2) and 12 under it; TradingView's toolbar over the tree isn't built | 32.2 |
 | The chart's own series | no Hide: the app can't hide a chart's series; a click on a study's row selects it in the tree only | 32.3 has Hide, and the selection on the chart |
@@ -3630,7 +3630,7 @@ TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` 
 | The snapshot's menu | 224 wide under the button with the kit's header "Chart snapshot" and the two rows a local program can do; the header is drawn as the kit draws every menu header | 32.14 |
 | The snapshot's picture | what the charts draw in the frame it is asked in, every chart of a grid or the maximized one, at the window's scale, the crosshair included when the pointer is on a chart, and nothing that is over the charts; `SYMBOL_2026-12-16_10-30-00.png` | not seen: needs a download |
 | Copy image where it can't | the row greyed with a hint that names `wl-copy` and `xclip` | overview, decision 29 |
-| Export chart data | in Manage layouts after Rename; a dialog with the chart, Time format (UNIX timestamp, ISO time, then today's own three), and today's options under them; the file's head `time,open,high,low,close,volume` and each plot by its title | overview, decision 33; [A4] not measured |
+| Export chart data | in Manage layouts after Rename; a dialog with the chart, Time format (UNIX timestamp, ISO time, then today's own three), and today's options under them; the file's head `time,open,high,low,close,volume` and each plot by its title, a repeated title with " (2)" after it, a title with the separator, a quote or a line break in quotes | overview, decision 33; [A4] not measured; (P) for the repeats |
 | Import bars and PTQ | rows of the main menu in a group of their own; the PTQ tab's lines are today's browser version's tab as text | ours |
 
 ## Not seen

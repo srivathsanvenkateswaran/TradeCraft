@@ -170,8 +170,10 @@ func TestTheTreeListsOnlyThisSymbolsDrawings(t *testing.T) {
 	}
 }
 
-// The drawing column's Hide and Lock show in the rows: with Hide all drawings every drawing's eye is on, with
-// Hide indicators every study's, and with Lock every drawing's lock.
+// The drawing column's Hide and Lock modes show in the rows without standing in for a row's own state: with
+// Hide all drawings every drawing's row is dimmed and its eye says so, but the eye is the drawing's own, so
+// a click on it hides that drawing, as its look says; the same for Hide indicators and the studies, and for
+// Lock and every drawing's lock.
 func TestTheTreeFollowsHideAndLockModes(t *testing.T) {
 	ts, _ := treeXShell(t, treeXState())
 	a, _ := ts.treeXRow(t, "drawing:A")
@@ -179,19 +181,32 @@ func TestTheTreeFollowsHideAndLockModes(t *testing.T) {
 	if treeXOn(a, "hide") || treeXOn(a, "lock") || treeXOn(e1, "hide") || a.Dim {
 		t.Fatalf("without a mode the rows are %+v and %+v", a, e1)
 	}
+	tips := func(r kit.TreeRow) []string {
+		var out []string
+		for _, b := range r.Buttons {
+			out = append(out, b.Tip)
+		}
+		return out
+	}
 	ts.prefs.change(func(p *Prefs) bool { p.Draw.HideAll, p.Draw.LockAll = true, true; return true })
 	ts.w.Frame()
 	a, _ = ts.treeXRow(t, "drawing:A")
 	e1, _ = ts.treeXRow(t, "study:e1")
-	if !treeXOn(a, "hide") || !treeXOn(a, "lock") || !a.Dim || treeXOn(e1, "hide") {
+	if treeXOn(a, "hide") || treeXOn(a, "lock") || !a.Dim || treeXOn(e1, "hide") || e1.Dim {
 		t.Errorf("with Hide drawings and Lock the rows are %+v and %+v", a, e1)
+	}
+	if got, want := tips(a), []string{"Hide (all drawings are hidden)", "Lock (all drawings are locked)", "Remove"}; !slices.Equal(got, want) {
+		t.Errorf("with Hide drawings and Lock the drawing's tips are %q, want %q", got, want)
+	}
+	ts.treeXButton(t, "drawing:A", "Hide (all drawings are hidden)")
+	if a, _ = ts.treeXRow(t, "drawing:A"); !treeXOn(a, "hide") || tips(a)[0] != "Show" {
+		t.Errorf("a click on the eye under Hide drawings didn't hide the drawing itself: %+v", a)
 	}
 	ts.prefs.change(func(p *Prefs) bool { p.Draw.HideMode, p.Draw.LockAll = "indicators", false; return true })
 	ts.w.Frame()
-	a, _ = ts.treeXRow(t, "drawing:A")
 	e1, _ = ts.treeXRow(t, "study:e1")
-	if treeXOn(a, "hide") || treeXOn(a, "lock") || !treeXOn(e1, "hide") || !e1.Dim {
-		t.Errorf("with Hide indicators the rows are %+v and %+v", a, e1)
+	if treeXOn(e1, "hide") || !e1.Dim || tips(e1)[0] != "Hide (indicators are hidden)" {
+		t.Errorf("with Hide indicators the study's row is %+v", e1)
 	}
 }
 

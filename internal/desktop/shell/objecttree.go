@@ -226,18 +226,38 @@ func treeButtonIcon(ic *icons.Icon) func(layout.Context, color.NRGBA) {
 }
 
 // The rows' buttons.
-func treeEye(hidden bool) kit.TreeButton {
+// treeEye is a row's eye: the row's own hidden state, which a click toggles. A mode that hides the row's kind
+// anyway (Hide all drawings, Hide indicators) dims the row and is named in the tip, since the eye doesn't
+// stand for it: a click under it hides or shows the row itself (P).
+func treeEye(hidden bool, mode string) kit.TreeButton {
 	if hidden {
 		return kit.TreeButton{ID: "hide", Icon: treeButtonIcon(icons.EyeOff), Tip: "Show", On: true}
 	}
-	return kit.TreeButton{ID: "hide", Icon: treeButtonIcon(icons.Eye), Tip: "Hide"}
+	return kit.TreeButton{ID: "hide", Icon: treeButtonIcon(icons.Eye), Tip: treeModeTip("Hide", mode)}
 }
 
-func treeLock(locked bool) kit.TreeButton {
+// treeLock is a drawing's lock, its own as the eye is; Lock all drawings is named in the tip.
+func treeLock(locked bool, mode string) kit.TreeButton {
 	if locked {
 		return kit.TreeButton{ID: "lock", Icon: treeButtonIcon(icons.Lock), Tip: "Unlock", On: true}
 	}
-	return kit.TreeButton{ID: "lock", Icon: treeButtonIcon(icons.LockOpen), Tip: "Lock"}
+	return kit.TreeButton{ID: "lock", Icon: treeButtonIcon(icons.LockOpen), Tip: treeModeTip("Lock", mode)}
+}
+
+// treeModeTip is a button's tip with the mode that acts on the row anyway, "" for none.
+func treeModeTip(tip, mode string) string {
+	if mode == "" {
+		return tip
+	}
+	return tip + " (" + mode + ")"
+}
+
+// treeMode is mode's words when on is set, else "".
+func treeMode(on bool, mode string) string {
+	if !on {
+		return ""
+	}
+	return mode
 }
 
 func treeBin() kit.TreeButton {
@@ -319,7 +339,7 @@ func (s *Shell) treeRows(rows []kit.TreeRow) []kit.TreeRow {
 				hint, _, _ = strings.Cut(*d.Text, "\n")
 			}
 			row(kit.TreeRow{ID: "drawing:" + *d.ID, Icon: treeIcon(toolIcons[typ]), Text: name, Hint: hint, Dim: hidden || hideDrawings,
-				Buttons: []kit.TreeButton{treeEye(hidden || hideDrawings), treeLock(locked || lockAll), treeBin()}})
+				Buttons: []kit.TreeButton{treeEye(hidden, treeMode(hideDrawings, "all drawings are hidden")), treeLock(locked, treeMode(lockAll, "all drawings are locked")), treeBin()}})
 		}
 	}
 	study := func(in state.Indicator) {
@@ -335,7 +355,7 @@ func (s *Shell) treeRows(rows []kit.TreeRow) []kit.TreeRow {
 		}
 		hidden := in.Hidden != nil && *in.Hidden
 		row(kit.TreeRow{ID: "study:" + uid, Icon: treeIcon(icons.Indicators), Text: name, Hint: args, Dim: hidden || hideStudies,
-			Buttons: []kit.TreeButton{treeEye(hidden || hideStudies), treeBin()}})
+			Buttons: []kit.TreeButton{treeEye(hidden, treeMode(hideStudies, "indicators are hidden")), treeBin()}})
 	}
 
 	if len(panes) > 0 {
@@ -346,7 +366,7 @@ func (s *Shell) treeRows(rows []kit.TreeRow) []kit.TreeRow {
 		o := v.CompareOpts[sym]
 		hidden := o.Hidden != nil && *o.Hidden
 		row(kit.TreeRow{ID: "compare:" + sym, Icon: treeIcon(icons.Compare), Text: ticker(sym), Dim: hidden,
-			Buttons: []kit.TreeButton{treeEye(hidden), treeBin()}})
+			Buttons: []kit.TreeButton{treeEye(hidden, ""), treeBin()}})
 	}
 	for _, in := range v.Indicators {
 		if in.UID != nil && paneOf[*in.UID] <= 0 {
@@ -355,7 +375,7 @@ func (s *Shell) treeRows(rows []kit.TreeRow) []kit.TreeRow {
 	}
 	if v.Volume || s.studies.volumeRow {
 		row(kit.TreeRow{ID: "volume", Icon: treeIcon(icons.Indicators), Text: "Vol", Dim: !v.Volume || hideStudies,
-			Buttons: []kit.TreeButton{treeEye(!v.Volume || hideStudies), treeBin()}})
+			Buttons: []kit.TreeButton{treeEye(!v.Volume, treeMode(hideStudies, "indicators are hidden")), treeBin()}})
 	}
 	drawingsIn("")
 	for k, n := range panes {
