@@ -339,7 +339,7 @@ func TestPickerSourcesInOrder(t *testing.T) {
 	for _, p := range pickerSources.list() {
 		ids = append(ids, p.Group+"/"+p.Name)
 	}
-	if want := []string{"PERSONAL/My scripts", "BUILT-IN/Technicals", "BUILT-IN/Test source"}; !slices.Equal(ids, want) {
+	if want := []string{"PERSONAL/My scripts", "PERSONAL/Strategies", "BUILT-IN/Technicals", "BUILT-IN/Test source"}; !slices.Equal(ids, want) {
 		t.Fatalf("the sources are %q, want %q", ids, want)
 	}
 	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
@@ -390,7 +390,7 @@ func TestAStudyKindRunsItsStudies(t *testing.T) {
 		cfg            bool
 	}
 	calls := make(chan call, 16)
-	tryRow(t, &studyKinds, "test:", 10, studyKind{Prefix: "test:",
+	tryRow(t, &studyKinds, "test:", 990, studyKind{Prefix: "test:",
 		Run: func(_ context.Context, cfg *Config, ind state.Indicator, symbol, tf string, bars []series.Candle) (*ta.Result, error) {
 			calls <- call{*ind.ID, symbol, tf, string(ind.Params), len(bars), cfg != nil && cfg.Data != nil}
 			out := make([]float64, len(bars))

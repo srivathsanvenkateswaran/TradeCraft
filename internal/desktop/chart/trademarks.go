@@ -84,6 +84,9 @@ func (c *Chart) SetTradeMarks(owner string, marks []TradeMark) {
 	}
 }
 
+// TradeMarks is owner's trade marks as SetTradeMarks last got them, for reading only.
+func (c *Chart) TradeMarks(owner string) []TradeMark { return c.trades.marks[owner] }
+
 // barOf is the display bar that a mark at t is on: the last one that opened at or before t, or -1 before the first.
 func (c *Chart) barOf(t int64) int {
 	if c.data == nil {
