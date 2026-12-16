@@ -287,19 +287,19 @@ func TestSettingsSectionsAfterTheMeasuredOnes(t *testing.T) {
 			},
 		}
 	}
-	tryRow(t, &settingsSections, "data", 90, sec("data", "Data", 90, true))
+	tryRow(t, &settingsSections, "probe", 95, sec("probe", "Probe", 95, true)) // after Data, which the data settings register at 90
 	tryRow(t, &settingsSections, "trading", 60, sec("trading", "Trading", 60, true))
 	tryRow(t, &settingsSections, "gone", 70, sec("gone", "Gone", 70, false))
 	ts := settingsShell(t, "")
-	if got, want := ts.chartSettings.tabs.Labels, []string{"Symbol", "Status line", "Canvas", "Trading", "Data"}; !slices.Equal(got, want) {
+	if got, want := ts.chartSettings.tabs.Labels, []string{"Symbol", "Status line", "Canvas", "Trading", "Probe"}; !slices.Equal(got, want) {
 		t.Fatalf("the sections are %q, want %q", got, want)
 	}
 	if opened != 2 || drawn != 0 {
 		t.Errorf("opening the dialog opened %d sections and drew %d", opened, drawn)
 	}
-	ts.section(t, "Data")
+	ts.section(t, "Probe")
 	ts.w.Frame()
-	if _, ok := ts.w.Find("rows of data"); !ok || drawn == 0 {
+	if _, ok := ts.w.Find("rows of probe"); !ok || drawn == 0 {
 		t.Fatal("the selected section's rows aren't drawn")
 	}
 	writes := 0

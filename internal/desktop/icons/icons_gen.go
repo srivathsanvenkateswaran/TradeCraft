@@ -1560,6 +1560,21 @@ var (
 		15.6, 15.6,
 		20, 20,
 	}}
+	SettingsData = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMLCCLMCC", coords: []float32{
+		6.5, 8.5,
+		6.5, 6.84, 9.86, 5.5, 14, 5.5,
+		18.14, 5.5, 21.5, 6.84, 21.5, 8.5,
+		21.5, 10.16, 18.14, 11.5, 14, 11.5,
+		9.86, 11.5, 6.5, 10.16, 6.5, 8.5,
+		6.5, 8.5,
+		6.5, 19.5,
+		6.5, 21.16, 9.86, 22.5, 14, 22.5,
+		18.14, 22.5, 21.5, 21.16, 21.5, 19.5,
+		21.5, 8.5,
+		6.5, 14,
+		6.5, 15.66, 9.86, 17, 14, 17,
+		18.14, 17, 21.5, 15.66, 21.5, 14,
+	}}
 	Settings = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCLCCCLCCLCCLCCLCCCLCCLCCLCCLCCCLCLCLCCLCCLCCCLCLCLCCLCZ", coords: []float32{
 		15, 12,
 		15, 13.6569, 13.6569, 15, 12, 15,
@@ -2443,6 +2458,7 @@ var all = []struct {
 	{"Scripts", Scripts},
 	{"ScrollLatest", ScrollLatest},
 	{"Search", Search},
+	{"SettingsData", SettingsData},
 	{"Settings", Settings},
 	{"Star", Star},
 	{"StyleFill", StyleFill},

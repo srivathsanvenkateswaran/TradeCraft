@@ -156,6 +156,8 @@ func (s *Shell) initChartSettings() {
 		// A higher section grows the card downwards, as TradingView's: its top stays where it opened.
 		KeepTop: true,
 		Body:    s.layoutChartSettings, Left: s.layoutTemplate,
+		// The sections' column stays while a long section scrolls, as TradingView's.
+		Pinned: s.layoutSettingsSections,
 		// No Default: Enter closes nothing on TradingView.
 		Foot:    []*kit.Button{&d.cancel, &d.ok},
 		OnClose: s.chartSettingsClosed,
@@ -486,25 +488,6 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	dp := gtx.Dp
 
-	// The sections, and under them where everything is saved.
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(min(dp(settingsTabs), width), 1<<20)}
-	at := op.Offset(image.Pt(0, dp(settingsTabsTop))).Push(gtx.Ops)
-	left := dp(settingsTabsTop) + d.tabs.Layout(lgtx, th).Size.Y
-	at.Pop()
-	if dir := s.cfg.DataDir; dir != "" {
-		if d.dirFor != dir {
-			d.dirFor, d.dirLine = dir, "Everything you save is in "+dir+"."
-		}
-		left += dp(settingsDirGap)
-		tgtx := lgtx
-		tgtx.Constraints.Max.X = max(0, lgtx.Constraints.Max.X-2*dp(settingsDirPad))
-		at := op.Offset(image.Pt(dp(settingsDirPad), left)).Push(gtx.Ops)
-		// The hints' text of TradingView's dialog: 13 sp in lines of 18.
-		left += th.Wrapped(tgtx, d.dirLine, kit.Body, th.Muted).Size.Y
-		at.Pop()
-	}
-
 	// The selected section.
 	x := min(dp(settingsPaneX), width)
 	p := chartSettingsPane{gtx: gtx, th: th, y: dp(settingsPanePad)}
@@ -545,8 +528,36 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	pane.Pop()
-	right := p.y + dp(settingsPanePad)
-	return layout.Dimensions{Size: image.Pt(width, max(left, right))}
+	return layout.Dimensions{Size: image.Pt(width, p.y+dp(settingsPanePad))}
+}
+
+// layoutSettingsSections is the dialog's left column: the sections, and under them where everything is
+// saved. The dialog keeps it in place while the selected section scrolls (kit.Dialog's Pinned).
+func (s *Shell) layoutSettingsSections(gtx layout.Context) layout.Dimensions {
+	d, th := &s.chartSettings, s.th
+	if !d.dialog.IsOpen(&s.host) {
+		return layout.Dimensions{}
+	}
+	width := gtx.Constraints.Max.X
+	dp := gtx.Dp
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(min(dp(settingsTabs), width), 1<<20)}
+	at := op.Offset(image.Pt(0, dp(settingsTabsTop))).Push(gtx.Ops)
+	left := dp(settingsTabsTop) + d.tabs.Layout(lgtx, th).Size.Y
+	at.Pop()
+	if dir := s.cfg.DataDir; dir != "" {
+		if d.dirFor != dir {
+			d.dirFor, d.dirLine = dir, "Everything you save is in "+dir+"."
+		}
+		left += dp(settingsDirGap)
+		tgtx := lgtx
+		tgtx.Constraints.Max.X = max(0, lgtx.Constraints.Max.X-2*dp(settingsDirPad))
+		at := op.Offset(image.Pt(dp(settingsDirPad), left)).Push(gtx.Ops)
+		// The hints' text of TradingView's dialog: 13 sp in lines of 18.
+		left += th.Wrapped(tgtx, d.dirLine, kit.Body, th.Muted).Size.Y
+		at.Pop()
+	}
+	return layout.Dimensions{Size: image.Pt(min(dp(settingsTabs), width), left)}
 }
 
 // chartSettingsPane draws a section's rows one under the other, from y down.
