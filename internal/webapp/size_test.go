@@ -10,8 +10,10 @@ import (
 	"testing"
 )
 
-// pageLimit is the most a first visit may download of the program, in bytes.
-const pageLimit = 8_000_000
+// pageLimit is the most a first visit may download of the program, in bytes. It was 8 MB from stage 1c until
+// stage 4's watchlist brought the page to within 230 bytes of it, with the screener, the heatmap and the news
+// pages still to come; on 2026-12-16 it became 9 MB (docs/web-perf.md, "Stage 4's page").
+const pageLimit = 9_000_000
 
 // The page that is built into the server is at most pageLimit, and build.json is about that one. Without
 // the page there is nothing to test, but with TRADECRAFT_REQUIRE_PAGE=1, as in CI, that fails.
