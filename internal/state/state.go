@@ -92,6 +92,7 @@ type Settings struct {
 	ExtendedHours                                         *bool                      // "extendedHours": extended trading hours on intraday charts
 	Adjust                                                *bool                      // "adjust": prices adjusted for dividends
 	BarStoreGB                                            *float64                   // "barStoreGB": the bar store's size cap in GB; 2 when absent
+	FavIndicators                                         []string                   // "favIndicators": the favourite indicators' ids, in the order they were starred
 	Extra                                                 map[string]json.RawMessage // csv and anything newer
 }
 
@@ -244,6 +245,7 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("extendedHours", &s.ExtendedHours, boolCodec),
 		optional("adjust", &s.Adjust, boolCodec),
 		optional("barStoreGB", &s.BarStoreGB, floatCodec),
+		array("favIndicators", &s.FavIndicators, stringCodec),
 	}, &s.Extra
 }
 
@@ -637,7 +639,7 @@ func (s *Settings) clone() *Settings {
 		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
 		Autosave: clonePtr(s.Autosave), DrawingsSync: clonePtr(s.DrawingsSync), Trading: s.Trading.clone(),
 		Alerts: s.Alerts.clone(), Events: s.Events.clone(), ExtendedHours: clonePtr(s.ExtendedHours),
-		Adjust: clonePtr(s.Adjust), BarStoreGB: clonePtr(s.BarStoreGB), Extra: cloneExtra(s.Extra)}
+		Adjust: clonePtr(s.Adjust), BarStoreGB: clonePtr(s.BarStoreGB), FavIndicators: slices.Clone(s.FavIndicators), Extra: cloneExtra(s.Extra)}
 }
 
 func (l *Look) clone() *Look {

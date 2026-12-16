@@ -534,6 +534,8 @@ type Options struct {
 	Symbol  string          // whose bars they are, for the indicators that begin with its trading days
 	Tf      string          // the bars' interval, "1D" for one, for the indicators that go by it
 	Ctx     context.Context // ends the checks early, with its error; nil never does
+	// Compute is backtest.Options.Compute: asked for the indicators the registry doesn't have.
+	Compute backtest.ComputeFunc
 }
 
 func nullable(v float64, ok bool) jsonx.F {
@@ -549,7 +551,7 @@ func QuantChecks(bars []series.Candle, strategy any, opt Options) (*Checks, erro
 	if opt.MCRuns == 0 {
 		opt.MCRuns = 2000
 	}
-	bo := backtest.Options{SubBars: opt.SubBars, Symbol: opt.Symbol, Tf: opt.Tf, Ctx: opt.Ctx}
+	bo := backtest.Options{SubBars: opt.SubBars, Symbol: opt.Symbol, Tf: opt.Tf, Ctx: opt.Ctx, Compute: opt.Compute}
 	ppy := periodsPerYear(bars)
 	ann := math.Sqrt(ppy)
 	base, err := backtest.Backtest(bars, strategy, bo)
