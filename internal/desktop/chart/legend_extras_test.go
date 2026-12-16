@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"gioui.org/layout"
 	"image"
 	"slices"
 	"testing"
@@ -97,5 +98,59 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 	m.frame()
 	if got := dump(&c.leg.ops).sum; got != before {
 		t.Errorf("with the extras gone the legend isn't what it was")
+	}
+}
+
+// The legend counts its marks and buttons in what fits: in a narrow chart the buttons end before the
+// plot's right edge, with the values going under the title when both don't fit beside it, and the marks
+// take their room from the title, which is cut short for them.
+func TestLegendExtrasFitANarrowChart(t *testing.T) {
+	ids := []string{"sell", "buy", "market", "delayed"}
+	full := map[string]image.Point{}
+	// Down to a chart of 300 dp (the test's window is at 2×): under that two buttons and a value don't fit
+	// the plot at all, and the last of them is cut at the pane's edge.
+	for width := 1200; width >= 600; width -= 40 {
+		c := testChart()
+		m := newMouse(c)
+		m.gtx.Constraints = layout.Exact(image.Pt(width, 500))
+		c.SetLegendExtras("trade", nil, []LegendButton{
+			{ID: "sell", Text: "101.50", Sub: "Sell", Fill: theme.Hex("#f23645")},
+			{ID: "buy", Text: "101.52", Sub: "Buy", Fill: theme.Hex("#2962ff")},
+		})
+		c.SetLegendExtras("status", []LegendMark{{ID: "market", Text: "Open", Color: theme.Hex("#089981")},
+			{ID: "delayed", Text: "15 min delayed", Color: theme.Hex("#ff9800")}}, nil)
+		m.frame()
+		for _, id := range ids {
+			// A hit is what of the mark or button is in the pane: cut short, it is narrower than in a wide chart.
+			r, ok := hitOf(c, ActExtra, extraPrefix+id)
+			if width == 1200 {
+				full[id] = r.Size()
+				continue
+			}
+			if !ok || r.Size() != full[id] {
+				t.Errorf("at %d wide %s is %v (drawn %v), want all of its %v", width, id, r, ok, full[id])
+			}
+		}
+	}
+}
+
+// The same marks set again change nothing: the body isn't built for them.
+func TestTheSameTradeMarksBuildNoBody(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	marks := tradeMarks(c)
+	c.SetTradeMarks("strategy", marks)
+	m.frame()
+	builds := c.BodyBuilds()
+	c.SetTradeMarks("strategy", slices.Clone(marks))
+	c.SetTradeMarks("none", nil)
+	m.frame()
+	if got := c.BodyBuilds() - builds; got != 0 {
+		t.Errorf("the same marks built the body %d times", got)
+	}
+	c.SetTradeMarks("strategy", marks[:1])
+	m.frame()
+	if c.BodyBuilds() == builds {
+		t.Error("other marks didn't build the body")
 	}
 }

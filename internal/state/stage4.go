@@ -219,8 +219,12 @@ func PaperOf(st *State) (*paper.Account, error) {
 	return &a, nil
 }
 
-// BarStoreBytes is the bar store's size cap in bytes: settings.barStoreGB, or def when the state has none
-// or one that is no size.
+// MinBarStoreBytes is the least the bar store is kept to, 0.1 GB: a smaller size, which anyone who can
+// write settings may send, would have the next write evict nearly everything.
+const MinBarStoreBytes = 1 << 30 / 10
+
+// BarStoreBytes is the bar store's size cap in bytes: settings.barStoreGB, at least MinBarStoreBytes, or def
+// when the state has none or one that is no size.
 func BarStoreBytes(st *State, def int64) int64 {
 	if st == nil || st.Settings == nil || st.Settings.BarStoreGB == nil {
 		return def
@@ -229,5 +233,5 @@ func BarStoreBytes(st *State, def int64) int64 {
 	if !(gb > 0) || gb > 1<<20 { // NaN and the infinities too
 		return def
 	}
-	return int64(gb * (1 << 30))
+	return max(int64(gb*(1<<30)), MinBarStoreBytes)
 }
