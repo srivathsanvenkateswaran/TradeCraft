@@ -39,6 +39,9 @@ const (
 	wlRowSymbol  = 70
 )
 
+// wlSubWidth is the submenus' least width (P).
+const wlSubWidth = 180
+
 // wlFlagKeys is ⌥↵, as the menu prints it.
 var wlFlagKeys = kit.Shortcut{Mods: key.ModAlt, Key: "↵"}
 
@@ -134,7 +137,7 @@ func (s *Shell) buildRowMenu(c menuCtx, sym string) menuBuild {
 		colours = append(colours, kit.MenuItem{Label: col.name, Swatch: col.col, Checked: on})
 		picks = append(picks, func() { s.setFlag(syms, col.id) })
 	}
-	b.add("flagColour", wlRowColour, 1, kit.MenuItem{Label: "Flag colour", Sub: colours}, nil)
+	b.add("flagColour", wlRowColour, 1, kit.MenuItem{Label: "Flag colour", Sub: colours, SubWidth: wlSubWidth}, nil)
 	b.sub(picks)
 
 	var lists []kit.MenuItem
@@ -144,7 +147,7 @@ func (s *Shell) buildRowMenu(c menuCtx, sym string) menuBuild {
 		lists = append(lists, kit.MenuItem{Label: l.Name, Checked: has, Disabled: has})
 		adds = append(adds, func() { s.addSymbolsTo(l.Name, syms) })
 	}
-	b.add("addTo", wlRowAddTo, 2, kit.MenuItem{Label: "Add " + name + " to watchlist", Sub: lists}, nil)
+	b.add("addTo", wlRowAddTo, 2, kit.MenuItem{Label: "Add " + name + " to watchlist", Sub: lists, SubWidth: wlSubWidth}, nil)
 	b.sub(adds)
 	b.add("compare", wlRowCompare, 2, kit.MenuItem{Label: "Add " + name + " to compare"}, func() {
 		for _, x := range syms {

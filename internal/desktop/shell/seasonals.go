@@ -92,16 +92,27 @@ func (s *Shell) layoutSeasonals(gtx layout.Context, y, width int) int {
 	z := int(at(1, 0).Y)
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(box.Min.X, z), Max: image.Pt(box.Max.X, z+max(1, dp(1)))}.Op())
 	line := func(pts []seasonals.Point, col color.NRGBA) {
-		if len(pts) < 2 {
-			return
+		// One point for each pixel across, the day's last, and each piece filled on its own: Gio's stroke of
+		// one path of many pieces leaves faint streaks over the path's whole box in the golden images'
+		// renderer, which the chart's own stroker avoids for its lines (chart/render_line.go). A piece's box
+		// is a few pixels, and the pieces' round ends meet in the line's one colour.
+		width := float32(max(1, dp(1))) * 1.5
+		last := at(pts[0].Doy, pts[0].Pct)
+		for k, pt := range pts[1:] {
+			p := at(pt.Doy, pt.Pct)
+			if k+2 < len(pts) && int(p.X) == int(at(pts[k+2].Doy, pts[k+2].Pct).X) {
+				continue // a later point has this pixel
+			}
+			if p == last {
+				continue
+			}
+			var path clip.Path
+			path.Begin(gtx.Ops)
+			path.MoveTo(last)
+			path.LineTo(p)
+			paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+			last = p
 		}
-		var path clip.Path
-		path.Begin(gtx.Ops)
-		path.MoveTo(at(pts[0].Doy, pts[0].Pct))
-		for _, pt := range pts[1:] {
-			path.LineTo(at(pt.Doy, pt.Pct))
-		}
-		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: float32(max(1, dp(1))) * 1.5}.Op())
 	}
 	if len(p.seas.Average) > 0 {
 		line(p.seas.Average, th.Muted)

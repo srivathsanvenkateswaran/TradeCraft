@@ -56,6 +56,9 @@ func findLast(w *kittest.Window, text string) (r image.Rectangle, ok bool) {
 func (ts *testShell) rowsRect() image.Rectangle {
 	r := ts.regions.side
 	r.Min.Y += int(float32(wlHeadHeight+wlTitlesHeight) * ts.scale())
+	if d := &ts.watchlist.details; !d.rect.Empty() { // the list ends over the details (details.go)
+		r.Max.Y = d.rect.Min.Y - d.handle.Dy()
+	}
 	return r
 }
 

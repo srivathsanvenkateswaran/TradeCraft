@@ -65,6 +65,8 @@ const (
 	detailsButton  = 38 // the head's button (6.4: three of 38)
 	detailsGap     = 16 // between two parts of the column (P)
 	detailsStatRow = 24 // a key stat's row (32.8: 24 apart)
+	// detailsScrollbar is the kit's scrollbar's width, at the column's right edge.
+	detailsScrollbar = 8
 	// detailsRefresh is how old the figures may be when the pane is shown again before it asks anew (P).
 	detailsRefresh = time.Minute
 	// detailsNews is how many headlines the pane shows (P: TradingView's card has one, its News view more).
@@ -163,8 +165,9 @@ type detailsPane struct {
 	seasAsked bool
 	view      int // the column's height on screen, in px, as of the last frame
 
-	off     int // the column's scroll, in px
-	content int // the column's height in px, as of the last frame
+	hover   bool // the pointer is over the column
+	off     int  // the column's scroll, in px
+	content int  // the column's height in px, as of the last frame
 	sb      kit.Scrollbar
 }
 
@@ -447,13 +450,25 @@ func (s *Shell) layoutDetails(gtx layout.Context, r image.Rectangle) {
 	event.Op(gtx.Ops, &p.off)
 	most := max(0, p.content-view.Dy())
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.off, Kinds: pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -p.off, Max: most - p.off}})
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.off, Kinds: pointer.Scroll | pointer.Enter | pointer.Leave | pointer.Cancel,
+			ScrollY: pointer.ScrollRange{Min: -p.off, Max: most - p.off}})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(pointer.Event); ok {
-			p.off += int(math.Round(float64(e.Scroll.Y)))
+			switch e.Kind {
+			case pointer.Scroll:
+				p.off += int(math.Round(float64(e.Scroll.Y)))
+			case pointer.Enter:
+				p.hover = true
+			default:
+				p.hover = false
+			}
 		}
+	}
+	// A drag of the scrollbar's thumb in the last frame.
+	if d := p.sb.ScrollDistance(); d != 0 {
+		p.off += int(math.Round(float64(d * float32(p.content))))
 	}
 	p.off = min(max(p.off, 0), most)
 	m := op.Record(gtx.Ops)
@@ -465,11 +480,12 @@ func (s *Shell) layoutDetails(gtx layout.Context, r image.Rectangle) {
 	call.Add(gtx.Ops)
 	t.Pop()
 	if p.content > view.Dy() {
+		// The kit's scrollbar at the column's right edge, its thumb shown while the pointer is over the pane.
 		sgtx := gtx
 		sgtx.Constraints = layout.Exact(view.Size())
-		t = op.Offset(view.Min).Push(gtx.Ops)
+		t = op.Offset(image.Pt(view.Max.X-dp(detailsScrollbar), view.Min.Y)).Push(gtx.Ops)
 		start := float32(p.off) / float32(p.content)
-		kit.Scroll(sgtx, th, &p.sb, true, start, start+float32(view.Dy())/float32(p.content))
+		kit.Scroll(sgtx, th, &p.sb, p.hover || p.sb.Dragging(), start, start+float32(view.Dy())/float32(p.content))
 		t.Pop()
 	}
 }
@@ -486,8 +502,16 @@ func (s *Shell) detailsLine(gtx layout.Context, x, y int, text string, style kit
 	case kit.Roomy:
 		size = 14
 	}
+	room := max(1, gtx.Constraints.Max.X-x-gtx.Dp(detailsPad))
 	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(1, gtx.Constraints.Max.X-x-gtx.Dp(detailsPad)), 1<<20)}
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(room, 1<<20)}
+	if s.th.Measure(gtx, text, style).X > room {
+		// Over more lines, from the left, each of the style's own height.
+		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		d := s.th.Wrapped(lgtx, text, style, col)
+		t.Pop()
+		return d.Size
+	}
 	return s.detailsBig(lgtx, x, y, text, size, weight, col, height)
 }
 
