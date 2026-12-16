@@ -118,3 +118,35 @@ func Unregister(prefix string) {
 		}
 	}
 }
+
+// EditOp is a command of an Edit menu.
+type EditOp uint8
+
+const (
+	EditUndo EditOp = iota
+	EditRedo
+	EditCut
+	EditCopy
+	EditPaste
+	EditSelectAll
+	editOps
+)
+
+// Editor is a page that takes the Edit menu's commands: one with a text field, or a list that can be
+// copied. The desktop's menu bar goes to the shown page through it, since a key the menu bar has (⌘C, ⌘V,
+// ⌘A, ⌘Z) never reaches the window. A page that isn't one has those commands off.
+type Editor interface {
+	// CanEdit is whether the command would do something now. It is asked in the page's frame.
+	CanEdit(op EditOp) bool
+	// Edit does the command, in the page's next frame, before its Layout.
+	Edit(gtx layout.Context, op EditOp)
+}
+
+// EditOps is the commands in their order, for a host that asks a page about each.
+func EditOps() []EditOp {
+	out := make([]EditOp, editOps)
+	for i := range out {
+		out[i] = EditOp(i)
+	}
+	return out
+}

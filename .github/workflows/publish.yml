@@ -2,8 +2,8 @@ name: publish
 
 # Runs when the owner publishes a release from its draft, and deploys the landing page (site/, filled by
 # build/site from the latest stable release) to GitHub Pages: then, on a push to main that changes the page
-# or its generator, and by hand. A later pull request adds the Docker image, pushed from the release's own
-# Linux server archives. Nothing here creates or edits a release.
+# or its generator, and by hand. A published release also gets its Docker image, made from the release's own
+# Linux server archives and pushed to GitHub's registry. Nothing here creates or edits a release.
 #
 # The page is deployed only once Pages is switched on with "GitHub Actions" as its source, which is the
 # owner's to do in the repository's settings. Until then the page is still built, so a broken template
@@ -42,6 +42,97 @@ jobs:
             echo
             echo "$URL"
           } >>"$GITHUB_STEP_SUMMARY"
+
+  # Published releases only: the image from the release's own three Linux server archives, after they are
+  # checked against the release's SHA256SUMS.txt and its build provenance from release.yml on its tag. It is
+  # pushed to GitHub's registry as ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version>, and as
+  # latest when it is the highest published stable release (latest.sh), and attested there. One image job
+  # runs at a time, whichever release started it, so two publishes can't race for latest. The release workflow's docker job built and ran the same image from
+  # the same archives before the draft was made. The packages, id-token and attestations rights are this
+  # job's only.
+  image:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/srivathsanvenkateswaran/tradecraft-server
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the Linux server archives and check them
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$ ]]; then
+            echo "::error::The release's tag is not vX.Y.Z or vX.Y.Z-rc.N, so no image is made."
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          mkdir -p "$RUNNER_TEMP/archives"
+          cd "$RUNNER_TEMP/archives"
+          gh release download "$TAG" --pattern "tradecraft-server-$version-linux-*.tar.gz" --pattern SHA256SUMS.txt
+          for arch in x86_64 aarch64 armv7; do
+            f=tradecraft-server-$version-linux-$arch.tar.gz
+            test -f "$f" || { echo "::error::The release has no $f."; exit 1; }
+            grep -q "  $f\$" SHA256SUMS.txt || { echo "::error::SHA256SUMS.txt doesn't list $f."; exit 1; }
+            gh attestation verify "$f" --repo srivathsanvenkateswaran/TradeCraft \
+              --signer-workflow srivathsanvenkateswaran/TradeCraft/.github/workflows/release.yml --source-ref "refs/tags/$TAG"
+          done
+          sha256sum -c --ignore-missing SHA256SUMS.txt
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Lay out the image's files
+        run: build/release/docker/stage.sh "$RUNNER_TEMP/image" "$RUNNER_TEMP"/archives/tradecraft-server-*-linux-*.tar.gz
+      - name: Build for the three platforms and push
+        id: push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags=(-t "$IMAGE:$VERSION")
+          if [ "$(build/release/docker/latest.sh "$VERSION" "$PRERELEASE")" = true ]; then tags+=(-t "$IMAGE:latest"); fi
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          build/release/docker/builder.sh tradecraft
+          docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg VERSION="$VERSION" \
+            "${tags[@]}" --push --metadata-file "$RUNNER_TEMP/image.json" "$RUNNER_TEMP/image"
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::No digest for the pushed image: $digest"; exit 1; }
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+          {
+            echo "### Image"
+            echo
+            printf '%s\n' "${tags[@]}" | grep -v '^-t$' | sed 's/^/- /'
+            echo
+            echo "Digest: \`$digest\`"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      # The attestation above is pushed with the same login.
+      - name: Log out of GitHub's registry
+        if: ${{ always() }}
+        run: docker logout ghcr.io
 
   # Builds the page for the latest stable release, whichever release or push started this run: a
   # pre-release leaves the page on the stable one, and without any release the page says how to build

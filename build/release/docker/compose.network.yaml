@@ -1,0 +1,17 @@
+# TradeCraft for every machine on your network. Browsers there pair with the ordinary code from
+# `docker compose logs`; only the browser that typed the host code may enter keys. TradeCraft speaks
+# plain HTTP: use it on a network you trust, or behind a reverse proxy that does TLS.
+services:
+  tradecraft:
+    image: ghcr.io/srivathsanvenkateswaran/tradecraft-server:latest
+    ports:
+      - "3777:3777"  # every interface of this computer
+    environment:
+      # The name or address other machines type for this computer, such as pi.local or 192.168.1.5
+      # (comma-separated for more than one). Any other name gets 403.
+      TC_HOST_NAME: "<this computer's name or address on your network>"
+    volumes:
+      - tradecraft:/tradecraft
+    restart: unless-stopped
+volumes:
+  tradecraft:

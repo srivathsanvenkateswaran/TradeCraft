@@ -45,14 +45,56 @@ type eventNotifier struct {
 	order   []string
 	stopped bool
 	burst   []firedAlert // the fires waiting to be told of together
+
+	// work is what goes to the sink, done one after the other on the notifier's own goroutine: the paper
+	// engine announces a fill with its lock held and the alert checker fires on its own goroutine, and a
+	// notification service that hangs must hold up neither. When it is full, what comes is dropped.
+	work chan func()
+	quit chan struct{}
 }
 
 // firedAlert is a fire that waits for its burst's end.
 type firedAlert struct{ alertID, text string }
 
+// notifyQueue is how many notifications and sounds wait for a slow system at most.
+const notifyQueue = 64
+
 func newEventNotifier(sink notifierSink, settings func() state.AlertSettings, soundOf func(string) (string, float64, bool), toast func(string, kit.ToastKind)) *eventNotifier {
-	return &eventNotifier{sink: sink, settings: settings, soundOf: soundOf, toast: toast, seen: map[string]bool{},
+	n := &eventNotifier{sink: sink, settings: settings, soundOf: soundOf, toast: toast, seen: map[string]bool{},
+		work: make(chan func(), notifyQueue), quit: make(chan struct{}),
 		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }}
+	go func() {
+		for {
+			select {
+			case fn := <-n.work:
+				fn()
+			case <-n.quit:
+				return
+			}
+		}
+	}()
+	return n
+}
+
+// send has fn, a call of the sink's, run on the notifier's goroutine.
+func (n *eventNotifier) send(fn func()) {
+	select {
+	case n.work <- fn:
+	default: // the system is far behind: this one isn't shown
+	}
+}
+
+// flush waits until what was sent so far is done, for a test.
+func (n *eventNotifier) flush() {
+	done := make(chan struct{})
+	select {
+	case n.work <- func() { close(done) }:
+		select {
+		case <-done:
+		case <-n.quit:
+		}
+	case <-n.quit:
+	}
 }
 
 // first is whether the event with the id wasn't notified yet, which it is from now on.
@@ -126,12 +168,14 @@ func (n *eventNotifier) tellBurst() {
 		}
 		if name, secs, ok := n.soundOf(f.alertID); ok {
 			if s := n.sound(name); s != "" {
-				n.sink.PlaySound(s, n.volume(), secs)
+				volume := n.volume()
+				n.send(func() { n.sink.PlaySound(s, volume, secs) })
 				played = true
 			}
 		}
 	}
-	n.sink.Notify("TradeCraft", shell.BurstText(texts))
+	text := shell.BurstText(texts)
+	n.send(func() { n.sink.Notify("TradeCraft", text) })
 }
 
 // execution tells about a fill of the paper account.
@@ -148,7 +192,7 @@ func (n *eventNotifier) execution(x paper.Execution) {
 		side = "Sold"
 	}
 	text := fmt.Sprintf("%s %v %s at %v", side, x.Qty, x.Symbol, x.Price)
-	n.sink.Notify("TradeCraft", text)
+	n.send(func() { n.sink.Notify("TradeCraft", text) })
 	if n.toast != nil {
 		n.toast(text, kit.Info)
 	}
@@ -157,8 +201,12 @@ func (n *eventNotifier) execution(x paper.Execution) {
 // stop ends it: what comes after is dropped.
 func (n *eventNotifier) stop() {
 	n.mu.Lock()
+	was := n.stopped
 	n.stopped = true
 	n.mu.Unlock()
+	if !was {
+		close(n.quit) // a call under way ends by itself; nothing waits for it
+	}
 }
 
 // notifyEvents sends the system's notification and plays the sound for each alert fire and each paper

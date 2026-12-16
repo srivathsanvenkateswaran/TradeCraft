@@ -151,14 +151,23 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	}
 
 	textX := x0 + f.px(legendPad)
-	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad))
+	hasMarks := c.extras.hasMarks()
+	// The owners' marks take their room from the title, which is cut short for them, and the buttons
+	// theirs from the values' line. Without either both are 0 and the row is as it always was.
+	mw, bw := 0, 0
+	if hasMarks {
+		mw = c.legendMarksWidth(gtx, f)
+	}
+	if c.extras.hasButtons() {
+		bw = c.legendButtonsWidth(gtx, f)
+	}
+	titlePart := c.elided(gtx, rows[0].parts[0], min(titleX1, area.Max.X)-textX-f.px(legendTitlePad)-mw)
 	title := c.partPiece(gtx, &titlePart)
 	titleEnd := textX + title.size.X + f.px(legendTitlePad)
 	// The owners' marks follow the title (legend_extras.go), and what else is in the row follows them. They are
 	// recorded here, where their width is known, and drawn after the title.
 	head := titleEnd
 	var marks op.CallOp
-	hasMarks := c.extras.hasMarks()
 	if hasMarks {
 		m := op.Record(ops)
 		head = c.legendMarks(gtx, f, area, titleEnd, y, h)
@@ -178,9 +187,9 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow, x1, t
 	// Where the values are: beside the title, or under it.
 	x1 = min(x1, area.Max.X)
 	vx, vy, vh := head+f.px(legendValueGap), y, h
-	if len(values) > 0 && vx+width > x1 {
+	if len(values) > 0 && vx+width+bw > x1 {
 		vx, vy, vh = x0+f.px(legendValueGap), y+h, f.px(legendRowH+legendValuesH)-h
-		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx)
+		parts, values, width = c.fitPrices(gtx, parts, values, width, x1-vx-bw)
 	}
 
 	box := image.Rect(x0, y, titleEnd, y+h)

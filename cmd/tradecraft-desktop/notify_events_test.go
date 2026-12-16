@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/desktop/sounds"
 	"tradecraft/internal/paper"
 	"tradecraft/internal/state"
 )
@@ -63,22 +65,24 @@ func atOnce(n *eventNotifier) *eventNotifier {
 func TestABurstIsOneNotification(t *testing.T) {
 	sink := &fakeSink{}
 	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("Bell", 2), nil)
-	var flush func()
+	var burstEnd func()
 	waits := 0
 	n.after = func(d time.Duration, f func()) {
 		if d != alertBurst {
 			t.Errorf("the burst waits %v, want %v", d, alertBurst)
 		}
 		waits++
-		flush = f
+		burstEnd = f
 	}
 	for i := 0; i < 50; i++ {
 		n.alert(fire(fmt.Sprintf("e%d", i)))
 	}
+	n.flush()
 	if notes, sounds := sink.counts(); notes != 0 || sounds != 0 || waits != 1 {
 		t.Fatalf("before the burst's end: %d notifications, %d sounds, %d waits", notes, sounds, waits)
 	}
-	flush()
+	burstEnd()
+	n.flush()
 	if notes, sounds := sink.counts(); notes != 1 || sounds != 1 {
 		t.Fatalf("fifty fires made %d notifications and %d sounds", notes, sounds)
 	}
@@ -89,14 +93,15 @@ func TestABurstIsOneNotification(t *testing.T) {
 		t.Errorf("without a volume in the settings the sound plays at %v", sink.volumes[0])
 	}
 	n.alert(fire("later"))
-	flush()
+	burstEnd()
+	n.flush()
 	if notes, sounds := sink.counts(); notes != 2 || sounds != 2 || sink.notes[1] != "TradeCraft: Alert: AAPL crossing 200 (price 200.1)" {
 		t.Errorf("a fire after the burst: %d notifications, %d sounds, %q", notes, sounds, sink.notes)
 	}
 	// Stopped before the burst's end, nothing is told.
 	n.alert(fire("last"))
 	n.stop()
-	flush()
+	burstEnd()
 	if notes, _ := sink.counts(); notes != 2 {
 		t.Errorf("a stopped notifier told of %d", notes)
 	}
@@ -114,6 +119,7 @@ func TestOneOSNotificationPerFireWithThreeWindows(t *testing.T) {
 	toasts := 0
 	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{Volume: &vol} }, soundOf("chime", 2), func(string, kit.ToastKind) { toasts++ }))
 	n.alert(fire("e1"))
+	n.flush()
 	if toasts != 0 {
 		t.Errorf("the process showed %d toasts for the fire", toasts)
 	}
@@ -132,6 +138,7 @@ func TestNotifiesWithNoWindow(t *testing.T) {
 	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), func(string, kit.ToastKind) { toasts++ }))
 	n.alert(fire("e1"))
 	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200})
+	n.flush()
 	if notes, sounds := sink.counts(); notes != 2 || sounds != 0 {
 		t.Errorf("a fire and a fill without a window made %d notifications and %d sounds", notes, sounds)
 	}
@@ -153,6 +160,7 @@ func TestAnEventIdIsNotifiedOnce(t *testing.T) {
 	x := paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200, CID: "c1"}
 	n.execution(x)
 	n.execution(x)
+	n.flush()
 	if notes, sounds := sink.counts(); notes != 3 || sounds != 2 {
 		t.Errorf("two fires and a fill, each twice or once, made %d notifications and %d sounds", notes, sounds)
 	}
@@ -169,6 +177,7 @@ func TestOneToastWithThreeTabs(t *testing.T) {
 	d.wins[0].config(modeWindowed, true)
 	n := newEventNotifier(&fakeSink{}, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), d.toastFocused)
 	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200})
+	n.flush()
 	for _, s := range screens {
 		s.Frame()
 		s.Frame()
@@ -200,4 +209,47 @@ func TestThePreviewGoesToTheSink(t *testing.T) {
 	if len(sink.sounds) != 1 || sink.volumes[0] != 0.4 || len(sink.notes) != 1 || sink.stops != 1 || len(n.Sounds()) != 2 {
 		t.Errorf("the sink got %v at %v, %v and %d stops", sink.sounds, sink.volumes, sink.notes, sink.stops)
 	}
+}
+
+// The longest sound an alert may ask for is the longest the sounds render.
+func TestTheAlertsLongestSoundIsTheSounds(t *testing.T) {
+	if alerts.MaxSoundSecs != sounds.MaxSecs {
+		t.Errorf("alerts take up to %v s and the sounds render up to %v s", float64(alerts.MaxSoundSecs), float64(sounds.MaxSecs))
+	}
+}
+
+// blockingSink is a sink whose notification doesn't return until released: a notification daemon that hangs.
+type blockingSink struct {
+	fakeSink
+	release chan struct{}
+}
+
+func (b *blockingSink) Notify(title, body string) error {
+	<-b.release
+	return b.fakeSink.Notify(title, body)
+}
+
+// The system's notification and the sound are sent on a goroutine of the notifier's own: the paper engine
+// announces a fill with its lock held, and a notification service that hangs must not hold up trading or
+// the quit. What comes while it hangs waits its turn, and stop doesn't wait for it.
+func TestASlowNotificationHoldsNothingUp(t *testing.T) {
+	sink := &blockingSink{release: make(chan struct{})}
+	toasts := 0
+	n := newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), func(string, kit.ToastKind) { toasts++ })
+	done := make(chan struct{})
+	go func() {
+		n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200, CID: "a"})
+		n.execution(paper.Execution{Time: 6, Symbol: "US:AAPL", Side: "sell", Qty: 1, Price: 201, CID: "b"})
+		n.stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a fill's announcement waited for the notification")
+	}
+	if toasts != 2 {
+		t.Errorf("%d toasts, want both at once", toasts)
+	}
+	close(sink.release)
 }

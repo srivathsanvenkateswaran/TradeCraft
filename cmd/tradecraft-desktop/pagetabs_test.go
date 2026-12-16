@@ -8,7 +8,6 @@ import (
 
 	"tradecraft/internal/desktop/macmenu"
 	"tradecraft/internal/desktop/pages"
-	"tradecraft/internal/desktop/shell"
 )
 
 // deskPage is a page that counts its frames.
@@ -17,7 +16,12 @@ type deskPage struct {
 	addr   string
 	frames int
 	closed bool
+	can    map[pages.EditOp]bool // the Edit commands it takes
+	edits  []pages.EditOp
 }
+
+func (p *deskPage) CanEdit(op pages.EditOp) bool           { return p.can[op] }
+func (p *deskPage) Edit(_ layout.Context, op pages.EditOp) { p.edits = append(p.edits, op) }
 
 func (p *deskPage) Title() string { return "Screener" }
 func (p *deskPage) Addr() string  { return p.addr }
@@ -196,31 +200,100 @@ func TestOpenFromAPageShowsTheLastChartTab(t *testing.T) {
 	}
 }
 
-// With a page tab shown, the menu bar's commands go to the window's last chart tab, ⌘T opens a chart tab,
-// and the page's tab asks nothing before it closes.
+// With a page tab shown, the menu bar's Edit commands go to the page, when it takes them, and to no chart
+// tab that is out of sight; Settings… and the themes show the window's last chart tab and act there. ⌘T
+// opens a chart tab, and the page's tab asks nothing before it closes.
 func TestMenuCommandsOnAPageTab(t *testing.T) {
-	tryPages(t)
+	made := tryPages(t)
 	d, _, screens, _ := twoDesk(t)
 	w := d.wins[0]
 	d.wins[0].config(modeWindowed, true)
 	screens[0].Frame()
-	chart := w.shown().sh
 	d.openPage(w.tabs[1], "/screener/")
 	screens[0].Frame()
 	screens[0].Frame()
-	if sh := d.focusedShell(); sh == nil || sh != chart {
-		t.Fatalf("with a page shown the commands go to %p, want the last chart tab's shell %p", sh, chart)
+	pg := (*made)[0]
+	if sh := d.focusedShell(); sh != nil {
+		t.Fatalf("with a page shown the focused shell is %p, want none: a hidden chart tab takes no command", sh)
 	}
-	if !d.menuEnabled(macmenu.Settings) {
-		t.Error("Settings… is disabled on a page tab")
+	// The page takes Copy and Select all, and nothing else.
+	pg.can = map[pages.EditOp]bool{pages.EditCopy: true, pages.EditSelectAll: true}
+	screens[0].Frame()
+	for c, want := range map[macmenu.Command]bool{macmenu.Copy: true, macmenu.SelectAll: true, macmenu.Paste: false, macmenu.Undo: false, macmenu.Settings: true, macmenu.ThemeDark: true} {
+		if got := d.menuEnabled(c); got != want {
+			t.Errorf("on a page tab command %v is enabled %v, want %v", c, got, want)
+		}
+	}
+	d.menuDo(macmenu.Copy)
+	d.menuDo(macmenu.Undo) // the page doesn't take it: it goes nowhere
+	screens[0].Frame()
+	screens[0].Frame()
+	if !slices.Equal(pg.edits, []pages.EditOp{pages.EditCopy}) || w.active != 2 {
+		t.Errorf("the page got %v and the shown tab is %d", pg.edits, w.active)
 	}
 	if d.unsavedAlone(w.tabs[2]) || d.shownElsewhere(w.tabs[0], "") {
 		t.Error("a page tab counts as a layout with unsaved changes, or as a tab on no layout")
+	}
+	// Settings… shows the last chart tab and opens there.
+	d.menuDo(macmenu.Settings)
+	for range 3 {
+		screens[0].Frame()
+	}
+	if w.active != 1 || w.shown().isPage() {
+		t.Fatalf("after Settings… the shown tab is %d of %v", w.active, pagesOf(w))
+	}
+	if _, ok := screens[0].Find("Canvas"); !ok {
+		t.Error("Settings… didn't open on the chart tab")
+	}
+	// A page that takes no edits has the Edit menu off.
+	plain := (*made)[0]
+	plain.can = nil
+	w.show(2)
+	screens[0].Frame()
+	screens[0].Frame()
+	if d.menuEnabled(macmenu.Copy) {
+		t.Error("Copy is enabled on a page that takes no edits")
 	}
 	w.newTab()
 	screens[0].Frame()
 	if len(w.tabs) != 4 || w.shown().page != "" || w.shown().layout == "" {
 		t.Errorf("a new tab from a page tab left %v", pagesOf(w))
 	}
-	var _ *shell.Shell = chart
+}
+
+// Quitting ends the pages too, and a symbol's click whose chart tab has gone meanwhile opens a new chart tab.
+func TestPagesEndAtTheQuitAndAGoneChartTabIsReplaced(t *testing.T) {
+	made := tryPages(t)
+	d, _, screens, _ := twoDesk(t)
+	w := d.wins[0]
+	d.openPage(w.tabs[1], "/screener/")
+	screens[0].Frame()
+	screens[0].Frame()
+	pg := (*made)[0]
+	// The last chart tab (B) and the other one are closed behind the page's back.
+	last := w.lastChart
+	for i := len(w.tabs) - 1; i >= 0; i-- {
+		if !w.tabs[i].isPage() {
+			w.closeTabNow(i)
+		}
+	}
+	d.wins[1].closeWindow()
+	screens[0].Frame()
+	if len(w.tabs) != 1 || containsTab(w.tabs, last) {
+		t.Fatalf("the tabs are %v", pagesOf(w))
+	}
+	pg.env.Open("US:NVDA")
+	for range 4 {
+		screens[0].Frame()
+	}
+	if len(w.tabs) != 2 || w.shown().isPage() {
+		t.Fatalf("after a symbol's click with no chart tab left the tabs are %v, shown %d", pagesOf(w), w.active)
+	}
+	if sym, _, _ := paneOf(d, w.shown().layout); sym != "US:NVDA" {
+		t.Errorf("the new tab's chart is on %s", sym)
+	}
+	d.close()
+	if !pg.closed {
+		t.Error("the quit left the page open")
+	}
 }

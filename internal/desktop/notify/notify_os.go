@@ -53,8 +53,11 @@ func runProgram(name string, args ...string) error {
 
 // caller is a D-Bus object: dbus.BusObject, or a test's fake.
 type caller interface {
-	Call(method string, flags dbus.Flags, args ...any) *dbus.Call
+	CallWithContext(ctx context.Context, method string, flags dbus.Flags, args ...any) *dbus.Call
 }
+
+// busTimeout is how long the notification service has to answer: one that hangs holds its caller no longer.
+const busTimeout = 5 * time.Second
 
 // busNotifier shows a notification through the org.freedesktop.Notifications service on the session bus.
 // object finds the service's object.
@@ -69,7 +72,9 @@ func (b busNotifier) notify(title, body string) error {
 	}
 	// Notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout), where an
 	// expire_timeout of -1 leaves it to the server.
-	call := obj.Call("org.freedesktop.Notifications.Notify", 0,
+	ctx, cancel := context.WithTimeout(context.Background(), busTimeout)
+	defer cancel()
+	call := obj.CallWithContext(ctx, "org.freedesktop.Notifications.Notify", 0,
 		appName, uint32(0), "", title, body, []string{}, map[string]dbus.Variant{}, int32(-1))
 	if call.Err != nil {
 		return fmt.Errorf("notify: org.freedesktop.Notifications: %w", call.Err)

@@ -144,10 +144,10 @@ func (s *Shell) closeBottom() { s.setBottomTab("") }
 
 func (s *Shell) setBottomTab(id string) {
 	bp := &s.bottomPanel
-	if was, ok := s.bottomTabShown(); ok && was.ID != id && was.Hidden != nil && s.Hidden() {
-		was.Hidden(s, false)
-	}
+	was, _ := s.bottomTabShown()
 	bp.tab, bp.squeezed = id, false
+	now, _ := s.bottomTabShown()
+	s.retold(was.ID, was.Hidden, now.ID, now.Hidden)
 	s.prefs.change(func(p *Prefs) bool {
 		if p.Panels.BottomTab == id {
 			return false

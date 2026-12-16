@@ -142,6 +142,8 @@ func (s *Shell) mainMenuEvents(gtx layout.Context) {
 		case m.login:
 			s.toggleLogin(!m.menu.Items[m.login].On)
 			m.menu.Items[m.login].On = s.loginRow() // what the system has now, which a failure leaves as it was
+		default:
+			m.woven.toggle(i, m.menu.Items) // a registered switch row
 		}
 	}
 	if m.sub {
