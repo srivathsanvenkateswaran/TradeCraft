@@ -4,6 +4,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -75,6 +76,25 @@ func init() {
 	goldenPoses["adj-no-dividends"] = goldenScene{
 		data: data, config: config,
 		pose: func(t *testing.T, ts *testShell, s float32) {
+			r := button(t, ts.w, adjName)
+			ts.w.Move(centre(r))
+			ts.w.Advance(time.Second)
+		},
+	}
+	goldenPoses["adj-failed"] = goldenScene{
+		data: func(f *fakeData) {
+			data(f)
+			stock.err = triedErr{errors.New("No source of split-adjusted dividends answered"),
+				[]series.Tried{{Source: "Yahoo", ID: "yahoo", Why: "too many requests"}}}
+		},
+		config: config,
+		pose: func(t *testing.T, ts *testShell, s float32) {
+			quiet(t)
+			ts.setSymbol("US:AAPL")
+			ts.setTf("1D")
+			waitCompares(t, ts)
+			ts.setAdjust(true)
+			waitCompares(t, ts)
 			r := button(t, ts.w, adjName)
 			ts.w.Move(centre(r))
 			ts.w.Advance(time.Second)

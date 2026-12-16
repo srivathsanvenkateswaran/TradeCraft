@@ -126,6 +126,7 @@ var accessTable = []access{
 	{pattern: "GET /api/metrics/series", method: get, path: "/api/metrics/series?symbol=AAPL&metric=total_revenue", paired: shared},
 	{pattern: "GET /api/financials/v2", method: get, path: "/api/financials/v2?symbol=AAPL", paired: shared},
 	{pattern: "GET /api/chart-events", method: get, path: "/api/chart-events?symbol=AAPL&kinds=split", paired: shared},
+	{pattern: "GET /api/chart-dividends", method: get, path: "/api/chart-dividends?symbol=AAPL", paired: shared},
 
 	// PTQ
 	{pattern: "/api/ptq/status", method: get, path: "/api/ptq/status", paired: shared},

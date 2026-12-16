@@ -378,18 +378,63 @@ func TestOlderBarsAreAdjustedToo(t *testing.T) {
 	}
 }
 
-// A chart whose dividends can't be had isn't shown unadjusted under a lit ADJ: its load fails and says why.
-func TestADJSaysWhenDividendsCantBeLoaded(t *testing.T) {
-	d, _ := divData()
-	d.err = errors.New("Yahoo isn't answering")
-	quiet(t)
-	ts := openTestShellWith(t, `{"settings":{"adjust":true},"panes":[{"symbol":"US:DIV","tf":"1D"}]}`, &memPrefs{}, image.Pt(1280, 800), 1,
-		func(f *fakeData, cfg *Config) { f.answer, f.older, cfg.Market = d.candles, d.before, d })
+// A chart whose dividends can't be had from a source of split-adjusted amounts is shown as it traded, and ADJ
+// says so and stays off for it: it isn't lit, its tooltip names the sources asked in plain words (not the
+// error's own text), and nothing is worked out from other amounts. A click asks again, and with an answer the
+// chart is adjusted and ADJ is lit.
+func TestADJStaysOffWhenDividendsCantBeLoaded(t *testing.T) {
+	d, raw := divData()
+	d.err = triedErr{errors.New("No source of split-adjusted dividends answered: query1.finance.yahoo.com returned HTTP 429"),
+		[]series.Tried{{Source: "Yahoo", ID: "yahoo", Why: "too many requests"}}}
+	ts := stockShell(t, `{"settings":{"adjust":true},"panes":[{"symbol":"US:DIV","tf":"1D"}]}`, d, false)
+	ts.w.Frame()
+	if title, detail, _ := ts.message(); title != "" {
+		t.Fatalf("the chart failed to load: %q, %q", title, detail)
+	}
+	if got := ts.chart.Data().Bars; !slices.Equal(got, raw) {
+		t.Fatal("the bars aren't as they traded")
+	}
+	b := &ts.bottom.adj
+	if b.area.On {
+		t.Error("ADJ is lit over bars that aren't adjusted")
+	}
+	r := button(t, ts.w, adjName)
+	ts.w.Move(600, 300)
+	ts.w.Advance(time.Second)
+	ts.w.Move(centre(r))
+	ts.w.Advance(time.Second)
+	var tip strings.Builder
+	for _, x := range ts.w.Texts() {
+		tip.WriteString(x.Text + " ")
+	}
+	if !strings.Contains(tip.String(), "Yahoo (too many requests)") || !strings.Contains(tip.String(), "couldn't be loaded") {
+		t.Errorf("the tooltip doesn't say the dividends couldn't be loaded from Yahoo, in plain words: %s", tip.String())
+	}
+	if strings.Contains(tip.String(), "query1.finance.yahoo.com") {
+		t.Error("the tooltip has the error's own text")
+	}
+	// Older bars stay as they traded too, without asking again.
+	asked := len(d.dividendAsks())
+	page, err := ts.bars().CandlesBefore(context.Background(), "US:DIV", "1D", raw[100].Time, 50)
+	if err != nil || len(page.Candles) != 50 || page.Candles[0].Close != raw[50].Close {
+		t.Errorf("an older page: %d bars, %v", len(page.Candles), err)
+	}
+	if n := len(d.dividendAsks()); n != asked {
+		t.Errorf("the older page asked for the dividends again (%d asks, %d before)", n, asked)
+	}
+	// A click asks again; the setting stays on.
+	d.mu.Lock()
+	d.err = nil
+	d.mu.Unlock()
+	press(t, ts.w, adjName)
+	ts.settle()
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Frame()
-	_, detail, _ := ts.message()
-	if !strings.Contains(detail, "dividends") || !strings.Contains(detail, "Yahoo isn't answering") || !strings.Contains(detail, "ADJ") {
-		t.Fatalf("the chart says %q, want the dividends, the reason and ADJ named", detail)
+	if !b.area.On || ts.setting(t, "adjust") != "true" {
+		t.Errorf("after a click that got the dividends ADJ is lit %v, settings.adjust %q", b.area.On, ts.setting(t, "adjust"))
+	}
+	if got := ts.chart.Data().Bars[0]; !samePrice(got.Close, 98) {
+		t.Errorf("after the click the first bar closes at %v, want 98", got.Close)
 	}
 }
 

@@ -425,7 +425,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		var failed *triedError
 		if errors.As(err, &failed) {
 			// The chart's message names each source asked and those a key would add.
-			err = &triedError{failed.err, triedOf(class, tf, failed.tried)}
+			err = &triedError{failed.err, triedOf(s, class, tf, failed.tried)}
 		}
 		return series.Chart{}, err
 	}

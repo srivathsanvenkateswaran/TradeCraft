@@ -63,3 +63,31 @@ func TestPlainWhy(t *testing.T) {
 		t.Errorf("a key is in %q", got)
 	}
 }
+
+// A source without its key is named only for a symbol it would serve: one of its class on an exchange it
+// serves, not every source of the class.
+func TestAFailedChartNamesOnlyTheSourcesOfItsExchange(t *testing.T) {
+	resetState()
+	writeFeeds(t, nil)
+	Register(&source{id: "bseonly", fields: []KeyField{{Name: "key", Secret: true}}, keySet: func() bool { return false },
+		declare: func(Plan) Declaration {
+			return Declaration{Name: "BSE Only", Interactive: true, Rank: 5,
+				Serves: []Capability{{Class: INStock, Kind: Bars, Exchanges: []string{"BSE"}}}}
+		}})
+	defer unregister("bseonly")
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 404, "{}"), nil })
+	names := func(s Symbol) []string {
+		_, err := loadCandles(context.Background(), s, "1D", 10, 0)
+		var out []string
+		for _, tr := range series.TriedOf(err) {
+			out = append(out, tr.ID)
+		}
+		return out
+	}
+	if got := names(sym("NSE", "XYZ")); slices.Contains(got, "bseonly") {
+		t.Errorf("an NSE symbol names a source of BSE's only: %v", got)
+	}
+	if got := names(sym("BSE", "XYZ")); !slices.Contains(got, "bseonly") || !slices.Contains(got, "upstox") {
+		t.Errorf("a BSE symbol names %v, want BSE Only and Upstox among them", got)
+	}
+}

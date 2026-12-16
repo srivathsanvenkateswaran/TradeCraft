@@ -53,6 +53,7 @@ YYYY-MM-DD; the chart's events take UTC seconds. Lists are comma-separated. The 
 | `GET /api/metrics/series?symbol=AAPL&metric=total_revenue&period=FQ` | `{ metric, period, points: [{ time, value, label, derived? }], fresh, missing? }`, `period` `FQ` (the default), `FY` or `TTM`, each point at the date its report was filed; `derived` marks a fourth quarter worked out from its year |
 | `GET /api/financials/v2?symbol=AAPL&period=FY` | `{ symbol, statements: [{ name, period, columns, rows: [{ metric, values }] }], stats, fresh, missing?, attribution? }`, `period` `FY` or `FQ` |
 | `GET /api/chart-events?symbol=AAPL&from=&to=&kinds=earnings,dividend` | `[{ kind, time, title, detail, url, impact, value }]`, oldest first: `earnings`, `dividend`, `split`, `economic`, `headline`; every kind without `kinds` |
+| `GET /api/chart-dividends?symbol=AAPL` | `[{ kind, time, title, detail, value }]`, oldest first: the dividends and splits ADJ adjusts by. A dividend's `value` is its amount adjusted for the splits after it, from Yahoo or Tiingo only; the chart's marks may also have Nasdaq's amounts as paid. A 502 with `tried` when no such source answered |
 
 ## Backtests
 

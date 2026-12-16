@@ -6,7 +6,6 @@ package webclient
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -112,7 +111,10 @@ func (m clientMarket) Events(ctx context.Context, symbol string, from, to int64,
 	return out, err
 }
 
-// Dividends is the chart's dividends and splits of all time.
+// Dividends is the dividends and splits ADJ adjusts by. They are the source's own, not the chart's marks,
+// whose amounts may be as paid.
 func (m clientMarket) Dividends(ctx context.Context, symbol string) ([]market.ChartEvent, error) {
-	return m.Events(ctx, symbol, 0, math.MaxInt32*4, []market.EventKind{market.DividendEvent, market.SplitEvent})
+	var out []market.ChartEvent
+	err := m.c.get(ctx, "/api/chart-dividends", query("symbol", symbol), &out)
+	return out, err
 }

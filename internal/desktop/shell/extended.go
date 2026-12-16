@@ -50,6 +50,9 @@ type slotOpts struct {
 
 // setBarsSettings takes the two settings from the view a sync read.
 func (s *Shell) setBarsSettings(v view) {
+	if v.Adjust && !s.barsSet.adj.Load() {
+		s.barsSet.divs.forgetFailures() // turned on again: the dividends are asked for again
+	}
 	s.barsSet.ext.Store(v.ExtendedHours)
 	s.barsSet.adj.Store(v.Adjust)
 }

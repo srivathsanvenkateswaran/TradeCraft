@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"fmt"
 	"image"
 	"slices"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/market"
 	"tradecraft/internal/series"
 	"tradecraft/internal/sessions"
@@ -38,8 +38,10 @@ import (
 //     its cut. The update interval's bars are adjusted with the chart's, so the forming bar fits.
 //   - Where nobody has dividends (crypto, forex, futures, or a program without a market source) the button
 //     is there, off and without effect, and its tooltip says why. TradingView hides it there.
-//   - A chart whose dividends can't be loaded fails to load and says so, where showing it unadjusted under a
-//     lit ADJ would be wrong prices without a word.
+//   - A chart whose dividends can't be loaded from a source of split-adjusted amounts is shown as it traded,
+//     and ADJ says so and stays off for it: unlit, with the sources asked in its tooltip. Its older pages and
+//     compares stay unadjusted too, until a click on ADJ asks again. Amounts of another kind (Nasdaq's, as
+//     paid) are never used: they would adjust by the wrong ratios without a word.
 
 const (
 	// adjName is the button's text and adjTip its tooltip: TradingView's.
@@ -47,6 +49,10 @@ const (
 	adjTip  = "Adjust data for dividends"
 	// adjIntraday is under the tooltip's name on a chart of bars within the day: ours.
 	adjIntraday = "Bars within the day stay as they traded."
+	// adjFailed is under the tooltip's name when the chart's dividends couldn't be loaded, before the sources
+	// asked, and adjRetry after them: ours.
+	adjFailed = "Off: the dividends couldn't be loaded, so the prices are as they traded. Asked: "
+	adjRetry  = ". Click to ask again."
 	// adjDailyBars is how many of the symbol's days the ratios are worked out from: sixty years of them.
 	adjDailyBars = 15000
 	// adjKeep is how long a symbol's ratios are kept before its dividends and days are asked for again.
@@ -64,6 +70,8 @@ type adjButton struct {
 	symbol   string
 	tf       string
 	known    bool
+	// failed is why the chart on screen isn't adjusted though ADJ is on: its dividends couldn't be loaded.
+	failed string
 }
 
 // dividendExchanges are the exchanges whose stocks a source has dividends for: the classes that
@@ -100,10 +108,37 @@ func (s *Shell) adjEvents(gtx layout.Context) {
 		b.known, b.symbol, b.tf = true, v.Symbol, v.TF
 		b.off, b.intraday = s.noDividends(v.Symbol), series.IsIntraday(v.TF)
 	}
+	b.failed = ""
+	if b.off == "" && s.shown.Adjust && s.optsFor(s.shown.Symbol, s.shown.TF).adj {
+		b.failed = s.barsSet.divs.failure(s.shown.Symbol)
+	}
 	for b.area.Clicked(gtx) {
-		if b.off == "" {
+		switch {
+		case b.off != "":
+		case b.failed != "":
+			// Asked again: the chart loads again and the setting stays.
+			s.retryDividends(s.shown.Symbol)
+			b.failed = ""
+		default:
 			s.setAdjust(!s.shown.Adjust)
 		}
+	}
+}
+
+// retryDividends asks again for symbol's dividends: the chart on screen and its compares of symbol load again.
+func (s *Shell) retryDividends(symbol string) {
+	s.barsSet.divs.forget(symbol)
+	s.reloadForOpts()
+	changed := false
+	for _, it := range s.compare.items {
+		if it.sym == symbol && it.opts.adj {
+			s.resetCompare(it)
+			s.startCompareLoad(it)
+			changed = true
+		}
+	}
+	if changed {
+		s.showCompares()
 	}
 }
 
@@ -118,10 +153,12 @@ func (s *Shell) adjWidth(gtx layout.Context) int {
 func (s *Shell) layoutAdj(gtx layout.Context, height int, cols headerColours) {
 	b, th := &s.bottom.adj, s.th
 	a := &b.area
-	a.Label, a.On = adjName, s.shown.Adjust && b.off == ""
+	a.Label, a.On = adjName, s.shown.Adjust && b.off == "" && b.failed == ""
 	tip := kit.Tip{Name: adjTip, Side: kit.Above}
 	if b.off != "" {
 		tip.Name = b.off
+	} else if b.failed != "" {
+		tip.Desc = adjFailed + b.failed + adjRetry
 	} else if b.intraday {
 		tip.Desc = adjIntraday
 	}
@@ -247,11 +284,44 @@ func adjust(bars []series.Candle, divs []market.ChartEvent) []series.Candle {
 	return factorsOf(sessions.Exchange{}, bars, divs).apply(sessions.Exchange{}, bars, true)
 }
 
-// divBook is the ratios of the symbols whose charts were adjusted, kept for adjKeep. Loads use it on their
-// own goroutines.
+// divBook is the ratios of the symbols whose charts were adjusted, kept for adjKeep, and the symbols whose
+// dividends couldn't be loaded, with the sources asked in plain words, kept until ADJ asks again (a click, or
+// the setting turned off and on). Loads use it on their own goroutines.
 type divBook struct {
-	mu sync.Mutex
-	of map[string]divKept
+	mu     sync.Mutex
+	of     map[string]divKept
+	failed map[string]string
+}
+
+// failure is the sources asked for symbol's dividends when they couldn't be loaded, "" when they weren't.
+func (b *divBook) failure(symbol string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failed[symbol]
+}
+
+// fail records that symbol's dividends couldn't be loaded, and why.
+func (b *divBook) fail(symbol, why string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failed == nil {
+		b.failed = map[string]string{}
+	}
+	b.failed[symbol] = why
+}
+
+// forget lets symbol's dividends be asked for again.
+func (b *divBook) forget(symbol string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.failed, symbol)
+}
+
+// forgetFailures lets every symbol's dividends be asked for again.
+func (b *divBook) forgetFailures() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	clear(b.failed)
 }
 
 type divKept struct {
@@ -271,11 +341,15 @@ func (b *divBook) kept(symbol string) (divKept, bool) {
 // traded. Two loads that ask at once may both ask the sources, which share the answer themselves.
 func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) {
 	book := &s.barsSet.divs
-	if k, ok := book.kept(symbol); ok && s.cfg.Now().Sub(k.at) < adjKeep {
+	k, ok := book.kept(symbol)
+	if ok && s.cfg.Now().Sub(k.at) < adjKeep {
 		return k.f, nil
 	}
 	divs, err := s.cfg.Market.Dividends(ctx, symbol)
 	if err != nil {
+		if ok && ctx.Err() == nil {
+			return k.f, nil // the ratios worked out before stay, so that a later page meets the bars beside it
+		}
 		return nil, err
 	}
 	var f divFactors
@@ -297,16 +371,32 @@ func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) 
 }
 
 // adjusted is bars of symbol on tf adjusted for its dividends, in a slice of its own. Without the dividends
-// there is no chart: the bars as they traded under a lit ADJ would be wrong prices that nothing says are wrong.
+// they are as they traded, and the book records why, which ADJ's tooltip says: ADJ is then unlit for the
+// symbol, and its later pages aren't adjusted either, until ADJ asks again.
 func (s *Shell) adjusted(ctx context.Context, symbol, tf string, bars []series.Candle) ([]series.Candle, error) {
+	book := &s.barsSet.divs
+	if book.failure(symbol) != "" {
+		return slices.Clone(bars), nil
+	}
 	f, err := s.factors(ctx, symbol)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("Its dividends couldn't be loaded, so its prices can't be adjusted (%v). ADJ in the bottom bar turns the adjustment off.", err)
+		book.fail(symbol, plainFailure(err))
+		return slices.Clone(bars), nil
 	}
 	return f.apply(sessions.For(symbol), bars, !series.IsIntraday(tf)), nil
+}
+
+// plainFailure is why a symbol's dividends couldn't be loaded, in plain words: the sources asked and how each
+// went (the providers' plainWhy), as the failed load's card has them. An error that names no source is said
+// in its own words.
+func plainFailure(err error) string {
+	if tried := series.TriedOf(err); len(tried) > 0 {
+		return pages.TriedText(tried)
+	}
+	return err.Error()
 }
 
 // adjustLive is a feed's bars of symbol on tf as the chart has them: adjusted when its bars are, by the ratios
