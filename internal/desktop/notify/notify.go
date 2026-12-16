@@ -1,3 +1,5 @@
+//go:build !js
+
 // Package notify is the desktop process's notifications: the system's own notification for an alert or a
 // paper execution, and its sound. The process notifies once per event, whether or not a window is open;
 // the shells show only toasts, and never import this package.
