@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"tradecraft/internal/desktop/autostart"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/update"
+	"tradecraft/internal/version"
 )
 
 // What the Launch at login row reads and writes. Tests replace them: none may touch the real user's login
@@ -14,6 +17,7 @@ import (
 var (
 	autostartEnabled = autostart.Enabled
 	autostartSet     = autostart.Set
+	autostartOpen    = autostart.OpenLoginItems
 	executablePath   = executable
 	osExecutable     = os.Executable
 	appImageOS       = runtime.GOOS == "linux"
@@ -39,26 +43,47 @@ func executable() (string, error) {
 	return filepath.Abs(exe)
 }
 
+// updatesChecked is whether this build checks for updates at all: not a dev build, nor with TC_NO_UPDATE_CHECK=1.
+// The main menu's switch is shown only then. Tests replace it.
+var updatesChecked = func() bool { return !update.New(update.Options{Current: version.Version}).Off() }
+
 // hooks is what the desktop gives the shell beyond the data (shell.Config.Desktop): the system's
-// appearance, launch at login for this executable, and the proxy.
+// appearance, launch at login for this executable, the proxy, and the update check's switch.
 func (d *desktop) hooks() *shell.DesktopHooks {
-	return &shell.DesktopHooks{
+	h := &shell.DesktopHooks{
 		FollowSystem: func(on bool) { d.follow.set(on) },
 		LoginItem: func() (bool, error) {
 			exe, err := executablePath()
 			if err != nil {
 				return false, err
 			}
-			return autostartEnabled(exe)
+			on, err := autostartEnabled(exe)
+			return on, loginErr(err)
 		},
 		SetLoginItem: func(on bool) error {
 			exe, err := executablePath()
 			if err != nil {
 				return err
 			}
-			return autostartSet(on, exe)
+			return loginErr(autostartSet(on, exe))
 		},
 		SetProxy:   d.proxy.set,
 		ProxySaved: d.proxy.saved,
 	}
+	if runtime.GOOS == "darwin" {
+		h.OpenLoginItems = func() error { return autostartOpen() }
+	}
+	if updatesChecked() {
+		h.CheckUpdates = d.checkUpdatesNow
+	}
+	return h
+}
+
+// loginErr is autostart's error as the shell knows it: a login item waiting for approval is
+// shell.ErrLoginNeedsApproval.
+func loginErr(err error) error {
+	if errors.Is(err, autostart.ErrNeedsApproval) {
+		return shell.ErrLoginNeedsApproval
+	}
+	return err
 }

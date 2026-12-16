@@ -631,3 +631,27 @@ doesn't pay for its own bars; a tab on the network would, about 0.6 MB for 12,00
 bound.
 
 What is checked without a window: a hidden tab stops every chart's feed and asks for no frame (`TestAHiddenTabStopsItsFeeds`, `TestHiddenAsksForNoFrames`), and a tab that was never shown has no shell at all (`TestLaunchOpensTheSavedWindows`). The estimate written before `-tabs` existed, some 8 MB a hidden tab from the footprint of 16 charts, is replaced by the run above.
+
+## Stage 4
+
+Measured on 2026-12-16 between 19:27 and 19:36 IST, at commit 885d0b60 with PR 16's tests, on the reference Mac at a
+load average of 3.9 to 4.9 for the alerts and the hub and of 8.9 for the panels' tests (another program's tests ran
+then). These are the Go tests and benchmarks that hold the overview's bounds, run with `TRADECRAFT_PERF_BUDGET=mac`, not
+windows on the screen.
+
+| What | Bound | Measured | Where |
+| --- | --- | ---: | --- |
+| 2,000 active alerts on 500 symbols, one live update: that symbol's alerts checked, p99 | 2 ms | 34 to 46 µs in three runs of 2,000 updates (8.5 to 9.7 µs mean) | `go test ./internal/alerts -bench AnUpdateChecksOneSymbol -benchtime 2000x -count 3` |
+| The hub with 3 pages of 16 charts | one upstream stream per symbol and interval | one | `TestThreePagesShareOneStream` in `internal/hub` and `internal/server` |
+| Screener with 6,000 rows: sorting | 20 ms | 6.0 ms | `TestSortingSixThousandRows` |
+| The same: a frame of scrolling, p99 | 8 ms | 5.7 ms (p50 0.6 ms, 246 frames) | `TestScrollingSixThousandRowsStaysInAFrame` |
+| Heatmap of 500 tiles: layout | 4 ms | 0.03 ms | `TestTheTreemapLaysOutFiveHundredTiles` |
+| An open panel that updates | no chart body rebuilt | none | `TestAPanelUpdateRebuildsNoChart` |
+| Idle with each rail page open in turn (watchlist, Alerts, Object tree, Screeners, the editor, Calendars) and the Trading panel at the bottom, ten minutes each | no frame but the clock's | the clock's only | `TestIdleWithEveryPanelAsksForNoFrames` |
+| A hidden tab | no frame, nothing asked | none | `TestHiddenAsksForNoFrames`, `TestAHiddenTabStopsItsFeeds` |
+
+The page's numbers for the same panels are in [web-perf.md](web-perf.md), "Stage 4: the limits".
+
+Not measured: three windows of four tabs each on the screen, idle for 10 s, with `perf.sh`. `perf.sh` has no mode with
+stage 4's panels open yet, and the idle frames of one window are counted by the test above on the kit's test window; the
+windows' footprint and CPU with every panel open are left for a `perf.sh` mode of their own.

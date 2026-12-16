@@ -28,7 +28,7 @@ type LegendMark struct {
 }
 
 // LegendButton is a button on a line of its own under the symbol's values, such as Sell and Buy: TradingView
-// Desktop's (measurements 46.2), a box with a line of 1 in Color around the pane's colour, Sub (the price) at 600
+// Desktop's (measurements 47.2), a box with a line of 1 in Color around the pane's colour, Sub (the price) at 600
 // over Text (the name) in capitals, both in Color.
 type LegendButton struct {
 	ID, Text, Sub string
@@ -70,7 +70,7 @@ const (
 	extraMarkIcon    = 18.0
 	extraMarkText    = 12  // sp
 	extraGap         = 4.0 // between two extras, and between them and what is before them (P)
-	// The buttons, as measured on TradingView Desktop (46.2): 34 high with corners of 6 and a line of 1, 10
+	// The buttons, as measured on TradingView Desktop (47.2): 34 high with corners of 6 and a line of 1, 10
 	// between the line and the texts, the price 12/16 at 600 over the name 11/12 in capitals, 4 over and under
 	// the line of buttons, 8 between a button and the spread, which TradeCraft has none of: 8 between two (P).
 	extraButtonH     = 34.0

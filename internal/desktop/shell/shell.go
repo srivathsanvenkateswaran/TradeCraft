@@ -383,7 +383,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	})
 	s.showToasts()
-	s.queue.hold() // of a tab that was hidden (hidden.go): the active chart's reload starts first
+	s.updateFrame() // the update notice, and a press on its Download (updatenotice.go)
+	s.queue.hold()  // of a tab that was hidden (hidden.go): the active chart's reload starts first
 	s.forEachSlot(func(*slot) {
 		s.resumeFeed(gtx)
 		s.resumeCompares()

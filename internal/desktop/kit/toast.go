@@ -47,6 +47,7 @@ type toast struct {
 	card   Area   // the whole card, whose press ToastClicked reports
 	close  Button // its ×
 	closed bool   // the × was pressed: it goes in the next frame
+	action Button // the button under the text, whose press ToastAction reports
 }
 
 // ToastOptions is a toast with more than a text: an event's, such as a fired alert's.
@@ -59,6 +60,9 @@ type ToastOptions struct {
 	For   time.Duration // how long it shows; 0 is the usual 3.5 s
 	Stay  bool          // it shows until its × is pressed, whatever For says
 	Close bool          // it has an × at its top right corner
+	// Action, when set, is the label of a button under the text (P): a press on it is reported by ToastAction
+	// with the ID, and takes the toast away.
+	Action string
 	// Group and Most: of the toasts of a group, the newest Most show. An older one goes when a newer one
 	// comes, and a line over them says how many went, in the words More gives, until none of the
 	// group is left. Most 0 is no limit.
@@ -122,6 +126,16 @@ func (h *Host) ToastClicked() (id string, ok bool) {
 	return id, true
 }
 
+// ToastAction is the id of a toast whose button was pressed since it was asked last, one press at a call.
+func (h *Host) ToastAction() (id string, ok bool) {
+	if len(h.toastActions) == 0 {
+		return "", false
+	}
+	id = h.toastActions[0]
+	h.toastActions = h.toastActions[1:]
+	return id, true
+}
+
 // layoutToasts draws the toasts above each other, the newest lowest, drops those whose time is over and
 // asks for the frame in which the next one goes.
 func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
@@ -136,6 +150,12 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 		// What was pressed on it in the frame before: its × takes it away, its card is reported.
 		for t.close.Clicked(gtx) {
 			t.closed = true
+		}
+		for t.action.Clicked(gtx) {
+			if !t.closed {
+				h.toastActions = append(h.toastActions, t.o.ID)
+				t.closed = true
+			}
 		}
 		for t.card.Clicked(gtx) {
 			if t.o.ID != "" && !t.closed {
@@ -180,7 +200,7 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 		t := kept[i]
 		m := op.Record(gtx.Ops)
 		var size image.Point
-		if t.o.Title == "" && t.o.Note == "" && !t.o.Close && t.o.ID == "" {
+		if t.o.Title == "" && t.o.Note == "" && !t.o.Close && t.o.ID == "" && t.o.Action == "" {
 			size = th.toastCard(cgtx, t.text, t.kind).Size
 		} else {
 			size = th.toastEvent(cgtx, t).Size
@@ -223,6 +243,9 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 	}
 }
 
+// toastActionGap is the room between a toast's text and its button, in dp (P).
+const toastActionGap unit.Dp = 8
+
 // toastCloseBox is the × of an event's toast, in dp: a Ghost button's box at the card's top right corner (P).
 const toastCloseBox unit.Dp = 24
 
@@ -253,6 +276,19 @@ func (th *Theme) toastEvent(gtx layout.Context, t *toast) layout.Dimensions {
 	part(t.o.Note, Small, th.Muted)
 	content := m.Stop()
 	y = max(y-gtx.Dp(2), 0)
+	// The action's button under the text, 8 dp below it (P), as a dialog's foot button in the compact size.
+	var action op.CallOp
+	actionAt := 0
+	if t.o.Action != "" {
+		t.action.Kind, t.action.Size, t.action.Label = Primary, Compact, t.o.Action
+		actionAt = y + gtx.Dp(toastActionGap)
+		m := op.Record(gtx.Ops)
+		bgtx := lgtx
+		bgtx.Constraints.Min = image.Point{}
+		d := t.action.Layout(bgtx, th)
+		action = m.Stop()
+		w, y = max(w, d.Size.X), actionAt+d.Size.Y
+	}
 
 	size := image.Pt(edge+padX+w+box+padX+line, line+padY+y+padY+line)
 	r := image.Rectangle{Max: size}
@@ -274,6 +310,12 @@ func (th *Theme) toastEvent(gtx layout.Context, t *toast) layout.Dimensions {
 	content.Add(gtx.Ops)
 	at.Pop()
 	t.card.Layout(gtx, th, size, toastRadius)
+	if t.o.Action != "" {
+		// Over the card's area, so that its press is the button's.
+		at := op.Offset(image.Pt(edge+padX, line+padY+actionAt)).Push(gtx.Ops)
+		action.Add(gtx.Ops)
+		at.Pop()
+	}
 	if t.o.Close {
 		t.close.Kind, t.close.Icon, t.close.Size, t.close.Tip = Ghost, icons.Close, Mini, Tip{Name: "Close"}
 		at := op.Offset(image.Pt(size.X-line-box-gtx.Dp(4), line+gtx.Dp(4))).Push(gtx.Ops)

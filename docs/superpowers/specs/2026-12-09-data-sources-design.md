@@ -542,7 +542,7 @@ within an asset class only in a later stage, if asked for.
 | Indian broker APIs: daily login, KYC accounts, private-use terms, business onboarding paused | Only users with an Upstox or Angel One account get official Indian data; India stays Yahoo-only for others | Say so in Settings; no NSE website scraping (the parity design's anti-goal on scraped exchange data) |
 | Personal-use terms vs a self-hosted install shared on a network | A user may break a provider's terms | The warning above; nothing shared by TradeCraft itself |
 | A provider ties limits to the key across installs | Quotas run out sooner than the screen predicts | The usage counter reads the provider's own headers where it sends them |
-| Keys readable by any program of the same user (macOS `security`, the fallback file) | A malicious program running as the user reads the keys | Stated on screen; Security.framework once binaries are signed; environment variables for servers |
+| Keys readable by any program of the same user (macOS `security`, the fallback file) | A malicious program running as the user reads the keys | Stated on screen; reconsidered at stage 5 and kept on go-keyring, since the CLI, the server and start-script builds read the same keys (stage 5 overview, decision 9); environment variables for servers |
 | The event stream carrying market data kicks slow clients | Pages resync state for nothing | Market data coalesced and dropped per client, never closing the stream |
 
 ## What stage 4's plan takes from this

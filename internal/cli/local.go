@@ -53,7 +53,7 @@ func (l *Local) setupBars() {
 		return
 	}
 	dir := l.Paths.DataDir
-	b, err := barstore.Open(filepath.Join(dir, "cache", "bars"), barstore.DefaultCap, func() bool { return instance.Holds(dir) })
+	b, err := barstore.Open(filepath.Join(l.Paths.cacheDir(), "bars"), barstore.DefaultCap, func() bool { return instance.Holds(dir) })
 	if err != nil {
 		log.Printf("couldn't open the bar store, so this command asks the sources for all its bars: %v", err)
 		return

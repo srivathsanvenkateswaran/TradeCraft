@@ -1,0 +1,36 @@
+{
+  "pause": {
+    "id": "4a0b7c1e-0f3d-4a51-9c2e-6b1f2d3e4a01",
+    "body": {
+      "active": false,
+      "lastBar": null,
+      "lastBars": {}
+    }
+  },
+  "create": {
+    "symbol": "BINANCE:ETHUSDT",
+    "tf": "1h",
+    "left": "close",
+    "op": "crossesAbove",
+    "right": "e1",
+    "conditions": [
+      {
+        "left": "close",
+        "op": "crossesAbove",
+        "right": "e1"
+      }
+    ],
+    "match": "all",
+    "indicators": {
+      "e1": {
+        "id": "ema",
+        "params": {
+          "length": 21
+        }
+      }
+    },
+    "trigger": "oncePerBar",
+    "message": "ETH over its EMA",
+    "webhook": ""
+  }
+}

@@ -66,3 +66,22 @@ func (s *Shell) addedKey(e key.Event) bool {
 	}
 	return false
 }
+
+// PageKey is a key that a file added for the page too (Web), as the shell's system has it: key.ModShortcut is
+// ⌘ or Ctrl by then.
+type PageKey struct {
+	Name key.Name
+	Mods key.Modifiers
+}
+
+// PageKeys is every key that a file added for the page too, whether or not it is read now: what a page's key
+// forwarding must give the app (cmd/tradecraft-web's tests ask it of webclient.Forward).
+func (s *Shell) PageKeys() []PageKey {
+	var out []PageKey
+	for _, b := range s.keys.added {
+		if b.Web {
+			out = append(out, PageKey{Name: b.Name, Mods: s.bindingMods(b)})
+		}
+	}
+	return out
+}

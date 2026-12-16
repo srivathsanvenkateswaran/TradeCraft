@@ -29,11 +29,12 @@ func rows(items []item, indent string) []string {
 
 // The menus are TradingView Desktop's on macOS (its MainMenuService.buildTopBarMenu, read from the app
 // bundle 2026-12-08), with TradeCraft's name and without what TradeCraft hasn't built: Zoom, New tab, New
-// window, the undo of a closed tab and Open link from clipboard. Hide others has no
+// window, the undo of a closed tab and Open link from clipboard. About TradeCraft opens the app's own dialog
+// (stage 5), the first item as on any Mac. Hide others has no
 // ⌥⌘H (decision 19). The key equivalents of the items with a role are Electron's for that role.
 func TestCommandTable(t *testing.T) {
 	want := map[string][]string{
-		"TradeCraft": {"Settings… ⌘,", "-", "New tab ⌘T", "New window ⌘N", "Reopen closed tab ⇧⌘T", "-", "Color theme ▸", "  System", "  Dark", "  Light", "-", "Quit ⌘Q"},
+		"TradeCraft": {"About TradeCraft", "-", "Settings… ⌘,", "-", "New tab ⌘T", "New window ⌘N", "Reopen closed tab ⇧⌘T", "-", "Color theme ▸", "  System", "  Dark", "  Light", "-", "Quit ⌘Q"},
 		"Edit":       {"Undo ⌘Z", "Redo ⇧⌘Z", "-", "Cut ⌘X", "Copy ⌘C", "Paste ⌘V", "Select all ⌘A"},
 		"Window":     {"Hide TradeCraft ⌘H", "Hide others", "Minimize ⌘M"},
 		"View":       {"Toggle full screen ⌃⌘F"},

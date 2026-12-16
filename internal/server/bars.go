@@ -17,13 +17,20 @@ import (
 	"tradecraft/internal/store"
 )
 
-// OpenBars opens the bar store in store.DataDir's cache/bars for Config.Bars, nil when it can't be. It changes
+// OpenBars opens the bar store in cacheDir's bars (paths.Home.CacheDir) for Config.Bars, nil when it can't be.
+// A store that an earlier version kept in store.DataDir's cache/bars is moved there first, once. It changes
 // the store only while w holds the folder's lock, which the caller has taken. Stop closes it.
-func OpenBars(w *instance.Writer) *barstore.Store {
+func OpenBars(w *instance.Writer, cacheDir string) *barstore.Store {
 	if !w.Held() {
 		return nil
 	}
-	b, err := barstore.Open(filepath.Join(store.DataDir, "cache", "bars"), barstore.DefaultCap, w.Held)
+	dir := filepath.Join(cacheDir, "bars")
+	if moved, err := barstore.Adopt(filepath.Join(store.DataDir, "cache", "bars"), dir); err != nil {
+		log.Printf("couldn't move the bar store to %s, so it starts there anew: %v", dir, err)
+	} else if moved {
+		log.Printf("moved the bar store to %s", dir)
+	}
+	b, err := barstore.Open(dir, barstore.DefaultCap, w.Held)
 	if err != nil {
 		log.Printf("couldn't open the bar store, so charts ask their sources for all their bars: %v", err)
 		return nil

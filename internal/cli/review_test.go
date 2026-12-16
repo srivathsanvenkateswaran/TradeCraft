@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"tradecraft/internal/paths"
 
 	"tradecraft/internal/instance"
 	"tradecraft/internal/store"
@@ -71,8 +72,8 @@ func TestIsCheckout(t *testing.T) {
 	}
 }
 
-// From another project's folder, with no checkout above the binary, FindPaths finds no root and no
-// data folder instead of adopting that project.
+// From another project's folder, with no checkout above the binary, FindPaths finds the installed home (in
+// the test's config folder, TestMain's pathsEnv) instead of adopting that project.
 func TestFindPathsFromForeignFolder(t *testing.T) {
 	t.Setenv("QT_DATA_DIR", "")
 	t.Setenv("TRADECRAFT_ROOT", "")
@@ -80,25 +81,15 @@ func TestFindPathsFromForeignFolder(t *testing.T) {
 	foreign := foreignProject(t)
 	t.Chdir(filepath.Join(foreign, "sub"))
 	p := FindPaths("")
-	if p.Root != "" || p.DataDir != "" || p.Problem == "" {
-		t.Fatalf("FindPaths = %+v; want no root, no data folder and a reason", p)
-	}
-	if p.CustomDir() != "" {
-		t.Errorf("CustomDir = %q", p.CustomDir())
+	if p.Kind != paths.Installed || strings.HasPrefix(p.Root, foreign) || p.Problem != "" {
+		t.Fatalf("FindPaths = %+v; want the installed home, not the foreign project", p)
 	}
 
-	// A headless backend on those paths refuses to save and doesn't load the folder's custom JS.
+	// A headless backend on those paths doesn't load the foreign folder's custom JS, and writes nothing there.
 	l := NewLocal(p, version.Short())
 	l.FindApp = func(context.Context, string) string { return "" }
-	_, err := l.AddAlert(context.Background(), []byte(`{"symbol":"btc","conditions":[{"left":"close","op":">","right":1}]}`))
-	if err == nil || !strings.Contains(err.Error(), "no TradeCraft data folder") {
-		t.Errorf("AddAlert: %v", err)
-	}
-	if _, err := l.Alerts(context.Background()); err == nil {
-		t.Errorf("Alerts should fail without a data folder")
-	}
-	if _, err := Compute(context.Background(), l, p, "custom:evil", "btc", "1D", nil, 50, 1); err == nil || !strings.Contains(err.Error(), "custom indicators load from") {
-		t.Errorf("custom:evil: %v", err)
+	if _, err := Compute(context.Background(), l, p, "custom:evil", "btc", "1D", nil, 50, 1); err == nil {
+		t.Errorf("custom:evil ran from the foreign project")
 	}
 	if _, err := os.Stat(filepath.Join(foreign, "data")); err == nil {
 		t.Errorf("a data folder appeared in the foreign project")
@@ -109,19 +100,20 @@ func TestFindPathsFromForeignFolder(t *testing.T) {
 	if p := FindPaths(""); p.Root != repoRoot || p.DataDir != filepath.Join(repoRoot, "data") {
 		t.Errorf("inside the checkout: %+v", p)
 	}
-	// QT_DATA_DIR names the data folder even without a checkout.
+	// QT_DATA_DIR names the data folder, and keeps its cache in it.
 	t.Chdir(foreign)
 	t.Setenv("QT_DATA_DIR", testData)
-	if p := FindPaths(""); p.Root != "" || p.DataDir != testData {
+	if p := FindPaths(""); p.DataDir != testData || p.CacheDir != filepath.Join(testData, "cache") {
 		t.Errorf("QT_DATA_DIR without a checkout: %+v", p)
 	}
-	// An explicit root must be a checkout.
-	if p := FindPaths(foreign); p.Root != "" || !strings.Contains(p.Problem, "isn't a TradeCraft checkout") {
-		t.Errorf("--root foreign: %+v", p)
+	// An explicit root must exist.
+	missing := filepath.Join(foreign, "missing")
+	if p := FindPaths(missing); p.Root != "" || !strings.Contains(p.Problem, "there is no folder") {
+		t.Errorf("--root missing: %+v", p)
 	}
-	_, errOut, code := run(t, "", "--root", foreign, "health")
-	if code != 2 || !strings.Contains(errOut, "isn't a TradeCraft checkout") {
-		t.Errorf("Main --root foreign: %d %s", code, errOut)
+	_, errOut, code := run(t, "", "--root", missing, "health")
+	if code != 2 || !strings.Contains(errOut, "there is no folder") {
+		t.Errorf("Main --root missing: %d %s", code, errOut)
 	}
 }
 

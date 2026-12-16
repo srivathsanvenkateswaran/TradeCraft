@@ -3,8 +3,9 @@
 //	go generate ./internal/webapp && go run ./build/webbench
 //
 // It is TradeCraft's own server on port 3791 with a temp data folder, which it removes when it is stopped,
-// and the 50,000 one-hour bars of the chart's tests for any symbol. Nothing of it asks the network: there is
-// no live data, there are no quotes and no search. It has one custom indicator, "webbench", an average of 20
+// and the 50,000 one-hour bars of the chart's tests for any symbol, and for stage 4's panels a screener of 6,000
+// made-up rows and a heatmap of 500 tiles (panels.go). Nothing of it asks the network: there is no live data,
+// there are no quotes and no search. It has one custom indicator, "webbench", an average of 20
 // closes.
 package main
 
@@ -74,7 +75,7 @@ func run(port int, fresh bool) error {
 	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- hs.Serve(ln) }()
-	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state, pan-grid, load-grid, idle-grid)\nCtrl+C stops it\n", port)
+	fmt.Printf("http://127.0.0.1:%d/app?bench=load (or idle, pan, pan-indicators, pan-custom, decode, state, pan-grid, load-grid, idle-grid, backtest, screener, heatmap)\nCtrl+C stops it\n", port)
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
@@ -152,6 +153,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	case p == "/api/quotes":
 		send(w, 200, struct{}{})
+	case p == "/api/screen" && r.Method == http.MethodPost:
+		screen(w, r)
+	case p == "/api/heatmap":
+		heatmap(w, r)
 	case p == "/api/health" || p == "/api/state" || p == "/api/events" || strings.HasPrefix(p, "/api/indicators"):
 		h.srv.ServeHTTP(w, r)
 	default:

@@ -212,7 +212,7 @@ func TestTheHead(t *testing.T) {
 }
 
 // The price is 28 on a line of 36 with its currency after it, and the change 16 on a line of 24: the amount
-// and the percent, 8 apart, as TradingView Desktop has them (measurements 46.3).
+// and the percent, 8 apart, as TradingView Desktop has them (measurements 47.3).
 func TestThePriceAndChange(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	price := ts.detailsText(t, "189.25")
@@ -229,7 +229,7 @@ func TestThePriceAndChange(t *testing.T) {
 	}
 }
 
-// The data's letter is over the currency, after the price (46.3): "D" on the price's first 16, the currency on
+// The data's letter is over the currency, after the price (47.3): "D" on the price's first 16, the currency on
 // the 16 under it. Without a letter the currency is where it is with one.
 func TestTheDataLetterIsOverTheCurrency(t *testing.T) {
 	m := newDetailsMarket()
@@ -255,7 +255,7 @@ func TestTheDataLetterIsOverTheCurrency(t *testing.T) {
 }
 
 // The session's line says what the market does now, as the legend's market item has it, on a line of 18: the
-// item's icon in a box of 18, then the words (46.3).
+// item's icon in a box of 18, then the words (47.3).
 func TestTheSessionLine(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	st, _ := ts.statusFor("US:AAPL", testStart)
@@ -274,7 +274,7 @@ func TestTheSessionLine(t *testing.T) {
 
 // Volume and Avg. volume (30D) come first, then the key stats the source has. Volume is at the left and the
 // average at the right edge, with its value under it, and under both a bar of 6 says how the day's volume
-// compares (46.3).
+// compares (47.3).
 func TestKeyStats(t *testing.T) {
 	ts, _ := detailsShell(t, detailsAAPLChart, newDetailsMarket(), nil)
 	vol := ts.detailsText(t, "Volume")

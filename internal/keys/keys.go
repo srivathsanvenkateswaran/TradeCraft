@@ -60,6 +60,9 @@ type Options struct {
 	Env     func(string) string // os.Getenv when nil
 	NoOS    bool                // never ask the credential store, as TC_KEY_STORE=file does
 	Patient bool                // Get waits for a user who has to unlock the store, as a command in a terminal can
+	// ReadOnly never changes the folder: secrets.json's rights are left as they are, and Set and Remove fail. It is
+	// for another folder's keys, which an import reads (internal/importhome).
+	ReadOnly bool
 }
 
 // osStore is the operating system's credential store.
@@ -174,7 +177,11 @@ func Open(opt Options) (*Keys, error) {
 	if k.env(StoreEnv) == BackendFile || testing.Testing() && !osInTests {
 		k.noOS = true
 	}
-	closeFile(k.file())
+	if opt.ReadOnly {
+		k.closed = true
+	} else {
+		closeFile(k.file())
+	}
 	k.read()
 	return k, k.broken
 }
@@ -222,6 +229,31 @@ func (k *Keys) Get(provider, field string) (value, from string, ok bool) {
 	if v := strings.TrimSpace(k.env(EnvName(provider, field))); v != "" {
 		return v, FromEnv, true
 	}
+	return k.stored(provider, field)
+}
+
+// Stored is a field's stored value, from the credential store or secrets.json, never from the environment: what
+// an import copies into another folder's store (internal/importhome).
+func (k *Keys) Stored(provider, field string) (string, bool) {
+	v, _, ok := k.stored(provider, field)
+	return v, ok
+}
+
+// Fields is provider's stored fields, in order: those that the credential store has and those that secrets.json has.
+func (k *Keys) Fields(provider string) []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	fields := slices.Clone(k.doc.Store[provider])
+	for f := range k.doc.Keys[provider] {
+		if !slices.Contains(fields, f) {
+			fields = append(fields, f)
+		}
+	}
+	slices.Sort(fields)
+	return fields
+}
+
+func (k *Keys) stored(provider, field string) (value, from string, ok bool) {
 	k.mu.Lock()
 	if k.now().Sub(k.checked) >= recheck {
 		k.read()

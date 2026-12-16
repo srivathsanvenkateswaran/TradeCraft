@@ -51,6 +51,8 @@ func (s *Shell) withShownTheme(stateTheme string) string {
 type DesktopPrefs struct {
 	Theme string // "system" to follow the system, "" for the state's theme: "theme"
 	Proxy string // the proxy's URL, "" for none: "proxy"
+	// Updates is the update check's memory and switch (updatenotice.go): "updates".
+	Updates UpdatePrefs
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
 	Extra map[string]json.RawMessage
 }
@@ -68,6 +70,8 @@ func (d *DesktopPrefs) read(v json.RawMessage) bool {
 			return readValue(v, &d.Theme)
 		case "proxy":
 			return readValue(v, &d.Proxy)
+		case "updates":
+			return d.Updates.read(v)
 		}
 		return false
 	})
@@ -83,12 +87,17 @@ func (d DesktopPrefs) members() []member {
 	if d.Proxy != "" {
 		ms = append(ms, member{"proxy", d.Proxy})
 	}
+	if um := d.Updates.members(); len(um) > 0 || len(d.Updates.Extra) > 0 {
+		if b, err := writeObject(um, d.Updates.Extra); err == nil {
+			ms = append(ms, member{"updates", json.RawMessage(b)})
+		}
+	}
 	return ms
 }
 
 // same is whether d and o hold the same.
 func (d DesktopPrefs) same(o DesktopPrefs) bool {
-	return d.Theme == o.Theme && d.Proxy == o.Proxy && maps.EqualFunc(d.Extra, o.Extra, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
+	return d.Theme == o.Theme && d.Proxy == o.Proxy && d.Updates.same(o.Updates) && maps.EqualFunc(d.Extra, o.Extra, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
 }
 
 // DesktopPrefs is what the preferences hold for the desktop app alone.
@@ -97,6 +106,7 @@ func (s *Shell) DesktopPrefs() DesktopPrefs {
 	s.prefs.view(func(p *Prefs) {
 		d = p.Desktop
 		d.Extra = maps.Clone(p.Desktop.Extra)
+		d.Updates.Extra = maps.Clone(p.Desktop.Updates.Extra)
 	})
 	return d
 }
@@ -107,6 +117,7 @@ func (s *Shell) SetDesktopPrefs(fn func(p *DesktopPrefs)) {
 	s.prefs.change(func(p *Prefs) bool {
 		d := p.Desktop
 		d.Extra = maps.Clone(p.Desktop.Extra)
+		d.Updates.Extra = maps.Clone(p.Desktop.Updates.Extra)
 		fn(&d)
 		if d.same(p.Desktop) {
 			return false

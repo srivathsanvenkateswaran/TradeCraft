@@ -36,7 +36,7 @@ func barsServer(t *testing.T) (*Server, *barstore.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bars := OpenBars(w)
+	bars := OpenBars(w, filepath.Join(store.DataDir, "cache"))
 	if bars == nil {
 		t.Fatal("the bar store didn't open")
 	}
