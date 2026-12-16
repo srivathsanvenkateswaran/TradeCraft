@@ -133,9 +133,14 @@ type deskWindow struct {
 	view    atomic.Uintptr              // the native view, for visible.Visible
 	shownSh atomic.Pointer[shell.Shell] // the shown tab's shell, for the pinch hook's thread; nil while a page is shown
 	// lastChart is the chart tab that was shown last, which a page's symbol link and the menu bar's commands
-	// go to while a page is shown, and lastSh its shell for the menu bar's goroutine.
+	// go to while a page is shown, and lastSh its shell for the menu bar's goroutine. The window's own
+	// goroutine writes lastChart under d.mu and reads it without; another window's reads it under d.mu.
 	lastChart *deskTab
 	lastSh    atomic.Pointer[shell.Shell]
+	// pageShown is whether the shown tab is a page, and pageCan the Edit commands that page takes now, a
+	// bit for each pages.EditOp: what the menu bar's goroutine reads (menu.go).
+	pageShown atomic.Bool
+	pageCan   atomic.Uint32
 	stripPx   atomic.Int32 // the strip's height in px, which the pinch hook takes off
 
 	th      *kit.Theme // what the window draws itself with (theme)
@@ -215,7 +220,9 @@ func (w *deskWindow) shell() *shell.Shell {
 		return nil
 	}
 	if w.lastChart != t {
+		w.d.mu.Lock() // other windows' goroutines read it under mu (showOnChartTab)
 		w.lastChart = t
+		w.d.mu.Unlock()
 	}
 	if t.sh == nil {
 		w.d.mu.Lock()
@@ -238,6 +245,7 @@ func (w *deskWindow) shell() *shell.Shell {
 	if w.shownSh.Load() != t.sh {
 		w.shownSh.Store(t.sh)
 	}
+	w.pageShown.Store(false)
 	if w.lastSh.Load() != t.sh {
 		w.lastSh.Store(t.sh)
 	}
@@ -496,10 +504,7 @@ func (d *desktop) focused() *deskWindow {
 // be called on any goroutine.
 func (d *desktop) focusedShell() *shell.Shell {
 	if w := d.focused(); w != nil {
-		if sh := w.shownSh.Load(); sh != nil {
-			return sh
-		}
-		return w.lastSh.Load() // a page is shown: the window's last chart tab
+		return w.shownSh.Load() // nil while a page is shown: a chart tab out of sight takes no command
 	}
 	return nil
 }
@@ -776,6 +781,7 @@ func (d *desktop) windowClosed(w *deskWindow) {
 		d.rememberClosed(t, nil, i) // Reopen closed tab brings them back one by one
 	}
 	w.shownSh.Store(nil)
+	w.pageShown.Store(false)
 	d.saveWindows()
 	w.dead.Store(true)
 	w.pump() // what was posted to it before it closed: a tab on its way goes elsewhere

@@ -126,3 +126,16 @@ func TestANewSoundReplacesTheOld(t *testing.T) {
 		t.Errorf("Stop: %v", stopped)
 	}
 }
+
+// A sound is never rendered longer than MaxSecs, whatever is asked for: a duration that is huge or no
+// number would be a slice no machine has.
+func TestTheLengthIsCapped(t *testing.T) {
+	for _, secs := range []float64{MaxSecs, MaxSecs + 1, 1e12, math.Inf(1)} {
+		if got := len(PCM(Names[0], 1, secs)); got != MaxSecs*Rate {
+			t.Errorf("%v seconds render %d samples, want %d", secs, got, MaxSecs*Rate)
+		}
+	}
+	if got := len(PCM(Names[0], 1, math.NaN())); got == 0 || got > MaxSecs*Rate {
+		t.Errorf("a duration that is no number renders %d samples", got)
+	}
+}

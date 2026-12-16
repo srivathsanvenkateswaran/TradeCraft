@@ -455,6 +455,7 @@ func (d *desktop) close() error {
 		for _, sh := range shells {
 			sh.Close()
 		}
+		d.closePages() // a page's goroutines end before the server they ask
 		d.noteSeenLayout()
 		d.prefs.Close()
 		d.stopNotify() // before the server stops its engines
