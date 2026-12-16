@@ -33,10 +33,11 @@ type pageView struct {
 	wake   func()
 	title  func(string)
 
-	th   *kit.Theme
-	host kit.Host
-	pg   pages.Page
-	addr string // the address pg was made for
+	th    *kit.Theme
+	host  kit.Host
+	pg    pages.Page
+	addr  string // the address pg was made for
+	shelf webclient.PageShelf
 
 	mu     sync.Mutex
 	posted []func() // for the frames' goroutine
@@ -109,7 +110,11 @@ func (v *pageView) layout(gtx layout.Context) bool {
 	addr := v.router.Page()
 	if addr != v.addr {
 		if v.pg != nil {
-			v.pg.Close()
+			if addr == "" {
+				v.shelf.Leave(v.addr, v.pg) // for Back, as it was left
+			} else {
+				v.pg.Close()
+			}
 			v.pg = nil
 		}
 		v.addr = addr
@@ -126,6 +131,12 @@ func (v *pageView) layout(gtx layout.Context) bool {
 		v.th.Host = &v.host
 	}
 	v.th.Tokens = v.tokens()
+	if v.pg == nil {
+		if p, ok := v.shelf.Take(addr).(pages.Page); ok {
+			v.pg = p
+			setTitle(v.window, v.pg.Title())
+		}
+	}
 	if v.pg == nil {
 		v.pg = pages.Open(pages.Env{
 			Theme: v.th, Market: v.client.Market(), Now: time.Now, OpenURL: openURL, Wake: v.wake,

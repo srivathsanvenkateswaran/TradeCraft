@@ -35,7 +35,7 @@ type pageNotifier struct {
 	audio   js.Value           // the AudioContext, made at the first sound
 	source  js.Value           // the sound that plays
 	self    bool               // the page notifies about events itself, once the host was asked
-	asked   bool               // the permission to notify was asked for
+	allowed webclient.NotifyGate
 }
 
 // newPageNotifier makes the notifier and listens for the page's first gesture.
@@ -165,33 +165,48 @@ func (n *pageNotifier) StopSound() {
 	}
 }
 
-// notify shows the browser's notification, asking for the permission the first time one is wanted.
+// notify shows the browser's notification, asking for the permission the first time one is wanted. A
+// browser that blocks it is said once, in a toast, with how to allow it; nothing asks again
+// (webclient.NotifyGate).
 func (n *pageNotifier) notify(title, body string) {
 	defer func() { recover() }() // a browser without the Notification API
 	ctor := js.Global().Get("Notification")
-	if !ctor.Truthy() {
-		return
+	permission := ""
+	if ctor.Truthy() {
+		permission = text(ctor.Get("permission"))
 	}
 	show := func() { ctor.New(title, map[string]any{"body": body}) }
-	switch text(ctor.Get("permission")) {
-	case "granted":
+	n.mu.Lock()
+	now, ask, say := n.allowed.Want(permission)
+	n.mu.Unlock()
+	n.tell(say)
+	switch {
+	case now:
 		show()
-	case "default":
-		n.mu.Lock()
-		asked := n.asked
-		n.asked = true
-		n.mu.Unlock()
-		if asked {
-			return
-		}
+	case ask:
 		var then js.Func
 		then = js.FuncOf(func(_ js.Value, args []js.Value) any {
 			defer then.Release()
-			if len(args) > 0 && text(args[0]) == "granted" {
+			answer := ""
+			if len(args) > 0 {
+				answer = text(args[0])
+			}
+			n.mu.Lock()
+			now, say := n.allowed.Answered(answer)
+			n.mu.Unlock()
+			n.tell(say)
+			if now {
 				show()
 			}
 			return nil
 		})
 		ctor.Call("requestPermission").Call("then", then)
+	}
+}
+
+// tell says text in a toast, unless it is "".
+func (n *pageNotifier) tell(text string) {
+	if text != "" && n.say != nil {
+		n.say(text)
 	}
 }
