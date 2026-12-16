@@ -89,8 +89,9 @@ func Resolve(root string, e Env) (Home, error) {
 var dataFiles = []string{"state.json", "alerts.json", "alert-log.json", "desktop.json", "usage.json", "secrets.json",
 	"pairing.json", "feeds.json", "tradecraft.lock", "tradecraft-app.json"}
 
-// strayFiles is what a system leaves in any folder it shows.
-var strayFiles = []string{".DS_Store", "Thumbs.db", "desktop.ini"}
+// strayFiles is what a system leaves in any folder it shows, and what keeps an empty folder in an image or a
+// repository (the Docker image's /tradecraft has .keep) or a file system's root (a volume's lost+found).
+var strayFiles = []string{".DS_Store", "Thumbs.db", "desktop.ini", ".keep", ".gitkeep", "lost+found"}
 
 // adoptable is whether --root or TRADECRAFT_ROOT may make dir the home: a checkout, a portable copy, a folder
 // whose data/ TradeCraft wrote, or one that holds nothing but an empty data/ and custom/. Any other folder (a

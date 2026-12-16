@@ -14,6 +14,11 @@ func TestRootIsOnlyATradeCraftFolder(t *testing.T) {
 	empty := t.TempDir()
 	finderOnly := t.TempDir()
 	write(t, "", finderOnly, ".DS_Store")
+	image := t.TempDir() // the Docker image's /tradecraft, on a volume with lost+found
+	write(t, "", image, ".keep")
+	if err := os.Mkdir(filepath.Join(image, "lost+found"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	layout := t.TempDir() // an installed home as the app leaves it before a state: custom/ only
 	if err := os.Mkdir(filepath.Join(layout, "custom"), 0o755); err != nil {
 		t.Fatal(err)
@@ -40,6 +45,7 @@ func TestRootIsOnlyATradeCraftFolder(t *testing.T) {
 	}{
 		{"an empty folder", empty, true},
 		{"a folder with only Finder's file", finderOnly, true},
+		{"the Docker image's empty home", image, true},
 		{"a folder with custom/ only", layout, true},
 		{"a checkout", checkout(t), true},
 		{"a portable copy", portable, true},
