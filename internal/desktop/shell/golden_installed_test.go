@@ -25,7 +25,7 @@ func init() {
 	// The notice that a newer release is out, at the window's bottom right.
 	goldenPoses["update-notice"] = goldenScene{config: func(cfg *Config) { cfg.Desktop = (&fakeDesktop{}).hooks() },
 		pose: func(t *testing.T, ts *testShell, s float32) {
-			ts.ShowUpdate("0.2.0")
+			ts.ShowUpdate("0.2.0", nil)
 			ts.w.Frame()
 			ts.w.Move(1, 1)
 		}}

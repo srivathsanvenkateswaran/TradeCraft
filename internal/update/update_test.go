@@ -146,9 +146,19 @@ func TestRateLimitIsSilent(t *testing.T) {
 func TestAnnouncedOnce(t *testing.T) {
 	g := fakeGitHub(t, answering(latest(t, "v0.2.0", false)))
 	mem, c := &memory{}, &clock{time.Unix(1e9, 0)}
-	if _, newer, _ := checker(g, "0.1.0", mem, c).Check(context.Background()); !newer {
+	rel, newer, _ := checker(g, "0.1.0", mem, c).Check(context.Background())
+	if !newer {
 		t.Fatal("0.2.0 wasn't announced")
 	}
+	// Only a notice that was shown is noted: one that no window showed is given again the next day.
+	if got := mem.Load().Announced; got != "" {
+		t.Errorf("the memory has announced %q before the notice showed", got)
+	}
+	c.t = c.t.Add(48 * time.Hour)
+	if _, newer, _ := checker(g, "0.1.0", mem, c).Check(context.Background()); !newer {
+		t.Error("a notice that wasn't shown isn't given again")
+	}
+	checker(g, "0.1.0", mem, c).Announce(rel.Version)
 	if got := mem.Load().Announced; got != "0.2.0" {
 		t.Errorf("the memory has announced %q", got)
 	}
@@ -156,8 +166,25 @@ func TestAnnouncedOnce(t *testing.T) {
 	if _, newer, _ := checker(g, "0.1.0", mem, c).Check(context.Background()); newer {
 		t.Error("0.2.0 was announced twice")
 	}
-	if n := g.n.Load(); n != 2 {
-		t.Errorf("%d requests, want 2: the day's check still asks", n)
+	if n := g.n.Load(); n != 3 {
+		t.Errorf("%d requests, want 3: the day's check still asks", n)
+	}
+}
+
+// A tag with a build part is announced as its version: the notice says 0.2.0, and a second build of it isn't a
+// second notice.
+func TestTheBuildPartIsLeftOut(t *testing.T) {
+	g := fakeGitHub(t, answering(latest(t, "v0.2.0+build.7", false)))
+	mem, c := &memory{}, &clock{time.Unix(1e9, 0)}
+	rel, newer, _ := checker(g, "0.1.0", mem, c).Check(context.Background())
+	if !newer || rel.Version != "0.2.0" {
+		t.Fatalf("Check = %q, %v; want 0.2.0", rel.Version, newer)
+	}
+	checker(g, "0.1.0", mem, c).Announce(rel.Version)
+	g2 := fakeGitHub(t, answering(latest(t, "v0.2.0+build.8", false)))
+	c.t = c.t.Add(48 * time.Hour)
+	if _, newer, _ := checker(g2, "0.1.0", mem, c).Check(context.Background()); newer {
+		t.Error("another build of 0.2.0 was announced again")
 	}
 }
 

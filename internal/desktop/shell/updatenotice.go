@@ -96,8 +96,14 @@ func init() {
 var updateNotices sync.Map // *Shell to *updateQueue
 
 type updateQueue struct {
-	mu       sync.Mutex
-	versions []string
+	mu      sync.Mutex
+	notices []updateNotice
+}
+
+// updateNotice is a version to announce, and what is told once its toast is up.
+type updateNotice struct {
+	version string
+	shown   func()
 }
 
 func (s *Shell) updatesOf() *updateQueue {
@@ -108,40 +114,47 @@ func (s *Shell) updatesOf() *updateQueue {
 	return v.(*updateQueue)
 }
 
-// ShowUpdate shows the notice that TradeCraft version is out, in the shell's next frame. It may be called on any
-// goroutine.
-func (s *Shell) ShowUpdate(version string) {
+// ShowUpdate shows the notice that TradeCraft version is out, in the shell's next frame, and then calls shown
+// (which may be nil) on the frame's goroutine: the checker notes the version as announced only then. It may be
+// called on any goroutine.
+func (s *Shell) ShowUpdate(version string, shown func()) {
 	q := s.updatesOf()
 	q.mu.Lock()
-	q.versions = append(q.versions, version)
+	q.notices = append(q.notices, updateNotice{version, shown})
 	q.mu.Unlock()
 	if s.cfg.Wake != nil {
 		s.cfg.Wake()
 	}
 }
 
-// updateFrame shows the queued notices and opens the landing page for a press on Download, before the host is laid out.
+// updateFrame shows the queued notices, before the host is laid out, and does what a toast's button asks: the
+// notice's Download opens the landing page, and the login item's Open Login Items opens System Settings.
 func (s *Shell) updateFrame() {
-	v, ok := updateNotices.Load(s)
-	if !ok {
-		return
+	var notices []updateNotice
+	if v, ok := updateNotices.Load(s); ok {
+		q := v.(*updateQueue)
+		q.mu.Lock()
+		notices = q.notices
+		q.notices = nil
+		q.mu.Unlock()
 	}
-	q := v.(*updateQueue)
-	q.mu.Lock()
-	versions := q.versions
-	q.versions = nil
-	q.mu.Unlock()
-	for _, ver := range versions {
-		s.host.ToastWith(kit.ToastOptions{ID: updateToastID, Text: "TradeCraft " + ver + " is available.", Action: "Download",
+	for _, n := range notices {
+		s.host.ToastWith(kit.ToastOptions{ID: updateToastID, Text: "TradeCraft " + n.version + " is available.", Action: "Download",
 			Close: true, Stay: true})
+		if n.shown != nil {
+			n.shown()
+		}
 	}
 	for {
 		id, ok := s.host.ToastAction()
 		if !ok {
 			break
 		}
-		if id == updateToastID && s.cfg.OpenURL != nil {
+		switch {
+		case id == updateToastID && s.cfg.OpenURL != nil:
 			s.cfg.OpenURL(updateSite)
+		case id == loginToastID:
+			s.openLoginItems()
 		}
 	}
 }

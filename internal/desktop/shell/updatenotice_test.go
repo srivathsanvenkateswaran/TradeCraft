@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,10 +37,17 @@ func updateShell(t *testing.T, prefs *memPrefs, set *[]bool) (*testShell, func()
 func TestTheNoticeOpensTheSite(t *testing.T) {
 	var set []bool
 	ts, opened := updateShell(t, nil, &set)
-	ts.ShowUpdate("0.2.0") // from the process's checker, on another goroutine
+	var shown atomic.Int32
+	ts.ShowUpdate("0.2.0", func() { shown.Add(1) }) // from the process's checker, on another goroutine
+	if shown.Load() != 0 {
+		t.Error("the notice was noted as shown before a frame showed it")
+	}
 	ts.w.Frame()
 	if !ts.saw("TradeCraft 0.2.0 is available.") {
 		t.Fatal("the notice isn't shown")
+	}
+	if n := shown.Load(); n != 1 {
+		t.Errorf("shown was called %d times once the notice showed", n)
 	}
 	ts.w.Advance(time.Hour)
 	if !ts.saw("TradeCraft 0.2.0 is available.") {
@@ -101,7 +109,7 @@ func TestThePageHasNoUpdateSwitch(t *testing.T) {
 	if _, ok := ts.w.FindButton("Check for updates"); ok {
 		t.Error("the page's main menu has the update switch")
 	}
-	ts.ShowUpdate("0.2.0") // nothing calls it in a page; if something did, nothing breaks
+	ts.ShowUpdate("0.2.0", nil) // nothing calls it in a page; if something did, nothing breaks
 	ts.w.Frame()
 }
 

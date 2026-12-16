@@ -89,17 +89,18 @@ func (d *desktop) startUpdates(s updateSetup) {
 				log.Printf("couldn't ask whether a newer TradeCraft is out; asking again tomorrow: %v", err)
 			}
 			if newer {
-				d.announce(ctx, rel.Version, s.retry)
+				d.announce(ctx, rel.Version, func() { ch.Announce(rel.Version) }, s.retry)
 			}
 		}
 	})
 }
 
-// announce gives version to the focused window's shown chart tab, waiting for one while there is none.
-func (d *desktop) announce(ctx context.Context, version string, retry time.Duration) {
+// announce gives version to the focused window's shown chart tab, waiting for one while there is none. The tab
+// calls shown once its notice is up.
+func (d *desktop) announce(ctx context.Context, version string, shown func(), retry time.Duration) {
 	for {
 		if sh := d.focusedShell(); sh != nil && !sh.Hidden() {
-			sh.ShowUpdate(version)
+			sh.ShowUpdate(version, shown)
 			return
 		}
 		select {

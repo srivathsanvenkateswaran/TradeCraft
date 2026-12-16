@@ -31,7 +31,8 @@ const Repo = "srivathsanvenkateswaran/TradeCraft"
 // NoCheckEnv turns the check off when it is "1", for packagers whose package manager updates the app.
 const NoCheckEnv = "TC_NO_UPDATE_CHECK"
 
-// Release is a published release: its version without the tag's "v", and its page.
+// Release is a published release: its version as Check read it, without the tag's "v" or a "+" build part, and
+// its page.
 type Release struct {
 	Version, URL string
 }
@@ -64,8 +65,9 @@ type Options struct {
 
 // Checker asks for the latest release. Check may be called on any goroutine; calls don't overlap.
 type Checker struct {
-	opt Options
-	mu  sync.Mutex
+	opt  Options
+	mu   sync.Mutex // one Check at a time
+	memo sync.Mutex // one change of the memory at a time: Check's and Announce's
 }
 
 // New makes a Checker, filling in what opt leaves out.
@@ -112,33 +114,54 @@ func (c *Checker) Off() bool {
 }
 
 // Check asks for the latest release unless it was asked within Every, and reports it with true when it is a
-// stable version newer than Current that hasn't been announced; it is then noted as announced. Whatever the
-// answer, the time is noted, so a failure waits as long as a success. The error is for the log only.
+// stable version newer than Current that hasn't been announced. Whatever the answer, the time is noted, so a
+// failure waits as long as a success. The error is for the log only.
+//
+// It isn't noted as announced: the caller calls Announce once the notice is shown, so a notice that no window
+// showed is given again at the next day's check.
 func (c *Checker) Check(ctx context.Context) (Release, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.Off() {
 		return Release{}, false, nil
 	}
-	memo, now := c.opt.State.Load(), c.opt.Now()
+	now := c.opt.Now()
+	c.memo.Lock()
+	memo := c.opt.State.Load()
 	if !memo.Checked.IsZero() && now.Sub(memo.Checked) < c.opt.Every && !now.Before(memo.Checked) {
+		c.memo.Unlock()
 		return Release{}, false, nil
 	}
 	memo.Checked = now
 	c.opt.State.Save(memo)
+	c.memo.Unlock()
 	rel, err := c.ask(ctx)
 	if err != nil {
 		return Release{}, false, err
 	}
 	latest, ok := parse(rel.Version)
 	cur, _ := parse(c.opt.Current)
-	if !ok || latest.pre != "" || !cur.less(latest) || rel.Version == memo.Announced {
+	if !ok || latest.pre != "" || !cur.less(latest) {
 		return Release{}, false, nil
 	}
-	memo = c.opt.State.Load()
-	memo.Announced = rel.Version
-	c.opt.State.Save(memo)
+	rel.Version = latest.String()
+	if rel.Version == c.opt.State.Load().Announced {
+		return Release{}, false, nil
+	}
 	return rel, true, nil
+}
+
+// Announce notes version as announced: Check doesn't report it again. From any goroutine; it doesn't wait for a
+// Check that is asking.
+func (c *Checker) Announce(version string) {
+	c.memo.Lock()
+	defer c.memo.Unlock()
+	memo := c.opt.State.Load()
+	if memo.Announced == version {
+		return
+	}
+	memo.Announced = version
+	c.opt.State.Save(memo)
 }
 
 // ask is the request itself.
@@ -204,6 +227,15 @@ func parse(s string) (semver, bool) {
 	}
 	v.pre, v.dev = pre, pre == "dev"
 	return v, true
+}
+
+// String is v as "1.2.3" or "1.2.3-rc.1": without a "v" or a build part.
+func (v semver) String() string {
+	s := strconv.Itoa(v.n[0]) + "." + strconv.Itoa(v.n[1]) + "." + strconv.Itoa(v.n[2])
+	if v.pre != "" {
+		s += "-" + v.pre
+	}
+	return s
 }
 
 // less is whether v comes before w. A version with a pre-release part comes before the same version
