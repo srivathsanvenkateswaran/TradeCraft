@@ -38,11 +38,13 @@ func ParseList(text string) []string {
 	var out []string
 	seen := map[string]bool{}
 	next := map[string]int{} // a section's name: the number its next copy tries first
-	for f := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
-		if len(out) == MaxEntries {
-			break
+	for rest := text; rest != "" && len(out) < MaxEntries; {
+		end := strings.IndexAny(rest, ",\n\r")
+		if end < 0 {
+			end = len(rest)
 		}
-		e := strings.TrimSpace(f)
+		e := strings.TrimSpace(rest[:end])
+		rest = rest[min(end+1, len(rest)):]
 		if e == "" || len(e) > MaxEntryLen {
 			continue
 		}
