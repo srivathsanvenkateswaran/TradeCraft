@@ -386,6 +386,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.giveHeights()
 		s.chart.Loading = s.loading
 		s.showSyncIcon()
+		s.showLegendExtras(gtx)
 	})
 	s.replayFrame(gtx)
 	s.applyPinches()

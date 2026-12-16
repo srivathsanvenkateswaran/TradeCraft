@@ -56,7 +56,7 @@ func TestTheMissingViewOpensDataSettings(t *testing.T) {
 	if _, ok := ts.w.Find(m.What); !ok {
 		t.Fatal("the view doesn't say what is missing")
 	}
-	press(t, ts.w, "Add a finnhub key in Settings")
+	press(t, ts.w, "Add a key for Finnhub in Settings")
 	ts.w.Frame()
 	ts.w.Frame()
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {

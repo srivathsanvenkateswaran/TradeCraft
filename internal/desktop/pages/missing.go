@@ -19,8 +19,13 @@ type MissingView struct {
 	link kit.Button
 }
 
-// keyLink is the link's text for a provider.
-func keyLink(provider string) string { return "Add a " + provider + " key in Settings" }
+// keyLink is the link's text for the provider with the id, by its display name where this version knows it.
+func keyLink(provider string) string {
+	if name := ProviderName(provider); name != "" {
+		provider = name
+	}
+	return "Add a key for " + provider + " in Settings"
+}
 
 // backAt is the line for a source that rests until t.
 func backAt(t time.Time) string { return "Back at " + t.Local().Format("15:04") + "." }

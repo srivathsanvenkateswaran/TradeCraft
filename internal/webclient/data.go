@@ -70,6 +70,8 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 		Price     *float64 `json:"price"`
 		ChangePct *float64 `json:"changePct"`
 		Error     string   `json:"error"`
+
+		Fresh series.Freshness `json:"fresh"` // how current the price is, for the watchlist's letter
 	}
 	rctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -89,7 +91,7 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 				if q.Error != "" {
 					out[id] = shell.Quote{Err: q.Error}
 				} else {
-					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct)}
+					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct), Fresh: q.Fresh}
 				}
 			}
 		})

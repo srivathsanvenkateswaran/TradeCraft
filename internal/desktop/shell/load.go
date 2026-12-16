@@ -31,6 +31,8 @@ type loaded struct {
 	dropped int // bars cleanBars dropped
 	// reached is whether the source said that the symbol's first bar is among the bars (history.go).
 	reached bool
+	// fresh is how current the source said the bars are (freshbadge.go).
+	fresh series.Freshness
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -125,7 +127,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached, fresh: ch.Freshness}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -172,11 +174,13 @@ func (s *Shell) applyLoad() bool {
 		}
 		s.follow = follow{}
 		s.loadErr, s.emptyLoad = r.Err, true
+		s.fresh = series.Freshness{} // no bars, and nothing to say of them
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		s.showDrawings(&s.shown)
 		return true
 	}
 	l := r.Val
+	s.fresh = l.fresh
 	s.forgetMTF(l.data.Symbol)
 	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {

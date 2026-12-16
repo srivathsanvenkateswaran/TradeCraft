@@ -76,6 +76,12 @@ func TestQuotes(t *testing.T) {
 	if err != nil || len(got) != 3 {
 		t.Fatalf("%+v, %v", got, err)
 	}
+	// How current a quote is comes with it, for the watchlist's letter.
+	delayed := series.Freshness{Kind: series.Delayed, DelayMin: 10, Source: "Yahoo", Reason: "CME charges for live futures data", Fix: "massive"}
+	d := serve(t, map[string]any{"/api/quotes?symbols=D": map[string]providers.Quote{"D": {Price: 2, ChangePct: 1, Fresh: delayed}}})
+	if q, err := d.Quotes(context.Background(), []string{"D"}); err != nil || q["D"] != (shell.Quote{Price: 2, ChangePct: 1, Fresh: delayed}) {
+		t.Errorf("a delayed quote: %+v, %v", q, err)
+	}
 	if got["A"] != (shell.Quote{Price: 1.5, ChangePct: -2}) || got["B"] != (shell.Quote{Err: "no data"}) {
 		t.Errorf("%+v", got)
 	}

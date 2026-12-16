@@ -94,6 +94,17 @@ func (c *Chart) LegendExtraEvents() []string {
 	return ev
 }
 
+// LegendExtra is where the legend last drew the mark or the button with the id, in the chart's local device
+// pixels, and whether it drew one.
+func (c *Chart) LegendExtra(id string) (image.Rectangle, bool) {
+	for _, h := range c.leg.hits {
+		if h.act == ActExtra && h.study == extraPrefix+id {
+			return c.outRect(h.r), true
+		}
+	}
+	return image.Rectangle{}, false
+}
+
 // hasMarks and hasButtons say whether any owner has a mark, or a button.
 func (e *legendExtras) hasMarks() bool {
 	for _, o := range e.owners {

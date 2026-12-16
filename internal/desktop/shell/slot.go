@@ -12,6 +12,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 )
 
 // slot is one chart of the window and everything that belongs to it alone: its chart, what it shows of its
@@ -79,6 +80,10 @@ type slot struct {
 	cross crossShown
 	// resume is whether the chart's feed was stopped because its tab was hidden (hidden.go).
 	resume bool
+	// fresh is how current the bars on the chart are, as their source said with the load that brought them,
+	// and badge the legend's data item made from it (freshbadge.go).
+	fresh series.Freshness
+	badge freshBadge
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

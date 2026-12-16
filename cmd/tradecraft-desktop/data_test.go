@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 )
 
 var _ shell.Data = &providerData{}
@@ -37,11 +38,13 @@ func TestDataConvertsProviderTypes(t *testing.T) {
 		"US:AAPL":  {Price: 184.88, ChangePct: -0.5, Volume: 1e6, Status: json.RawMessage(`"open"`)},
 		"US:NOPE":  {Error: "no such symbol"},
 		"FX:EURUS": {Price: 1.08},
+		"CME:NQ1!": {Price: 21000, ChangePct: 0.2, Fresh: series.Freshness{Kind: series.Delayed, DelayMin: 10, Source: "Yahoo", Fix: "massive"}},
 	})
 	wantQ := map[string]shell.Quote{
 		"US:AAPL":  {Price: 184.88, ChangePct: -0.5},
 		"US:NOPE":  {Err: "no such symbol"},
 		"FX:EURUS": {Price: 1.08},
+		"CME:NQ1!": {Price: 21000, ChangePct: 0.2, Fresh: series.Freshness{Kind: series.Delayed, DelayMin: 10, Source: "Yahoo", Fix: "massive"}},
 	}
 	if !reflect.DeepEqual(quotes, wantQ) {
 		t.Errorf("quotes %+v", quotes)

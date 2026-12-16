@@ -414,6 +414,7 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 		d.Bars, _ = keepOlderOf(d.Symbol, d.Tf, old.Provider, d.Provider, old.Bars, d.Bars)
 	}
 	s.chart.ReplaceSeries(d)
+	s.fresh = r.Val.fresh // the source may have changed since the load: a key added, a source that rests
 	s.live.moved = false
 	s.live.mu.Lock()
 	s.live.saidIt = false // the socket's last bar isn't on the chart any more

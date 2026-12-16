@@ -135,6 +135,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 			return
 		}
 		s.legendEvents()
+		s.legendExtraEvents()
 		s.scaleEvents(gtx)
 		s.anchorEvents()
 		s.legendTooltip(gtx, s.rect.Min)

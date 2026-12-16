@@ -13,6 +13,7 @@ import (
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/series"
 )
 
 // Quote is the latest price and day change for one symbol, or the reason there is none.
@@ -22,9 +23,13 @@ type Quote struct {
 	Volume    float64
 	Status    json.RawMessage // Nasdaq's market status, when it sent one
 	Error     string
+	// Fresh is how current the price is, as the source that served it declares: the watchlist's data-mode
+	// letter. Zero when nothing said so (the offline fixture, an imported file).
+	Fresh series.Freshness
 }
 
-// MarshalJSON writes {price, changePct, volume[, status]} or {error}, as the Node app does.
+// MarshalJSON writes {price, changePct, volume[, status][, fresh]} or {error}. The first four are the Node
+// app's; fresh is left out when it says nothing, so an answer nobody marked reads as it did before.
 func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Error != "" {
 		return json.Marshal(map[string]string{"error": q.Error})
@@ -39,6 +44,14 @@ func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Status != nil {
 		b.WriteString(`,"status":`)
 		b.Write(q.Status)
+	}
+	if q.Fresh != (series.Freshness{}) {
+		f, err := json.Marshal(q.Fresh)
+		if err != nil {
+			return nil, err
+		}
+		b.WriteString(`,"fresh":`)
+		b.Write(f)
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
@@ -76,7 +89,26 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 		for _, class := range []AssetClass{Crypto, USStock, INStock} {
 			for _, p := range ChainFor(class, Quotes, true) {
 				if batch := quoteBatches[p.ID()]; batch != nil {
+					had := len(out)
+					var before map[string]bool
+					if had > 0 {
+						before = make(map[string]bool, had)
+						for id := range out {
+							before[id] = true
+						}
+					}
 					batch(ctx, resolved, out)
+					if len(out) == had {
+						continue
+					}
+					// What this batch added is as current as its source declares its quotes of the class.
+					fresh := freshnessOf(p, class, Quotes, "")
+					for id, q := range out {
+						if !before[id] {
+							q.Fresh = fresh
+							out[id] = q
+						}
+					}
 				}
 			}
 		}
@@ -101,7 +133,7 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 		} else {
 			c := chart.Candles
 			lastBar := c[len(c)-1]
-			q.Price, q.Volume = lastBar.Close, lastBar.Volume
+			q.Price, q.Volume, q.Fresh = lastBar.Close, lastBar.Volume, chart.Freshness
 			if len(c) > 1 {
 				prev := c[len(c)-2]
 				q.ChangePct = (lastBar.Close - prev.Close) / prev.Close * 100
