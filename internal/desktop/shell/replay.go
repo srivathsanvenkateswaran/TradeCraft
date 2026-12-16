@@ -1071,12 +1071,14 @@ func (s *Shell) tryApply() {
 			return
 		}
 	}
+	var moved []*slot // the charts whose cut this step moves
 	s.forEachSlot(func(sl *slot) {
 		if !s.replaying(sl) {
 			return
 		}
 		rs := &s.replay
 		if !rs.same {
+			moved = append(moved, sl)
 			s.chart.SetReplay(rs.pending)
 			switch {
 			case rs.readyOK:
@@ -1093,11 +1095,17 @@ func (s *Shell) tryApply() {
 		rs.symbol = s.shown.Symbol
 		rs.cutOK, rs.readyOK, rs.ready, rs.pending, rs.same = false, false, nil, nil, false
 	})
+	// A step is a later moment of a replay that was under way: not its start, and not a new cut at the
+	// same moment.
+	step := !rp.start && rp.stepAt > rp.sess.At
 	rp.stepping, rp.start = false, false
 	if rp.stepAt != rp.sess.At {
 		rp.shown++
 	}
 	rp.sess.At = rp.stepAt
+	if step {
+		s.runStepHooks(moved)
+	}
 	if !rp.sess.Playing {
 		rp.due = time.Time{} // playing asks for its first step a step's time after it starts
 	}
@@ -1226,4 +1234,36 @@ func (s *Shell) replayClock() (time.Time, bool) {
 		t = t.UTC()
 	}
 	return t, true
+}
+
+// runStepHooks calls the registered hooks for each of the charts a step moved, within it, with the last
+// bar it shows (addReplayStepHook).
+func (s *Shell) runStepHooks(moved []*slot) {
+	if len(replayStepHooks) == 0 {
+		return
+	}
+	for _, sl := range moved {
+		if !s.hasSlot(sl) {
+			continue
+		}
+		s.within(sl, func() {
+			d := s.chart.Data()
+			r, ok := s.chart.Replay()
+			if d == nil || !ok {
+				return
+			}
+			var bar series.Candle
+			switch k := afterTime(d.Bars, r.End); {
+			case r.Forming != nil:
+				bar = *r.Forming
+			case k > 0:
+				bar = d.Bars[k-1]
+			default:
+				return
+			}
+			for _, fn := range replayStepHooks {
+				fn(s, sl, bar)
+			}
+		})
+	}
 }

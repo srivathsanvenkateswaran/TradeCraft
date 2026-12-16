@@ -153,7 +153,12 @@ type watchlist struct {
 	name kit.Area   // the head's button with the list's name
 	add  kit.Button // +
 	menu kit.Menu
-	acts []wlAct // what the menu's items do
+	woven wovenMenu // the list menu's rows as they were built, with what each does
+	// rowMenu is a row's right-click menu, which has only registered rows (MenuWatchlistRow).
+	rowMenu struct {
+		menu  kit.Menu
+		woven wovenMenu
+	}
 
 	titles [wlCols]kit.Area
 	reset  kit.Area
@@ -454,8 +459,14 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 			s.addSymbol(id)
 		}
 	}
-	if i, ok := wl.menu.Picked(gtx); ok && i < len(wl.acts) {
-		s.watchAct(wl.acts[i])
+	if i, ok := wl.menu.Picked(gtx); ok {
+		wl.woven.pick(i)
+	}
+	if i, ok := wl.rowMenu.menu.Picked(gtx); ok {
+		wl.rowMenu.woven.pick(i)
+	}
+	if i, j, ok := wl.rowMenu.menu.SubPicked(gtx); ok {
+		wl.rowMenu.woven.pickSub(i, j)
 	}
 	if wl.name.Clicked(gtx) {
 		s.toggleWatchMenu()
@@ -655,10 +666,27 @@ func (s *Shell) toggleWatchMenu() {
 // in its order, then the lists with the one on screen picked, and All lists.
 func (s *Shell) buildWatchMenu() {
 	wl, v := &s.watchlist, &s.shown
-	wl.menu.Items, wl.acts = wl.menu.Items[:0], wl.acts[:0]
+	// The rows' orders and groups are what a registered row is placed by (menurows.go): the list's own
+	// actions 10 to 40, Create new list 50, and the lists from 100.
+	var b menuBuild
+	order, group := 0, 1
 	item := func(it kit.MenuItem, act wlAct) {
-		wl.menu.Items, wl.acts = append(wl.menu.Items, it), append(wl.acts, act)
+		if act.kind == actNone {
+			group++
+			return
+		}
+		switch order += 10; act.kind {
+		case actList:
+			order = max(order, 100)
+		case actAll:
+			order = max(order, 100000)
+		}
+		b.add("", order, group, it, func() { s.watchAct(act) })
 	}
+	defer func() {
+		wl.woven = s.weave(MenuWatchlistList, menuCtx{Slot: s.cur(), List: v.ActiveList, Rows: wl.syms}, &b, false)
+		wl.menu.Items = wl.woven.items
+	}()
 	has := slices.ContainsFunc(v.Lists, func(l watchList) bool { return l.Name == v.ActiveList })
 	// tradingview.com's labels. In All lists, which tradingview.com hasn't, the screen shows every list, so
 	// the labels name the one they act on: the active one, whose heading is in the accent colour.

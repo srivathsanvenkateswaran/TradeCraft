@@ -69,6 +69,19 @@ func (s *Shell) openChartMenuAt(kind chartMenuKind, width unit.Dp, items []kit.M
 	m.menu.OpenAt(&s.host, image.Rectangle{Min: p, Max: p})
 }
 
+// openWoven opens the shared menu with w's rows at at.
+func (s *Shell) openWoven(kind chartMenuKind, width unit.Dp, w wovenMenu, at image.Point) {
+	s.openChartMenuAt(kind, width, w.items, w.acts, at)
+	s.cmenu.subs = w.subs
+}
+
+// pick does what row i of the open menu is for.
+func (m *chartMenu) pick(i int) {
+	if i >= 0 && i < len(m.acts) && m.acts[i] != nil {
+		m.acts[i]()
+	}
+}
+
 // openChartMenu is a right click on the price pane at e.At, beside any drawing: TradingView's 16 rows (30.12).
 // Those of what isn't built (Paste, the alert, the orders, the cursor line's lock, Table view, Object tree) are
 // there, disabled, as a visitor sees them on TradingView where they ask to sign in (P). The order rows go by the
@@ -77,76 +90,74 @@ func (s *Shell) openChartMenuAt(kind chartMenuKind, width unit.Dp, items []kit.M
 func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 	m := &s.cmenu
 	m.price, m.value = e.Label, e.Price
-	sym, at := ticker(s.shown.Symbol), " @ "+e.Label
+	sym := ticker(s.shown.Symbol)
+	var b menuBuild
+	off := func(id string, order, group int, label string, keys kit.Shortcut) {
+		b.add(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}, nil)
+	}
+	// The rows' ids, orders and groups are what a registered row is placed by (menurows.go): a row with
+	// one of these ids takes that row's place.
+	b.add("copy", 10, 1, kit.MenuItem{Label: menuCopyPrice + e.Label}, func() { m.copyPrice = true })
+	off("paste", 20, 1, "Paste", kit.Shortcut{Mods: key.ModShortcut, Key: "V"})
+	if e.Pane == 0 { // in an indicator's pane the price is its value: the alert and the orders are about the symbol's price (P)
+		s.tradeRows(&b, sym, e, 2)
+	}
+	off("lockcursor", 70, 3, "Lock vertical cursor line by time", kit.Shortcut{})
+	off("tableview", 80, 4, "Table view", kit.Shortcut{})
+	off("objecttree", 90, 4, "Object tree", kit.Shortcut{})
+	if n := s.indicatorCount(); n > 0 {
+		b.add("remove", 100, 5, kit.MenuItem{Label: "Remove " + counted(n, "indicator")}, func() { s.removeAll(false, true) })
+		if len(s.slots) > 1 && len(s.shown.Indicators) > 0 {
+			b.add("applytolayout", 110, 5, kit.MenuItem{Label: applyToLayout}, s.applyIndicatorsToLayout)
+		}
+	}
+	b.add("settings", 120, 6, kit.MenuItem{Label: menuChartSettings, Icon: icons.Settings}, s.openChartSettings)
+	s.openWoven(chartPaneMenu, chartMenuWidth, s.weave(MenuChart, s.priceCtx(e), &b, false), e.At)
+}
+
+// priceCtx is what a menu at a price of the chart the shell works on was opened on.
+func (s *Shell) priceCtx(e chart.DrawingEvent) menuCtx {
+	c := s.chartCtx()
+	c.Pane, c.Price, c.PriceLabel = e.Pane, e.Price, e.Label
+	return c
+}
+
+// tradeRows adds the alert's row in group and the three order rows in the group after it, or all four in
+// group when together is set: disabled until the pull requests that build them register rows with their
+// ids ("alert", "limit", "stop", "order").
+func (s *Shell) tradeRows(b *menuBuild, sym string, e chart.DrawingEvent, group int) {
+	at := " @ " + e.Label
 	limit, stop, limitKey := "Sell 1 "+sym+at+" limit", "Buy 1 "+sym+at+" stop", "S"
 	if e.Price < s.lastClose() {
 		limit, stop, limitKey = "Buy 1 "+sym+at+" limit", "Sell 1 "+sym+at+" stop", "B"
 	}
-	off := func(label string, keys kit.Shortcut) kit.MenuItem {
-		return kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}
+	off := func(id string, order, group int, label string, keys kit.Shortcut) {
+		b.add(id, order, group, kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}, nil)
 	}
-	items := []kit.MenuItem{
-		{Label: menuCopyPrice + e.Label},
-		off("Paste", kit.Shortcut{Mods: key.ModShortcut, Key: "V"}),
-		{},
-		off("Add alert on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModAlt, Key: "A"}),
-		off(limit, kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: limitKey}),
-		off(stop, kit.Shortcut{}),
-		off("Add order on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModShift, Key: "T"}),
-		{},
-		off("Lock vertical cursor line by time", kit.Shortcut{}),
-		{},
-		off("Table view", kit.Shortcut{}),
-		off("Object tree", kit.Shortcut{}),
-	}
-	if e.Pane > 0 { // an indicator's value: the alert and the orders are about the symbol's price (P)
-		items = append(items[:2], items[7:]...)
-	}
-	acts := make([]func(), len(items))
-	acts[0] = func() { m.copyPrice = true }
-	if n := s.indicatorCount(); n > 0 {
-		items = append(items, kit.MenuItem{}, kit.MenuItem{Label: "Remove " + counted(n, "indicator")})
-		acts = append(acts, nil, func() { s.removeAll(false, true) })
-		if len(s.slots) > 1 && len(s.shown.Indicators) > 0 {
-			items = append(items, kit.MenuItem{Label: applyToLayout})
-			acts = append(acts, s.applyIndicatorsToLayout)
-		}
-	}
-	items = append(items, kit.MenuItem{}, kit.MenuItem{Label: menuChartSettings, Icon: icons.Settings})
-	acts = append(acts, nil, s.openChartSettings)
-	s.openChartMenuAt(chartPaneMenu, chartMenuWidth, items, acts, e.At)
+	off("alert", 30, group, "Add alert on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModAlt, Key: "A"})
+	off("limit", 40, group, limit, kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: limitKey})
+	off("stop", 50, group, stop, kit.Shortcut{})
+	off("order", 60, group, "Add order on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModShift, Key: "T"})
 }
 
 // openPlusMenu is a click on the crosshair's plus button: TradingView's menu, 355 wide, under the box with their
 // right edges in line (30.12): the alert and the three orders, disabled (P), and "Draw horizontal line at …" with
 // ⌥ H, which places a Horizontal line at that price on the bar at the pane's right edge, as ⌥H does at the pointer
-// (overview, decision 16, overturned: the line is the menu's last row).
+// (overview, decision 16, overturned: the line is the menu's last row). Of the chart menu's registered rows
+// it has those that take the place of its alert and order rows.
 func (s *Shell) openPlusMenu(e chart.DrawingEvent) {
 	s.closeToolbarPopups()
-	sym, at := ticker(s.shown.Symbol), " @ "+e.Label
-	limit, stop, limitKey := "Sell 1 "+sym+at+" limit", "Buy 1 "+sym+at+" stop", "S"
-	if e.Price < s.lastClose() {
-		limit, stop, limitKey = "Buy 1 "+sym+at+" limit", "Sell 1 "+sym+at+" stop", "B"
-	}
-	off := func(label string, keys kit.Shortcut) kit.MenuItem {
-		return kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}
-	}
-	items := []kit.MenuItem{
-		off("Add alert on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModAlt, Key: "A"}),
-		{},
-		off(limit, kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: limitKey}),
-		off(stop, kit.Shortcut{}),
-		off("Add order on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModShift, Key: "T"}),
-		{},
-		{Label: "Draw horizontal line at " + e.Label, Keys: kit.Shortcut{Mods: key.ModAlt, Key: "H"}},
-	}
-	acts := make([]func(), len(items))
+	var b menuBuild
+	s.tradeRows(&b, ticker(s.shown.Symbol), e, 2)
+	b.rows[0].group = 1 // the alert has a line under it here
 	// At the row's price, whatever the scale shows by the pick (the chart reports the line in this frame's
 	// drawEvents).
-	acts[6] = func() { s.chart.PlaceAtPrice("hline", float32(e.At.X), e.Price) }
+	b.add("hline", 70, 3, kit.MenuItem{Label: "Draw horizontal line at " + e.Label, Keys: kit.Shortcut{Mods: key.ModAlt, Key: "H"}},
+		func() { s.chart.PlaceAtPrice("hline", float32(e.At.X), e.Price) })
+	w := s.weave(MenuChart, s.priceCtx(e), &b, true)
 	m := &s.cmenu
-	m.kind, m.acts, m.subs, m.copyPrice = chartPaneMenu, acts, nil, false
-	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, chartMenuWidth, items
+	m.kind, m.acts, m.subs, m.copyPrice = chartPaneMenu, w.acts, w.subs, false
+	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, chartMenuWidth, w.items
 	m.menu.OpenUnder(&s.host, e.Rect.Add(s.rect.Min))
 }
 

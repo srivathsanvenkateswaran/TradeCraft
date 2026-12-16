@@ -123,16 +123,6 @@ const (
 	pickerCats
 )
 
-// pickerGroups is the column at the left: tradingview.com's groups and names, for the collections
-// TradeCraft has. Headings are kept in the capitals they are drawn in.
-var pickerGroups = [...]struct {
-	title string
-	cats  []pickerCat
-}{
-	{"PERSONAL", []pickerCat{catScripts}},
-	{"BUILT-IN", []pickerCat{catTechnicals}},
-}
-
 var pickerCatNames = [pickerCats]string{catScripts: "My scripts", catTechnicals: "Technicals"}
 
 // pickerCatHeads is a collection's name over its matches, when the field has a text.
@@ -181,6 +171,9 @@ type pickerRow struct {
 	heading  string
 	def      ta.Def
 	from, to int
+	// src is the id of the registered source the row is an item of, "" for an indicator: def then has
+	// only the item's id and name (pickersources.go).
+	src string
 }
 
 // picker is the dialog's state, kept while the window is open.
@@ -195,6 +188,14 @@ type picker struct {
 
 	cat  pickerCat
 	kind pickerKind
+	// source is the id of the registered source on screen, "" while it is one of the two built-in
+	// collections (cat). sources is the sources the column lists, extra their buttons, and srcRows what
+	// buildRows adds for them; srcVersion counts the changes of their items (pickersources.go).
+	source     string
+	sources    []*pickerSource
+	extra      map[string]*kit.Area
+	srcRows    func(query string) []pickerRow
+	srcVersion uint64
 
 	// defs is the indicators as of version of the shell's list, in the order of their names; rows is the
 	// list for built, which says what it was made from.
@@ -231,6 +232,8 @@ type picker struct {
 // pickerBuilt is what a list of rows was made from.
 type pickerBuilt struct {
 	version uint64
+	source  string
+	srcs    uint64
 	cat     pickerCat
 	kind    pickerKind
 	query   string
@@ -249,6 +252,7 @@ func (s *Shell) initPicker() {
 	p.list.Heading = func(i int) bool { return i < len(p.rows) && p.rows[i].heading != "" }
 	p.clear.Label = "Clear"
 	p.row = s.layoutPickerRow
+	p.srcRows = s.sourceRows
 	for c := range p.side {
 		p.side[c].Label = pickerCatNames[c]
 	}
@@ -260,7 +264,7 @@ func (s *Shell) initPicker() {
 // openPicker opens the dialog on the built-in indicators, with an empty field that has the keyboard.
 func (s *Shell) openPicker() {
 	p := &s.picker
-	p.cat, p.kind = catTechnicals, kindIndicators
+	p.cat, p.kind, p.source = catTechnicals, kindIndicators, ""
 	p.field.SetText("")
 	p.list.Selected, p.built, p.triedFor = -1, pickerBuilt{}, 0
 	p.list.ScrollTo(0)
@@ -373,12 +377,12 @@ func (p *picker) buildRows() {
 	if !p.has[p.kind] {
 		p.kind = kindIndicators
 	}
-	want := pickerBuilt{version: p.version, cat: p.cat, kind: p.kind, query: query, made: true}
+	want := pickerBuilt{version: p.version, source: p.source, srcs: p.srcVersion, cat: p.cat, kind: p.kind, query: query, made: true}
 	if want == p.built {
 		return
 	}
 	marked := ""
-	if want.cat != p.built.cat || want.kind != p.built.kind || want.query != p.built.query || !p.built.made {
+	if want.cat != p.built.cat || want.source != p.built.source || want.kind != p.built.kind || want.query != p.built.query || !p.built.made {
 		p.list.ScrollTo(0)
 	} else if i := p.list.Selected; i >= 0 && i < len(p.rows) {
 		marked = p.rows[i].def.ID
@@ -391,6 +395,14 @@ func (p *picker) buildRows() {
 			p.list.Selected = slices.IndexFunc(p.rows, func(r pickerRow) bool { return r.heading == "" && r.def.ID == marked })
 		}
 	}()
+	if p.srcRows != nil && (query != "" || p.source != "") {
+		// The registered sources' rows: the selected one's, or with a text every source's matches after
+		// the built-in collections'.
+		defer func() { p.rows = append(p.rows, p.srcRows(query)...) }()
+		if query == "" {
+			return
+		}
+	}
 	if query == "" {
 		var rows []pickerRow
 		for _, d := range p.defs {
@@ -441,6 +453,13 @@ func (s *Shell) pickerAdd(i int) {
 		return
 	}
 	d := p.rows[i].def
+	if id := p.rows[i].src; id != "" {
+		if src, ok := pickerSources.find(id); ok && src.Add != nil {
+			src.Add(s, pickerItem{ID: d.ID, Name: d.Name})
+		}
+		p.list.Selected, p.focus = i, true
+		return
+	}
 	if d.ID == "volume" && !s.shown.Volume {
 		// TradingView's Volume is the overlay, which Remove on its row turned off: it comes back. The
 		// browser adds a pane of volume either way; with the overlay on, so does this.
@@ -505,10 +524,14 @@ func (s *Shell) pickerEvents(gtx layout.Context) {
 		p.focus = true
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	for c := range p.side {
-		for p.side[c].Clicked(gtx) {
+	for _, src := range s.shownSources() {
+		for p.sourceArea(src).Clicked(gtx) {
 			// A collection picked while the field has a text shows that collection, as on tradingview.com.
-			p.cat = pickerCat(c)
+			if src.builtin {
+				p.cat, p.source = src.cat, ""
+			} else {
+				p.source = src.ID
+			}
 			p.field.SetText("")
 			p.focus = true
 		}
@@ -609,60 +632,65 @@ func (s *Shell) layoutPickerSide(gtx layout.Context) {
 	if narrow {
 		y, width = dp(pickerSideNarrowTop), dp(pickerSideNarrowW)
 	}
-	for g, group := range pickerGroups {
-		if g > 0 {
-			y += dp(pickerSideGroupGap)
-		}
-		switch {
-		case !narrow:
-			t := op.Offset(image.Pt(x+dp(pickerSideTitleX), y+dp(pickerSideTitleY))).Push(gtx.Ops)
-			pickerCaps(gtx, th, group.title)
-			t.Pop()
-			y += dp(pickerSideTitleH)
-		case g > 0:
-			line := max(1, dp(1))
-			mid := y + (dp(pickerSideDivider)-line)/2
-			kit.Fill(gtx, image.Rect(x, mid, x+width, mid+line), 0, th.Border)
-			y += dp(pickerSideDivider)
-		}
-		for _, c := range group.cats {
-			a := &p.side[c]
-			box := image.Pt(width, dp(pickerSideItemH))
-			on := c == p.cat && !searching
-			t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	group, g := "", -1
+	for _, src := range s.shownSources() {
+		if src.Group != group || g < 0 {
+			group = src.Group
+			g++
+			if g > 0 {
+				y += dp(pickerSideGroupGap)
+			}
 			switch {
-			case on:
-				kit.Fill(gtx, image.Rectangle{Max: box}, dp(pickerSideRadius), th.Border)
-			case a.Hovered():
-				kit.Fill(gtx, image.Rectangle{Max: box}, dp(pickerSideRadius), th.Hover)
+			case !narrow:
+				t := op.Offset(image.Pt(x+dp(pickerSideTitleX), y+dp(pickerSideTitleY))).Push(gtx.Ops)
+				pickerCaps(gtx, th, group)
+				t.Pop()
+				y += dp(pickerSideTitleH)
+			case g > 0:
+				line := max(1, dp(1))
+				mid := y + (dp(pickerSideDivider)-line)/2
+				kit.Fill(gtx, image.Rect(x, mid, x+width, mid+line), 0, th.Border)
+				y += dp(pickerSideDivider)
 			}
-			iconX := dp(pickerSideIconX)
-			if narrow {
-				iconX = dp(pickerSideNarrowIconX)
-			}
-			it := op.Offset(image.Pt(iconX, (box.Y-dp(pickerIconBox))/2)).Push(gtx.Ops)
-			pickerCatIcons[c].Draw(gtx, pickerIconBox, th.Text)
-			it.Pop()
-			if !narrow {
-				lth := th
-				if on {
-					lth = &p.bold
-				}
-				lgtx := gtx
-				lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, box.X-dp(pickerSideNameX)-dp(pickerSideIconX)), box.Y)}
-				line := lth.Measure(gtx, "", kit.Roomy).Y
-				nt := op.Offset(image.Pt(dp(pickerSideNameX), (box.Y-line)/2)).Push(gtx.Ops)
-				lth.Label(lgtx, pickerCatNames[c], kit.Roomy, th.Text)
-				nt.Pop()
-				a.Tip = kit.Tip{}
-			} else if a.Tip.Name == "" {
-				a.Tip = kit.Tip{Name: pickerCatNames[c], Side: kit.RightOf}
-			}
-			a.On = on
-			a.Layout(gtx, th, box, pickerSideRadius)
-			t.Pop()
-			y += box.Y
 		}
+		a := p.sourceArea(src)
+		box := image.Pt(width, dp(pickerSideItemH))
+		on := !searching && (src.builtin && p.source == "" && src.cat == p.cat || !src.builtin && p.source == src.ID)
+		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		switch {
+		case on:
+			kit.Fill(gtx, image.Rectangle{Max: box}, dp(pickerSideRadius), th.Border)
+		case a.Hovered():
+			kit.Fill(gtx, image.Rectangle{Max: box}, dp(pickerSideRadius), th.Hover)
+		}
+		iconX := dp(pickerSideIconX)
+		if narrow {
+			iconX = dp(pickerSideNarrowIconX)
+		}
+		if src.Icon != nil {
+			it := op.Offset(image.Pt(iconX, (box.Y-dp(pickerIconBox))/2)).Push(gtx.Ops)
+			src.Icon.Draw(gtx, pickerIconBox, th.Text)
+			it.Pop()
+		}
+		if !narrow {
+			lth := th
+			if on {
+				lth = &p.bold
+			}
+			lgtx := gtx
+			lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, box.X-dp(pickerSideNameX)-dp(pickerSideIconX)), box.Y)}
+			line := lth.Measure(gtx, "", kit.Roomy).Y
+			nt := op.Offset(image.Pt(dp(pickerSideNameX), (box.Y-line)/2)).Push(gtx.Ops)
+			lth.Label(lgtx, src.Name, kit.Roomy, th.Text)
+			nt.Pop()
+			a.Tip = kit.Tip{}
+		} else if a.Tip.Name == "" {
+			a.Tip = kit.Tip{Name: src.Name, Side: kit.RightOf}
+		}
+		a.On = on
+		a.Layout(gtx, th, box, pickerSideRadius)
+		t.Pop()
+		y += box.Y
 	}
 }
 
@@ -685,7 +713,7 @@ func (s *Shell) layoutPickerContent(gtx layout.Context) {
 	switch {
 	case searching:
 		top = dp(pickerSearchTop)
-	case p.cat == catTechnicals:
+	case p.cat == catTechnicals && p.source == "":
 		s.layoutPickerChips(gtx)
 		top = dp(pickerChipsH)
 	}

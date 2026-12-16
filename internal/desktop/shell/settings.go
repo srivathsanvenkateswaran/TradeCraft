@@ -123,6 +123,10 @@ type chartSettingsDialog struct {
 	all    kit.Checkbox
 	tplIDs []string
 
+	// sections is the registered sections the dialog lists after the measured ones, as of its opening
+	// (settingsections.go), and applying those whose Apply the Ok under way runs.
+	sections, applying []settingsSection
+
 	// dirLine is the line that names the data folder dirFor, made once and not in every frame.
 	dirLine, dirFor string
 }
@@ -174,6 +178,12 @@ func (s *Shell) openChartSettings() {
 	d.was = chartSettingsOf(s.shown)
 	d.cancelled = false
 	d.slot, d.extra, d.all.Value = s.slot, nil, false
+	s.listSections()
+	for _, sec := range d.sections {
+		if sec.Open != nil {
+			sec.Open(s)
+		}
+	}
 	d.show(d.was)
 	d.zone.Options[zoneLocal] = "(" + zoneLabel(s.cfg.Now()) + ") " + localZoneName
 	d.previewing = true
@@ -259,6 +269,8 @@ func (s *Shell) chartSettingsClosed() {
 		n.take()
 	}
 	was, now, extra, all := d.was, d.draft, d.extra, d.all.Value
+	d.applying = s.dirtySections()
+	defer func() { d.applying = nil }()
 	if !s.onSlot(d.slot, func() { s.saveSettings(was, now, extra, all) }) {
 		s.saveSettings(was, now, extra, all)
 	}
@@ -270,11 +282,15 @@ func (s *Shell) chartSettingsClosed() {
 // were. With all the chart's look then goes to every chart of the layout. Every other key stays as it is, and
 // with nothing changed nothing is written.
 func (s *Shell) saveSettings(was, now settingsValues, extra map[string]json.RawMessage, all bool) {
-	if now == was && len(extra) == 0 && !all {
+	applying := s.chartSettings.applying
+	if now == was && len(extra) == 0 && !all && len(applying) == 0 {
 		s.sync()
 		return
 	}
 	s.update(func(st *state.State) {
+		for _, sec := range applying { // the registered sections' part of the one write
+			sec.Apply(s, st)
+		}
 		if now.Bars != was.Bars {
 			if st.Settings == nil {
 				st.Settings = &state.Settings{}
@@ -520,6 +536,13 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		cg, row = p.begin("Bottom")
 		p.number(cg, &d.bottom, &s.focus, "%")
 		p.end(row)
+	default:
+		// A registered section draws its own rows.
+		if i := d.tabs.Selected - sectionCanvas - 1; i >= 0 && i < len(d.sections) && d.sections[i].Layout != nil {
+			at := op.Offset(image.Pt(0, p.y)).Push(gtx.Ops)
+			p.y += d.sections[i].Layout(s, p.gtx, d).Size.Y
+			at.Pop()
+		}
 	}
 	pane.Pop()
 	right := p.y + dp(settingsPanePad)

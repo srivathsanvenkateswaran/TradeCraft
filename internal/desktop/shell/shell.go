@@ -41,6 +41,7 @@ import (
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/market"
 	"tradecraft/internal/state"
 )
 
@@ -99,6 +100,22 @@ type Config struct {
 	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
 	// (desktopsettings.go). nil in the page, which shows none of it.
 	Desktop *DesktopHooks
+
+	// Stage 4's data, each nil where the binary doesn't wire the feature, which then shows nothing
+	// (data_stage4.go). On the desktop they are the process's, the same for every tab's shell.
+	Alerts  AlertsData
+	Trading TradingData
+	Market  market.Source
+	Sources SourcesData
+	PTQ     PTQData
+	Files   Files
+	Custom  Custom  // the custom indicators' files, for the editor
+	Imports Imports // CSV bars and signals
+	// Notifier previews sounds and names them (notifier.go); nil is toasts only.
+	Notifier Notifier
+	// OpenPage opens a page by its address ("/screener/") in a tab of the desktop's window; nil in the
+	// page, whose own router shows it (cmd/tradecraft-web).
+	OpenPage func(addr string)
 	// CopyText puts text on the clipboard by the host's own way and says whether it did. A page from a
 	// LAN address has no navigator.clipboard, which Gio writes to, so it copies with a copy command of its
 	// own; nil, or false, leaves it to Gio's clipboard.
@@ -296,6 +313,7 @@ func New(cfg Config) *Shell {
 	s.initSaveButton()
 	s.initIndTemplates()
 	s.initGridKeys()
+	s.runShellInits() // what stage 4's files add for themselves (shellinit.go)
 	s.titleQuote.feed.init(cfg)
 	if cfg.Link != nil {
 		s.link.color = cfg.LinkColor

@@ -86,7 +86,9 @@ func (s *Shell) openScaleMenu(at image.Point, pane int) {
 		nil,
 		s.openChartSettings,
 	}
-	s.openChartMenuAt(priceScaleMenu, scaleMenuWidth, items, acts, at)
+	var b menuBuild
+	b.addAll([]string{"auto", "lockratio", "priceonly", "invert", "regular", "percent", "indexed", "log", "toleft", "labels", "lines", "plus", "more"}, items, acts, nil)
+	s.openWoven(priceScaleMenu, scaleMenuWidth, s.weave(MenuPriceScale, s.chartCtx(), &b, false), at)
 }
 
 // toggleAutoScale is the menu's Auto and the axis's A: an undo entry "toggle auto scale" (30.6).
@@ -153,5 +155,9 @@ func (s *Shell) openPaneScaleMenu(at image.Point, pane int) {
 		}
 	}
 	acts := []func(){toggle(undoAuto, chart.ScaleAuto), nil, logTo(false), logTo(true), nil, s.openChartSettings}
-	s.openChartMenuAt(priceScaleMenu, scaleMenuWidth, items, acts, at)
+	var b menuBuild
+	b.addAll([]string{"auto", "regular", "log", "more"}, items, acts, nil)
+	ctx := s.chartCtx()
+	ctx.Pane = pane
+	s.openWoven(priceScaleMenu, scaleMenuWidth, s.weave(MenuPriceScale, ctx, &b, false), at)
 }

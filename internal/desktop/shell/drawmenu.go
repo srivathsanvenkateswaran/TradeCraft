@@ -16,8 +16,9 @@ import (
 
 // drawMenu is the menu and the drawing it is for.
 type drawMenu struct {
-	menu kit.Menu
-	id   string
+	menu  kit.Menu
+	id    string
+	woven wovenMenu // the rows as they were opened, with what each does
 }
 
 // The menu's rows.
@@ -52,14 +53,25 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 	}
 	m := &s.dmenu
 	m.id = id
-	m.menu = kit.Menu{Context: true, Items: []kit.MenuItem{
-		{Label: lock},
-		{Label: menuRemove, Keys: kit.Shortcut{Key: string(key.NameDeleteBackward)}},
-		{},
-		{Label: menuSync, Sub: syncRowsOf(s.drawingScope(id))},
-		{},
-		{Label: menuSettings},
-	}}
+	sl := s.slot
+	var b menuBuild
+	b.add("lock", 10, 1, kit.MenuItem{Label: lock}, func() { s.toolbarAction("lock", id) })
+	b.add("remove", 20, 1, kit.MenuItem{Label: menuRemove, Keys: kit.Shortcut{Key: string(key.NameDeleteBackward)}}, func() { s.toolbarAction("remove", id) })
+	b.add("sync", 30, 2, kit.MenuItem{Label: menuSync, Sub: syncRowsOf(s.drawingScope(id))}, nil)
+	scope := func(to drawScope) func() { return func() { s.setDrawingScope(sl, id, to) } }
+	b.sub([]func(){scope(0), scope(1), scope(2)})
+	b.add("settings", 40, 3, kit.MenuItem{Label: menuSettings}, func() { s.openDrawSettings(id) })
+	c := s.chartCtx()
+	c.Drawing = id
+	m.woven = s.weave(MenuDrawing, c, &b, false)
+	if t := d.Raw.Type; t != nil && (*t == "long" || *t == "short") {
+		// A position's menu has the position tool's rows too (Create limit order, stage 4), placed among the
+		// drawing's by the orders the rows have here.
+		var pos menuBuild
+		pos.addAll(nil, m.woven.items, m.woven.acts, m.woven.subs)
+		m.woven = s.weave(MenuPositionTool, c, &pos, false)
+	}
+	m.menu = kit.Menu{Context: true, Items: m.woven.items}
 	p := s.rect.Min.Add(at)
 	m.menu.OpenAt(&s.host, image.Rectangle{Min: p, Max: p})
 }
@@ -68,28 +80,18 @@ func (s *Shell) openDrawingMenu(id string, at image.Point) {
 func (s *Shell) drawMenuEvents(gtx layout.Context) {
 	m := &s.dmenu
 	for {
-		_, sub, ok := m.menu.SubPicked(gtx)
+		i, sub, ok := m.menu.SubPicked(gtx)
 		if !ok {
 			break
 		}
-		s.setDrawingScope(s.slot, m.id, drawScope(sub))
+		m.woven.pickSub(i, sub)
 	}
 	for {
 		i, ok := m.menu.Picked(gtx)
 		if !ok {
 			break
 		}
-		if i < 0 || i >= len(m.menu.Items) {
-			continue
-		}
-		switch m.menu.Items[i].Label {
-		case menuLock, menuUnlock:
-			s.toolbarAction("lock", m.id)
-		case menuRemove:
-			s.toolbarAction("remove", m.id)
-		case menuSettings:
-			s.openDrawSettings(m.id)
-		}
+		m.woven.pick(i)
 	}
 }
 

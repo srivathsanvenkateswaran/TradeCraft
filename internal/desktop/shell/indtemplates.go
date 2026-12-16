@@ -659,6 +659,9 @@ func (s *Shell) openIndicatorMore(uid string) {
 	if !ok {
 		at = image.Pt(0, 0)
 	}
-	items := []kit.MenuItem{{Label: addToLayoutLabel, Disabled: len(s.slots) < 2}}
-	s.openChartMenuAt(legendMoreMenu, indicatorMoreWidth, items, []func(){func() { s.addIndicatorToLayout(uid) }}, at)
+	var b menuBuild
+	b.add("addtolayout", 10, 1, kit.MenuItem{Label: addToLayoutLabel, Disabled: len(s.slots) < 2}, func() { s.addIndicatorToLayout(uid) })
+	c := s.chartCtx()
+	c.Study = uid
+	s.openWoven(legendMoreMenu, indicatorMoreWidth, s.weave(MenuLegendStudy, c, &b, false), at)
 }

@@ -54,3 +54,10 @@ type SourceLogin struct {
 	Redirect string     `json:"redirect,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"`
 }
+
+// PairedBrowser is a browser on another machine that the host has paired, as Settings › Data lists them.
+type PairedBrowser struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	LastSeen time.Time `json:"lastSeen,omitzero"`
+}
