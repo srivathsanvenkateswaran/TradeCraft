@@ -3,6 +3,7 @@
 //
 // The menus are TradingView Desktop's (its MainMenuService.buildTopBarMenu, read from the app bundle on
 // 2026-12-08): the app menu, Edit, Window and View, in that order, with their items and key equivalents.
+// About TradeCraft, first as on any Mac, opens the app's own dialog (stage 5), not AppKit's about panel.
 // What TradeCraft hasn't built isn't there: Zoom, New tab, New window, the undo of a closed tab, Open link
 // from clipboard. Hide others has no ⌥⌘H, which stage 2 gives to Hide all drawings
 // (decision 19).
@@ -33,6 +34,7 @@ const (
 	NewTab      // New tab ⌘T
 	NewWindow   // New window ⌘N
 	ReopenTab   // Reopen closed tab ⇧⌘T, enabled while a tab was closed in this run
+	About       // About TradeCraft, the app's own dialog in the focused window's shown tab
 
 	end
 )
@@ -71,6 +73,8 @@ type menu struct {
 // TradingView's code.
 var bar = []menu{
 	{Title: "TradeCraft", Items: []item{
+		{Title: "About TradeCraft", Cmd: About},
+		{},
 		{Title: "Settings…", Key: ",", Mods: "⌘", Cmd: Settings},
 		{},
 		{Title: "New tab", Key: "t", Mods: "⌘", Cmd: NewTab},

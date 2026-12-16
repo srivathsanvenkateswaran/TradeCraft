@@ -33,6 +33,9 @@ type DesktopHooks struct {
 	SetProxy func(raw string) (keep string, err error)
 	// ProxySaved is whether a password is kept for a saved proxy URL.
 	ProxySaved func(url string) bool
+	// CheckUpdates is told when the main menu's "Check for updates" switch turns the update check on or off
+	// (updatenotice.go). nil leaves the switch out: a build that never checks.
+	CheckUpdates func(on bool)
 }
 
 // The theme preference's value for following the system.

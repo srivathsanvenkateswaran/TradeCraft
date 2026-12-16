@@ -131,7 +131,9 @@ type Host struct {
 	// toastClicks is the ids of the toasts whose cards were pressed, until ToastClicked takes them.
 	toastMore   map[string]int
 	toastClicks []string
-	th          *Theme // of the Layout that is running or ran last, for what a popup's content draws
+	// toastActions is the ids of the toasts whose buttons were pressed, until ToastAction takes them.
+	toastActions []string
+	th           *Theme // of the Layout that is running or ran last, for what a popup's content draws
 
 	popups  []*Popup // bottom to top
 	order   []*Popup // those of a Layout, while it runs

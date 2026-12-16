@@ -28,6 +28,7 @@ const (
 	CmdThemeDark   // the dark theme, checked while it is on screen
 	CmdThemeLight  // the light theme, the same
 	CmdThemeSystem // follow the system's appearance (desktopsettings.go), checked while it is followed
+	CmdAbout       // the About dialog (about.go)
 )
 
 // commands is what the shell keeps for Do, Enabled and Checked, which run on the menu's thread.
@@ -108,6 +109,8 @@ func (s *Shell) runCommands(gtx layout.Context) {
 			s.pickTheme(theme.Dark.Name)
 		case CmdThemeLight:
 			s.pickTheme(theme.Light.Name)
+		case CmdAbout:
+			s.openAbout()
 		}
 	}
 }

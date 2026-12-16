@@ -20,6 +20,7 @@ var menuCommands = map[macmenu.Command]shell.Command{
 	macmenu.Copy:        shell.CmdCopy,
 	macmenu.Paste:       shell.CmdPaste,
 	macmenu.SelectAll:   shell.CmdSelectAll,
+	macmenu.About:       shell.CmdAbout,
 }
 
 // installMenu gives the app the macOS menu bar, whose items go to the shown tab of the window that last had

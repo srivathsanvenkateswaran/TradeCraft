@@ -24,6 +24,7 @@ type fakeDesktop struct {
 	setErr    error
 	proxies   []string
 	proxyErr  error
+	updates   []bool // what the Check for updates switch told
 }
 
 func (f *fakeDesktop) hooks() *DesktopHooks {
@@ -52,6 +53,7 @@ func (f *fakeDesktop) hooks() *DesktopHooks {
 			f.proxies = append(f.proxies, raw)
 			return raw, nil
 		},
+		CheckUpdates: func(on bool) { f.mu.Lock(); f.updates = append(f.updates, on); f.mu.Unlock() },
 	}
 }
 
