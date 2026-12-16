@@ -66,7 +66,17 @@ func TestTimeSyncClickOpBuildBudget(t *testing.T) {
 	}
 	ts := sixteenOverlapping(t)
 	ts.setSyncFlag("time", true)
-	ts.scatter(15)
+	// The clicks go to the chart whose bars end first: every moment it shows is in the other charts' bars
+	// too, so each of them can move to it. Which chart gets which slice goes by the order their loads were
+	// answered in, and a click on one with later bars than another's left that other chart where it was,
+	// which failed this test about one run in eight.
+	src := 0
+	for k, sl := range ts.slots {
+		if bars, first := sl.chart.Data().Bars, ts.slots[src].chart.Data().Bars; bars[len(bars)-1].Time < first[len(first)-1].Time {
+			src = k
+		}
+	}
+	ts.scatter(src)
 	const clicks, warmup = 200, 20
 	builds := make([]int, len(ts.slots))
 	var all, moves []time.Duration
@@ -77,7 +87,7 @@ func TestTimeSyncClickOpBuildBudget(t *testing.T) {
 			}
 			ts.frameTimes = &all
 		}
-		ts.w.Click(ts.inSlot(15, []float32{0.2, 0.45}[i%2], 0.5))
+		ts.w.Click(ts.inSlot(src, []float32{0.2, 0.45}[i%2], 0.5))
 		ts.w.Frame() // the others move
 		if i >= warmup {
 			moves = append(moves, ts.layoutTook)
@@ -85,7 +95,7 @@ func TestTimeSyncClickOpBuildBudget(t *testing.T) {
 	}
 	ts.frameTimes = nil
 	for k, sl := range ts.slots {
-		if d := sl.chart.BodyBuilds() - builds[k]; k != 15 && (d < clicks/2 || d > clicks+2) {
+		if d := sl.chart.BodyBuilds() - builds[k]; k != src && (d < clicks/2 || d > clicks+2) {
 			t.Errorf("chart %d built its body %d times in %d clicks", k, d, clicks)
 		}
 	}
