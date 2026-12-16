@@ -83,7 +83,26 @@ const customTemplate = `export default {
 var (
 	customSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
 	customLineRe = regexp.MustCompile(`\(line (\d+), column \d+\)`)
+	// The server's own (internal/server, routes_custom.go): a file without export default has its first
+	// module.exports written as export default.
+	customExportDefaultRe = regexp.MustCompile(`export` + customJSWS + `+default`)
+	customModuleExportsRe = regexp.MustCompile(`module\.exports` + customJSWS + `*=`)
 )
+
+// customJSWS is the JavaScript \s class, as the server has it.
+const customJSWS = `[\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
+
+// customAsWritten is code as the server writes it (customCode there): CommonJS's module.exports as export
+// default. The editor compares the disk's text with what it saved in that form, so the rewrite of its own
+// save isn't taken for another program's change.
+func customAsWritten(code string) string {
+	if !customExportDefaultRe.MatchString(code) {
+		if loc := customModuleExportsRe.FindStringIndex(code); loc != nil {
+			code = code[:loc[0]] + "export default" + code[loc[1]:]
+		}
+	}
+	return code
+}
 
 // customFileOf is the file a save under name writes: the server's slug of it (internal/server's slug: lower
 // case, runs of anything but a-z and 0-9 as one "-", none at either end, at most 60 characters, "indicator"
@@ -290,7 +309,7 @@ func (s *Shell) editorSaveNow(name, file string, add bool) {
 				}
 				return
 			}
-			p.err, p.file, p.base = "", file, code
+			p.err, p.file, p.base = "", file, customAsWritten(code)
 			p.code.Mark(0)
 			if p.code.Text() == code {
 				p.code.Saved() // what was typed during the save is still to be saved

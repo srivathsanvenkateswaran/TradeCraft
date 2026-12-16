@@ -24,7 +24,8 @@ type codeEdXFiles struct {
 	saveErr   error
 	listeners []func(string)
 	stopped   int
-	afterSave func() // when set, runs once after a Save has written, as another program's write
+	afterSave func()              // when set, runs once after a Save has written, as another program's write
+	asWritten func(string) string // when set, what a Save writes for the code it is given, as the server's
 }
 
 func (f *codeEdXFiles) List(context.Context) ([]string, error) {
@@ -54,6 +55,9 @@ func (f *codeEdXFiles) Save(_ context.Context, name, code string) error {
 	if f.saveErr != nil {
 		f.mu.Unlock()
 		return f.saveErr
+	}
+	if f.asWritten != nil {
+		code = f.asWritten(code)
 	}
 	f.files[customFileOf(name)] = code
 	after := f.afterSave
@@ -471,5 +475,36 @@ func TestAChangeDuringASaveIsLookedAtAfter(t *testing.T) {
 	ts.toolsXSettle(t)
 	if got := p.code.Text(); got != theirs || p.base != theirs || p.code.Changed() {
 		t.Errorf("after a change told during the save the editor has base %q, changed %v and\n%s", p.base, p.code.Changed(), got)
+	}
+}
+
+// The server writes CommonJS's module.exports as export default. The file then differs from the editor's text
+// only by that, and the change it tells of is the editor's own save: no reload, no question.
+func TestTheServersRewriteIsNotAChangeOnDisk(t *testing.T) {
+	ts, files := codeEdXShell(t)
+	p := &ts.toolsOf().editor
+	files.mu.Lock()
+	files.asWritten = func(code string) string { return strings.Replace(code, "module.exports =", "export default", 1) }
+	files.mu.Unlock()
+	const mine = "module.exports = { name: 'Mine' }\n"
+	p.code.SetText(mine)
+	p.name.SetText("Mine")
+	ts.w.Frame()
+	press(t, ts.w, "Save")
+	ts.toolsXSettle(t)
+	if got := files.files["mine.js"]; got != "export default { name: 'Mine' }\n" {
+		t.Fatalf("the fake wrote\n%s", got)
+	}
+	ts.codeEdXType(t, "// mine")
+	files.write("mine.js", files.files["mine.js"]) // the save's own notice
+	ts.toolsXSettle(t)
+	if got := p.code.Text(); got != mine+"// mine" || p.ask.IsOpen(&ts.host) {
+		t.Errorf("the save's own rewrite reloaded the file or asked (%v):\n%s", p.ask.IsOpen(&ts.host), got)
+	}
+	// A real change still counts.
+	files.write("mine.js", "export default { name: 'Theirs' }\n")
+	ts.toolsXSettle(t)
+	if !p.ask.IsOpen(&ts.host) {
+		t.Error("another program's change with edits in the editor asks nothing")
 	}
 }
