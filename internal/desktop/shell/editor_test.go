@@ -147,7 +147,7 @@ func (ts *testShell) codeEdXType(t *testing.T, text string) {
 	if !p.code.Focused() {
 		t.Fatalf("a click in the editor at %v doesn't give it the keyboard", r)
 	}
-	ts.w.Press(key.NameEnd, key.ModShortcut)
+	ts.w.Press(key.NameEnd, key.ModCommand)
 	ts.w.Type(text)
 	ts.w.Frame()
 }
@@ -353,7 +353,7 @@ func TestKeysInTheEditorStayInTheEditor(t *testing.T) {
 	if !strings.HasSuffix(p.code.Text(), "a") {
 		t.Errorf("the letter isn't in the text: %q", p.code.Text()[len(p.code.Text())-10:])
 	}
-	ts.w.Press("S", key.ModShortcut)
+	ts.w.Press("S", key.ModCommand) // ⌘ by name: the shell is a Mac's, also where the tests run in a page
 	ts.toolsXSettle(t)
 	if n := len(files.saved()); n != 1 {
 		t.Errorf("⌘S in the editor saved the file %d times", n)

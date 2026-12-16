@@ -127,7 +127,7 @@ func TestDownloadWritesAPNG(t *testing.T) {
 		t.Error("no toast names the file")
 	}
 	// ⌥⌘S does the same.
-	ts.w.Press("S", key.ModShortcut|key.ModAlt)
+	ts.w.Press("S", key.ModCommand|key.ModAlt)
 	ts.toolsXSettle(t)
 	if len(files.names) != 2 {
 		t.Errorf("after ⌥⌘S %d files were saved", len(files.names))
@@ -136,7 +136,7 @@ func TestDownloadWritesAPNG(t *testing.T) {
 	ts.w.Advance(time.Minute)                                       // the toasts so far have gone
 	ts.w.Send(key.Event{Name: key.NameCommand, State: key.Release}) // ⌘ goes up between the two presses
 	img.err = errors.New("no renderer")
-	ts.w.Press("S", key.ModShortcut|key.ModAlt)
+	ts.w.Press("S", key.ModCommand|key.ModAlt)
 	ts.toolsXSettle(t)
 	if len(files.names) != 2 || !ts.saw("no renderer") {
 		t.Errorf("a failed image saved %d files, and the window says %v", len(files.names), ts.w.Texts())
@@ -166,7 +166,7 @@ func TestAGridIsOneImage(t *testing.T) {
 // Copy image puts the PNG on the clipboard, by the binary's way, and says so.
 func TestCopyImage(t *testing.T) {
 	ts, img, files := snapXShell(t, drawingsState(), 1)
-	ts.w.Press("S", key.ModShortcut|key.ModShift)
+	ts.w.Press("S", key.ModCommand|key.ModShift)
 	ts.toolsXSettle(t)
 	if len(img.copied) != 1 || len(files.names) != 0 {
 		t.Fatalf("⇧⌘S copied %d images and saved %d files", len(img.copied), len(files.names))
@@ -193,7 +193,7 @@ func TestCopyImageWithoutAClipboardTool(t *testing.T) {
 	}
 	m.Close(&ts.host)
 	ts.w.Frame()
-	ts.w.Press("S", key.ModShortcut|key.ModShift)
+	ts.w.Press("S", key.ModCommand|key.ModShift)
 	ts.toolsXSettle(t)
 	if len(img.copied) != 0 || len(img.renders) != 0 || !ts.saw("wl-copy") {
 		t.Errorf("the key copied %d images and drew %d", len(img.copied), len(img.renders))
