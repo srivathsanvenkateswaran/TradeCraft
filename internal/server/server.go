@@ -62,6 +62,13 @@ type Config struct {
 	// ShowCode tells the owner of a new pairing code, which a browser on another machine types to be
 	// let in. nil logs it.
 	ShowCode func(code string, until time.Time)
+	// HostPairing (-host-pairing) adds the host code: the browser that types it on /pair is paired as the
+	// host, wherever it connects from. It is for a server whose owner's browser can't reach it over loopback,
+	// as in Docker. Off, nothing but loopback is the host.
+	HostPairing bool
+	// ShowHostCode tells the host's owner of a new host code: the server's terminal or log, never a page.
+	// nil logs it.
+	ShowHostCode func(code string, until time.Time)
 	// Keys is the process's key store (OpenKeys), for a process that holds the data folder's lock; Stop closes
 	// it. nil leaves the environment's keys, and the server writes none.
 	Keys *keys.Keys
@@ -187,6 +194,12 @@ func New(cfg Config) *Server {
 		}
 	}
 	s.pairing = newPairing(store.DataDir, s.dataDirID, show)
+	s.pairing.hostOn, s.pairing.showHost = cfg.HostPairing, cfg.ShowHostCode
+	if s.pairing.showHost == nil {
+		s.pairing.showHost = func(code string, until time.Time) {
+			log.Printf("host pairing code, for this computer's own browser at /pair: %s (until %s)", code, until.Format("15:04"))
+		}
+	}
 	s.routesPairing()
 	return s
 }
@@ -427,6 +440,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Another website's page couldn't read the answer, but its requests would count at the providers.
 		sendJSON(w, 403, map[string]string{"error": "TradeCraft's API doesn't answer other websites' pages"})
 		return
+	}
+	if s.pairing.hostOn && !fromHost(r) {
+		// A browser paired with the host code is the host from here on (fromHost); gate reads the mark too.
+		if b := s.pairing.paired(r); b != nil {
+			r = r.WithContext(withBrowser(r.Context(), b))
+		}
 	}
 	if r.URL.Path == "/pair" || strings.HasPrefix(r.URL.Path, "/pair/") {
 		s.servePair(w, r)

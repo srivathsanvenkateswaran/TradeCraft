@@ -54,9 +54,12 @@ type Theme struct {
 	NavButton, NavButtonHover, NavIcon color.NRGBA
 	NavShadow                          float64
 	// PlusHover is the crosshair's plus button under the pointer: #636363 and #555555 (30.12).
-	PlusHover   color.NRGBA
-	Font        font.Font
-	SmallWeight font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
+	PlusHover color.NRGBA
+	// SessionShade is behind the bars outside the regular session (sessionshade.go): the tokens' Hover, a
+	// proposal until TradingView's own is measured.
+	SessionShade color.NRGBA
+	Font         font.Font
+	SmallWeight  font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
 // ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'
@@ -78,6 +81,7 @@ func ThemeFor(t theme.Tokens) Theme {
 		BaselineMiddle:    theme.Hex("#8c8c8c"),
 		PercentBase:       pick(theme.Hex("#636363"), theme.Hex("#b8b8b8")),
 		PaneSeparator:     t.Page,
+		SessionShade:      t.Hover,
 		LoadingDots:       t.Muted,
 		VolumeUp:          theme.RGBA(38, 166, 154, 0.5),
 		VolumeDown:        theme.RGBA(239, 83, 80, 0.5),

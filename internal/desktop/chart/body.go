@@ -44,6 +44,7 @@ type preKey struct {
 	compares  uint64 // the compares' version (SetCompares)
 	symLabels bool   // SymbolLabels
 	trades    uint64 // the trade marks' version (SetTradeMarks)
+	shade     uint64 // the out-of-session marks' version (SetSessionShade)
 	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
 	// without one.
 	countdown string
@@ -78,6 +79,7 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 		compares:  c.cmpVer,
 		symLabels: c.SymbolLabels,
 		trades:    c.trades.ver,
+		shade:     c.shade.ver,
 	}
 	if c.manual != nil {
 		k.manual = *c.manual
@@ -153,12 +155,14 @@ func (c *Chart) addBody(gtx layout.Context) {
 func (c *Chart) drawPlotGrid(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	pc := clip.Rect(f.plot).Push(ops)
+	c.drawSessionShade(ops, f, true) // under the grid (sessionshade.go)
 	c.drawGrid(ops, f)
 	pc.Pop()
 	for k := range f.panes {
 		g := f.inPane(k)
 		t := op.Offset(image.Pt(0, f.panes[k].rect.Min.Y)).Push(ops)
 		gc := clip.Rect(g.plot).Push(ops)
+		c.drawSessionShade(ops, &g, false)
 		c.drawGrid(ops, &g)
 		gc.Pop()
 		t.Pop()

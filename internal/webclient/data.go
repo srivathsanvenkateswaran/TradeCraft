@@ -18,10 +18,11 @@ import (
 
 // Client's methods of shell.Data.
 
-// Candles is GET /api/candles.
+// Candles is GET /api/candles, with eth=1 for a request that asks for the pre- and post-market bars too
+// (series.WithExtended).
 func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	var ch series.Chart
-	err := c.get(ctx, "/api/candles", url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}}, &ch)
+	err := c.get(ctx, "/api/candles", withEth(ctx, url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}}), &ch)
 	if err != nil {
 		return series.Chart{}, err
 	}
@@ -33,10 +34,18 @@ func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (ser
 func (c *Client) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
 	var ch series.Chart
 	q := url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}, "end": {strconv.FormatInt(end, 10)}}
-	if err := c.get(ctx, "/api/candles", q, &ch); err != nil {
+	if err := c.get(ctx, "/api/candles", withEth(ctx, q), &ch); err != nil {
 		return series.Chart{}, err
 	}
 	return ch, nil
+}
+
+// withEth is q with eth=1 when ctx's request asks for the pre- and post-market bars too.
+func withEth(ctx context.Context, q url.Values) url.Values {
+	if series.Extended(ctx) {
+		q.Set("eth", "1")
+	}
+	return q
 }
 
 // Search is GET /api/search.
@@ -192,9 +201,19 @@ func appendBars(b []byte, bars []series.Candle) []byte {
 // follows live.PlanFor: Binance's socket from the page where there is one and a Dial, polls through the
 // server everywhere else.
 func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	return c.liveOf(liveKey{symbol: symbol, provider: provider, tf: tf}, out)
+}
+
+// LiveExtended is Live for a chart loaded with extended hours (shell.ExtendedLive): a stream of its own,
+// which the server is asked for with eth, and whose last bars are asked for with eth=1.
+func (c *Client) LiveExtended(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	return c.liveOf(liveKey{symbol: symbol, provider: provider, tf: tf, eth: true}, out)
+}
+
+func (c *Client) liveOf(key liveKey, out func(live.Update)) shell.Feed {
 	if c.ClientID != "" {
-		return c.live.join(c, symbol, provider, tf, out)
+		return c.live.join(c, key, out)
 	}
-	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
-	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
+	deps := live.Deps{Dial: c.Dial, Candles: key.candles(c), Repair: c.Candles, After: c.after, Now: c.Now}
+	return live.Start(context.Background(), key.symbol, key.tf, live.PlanFor(key.symbol, key.provider, key.tf), deps, out)
 }

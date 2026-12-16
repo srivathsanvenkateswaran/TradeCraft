@@ -226,10 +226,13 @@ type Shell struct {
 	// row Settings › Data scrolls to when a view's link opened it; the section clears it.
 	missing   map[string]*pages.MissingView
 	dataFocus string
-	bottom    bottomBar // bottombar.go
-	scaleTip  scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
-	navTip    navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
-	ranges    ranges    // ranges.go
+	// sources is Settings › Data (datasettings.go).
+	sources  dataSettings
+	bottom   bottomBar // bottombar.go
+	barsSet  barsWant  // extended.go: extended hours and ADJ as the state has them
+	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
+	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
 	picker    picker      // picker.go
@@ -396,7 +399,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
-	s.layoutOverlay(gtx)
+	over := gtx
+	if s.host.Modal() {
+		over = over.Disabled() // under a dialog the overlay's page is as still as the window under it
+	}
+	s.layoutOverlay(over)
 	if s.host.Modal() {
 		for _, sl := range s.slots {
 			if at, ok := sl.chart.NextFrame(); ok && !s.hidden(sl) {

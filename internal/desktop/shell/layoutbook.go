@@ -111,6 +111,7 @@ type book struct {
 	// Don't save (beforeLeaving). nil for nothing.
 	leave  func(st *state.State, now time.Time)
 	button saveButton       // savebutton.go
+	woven  wovenMenu        // the Manage layouts menu as layoutsMenuItems built it last
 	name   layoutNameDialog // layoutdialogs.go
 	load   loadDialog       // loaddialog.go
 	// question asks before the shell leaves a layout with changes that aren't saved (layoutdialogs.go).

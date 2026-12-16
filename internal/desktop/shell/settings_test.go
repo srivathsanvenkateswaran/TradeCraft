@@ -689,9 +689,9 @@ func TestSettingsDialogSizes(t *testing.T) {
 		if ok.Max != image.Pt(right, bottom) || ok.Dy() != px(34) || cancel.Max != image.Pt(ok.Min.X-px(12), bottom) || cancel.Dy() != px(34) {
 			t.Errorf("at %d× Cancel is at %v and Ok at %v in a card of %v", scale, cancel, ok, card.Size())
 		}
-		// The body is as high as the settings: 16 dp, the heading, two rows and 16 dp; the head is 68 dp and
-		// the foot 66.
-		if got, want := card.Dy(), px(68+164+66); got != want {
+		// The body is as high as the settings: 16 dp, the heading, two rows, the row of Extended trading hours
+		// and 16 dp; the head is 68 dp and the foot 66.
+		if got, want := card.Dy(), px(68+164+50+66); got != want {
 			t.Errorf("at %d× the card is %d high, want %d", scale, got, want)
 		}
 		symbolTop := card.Min.Y

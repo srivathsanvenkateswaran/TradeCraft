@@ -263,6 +263,27 @@ func TestAHiddenTabsPanelAsksForNothing(t *testing.T) {
 	if len(p.hidden) != 2 || p.hidden[1] || len(bt.hidden) != 2 || bt.hidden[1] || p.frames == frames {
 		t.Errorf("shown again, the page was told %v and the tab %v, and the page drew %d more frames", p.hidden, bt.hidden, p.frames-frames)
 	}
+	// A page or a tab opened while the shell's tab is hidden is told that it is hidden, and the one it
+	// replaces that it isn't the one any more.
+	var q, bt2 testPage
+	tryRailPage(t, q.page("other", "Other page", 30))
+	tryBottomTab(t, bt2.tab("tab2", "Second tab", 20))
+	ts.openRailPage("test")
+	ts.openBottom("tab")
+	ts.w.Frame()
+	p.hidden, bt.hidden = nil, nil
+	ts.SetHidden(true)
+	ts.openRailPage("other")
+	ts.openBottom("tab2")
+	if len(q.hidden) != 1 || !q.hidden[0] || len(bt2.hidden) != 1 || !bt2.hidden[0] {
+		t.Errorf("opened while hidden, the page was told %v and the tab %v, want hidden", q.hidden, bt2.hidden)
+	}
+	if len(p.hidden) != 2 || p.hidden[1] || len(bt.hidden) != 2 || bt.hidden[1] {
+		t.Errorf("replaced while hidden, the page was told %v and the tab %v, want hidden and then not", p.hidden, bt.hidden)
+	}
+	ts.SetHidden(false)
+	ts.w.Frame()
+	p.hidden, bt.hidden = []bool{true, false}, []bool{true, false}
 	// A page that isn't open is told nothing.
 	ts.openRailPage("watchlist")
 	ts.closeBottom()

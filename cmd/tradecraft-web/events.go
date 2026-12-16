@@ -20,6 +20,7 @@ type events struct {
 	origin     string             // this page's own changes in the stream: "http:" and its id
 	state      func(state.Change) // a "state" event of somebody else's: who changed which keys, and which layouts
 	indicators func()             // an "indicators" event
+	sources    func()             // a "sources" event: a key, or a daily login, changed on the server
 	opened     func()             // the stream is open: at the start, and after every time it broke
 
 	// client is the page's id, which the stream is opened with so that the server can send it the live
@@ -137,6 +138,11 @@ func (e events) listenWith(q *liveQueue) {
 		go e.state(state.Change{Origin: c.Origin, Keys: c.Keys, IDs: c.IDs})
 	})
 	on("indicators", func(js.Value) { go e.indicators() })
+	on("sources", func(js.Value) {
+		if e.sources != nil {
+			go e.sources()
+		}
+	})
 	on("error", func(js.Value) {
 		// The stream broke, whether the browser tries again or not: the server has ended the page's
 		// subscriptions with it, and the charts say so until the next stream is open.

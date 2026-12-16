@@ -75,6 +75,9 @@ type settingsValues struct {
 	// SymbolLabels is the compare's setting, which the dialog has no control for: a chart template carries it
 	// and Apply defaults keeps it.
 	SymbolLabels bool
+	// ExtendedHours is Symbol › Extended trading hours (settings.extendedHours, extended.go). Like the number
+	// of bars it is everyone's and waits for Ok: the chart isn't loaded again for a preview.
+	ExtendedHours bool
 }
 
 // defaultSettings is what a state without settings shows, and what the Template menu's Apply defaults
@@ -86,9 +89,8 @@ func defaultSettings() settingsValues {
 // chartSettingsOf is the dialog's part of a view.
 func chartSettingsOf(v view) settingsValues {
 	return settingsValues{UTC: v.UTC, Bars: v.Bars, LegendVolume: v.LegendVolume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
-		HideMarketStatus: v.HideMarketStatus,
-		// The canvas's margins, and the compare's setting, which has no control here.
-		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels}
+		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels,
+		ExtendedHours: v.ExtendedHours, HideMarketStatus: v.HideMarketStatus}
 }
 
 // preview puts the values on a view, but the number of bars, which waits until the dialog closes.
@@ -108,6 +110,7 @@ type chartSettingsDialog struct {
 
 	zone         kit.Select    // Symbol: Timezone
 	bars         kit.TextField // Symbol: Bars to load per chart
+	extended     kit.Checkbox  // Symbol: Extended trading hours
 	legendVolume kit.Checkbox  // Status line: Volume
 	marketStatus kit.Checkbox  // Status line: Open market status
 	vert, horz   kit.Checkbox  // Canvas: the grid's lines
@@ -153,6 +156,7 @@ func (s *Shell) initChartSettings() {
 	d.bottom = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
 	d.legendVolume.Label = "Volume"
 	d.marketStatus.Label = "Open market status"
+	d.extended.Label = extendedName
 	d.vert.Label, d.horz.Label = "Vertical grid lines", "Horizontal grid lines"
 	d.dialog = kit.Dialog{
 		Title: settingsName, Width: settingsWidth, Margin: settingsMargin,
@@ -162,6 +166,8 @@ func (s *Shell) initChartSettings() {
 		// A higher section grows the card downwards, as TradingView's: its top stays where it opened.
 		KeepTop: true,
 		Body:    s.layoutChartSettings, Left: s.layoutTemplate,
+		// The sections' column stays while a long section scrolls, as TradingView's.
+		Pinned: s.layoutSettingsSections,
 		// No Default: Enter closes nothing on TradingView.
 		Foot:    []*kit.Button{&d.cancel, &d.ok},
 		OnClose: s.chartSettingsClosed,
@@ -204,6 +210,7 @@ func (d *chartSettingsDialog) show(sv settingsValues) {
 		d.zone.Value = zoneUTC
 	}
 	d.bars.SetText(strconv.Itoa(sv.Bars))
+	d.extended.Value = sv.ExtendedHours
 	d.legendVolume.Value = sv.LegendVolume
 	d.marketStatus.Value = !sv.HideMarketStatus
 	d.vert.Value, d.horz.Value = sv.VertGrid, sv.HorzGrid
@@ -268,6 +275,13 @@ func (s *Shell) chartSettingsClosed() {
 		return
 	}
 	d.previewing = false
+	defer func() {
+		for _, sec := range d.sections {
+			if sec.Closed != nil {
+				sec.Closed(s)
+			}
+		}
+	}()
 	if d.cancelled {
 		s.sync()
 		return
@@ -303,6 +317,12 @@ func (s *Shell) saveSettings(was, now settingsValues, extra map[string]json.RawM
 				st.Settings = &state.Settings{}
 			}
 			st.Settings.Bars = &now.Bars
+		}
+		if now.ExtendedHours != was.ExtendedHours {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			st.Settings.ExtendedHours = &now.ExtendedHours
 		}
 		if now != was {
 			base := settingsLookOf(st)
@@ -410,6 +430,9 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	if d.zone.Changed(gtx) {
 		d.draft.UTC, changed = d.zone.Value == zoneUTC, true
 	}
+	if d.extended.Changed(gtx) {
+		d.draft.ExtendedHours = d.extended.Value // nothing to preview: it waits for Ok
+	}
 	if d.legendVolume.Changed(gtx) {
 		d.draft.LegendVolume, changed = d.legendVolume.Value, true
 	}
@@ -496,25 +519,6 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	dp := gtx.Dp
 
-	// The sections, and under them where everything is saved.
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(min(dp(settingsTabs), width), 1<<20)}
-	at := op.Offset(image.Pt(0, dp(settingsTabsTop))).Push(gtx.Ops)
-	left := dp(settingsTabsTop) + d.tabs.Layout(lgtx, th).Size.Y
-	at.Pop()
-	if dir := s.cfg.DataDir; dir != "" {
-		if d.dirFor != dir {
-			d.dirFor, d.dirLine = dir, "Everything you save is in "+dir+"."
-		}
-		left += dp(settingsDirGap)
-		tgtx := lgtx
-		tgtx.Constraints.Max.X = max(0, lgtx.Constraints.Max.X-2*dp(settingsDirPad))
-		at := op.Offset(image.Pt(dp(settingsDirPad), left)).Push(gtx.Ops)
-		// The hints' text of TradingView's dialog: 13 sp in lines of 18.
-		left += th.Wrapped(tgtx, d.dirLine, kit.Body, th.Muted).Size.Y
-		at.Pop()
-	}
-
 	// The selected section.
 	x := min(dp(settingsPaneX), width)
 	p := chartSettingsPane{gtx: gtx, th: th, y: dp(settingsPanePad)}
@@ -530,6 +534,7 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		cg, row = p.begin("Bars to load per chart")
 		d.bars.Layout(cg, th, &s.focus)
 		p.end(row)
+		p.check(&d.extended)
 	case sectionStatus:
 		p.heading("INSTRUMENT")
 		p.check(&d.marketStatus) // before Volume, as in TradingView's list (measurements 23.7)
@@ -556,8 +561,36 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	pane.Pop()
-	right := p.y + dp(settingsPanePad)
-	return layout.Dimensions{Size: image.Pt(width, max(left, right))}
+	return layout.Dimensions{Size: image.Pt(width, p.y+dp(settingsPanePad))}
+}
+
+// layoutSettingsSections is the dialog's left column: the sections, and under them where everything is
+// saved. The dialog keeps it in place while the selected section scrolls (kit.Dialog's Pinned).
+func (s *Shell) layoutSettingsSections(gtx layout.Context) layout.Dimensions {
+	d, th := &s.chartSettings, s.th
+	if !d.dialog.IsOpen(&s.host) {
+		return layout.Dimensions{}
+	}
+	width := gtx.Constraints.Max.X
+	dp := gtx.Dp
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(min(dp(settingsTabs), width), 1<<20)}
+	at := op.Offset(image.Pt(0, dp(settingsTabsTop))).Push(gtx.Ops)
+	left := dp(settingsTabsTop) + d.tabs.Layout(lgtx, th).Size.Y
+	at.Pop()
+	if dir := s.cfg.DataDir; dir != "" {
+		if d.dirFor != dir {
+			d.dirFor, d.dirLine = dir, "Everything you save is in "+dir+"."
+		}
+		left += dp(settingsDirGap)
+		tgtx := lgtx
+		tgtx.Constraints.Max.X = max(0, lgtx.Constraints.Max.X-2*dp(settingsDirPad))
+		at := op.Offset(image.Pt(dp(settingsDirPad), left)).Push(gtx.Ops)
+		// The hints' text of TradingView's dialog: 13 sp in lines of 18.
+		left += th.Wrapped(tgtx, d.dirLine, kit.Body, th.Muted).Size.Y
+		at.Pop()
+	}
+	return layout.Dimensions{Size: image.Pt(min(dp(settingsTabs), width), left)}
 }
 
 // chartSettingsPane draws a section's rows one under the other, from y down.

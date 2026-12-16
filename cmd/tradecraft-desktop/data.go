@@ -89,6 +89,19 @@ func (p *providerData) Live(symbol, provider, tf string, out func(live.Update)) 
 	return &hubFeed{sub: sub, done: make(chan struct{})}
 }
 
+// LiveExtended is Live for a chart loaded with extended hours (shell.ExtendedLive): the hub asks for its last
+// bars with the pre- and post-market sessions, apart from the same symbol's charts without them.
+func (p *providerData) LiveExtended(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	h := p.hub.Load()
+	if h == nil {
+		return nil
+	}
+	sub := h.Subscribe(hub.Sub{Symbol: symbol, TF: tf, Provider: provider, Extended: true}, providers.PriorityLive, func(u hub.Update) {
+		out(liveUpdate(u))
+	})
+	return &hubFeed{sub: sub, done: make(chan struct{})}
+}
+
 // liveUpdate is the hub's update as a chart's feed says it. Gap goes with it: on an update without bars it
 // has the chart loaded again.
 func liveUpdate(u hub.Update) live.Update {

@@ -71,6 +71,8 @@ type view struct {
 	Bars        int
 	UTC         bool
 	Keep        bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
+	// ExtendedHours and Adjust are settings.extendedHours and settings.adjust (extended.go, adj.go).
+	ExtendedHours, Adjust bool
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
@@ -307,6 +309,8 @@ func viewOf(s *state.State, id string) view {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
 		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
+		v.ExtendedHours = st.ExtendedHours != nil && *st.ExtendedHours
+		v.Adjust = st.Adjust != nil && *st.Adjust
 	}
 	v.settingsLook, v.hasLookBase = settingsLookOf(s), true
 	v.applyPaneLook()
@@ -561,6 +565,7 @@ func (s *Shell) sync() {
 	})
 	s.leaveLayout()
 	s.tellAddress()
+	s.setBarsSettings(win)
 	oldTheme, first := s.slots[0].shown.Theme, !s.synced
 	s.grid = g
 	s.setSlots(g)
@@ -639,10 +644,13 @@ func (s *Shell) syncSlot(v view) {
 	switch {
 	case first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars:
 		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))
+	case s.asked.symbol == v.Symbol && s.asked.tf == v.TF && s.asked.opts != s.optsFor(v.Symbol, v.TF):
+		s.reloadForOpts() // extended hours or ADJ changed what its bars are (extended.go)
 	case v.UTC != old.UTC:
 		s.showZone()
 	}
 	s.syncCompares(old, first)
+	s.syncCompareOpts()
 }
 
 // showZone shows the chart in the time zone the view has now. The bars on screen get their times moved

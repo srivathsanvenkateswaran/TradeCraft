@@ -18,12 +18,12 @@ Tagged releases are built by [`.github/workflows/release.yml`](.github/workflows
 | `tradecraft-<version>-linux-x86_64.deb`, `.rpm`, `.pkg.tar.zst` | The desktop app as a package for Debian and Ubuntu, for Fedora, and for Arch. `aarch64` for an Arm machine. [Install on Linux](#install-on-linux) |
 | `tradecraft-<version>-linux-x86_64.AppImage` | The desktop app in one file for any other Linux |
 | `tradecraft-<version>-linux-x86_64.tar.gz` | The desktop app's files as `bin/` and `share/`, for the ArtCraft launcher or to unpack by hand |
-| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open |
+| `tradecraft-server-<version>-<os>-<arch>.tar.gz` or `.zip` | The server, with the browser versions (`/` and `/app`) inside it. Unpack it and run `tradecraft-server`; it prints the address to open. [Run it on a server or in Docker](#run-it-on-a-server-or-in-docker) |
 | `tradecraft-cli-<version>-<os>-<arch>.tar.gz` or `.zip` | The command line and the MCP server for AI agents ([docs/cli.md](docs/cli.md)) |
 | `build-info.json` | The version, the commit, the Go version, the page's hash and whether the packages are signed |
 | `SHA256SUMS.txt` | The SHA-256 of every other file of the release, `build-info.json` included |
 
-`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`. The Windows programs are not signed yet, so Windows warns before the first run. The Mac server and command-line programs are signed with the Developer ID and notarised only when the app is; otherwise they carry no signature of ours (the arm64 ones only the Go linker's own ad-hoc stamp, the x86_64 ones none), and a Mac blocks them the first time (see below).
+`<os>-<arch>` is `linux-x86_64`, `linux-aarch64`, `linux-armv7`, `macos-arm64`, `macos-x86_64`, `windows-x64` or `windows-arm64`. Linux archives are `.tar.gz`; macOS and Windows archives are `.zip`. Every archive holds one folder with the program, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`; a server archive has a `README.txt` too, and a Linux one the systemd unit `tradecraft-server.service`. A published release also has a Docker image, `ghcr.io/srivathsanvenkateswaran/tradecraft-server`. The Windows programs are not signed yet, so Windows warns before the first run. The Mac server and command-line programs are signed with the Developer ID and notarised only when the app is; otherwise they carry no signature of ours (the arm64 ones only the Go linker's own ad-hoc stamp, the x86_64 ones none), and a Mac blocks them the first time (see below).
 
 ### Install on a Mac
 
@@ -159,7 +159,7 @@ The window has TradingView's header, the drawing toolbar down its left edge, the
 - Settings opens a dialog with Inputs, Style and a timeframe for the indicator (daily RSI on a 1h chart, say). As on TradingView, a higher timeframe's value is on the bar that closes it and a line joins these values; take the tick from Wait for timeframe closes and the bars between hold the last value, and the newest bar shows the one that is still forming. A stock's day ends with the exchange's final price, the closing auction's where there is one (16:00 in New York, 13:00 on a half day, 15:40 on NSE), and its daily value is there about a minute later, or once the source's delay has passed, also when the source failed a refresh just before the close; in a year TradeCraft has no holidays for, and for futures, forex and crypto, it ends at midnight UTC. Historical Volatility counts its 365 periods per year as 52.14 on weekly and slower charts, as weeks; its second field has 365 for a person who wants the number as written. Every change shows on the chart while the dialog is open. Ok, Esc and a click outside keep the changes; Cancel puts back what the indicator had. Defaults › Reset settings returns the fields and the chart to the indicator's own values and leaves the dialog open. A colour button opens a palette of 80 colours. An input that takes a bar (Anchored VWAP) has "Pick on chart": click the bar to anchor it to.
 - An indicator's markers (arrows, circles and squares, with text if it gives any, as MA Cross does) and bar colours (RSI Candle Colours) are drawn on the chart; on the line-like types a marker sits at the close, and bar colours show on candles, hollow candles and bars only.
 - Visible Range, Session and Fixed Range volume profiles are drawn into the chart: the visible one follows what's on screen, the session one has a profile per session (day, week or month), and the fixed range one is anchored by clicking a bar. Each has a point of control and a value area.
-- The gear before the dot (or `⌘,` on a Mac) opens Settings, TradingView's dialog with the sections TradeCraft has settings for. Symbol has the time zone (UTC or the local time) and how many bars a chart loads (200 to 50,000); Status line has Volume, which puts the bar's volume at the end of the legend's price line (off at the start; the volume bars are the Volume indicator's); Canvas has the vertical and horizontal grid lines and the price scale's margins, 10% above and 8% below at the start as on TradingView, for the price pane and every indicator pane. Number fields have step buttons, and the arrow keys step them too; a typed number is taken when you leave the field or press Enter. The dialog floats over the window, which stays in use: every change shows on the chart while it is open, but the number of bars, which loads again when the dialog closes. Ok, Esc and the close button keep the changes; Cancel puts them back; Enter closes nothing. Template has Apply defaults, which puts every section back at once, Save as… for a chart template and the saved templates; an Apply to all box beside it copies the chart's settings to every chart of the layout when you press Ok (see [Templates](#templates)). The settings are the chart's own, as TradingView's: with several charts, the dialog edits the chart that was active when it opened, and the other charts keep theirs. The volume isn't there: as on TradingView it is an indicator, which its legend row hides or removes and the Indicators dialog brings back.
+- The gear before the dot (or `⌘,` on a Mac) opens Settings, TradingView's dialog with the sections TradeCraft has settings for, and after them TradeCraft's own [Data section](#settings--data) for data keys. The sections' column stays in place while a long section scrolls. Symbol has the time zone (UTC or the local time) and how many bars a chart loads (200 to 50,000); Status line has Volume, which puts the bar's volume at the end of the legend's price line (off at the start; the volume bars are the Volume indicator's); Canvas has the vertical and horizontal grid lines and the price scale's margins, 10% above and 8% below at the start as on TradingView, for the price pane and every indicator pane. Number fields have step buttons, and the arrow keys step them too; a typed number is taken when you leave the field or press Enter. The dialog floats over the window, which stays in use: every change shows on the chart while it is open, but the number of bars, which loads again when the dialog closes. Ok, Esc and the close button keep the changes; Cancel puts them back; Enter closes nothing. Template has Apply defaults, which puts every section back at once, Save as… for a chart template and the saved templates; an Apply to all box beside it copies the chart's settings to every chart of the layout when you press Ok (see [Templates](#templates)). The settings are the chart's own, as TradingView's: with several charts, the dialog edits the chart that was active when it opened, and the other charts keep theirs. The volume isn't there: as on TradingView it is an indicator, which its legend row hides or removes and the Indicators dialog brings back.
 - The dot at the right end says whether the data sources answer; hover it for the list.
 - Under the chart is TradingView's bottom bar. Its tabs 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y and All show that range on the interval TradingView uses for it, and the tab stays marked until the chart is moved; tabs that the symbol's history can't fill are hidden once the data source has said where the history starts, and All goes to an interval that fits it. In a narrow window the tabs give way to one Date Range button with a menu of the same ranges. The clock at the right shows the chart's time, and a click on it picks UTC or the local time. A new install starts in UTC, as a new chart on TradingView does; a data folder that already has charts and no zone saved keeps the local time, as it showed before and as the browser version shows it. Either way the app writes the zone into `state.json` at its first save, so both versions show the same from then on. The chart follows a daylight saving change by itself; a time zone changed in System Settings needs a restart.
 - Go to, the calendar button after the tabs or `⌥G` (Alt+G on Windows), opens TradingView's dialog: a date as `YYYY-MM-DD`, a time for bars shorter than a day, and a calendar that also shows a year's months and twenty years to pick from. `Go to` or Enter puts that date's bar in the middle of the chart and keeps the zoom. The date and time are read in the chart's time zone. A day the market was closed goes to the next bar, a day after the last bar to the last one, and a date older than the bars on screen loads older bars first (up to 50,000 on the interval); a date before the symbol's first bar goes to the first bar. The tab `Custom range` takes two dates and shows the bars between them. In a narrow window the button is the last row of the `Date Range` menu.
@@ -323,6 +323,32 @@ The main menu's Launch at login switch registers the program that is running. On
 Proxy… in the main menu opens a dialog with one field, for `http://host:8080`, `https://host` or `socks5://user:password@host:1080`. Ok applies it at once, with no restart, and an empty field goes back to a direct connection. A URL that isn't one of those three with a host is refused under the field. The proxy carries every request and socket the app makes: prices, the live feeds, Deriv's socket and the alert webhooks. Without one, the `HTTPS_PROXY` and `HTTP_PROXY` variables apply as they do for the browser version. A proxy that doesn't answer makes a load fail with a message that names it. The URL is saved in `desktop.json` in the data folder without its password, which is kept with your data keys, in the operating system's credential store or in `data/secrets.json` (see [Where keys are kept](#where-keys-are-kept)). The dialog shows the URL without it and says that one is saved; Ok with the same address keeps it, and another scheme, user, host or port, or an empty field, removes it. A password that an earlier version left in `desktop.json` is used at once and moved after the window has opened. A saved one that a locked keychain holds back is used when you unlock it; until then the proxy is asked without it. While the keychain is locked, Ok changes nothing and asks you to unlock it and press Ok again. If the store refuses it, it stays there and the window says so.
 
 Where TradingView Desktop keeps these three hasn't been measured on screen yet, so the rows' places are TradeCraft's own for now ([measurements 22.1](docs/superpowers/specs/tradingview-ui-measurements.md)).
+
+### Extended hours and ADJ
+
+Settings › Symbol has **Extended trading hours**. With it on, a US stock's charts of bars within the day also load the pre-market (04:00 to 09:30 New York) and post-market (16:00 to 20:00) sessions, from Yahoo, or from Alpaca or Massive with your key, and those bars have a shaded background. Crypto, forex, futures and daily charts are not changed by it. The live feed keeps such a chart up to date outside the regular session too. It is `settings.extendedHours`, taken when you press Ok; `/api/candles` takes `eth=1` for the same.
+
+**ADJ**, at the right end of the bottom bar, adjusts prices for dividends, as TradingView's "Adjust data for dividends" does: each bar before a dividend's ex-date is scaled by (close − dividend) / close of the day before it (`settings.adjust`). It applies to daily, weekly and monthly charts of US and Indian stocks, to their compares and to older bars loaded later. On other symbols the button is greyed out and its tooltip says why; TradingView hides it there. In replay the bars keep today's adjustment. A chart whose dividends can't be loaded while ADJ is on says so instead of showing unadjusted prices.
+
+None of this was checked against real answers from Yahoo, Alpaca or Massive yet.
+
+### Settings › Data
+
+The Settings dialog ends with a Data section, TradeCraft's own, in the desktop app and in the page at `/app`. It lists every data source that takes a key, grouped as US stocks, India, Forex, Crypto, and Fundamentals and economics. Each row says what the key adds and how the key is doing: Works, Not set, Refused, Expired, Resting until a time, or Not tested.
+
+- **Adding a key.** Type it into the row's fields and press Save (or Enter). What you type shows as dots and can't be copied out of the field. TradeCraft stores the key, asks the provider once whether it works, and the row shows the answer; the field then shows the key masked, its first two and last four characters at most. Typing into a field of a key that is set and pressing Save replaces that field only. Get a free key opens the provider's sign-up page.
+- **Test** asks the provider again. When the provider can't be reached, the row says that it didn't answer and that the key is saved; it doesn't call the key wrong. Test it again later.
+- **Remove** asks first, then deletes the key and the data it fetched.
+- **Quota.** A row shows how much of the day's or the month's allowance is used, such as "312 of 1,000 today". A provider that counts per key says that another TradeCraft on the same key shares the limits.
+- **Upstox** shows the redirect address to register in your Upstox app. Log in opens Upstox's page in your browser; the row waits, and says "Logged in until" with the time once the login is back. If the browser ends on a page that doesn't load, as it does when TradeCraft runs on another machine than the browser, paste that page's address into the row's field and press Finish login. **Angel One** takes the six digits of the day from your authenticator app; they are sent once and not kept.
+- **SEC EDGAR** has one field, a contact for the SEC, which asks every program to name one. It goes to the SEC only and into no log; without it the SEC isn't asked.
+- **Terms.** Keys for personal use say so. FRED's row carries its notice ("This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.") and CoinGecko's row "Data provided by CoinGecko", which also shows, with a link, wherever CoinGecko's figures do.
+- **Stored history** sets how many GB of bars are kept on your computer (2 at the start, `settings.barStoreGB`); it is taken when you press Ok.
+- **Network** has the pairing code with the time it ends and the browsers that are paired, each with when it was last seen and a Revoke button. While any is paired it warns that showing other people data from personal-use keys or bars downloaded from Binance Vision may break those providers' terms; TradeCraft doesn't block it. The desktop app answers its own machine only and says so there: other machines reach TradeCraft through `bin/tradecraft -host 0.0.0.0` on the same data folder (see [Open it from another machine](#open-it-from-another-machine)), and the browsers paired that way are listed in the app.
+- **Keys are typed only on the machine TradeCraft runs on:** in the desktop app, or in a page opened there. A browser on another machine sees the same rows with the keys masked and has no field and no button to change one, and the server refuses it anyway.
+- A key set by a `TC_KEY_…` variable or in `data/feeds.json` is shown masked with where it comes from, and is changed there.
+
+Every tab's Settings reads the same keys: a change made in one tab of the desktop app shows in another tab's Data section at once when it is open there, and otherwise when it is opened.
 
 ### Watchlist
 
@@ -506,7 +532,7 @@ bin/tradecraft keys test finnhub    # try it again
 bin/tradecraft keys remove finnhub  # delete the key and the data it fetched
 ```
 
-`bin/tradecraft-cli keys` is the same. A key is never an argument, where the shell's history and the list of processes would have it: `set` asks for it, or reads it from standard input when that isn't a terminal. With TradeCraft running on the data folder, the key goes to it and the next request uses it, without a restart. A settings screen for this comes later in stage 4.
+`bin/tradecraft-cli keys` is the same. A key is never an argument, where the shell's history and the list of processes would have it: `set` asks for it, or reads it from standard input when that isn't a terminal. With TradeCraft running on the data folder, the key goes to it and the next request uses it, without a restart. The same can be done on screen, in [Settings › Data](#settings--data) of the desktop app and of the page at `/app` opened on the machine TradeCraft runs on.
 
 - **Alpaca:** sign up at alpaca.markets and generate an API key pair in your dashboard (a paper trading account's keys read market data too). TradeCraft only reads prices with it. `keys set` also asks for the feed: `iex` on the free plan, `sip` on the paid one.
 - **Massive (Polygon):** on the free plan answer `stocks-basic` when it asks for the plan.
@@ -518,7 +544,7 @@ bin/tradecraft keys remove finnhub  # delete the key and the data it fetched
 
 In the operating system's credential store: the login keychain on macOS, the Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux. Where there is none, as on most servers and in containers, they are in `data/secrets.json`, readable by your user only; `keys set` says where the key went, and `keys list` where each one is. `TC_KEY_STORE=file` uses the file everywhere. The store's items belong to the data folder's path, so after moving the folder the keys have to be entered again.
 
-**Who can change them:** the machine TradeCraft runs on counts as the host, and that is everybody with an account on it. Another user of the machine can open `http://localhost:3777`, put a key in place of yours, remove it, log in to Upstox and read your Upstox app's API key in the login page's address. The other keys show masked there. Don't keep keys in a TradeCraft on a machine you share with people you don't trust. `tradecraft keys` sends a key only to the program that holds the data folder's lock, at the address it recorded there, never to whatever answers on TradeCraft's port.
+**Who can change them:** the machine TradeCraft runs on counts as the host, and that is everybody with an account on it, and so is a browser paired with the host code (`-host-pairing`, Docker's default). Another user of the machine can open `http://localhost:3777`, put a key in place of yours, remove it, log in to Upstox and read your Upstox app's API key in the login page's address. The other keys show masked there. Don't keep keys in a TradeCraft on a machine you share with people you don't trust. `tradecraft keys` sends a key only to the program that holds the data folder's lock, at the address it recorded there, never to whatever answers on TradeCraft's port.
 
 On macOS any program that runs as you can read the keys without being asked, because they are stored through the system's `security` tool. That protects them as well as a file only you can read does, with the keychain's encryption on the disk.
 
@@ -627,13 +653,13 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 
 `bin/tradecraft -host 0.0.0.0` makes TradeCraft answer other machines on your network as well. A browser on another machine has to be paired first: until then it gets a "Pair this browser" page and nothing else, not the charts, the API, the alerts or the event stream.
 
-- **Keys stay on the host.** A paired browser sees which data keys are set, masked, and can't enter, remove or log in with one: the key would cross the network in clear text. Use `tradecraft keys` on the machine TradeCraft runs on, or a browser there.
-- **The code.** TradeCraft prints it in the terminal where it runs (`Pair:  ABCD-EFGH  (until 14:05)`), shows it at `http://localhost:3777/pair` on that machine, and `tradecraft-cli pairing` prints it too. Type it on the other machine's pairing page. A code pairs one browser and lasts 15 minutes; a new one is printed whenever one is needed, and a restart makes a new one.
+- **Keys stay on the host.** A paired browser sees which data keys are set, masked, and can't enter, remove or log in with one: the key would cross the network in clear text. Use `tradecraft keys` on the machine TradeCraft runs on, or Settings › Data in the desktop app or in a browser there.
+- **The code.** TradeCraft prints it in the terminal where it runs (`Pair:  ABCD-EFGH  (until 14:05)`), shows it at `http://localhost:3777/pair` on that machine and in Settings › Data › Network of a page opened there, and `tradecraft-cli pairing` prints it too. Type it on the other machine's pairing page. A code pairs one browser and lasts 15 minutes; a new one is printed whenever one is needed, and a restart makes a new one.
 - **Wrong codes.** Five wrong codes from one address (one IPv6 /64) pause that address for 10 minutes. Twenty wrong codes from anywhere within 10 minutes pause pairing for everyone for 10 minutes and replace the code. The host's `/pair` page shows a pause and has a Resume pairing button; `tradecraft-cli pairing resume` does the same. Behind a reverse proxy every visitor has the proxy's address, so one of them can pause pairing for all, and Resume is the way out.
 - **After pairing.** The browser gets a cookie that its scripts can't read and other websites can't make it send. It stays paired after a restart, for at most 400 days and until it goes 90 days without a visit; then it pairs again. TradeCraft keeps only a hash of the cookie, in `pairing.json` in the data folder. A browser that pairs over HTTPS, through a proxy that does TLS, gets a cookie that it sends over HTTPS only; one that was paired before this came has to unpair and pair again for that.
-- **Unpairing.** Revoke a browser on `http://localhost:3777/pair` on the host, or with `tradecraft-cli pairing revoke <id>` (or `all`). Its open pages stop getting answers at once. A paired browser can also unpair itself on its own `/pair` page.
-- **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so it never shows a code. On the host, open `http://localhost:3777`: the same machine opened by its network address (`http://192.168.1.5:3777`) asks to pair, because that connection doesn't come over loopback and the server can't tell it from another machine's. In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other and the code is in `docker logs`. The name must be spelled `localhost`, `127.0.0.1` or `[::1]`: `LOCALHOST` or `localhost.` gets 403.
-- **Host only.** These are for the machine TradeCraft runs on, not for paired browsers:
+- **Unpairing.** Revoke a browser on `http://localhost:3777/pair` on the host, in Settings › Data › Network there or in the desktop app, or with `tradecraft-cli pairing revoke <id>` (or `all`). Its open pages stop getting answers at once. A paired browser can also unpair itself on its own `/pair` page.
+- **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so the code in its Settings › Data is of use only behind a proxy on that machine. On the host, open `http://localhost:3777`: the same machine opened by its network address (`http://192.168.1.5:3777`) asks to pair, because that connection doesn't come over loopback and the server can't tell it from another machine's. In Docker the host's own browser comes through Docker's network, not over loopback, so it pairs too: with the host code, which makes it the host (see [Run it on a server or in Docker](#run-it-on-a-server-or-in-docker)). The name must be spelled `localhost`, `127.0.0.1` or `[::1]`: `LOCALHOST` or `localhost.` gets 403.
+- **Host only.** These are for the machine TradeCraft runs on, and for a browser paired with the host code, not for other paired browsers:
   - stopping the server, and the list of paired browsers;
   - entering, removing or logging in with data keys;
   - adding or deleting custom indicators, and importing a signal file, which becomes one. A custom indicator is code that the host's own page runs;
@@ -648,6 +674,76 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 
 Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` with `GatewayPorts`, `kubectl port-forward --address 0.0.0.0`, Windows `netsh portproxy`, `tailscale serve --tcp`. It adds no header and passes on whatever Host the visitor sends, so everyone who reaches it counts as the host, with no pairing, the pairing code and the right to stop the server. Use `-host 0.0.0.0` or an HTTP proxy instead.
 
+## Run it on a server or in Docker
+
+The `tradecraft-server` archive of a release is the server alone, for a Raspberry Pi, a home server or a VPS: unpack it and run `./tradecraft-server`, then open `http://localhost:3777/app` (`/` is the classic version). `./tradecraft-server -host 0.0.0.0` answers other machines, each browser once it is paired (see [Open it from another machine](#open-it-from-another-machine)). The archive's `README.txt` says the same in short.
+
+A home machine is the better place: a cloud server's address is often refused or limited by the sources that need no key, and the keys you enter live on that server.
+
+### The host code
+
+Only the host may enter keys, change custom indicators, pair and revoke browsers and stop the server, and the host is a browser on the same computer that opens `http://localhost:3777`. A browser that can't, because the server runs in a container or a VM, or you reach the computer over a remote desktop that has its own network, can become the host with the host code. Start the server with `-host-pairing` (or `TC_HOST_PAIRING=1`; the Docker image and the systemd unit have it on) and it prints, under the pairing code:
+
+```
+  Host:  open http://localhost:3777/pair on this computer and type ABCD-EFGH-JKMN-PQRS  (until 14:05)
+         It pairs that browser as this computer's own: keys, indicators, pairing others.
+```
+
+The browser that types it on `/pair` is paired as the host, wherever it connects from. No address counts as the host: in Docker the host's browser, other containers and, with the port open to the network, other machines all arrive from Docker's gateway, so only the code tells them apart. The host code:
+
+- is printed in the server's terminal or log, shown on the host's own `/pair` page, and printed by `tradecraft-server pairing host-code` run on the host (in Docker, `docker exec`), and nowhere else;
+- pairs one browser and lasts 15 minutes. It is 16 characters, too many to guess, so the pauses after wrong codes don't stop it: someone who keeps typing wrong codes can hold up the ordinary code, but not you;
+- is printed at start while no host browser is paired: at the first start, and after every host browser was revoked or went 90 days unseen. A new one comes from `tradecraft-server pairing host-code`, the Make a host code button on the host's `/pair` page, or a restart.
+
+A host browser is marked Host in the list of paired browsers, and revoking it there, or with `tradecraft-server pairing revoke <id>`, ends its rights at once, open pages included. It stays the host after a restart with `-host-pairing`; without `-host-pairing` it is an ordinary paired browser. Whoever reads the server's log can make themselves the host, so keep the log to yourself.
+
+A host browser holds its pairing in a cookie for `localhost`, and browsers send a `localhost` cookie to every port there. Another web service you open at `http://localhost:<other port>` receives it and could use it as the host. Open only services you trust on `localhost` in that browser, or use TradeCraft as the host under another name (a `-host-name` such as `tradecraft.localhost`, which gets its own cookie).
+
+### As a service on Linux
+
+The Linux archives carry `tradecraft-server.service`. It runs the server as the system user `tradecraft`, with its data in `/var/lib/tradecraft`, on every interface and with `-host-pairing`, and with the rest of the file system read-only to it. From the unpacked folder:
+
+```bash
+sudo useradd --system --home-dir /var/lib/tradecraft --shell /usr/sbin/nologin tradecraft
+sudo install -m 755 tradecraft-server /usr/local/bin/
+sudo cp tradecraft-server.service /etc/systemd/system/
+sudo systemctl enable --now tradecraft-server
+sudo journalctl -u tradecraft-server    # the pairing code and the host code
+```
+
+Members of the `adm` and `systemd-journal` groups can read the journal, and with it the host code; on a Raspberry Pi the first user is in `adm`. The unit answers on every interface: on a server with a public address that means the whole internet, so put a firewall or a VPN in front of it there. To upgrade, put the new `tradecraft-server` in `/usr/local/bin` the same way and run `sudo systemctl restart tradecraft-server`. Back up `/var/lib/tradecraft` while the service is stopped; it holds your keys in `data/secrets.json`, so keep the backup as private as the folder.
+
+Keys go in with `sudo -u tradecraft env TRADECRAFT_ROOT=/var/lib/tradecraft /usr/local/bin/tradecraft-server keys set finnhub`, and a new host code comes from the same with `pairing host-code`.
+
+### In Docker
+
+The image is `ghcr.io/srivathsanvenkateswaran/tradecraft-server`, for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a Raspberry Pi 2 or newer), tagged with each release's version, and `latest` for the highest version that isn't a pre-release. It holds the release's own `tradecraft-server` on a distroless base, with no shell, and runs as user 65532. Save this as `compose.yaml` (it is [build/release/docker/compose.yaml](build/release/docker/compose.yaml)):
+
+```yaml
+services:
+  tradecraft:
+    image: ghcr.io/srivathsanvenkateswaran/tradecraft-server:latest
+    ports:
+      - "127.0.0.1:3777:3777"  # this computer only; compose.network.yaml opens it to your network
+    volumes:
+      - tradecraft:/tradecraft
+    restart: unless-stopped
+volumes:
+  tradecraft:
+```
+
+`image` is the server, `ports` publishes its port 3777 on this computer's loopback only, the `tradecraft` volume holds everything it keeps, and `restart` starts it again after a crash or a reboot. Run `docker compose up -d`, then `docker compose logs` for the host code, and type it at `http://localhost:3777/pair`. That browser is the host from then on. `docker compose exec tradecraft tradecraft-server pairing host-code` prints a new one, and `docker compose ps` shows the health check's verdict.
+
+For the other machines on your network, use [build/release/docker/compose.network.yaml](build/release/docker/compose.network.yaml) instead (`docker compose -f compose.network.yaml up -d`). It publishes the port on every interface and sets `TC_HOST_NAME` to the name or address other machines type for this computer, such as `pi.local` or `192.168.1.5`; any other name gets 403. Each browser there pairs with the ordinary code from `docker compose logs`, and can't enter keys. Every interface means the pairing page, over plain HTTP, is open to whatever reaches this computer: on a server with a public address, the internet. Docker publishes ports past ufw and firewalld, whose rules don't apply to them, so use the network file only where your router or the provider's firewall keeps others out, or behind a VPN.
+
+The volume is `/tradecraft` in the container: `data/` (charts, alerts, `pairing.json`, the bar cache) and `custom/` (your indicators). There is no credential store in a container, so keys are kept in `data/secrets.json`, readable by user 65532 only: enter them in the host browser's Settings › Data, or with `docker compose exec tradecraft tradecraft-server keys set finnhub`. `TC_KEY_<SOURCE>_<FIELD>` variables under `environment:` set them too and win over stored ones. A folder of yours mounted at `/tradecraft` instead of the volume has to belong to 65532 (`sudo chown -R 65532:65532 <folder>`).
+
+**Upgrades.** `docker compose pull && docker compose up -d` moves to the newest `latest`; the volume stays. To choose when you upgrade, put a version in `image:` instead (`tradecraft-server:0.2.0`) and change it when you want the next one. A version doesn't go back to an older one on its own: `latest` only ever moves to a higher release.
+
+**Backups.** Everything is in the volume. With the container stopped, `docker run --rm -v <project>_tradecraft:/v:ro -v "$PWD":/out busybox tar -czf /out/tradecraft-backup.tar.gz -C /v .` writes it to the current folder (`docker volume ls` names the volume). The backup holds `data/secrets.json`, your keys, so keep it as private as the volume.
+
+Each image is attested when it is pushed, by the `publish` workflow, from the release's own archives: `gh attestation verify oci://ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version> --repo srivathsanvenkateswaran/TradeCraft` checks that it was built here.
+
 ## Commands
 
 | Command | What it does |
@@ -657,6 +753,10 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `bin/tradecraft` | Start without opening a browser (`-open` opens it) |
 | `bin/tradecraft -port 4000` | Start on another port (`PORT=4000` works too) |
 | `bin/tradecraft -host 0.0.0.0` | Let other devices on your network open it, each browser once it is paired with the code the server prints (see Open it from another machine) |
+| `bin/tradecraft -host 0.0.0.0 -host-pairing` | Also print a host code, which pairs this computer's own browser as the host when it can't use `localhost`, as in Docker (`TC_HOST_PAIRING=1` too; see [The host code](#the-host-code)) |
+| `bin/tradecraft -host-name pi.local` | Answer to another name too (`TC_HOST_NAME=pi.local`) |
+| `bin/tradecraft pairing`, `pairing host-code`, `pairing revoke <id>` | The codes and the paired browsers of the server running on this data folder |
+| `bin/tradecraft health` | Exit 0 when the server on this data folder answers; the Docker image's health check |
 | `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload, and the page at `/app` from `internal/webapp/dist`, so a rebuilt one shows without building the server again |
 | `go generate ./internal/webapp` | Build the app as a WebAssembly page for `/app`, and print its size |
 | `go run ./build/webbench` | Serve the page with 50,000 bars to measure it in a browser ([`docs/web-perf.md`](docs/web-perf.md)) |
@@ -766,7 +866,7 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - A proxy change reaches new requests at once, but a live socket that is already open keeps its old route until it reconnects, and when it fails the message doesn't name the proxy.
 - Live prices come from Binance's streams and from polling. The streams of your own keys (Alpaca, Finnhub, OANDA, Upstox, Angel One) aren't opened yet: a chart on one of those is polled, every 10 seconds. The watchlist still asks for its prices every 5 seconds.
 - A page whose connection to the app is down shows no new prices until it is back; it doesn't poll meanwhile. A page that opened Binance's stream itself, because the app couldn't, keeps that stream for as long as the chart is open, also after the app can reach Binance again.
-- The desktop app (preview) is missing what today's browser version has: the More button of the selected drawing's toolbar, the drawing toolbar's favourites and the object tree, replay trading, alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has three sections: Symbol, Status line and Canvas.
+- The desktop app (preview) is missing what today's browser version has: the More button of the selected drawing's toolbar, the drawing toolbar's favourites and the object tree, replay trading, alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has TradingView's Symbol, Status line and Canvas sections and TradeCraft's own Data, not yet Scales and lines, Trading, Alerts or Events.
 
 ## Licence and credits
 

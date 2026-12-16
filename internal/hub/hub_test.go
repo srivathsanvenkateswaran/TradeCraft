@@ -69,7 +69,7 @@ func TestAStreamOpensWithTheLastBars(t *testing.T) {
 			if u.Gap {
 				t.Errorf("%+v says Gap, and nothing was missed", u)
 			}
-			if u.Sub != (Sub{"BINANCE:BTCUSDT", "1m", "Binance", "bars"}) {
+			if u.Sub != (Sub{Symbol: "BINANCE:BTCUSDT", TF: "1m", Provider: "Binance", Kind: "bars"}) {
 				t.Errorf("an update names %+v", u.Sub)
 			}
 		}

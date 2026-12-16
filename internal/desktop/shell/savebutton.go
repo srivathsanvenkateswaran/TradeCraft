@@ -59,8 +59,9 @@ const (
 type saveButton struct {
 	save, more kit.Area
 	menu       kit.Menu
-	acts       []func() // what each of the menu's items does, nil for a line, a header or the switch
-	autosave   int      // the switch's item
+	acts       []func()  // what each of the menu's items does, nil for a line, a header or the switch
+	woven      wovenMenu // the rows with the registered ones, for a registered switch row's toggle
+	autosave   int       // the switch's item
 }
 
 // initSaveButton adds Save and Manage layouts to the header, after Layout setup, and ⌘S and "." to the
@@ -232,6 +233,7 @@ func (s *Shell) layoutsMenuItems() ([]kit.MenuItem, []func(), int) {
 		b.add("", order, group, it, acts[i])
 	}
 	w := s.weave(MenuLayouts, s.chartCtx(), &b, false)
+	s.book.woven = w
 	return w.items, w.acts, w.at[1]
 }
 
@@ -279,6 +281,7 @@ func (s *Shell) toggleLayoutsMenu() {
 		return
 	}
 	b.menu.Items, b.acts, b.autosave = s.layoutsMenuItems()
+	b.woven = s.book.woven
 	b.menu.Open(&s.host, &b.more.Button)
 }
 
@@ -294,6 +297,8 @@ func (s *Shell) layoutsMenuEvents(gtx layout.Context) {
 			on := !b.menu.Items[i].On
 			b.menu.Items[i].On = on
 			s.setAutosave(on)
+		} else {
+			b.woven.toggle(i, b.menu.Items) // a registered switch row
 		}
 	}
 	if i, ok := b.menu.Picked(gtx); ok && i < len(b.acts) && b.acts[i] != nil {

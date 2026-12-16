@@ -124,7 +124,11 @@ func (s *Shell) openRailPage(id string) {
 // setSidePage makes id the side panel's page and remembers it. The watchlist is remembered as no page.
 func (s *Shell) setSidePage(id string) {
 	sd := &s.side
+	was := s.sidePage()
 	sd.page = id
+	if now := s.sidePage(); s.side.laid > 0 {
+		s.retold(was.ID, was.Hidden, now.ID, now.Hidden)
+	}
 	kept := id
 	if id == watchlistPage {
 		kept = ""
@@ -285,6 +289,22 @@ func (s *Shell) layoutPage(gtx layout.Context, size image.Point, head, body func
 	defer clip.Rect{Max: rest}.Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(rest)
 	body(s, gtx)
+}
+
+// retold is for a page or a tab that takes another's place while the shell's tab is hidden: the one that
+// goes is told that it isn't hidden any more, as it isn't the open one, and the one that comes that it is.
+// A page's subscriptions are the shell's (addShellInit with onClose): Hidden is where it stops and starts
+// asking, and it gets no other word of being replaced.
+func (s *Shell) retold(was string, wasHidden func(*Shell, bool), now string, nowHidden func(*Shell, bool)) {
+	if !s.Hidden() || was == now {
+		return
+	}
+	if was != "" && wasHidden != nil {
+		wasHidden(s, false)
+	}
+	if now != "" && nowHidden != nil {
+		nowHidden(s, true)
+	}
 }
 
 // tellPanels tells the open side page, the open overlay page and the open bottom tab that the shell's tab

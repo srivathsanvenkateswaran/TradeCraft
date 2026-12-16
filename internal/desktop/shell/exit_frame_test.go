@@ -3,37 +3,53 @@ package shell
 import (
 	"image"
 	"slices"
+	"strings"
 	"testing"
+
+	"tradecraft/internal/desktop/pages"
 )
 
-// The exit check of the frame (stage 4, PR 7). The frame shows nothing by itself: the tables hold only
-// what stage 3 had, registered by its own files, and a window on them is stage 3's. Each later pull request
-// adds its rows in its own files, and its own exit check in a file beside this one.
+// The exit check of the frame (stage 4, PR 7). The frame shows nothing by itself: what it registers is what
+// stage 3 had, and a window on that is stage 3's. Each later pull request adds its rows in its own files and
+// its own exit check in a file beside this one; nothing here has to change for them.
 func TestExitFrame(t *testing.T) {
-	ids := func(rows []regRow[railPage]) (out []string) {
-		for _, r := range rows {
-			out = append(out, r.id)
+	// What this pull request and stage 3 registered themselves is there. What later pull requests add is
+	// theirs to check, each in its own exit check beside this one: this test doesn't list the tables.
+	own := func(file string) bool {
+		return strings.Contains(file, "/rail.go:") || strings.Contains(file, "/pickersources.go:")
+	}
+	var pagesHere, sourcesHere []string
+	for _, r := range railPages.rows {
+		if own(r.file) {
+			pagesHere = append(pagesHere, r.id)
 		}
-		return out
 	}
-	// The pages and tabs that are registered are listed here by the pull request that adds them.
-	if got, want := ids(railPages.rows), []string{"watchlist"}; !slices.Equal(got, want) {
-		t.Errorf("the rail's pages are %v, want %v", got, want)
-	}
-	if n := len(bottomTabs.rows); n != 0 {
-		t.Errorf("%d bottom-panel tabs are registered", n)
-	}
-	var sources []string
 	for _, r := range pickerSources.rows {
-		sources = append(sources, r.id)
+		if own(r.file) {
+			sourcesHere = append(sourcesHere, r.id)
+		}
 	}
-	if want := []string{"scripts", "technicals"}; !slices.Equal(sources, want) {
-		t.Errorf("the Indicators dialog's sources are %v, want %v", sources, want)
+	if !slices.Equal(pagesHere, []string{"watchlist"}) || !slices.Equal(sourcesHere, []string{"scripts", "technicals"}) {
+		t.Errorf("the frame's own rows are the pages %v and the sources %v", pagesHere, sourcesHere)
 	}
 	if len(registryConflicts) != 0 {
-		t.Errorf("registered twice: %v", registryConflicts)
+		t.Errorf("registered twice:\n%s", strings.Join(registryConflicts, "\n"))
+	}
+	if len(pages.Conflicts) != 0 {
+		t.Errorf("page kinds registered twice for %v", pages.Conflicts)
 	}
 
+	// With the tables as the frame left them, a window is stage 3's: the rail has its one button, there is
+	// no bottom panel and no overlay, and nothing was written for any of it. Rows that later files
+	// registered are taken out for this part, so that it stays a check of the frame.
+	wasPages, wasTabs, wasInits := railPages.rows, bottomTabs.rows, shellInits
+	railPages.rows, bottomTabs.rows, shellInits = nil, nil, nil
+	for _, r := range wasPages {
+		if own(r.file) {
+			railPages.rows = append(railPages.rows, r)
+		}
+	}
+	t.Cleanup(func() { railPages.rows, bottomTabs.rows, shellInits = wasPages, wasTabs, wasInits })
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Frame()
@@ -45,16 +61,14 @@ func TestExitFrame(t *testing.T) {
 	if len(ts.side.buttons) != 1 || ts.bottomOpen() != "" || !ts.watchShown() {
 		t.Errorf("the window has %d rail buttons, the bottom panel on %q, the watchlist %v", len(ts.side.buttons), ts.bottomOpen(), ts.watchShown())
 	}
-	if !ts.headerItemRect("trade").Empty() || len(ts.header.shownItems(afterSettings)) != 0 {
+	if len(ts.header.shownItems(afterSettings)) != 0 {
 		t.Error("the header has something right of Settings")
 	}
-	// A watchlist row's right-click menu and the bottom panel open on nothing.
 	ts.openBottom("tester")
 	ts.w.Frame()
 	if !ts.regions.panel.Empty() {
 		t.Error("a tab nobody registered opened the bottom panel")
 	}
-	// Nothing was written for any of it.
 	ts.Close()
 	if b, n := ts.mem.saved(); n != 0 && len(b) > 2 {
 		t.Errorf("the preferences were written: %s", b)

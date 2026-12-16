@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"math"
 	"sync"
 	"syscall/js"
 	"time"
@@ -136,10 +138,14 @@ func (n *pageNotifier) play(p shell.Notification) {
 		n.audio = ctor.New()
 	}
 	buf := n.audio.Call("createBuffer", 1, len(pcm), sounds.Rate)
-	data := buf.Call("getChannelData", 0)
+	// The samples go over in one copy: a call for each would be over a million for a minute's sound.
+	raw := make([]byte, 4*len(pcm))
 	for i, v := range pcm {
-		data.SetIndex(i, float64(v)/32768)
+		binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(float32(v)/32768))
 	}
+	bytes := js.Global().Get("Uint8Array").New(len(raw))
+	js.CopyBytesToJS(bytes, raw)
+	buf.Call("copyToChannel", js.Global().Get("Float32Array").New(bytes.Get("buffer")), 0)
 	src := n.audio.Call("createBufferSource")
 	src.Set("buffer", buf)
 	src.Call("connect", n.audio.Get("destination"))

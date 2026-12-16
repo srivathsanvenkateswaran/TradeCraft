@@ -51,6 +51,9 @@ type Sub struct {
 	// load.
 	Provider string
 	Kind     string // "bars" (klines or polled bars), also when empty; "trades" (stage 8) has no upstream yet
+	// Extended is for a chart loaded with the pre- and post-market sessions (series.WithExtended): its last
+	// bars are asked for with them, apart from those of a chart of the same symbol and interval without.
+	Extended bool
 }
 
 // Update is what a subscriber gets.
@@ -374,7 +377,7 @@ func (h *Hub) watch(e *entry) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, providers.PriorityBackfill)), pingWait)
-		ch, err := h.opts.Candles(ctx, e.sub.Symbol, e.sub.TF, pollBars)
+		ch, err := h.opts.Candles(withSessions(ctx, e.sub.Extended), e.sub.Symbol, e.sub.TF, pollBars)
 		cancel()
 		h.mu.Lock()
 		if e.dead || e.state != live.Streaming || e.epoch != epoch || e.last != last {
@@ -600,7 +603,7 @@ func (h *Hub) repair(e *entry, prio providers.Priority) {
 	var err error
 	for try := 1; ; try++ {
 		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, prio)), pingWait)
-		ch, err = h.opts.Candles(ctx, e.sub.Symbol, e.sub.TF, pollBars)
+		ch, err = h.opts.Candles(withSessions(ctx, e.sub.Extended), e.sub.Symbol, e.sub.TF, pollBars)
 		cancel()
 		if err == nil && len(ch.Candles) > 0 || try >= repairTries {
 			break

@@ -45,10 +45,13 @@ type TextField struct {
 	// Suffix is drawn at the field's right end after the text, which keeps clear of it: the "%" of the colour
 	// popup's opacity, in a padding of 14 dp (measurements 30.3).
 	Suffix  string
-	Numeric bool    // takes digits, one sign before them and one decimal point
-	Whole   bool    // a Numeric field that takes no decimal point
-	Caps    bool    // letters are typed as capitals, as in tradingview.com's change-interval box
-	Width   unit.Dp // 0: as wide as the constraints
+	Numeric bool // takes digits, one sign before them and one decimal point
+	// Secret shows a dot for each letter, as a browser's password field, and gives the clipboard nothing: Copy
+	// and Cut do nothing in it. Text is still what was typed.
+	Secret bool
+	Whole  bool    // a Numeric field that takes no decimal point
+	Caps   bool    // letters are typed as capitals, as in tradingview.com's change-interval box
+	Width  unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
 	Invalid bool
 	// Bare is a field that is part of a row that shows it, as tradingview.com's symbol search field is: no
@@ -398,6 +401,10 @@ func (f *TextField) configure() {
 		e.Alignment = text.End
 	}
 	e.Filter, e.InputHint = "", key.HintAny
+	e.Mask = 0
+	if f.Secret {
+		e.Mask, e.InputHint = '•', key.HintPassword
+	}
 	if f.Numeric {
 		e.Filter, e.InputHint = "0123456789+-.", key.HintNumeric
 		if f.Whole {

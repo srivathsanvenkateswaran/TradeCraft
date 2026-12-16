@@ -108,7 +108,10 @@ func (s *Shell) overlayPage() (railPage, bool) {
 // openOverlay opens the panel on the page with the id, as it was: in the mode and with the split it had.
 func (s *Shell) openOverlay(id string) {
 	ov := &s.over
+	was, _ := s.overlayPage()
 	ov.page, ov.collapsed = id, false
+	now, _ := s.overlayPage()
+	s.retold(was.ID, was.Hidden, now.ID, now.Hidden)
 	s.saveOverlay()
 }
 
@@ -126,9 +129,8 @@ func (s *Shell) overlayClicked(id string) {
 // closeOverlay shuts the panel. Its mode and split stay for the next page.
 func (s *Shell) closeOverlay() {
 	ov := &s.over
-	if p, ok := s.overlayPage(); ok && p.Hidden != nil && s.Hidden() {
-		p.Hidden(s, false)
-	}
+	was, _ := s.overlayPage()
+	s.retold(was.ID, was.Hidden, "", nil)
 	ov.page, ov.collapsed = "", false
 	s.saveOverlay()
 }

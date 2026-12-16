@@ -19,8 +19,12 @@ import (
 	"tradecraft/internal/state"
 )
 
-// loadKey is what a load asked for.
-type loadKey struct{ symbol, tf string }
+// loadKey is what a load asked for: a symbol's bars on an interval, as the settings for extended hours and
+// ADJ had them for that symbol and interval (extended.go). Shell.keyOf makes one.
+type loadKey struct {
+	symbol, tf string
+	opts       barsOpts
+}
 
 // loaded is a load's result: the chart's data and the symbol that was asked for, which the data's may
 // differ from when Data resolved it.
@@ -56,7 +60,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	defer s.retryCompares() // a compare that failed is tried again with the chart's own load
 	utc := s.shown.UTC
-	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
+	s.asked, s.askedBars, s.loadErr, s.loading = s.keyOf(symbol, tf), bars, nil, true
 	if s.slot == s.cur() {
 		if r := &s.ranges; r.pendingFor != s.asked {
 			r.pending = nil
@@ -100,7 +104,7 @@ func (s *Shell) loadComing() bool { return s.loads.Busy() || s.queue.waits(s.slo
 // fetch is a load's work, on the load's goroutine: up to bars bars of symbol on tf from Data, made into
 // the chart's data, with times shifted to the local time zone unless utc.
 func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool) (*loaded, error) {
-	data, now := s.cfg.Data, s.cfg.Now
+	data, now := s.bars(), s.cfg.Now
 	ch, err := data.Candles(ctx, symbol, tf, bars)
 	if err != nil {
 		return nil, err
@@ -186,7 +190,7 @@ func (s *Shell) applyLoad() bool {
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
-	if active && s.goToKeepsView(l) {
+	if s.optsKeepView(l) || active && s.goToKeepsView(l) {
 		s.chart.ReplaceSeries(l.data)
 	} else {
 		s.chart.SetSeries(l.data)
