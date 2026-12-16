@@ -41,7 +41,7 @@ func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	cmd.Dir = t.TempDir()
 	for _, kv := range os.Environ() {
 		switch k, _, _ := strings.Cut(kv, "="); k {
-		case "PORT", "HOST", "QT_OPEN", "QT_DATA_DIR", "TRADECRAFT_ROOT":
+		case "PORT", "HOST", "QT_OPEN", "QT_DATA_DIR", "TRADECRAFT_ROOT", "TC_HOST_PAIRING", "TC_HOST_NAME":
 		default:
 			cmd.Env = append(cmd.Env, kv)
 		}
@@ -382,6 +382,112 @@ func TestLoopbackServerPrintsNoCode(t *testing.T) {
 	stop(t, cmd, port)
 	for line := range rest {
 		if strings.Contains(line, "Pair") {
+			t.Errorf("printed %q", line)
+		}
+	}
+}
+
+var hostLine = regexp.MustCompile(`Host:\s+open (http://localhost:\d+/pair) on this computer and type ([2-9A-Z]{4}-[2-9A-Z]{4})`)
+
+// sub runs the binary's subcommand on dir, as docker exec runs it beside the server.
+func sub(t *testing.T, dir string, args ...string) (string, int) {
+	t.Helper()
+	cmd := command(t, dir)
+	cmd.Args = append(cmd.Args[:1], args...)
+	hung := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	defer hung.Stop()
+	b, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	return string(b), cmd.ProcessState.ExitCode()
+}
+
+// With TC_HOST_PAIRING=1 (the Docker image's -host-pairing) the server prints a host code after the
+// ordinary one; a browser that types it is the host by any name, here TC_HOST_NAME's. pairing host-code
+// gives it again, health says the server answers, and after a restart with a host browser paired no host
+// code is printed.
+func TestHostPairingFromTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	cmd := command(t, dir)
+	cmd.Env = append(cmd.Env, "HOST=0.0.0.0", "TC_HOST_PAIRING=1", "TC_HOST_NAME=pi.test")
+	port, rest := launch(t, cmd)
+	var code, page string
+	for wait := time.After(10 * time.Second); code == ""; {
+		select {
+		case line, ok := <-rest:
+			if !ok {
+				t.Fatal("the server ended")
+			}
+			if m := hostLine.FindStringSubmatch(line); m != nil {
+				page, code = m[1], m[2]
+			}
+		case <-wait:
+			t.Fatal("no host code printed in 10 seconds")
+		}
+	}
+	if code == "" || page != "http://localhost:"+port+"/pair" {
+		t.Fatalf("no host code printed (%q %q)", page, code)
+	}
+	// By TC_HOST_NAME's name, over loopback, as from another machine: the pairing page, not a 403.
+	req := func(method, path, body string, cookies ...*http.Cookie) *http.Response {
+		r, _ := http.NewRequest(method, "http://127.0.0.1:"+port+path, strings.NewReader(body))
+		r.Host = "pi.test:" + port
+		r.Header.Set("x-qt", "1")
+		if method == "POST" {
+			r.Header.Set("Origin", "http://pi.test:"+port)
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		for _, k := range cookies {
+			r.AddCookie(k)
+		}
+		res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res
+	}
+	if res := req("GET", "/api/pairing", ""); res.StatusCode != 401 {
+		t.Errorf("by TC_HOST_NAME, not paired: %d", res.StatusCode)
+	}
+	res := req("POST", "/pair", "code="+code)
+	if res.StatusCode != 303 || len(res.Cookies()) != 1 {
+		t.Fatalf("the host code: %d", res.StatusCode)
+	}
+	if res := req("GET", "/api/pairing", "", res.Cookies()...); res.StatusCode != 200 {
+		t.Errorf("the host's browser: %d", res.StatusCode)
+	}
+	out, exit := sub(t, dir, "pairing", "host-code")
+	if exit != 0 || !strings.Contains(out, "Host code: ") {
+		t.Errorf("pairing host-code: %d %s", exit, out)
+	}
+	if out, exit := sub(t, dir, "health"); exit != 0 {
+		t.Errorf("health while it runs: %d %s", exit, out)
+	}
+	stop(t, cmd, port)
+	if out, exit := sub(t, dir, "health"); exit == 0 {
+		t.Errorf("health once it stopped: %d %s", exit, out)
+	}
+
+	again := command(t, dir, "-host", "0.0.0.0", "-host-pairing")
+	port, rest = launch(t, again)
+	stop(t, again, port)
+	for line := range rest {
+		if strings.Contains(line, "Host:") {
+			t.Errorf("a host browser is paired, and the server printed %q", line)
+		}
+	}
+}
+
+// Without -host-pairing there is no host code, and no line about one.
+func TestNoHostCodeWithoutHostPairing(t *testing.T) {
+	cmd := command(t, t.TempDir(), "-host", "0.0.0.0")
+	port, rest := launch(t, cmd)
+	stop(t, cmd, port)
+	for line := range rest {
+		if strings.Contains(line, "Host:") || strings.Contains(line, "host code") {
 			t.Errorf("printed %q", line)
 		}
 	}

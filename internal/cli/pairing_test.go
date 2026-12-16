@@ -184,3 +184,83 @@ func TestRemoteOnAnotherMachine(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// hostPairingApp is pairingApp's server with -host-pairing.
+func hostPairingApp(t *testing.T) (ts *httptest.Server, dir string, srv *server.Server) {
+	t.Helper()
+	dir = t.TempDir()
+	old := store.DataDir
+	store.DataDir = dir
+	t.Cleanup(func() { store.DataDir = old })
+	srv = server.New(server.Config{Web: web.Files, CustomDir: t.TempDir(), HostNames: []string{"pi.local"}, HostPairing: true,
+		ShowCode: func(string, time.Time) {}, ShowHostCode: func(string, time.Time) {}})
+	alerts.Default().Stop()
+	ts = httptest.NewServer(srv)
+	t.Cleanup(func() {
+		ts.Close()
+		srv.State().Close()
+	})
+	return ts, dir, srv
+}
+
+var hostCodeLine = regexp.MustCompile(`Host code: ([2-9A-Z]{4}-[2-9A-Z]{4}) \(until \d\d:\d\d\)`)
+
+// pairing host-code prints the host code, on the host only, and says why there is none without -host-pairing.
+func TestPairingHostCode(t *testing.T) {
+	ts, dir, srv := hostPairingApp(t)
+	out, errOut, code := runIn(t, dir, "--connect", ts.URL, "pairing", "host-code")
+	m := hostCodeLine.FindStringSubmatch(out)
+	if code != 0 || m == nil || !strings.Contains(out, "/pair") {
+		t.Fatalf("pairing host-code: %d %s %s", code, out, errOut)
+	}
+	if live, _ := srv.Pairing().HostCode(); live != m[1] {
+		t.Errorf("printed %s, the server has %s", m[1], live)
+	}
+	out, _, code = runIn(t, dir, "--connect", ts.URL, "--json", "pairing", "host-code")
+	var got struct {
+		Code  string
+		Until time.Time
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || got.Code != m[1] || got.Until.IsZero() {
+		t.Errorf("--json: %d %s", code, out)
+	}
+	// From another machine the server refuses it, as a browser that isn't paired.
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "pi.local"
+		ts.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer far.Close()
+	if out, errOut, code := runIn(t, dir, "--connect", far.URL, "pairing", "host-code"); code == 0 || hostCodeLine.MatchString(out) {
+		t.Errorf("from another machine: %d %s %s", code, out, errOut)
+	}
+	// Without -host-pairing.
+	plain, plainDir, _ := pairingApp(t)
+	if out, errOut, code := runIn(t, plainDir, "--connect", plain.URL, "pairing", "host-code"); code != 1 || !strings.Contains(errOut, "-host-pairing") {
+		t.Errorf("without -host-pairing: %d %s %s", code, out, errOut)
+	}
+	// Without a running server there is nothing to make it.
+	if _, errOut, code := runIn(t, t.TempDir(), "pairing", "host-code"); code != 1 || !strings.Contains(errOut, "isn't running") {
+		t.Errorf("without the app: %d %s", code, errOut)
+	}
+}
+
+// PairingMain is `tradecraft-server pairing …`, on the data folder the server would use.
+func TestPairingMain(t *testing.T) {
+	ts, dir, _ := hostPairingApp(t)
+	old := probePorts
+	port := strings.TrimPrefix(ts.URL, "http://127.0.0.1:")
+	probePorts = func() []int { p, _ := json.Number(port).Int64(); return []int{int(p)} }
+	t.Cleanup(func() { probePorts = old })
+	var out, errOut bytes.Buffer
+	if code := PairingMain(Paths{Root: repoRoot, DataDir: dir}, []string{"host-code"}, &out, &errOut); code != 0 || !hostCodeLine.MatchString(out.String()) {
+		t.Errorf("host-code: %d %s %s", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	if code := PairingMain(Paths{Root: repoRoot, DataDir: dir}, nil, &out, &errOut); code != 0 || !codeLine.MatchString(out.String()) {
+		t.Errorf("list: %d %s %s", code, out.String(), errOut.String())
+	}
+	errOut.Reset()
+	if code := PairingMain(Paths{Root: repoRoot, DataDir: dir}, []string{"what"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "host-code") {
+		t.Errorf("an unknown command: %d %s", code, errOut.String())
+	}
+}
