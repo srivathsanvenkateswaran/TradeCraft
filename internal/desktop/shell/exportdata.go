@@ -75,12 +75,33 @@ func csvNumber(v float64, o csvOptions) string {
 	return s
 }
 
+// csvNames is the plots' column names, a repeated one with " (2)", " (3)" after it (P): two EMAs are two
+// columns, and Off leaves out one of them.
+func csvNames(extra []csvColumn) []string {
+	names := make([]string, len(extra))
+	seen := map[string]int{}
+	for i, c := range extra {
+		seen[c.Name]++
+		names[i] = c.Name
+		if n := seen[c.Name]; n > 1 {
+			names[i] = c.Name + " (" + strconv.Itoa(n) + ")"
+		}
+	}
+	return names
+}
+
+// csvQuote is a head's name as CSV has it: in quotes, with its quotes doubled, when it holds the separator, a
+// quote or a line break.
+func csvQuote(name, delim string) string {
+	if strings.Contains(name, delim) || strings.ContainsAny(name, "\"\r\n") {
+		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	}
+	return name
+}
+
 // chartCSV is the file: toCsv of web/lib/series.js, with its options and its head.
 func chartCSV(bars []csvBar, extra []csvColumn, o csvOptions) string {
-	cols := []string{"open", "high", "low", "close", "volume"}
-	for _, c := range extra {
-		cols = append(cols, c.Name)
-	}
+	cols := append([]string{"open", "high", "low", "close", "volume"}, csvNames(extra)...)
 	on := make([]bool, len(cols))
 	for i, c := range cols {
 		on[i] = !slices.Contains(o.Off, c)
@@ -116,7 +137,7 @@ func chartCSV(bars []csvBar, extra []csvColumn, o csvOptions) string {
 		b.WriteString(strings.Join(head, o.Delimiter))
 		for i, c := range cols {
 			if on[i] {
-				b.WriteString(o.Delimiter + c)
+				b.WriteString(o.Delimiter + csvQuote(c, o.Delimiter))
 			}
 		}
 	}
@@ -293,6 +314,9 @@ func (s *Shell) exportRows() ([]csvBar, []csvColumn) {
 			}
 			extra = append(extra, csvColumn{Name: name, Values: sr.Values})
 		}
+	}
+	for i, n := range csvNames(extra) {
+		extra[i].Name = n // the dialog's columns as the file names them
 	}
 	return bars, extra
 }

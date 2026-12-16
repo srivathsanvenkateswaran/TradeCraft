@@ -178,3 +178,26 @@ func TestImportBarsChartsTheFile(t *testing.T) {
 		t.Error("no toast names the symbol")
 	}
 }
+
+// A column's name that holds the separator, a quote or a line break is quoted as CSV quotes it, and two plots
+// of one name (two EMAs) are told apart, so the head has as many names as the rows have values and Off
+// leaves out one column alone.
+func TestExportColumnNamesAreQuotedAndDistinct(t *testing.T) {
+	bars := []csvBar{{Time: 60, O: 1, H: 2, L: 0.5, C: 1.5, V: 10}}
+	extra := []csvColumn{{Name: "BB, upper", Values: []float64{3}}, {Name: `say "hi"`, Values: []float64{4}}, {Name: "EMA", Values: []float64{5}}, {Name: "EMA", Values: []float64{6}}}
+	o := csvDefaults()
+	got := chartCSV(bars, extra, o)
+	want := "time,open,high,low,close,volume,\"BB, upper\",\"say \"\"hi\"\"\",EMA,EMA (2)\n60,1,2,0.5,1.5,10,3,4,5,6"
+	if got != want {
+		t.Errorf("the file is\n%s\nwant\n%s", got, want)
+	}
+	o.Off = []string{"EMA (2)"}
+	if got, want := chartCSV(bars, extra, o), "time,open,high,low,close,volume,\"BB, upper\",\"say \"\"hi\"\"\",EMA\n60,1,2,0.5,1.5,10,3,4,5"; got != want {
+		t.Errorf("with the second EMA off the file is\n%s\nwant\n%s", got, want)
+	}
+	o = csvDefaults()
+	o.Delimiter = ";"
+	if got, want := chartCSV(bars, extra[:1], o), "time;open;high;low;close;volume;BB, upper\n60;1;2;0.5;1.5;10;3"; got != want {
+		t.Errorf("with ; the file is\n%s\nwant\n%s", got, want)
+	}
+}
