@@ -392,3 +392,47 @@ func TestImportSignalLoadsRules(t *testing.T) {
 		t.Error("a shell without Imports has the import button")
 	}
 }
+
+// spreadData is a Data that also reads a spread.
+type spreadData struct {
+	*fakeData
+	asked chan string
+}
+
+func (d spreadData) Spread(_ context.Context, symbol string) (Spread, error) {
+	d.asked <- symbol
+	return Spread{Symbol: symbol, Bid: 100, Ask: 100.5, SpreadPct: 0.4987, Source: "Binance"}, nil
+}
+
+// Live spread reads the chart's symbol's bid and ask through the binary's Data and puts their spread in the
+// field with two figures, as today's button does; a Data that reads none has no button.
+func TestLiveSpreadFillsTheField(t *testing.T) {
+	asked := make(chan string, 1)
+	ts := dialogShell(t, func(f *fakeData, c *Config) { c.Data = spreadData{f, asked} })
+	d := &ts.stratDialog
+	press(t, ts.w, "Properties")
+	ts.w.Frame()
+	press(t, ts.w, "Live spread")
+	select {
+	case symbol := <-asked:
+		if symbol != "BINANCE:BTCUSDT" {
+			t.Errorf("the spread was asked for %q", symbol)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the spread wasn't asked for")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for d.spread.Text() != "0.5" && time.Now().Before(deadline) {
+		ts.w.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	if d.spread.Text() != "0.5" || backtest.Prop(d.result(), "spreadPct") != 0.5 {
+		t.Errorf("the field has %q and the strategy %v", d.spread.Text(), backtest.Prop(d.result(), "spreadPct"))
+	}
+	plain := dialogShell(t, nil)
+	press(t, plain.w, "Properties")
+	plain.w.Frame()
+	if _, ok := plain.w.FindButton("Live spread"); ok {
+		t.Error("a Data without a spread has the button")
+	}
+}
