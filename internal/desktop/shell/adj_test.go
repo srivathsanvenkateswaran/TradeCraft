@@ -182,28 +182,68 @@ func divData() (*stockData, []series.Candle) {
 	}, bars
 }
 
-// A click on ADJ writes settings.adjust in one write and loads the chart again with its days adjusted: before
-// the ex-date by the dividend's ratio, from it on as they came. A second click takes it back.
+// adjPick opens the dividends' menu from its button and picks row.
+func (ts *testShell) adjPick(t *testing.T, row string) {
+	t.Helper()
+	b := &ts.bottom.adj
+	press(t, ts.w, b.label())
+	if !b.menu.IsOpen(&ts.host) {
+		t.Fatalf("a click on %s didn't open its menu", b.label())
+	}
+	r, ok := findIn(ts.w, b.menu.Rect(), row)
+	if !ok {
+		t.Fatalf("the menu has no row %q", row)
+	}
+	ts.w.Click(centre(r))
+	ts.w.Frame()
+}
+
+// The dividends' button is tradingview.com's (measurements 48): it reads TRD while the prices are as traded
+// and ADJ while they are adjusted, 9 after the clock, and opens a menu headed Dividends with the two, the one
+// in use marked. A pick of the other writes settings.adjust in one write and loads the chart again with its
+// days adjusted: before the ex-date by the dividend's ratio, from it on as they came. A pick of "As traded"
+// takes it back.
 func TestADJTogglesAdjust(t *testing.T) {
 	d, raw := divData()
 	ts := stockShell(t, divChart, d, false)
 	b := &ts.bottom.adj
-	if b.area.On || ts.setting(t, "adjust") != "" {
-		t.Fatalf("at the start ADJ is on %v and settings.adjust %q, want off and none", b.area.On, ts.setting(t, "adjust"))
+	if b.on || ts.setting(t, "adjust") != "" {
+		t.Fatalf("at the start ADJ is on %v and settings.adjust %q, want off and none", b.on, ts.setting(t, "adjust"))
+	}
+	if _, ok := ts.w.FindButton(adjName); ok {
+		t.Fatal("with the prices as traded the bar has a button ADJ, want TRD")
 	}
 	if got := ts.chart.Data().Bars; !slices.Equal(got, raw) {
 		t.Fatal("with ADJ off the bars aren't the source's own")
 	}
-	clock, adj := button(t, ts.w, clockName), button(t, ts.w, adjName)
-	if adj.Min.X != clock.Max.X || adj.Max.X != ts.regions.bottom.Max.X-bottomRight || adj.Dy() != 38 {
-		t.Errorf("ADJ is at %v and the clock at %v: want ADJ after the clock, %d before the bar's right edge, 38 high", adj, clock, bottomRight)
+	clock, adj := button(t, ts.w, clockName), button(t, ts.w, adjOffName)
+	if adj.Min.X != clock.Max.X+9 || adj.Max.X != ts.regions.bottom.Max.X-bottomRight || adj.Dy() != 38 {
+		t.Errorf("TRD is at %v and the clock at %v: want it 9 after the clock, %d before the bar's right edge, 38 high", adj, clock, bottomRight)
+	}
+	if _, ok := ts.w.FindButton(sessRegularName); ok {
+		t.Error("a daily chart has the session's button")
 	}
 	writes := 0
 	cancel := ts.store.Subscribe(func(state.Change) { writes++ })
 	defer cancel()
 	loads := len(d.loads("US:DIV", "1D"))
 
-	press(t, ts.w, adjName)
+	// The menu: its header and the two rows, "As traded" marked; a click on the button again closes it.
+	press(t, ts.w, adjOffName)
+	if items := b.menu.Items; !b.menu.IsOpen(&ts.host) || len(items) != 3 || items[0].Header != "Dividends" ||
+		items[1].Label != "Adjusted for dividends" || items[1].Picked || items[2].Label != "As traded" || !items[2].Picked {
+		t.Fatalf("the menu is open %v with %+v", b.menu.IsOpen(&ts.host), items)
+	}
+	press(t, ts.w, adjOffName)
+	if b.menu.IsOpen(&ts.host) || writes != 0 {
+		t.Fatalf("a second click left the menu open %v, with %d writes", b.menu.IsOpen(&ts.host), writes)
+	}
+	// The row in use changes nothing.
+	ts.adjPick(t, adjOffRow)
+	if writes != 0 {
+		t.Fatalf("a pick of the row in use wrote %d times", writes)
+	}
+	ts.adjPick(t, adjOnRow)
 	waitCompares(t, ts)
 	if writes != 1 || ts.setting(t, "adjust") != "true" {
 		t.Fatalf("after a click: %d writes and settings.adjust %q, want one write of true", writes, ts.setting(t, "adjust"))
@@ -211,8 +251,9 @@ func TestADJTogglesAdjust(t *testing.T) {
 	if n := len(d.loads("US:DIV", "1D")); n != loads+1 {
 		t.Errorf("the chart was asked for %d times more, want once", n-loads)
 	}
-	if !b.area.On {
-		t.Error("ADJ isn't drawn as on")
+	ts.w.Frame()
+	if _, ok := ts.w.FindButton(adjName); !b.on || !ok {
+		t.Error("the button doesn't read ADJ with the prices adjusted")
 	}
 	got := ts.chart.Data().Bars
 	if len(got) != len(raw) {
@@ -228,23 +269,24 @@ func TestADJTogglesAdjust(t *testing.T) {
 		}
 	}
 
-	press(t, ts.w, adjName)
+	ts.adjPick(t, adjOffRow)
 	waitCompares(t, ts)
-	if writes != 2 || ts.setting(t, "adjust") != "false" || b.area.On {
-		t.Errorf("after a second click: %d writes, settings.adjust %q, on %v", writes, ts.setting(t, "adjust"), b.area.On)
+	ts.w.Frame()
+	if writes != 2 || ts.setting(t, "adjust") != "false" || b.on {
+		t.Errorf("after As traded: %d writes, settings.adjust %q, on %v", writes, ts.setting(t, "adjust"), b.on)
 	}
 	if got := ts.chart.Data().Bars; !slices.Equal(got, raw) {
 		t.Error("with ADJ off again the bars aren't the source's own")
 	}
 
-	// Its tooltip is TradingView's.
-	r := button(t, ts.w, adjName)
+	// Its tooltip is tradingview.com's.
+	r := button(t, ts.w, adjOffName)
 	ts.w.Move(600, 300)
 	ts.w.Advance(time.Second)
 	ts.w.Move(centre(r))
 	ts.w.Advance(time.Second)
-	if _, ok := ts.w.Find("Adjust data for dividends"); !ok {
-		t.Error("ADJ has no tooltip \"Adjust data for dividends\"")
+	if _, ok := ts.w.Find("As traded — not adjusted for dividends"); !ok {
+		t.Error("TRD has no tooltip \"As traded — not adjusted for dividends\"")
 	}
 }
 
@@ -259,8 +301,13 @@ func TestADJOnlyOnDailyAndUp(t *testing.T) {
 	if asked := d.dividendAsks(); len(asked) != 0 {
 		t.Errorf("dividends were asked for an hourly chart: %v", asked)
 	}
-	if !ts.bottom.adj.area.On || ts.bottom.adj.off != "" {
-		t.Errorf("ADJ is on %v and off because %q: want the setting shown, and the button usable", ts.bottom.adj.area.On, ts.bottom.adj.off)
+	if !ts.bottom.adj.on || ts.bottom.adj.off != "" {
+		t.Errorf("ADJ is on %v and off because %q: want the setting shown, and the button usable", ts.bottom.adj.on, ts.bottom.adj.off)
+	}
+	// An hourly chart of a US stock has the session's button right after the clock, then 9 and ADJ.
+	clock, sess, adj := button(t, ts.w, clockName), button(t, ts.w, sessRegularName), button(t, ts.w, adjName)
+	if sess.Min.X != clock.Max.X || adj.Min.X != sess.Max.X+9 || adj.Max.X != ts.regions.bottom.Max.X-bottomRight {
+		t.Errorf("the clock is at %v, RTH at %v and ADJ at %v: want RTH after the clock, 9, and ADJ to %d before the bar's edge", clock, sess, adj, bottomRight)
 	}
 	// With the setting on, a week's and a month's bars are adjusted as a day's are, and nothing shorter is.
 	for tf, want := range map[string]bool{"1D": true, "1W": true, "1M": true, "4h": false, "1h": false, "1m": false} {
@@ -269,7 +316,7 @@ func TestADJOnlyOnDailyAndUp(t *testing.T) {
 		}
 	}
 	loads := len(d.loads("US:DIV", "1h"))
-	press(t, ts.w, adjName)
+	ts.adjPick(t, adjOffRow)
 	waitCompares(t, ts)
 	if ts.setting(t, "adjust") != "false" {
 		t.Errorf("a click left settings.adjust %q", ts.setting(t, "adjust"))
@@ -279,8 +326,8 @@ func TestADJOnlyOnDailyAndUp(t *testing.T) {
 	}
 }
 
-// A symbol nobody has dividends for, and a program without a source of them: ADJ is there, off whatever the
-// setting says, a click writes nothing, and its tooltip says why.
+// A symbol nobody has dividends for, and a program without a source of them: the button isn't there, as on
+// tradingview.com (measurements 48), whatever the setting says, and nothing is adjusted or asked for.
 func TestADJWithoutDividends(t *testing.T) {
 	for _, tc := range []struct {
 		name, state string
@@ -294,8 +341,8 @@ func TestADJWithoutDividends(t *testing.T) {
 			d, raw := divData()
 			ts := stockShell(t, tc.state, d, tc.noMarket)
 			b := &ts.bottom.adj
-			if b.area.On || b.off != tc.why {
-				t.Fatalf("ADJ is on %v, off because %q: want off because %q", b.area.On, b.off, tc.why)
+			if b.on || b.off != tc.why {
+				t.Fatalf("ADJ is on %v, off because %q: want off because %q", b.on, b.off, tc.why)
 			}
 			if got := ts.chart.Data().Bars; !slices.Equal(got, raw) {
 				t.Error("the bars aren't the source's own")
@@ -303,21 +350,14 @@ func TestADJWithoutDividends(t *testing.T) {
 			if asked := d.dividendAsks(); len(asked) != 0 {
 				t.Errorf("dividends were asked for: %v", asked)
 			}
-			writes := 0
-			defer ts.store.Subscribe(func(state.Change) { writes++ })()
-			loads := len(d.asks)
-			press(t, ts.w, adjName)
-			ts.settle()
-			if writes != 0 || ts.setting(t, "adjust") != "true" || len(d.asks) != loads {
-				t.Errorf("a click on the disabled ADJ: %d writes, settings.adjust %q, %d requests", writes, ts.setting(t, "adjust"), len(d.asks)-loads)
+			for _, name := range []string{adjName, adjOffName} {
+				if _, ok := ts.w.FindButton(name); ok {
+					t.Errorf("the bar has a button %s", name)
+				}
 			}
-			r := button(t, ts.w, adjName)
-			ts.w.Move(600, 300)
-			ts.w.Advance(time.Second)
-			ts.w.Move(centre(r))
-			ts.w.Advance(time.Second)
-			if _, ok := ts.w.Find(tc.why); !ok {
-				t.Errorf("the tooltip doesn't say %q", tc.why)
+			// The clock is then the last thing in the bar.
+			if clock := button(t, ts.w, clockName); clock.Max.X != ts.regions.bottom.Max.X-bottomRight {
+				t.Errorf("the clock is at %v, want it to end %d before the bar's right edge", clock, bottomRight)
 			}
 		})
 	}
@@ -395,10 +435,10 @@ func TestADJStaysOffWhenDividendsCantBeLoaded(t *testing.T) {
 		t.Fatal("the bars aren't as they traded")
 	}
 	b := &ts.bottom.adj
-	if b.area.On {
-		t.Error("ADJ is lit over bars that aren't adjusted")
+	if b.on {
+		t.Error("the button reads ADJ over bars that aren't adjusted")
 	}
-	r := button(t, ts.w, adjName)
+	r := button(t, ts.w, adjOffName)
 	ts.w.Move(600, 300)
 	ts.w.Advance(time.Second)
 	ts.w.Move(centre(r))
@@ -426,12 +466,15 @@ func TestADJStaysOffWhenDividendsCantBeLoaded(t *testing.T) {
 	d.mu.Lock()
 	d.err = nil
 	d.mu.Unlock()
-	press(t, ts.w, adjName)
+	press(t, ts.w, adjOffName)
+	if b.menu.IsOpen(&ts.host) {
+		t.Error("the click that asks again opened the menu")
+	}
 	ts.settle()
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Frame()
-	if !b.area.On || ts.setting(t, "adjust") != "true" {
-		t.Errorf("after a click that got the dividends ADJ is lit %v, settings.adjust %q", b.area.On, ts.setting(t, "adjust"))
+	if !b.on || ts.setting(t, "adjust") != "true" {
+		t.Errorf("after a click that got the dividends ADJ is on %v, settings.adjust %q", b.on, ts.setting(t, "adjust"))
 	}
 	if got := ts.chart.Data().Bars[0]; !samePrice(got.Close, 98) {
 		t.Errorf("after the click the first bar closes at %v, want 98", got.Close)

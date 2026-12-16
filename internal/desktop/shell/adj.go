@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pages"
@@ -18,8 +17,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// ADJ, TradingView's "Adjust data for dividends" (measurements file, sections 9 and 32.1): a toggle in the
-// bottom bar after the clock, saved as settings.adjust.
+// ADJ, tradingview.com's "Dividends" (measurements 9, 32.1 and 48): a button at the bottom bar's right end
+// that reads ADJ while prices are adjusted for dividends and TRD while they are as traded, and opens a menu of
+// the two; saved as settings.adjust. It isn't there for a symbol nobody has dividends for.
 //
 // The bars come from their source adjusted for splits and not for dividends (the data design's
 // "Adjustments"). With ADJ on, a dividend's ratio is (close - amount) / close, with the close of the last day
@@ -36,17 +36,28 @@ import (
 //     compare and a replay's window all meet the bars beside them without a step.
 //   - A replay shows the bars as the chart has them, adjusted for every dividend to date, also those after
 //     its cut. The update interval's bars are adjusted with the chart's, so the forming bar fits.
-//   - Where nobody has dividends (crypto, forex, futures, or a program without a market source) the button
-//     is there, off and without effect, and its tooltip says why. TradingView hides it there.
+//   - The menu's second lines are ours, each one line where tradingview.com's are two or three.
 //   - A chart whose dividends can't be loaded from a source of split-adjusted amounts is shown as it traded,
 //     and ADJ says so and stays off for it: unlit, with the sources asked in its tooltip. Its older pages and
 //     compares stay unadjusted too, until a click on ADJ asks again. Amounts of another kind (Nasdaq's, as
 //     paid) are never used: they would adjust by the wrong ratios without a word.
 
 const (
-	// adjName is the button's text and adjTip its tooltip: TradingView's.
-	adjName = "ADJ"
-	adjTip  = "Adjust data for dividends"
+	// adjName and adjOffName are the button's text with the adjustment on and off, adjTip and adjOffTip its
+	// tooltips, and adjMenuName, adjOnRow and adjOffRow the menu's header and rows: tradingview.com's.
+	adjName     = "ADJ"
+	adjOffName  = "TRD"
+	adjTip      = "Adjusted for dividends"
+	adjOffTip   = "As traded — not adjusted for dividends"
+	adjMenuName = "Dividends"
+	adjOnRow    = "Adjusted for dividends"
+	adjOffRow   = "As traded"
+	// The rows' second lines: ours.
+	adjOnDetail  = "Earlier prices are lowered by each payout"
+	adjOffDetail = "A payout shows as a drop on its ex-date"
+	// adjGap is before the button, after the clock or the session's button; adjMenuWidth the menu's (48).
+	adjGap       = 9
+	adjMenuWidth = 280
 	// adjIntraday is under the tooltip's name on a chart of bars within the day: ours.
 	adjIntraday = "Bars within the day stay as they traded."
 	// adjFailed is under the tooltip's name when the chart's dividends couldn't be loaded, before the sources
@@ -62,6 +73,9 @@ const (
 // adjButton is ADJ in the bottom bar.
 type adjButton struct {
 	area kit.Area
+	menu kit.Menu
+	// on is whether the chart on screen is shown adjusted: the button reads ADJ.
+	on bool
 	// off is why the chart on screen can't be adjusted, which the tooltip says, or "" when it can. It and
 	// intraday, whether the chart's bars are within the day, are worked out when the chart's symbol or interval
 	// isn't the one they were worked out for, not in every frame.
@@ -100,18 +114,31 @@ func (s *Shell) setAdjust(on bool) {
 	})
 }
 
-// adjEvents takes the button's clicks: each turns the setting over, unless the chart on screen can't be
-// adjusted.
+// adjLabel is the button's text.
+func (b *adjButton) label() string {
+	if b.on {
+		return adjName
+	}
+	return adjOffName
+}
+
+// adjEvents takes the button's clicks and its menu's picks. A click opens the menu of the two ways, the one
+// in use marked; a pick of the other writes the setting. A chart whose dividends couldn't be loaded has no
+// menu: its click asks for them again.
 func (s *Shell) adjEvents(gtx layout.Context) {
 	b := &s.bottom.adj
 	if v := &s.shown; !b.known || b.symbol != v.Symbol || b.tf != v.TF {
 		b.known, b.symbol, b.tf = true, v.Symbol, v.TF
 		b.off, b.intraday = s.noDividends(v.Symbol), series.IsIntraday(v.TF)
+		if b.menu.IsOpen(&s.host) {
+			b.menu.Close(&s.host)
+		}
 	}
 	b.failed = ""
 	if b.off == "" && s.shown.Adjust && s.optsFor(s.shown.Symbol, s.shown.TF).adj {
 		b.failed = s.barsSet.divs.failure(s.shown.Symbol)
 	}
+	b.on = s.shown.Adjust && b.off == "" && b.failed == ""
 	for b.area.Clicked(gtx) {
 		switch {
 		case b.off != "":
@@ -119,8 +146,19 @@ func (s *Shell) adjEvents(gtx layout.Context) {
 			// Asked again: the chart loads again and the setting stays.
 			s.retryDividends(s.shown.Symbol)
 			b.failed = ""
+		case b.menu.IsOpen(&s.host):
+			b.menu.Close(&s.host)
 		default:
-			s.setAdjust(!s.shown.Adjust)
+			b.menu.Gap, b.menu.MinWidth = bottomMenuGap, adjMenuWidth
+			b.menu.Items = []kit.MenuItem{{Header: adjMenuName},
+				{Label: adjOnRow, Detail: adjOnDetail, Picked: s.shown.Adjust},
+				{Label: adjOffRow, Detail: adjOffDetail, Picked: !s.shown.Adjust}}
+			b.menu.Open(&s.host, &b.area.Button)
+		}
+	}
+	if i, ok := b.menu.Picked(gtx); ok && b.off == "" {
+		if on := i == 1; on != s.shown.Adjust {
+			s.setAdjust(on)
 		}
 	}
 }
@@ -142,40 +180,38 @@ func (s *Shell) retryDividends(symbol string) {
 	}
 }
 
-// adjWidth is the button's width in px: its text and the bar's padding at each side (38.7 on TradingView).
+// adjWidth is the button's width in px: its text and the bar's padding at each side (39.7 on tradingview.com),
+// and none where nobody has dividends: the button isn't there.
 func (s *Shell) adjWidth(gtx layout.Context) int {
-	return s.th.Measure(gtx, adjName, kit.Roomy).X + 2*gtx.Dp(bottomPad)
+	b := &s.bottom.adj
+	if b.off != "" {
+		return 0
+	}
+	return s.th.Measure(gtx, b.label(), kit.Roomy).X + 2*gtx.Dp(bottomPad)
 }
 
-// layoutAdj draws the button at the origin, as high as the bar. On, it has the fill of the bar's marked tab
-// (P: TradingView's look when on wasn't measured); where the chart can't be adjusted its text is the disabled
-// buttons' and the pointer changes nothing.
+// layoutAdj draws the button at the origin, as high as the bar: its text, with the bar's fill under the
+// pointer and while its menu is open, as the clock has (48: it has no fill of its own when on).
 func (s *Shell) layoutAdj(gtx layout.Context, height int, cols headerColours) {
 	b, th := &s.bottom.adj, s.th
-	a := &b.area
-	a.Label, a.On = adjName, s.shown.Adjust && b.off == "" && b.failed == ""
-	tip := kit.Tip{Name: adjTip, Side: kit.Above}
 	if b.off != "" {
-		tip.Name = b.off
-	} else if b.failed != "" {
+		return
+	}
+	a := &b.area
+	a.Label, a.On, a.Open = b.label(), false, b.menu.IsOpen(&s.host)
+	tip := kit.Tip{Name: adjOffTip, Side: kit.Above}
+	if b.on {
+		tip.Name = adjTip
+	}
+	if b.failed != "" {
 		tip.Desc = adjFailed + b.failed + adjRetry
 	} else if b.intraday {
 		tip.Desc = adjIntraday
 	}
 	a.Tip = tip
 	box := image.Rect(0, 0, s.adjWidth(gtx), height)
-	col := th.Text
-	if b.off != "" {
-		col = th.DisabledText
-	} else {
-		barFill(gtx, th, box, a, a.On, cols)
-	}
-	size := th.Measure(gtx, adjName, kit.Roomy)
-	t := op.Offset(image.Pt((box.Dx()-size.X)/2, (box.Dy()-size.Y)/2)).Push(gtx.Ops)
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: size}
-	th.Label(lgtx, adjName, kit.Roomy, col)
-	t.Pop()
+	barFill(gtx, th, box, a, false, cols)
+	barLabel(gtx, th, box, a.Label)
 	a.Layout(gtx, th, box.Size(), barRadius)
 }
 
