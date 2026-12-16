@@ -7,9 +7,11 @@ import (
 	"image"
 	"slices"
 	"strings"
+
 	"sync/atomic"
 	"testing"
 	"time"
+	"tradecraft/internal/backtest"
 
 	"gioui.org/io/key"
 
@@ -134,6 +136,12 @@ func TestPickerListsEveryIndicator(t *testing.T) {
 			want++
 		}
 	}
+	// The example strategies are searched with them (strategies.go).
+	for _, name := range backtest.ExampleNames() {
+		if strings.Contains(strings.ToLower(name), "a") {
+			want++
+		}
+	}
 	if len(names) != want || want < 60 {
 		t.Errorf("with \"a\" in the field the list has %d rows, want %d", len(names), want)
 	}
@@ -189,7 +197,7 @@ func TestPickerCategories(t *testing.T) {
 		t.Error("My scripts has the chips of the built-in indicators")
 	}
 	// TradingView's collections that TradeCraft has nothing for aren't there.
-	for _, gone := range []string{"Purchased", "Fundamentals", "Editors' picks", "Strategies", "Options"} {
+	for _, gone := range []string{"Purchased", "Fundamentals", "Editors' picks", "Options"} {
 		if _, ok := ts.w.FindButton(gone); ok {
 			t.Errorf("there is a button %q", gone)
 		}
@@ -247,9 +255,11 @@ func TestPickerFilter(t *testing.T) {
 	ts.w.Type("rsi")
 	ts.w.Frame()
 	names, heads := ts.pickerNames()
-	if len(names) < 3 || !slices.Equal(heads, []string{"TECHNICALS"}) {
+	// The strategies with the text are listed after them, under their source's name.
+	if len(names) < 4 || !slices.Equal(heads, []string{"TECHNICALS", "STRATEGIES"}) || names[len(names)-1] != "RSI mean reversion (30/55)" {
 		t.Fatalf("\"rsi\" lists %v under %v", names, heads)
 	}
+	names = names[:len(names)-1]
 	byName := map[string]ta.Def{}
 	for _, d := range ta.All() {
 		byName[d.Name] = d
@@ -491,8 +501,9 @@ func TestPickerSizes(t *testing.T) {
 		check("the card", ts.picker.dialog.Rect(), rect(220, 81, 840, 638))
 		check("the close button", button(t, ts.w, "Close"), rect(1009, 98, 34, 34))
 		check("My scripts", button(t, ts.w, "My scripts"), rect(240, 227, 200, 40))
-		// TradingView's Technicals is 40 lower, under its Purchased.
-		check("Technicals", button(t, ts.w, "Technicals"), rect(240, 305, 200, 40))
+		// Where TradingView's is, under its Purchased: Strategies has that place (strategies.go).
+		check("Strategies", button(t, ts.w, "Strategies"), rect(240, 267, 200, 40))
+		check("Technicals", button(t, ts.w, "Technicals"), rect(240, 345, 200, 40))
 		profiles := button(t, ts.w, "Profiles")
 		if profiles.Min.Y != 205*scale || profiles.Dy() != 28*scale {
 			t.Errorf("%d×: the Profiles chip is at %v", scale, profiles)
@@ -541,7 +552,7 @@ func TestPickerSizes(t *testing.T) {
 		ts = small
 		check("the card at 600", ts.picker.dialog.Rect(), rect(10, 81, 580, 638))
 		check("My scripts at 600", button(t, ts.w, "My scripts"), rect(30, 209, 48, 40))
-		check("Technicals at 600", button(t, ts.w, "Technicals"), rect(30, 278, 48, 40))
+		check("Technicals at 600", button(t, ts.w, "Technicals"), rect(30, 318, 48, 40))
 		if _, ok := ts.w.Find("PERSONAL"); ok {
 			t.Errorf("%d×: the narrow column has its titles", scale)
 		}
@@ -557,7 +568,7 @@ func TestPickerSizes(t *testing.T) {
 		// 820 × 800: as wide as the window less 10 at each side, with the names.
 		mid := openPicker(t, image.Pt(820, 800), float32(scale), nil)
 		check("the card at 820", mid.picker.dialog.Rect(), rect(10, 81, 800, 638))
-		check("Technicals at 820", button(t, mid.w, "Technicals"), rect(30, 305, 200, 40))
+		check("Technicals at 820", button(t, mid.w, "Technicals"), rect(30, 345, 200, 40))
 	}
 }
 

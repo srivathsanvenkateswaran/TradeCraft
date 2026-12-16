@@ -163,6 +163,8 @@ func TestMeasurements(t *testing.T) {
 		{"pan-grid", map[string]float64{"frames": 3, "visible": 600}, map[string]float64{"charts": 4}},
 		{"load-grid", map[string]float64{"lastChartMs": 0}, map[string]float64{"charts": 16}},
 		{"idle-grid", nil, map[string]float64{"seconds": 2.5, "charts": 16}},
+		// Stage 4's backtest: the strategy on the chart runs in the page, and frames are drawn meanwhile.
+		{"backtest", map[string]float64{"backtestMs": 0, "trades": 10, "framesMeanwhile": 0}, map[string]float64{"bars": 50000}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			result, paths := measure(t, tc.mode, srv)

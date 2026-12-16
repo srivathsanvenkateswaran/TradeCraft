@@ -25,11 +25,11 @@ const executionsOwner = "executions"
 
 // executionState is what the shell keeps of the marks it gave the charts.
 type executionState struct {
-	of map[uint64]marksKey
+	of map[uint64]execMarksKey
 }
 
-// marksKey is what a chart's marks are made of.
-type marksKey struct {
+// execMarksKey is what a chart's marks are made of.
+type execMarksKey struct {
 	rev, replayRev        uint64
 	replay, marks, labels bool
 	symbol, theme         string
@@ -135,7 +135,7 @@ func (s *Shell) executionMarksFrame() {
 	st := s.tradingOf()
 	es := &st.exec
 	if es.of == nil {
-		es.of = map[uint64]marksKey{}
+		es.of = map[uint64]execMarksKey{}
 	}
 	for id := range es.of {
 		if s.slotByID(id) == nil {
@@ -145,7 +145,7 @@ func (s *Shell) executionMarksFrame() {
 	set := s.tradingSettings()
 	for _, sl := range s.slots {
 		_, replay := s.slotAccount(sl)
-		of := marksKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, marks: set.marks, labels: set.markLabels,
+		of := execMarksKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, marks: set.marks, labels: set.markLabels,
 			symbol: sl.shown.Symbol, theme: s.th.Name}
 		if was, ok := es.of[sl.id]; ok && was == of {
 			continue

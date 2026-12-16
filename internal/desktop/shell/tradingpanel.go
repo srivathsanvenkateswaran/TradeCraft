@@ -249,8 +249,8 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		label, value string
 		col          color.NRGBA
 	}{
-		{"Account balance", money(sum.Balance), th.Text},
-		{"Equity", money(sum.Equity), th.Text},
+		{"Account balance", amount(sum.Balance), th.Text},
+		{"Equity", amount(sum.Equity), th.Text},
 		{"Realized P&L", gain(sum.Realized), gainColour(th, sum.Realized)},
 		{"Unrealized P&L", gain(sum.Unrealized), gainColour(th, sum.Unrealized)},
 	}
@@ -316,9 +316,9 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 // gainColour is the colour of a gain or a loss.
 func gainColour(th *kit.Theme, v float64) color.NRGBA {
 	switch {
-	case v > 0 && money(v) != "0.00":
+	case v > 0 && amount(v) != "0.00":
 		return th.Up
-	case v < 0 && money(v) != "0.00":
+	case v < 0 && amount(v) != "0.00":
 		return th.Down
 	}
 	return th.Text
@@ -469,7 +469,7 @@ func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accou
 		case 4:
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Price), th.Text)
 		case 5:
-			return cellText(gtx, th, money(r.Fee), th.Text)
+			return cellText(gtx, th, amount(r.Fee), th.Text)
 		case 6:
 			return cellText(gtx, th, gain(r.Realized), gainColour(th, r.Realized))
 		}

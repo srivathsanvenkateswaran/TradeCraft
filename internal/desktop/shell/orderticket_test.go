@@ -23,7 +23,7 @@ func ticketShell(t *testing.T, typ paper.OrderType, price float64) (*testShell, 
 	return ts, ft
 }
 
-// The ticket (P: TradingView's wasn't measured, measurements 37 and 39) is a panel 320 wide at the chart's
+// The ticket (P: TradingView's wasn't measured, measurements 37 and 40) is a panel 320 wide at the chart's
 // right, which gives it the room, with a tab for each order type, none of them cut off.
 func TestTheTicketsTabs(t *testing.T) {
 	ft := newTradingFake()

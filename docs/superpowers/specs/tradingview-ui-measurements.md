@@ -3451,7 +3451,55 @@ confirmed against TradingView Desktop, signed in.
 | Legend marks and buttons | Marks 18 high after the title, on a tint of 15 % (light) or 20 % (dark); buttons 22 high after the values | section 32.1's pill; the buttons need an account |
 | A toast for an event | In the shown tab of the window that had the keyboard last, and in no other | not measured |
 
-## 38. Alerts in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 8, 2026-12-16)
+## 38. Strategies and the Strategy Tester: proposals until TradingView's report is measured (stage 4's PR 10, 2026-12-16)
+
+The pull request measured nothing: the Strategy Report, a strategy on a chart and its settings need an account, and
+its worker was not to use TradingView's apps or the owner's account. Measured rows it builds on: 8.5 and 32.13 (the
+Indicators dialog, its star), 8.3 (the indicator settings' tabs, rows and foot), 34.4 (the report's tabs and its head,
+from TradingView's help pages; one strategy on a chart) and section 37 (the bottom panel, a trade mark). Everything
+below is (P) in the code's comments.
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| Strategies in the Indicators dialog | An entry "Strategies" of the left column, under My scripts in Personal, where TradingView has Purchased, so Technicals is at TradingView's 345. Its list has the examples and then the saved strategies under one heading. TradingView has Strategies as a chip of Technicals | 8.5's column; 32.13 |
+| Its icon | The step line's, until the column has one of its own | none measured |
+| Adding a second strategy | Replaces the first in the same update | 34.4 says one at a time, not what adding does |
+| A strategy's legend row | Its name, then the initial capital, the order size and the commission ("10000 100% 0.1%"); Hide, Settings, Remove and More as an indicator's | 7.1's rows |
+| When it recalculates | When a bar has closed and the next opened, once; not while a bar forms. In replay at every step | TradingView's default, "on bar close", from its help pages |
+| What it runs on | The chart's raw bars, never Heikin Ashi's or Renko's | TradingView warns that strategies on non-standard charts give unrealistic results |
+| An entry's mark | Arrow up under the bar labelled "Long" in #2962ff, or down over it labelled "Short" in #ff6d00 | today's browser tester's colours; section 37's mark |
+| An exit's mark | Arrow on the other side labelled with the engine's reason ("Exit long", "Stop loss"), in #089981 for a gain and #f23645 for a loss; a dotted line from the entry | today's browser tester's colours; section 37 |
+| The Strategy Tester's place | A bottom-panel tab, in the strip while the active chart has a strategy, opened when one is added; order 30 in the strip | overview, decision 3; section 37 |
+| Its head | 44 high: the strategy's menu (the chart's strategy first, then the examples and the saved ones; picking one replaces the chart's), a gear ("Strategy settings"), the run's range as "Jan 2, 2006 — Jan 2, 2006", a checkbox "Buy & hold", "Recalculating…" while a run for other settings or another cut is in flight (the body then dimmed, (P)), and at the right "Export" (a menu with "Export trades (CSV)") and "Check with PTQ" | 34.4 names the menu, the range, Buy & hold and the export |
+| Its tabs | Metrics, Performance analysis, Trades analysis, List of trades, and ours, Quant checks, as the dialogs' underlined tabs | 34.4; 8.3's tabs |
+| Metrics | Tiles 148 × 62: Net profit (per cent, the amount under it), Max drawdown, Total trades, Percent profitable, Profit factor, Sharpe ratio, Sortino ratio, Buy & hold return, CAGR, Avg trade, Time in market; as many rows as leave the equity chart 120; a line with the bars, the costs and the fills; the equity as an area chart with buy & hold as a grey line | 34.4 names the tab only |
+| Performance analysis | A table with All, Long and Short, each 104 wide: Net profit, Gross profit, Gross loss, Profit factor, Total trades, Percent profitable, Avg trade, Avg winning trade, Avg losing trade, Largest winning trade, Largest losing trade; All only: Buy & hold return, CAGR, Max drawdown, Sharpe ratio, Sortino ratio, Time in market | 34.4's "Breakdown"; the other parts it names (Periodical, Benchmarking, Margin usage, Growth and decline) aren't built |
+| Trades analysis | The same table: Total, Winning and Losing trades, Max consecutive wins and losses, Avg bars in trades, in winning and in losing trades; at its right, in a body 640 wide or more, the distribution of the trades' returns in at most 24 columns | 34.4's Distribution and Streaks; Time patterns isn't built |
+| List of trades | Trade #, Type, Date and time, Signal, Price, Qty, Net P&L, Bars; each trade a row of two lines 28 high, its exit ("Exit long") over its entry ("Entry long"), the number and the bars across both, the P&L in money on the exit's line and in per cent on the entry's; newest first; a click shows the entry's bar in the chart's middle | TradingView's two lines per trade and its column names; its run-up, drawdown and cumulative P&L aren't built, the bars are ours, the heights (P) |
+| Quant checks | Today's box: its sentence, "Run quant checks", then the verdict, each check with Pass or Fail, the walk-forward's stretches, the nearby settings as a table (a star marks yours, where the browser version tints the cells), the Monte Carlo sentence | today's browser version |
+| A strategy's settings | The indicator settings' dialog at 840 wide, with the tabs Inputs, Properties and Style, Cancel and Ok. Only Ok writes; there is no preview while it is open | 8.3; TradingView's strategy dialog has these three tabs (help) |
+| Inputs | "Edit as JSON…", "Import signal (CSV)…" and "Save as…" first; today's four groups with "+ Condition", a row 40 high: operand 180, its number 64 or output 96, operator 132, operand, a cross; then Exits and Risk as rows of 44 with the control at 260 | today's browser tester; TradingView has a script's inputs here |
+| Properties | Initial capital, Order size (% of equity), Commission (%), Slippage (%), Spread (%) with "Live spread", Fill orders: "Stop first when a bar touches both", "Standard OHLC", "Using bar magnifier" | TradingView's names from its help pages; Spread and the first fill are ours |
+| Style | One checkbox, "Trades on chart" | TradingView's Style has "Trades on chart" among others (help) |
+| A favourite's star | Stays at the row's left in the text's colour, "Remove from favorites"; an indicator's row under the pointer has TradingView's #808080 star, 22 × 22, 26 before the name | 8.5 (464 and 490); a favourite needs an account |
+| Favourites in the chevron's menu | Rows of the templates' look above the save row, with a line under them; at most 8 | the chevron's menu wasn't opened (section 36's leftovers) |
+
+The rows that name TradingView's help pages beyond 34.4 (the settings dialog's three tabs, Properties' names, "Trades on
+chart", "on bar close", the warning about non-standard charts) are as its help pages were remembered, not read again
+for this pull request: each is to be confirmed with the report itself. The same holds for the next paragraph.
+
+Differences from TradingView's report in what a number means, where both have one: TradingView's Sharpe and Sortino
+ratios are made of monthly returns with a risk-free rate of 2 % a year, ours of the returns from bar to bar, annualised
+by the bars in a year, without a risk-free rate; its max drawdown has an intrabar figure beside the close-to-close one,
+ours is of the equity at each bar's close; its orders fill at the next bar's open as ours do, with slippage in ticks
+where ours is a per cent of the price; its commission can be a per cent, a sum per order or per contract, ours is a
+per cent per side; its buy & hold starts at the first trade's entry, ours at the first bar. Rows of its report that the
+engine has no number for aren't shown: margin calls, the max run-up, contracts held, the open P&L, and the per-period
+and benchmark tables.
+
+---
+
+## 39. Alerts in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 8, 2026-12-16)
 
 The alerts' pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and section
 [A4] (TM2, the Create alert dialog, the Alerts list, a toast and the lines, signed in) hasn't been measured. What it puts on
@@ -3507,7 +3555,7 @@ TradingView's; the sentences are TradeCraft's; the two icons (a bell with a plus
 - Panel resizing by drag.
 - An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Task 38 measured the panes on TradingView's chart widget (section 17), but not a plot on the price pane; until then the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.
 
-## 39. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
+## 40. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
 
 The trading pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and section
 [A4] (TM2: the Trading panel, the order ticket, the chart's lines and Replay Trading, signed in) hasn't been measured. What it
@@ -3541,6 +3589,6 @@ Trading's tab and "Create limit order") is our own.
 | Create limit order | A row of a Long or Short position's menu and a button of its toolbar, left of Settings: the ticket with the tool's entry as a limit and its target and stop as brackets, in prices | stage 2's plan; section 25.2 |
 | Settings › Trading | Section 23.7's rows in its order, under "GENERAL" and "APPEARANCE", the rows under another one 28 in. Reverse position button governs the Positions tab's button, since a line has one button. Trading controls is when a line's × shows: on the line's row, or always. Project order for market orders is a dotted line (2 on, 3 off) at the last price while the ticket is on Market. A tick is "+20 ticks", a percent "+1.25%". Short lines start at their box | section 23.7; the looks aren't measured |
 | An execution | A toast in each window's shown tab, "Bought 3 BTCUSDT at 101.50"; a mark on its bar in the trade marks' layer, with "Buy 3 @ 101.50" when Execution labels is on; the execution sound once, from the process or a page that notifies itself, at the alert volume | overview decision 9; section 37's trade mark |
-| Replay Trading | The bottom panel's tab "Replay Trading", order 30, while a replay runs, and after it for as long as it stays open, where it says that the replay ended; the Trading panel's look with its own Reset and no Commission. A chart that replays shows the replay account's lines and marks, and its ticket says "Replay Trading". The account keeps its positions when the replay ends | overview decision 13; section 35.4 saw a "Replay Trading" strip under the bottom bar, not its look |
+| Replay Trading | The bottom panel's tab "Replay Trading", order 40 (the Strategy Tester has 30), while a replay runs, and after it for as long as it stays open, where it says that the replay ended; the Trading panel's look with its own Reset and no Commission. A chart that replays shows the replay account's lines and marks, and its ticket says "Replay Trading". The account keeps its positions when the replay ends | overview decision 13; section 35.4 saw a "Replay Trading" strip under the bottom bar, not its look |
 | A replay step's fills | Each symbol's price once a step, from its chart with the shortest interval; a bar that forms over several steps is fed by what it gained; a start and a jump fill nothing; a market order fills at the last close shown, at the replay's moment | plan, T40 |
 

@@ -71,7 +71,7 @@ func init() {
 		rt.step = append(rt.step, stepBar{sl.shown.Symbol, int64(replay.Duration(sl.shown.TF)), bar})
 	})
 	addBottomTab(bottomTab{
-		ID: replayTab, Name: replayName, Order: 30,
+		ID: replayTab, Name: replayName, Order: 40,
 		Shown: func(s *Shell) bool {
 			if !s.hasTrading() {
 				return false

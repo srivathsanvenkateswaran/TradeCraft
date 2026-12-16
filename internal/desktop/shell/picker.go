@@ -184,7 +184,10 @@ type picker struct {
 	list   kit.List
 	clear  kit.Area
 	side   [pickerCats]kit.Area
-	chips  [pickerKinds]kit.Area
+	// stars is the rows' stars by indicator id, and favs the favourite indicators as of the frame (favourites.go).
+	stars map[string]*kit.Area
+	favs  []string
+	chips [pickerKinds]kit.Area
 
 	cat  pickerCat
 	kind pickerKind
@@ -553,6 +556,7 @@ func (s *Shell) layoutPicker(gtx layout.Context) layout.Dimensions {
 	p := &s.picker
 	size := gtx.Constraints.Max
 	s.pickerEvents(gtx)
+	p.favs = s.favIndicators()
 	if !p.dialog.IsOpen(&s.host) {
 		return layout.Dimensions{Size: size}
 	}
@@ -842,6 +846,9 @@ func (s *Shell) layoutPickerRow(gtx layout.Context, i int, st kit.RowState) layo
 	t := op.Offset(image.Pt(0, (size.Y-line)/2)).Push(gtx.Ops)
 	th.Marked(lgtx, row.def.Name, kit.Roomy, th.Text, row.from, row.to, th.Accent)
 	t.Pop()
+	if row.src == "" {
+		s.layoutPickerStar(gtx, row.def.ID, st.Hovered, size) // an indicator's: a registered source's rows have none
+	}
 	return layout.Dimensions{Size: size}
 }
 

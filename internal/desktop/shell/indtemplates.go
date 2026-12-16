@@ -55,6 +55,8 @@ type indTemplateMenu struct {
 	rows   []indTplItem // one for each template, in the file's order
 	list   widget.List
 	rename string // the id of the template whose rename dialog is open
+	// favs is a row for each favourite indicator the menu lists, above the templates' part (favourites.go).
+	favs []kit.Area
 }
 
 // indTplItem is the controls of one template's row.
@@ -128,7 +130,22 @@ func (s *Shell) layoutIndTemplateMenu(gtx layout.Context) layout.Dimensions {
 	}
 	visible := min(max(len(ids), 1), indTplVisible)
 	width := dp(indTplWidth)
-	height := 2*dp(indTplPad) + dp(indTplRow) + dp(indTplRule) + visible*dp(indTplRow)
+	// The favourite indicators the list of indicators has, first, with a line under them.
+	type favourite struct{ id, name string }
+	var favs []favourite
+	for _, id := range s.favIndicators() {
+		if d, ok := s.indicatorDef(id); ok && len(favs) < favMost {
+			favs = append(favs, favourite{id, d.Name})
+		}
+	}
+	for len(m.favs) < len(favs) {
+		m.favs = append(m.favs, kit.Area{})
+	}
+	favHeight := 0
+	if len(favs) > 0 {
+		favHeight = len(favs)*dp(indTplRow) + dp(indTplRule)
+	}
+	height := 2*dp(indTplPad) + favHeight + dp(indTplRow) + dp(indTplRule) + visible*dp(indTplRow)
 	size := image.Pt(width, height)
 	kit.MenuCardRounded(gtx, th, image.Rectangle{Max: size}, indTplRadius)
 
@@ -140,8 +157,22 @@ func (s *Shell) layoutIndTemplateMenu(gtx layout.Context) layout.Dimensions {
 		draw(rg)
 		t.Pop()
 	}
-	// The save row.
 	y := dp(indTplPad)
+	for i, f := range favs {
+		a := &m.favs[i]
+		for a.Clicked(gtx) {
+			s.host.Close(&m.popup)
+			s.addIndicator(f.id)
+		}
+		rowAt(y, func(rg layout.Context) { s.menuRow(rg, a, f.name, nil) })
+		y += dp(indTplRow)
+	}
+	if len(favs) > 0 {
+		line := image.Rect(dp(indTplPad), y+dp(indTplRule)/2, width-dp(indTplPad), y+dp(indTplRule)/2+max(1, dp(1)))
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line).Op())
+		y += dp(indTplRule)
+	}
+	// The save row.
 	for m.save.Clicked(gtx) {
 		s.host.Close(&m.popup)
 		s.askSaveIndTemplate()

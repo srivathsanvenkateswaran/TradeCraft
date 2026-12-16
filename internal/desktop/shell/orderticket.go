@@ -681,7 +681,7 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 
 	// What the order is worth, and its commission.
 	value, fee := s.ticketInfo()
-	for _, row := range [][2]string{{labelValue, money(value)}, {labelFee, money(fee)}} {
+	for _, row := range [][2]string{{labelValue, amount(value)}, {labelFee, amount(fee)}} {
 		vs := th.Measure(gtx, row[1], kit.Roomy)
 		put(0, y, label(row[0], kit.Roomy, true))
 		y += put(inner-vs.X, y, label(row[1], kit.Roomy, false)).Size.Y + dp(6)

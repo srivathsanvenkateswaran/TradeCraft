@@ -407,7 +407,7 @@ func (s *Shell) historyRows() []historyRow {
 }
 
 // money is an amount with its thousands apart and two decimals, a minus as tradingview.com writes it.
-func money(v float64) string {
+func amount(v float64) string {
 	if v == 0 {
 		v = 0 // no "-0.00"
 	}
@@ -431,10 +431,10 @@ func money(v float64) string {
 
 // gain is money with a plus before a gain.
 func gain(v float64) string {
-	if v > 0 && money(v) != "0.00" {
-		return "+" + money(v)
+	if v > 0 && amount(v) != "0.00" {
+		return "+" + amount(v)
 	}
-	return money(v)
+	return amount(v)
 }
 
 // qtyText is a quantity as it was entered: no trailing zeros.

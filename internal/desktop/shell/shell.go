@@ -178,7 +178,8 @@ type Shell struct {
 	own         bool
 	syncs       uint64
 	dirty       atomic.Bool
-	reconnected atomic.Bool // set by Reconnected
+	stratsVer   atomic.Uint64 // counts the changes of the state's saved strategies (stateChanged)
+	reconnected atomic.Bool   // set by Reconnected
 	unsubscribe func()
 
 	told       toldTitle  // title.go
@@ -260,6 +261,13 @@ type Shell struct {
 	// closers end what stage 4's files started for this shell: its subscriptions to the process's alert
 	// fires and account changes (onClose).
 	closers []func()
+	// tester is the Strategy Tester's tab of the bottom panel, which shows the active chart's strategy
+	// (tester.go).
+	tester testerTab
+	// stratDialog is a strategy's settings (strategydialog.go), and ptqCheck the dialog of its check with PTQ
+	// (ptqcheck.go).
+	stratDialog strategyDialog
+	ptqCheck    ptqCheck
 }
 
 // pinchStep is one Pinch call.
@@ -388,6 +396,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.showSyncIcon()
 	})
 	s.replayFrame(gtx)
+	s.forEachSlot(func(sl *slot) {
+		if !s.hidden(sl) {
+			s.slotFrame(gtx, false) // stage 4's parts of a chart (slot_stage4.go)
+		}
+	})
 	s.applyPinches()
 	content := gtx
 	content.Constraints = layout.Exact(size)
@@ -417,6 +430,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		if !s.hidden(sl) {
 			s.runStudies(gtx)
 			s.watchCloses(gtx)
+			s.slotFrame(gtx, true)
 		}
 	})
 	if due := s.tellTitle(gtx.Now); !due.IsZero() {
@@ -552,6 +566,8 @@ func (s *Shell) Close() {
 			s.closeSlot(sl)
 		}
 		s.defs.defsCancel()
+		s.ptqCheck.stop()
+		s.ptqCheck.wg.Wait()
 		s.header.checks.Stop()
 		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()
