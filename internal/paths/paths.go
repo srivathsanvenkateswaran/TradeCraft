@@ -94,8 +94,10 @@ var dataFiles = []string{"state.json", "alerts.json", "alert-log.json", "desktop
 var strayFiles = []string{".DS_Store", "Thumbs.db", "desktop.ini", ".keep", ".gitkeep", "lost+found"}
 
 // adoptable is whether --root or TRADECRAFT_ROOT may make dir the home: a checkout, a portable copy, a folder
-// whose data/ TradeCraft wrote, or one that holds nothing but an empty data/ and custom/. Any other folder (a
-// project of the user's, the home folder) would get a data/ and have its custom/*.js loaded.
+// whose data/ TradeCraft wrote, or one that holds nothing but an empty data/ and an empty custom/ (a system's
+// stray files aside). Any other folder (a project of the user's, the home folder) would get a data/ and have its
+// custom/*.js loaded. TradeCraft itself writes nothing in custom/: a .js file there is somebody's indicator, and
+// in a folder without TradeCraft's data it can't be told from another project's script, so it isn't adopted.
 func adoptable(dir string) bool {
 	if IsCheckout(dir) {
 		return true
@@ -119,9 +121,23 @@ func adoptable(dir string) bool {
 	}
 	for _, e := range entries {
 		switch n := e.Name(); {
-		case n == "custom" && e.IsDir(), slices.Contains(strayFiles, n):
+		case n == "custom" && e.IsDir() && onlyStray(filepath.Join(dir, n)), slices.Contains(strayFiles, n):
 		case n == "data" && e.IsDir() && err == nil && others == 0:
 		default:
+			return false
+		}
+	}
+	return true
+}
+
+// onlyStray is whether dir holds nothing but a system's stray files.
+func onlyStray(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !slices.Contains(strayFiles, e.Name()) {
 			return false
 		}
 	}

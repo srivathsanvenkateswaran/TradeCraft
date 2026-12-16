@@ -42,6 +42,7 @@ const (
 	firstRunDone     = "Imported"
 	firstRunKeysText = "These keys couldn't be read from the earlier folder. Enter them again in Settings › Data:"
 	firstRunNoKeys   = "The earlier folder's keys couldn't be read, so none of them came along. Enter them again in Settings › Data."
+	firstRunKeptText = "This TradeCraft has its own key for these already, so the earlier folder's wasn't brought:"
 )
 
 // FirstRunHooks is what the screen asks the desktop for. Pick and Import wait, and are called on a goroutine
@@ -53,13 +54,18 @@ type FirstRunHooks struct {
 	Import func(folder string) (FirstRunImport, error)
 	// Wake asks the window for a frame, from any goroutine.
 	Wake func()
+	// Fresh is called once when Start fresh is pressed, before the screen is done: it tidies what an import
+	// that stopped part way left. Nil does nothing.
+	Fresh func()
 }
 
 // FirstRunImport is what an import did: where from, the names of the providers whose keys are to be entered
-// again, and whether the earlier folder's keys couldn't be read at all.
+// again, the names of those whose key this TradeCraft had already and kept (so the earlier folder's wasn't
+// brought), and whether the earlier folder's keys couldn't be read at all.
 type FirstRunImport struct {
 	From        string
 	KeysToEnter []string
+	KeysKept    []string
 	KeysUnread  bool
 }
 
@@ -83,6 +89,7 @@ type FirstRun struct {
 	imported bool
 	keysPage bool     // the keys to enter again are shown, with Continue
 	toEnter  []string // the providers on it
+	kept     []string // the providers whose own key this TradeCraft kept
 	noKeys   bool     // none of the earlier folder's keys could be read
 	done     bool
 }
@@ -176,8 +183,9 @@ func (f *FirstRun) take() {
 	case !f.picked: // the dialog was closed: nothing to say
 	case f.err != nil:
 		f.problem = firstRunSentence(f.err.Error())
-	case len(f.result.KeysToEnter) > 0 || f.result.KeysUnread:
-		f.imported, f.keysPage, f.toEnter, f.noKeys = true, true, f.result.KeysToEnter, f.result.KeysUnread
+	case len(f.result.KeysToEnter) > 0 || len(f.result.KeysKept) > 0 || f.result.KeysUnread:
+		f.imported, f.keysPage, f.noKeys = true, true, f.result.KeysUnread
+		f.toEnter, f.kept = f.result.KeysToEnter, f.result.KeysKept
 	default:
 		f.imported, f.done = true, true
 	}
@@ -191,8 +199,11 @@ func (f *FirstRun) Layout(gtx layout.Context) bool {
 			f.done = true
 		}
 	} else if !f.busy {
-		if f.fresh.Clicked(gtx) {
+		if f.fresh.Clicked(gtx) && !f.done {
 			f.done = true
+			if f.hooks.Fresh != nil {
+				f.hooks.Fresh()
+			}
 		}
 		if f.importB.Clicked(gtx) && !f.done {
 			f.start()
@@ -241,6 +252,10 @@ func (f *FirstRun) Layout(gtx layout.Context) bool {
 		if len(f.toEnter) > 0 {
 			place(false, firstRunGapS, text(kit.Body, th.Muted, firstRunKeysText))
 			place(false, firstRunGapL, text(kit.Body, th.Text, strings.Join(f.toEnter, ", ")))
+		}
+		if len(f.kept) > 0 {
+			place(false, firstRunGapS, text(kit.Body, th.Muted, firstRunKeptText))
+			place(false, firstRunGapL, text(kit.Body, th.Text, strings.Join(f.kept, ", ")))
 		}
 		place(false, 0, full(&f.cont))
 		return f.done

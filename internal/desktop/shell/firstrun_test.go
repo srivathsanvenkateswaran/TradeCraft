@@ -26,6 +26,7 @@ type fakeFirstRun struct {
 	err      error
 	imported []string
 	woke     chan struct{}
+	fresh    int
 }
 
 func (f *fakeFirstRun) hooks() FirstRunHooks {
@@ -43,6 +44,7 @@ func (f *fakeFirstRun) hooks() FirstRunHooks {
 			default:
 			}
 		},
+		Fresh: func() { f.fresh++ },
 	}
 }
 
@@ -103,6 +105,11 @@ func TestStartFreshWritesNothing(t *testing.T) {
 	if len(f.imported) != 0 {
 		t.Errorf("Start fresh imported %v", f.imported)
 	}
+	// It tidies what an import that stopped part way left (importhome.RemoveTemp), once.
+	fw.w.Frame()
+	if f.fresh != 1 {
+		t.Errorf("Start fresh called its hook %d times", f.fresh)
+	}
 }
 
 func TestFirstRunImportsThePickedFolder(t *testing.T) {
@@ -158,5 +165,46 @@ func TestARefusedFolderIsSaid(t *testing.T) {
 	fw.settle(t, f2)
 	if fw.done || len(f2.imported) != 0 {
 		t.Errorf("a cancelled dialog: done %v, imported %v", fw.done, f2.imported)
+	}
+}
+
+// A provider whose key this TradeCraft had already keeps it: the screen says the earlier folder's wasn't brought,
+// beside the keys to enter again, and all of it fits the window above Continue.
+func TestAKeptKeyIsSaid(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		f := &fakeFirstRun{picked: "/Users/me/TradeCraft", result: FirstRunImport{From: "/Users/me/TradeCraft",
+			KeysToEnter: []string{"Tiingo", "Finnhub"}, KeysKept: []string{"Polygon", "The proxy's password"}}}
+		fw := openFirstRun(t, f, theme.Dark, scale)
+		press(t, fw.w, "Import from an earlier TradeCraft folder…")
+		fw.settle(t, f)
+		if fw.done {
+			t.Fatal("the screen went before it said which keys were kept")
+		}
+		for _, s := range []string{firstRunKeptText, "Polygon, The proxy's password", firstRunKeysText, "Tiingo, Finnhub"} {
+			if _, ok := fw.w.Find(s); !ok {
+				t.Errorf("scale %v: the screen doesn't show %q", scale, s)
+			}
+		}
+		list, _ := fw.w.Find("Polygon, The proxy's password")
+		cont := button(t, fw.w, "Continue")
+		if cont.Max.Y > int(FirstRunHeight*scale) || cont.Min.Y < list.Max.Y {
+			t.Errorf("scale %v: Continue at %v, the list at %v, in a window %v high", scale, cont, list, FirstRunHeight*scale)
+		}
+		press(t, fw.w, "Continue")
+		fw.w.Frame()
+		if !fw.done || !fw.f.Imported() {
+			t.Errorf("after Continue: done %v, imported %v", fw.done, fw.f.Imported())
+		}
+	}
+	// Only a kept key: the page still shows, without the line about keys to enter.
+	f := &fakeFirstRun{picked: "/Users/me/TradeCraft", result: FirstRunImport{From: "/Users/me/TradeCraft", KeysKept: []string{"Polygon"}}}
+	fw := openFirstRun(t, f, theme.Dark, 1)
+	press(t, fw.w, "Import from an earlier TradeCraft folder…")
+	fw.settle(t, f)
+	if _, ok := fw.w.Find(firstRunKeptText); !ok || fw.done {
+		t.Errorf("a kept key only: shown %v, done %v", ok, fw.done)
+	}
+	if _, ok := fw.w.Find(firstRunKeysText); ok {
+		t.Error("the line about keys to enter shows with none to enter")
 	}
 }

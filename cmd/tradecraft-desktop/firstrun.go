@@ -53,8 +53,11 @@ func firstRunHooks(home paths.Home, pick func() (string, error), wake func()) sh
 			if err != nil {
 				return shell.FirstRunImport{}, err
 			}
-			return shell.FirstRunImport{From: r.From, KeysToEnter: keyNames(r.KeysToEnter), KeysUnread: r.KeysUnread != nil}, nil
+			return shell.FirstRunImport{From: r.From, KeysToEnter: keyNames(r.KeysToEnter), KeysKept: keyNames(r.KeysKept),
+				KeysUnread: r.KeysUnread != nil}, nil
 		},
+		// What an import that stopped in the middle of a file left; its other files are the app's to read.
+		Fresh: func() { importhome.RemoveTemp(home) },
 	}
 }
 

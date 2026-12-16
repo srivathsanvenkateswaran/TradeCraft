@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,12 +91,14 @@ var (
 // lock, tradecraft-app.json, pairing.json (browsers pair again with the new folder, whose cookie name differs) or
 // secrets.json; copies each stored key from root's key store into to's, which open opens (to's store writes
 // secrets.json itself, at 0600, when it has no OS store); and writes data/imported-from.txt ("<root>\n<RFC 3339
-// time>\n") first, as the mark of an import under way.
+// time>\n", then a "key: <provider>" line for each key it stores, written before the key is) first, as the mark
+// of an import under way.
 //
 // Nothing that to holds is written over: a home with any of the files to copy (a state.json, an alerts.json or a
 // custom indicator the CLI wrote) is refused with ErrHasState, and a provider whose key to's store has already is
 // left as it is. Only an import that stopped part way is taken up again, when imported-from.txt names the same
-// root. state.json is copied last, and every file is on disk before the next, so a home with a state.json holds
+// root and every file to copy that the home has holds the same bytes as the earlier folder's; its keys are the
+// providers its note names whose stored values are the earlier folder's, and its temporary files are taken away. state.json is copied last, and every file is on disk before the next, so a home with a state.json holds
 // all of an import. An import that fails takes away again what it copied and the keys it stored, and its error
 // names what it couldn't. The caller holds to's lock.
 //
@@ -168,30 +171,28 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 	}
 	add(filepath.Join(src, stateFile), filepath.Join(to.DataDir, stateFile), "data/"+stateFile)
 
-	// Only an earlier import of the same folder that didn't end may have left these files.
+	// Only an earlier import of the same folder that didn't end may have left these files, and only as it copied
+	// them: a file that differs from the one it would be copied from was written after that try (the CLI's alert,
+	// the user's own edit), or the earlier folder changed since. Either way the retry is refused before it copies
+	// or takes away anything.
 	marker := filepath.Join(to.DataDir, FromFile)
-	resuming := resumes(marker, root)
-	if !resuming {
-		for _, f := range files {
-			if _, err := os.Lstat(f[1]); err == nil {
+	resuming, recorded := resumes(marker, root)
+	var copied []string // the files this import wrote, to take away again if it fails
+	for _, f := range files {
+		if _, err := os.Lstat(f[1]); err == nil {
+			if !resuming || !sameBytes(f[0], f[1]) {
 				return r, ErrHasState
 			}
+			copied = append(copied, f[1]) // the unfinished import's: a failure takes it away with the rest
 		}
 	}
-	if err := writeFile(marker, []byte(root+"\n"+now.UTC().Format(time.RFC3339)+"\n")); err != nil {
+	RemoveTemp(to) // what an import that stopped in the middle of a file left
+	note := root + "\n" + now.UTC().Format(time.RFC3339) + "\n"
+	if err := writeFile(marker, []byte(note+keyLines(recorded))); err != nil {
 		return r, err
 	}
 
-	var copied []string // the files this import wrote, to take away again if it fails
 	var stored []string // the providers whose keys it stored
-	if resuming {
-		// What the unfinished import copied is the import's too: a failure takes it away with the rest.
-		for _, f := range files {
-			if _, err := os.Lstat(f[1]); err == nil {
-				copied = append(copied, f[1])
-			}
-		}
-	}
 	defer func() {
 		if err != nil {
 			if still := undo(to, open, marker, copied, stored); still != "" {
@@ -201,10 +202,12 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 		}
 	}()
 
-	if err := copyKeys(root, to, open, &r); err != nil {
+	stored, err = copyKeys(root, to, open, &r, recorded, func(providers []string) error {
+		return writeFile(marker, []byte(note+keyLines(providers)))
+	})
+	if err != nil {
 		return r, err
 	}
-	stored = r.Keys
 	for i, f := range files {
 		if err := copyFile(f[0], f[1]); err != nil {
 			return r, fmt.Errorf("couldn't copy %s: %w", names[i], err)
@@ -218,15 +221,36 @@ func Import(root string, to paths.Home, now time.Time, open func(paths.Home) (*k
 	return r, nil
 }
 
+// keyLine starts a line of the note that names a provider whose key the import stores. It is written before the
+// key is stored, so that a retry after a crash knows the key for the import's own.
+const keyLine = "key: "
+
 // resumes is whether marker is an import's note that names root: that import didn't end, or the home would have
-// its state.json.
-func resumes(marker, root string) bool {
+// its state.json. recorded is the providers whose keys that import was storing.
+func resumes(marker, root string) (same bool, recorded []string) {
 	b, err := os.ReadFile(marker)
 	if err != nil {
-		return false
+		return false, nil
 	}
-	first, _, _ := strings.Cut(string(b), "\n")
-	return first == root
+	lines := strings.Split(string(b), "\n")
+	if lines[0] != root {
+		return false, nil
+	}
+	for _, l := range lines[1:] {
+		if p, ok := strings.CutPrefix(l, keyLine); ok && p != "" && !slices.Contains(recorded, p) {
+			recorded = append(recorded, p)
+		}
+	}
+	return true, recorded
+}
+
+// keyLines is the note's lines for providers.
+func keyLines(providers []string) string {
+	var b strings.Builder
+	for _, p := range providers {
+		b.WriteString(keyLine + p + "\n")
+	}
+	return b.String()
 }
 
 // undo takes away what a failed import wrote: the files it copied, the keys it stored and its note. It says what
@@ -265,34 +289,36 @@ func undo(to paths.Home, open func(paths.Home) (*keys.Keys, error), marker strin
 
 // copyKeys stores each key of root's data folder in to's store, and fills in r: which providers came along,
 // which have a field that couldn't be read or stored, which to's store had already and kept, and why root's
-// secrets.json couldn't be read.
-func copyKeys(root string, to paths.Home, open func(paths.Home) (*keys.Keys, error), r *Report) error {
+// secrets.json couldn't be read. recorded is the providers an unfinished import of root was storing: a key of one
+// that holds the earlier folder's values is that import's, and comes along. note writes the providers this
+// import stores, and is called before each is stored. A key is stored only while to's store has none for the
+// provider, checked under the store's lock (SetNew): one the CLI sets meanwhile is kept. stored is the providers
+// whose keys are the import's, for a failure to take away.
+func copyKeys(root string, to paths.Home, open func(paths.Home) (*keys.Keys, error), r *Report, recorded []string, note func([]string) error) (stored []string, err error) {
 	srcData := filepath.Join(root, "data")
 	src, err := keys.Open(keys.Options{DataDir: srcData, ID: instance.DirID(srcData), Patient: true, ReadOnly: true})
 	if err != nil {
 		// Its error says why without what the file holds.
 		r.KeysUnread = err
 		src.Close()
-		return nil
+		return nil, nil
 	}
 	defer src.Close()
 	providers := src.Providers()
 	if len(providers) == 0 {
-		return nil
+		return nil, nil
 	}
 	dst, err := open(to)
 	if err != nil {
-		return fmt.Errorf("the new folder's keys: %w", err)
+		return nil, fmt.Errorf("the new folder's keys: %w", err)
 	}
 	defer dst.Close()
 	have := dst.Providers()
+	var noted []string // the providers the note names
 	for _, p := range providers {
-		if slices.Contains(have, p) {
-			r.KeysKept = append(r.KeysKept, p) // a key the new home was given already, or an unfinished import stored
-			continue
-		}
 		fields, ok := map[string]string{}, true
-		for _, f := range src.Fields(p) {
+		names := src.Fields(p)
+		for _, f := range names {
 			v, got := src.Stored(p, f)
 			if !got {
 				ok = false
@@ -300,18 +326,88 @@ func copyKeys(root string, to paths.Home, open func(paths.Home) (*keys.Keys, err
 			}
 			fields[f] = v
 		}
-		if len(fields) > 0 {
-			if err := dst.Set(p, fields); err != nil {
-				ok = false
+		if slices.Contains(have, p) {
+			if !slices.Contains(recorded, p) || !holds(dst, p, fields) {
+				r.KeysKept = append(r.KeysKept, p) // a key the new home was given, by the CLI or the user
+				continue
 			}
-		}
-		if ok && len(fields) > 0 {
+			// The unfinished import's: it is the import's again, and a failure takes it away.
+			noted, stored = append(noted, p), append(stored, p)
+			if err := note(noted); err != nil {
+				return stored, err
+			}
 			r.Keys = append(r.Keys, p)
-		} else {
+			continue
+		}
+		if len(fields) == 0 {
+			r.KeysToEnter = append(r.KeysToEnter, p)
+			continue
+		}
+		if err := note(append(noted, p)); err != nil {
+			return stored, err
+		}
+		set, err := dst.SetNew(p, slices.Sorted(maps.Keys(fields)), fields)
+		switch {
+		case err != nil: // Set put back what it had stored
+			r.KeysToEnter = append(r.KeysToEnter, p)
+			continue
+		case !set:
+			r.KeysKept = append(r.KeysKept, p) // the CLI set one in the meantime
+			continue
+		case ok:
+			r.Keys = append(r.Keys, p)
+		default: // stored, but a field couldn't be read
 			r.KeysToEnter = append(r.KeysToEnter, p)
 		}
+		noted, stored = append(noted, p), append(stored, p)
 	}
-	return nil
+	return stored, note(noted)
+}
+
+// holds is whether dst has p's fields with exactly these values.
+func holds(dst *keys.Keys, p string, fields map[string]string) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	for f, v := range fields {
+		if got, ok := dst.Stored(p, f); !ok || got != v {
+			return false
+		}
+	}
+	return true
+}
+
+// sameBytes is whether a and b are regular files that hold the same bytes.
+func sameBytes(a, b string) bool {
+	fa, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Lstat(b)
+	if err != nil || !fa.Mode().IsRegular() || !fb.Mode().IsRegular() || fa.Size() != fb.Size() {
+		return false
+	}
+	x, err1 := os.ReadFile(a)
+	y, err2 := os.ReadFile(b)
+	return err1 == nil && err2 == nil && string(x) == string(y)
+}
+
+// RemoveTemp takes away the temporary files of an import that stopped in the middle of a file (data/*.importing,
+// data/imports/*.importing, custom/*.importing): the retry of that import, and the first run's Start fresh. Only
+// an import writes names that end so.
+func RemoveTemp(to paths.Home) {
+	custom := to.CustomDir
+	if custom == "" {
+		custom = filepath.Join(to.Root, "custom")
+	}
+	for _, dir := range []string{to.DataDir, filepath.Join(to.DataDir, "imports"), custom} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.Type().IsRegular() && strings.HasSuffix(e.Name(), tempSuffix) {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
 }
 
 func sameDir(a, b string) bool {
@@ -348,6 +444,9 @@ func writeFile(file string, b []byte) error {
 	})
 }
 
+// tempSuffix ends the name of the temporary file that place writes.
+const tempSuffix = ".importing"
+
 // place writes a file through fill, for its owner only: into a temporary file beside it, synced, then renamed,
 // and the folder synced, so that a power cut leaves either the whole file or none.
 func place(to string, fill func(*os.File) error) error {
@@ -355,7 +454,7 @@ func place(to string, fill func(*os.File) error) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := to + ".importing"
+	tmp := to + tempSuffix
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

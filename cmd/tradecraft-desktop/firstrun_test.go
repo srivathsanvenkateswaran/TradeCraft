@@ -62,7 +62,29 @@ func TestTheFirstRunImports(t *testing.T) {
 	if res, err := h2.Import(src2); err != nil || !res.KeysUnread {
 		t.Errorf("an unreadable secrets.json: %+v, %v", res, err)
 	}
+	// A provider whose key the new home has already: the screen names it as people know it.
+	src3 := t.TempDir()
+	os.MkdirAll(filepath.Join(src3, "data"), 0o700)
+	os.WriteFile(filepath.Join(src3, "data", "state.json"), []byte(`{"layouts":{}}`), 0o600)
+	os.WriteFile(filepath.Join(src3, "data", "secrets.json"), []byte(`{"keys":{"tiingo":{"key":"the-earlier-folders-key-1"}}}`), 0o600)
+	home3 := homeOf(paths.Installed, filepath.Join(t.TempDir(), "TradeCraft"))
+	os.MkdirAll(home3.DataDir, 0o700)
+	os.WriteFile(filepath.Join(home3.DataDir, "secrets.json"), []byte(`{"keys":{"tiingo":{"key":"the-new-homes-own-key-01"}}}`), 0o600)
+	if res, err := firstRunHooks(home3, nil, nil).Import(src3); err != nil || len(res.KeysKept) != 1 || res.KeysKept[0] != "Tiingo" {
+		t.Errorf("a key the new home has: %+v, %v", res, err)
+	}
 	if got := keyNames([]string{"tiingo", "proxy", "nosuch"}); len(got) != 3 || got[0] != "Tiingo" || got[1] != "The proxy's password" || got[2] != "nosuch" {
 		t.Errorf("the names are %q", got)
+	}
+}
+
+// Start fresh takes away the temporary files of an import that stopped in the middle of one.
+func TestStartFreshRemovesAnImportsTemporaryFiles(t *testing.T) {
+	home := homeOf(paths.Installed, filepath.Join(t.TempDir(), "TradeCraft"))
+	os.MkdirAll(home.DataDir, 0o700)
+	os.WriteFile(filepath.Join(home.DataDir, "alerts.json.importing"), []byte("half"), 0o600)
+	firstRunHooks(home, nil, nil).Fresh()
+	if _, err := os.Stat(filepath.Join(home.DataDir, "alerts.json.importing")); err == nil {
+		t.Error("the temporary file is still there")
 	}
 }
