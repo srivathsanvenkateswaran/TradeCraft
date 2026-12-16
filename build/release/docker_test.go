@@ -289,8 +289,8 @@ func TestLatestOnlyForTheHighestStableRelease(t *testing.T) {
 		version, prerelease, want string
 	}{
 		{"0.10.0", "false", "true"},
-		{"0.9.9", "false", "false"},  // published after 0.10.0
-		{"0.2.1", "false", "false"},  // a patch of an old line
+		{"0.9.9", "false", "false"}, // published after 0.10.0
+		{"0.2.1", "false", "false"}, // a patch of an old line
 		{"0.11.0-rc.1", "true", "false"},
 		{"0.10.0-rc.1", "false", "false"}, // a candidate published without the pre-release box
 		{"0.10.0", "true", "false"},
