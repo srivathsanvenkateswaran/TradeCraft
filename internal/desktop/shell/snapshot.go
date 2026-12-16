@@ -21,10 +21,12 @@ import (
 // TradingView's other rows (Copy link, Open in new tab, Post image) are its services and aren't shown.
 //
 // The picture is the chart area: every chart of the grid in one image, or the maximized one (P), at the
-// window's scale, with nothing of the window around it and no key, path or account name. The shell lays the
-// charts out once more into ops of their own, without the pointer, and the binary draws those off screen
-// (Images.Render): the shell itself links no renderer. A page has no renderer to draw them with and reads the
-// same rectangle of its canvas instead, so its picture has what is over the charts at that moment.
+// window's scale, with nothing of the window around it and no key, path or account name. In the frame a
+// picture is asked in, the shell records what each chart draws (layoutRegions) and puts those drawings, and
+// nothing that is over the charts, in ops of their own, which the binary draws off screen (Images.Render):
+// the shell itself links no renderer. The charts are as the frame has them, the crosshair included when the
+// pointer is on one. A page has no renderer to draw them with and reads the same rectangle of its canvas
+// instead, so its picture also has what is over the charts at that moment.
 
 // The button's name, TradingView's, and the menu's width (32.14: 224.2).
 const (
@@ -42,8 +44,8 @@ var (
 type Images interface {
 	// Render gives done the PNG of the chart area: ops draw it, size px large, with its top left at the
 	// origin; rect is where the area is in the window, in px, for a page, which reads its canvas there once
-	// the frame being laid out is drawn. ops are the snapshot's own and aren't used again. done may be called
-	// on any goroutine, also before Render returns.
+	// the frame being laid out is drawn. ops refer to the frame that is being laid out: they are drawn before
+	// Render returns, or not at all. done may be called on any goroutine, also before Render returns.
 	Render(ops *op.Ops, size image.Point, rect image.Rectangle, done func(png []byte, err error))
 	// Copy puts a PNG on the system's clipboard.
 	Copy(png []byte) error
@@ -58,6 +60,36 @@ type snapshotState struct {
 	menu    kit.Menu
 	pending bool // a picture is asked for, and taken at the end of the frame
 	copy    bool // for the clipboard, not for a file
+	// drawn is what each chart drew in this frame, by the slot's id, while a picture is asked for.
+	drawn map[uint64]op.CallOp
+}
+
+// snapshotRecording is a chart's drawing being recorded for a picture.
+type snapshotRecording struct {
+	on    bool
+	macro op.MacroOp
+}
+
+// snapshotRecord starts recording what the chart the shell works on draws, when a picture is asked for.
+func (s *Shell) snapshotRecord(gtx layout.Context) snapshotRecording {
+	if !s.toolsOf().snap.pending {
+		return snapshotRecording{}
+	}
+	return snapshotRecording{on: true, macro: op.Record(gtx.Ops)}
+}
+
+// snapshotRecorded ends the recording, draws it in the frame, and keeps it for the picture.
+func (s *Shell) snapshotRecorded(gtx layout.Context, rec snapshotRecording) {
+	if !rec.on {
+		return
+	}
+	call := rec.macro.Stop()
+	call.Add(gtx.Ops)
+	p := &s.toolsOf().snap
+	if p.drawn == nil {
+		p.drawn = map[uint64]op.CallOp{}
+	}
+	p.drawn[s.slot.id] = call
 }
 
 func (s *Shell) hasImages() bool { return s.cfg.Images != nil && s.cfg.Files != nil }
@@ -138,26 +170,31 @@ func (s *Shell) snapshotArea() image.Rectangle {
 	return s.regions.chart
 }
 
-// renderSnapshot lays the charts out into ops of their own, as the frame has them but without the pointer,
-// and hands them to the binary.
+// renderSnapshot puts what the charts drew in this frame into ops of their own and hands them to the binary. A
+// picture asked for after the frame's charts were laid out waits for the next frame.
 func (s *Shell) renderSnapshot(gtx layout.Context) {
 	p := &s.toolsOf().snap
-	p.pending = false
+	if len(p.drawn) == 0 {
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	drawn := p.drawn
+	p.pending, p.drawn = false, nil
 	area := s.snapshotArea()
 	if area.Empty() {
 		return
 	}
 	ops := new(op.Ops)
-	sgtx := layout.Context{Ops: ops, Metric: gtx.Metric, Now: gtx.Now, Locale: gtx.Locale, Constraints: layout.Exact(area.Size())}
 	paint.FillShape(ops, s.th.Page, clip.Rect{Max: area.Size()}.Op())
 	for _, sl := range s.slots {
-		if s.hidden(sl) || sl.rect.Empty() {
+		call, ok := drawn[sl.id]
+		if !ok || s.hidden(sl) || sl.rect.Empty() {
 			continue
 		}
-		cgtx := sgtx
-		cgtx.Constraints = layout.Exact(sl.rect.Size())
 		t := op.Offset(sl.rect.Min.Sub(area.Min)).Push(ops)
-		sl.chart.Layout(cgtx)
+		c := clip.Rect{Max: sl.rect.Size()}.Push(ops)
+		call.Add(ops)
+		c.Pop()
 		t.Pop()
 	}
 	copy, name := p.copy, snapshotFile(s.cur().shown.Symbol, s.cfg.Now().UTC().Format("2006-01-02_15-04-05"))
@@ -190,8 +227,6 @@ func (s *Shell) renderSnapshot(gtx layout.Context) {
 			})
 		})
 	})
-	// The charts were laid out once more: the next frame draws them as the window has them.
-	gtx.Execute(op.InvalidateCmd{})
 }
 
 // snapshotFile is the picture's file name: the symbol without its exchange and the moment, as TradingView

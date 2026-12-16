@@ -3569,7 +3569,7 @@ TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` 
 | A file changed on disk | looked for every 2 s while an editor is open in the desktop app; without edits it is loaded, with edits a question with Reload and "Keep my edits" | overview, decision 24 |
 | Closing a tab with unsaved edits | "Close tab?" with "Close without saving" alone | 22.2's question |
 | The snapshot's menu | 224 wide under the button with the kit's header "Chart snapshot" and the two rows a local program can do; the header is drawn as the kit draws every menu header | 32.14 |
-| The snapshot's picture | the chart area as the window has it, every chart of a grid or the maximized one, at the window's scale; `SYMBOL_2026-12-16_10-30-00.png` | not seen: needs a download |
+| The snapshot's picture | what the charts draw in the frame it is asked in, every chart of a grid or the maximized one, at the window's scale, the crosshair included when the pointer is on a chart, and nothing that is over the charts; `SYMBOL_2026-12-16_10-30-00.png` | not seen: needs a download |
 | Copy image where it can't | the row greyed with a hint that names `wl-copy` and `xclip` | overview, decision 29 |
 | Export chart data | in Manage layouts after Rename; a dialog with the chart, Time format (UNIX timestamp, ISO time, then today's own three), and today's options under them; the file's head `time,open,high,low,close,volume` and each plot by its title | overview, decision 33; [A4] not measured |
 | Import bars and PTQ | rows of the main menu in a group of their own; the PTQ tab's lines are today's browser version's tab as text | ours |

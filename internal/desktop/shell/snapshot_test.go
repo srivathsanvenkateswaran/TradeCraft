@@ -199,3 +199,28 @@ func TestCopyImageWithoutAClipboardTool(t *testing.T) {
 		t.Errorf("the key copied %d images and drew %d", len(img.copied), len(img.renders))
 	}
 }
+
+// Taking the picture lays the charts out once more, without the pointer: it builds no chart body again, and
+// the chart's own crosshair is where it was in the frames after.
+func TestASnapshotLeavesTheChartAsItWas(t *testing.T) {
+	ts, img, _ := snapXShell(t, drawingsState(), 1)
+	ts.w.Move(ts.inChart(0.4, 0.4))
+	ts.w.Frame()
+	ts.w.Frame()
+	at, _, ok := ts.chart.CrosshairAt()
+	if !ok {
+		t.Fatal("the chart has no crosshair under the pointer")
+	}
+	builds := ts.chart.BodyBuilds()
+	ts.takeSnapshot(false)
+	ts.toolsXSettle(t)
+	if len(img.renders) != 1 {
+		t.Fatalf("%d pictures were drawn", len(img.renders))
+	}
+	if got := ts.chart.BodyBuilds() - builds; got != 0 {
+		t.Errorf("the snapshot built the chart's body %d times", got)
+	}
+	if now, _, ok := ts.chart.CrosshairAt(); !ok || now != at {
+		t.Errorf("after the snapshot the crosshair is at %d (%v), before at %d", now, ok, at)
+	}
+}
