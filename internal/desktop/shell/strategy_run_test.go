@@ -312,7 +312,7 @@ func TestABadRuleSaysWhy(t *testing.T) {
 			if want, err := backtest.Backtest(bars, mustDecodeAny(tc.params), backtest.Options{Symbol: "BINANCE:BTCUSDT", Tf: "1h"}); err != nil && err.Error() != run.Err.Error() {
 				t.Errorf("the shell says %q and the engine, as the server's reply has it, %q (%v)", run.Err, err, want)
 			}
-			st := studyOf(ts, "s1")
+			st := chartStudyOf(ts, "s1")
 			if st == nil || !strings.Contains(st.Err, tc.why) {
 				t.Errorf("the legend row is %+v, want the error in it", st)
 			}

@@ -140,6 +140,21 @@ func (c *Chart) PriceLineEvents() []PriceLineEvent {
 	return ev
 }
 
+// PriceLineBox is where the line id of owner was drawn in the last frame, in device pixels at the chart's origin:
+// its label's box, or the strip the pointer takes the line by when it has no label. It is false for a line that
+// isn't on screen.
+func (c *Chart) PriceLineBox(owner, id string) (image.Rectangle, bool) {
+	for i := range c.plines.drawn {
+		if d := &c.plines.drawn[i]; d.owner == owner && d.id == id {
+			if !d.box.Empty() {
+				return d.box, true
+			}
+			return d.hit, !d.hit.Empty()
+		}
+	}
+	return image.Rectangle{}, false
+}
+
 // snapPrice is p on the nearest multiple of tick, a power of ten, written with no more decimals than tick has.
 func snapPrice(p, tick float64) float64 {
 	if !(tick > 0) || !finite(p) {

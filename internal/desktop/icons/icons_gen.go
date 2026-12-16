@@ -4,6 +4,24 @@ package icons
 
 // The icons. Each is the drawing of its name in src: ChevronDown is src/chevron-down.svg.
 var (
+	Alert = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLMCCMLMLML", coords: []float32{
+		7.5, 19.5,
+		7.5, 13.5,
+		7.5, 10.1863, 10.1863, 7.5, 13.5, 7.5,
+		16.8137, 7.5, 19.5, 10.1863, 19.5, 13.5,
+		19.5, 19.5,
+		5.5, 19.5,
+		21.5, 19.5,
+		11.5, 22,
+		11.5, 23.1046, 12.3954, 24, 13.5, 24,
+		14.6046, 24, 15.5, 23.1046, 15.5, 22,
+		13.5, 5.5,
+		13.5, 7.5,
+		21, 6,
+		21, 10,
+		19, 8,
+		23, 8,
+	}}
 	ArrowUp = &Icon{box: 24, stroke: 1.6, verbs: "MLMLL", coords: []float32{
 		12, 18.5,
 		12, 5.5,
@@ -1459,6 +1477,20 @@ var (
 		9.4, 18.6, 8.1, 15.6, 8.1, 12,
 		8.1, 8.4, 9.4, 5.4, 12, 3,
 	}}
+	RailAlerts = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLMCCML", coords: []float32{
+		7.5, 19.5,
+		7.5, 13.5,
+		7.5, 9.9101, 10.4101, 7, 14, 7,
+		17.5899, 7, 20.5, 9.9101, 20.5, 13.5,
+		20.5, 19.5,
+		5.5, 19.5,
+		22.5, 19.5,
+		12, 22,
+		12, 23.1046, 12.8954, 24, 14, 24,
+		15.1046, 24, 16, 23.1046, 16, 22,
+		14, 5,
+		14, 7,
+	}}
 	Redo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
 		23.5, 10,
 		10.5, 10,
@@ -2341,6 +2373,7 @@ var all = []struct {
 	name string
 	icon *Icon
 }{
+	{"Alert", Alert},
 	{"ArrowUp", ArrowUp},
 	{"Bin", Bin},
 	{"Calendar", Calendar},
@@ -2432,6 +2465,7 @@ var all = []struct {
 	{"PanelSplit", PanelSplit},
 	{"Plus", Plus},
 	{"Proxy", Proxy},
+	{"RailAlerts", RailAlerts},
 	{"Redo", Redo},
 	{"ReplayForward", ReplayForward},
 	{"ReplayPause", ReplayPause},

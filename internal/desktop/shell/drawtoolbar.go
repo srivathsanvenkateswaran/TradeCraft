@@ -169,6 +169,10 @@ func (s *Shell) toolbarClicked(c toolbarControl) {
 		s.closeToolbarPopups()
 		s.toolbarAction(c.key, t.id)
 		return
+	case "alert":
+		s.closeToolbarPopups()
+		s.openAlertDialog(s.seedFromDrawing(s.slot, t.id))
+		return
 	}
 	d, _, ok := s.toolbarDrawing(t.id)
 	if !ok {
@@ -501,7 +505,11 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 	if d.Locked() {
 		lock = tbUnlock // shown pressed (25.1)
 	}
-	for _, k := range [...]struct{ key, name string }{{"settings", tbSettings}, {"lock", lock}, {"remove", tbRemove}} {
+	for _, k := range [...]struct{ key, name string }{{"settings", tbSettings}, {"alert", tbAddAlert}, {"lock", lock}, {"remove", tbRemove}} {
+		// Add alert is on a drawing that takes one, in a shell with alerts (alertentries.go).
+		if k.key == "alert" && !(s.hasAlerts() && d.Raw.ID != nil && s.drawingTakesAlert(s.slot, *d.Raw.ID)) {
+			continue
+		}
 		c := toolbarControl{key: k.key, area: t.area(k.key)}
 		c.area.Label, c.area.On = k.name, k.key == "lock" && d.Locked()
 		out = append(out, c)
@@ -562,6 +570,8 @@ func toolbarIcon(key string, unlock bool) *icons.Icon {
 		return icons.Lock
 	case "remove":
 		return icons.Bin
+	case "alert":
+		return icons.Alert
 	}
 	return nil
 }

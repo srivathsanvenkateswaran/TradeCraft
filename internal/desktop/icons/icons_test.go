@@ -95,6 +95,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Edit": Edit,
 		// The overlay panel's head: to split view and back, and Collapse panel (stage 4's Task T25).
 		"PanelSplit": PanelSplit, "PanelOverlay": PanelOverlay, "PanelCollapse": PanelCollapse,
+		// The header's Alert button and a drawing's Add alert, and the rail's Alerts (stage 4's Tasks T33, T34).
+		"Alert": Alert, "RailAlerts": RailAlerts,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

@@ -185,7 +185,7 @@ func TestAddingASecondStrategyReplacesTheFirst(t *testing.T) {
 }
 
 // studyOf is the chart's study with the uid.
-func studyOf(ts *testShell, uid string) *chart.Study {
+func chartStudyOf(ts *testShell, uid string) *chart.Study {
 	for i, st := range ts.chart.Studies() {
 		if st.ID == uid {
 			return &ts.chart.Studies()[i]
@@ -198,7 +198,7 @@ func studyOf(ts *testShell, uid string) *chart.Study {
 // act on the study; Settings doesn't open an indicator's settings.
 func TestItsLegendRow(t *testing.T) {
 	ts := strategyShell(t, strategyPane("EMA cross (9/21)", exampleJSON(t, "EMA cross (9/21)")), nil)
-	st := studyOf(ts, "s1")
+	st := chartStudyOf(ts, "s1")
 	if st == nil {
 		t.Fatal("the strategy has no study on the chart")
 	}
@@ -213,12 +213,12 @@ func TestItsLegendRow(t *testing.T) {
 	ts.legendEvent(chart.LegendEvent{Study: "s1", Act: chart.ActHide})
 	waitForStudies(t, ts)
 	waitForStrategy(t, ts)
-	if st := studyOf(ts, "s1"); st == nil || !st.Hidden || st.Name != "EMA cross (9/21)" {
+	if st := chartStudyOf(ts, "s1"); st == nil || !st.Hidden || st.Name != "EMA cross (9/21)" {
 		t.Errorf("after Hide the study is %+v", st)
 	}
 	ts.legendEvent(chart.LegendEvent{Study: "s1", Act: chart.ActRemove})
 	waitForStudies(t, ts)
-	if len(strategyStudies(ts)) != 0 || studyOf(ts, "s1") != nil {
+	if len(strategyStudies(ts)) != 0 || chartStudyOf(ts, "s1") != nil {
 		t.Error("Remove left the strategy on the chart")
 	}
 	if ts.bottomOpen() == "tester" {

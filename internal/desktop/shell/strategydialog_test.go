@@ -13,7 +13,7 @@ import (
 )
 
 // dialogShell is a shell with EMA cross (9/21) and an EMA 21 on its chart, and the strategy's settings open.
-func dialogShell(t *testing.T, setup func(*fakeData, *Config)) *testShell {
+func strategyDialogShell(t *testing.T, setup func(*fakeData, *Config)) *testShell {
 	t.Helper()
 	pane := `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{"length":21}},` +
 		`{"uid":"s1","id":"strategy:EMA cross (9/21)","params":` + exampleJSON(t, "EMA cross (9/21)") + `}]}],"settings":{"volume":false},` + savedStrategies + `}`
@@ -45,7 +45,7 @@ func strategyParams(t *testing.T, ts *testShell) string {
 // The dialog's Inputs are today's four groups of conditions, each with its button for another, then Exits
 // and Risk, and the buttons for the JSON, a signal file and saving.
 func TestInputsAreTodaysRuleGroups(t *testing.T) {
-	ts := dialogShell(t, func(_ *fakeData, c *Config) { c.Files, c.Imports = &fakeFiles{}, &fakeImports{} })
+	ts := strategyDialogShell(t, func(_ *fakeData, c *Config) { c.Files, c.Imports = &fakeFiles{}, &fakeImports{} })
 	d := &ts.stratDialog
 	if !slices.Equal(d.tabs.Labels, []string{"Inputs", "Properties", "Style"}) || d.dialog.Title != "EMA cross (9/21)" {
 		t.Errorf("the dialog %q has the tabs %q", d.dialog.Title, d.tabs.Labels)
@@ -95,7 +95,7 @@ func countButtons(ts *testShell, label string) int {
 
 // An operand is a price, a value, one of the chart's studies with the inputs it has there, or any indicator.
 func TestAConditionsOperandsListTheChartsStudies(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	choices, heads := ts.operandChoices()
 	var labels []string
 	for _, c := range choices {
@@ -130,7 +130,7 @@ func TestAConditionsOperandsListTheChartsStudies(t *testing.T) {
 // Edit as JSON shows the strategy in today's format and takes it back as it was written; a text that is no
 // JSON says why and changes nothing.
 func TestEditAsJSONRoundTrips(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	d := &ts.stratDialog
 	press(t, ts.w, "Edit as JSON…")
 	ts.w.Frame()
@@ -190,7 +190,7 @@ func TestEditAsJSONRoundTrips(t *testing.T) {
 
 // Each control of Properties is a setting of the engine.
 func TestPropertiesMapToSettings(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	d := &ts.stratDialog
 	press(t, ts.w, "Properties")
 	ts.w.Frame()
@@ -235,7 +235,7 @@ func TestPropertiesMapToSettings(t *testing.T) {
 // Ok writes what was changed on every tab in one update of the study's params; Cancel and an Ok without a
 // change write nothing.
 func TestOKIsOneUpdate(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	d := &ts.stratDialog
 	before := strategyParams(t, ts)
 	writes := storeWrites(t, ts)
@@ -298,7 +298,7 @@ func TestOKIsOneUpdate(t *testing.T) {
 // Save as writes the form's strategy under its name among the saved ones, where today's browser version
 // and the Indicators dialog list it, and leaves the others.
 func TestSaveAsWritesStrategies(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	d := &ts.stratDialog
 	d.fee.SetText("0.4")
 	d.marks.Value = false
@@ -361,7 +361,7 @@ func TestImportSignalLoadsRules(t *testing.T) {
 		}
 		return "mine.csv", []byte("time,position\n1,1\n"), nil
 	}}
-	ts := dialogShell(t, func(_ *fakeData, c *Config) { c.Files, c.Imports = files, imp })
+	ts := strategyDialogShell(t, func(_ *fakeData, c *Config) { c.Files, c.Imports = files, imp })
 	d := &ts.stratDialog
 	press(t, ts.w, "Import signal (CSV)…")
 	select {
@@ -387,7 +387,7 @@ func TestImportSignalLoadsRules(t *testing.T) {
 		t.Errorf("after Ok the pane's strategy is %+v", got)
 	}
 	// Without Files or Imports there is no button.
-	plain := dialogShell(t, nil)
+	plain := strategyDialogShell(t, nil)
 	if _, ok := plain.w.FindButton("Import signal (CSV)…"); ok {
 		t.Error("a shell without Imports has the import button")
 	}
@@ -408,7 +408,7 @@ func (d spreadData) Spread(_ context.Context, symbol string) (Spread, error) {
 // field with two figures, as today's button does; a Data that reads none has no button.
 func TestLiveSpreadFillsTheField(t *testing.T) {
 	asked := make(chan string, 1)
-	ts := dialogShell(t, func(f *fakeData, c *Config) { c.Data = spreadData{f, asked} })
+	ts := strategyDialogShell(t, func(f *fakeData, c *Config) { c.Data = spreadData{f, asked} })
 	d := &ts.stratDialog
 	press(t, ts.w, "Properties")
 	ts.w.Frame()
@@ -429,7 +429,7 @@ func TestLiveSpreadFillsTheField(t *testing.T) {
 	if d.spread.Text() != "0.5" || backtest.Prop(d.result(), "spreadPct") != 0.5 {
 		t.Errorf("the field has %q and the strategy %v", d.spread.Text(), backtest.Prop(d.result(), "spreadPct"))
 	}
-	plain := dialogShell(t, nil)
+	plain := strategyDialogShell(t, nil)
 	press(t, plain.w, "Properties")
 	plain.w.Frame()
 	if _, ok := plain.w.FindButton("Live spread"); ok {
@@ -440,7 +440,7 @@ func TestLiveSpreadFillsTheField(t *testing.T) {
 // The dialog is as high as its tab: on Properties its foot follows the last setting, without the room the
 // rule builder of Inputs takes, and the card's top stays where it was, as TradingView's settings do.
 func TestPropertiesHasNoEmptyArea(t *testing.T) {
-	ts := dialogShell(t, nil)
+	ts := strategyDialogShell(t, nil)
 	d := &ts.stratDialog
 	inputs := d.dialog.Rect()
 	press(t, ts.w, "Properties")
