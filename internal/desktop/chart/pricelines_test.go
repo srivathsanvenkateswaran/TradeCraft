@@ -218,3 +218,55 @@ func TestAPriceLineOnAPercentScale(t *testing.T) {
 		t.Errorf("the tag says %q, want the price %q", d.tagText, want)
 	}
 }
+
+// A short line starts at its box and ends at the plot's right edge, and a box can sit at the plot's left or in
+// its middle: TradingView's "Extended price lines" switched off, and its "Order and position alignment".
+func TestAShortLineAndItsBoxsPlace(t *testing.T) {
+	m, p := linesMouse(t)
+	c := m.c
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p, Label: "Buy 1 Limit", Short: true}})
+	m.frame()
+	f := &c.last
+	d := drawnLine(t, c, "orders", "o1")
+	if d.span != [2]int{d.box.Min.X, f.plot.Max.X} || d.hit.Min.X != d.box.Min.X {
+		t.Errorf("a short line spans %v and is taken from %d, want from its box at %d to the plot's edge %d", d.span, d.hit.Min.X, d.box.Min.X, f.plot.Max.X)
+	}
+	right := d.box
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p, Label: "Buy 1 Limit", Align: AlignLeft}})
+	m.frame()
+	left := drawnLine(t, c, "orders", "o1")
+	if left.box.Min.X != f.px(priceLineBoxRight) || left.box.Dx() != right.Dx() || left.span != [2]int{0, f.plot.Max.X} {
+		t.Errorf("at the left the box is %v and the line spans %v", left.box, left.span)
+	}
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p, Label: "Buy 1 Limit", Align: AlignCenter}})
+	m.frame()
+	mid := drawnLine(t, c, "orders", "o1")
+	if got, want := (mid.box.Min.X+mid.box.Max.X)/2, f.plot.Max.X/2; got < want-1 || got > want+1 {
+		t.Errorf("in the middle the box is %v, its middle at %d, want %d", mid.box, got, want)
+	}
+}
+
+// A line whose × shows on hover has it only while the pointer is on the line's row: TradingView's "Trading
+// controls: Visible on mouse over".
+func TestTheCloseButtonOnHover(t *testing.T) {
+	m, p := linesMouse(t)
+	c := m.c
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p, Label: "Buy 1 Limit", Close: true, CloseOnHover: true}})
+	m.hover(200, 5)
+	m.frame()
+	d := drawnLine(t, c, "orders", "o1")
+	if !d.close.Empty() {
+		t.Fatalf("away from the line the × is at %v", d.close)
+	}
+	away := d.box.Dx()
+	m.hover(200, float32(d.y))
+	m.frame()
+	d = drawnLine(t, c, "orders", "o1")
+	if d.close.Empty() || d.box.Dx() <= away {
+		t.Fatalf("on the line's row the × is at %v in a box %d wide, %d without it", d.close, d.box.Dx(), away)
+	}
+	m.click(middle(d.close))
+	if ev := c.PriceLineEvents(); len(ev) != 1 || ev[0].Kind != "close" {
+		t.Errorf("a click on it told %+v", ev)
+	}
+}
