@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/market"
+	"tradecraft/internal/state"
 )
 
 // ChartAddr is the chart's address among the pages': what Env.Go is given to leave a page for the chart.
@@ -33,6 +34,12 @@ type Env struct {
 	OpenURL func(url string)
 	Now     func() time.Time
 	Notify  func(text string) // a toast
+	// View reads the state and Update changes it, in one update for one action of the user: the screener's
+	// saved screens. Whoever makes the Env fills them: the shell for its overlay, the browser page's router,
+	// and the desktop from the process's store for a page's tab, which has no shell. Nil where the binary
+	// has no state for pages: the page then keeps nothing.
+	View   func(fn func(*state.State))
+	Update func(fn func(*state.State))
 	// Wake asks for a frame, from any goroutine: when an answer the page waited for has come. A page that
 	// isn't shown isn't laid out, and asks for nothing.
 	Wake func()
