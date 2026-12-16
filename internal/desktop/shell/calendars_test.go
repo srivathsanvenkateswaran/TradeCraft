@@ -261,8 +261,8 @@ func TestEarningsWithEstimates(t *testing.T) {
 	m := &calMarket{}
 	ts := calShell(t, calChart, m, nil)
 	ts.calPress(t, "Earnings")
-	// The titles that don't fit their columns are on two lines.
-	ts.calHas(t, "AAPL", "Apple Inc.", "Time", "EPS", "estimate", "Surprise", "Revenue", "surprise", "Market", "cap",
+	// The titles that don't fit their columns are on two lines; "Market cap" fits in the panel's full half.
+	ts.calHas(t, "AAPL", "Apple Inc.", "Time", "EPS", "estimate", "Surprise", "Revenue", "surprise", "Market cap",
 		"After close", "2.10", "2.31", "+10.00%", "118.2 B", "124.3 B", "+5.16%", "3.88 T", "STZ", "Before open", "3.31")
 	if c := &ts.newsOf().cal; c.list.RowHeight != 41 {
 		t.Errorf("a row is %v high, want 41", c.list.RowHeight)
