@@ -126,8 +126,12 @@ type Host struct {
 	GOOS string
 
 	tips   tooltip
-	toasts []toast
-	th     *Theme // of the Layout that is running or ran last, for what a popup's content draws
+	toasts []*toast
+	// toastMore counts, by group, the toasts that went because their group shows only so many, and
+	// toastClicks is the ids of the toasts whose cards were pressed, until ToastClicked takes them.
+	toastMore   map[string]int
+	toastClicks []string
+	th          *Theme // of the Layout that is running or ran last, for what a popup's content draws
 
 	popups  []*Popup // bottom to top
 	order   []*Popup // those of a Layout, while it runs

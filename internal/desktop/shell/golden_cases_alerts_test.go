@@ -7,5 +7,11 @@ func init() {
 		"alert-dialog-drawing", // from a Trendline: the line on the right side, the four triggers with the interval
 		"alert-dialog-channel", // Inside Channel with its two bounds, and a date for the expiry with its calendar open
 		"alert-dialog-notify",  // the Notifications tab as it starts
+		"alerts-page",          // the rail's Alerts page with three alerts, newest first, the pointer on the second
+		"alerts-log",           // its Log tab with two events
+		"alerts-empty",         // the page with no alerts: its sentence and the Create alert button
+		"settings-alerts",      // Settings › Alerts as it starts
+		"alert-lines",          // two alert lines on the chart, with the header's Alert button
+		"alert-toast",          // a fired alert's toast at the window's bottom right
 	)
 }

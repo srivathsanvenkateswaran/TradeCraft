@@ -44,6 +44,50 @@ func init() {
 		})},
 		"alert-dialog-notify": {config: withAlerts(), pose: open(price, func(d *alertDialog) { d.tabs.Selected = 1 })},
 	}
+	three := []string{
+		`{"id":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":38500,"trigger":"once","active":true,"fired":0,"name":"Back over 38,500","createdAt":"2025-09-20T10:00:00.000Z","expires":null}`,
+		`{"id":"a2","symbol":"BINANCE:ETHUSDT","tf":"1h","left":"close","op":">","right":2000,"trigger":"oncePerBar","active":false,"fired":0,"createdAt":"2025-09-21T10:00:00.000Z"}`,
+		`{"id":"a3","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crossesBelow","right":37250,"trigger":"once","active":true,"fired":0,"createdAt":"2025-09-22T10:00:00.000Z"}`,
+	}
+	events := []string{
+		`{"id":"e1","alertId":"a2","symbol":"BINANCE:ETHUSDT","tf":"1h","text":"Alert: BINANCE:ETHUSDT 1h: close Greater Than 2000 (price 2004.1)","price":2004.1,"at":"2025-09-23T15:30:00.000Z"}`,
+		`{"id":"e0","alertId":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: Back over 38,500 (price 38512.4)","price":38512.4,"at":"2025-09-22T08:05:00.000Z"}`,
+	}
+	withLog := func(cfg *Config) {
+		withAlerts(three...)(cfg)
+		for _, e := range events {
+			cfg.Alerts.(*alertsFake).log = append(cfg.Alerts.(*alertsFake).log, []byte(e))
+		}
+	}
+	page := func(tab int) func(t *testing.T, ts *testShell, s float32) {
+		return func(t *testing.T, ts *testShell, s float32) {
+			ts.settleAlerts(t)
+			ts.initAlertsPage().tab = tab
+			ts.openRailPage("alerts")
+			ts.w.Frame()
+			ts.w.Frame()
+			r := ts.regions.side
+			ts.w.Move(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y)+(86+56+28)*s)
+		}
+	}
+	maps["alerts-page"] = goldenScene{config: withLog, pose: page(0)}
+	maps["alerts-log"] = goldenScene{config: withLog, pose: page(1)}
+	maps["alerts-empty"] = goldenScene{config: withAlerts(), pose: page(0)}
+	maps["settings-alerts"] = goldenScene{config: withAlerts(), pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.settleAlerts(t)
+		ts.openSettingsOn("alerts")
+		ts.w.Frame()
+	}}
+	maps["alert-lines"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.settleAlerts(t)
+		ts.w.Frame()
+	}}
+	maps["alert-toast"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.settleAlerts(t)
+		ts.Shell.cfg.Alerts.(*alertsFake).fire(`{"id":"e9","alertId":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: BTCUSDT Crossing 38500 (price 38512.4)","price":38512.4,"at":"2025-09-24T21:19:30.000Z"}`)
+		ts.settleAlerts(t)
+		ts.settleAlerts(t)
+	}}
 	for name, scene := range maps {
 		goldenPoses[name] = scene
 	}

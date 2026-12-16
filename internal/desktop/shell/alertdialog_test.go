@@ -486,6 +486,7 @@ func TestWatchlistExpirationHasNoOpenEnded(t *testing.T) {
 	if !d.date.IsZero() {
 		t.Fatalf("it starts with the date %v", d.date)
 	}
+	d.conds[0].value.SetText("100") // a list has no price to start from
 	if _, ok := d.build(); ok || d.refusedAt != "expires" {
 		t.Errorf("a watchlist alert without a date was sent (refusal at %q)", d.refusedAt)
 	}

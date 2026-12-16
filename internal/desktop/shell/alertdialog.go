@@ -385,7 +385,9 @@ func (d *alertDialog) newCond(s *Shell, left json.RawMessage, opID string, right
 		c.value.SetText(plainNum(n))
 		c.wasRight = right
 	} else if isNull(right) {
-		c.value.SetText(fmtNum(price, d.dec))
+		if price != 0 { // a watchlist has no price of its own: the field starts empty
+			c.value.SetText(fmtNum(price, d.dec))
+		}
 	} else {
 		c.right.Value = indexOfSide(&c.rights, right)
 	}
