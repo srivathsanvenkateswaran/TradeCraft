@@ -158,8 +158,11 @@ func hashTree(t *testing.T, dir string) map[string]string {
 		if err != nil {
 			return err
 		}
-		v := fi.Mode().String() + " " + fi.ModTime().UTC().String()
+		// A folder's time isn't compared: NTFS sets it lazily, after its files are written. What it holds is,
+		// file by file, and a file or folder that appears is.
+		v := fi.Mode().String()
 		if !d.IsDir() {
+			v += " " + fi.ModTime().UTC().String()
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
