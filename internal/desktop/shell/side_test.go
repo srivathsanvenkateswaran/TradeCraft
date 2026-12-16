@@ -336,11 +336,11 @@ func TestRailTooltip(t *testing.T) {
 	if mid := (tip.Min.Y + tip.Max.Y) / 2; tip.Max.X > r.Min.X || mid < (r.Min.Y+r.Max.Y)/2-2 || mid > (r.Min.Y+r.Max.Y)/2+2 {
 		t.Errorf("the tooltip's text is at %v, the button at %v", tip, r)
 	}
-	if !ts.side.watch.On {
+	if !ts.side.buttons["watchlist"].On {
 		t.Error("the button of an open panel isn't on")
 	}
 	press(t, ts.w, railName)
-	if ts.side.watch.On {
+	if ts.side.buttons["watchlist"].On {
 		t.Error("the button of a closed panel is on")
 	}
 }
@@ -413,10 +413,10 @@ func TestTheOpenPanelsButtonUnderThePointer(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	r := button(t, ts.w, railName)
 	ts.w.Move(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
-	if b := &ts.side.watch; !b.On || !b.Hovered() {
+	if b := ts.side.buttons["watchlist"]; !b.On || !b.Hovered() {
 		t.Errorf("the open panel's button under the pointer: on %v, hovered %v", b.On, b.Hovered())
 	}
-	if got := ts.side.watch.RingInset; got != 3 {
+	if got := ts.side.buttons["watchlist"].RingInset; got != 3 {
 		t.Errorf("the focus ring is %v dp inside the button, want 3", got)
 	}
 }

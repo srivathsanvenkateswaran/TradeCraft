@@ -11,7 +11,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
-	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kept"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
@@ -53,24 +52,38 @@ type side struct {
 	// when the window is wide again, until the rail's button or the strip opens it. The preferences don't
 	// have it: the next window starts open.
 	squeezed bool
+	// beside is set while an overlay panel in split view keeps the side panel closed (overlaypanel.go).
+	beside bool
 
 	resizer kit.Resizer
 	// laid is the width in dp of the panel that the last frame put the strip on the edge of: 0 with the
 	// panel hidden, when the strip is at the rail's edge.
 	laid int
 
-	watch kit.Area // the rail's button
-	hider kit.Area // the tab that hides the panel
+	// page is the id of the page the panel shows (rail.go), and buttons the rail's buttons by their page's id.
+	page    string
+	buttons map[string]*kit.Area
+	// menu is the menu of the rail button menuOf, for a button that opens one instead of a page.
+	menu   kit.Menu
+	menuOf string
+	hider  kit.Area // the tab that hides the panel
 }
 
 // initSide reads the panel's width and whether it is open from the preferences.
 func (s *Shell) initSide() {
 	sd := &s.side
 	sd.resizer.Limits = sideLimits
+	sd.page = watchlistPage
 	s.prefs.view(func(p *Prefs) {
 		sd.width = p.SideW
 		sd.open = p.SideOpen == nil || *p.SideOpen
+		if p.Panels.SidePage != "" {
+			sd.page = p.Panels.SidePage
+		}
 	})
+	// A page this build doesn't have, or this shell doesn't show, is the watchlist, and stays in the
+	// preferences for a build that has it.
+	sd.page = s.sidePage().ID
 }
 
 // updateSide reads the clicks on the rail's button and the hiding tab and the drag of the strip, in a
@@ -87,13 +100,10 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 	room := available - columnWidth()
 	// Whether the panel has room at its least width.
 	fits := rail && room-sideLimits.KeepRest >= sideLimits.Min
-	if !fits && sd.open {
+	if !fits && sd.open && !sd.beside { // a panel that a split view keeps closed isn't squeezed by it
 		sd.squeezed = true
 	}
-	if sd.watch.Clicked(gtx) {
-		// In a window without room the click opens nothing, and the panel stays closed after it.
-		s.setSideOpen(fits && sd.laid == 0)
-	}
+	s.railClicks(gtx, fits)
 	if sd.hider.Clicked(gtx) {
 		s.setSideOpen(false)
 	}
@@ -121,7 +131,7 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 		if rz.Wanted() > sideHideAt {
 			width = kit.ClampSize(rz.Wanted(), room, sideLimits)
 		}
-	case sd.open && !sd.squeezed:
+	case sd.open && !sd.squeezed && !sd.beside:
 		width = sd.width
 		if width == 0 {
 			width = sideLimits.Fallback
@@ -137,7 +147,7 @@ func (s *Shell) setSideOpen(open bool) {
 	sd := &s.side
 	sd.open = open
 	if open {
-		sd.squeezed = false
+		sd.squeezed, sd.beside = false, false
 	}
 	s.prefs.change(func(p *Prefs) bool {
 		if p.SideOpen != nil && *p.SideOpen == open {
@@ -202,42 +212,17 @@ func (s *Shell) layoutSide(gtx layout.Context) {
 // everything else: the pointer leaves the strip when the panel is at a limit, and would show the cursor
 // of what is under it then. tradingview.com's strip captures the pointer, so its cursor stays too.
 func (s *Shell) layoutDragCursor(gtx layout.Context) {
-	if !s.side.resizer.Dragging() {
+	cursor := pointer.CursorEastWestResize
+	switch {
+	case s.side.resizer.Dragging(), s.over.resizer.Dragging():
+	case s.bottomPanel.resizer.Dragging():
+		cursor = pointer.CursorNorthSouthResize
+	default:
 		return
 	}
 	area := clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops)
-	pointer.CursorEastWestResize.Add(gtx.Ops)
+	cursor.Add(gtx.Ops)
 	area.Pop()
-}
-
-// layoutSidePanel draws the panel at r, in px of the window.
-func (s *Shell) layoutSidePanel(gtx layout.Context, r image.Rectangle) {
-	paint.FillShape(gtx.Ops, s.th.Bg, clip.Rect(r).Op())
-	s.layoutWatchlist(gtx, r)
-}
-
-// layoutRail draws the rail at r, with its button, which is on while the panel shows.
-func (s *Shell) layoutRail(gtx layout.Context, r image.Rectangle, shown bool) {
-	th := s.th
-	defer clip.Rect(r).Push(gtx.Ops).Pop()
-	paint.Fill(gtx.Ops, th.Bg)
-	b := &s.side.watch
-	// The tip goes to the button's left, since it has no room at its right.
-	b.Tip = kit.Tip{Name: "Watchlist", Side: kit.RightOf}
-	b.On = shown
-	size := gtx.Dp(railButton)
-	defer op.Offset(image.Pt(r.Min.X+(r.Dx()-size)/2, r.Min.Y+gtx.Dp(railPad))).Push(gtx.Ops).Pop()
-	box := image.Rectangle{Max: image.Pt(size, size)}
-	if fill := railFillColour(th, shown, b.Hovered()); fill.A != 0 {
-		kit.Fill(gtx, box.Inset((size-gtx.Dp(railFill))/2), gtx.Dp(railFillRadius), fill)
-	}
-	// The focus ring is around the fill, as tradingview.com's outline is.
-	b.RingInset = (railButton - railFill) / 2
-	icon := gtx.Dp(railIcon)
-	at := op.Offset(image.Pt((size-icon)/2, (size-icon)/2)).Push(gtx.Ops)
-	icons.Watchlist.Draw(gtx, railIcon, th.Text)
-	at.Pop()
-	b.Layout(gtx, th, box.Max, railFillRadius)
 }
 
 // railFillColour is the fill of a rail button whose panel is open or not, with the pointer over it or not:

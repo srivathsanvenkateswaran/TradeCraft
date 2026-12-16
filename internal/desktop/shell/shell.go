@@ -194,16 +194,20 @@ type Shell struct {
 	// cmds is what the macOS menu bar asks for (commands.go).
 	cmds commands
 
-	header   header    // header.go
-	tfMenu   tfMenu    // intervals.go
-	mainMenu mainMenu  // mainmenu.go
-	typeMenu typeMenu  // charttype.go
-	search   search    // search.go
-	side     side      // side.go
-	bottom   bottomBar // bottombar.go
-	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
-	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
-	ranges   ranges    // ranges.go
+	header   header   // header.go
+	tfMenu   tfMenu   // intervals.go
+	mainMenu mainMenu // mainmenu.go
+	typeMenu typeMenu // charttype.go
+	search   search   // search.go
+	side     side     // side.go
+	// The bottom panel under the chart (bottompanel.go) and the overlay panel over the window's right half
+	// (overlaypanel.go): closed until a registered tab or page is opened.
+	bottomPanel bottomPanel
+	over        overlayPanel
+	bottom      bottomBar // bottombar.go
+	scaleTip    scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	navTip      navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
+	ranges      ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
 	picker    picker      // picker.go
@@ -279,6 +283,8 @@ func New(cfg Config) *Shell {
 	s.initSearch()
 	s.initCompare()
 	s.initSide()
+	s.initBottomPanel()
+	s.initOverlay()
 	s.initWatchlist()
 	s.initPicker()
 	s.initSettings()
@@ -309,9 +315,12 @@ func New(cfg Config) *Shell {
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
 	s.runCommands(gtx)
-	size := gtx.Constraints.Max
-	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
-	s.regions = regionsOf(gtx, size, side, rail)
+	window := gtx.Constraints.Max
+	// The window's own layout has all of the window, or the left part beside an overlay panel in split view.
+	size := s.updateOverlay(gtx, window)
+	px := max(gtx.Metric.PxPerDp, 1e-6)
+	side, rail := s.updateSide(gtx, int(float32(size.X)/px))
+	s.regions = regionsOf(gtx, size, side, rail, s.updateBottomPanel(gtx, int(float32(size.Y)/px)))
 	s.placeReplayBar(gtx)
 	if s.dirty.Load() {
 		s.sync()
@@ -355,10 +364,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.replayFrame(gtx)
 	s.applyPinches()
 	content := gtx
+	content.Constraints = layout.Exact(size)
 	if s.host.Modal() {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	s.layoutOverlay(gtx)
 	if s.host.Modal() {
 		for _, sl := range s.slots {
 			if at, ok := sl.chart.NextFrame(); ok && !s.hidden(sl) {
@@ -387,7 +398,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		// the next step's, which is already asked for: the strip follows a step behind, and no frame is added.
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	return layout.Dimensions{Size: size}
+	return layout.Dimensions{Size: window}
 }
 
 // Pinch is one step of a trackpad pinch by factor, made at (x, y) in px of the window. Over the chart it

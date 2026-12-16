@@ -29,6 +29,7 @@ func (s *Shell) SetHidden(hidden bool) {
 	if !hidden {
 		s.tab.hidden.Store(false)
 		s.tab.missed.Store(false)
+		s.tellPanels(false) // an open panel refreshes
 		s.cfg.Wake()
 		return
 	}
@@ -45,6 +46,7 @@ func (s *Shell) SetHidden(hidden bool) {
 		s.chart.HideSyncedCrosshair()
 		sl.cross = crossShown{}
 	})
+	s.tellPanels(true) // an open page or tab asks for no data and no frame from here on
 	s.tab.hidden.Store(true)
 }
 

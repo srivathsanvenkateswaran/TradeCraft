@@ -23,22 +23,39 @@ import (
 type regions struct {
 	header, gap, chart, bottom    image.Rectangle
 	sideGap, side, sideLine, rail image.Rectangle
-	tools, toolsGap               image.Rectangle // the drawing column and the gap right of it (drawbar.go)
+	// The bottom panel and the gap of the page colour over it, under the chart and the bottom bar and as
+	// wide as they are; both empty while the panel is closed (bottompanel.go).
+	panel, panelGap image.Rectangle
+	tools, toolsGap image.Rectangle // the drawing column and the gap right of it (drawbar.go)
 }
 
-// regionsOf is the regions of a window of size px, with a side panel of side dp, 0 for none, and the rail
-// or not.
-func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) regions {
+// regionsOf is the regions of a window of size px, with a side panel of side dp, 0 for none, the rail or
+// not, and a bottom panel of panel dp, 0 for none.
+func regionsOf(gtx layout.Context, size image.Point, side int, rail bool, panel int) regions {
 	header := min(gtx.Dp(headerHeight), size.Y)
 	top := min(header+gtx.Dp(headerGap), size.Y)
-	bar := max(top, size.Y-gtx.Dp(bottomBarHeight))
-	r := regions{
-		header: image.Rect(0, 0, size.X, header),
-		gap:    image.Rect(0, header, size.X, top),
-		chart:  image.Rect(0, top, size.X, bar),
-		bottom: image.Rect(0, bar, size.X, size.Y),
+	// The bottom panel is at the window's foot, and the chart with its bottom bar ends over the panel's gap.
+	foot := size.Y
+	r := regions{}
+	if panel > 0 {
+		at := max(top, size.Y-gtx.Dp(unit.Dp(panel)))
+		foot = max(top, at-gtx.Dp(panelGap))
+		r.panel = image.Rect(0, at, size.X, size.Y)
+		r.panelGap = image.Rect(0, foot, size.X, at)
 	}
+	bar := max(top, foot-gtx.Dp(bottomBarHeight))
+	r.header = image.Rect(0, 0, size.X, header)
+	r.gap = image.Rect(0, header, size.X, top)
+	r.chart = image.Rect(0, top, size.X, bar)
+	r.bottom = image.Rect(0, bar, size.X, foot)
 	columnRegions(gtx, &r, size, top)
+	// The panel and its gap are as wide as the chart.
+	across := func(x0, x1 int) {
+		if panel > 0 {
+			r.panel.Min.X, r.panel.Max.X, r.panelGap.Min.X, r.panelGap.Max.X = x0, x1, x0, x1
+		}
+	}
+	across(r.chart.Min.X, r.chart.Max.X)
 	if !rail {
 		return r
 	}
@@ -57,6 +74,7 @@ func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) region
 	}
 	r.sideGap = take(rightGap)
 	r.chart.Max.X, r.bottom.Max.X = x, x
+	across(r.chart.Min.X, x)
 	return r
 }
 
@@ -71,7 +89,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.tfMenuEvents(gtx)
 	s.typeMenuEvents(gtx)
 	s.bottomBarEvents(gtx)
-	s.watchQuotes(gtx.Now, !r.side.Empty())
+	s.watchQuotes(gtx.Now, s.watchShown())
 	s.watchlistEvents(gtx)
 	s.drawBarEvents(gtx)
 	s.drawToolbarEvents(gtx)
@@ -111,6 +129,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.watchRange()
 	s.layoutReplayBar(gtx)
 	s.layoutBottomBar(gtx, r.bottom)
+	s.layoutBottomPanel(gtx)
 	s.forEachSlot(func(sl *slot) {
 		if s.hidden(sl) {
 			return
