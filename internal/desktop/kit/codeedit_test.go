@@ -278,3 +278,27 @@ func TestCopyAndPasteInTheEditor(t *testing.T) {
 		t.Errorf("⌘X wrote %q and left %q", data, ew.e.Text())
 	}
 }
+
+// An input method's composition is one step of undo: "n" typed and then replaced by "に" goes back in one
+// undo to the text before it, not to the "n" it passed through.
+func TestCodeEditorCompositionIsOneUndo(t *testing.T) {
+	ew := newEditorWindow(t, "x = ")
+	ew.focus(t)
+	ew.Send(key.EditEvent{Range: key.Range{Start: 4, End: 4}, Text: "n"}, key.SelectionEvent{Start: 5, End: 5})
+	ew.Frame()
+	ew.Send(key.EditEvent{Range: key.Range{Start: 4, End: 5}, Text: "に"}, key.SelectionEvent{Start: 5, End: 5})
+	ew.Frame()
+	if got := ew.e.Text(); got != "x = に" {
+		t.Fatalf("after the composition the text is %q", got)
+	}
+	ew.Press("Z", key.ModShortcut)
+	ew.Frame()
+	if got := ew.e.Text(); got != "x = " {
+		t.Errorf("one undo after the composition gives %q, want %q", got, "x = ")
+	}
+	ew.Press("Z", key.ModShortcut|key.ModShift)
+	ew.Frame()
+	if got := ew.e.Text(); got != "x = に" {
+		t.Errorf("redo gives %q", got)
+	}
+}

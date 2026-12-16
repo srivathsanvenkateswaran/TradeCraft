@@ -284,12 +284,22 @@ func (e *CodeEditor) edit(from, to cpos, s string, typed bool) {
 }
 
 // record adds op to what undo takes back. Typed text joins the typed text right before it, unless it
-// starts a word or that text is the saved one's last step.
+// starts a word or that text is the saved one's last step. Typed text that replaces the end of the typed
+// text right before it, as an input method replaces what it composes ("n", then "に"), joins it too.
 func (e *CodeEditor) record(op editOp) {
 	if e.clean > e.at {
 		e.clean = -1
 	}
 	e.ops = e.ops[:e.at]
+	if n := len(e.ops); n > 0 && op.typed && op.removed != "" && e.clean != e.at {
+		last := &e.ops[n-1]
+		if last.typed && op.at.line == last.at.line && op.at.col >= last.at.col && !strings.Contains(last.added, "\n") &&
+			!strings.Contains(op.removed, "\n") && op.at.col+len(op.removed) == last.at.col+len(last.added) {
+			last.added = last.added[:op.at.col-last.at.col] + op.added
+			last.after = op.after
+			return
+		}
+	}
 	if n := len(e.ops); n > 0 && op.typed && op.removed == "" && e.clean != e.at {
 		last := &e.ops[n-1]
 		if last.typed && last.removed == "" && endOf(last.at, last.added) == op.at &&
