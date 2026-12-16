@@ -34,15 +34,15 @@ const (
 // first 36 from its left, Close ending 20 before its right and Collapse 8 before Close); the head's height
 // and the split's limits are proposals (P).
 const (
-	overlayHead      = 66 // 16, the buttons' 34 and 16 (P)
-	overlayButton    = 34
-	overlayTop       = 16
-	overlayLeft      = 36
-	overlayRight     = 20
-	overlayBetween   = 8
-	overlayNameGap   = 12  // from the first button to the page's name (P)
-	overlayEdge      = 4   // the edge between the window's layout and the panel in split view
-	overlaySplitMin  = 320 // the panel's least width in split view (P)
+	overlayHead     = 66 // 16, the buttons' 34 and 16 (P)
+	overlayButton   = 34
+	overlayTop      = 16
+	overlayLeft     = 36
+	overlayRight    = 20
+	overlayBetween  = 8
+	overlayNameGap  = 12  // from the first button to the page's name (P)
+	overlayEdge     = 4   // the edge between the window's layout and the panel in split view
+	overlaySplitMin = 320 // the panel's least width in split view (P)
 	// What a split view leaves the window's own layout: a window that still has its rail (6.3: 601), and the edge (P).
 	overlaySplitKeep = railMinWindow + overlayEdge
 )
