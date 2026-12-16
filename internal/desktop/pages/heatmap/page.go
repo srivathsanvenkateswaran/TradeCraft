@@ -794,20 +794,22 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 		p.built = want
 		p.build(gtx, m.Size())
 	}
-	area := clip.Rect(m).Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.tag)
+	// The offset before the area: the pointer's place is then the map's, as the tiles' are.
 	off := op.Offset(m.Min).Push(gtx.Ops)
+	area := clip.Rect{Max: m.Size()}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.tag)
 	p.call.Add(gtx.Ops)
-	// The tile under the pointer has a line around it (P: tradingview.com's own mark wasn't read).
+	// The tile under the pointer has a line around it, in the gap between the tiles (P: tradingview.com's
+	// own mark wasn't read).
 	if p.hover >= 0 {
 		for _, b := range p.laid.Boxes {
 			if b.Tile == p.hover && !b.R.Empty() {
-				kit.Border(gtx, b.R, 0, heatWhite)
+				kit.Border(gtx, b.R.Inset(-dp(heatTileGap)), 0, th.Text)
 			}
 		}
 	}
-	off.Pop()
 	area.Pop()
+	off.Pop()
 	p.layoutCard(gtx, m)
 	p.layoutLegend(gtx, image.Pt(dp(heatPad), m.Max.Y+dp(heatGap)/2), size.X-2*dp(heatPad))
 	return layout.Dimensions{Size: size}

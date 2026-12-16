@@ -271,7 +271,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
 		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Usage: server.OpenUsage(), Keys: k, Bars: server.OpenBars(writer), Raise: d.raiseOrOpen,
-		CustomChanged: d.customChanged, Live: liveOptions,
+		CustomChanged: d.customChanged, Live: liveOptions, Market: marketOf(data),
 	})
 	d.srv.Shutdown = d.askToQuit
 	// Alert fires and paper executions are told once by this process, with or without a window; a page on

@@ -135,6 +135,8 @@ func (v *pageView) layout(gtx layout.Context) bool {
 				v.post(func() { v.sh.ShowSymbol(symbol) })
 			},
 			Notify: func(text string) { v.sh.Toast(text, kit.Info, 0) },
+			View:   v.st.View,
+			Update: func(fn func(*state.State)) { v.st.Update(shell.Origin, fn) },
 		}, addr)
 		setTitle(v.window, v.pg.Title())
 	}

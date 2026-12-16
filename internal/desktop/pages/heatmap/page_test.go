@@ -323,6 +323,18 @@ func TestTheHoverCard(t *testing.T) {
 			t.Errorf("the card has no %q", s)
 		}
 	}
+	// The card is of the tile under the pointer, small ones too, wherever on the map they are.
+	for _, b := range h.p.laid.Boxes[len(h.p.laid.Boxes)-5:] {
+		if b.R.Empty() {
+			continue
+		}
+		at := b.R.Add(h.p.mapRect.Min)
+		h.w.Move(float32(at.Min.X+at.Dx()/2), float32(at.Min.Y+at.Dy()/2))
+		h.frames(2)
+		if h.p.hover != b.Tile {
+			t.Fatalf("the pointer on tile %d at %v has the card of tile %d", b.Tile, at, h.p.hover)
+		}
+	}
 	// Off the map it goes.
 	h.w.Move(600, 20)
 	h.frames(2)
