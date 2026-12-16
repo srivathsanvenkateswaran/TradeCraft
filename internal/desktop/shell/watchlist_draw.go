@@ -15,8 +15,16 @@ import (
 
 // How the watchlist panel is drawn. watchlist.go has what it shows and what its controls do.
 
-// layoutWatchlist draws the panel at r, in px of the window: the head, the titles and the rows.
+// layoutWatchlist draws the page at r, in px of the window: the list, and under it the chart's symbol's details
+// (details.go).
 func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
+	list, details := s.splitWatchPage(gtx, r)
+	s.layoutWatchList(gtx, list)
+	s.layoutDetails(gtx, details)
+}
+
+// layoutWatchList draws the list at r, in px of the window: the head, the titles and the rows.
+func (s *Shell) layoutWatchList(gtx layout.Context, r image.Rectangle) {
 	wl, th := &s.watchlist, s.th
 	if wl.stale { // a change since the events were read, such as a theme's
 		s.rebuildWatchlist()

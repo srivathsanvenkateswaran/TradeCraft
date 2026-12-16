@@ -212,6 +212,8 @@ type watchlist struct {
 	resolves resolveQueue
 	// noChg is whether the Chg column is left out for want of room.
 	noChg bool
+	// details is the chart's symbol's details under the list (details.go).
+	details detailsPane
 }
 
 // wlRow is a symbol's row.
