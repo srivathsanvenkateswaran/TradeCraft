@@ -33,5 +33,15 @@ quant-terminal/custom/signal-*.js
 /cmd/tradecraft-web/tradecraft-web
 /cmd/tradecraft-web/tradecraft-web.exe
 
+# The same programs built at the repository's root (go build ./cmd/...)
+/tradecraft
+/tradecraft.exe
+/tradecraft-cli
+/tradecraft-cli.exe
+/tradecraft-desktop
+/tradecraft-desktop.exe
+/tradecraft-web
+/tradecraft-web.exe
+
 # The landing page as go run ./build/site writes it
 /_site/
