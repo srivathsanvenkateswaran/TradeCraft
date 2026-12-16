@@ -714,3 +714,115 @@ func TestANilFeatureShowsNothing(t *testing.T) {
 		t.Error("with Config.Alerts the rail has no button or the header no item")
 	}
 }
+
+// In an indicator's pane the chart's menu leaves the alert and order rows out, as the price there is the
+// indicator's value: a row registered under one of their ids doesn't bring them back, in whatever order it
+// was registered at.
+func TestNoTradeRowsInAnIndicatorsPane(t *testing.T) {
+	tryMenuRow(t, MenuChart, labelled("alert", 1000, 77, nil))
+	tryMenuRow(t, MenuChart, labelled("order", 1001, 77, nil))
+	tryMenuRow(t, MenuChart, labelled("mine", 65, 2, nil))
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.openChartMenu(chart.DrawingEvent{Label: "55.00", Price: 55, Pane: 1})
+	got := ts.chartMenuLabels()
+	if slices.Contains(got, "row alert") || slices.Contains(got, "row order") {
+		t.Errorf("an indicator pane's menu has the alert or the order row: %q", got)
+	}
+	if !slices.Contains(got, "row mine") {
+		t.Errorf("a row of another id isn't in an indicator pane's menu: %q", got)
+	}
+}
+
+// A registered row takes the place of one of the menu's placeholder rows only: the ids the menu marks as
+// waiting for their pull request. A row with the id of one of the menu's working rows is a conflict, and
+// the working row stays.
+func TestARowReplacesOnlyAPlaceholder(t *testing.T) {
+	before := len(registryConflicts)
+	t.Cleanup(func() { registryConflicts = registryConflicts[:before] })
+	tryMenuRow(t, MenuChart, labelled("settings", 1000, 77, nil))
+	tryMenuRow(t, MenuChart, labelled("copy", 1001, 77, nil))
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.rightClickChart(0.2, 0.1)
+	got := ts.chartMenuLabels()
+	if slices.Contains(got, "row settings") || slices.Contains(got, "row copy") || got[len(got)-1] != "Settings…" || !strings.HasPrefix(got[0], "Copy price") {
+		t.Errorf("a registered row replaced a working row: %q", got)
+	}
+	said := strings.Join(registryConflicts[before:], "\n")
+	if !strings.Contains(said, `"settings"`) || !strings.Contains(said, `"copy"`) {
+		t.Errorf("the conflicts are %q", said)
+	}
+}
+
+// A registered row with a switch is toggled like the menu's own: the main menu and Manage layouts tell its
+// Act, and the menu stays open.
+func TestARegisteredSwitchRowToggles(t *testing.T) {
+	on, toggles := false, 0
+	sw := func(id string) menuRow {
+		return menuRow{ID: id, Order: 65, Group: 2,
+			Row: func(*Shell, menuCtx) (kit.MenuItem, bool) {
+				return kit.MenuItem{Label: "Switch " + id, Trailing: kit.TrailingSwitch, On: on}, true
+			},
+			Act: func(*Shell, menuCtx) { on = !on; toggles++ }}
+	}
+	tryMenuRow(t, MenuMain, sw("main"))
+	tryMenuRow(t, MenuLayouts, sw("layouts"))
+	ts := headerShell(t, "")
+	click := func(m *kit.Menu, label string) {
+		t.Helper()
+		r, ok := ts.w.Find(label)
+		if !ok {
+			t.Fatalf("no row %q", label)
+		}
+		ts.w.Click(float32(r.Min.X+5), float32(r.Min.Y+5))
+		ts.w.Frame()
+		if !m.IsOpen(&ts.host) {
+			t.Errorf("the menu closed at the click on %q", label)
+		}
+	}
+	ts.toggleMainMenu()
+	ts.w.Frame()
+	click(&ts.mainMenu.menu, "Switch main")
+	if toggles != 1 || !on {
+		t.Fatalf("the main menu's switch row ran %d times", toggles)
+	}
+	ts.mainMenu.menu.Close(&ts.host)
+	ts.w.Frame()
+	press(t, ts.w, "Manage layouts")
+	ts.w.Frame()
+	click(&ts.book.button.menu, "Switch layouts")
+	if toggles != 2 {
+		t.Errorf("Manage layouts' switch row ran %d times in all", toggles)
+	}
+}
+
+// A position's menu has the position tool's rows at their own orders among the drawing's: a row another
+// file registers for every drawing doesn't move where they land.
+func TestPositionRowsKeepTheirPlace(t *testing.T) {
+	tryMenuRow(t, MenuPositionTool, labelled("limit", 25, 1, nil))
+	at := func() int {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+		w := ts.drawingMenuRows("x", false, 0, "long")
+		if got := labelsOf(ts.drawingMenuRows("x", false, 0, "trend").items); slices.Contains(got, "row limit") {
+			t.Errorf("a Trendline's menu has the position tool's row: %q", got)
+		}
+		return slices.Index(labelsOf(w.items), "row limit")
+	}
+	first := at()
+	tryMenuRow(t, MenuDrawing, labelled("early", 5, 1, nil))
+	if second := at(); first != 2 || second != 3 {
+		t.Errorf("the position's row is at %d, and at %d with another drawing row before it, want 2 and 3: right after Remove", first, second)
+	}
+}
+
+// Of two kinds whose prefixes both fit an id, the one with the longer prefix runs the study, whichever was
+// registered first.
+func TestTheLongestStudyPrefixWins(t *testing.T) {
+	tryRow(t, &studyKinds, "fin:", 10, studyKind{Prefix: "fin:"})
+	tryRow(t, &studyKinds, "fin:est:", 20, studyKind{Prefix: "fin:est:"})
+	if k, ok := studyKindOf("fin:est:eps"); !ok || k.Prefix != "fin:est:" {
+		t.Errorf("fin:est:eps goes to %+v", k)
+	}
+	if k, ok := studyKindOf("fin:revenue"); !ok || k.Prefix != "fin:" {
+		t.Errorf("fin:revenue goes to %+v", k)
+	}
+}

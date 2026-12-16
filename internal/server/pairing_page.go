@@ -20,9 +20,15 @@ type pairView struct {
 	Browsers           []pairRow
 	PausedAll          string   // pairing is paused for everyone until then
 	PausedAddresses    []string // "10.0.0.5 until 14:05"
+	HostPairing        bool     // -host-pairing: the host's page offers a host code
+	HostCode           string   // the host code while it is good
+	HostUntil          string
 }
 
-type pairRow struct{ ID, Name, Address, Paired, LastSeen string }
+type pairRow struct {
+	ID, Name, Address, Paired, LastSeen string
+	Host                                bool // paired with the host code
+}
 
 func formPage(next, errMsg string) pairView {
 	return pairView{Title: "Pair this browser", Next: next, Error: errMsg}
@@ -42,7 +48,7 @@ func hostPage(code string, until time.Time, list []Browser, pauses []Pause, now 
 		}
 	}
 	for _, b := range list {
-		v.Browsers = append(v.Browsers, pairRow{ID: b.ID, Name: b.Name, Address: b.Address,
+		v.Browsers = append(v.Browsers, pairRow{ID: b.ID, Name: b.Name, Address: b.Address, Host: b.Host,
 			Paired: b.Paired.Local().Format("Jan 2, 2006"), LastSeen: ago(now.Sub(b.LastSeen))})
 	}
 	return v
@@ -120,6 +126,7 @@ td form{margin:0;text-align:right}
 h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 .paused{margin:0 0 16px}.paused .error{margin:0 0 8px}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;background:var(--accent);color:#fff;font-size:11px;font-weight:600;line-height:18px}
 @media (max-width:480px){.card{padding:24px 16px}th:nth-child(3),td:nth-child(3){display:none}}
 </style>
 </head>
@@ -136,11 +143,16 @@ h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 {{if .PausedAddresses}}<p class="error">Paused after wrong codes:{{range .PausedAddresses}} {{.}};{{end}}</p>{{end}}
 <form method="post" action="/pair/resume"><button class="quiet" type="submit">Resume pairing</button></form></div>{{end}}
 <p>The code crosses the network as plain text unless TradeCraft is behind HTTPS, so pair on a network you trust.</p>
+{{if .HostPairing}}<h2>This computer's own browser</h2>
+{{if .HostCode}}<p>When a browser on this computer can't open TradeCraft as localhost (in Docker, say), type this host code on its pairing page instead. It pairs that browser as this computer's own: it may enter keys, change custom indicators and pair others. It pairs one browser and is valid until {{.HostUntil}}.</p>
+<div class="code">{{.HostCode}}</div>
+{{else}}<p>When a browser on this computer can't open TradeCraft as localhost (in Docker, say), it pairs with a host code, which makes it this computer's own: it may enter keys, change custom indicators and pair others.</p>
+<form method="post" action="/pair/host-code"><button class="quiet" type="submit">Make a host code</button></form>{{end}}{{end}}
 <h2>Paired browsers</h2>
 {{if .Browsers}}
 <table>
 <tr><th>Browser</th><th>Address</th><th>Paired</th><th>Last seen</th><th></th></tr>
-{{range .Browsers}}<tr><td>{{.Name}}<br><small>{{.ID}}</small></td><td>{{.Address}}</td><td>{{.Paired}}</td><td>{{.LastSeen}}</td>
+{{range .Browsers}}<tr><td>{{.Name}}{{if .Host}}<span class="tag">Host</span>{{end}}<br><small>{{.ID}}</small></td><td>{{.Address}}</td><td>{{.Paired}}</td><td>{{.LastSeen}}</td>
 <td><form method="post" action="/pair/revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="small quiet" type="submit">Revoke</button></form></td></tr>
 {{end}}
 </table>
@@ -160,7 +172,7 @@ h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 <form method="post" action="/pair">
 <input type="hidden" name="next" value="{{.Next}}">
 <label for="code">Pairing code</label>
-<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16" placeholder="XXXX-XXXX" required autofocus>
+<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX" required autofocus>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <button class="wide" type="submit">Pair</button>
 </form>

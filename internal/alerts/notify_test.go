@@ -199,3 +199,22 @@ func TestAPatchKeepsTheFiredCount(t *testing.T) {
 		t.Errorf("after the PATCH: fired %v, lastFiredAt %v", backtest.Prop(u, "fired"), backtest.Prop(u, "lastFiredAt"))
 	}
 }
+
+// An alert's soundSecs is anyone's to set, a paired browser's too, and the apps render a sound that long:
+// only a finite number from 0 to MaxSoundSecs is taken, on a new alert and on an edit.
+func TestNotifySoundSecsIsBounded(t *testing.T) {
+	m := setup(t)
+	const base = `{"symbol":"X","left":"close","op":">","right":1,"notify":{"sound":"chime","soundSecs":`
+	for _, ok := range []string{"0", "2", "0.5", "60"} {
+		add(t, m, base+ok+`}}`)
+	}
+	add(t, m, `{"symbol":"X","left":"close","op":">","right":1,"notify":{"sound":"chime"}}`)
+	const msg = "soundSecs must be a number of seconds from 0 to 60"
+	for _, bad := range []string{"1e12", "60.5", "-1", `"Infinity"`, `"2"`, "true", "[2]"} {
+		refused(t, m, base+bad+`}}`, msg)
+	}
+	a := add(t, m, base+`2}}`)
+	if _, err := m.UpdateAs(id(a), obj(t, `{"notify":{"sound":"chime","soundSecs":1e12}}`), alerts.Paired); err == nil || !strings.Contains(err.Error(), msg) {
+		t.Errorf("an edit to 1e12 seconds: %v", err)
+	}
+}

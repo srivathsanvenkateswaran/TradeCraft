@@ -68,14 +68,16 @@ var studyKinds = registry[studyKind]{what: "study kind"}
 // addStudyKind registers a kind, from an init function.
 func addStudyKind(k studyKind) { studyKinds.add(k.Prefix, len(studyKinds.rows)*10+10, k, 1) }
 
-// studyKindOf is the kind that runs the study with the id.
+// studyKindOf is the kind that runs the study with the id: of two whose prefixes both fit, the one with
+// the longer prefix, as a page's kind is found (pages.Register).
 func studyKindOf(id string) (*studyKind, bool) {
+	var best *studyKind
 	for i := range studyKinds.rows {
-		if k := &studyKinds.rows[i].v; strings.HasPrefix(id, k.Prefix) {
-			return k, true
+		if k := &studyKinds.rows[i].v; strings.HasPrefix(id, k.Prefix) && (best == nil || len(k.Prefix) > len(best.Prefix)) {
+			best = k
 		}
 	}
-	return nil, false
+	return best, best != nil
 }
 
 // kindIndicator is the study as a kind is given it: its id and its params.

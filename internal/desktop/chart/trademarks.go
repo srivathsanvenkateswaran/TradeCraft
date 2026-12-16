@@ -70,6 +70,9 @@ func (c *Chart) SetTradeMarks(owner string, marks []TradeMark) {
 	if s.marks == nil {
 		s.marks = map[string][]TradeMark{}
 	}
+	if have, ok := s.marks[owner]; ok && slices.Equal(have, marks) {
+		return // the same marks: the body stays
+	}
 	s.ver++
 	if len(marks) == 0 {
 		delete(s.marks, owner)

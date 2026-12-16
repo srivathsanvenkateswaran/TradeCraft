@@ -2,6 +2,7 @@ package main
 
 import (
 	"tradecraft/internal/desktop/macmenu"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/shell"
 )
 
@@ -66,11 +67,73 @@ func (d *desktop) menuDo(c macmenu.Command) {
 		}
 		return
 	}
+	if w := d.focused(); w != nil && w.pageShown.Load() {
+		d.pageCommand(w, c)
+		return
+	}
 	if sc, ok := menuCommands[c]; ok {
 		if sh := d.focusedShell(); sh != nil {
 			sh.Do(sc)
 		}
 	}
+}
+
+// pageEdits is the page's command for each item of the Edit menu.
+var pageEdits = map[macmenu.Command]pages.EditOp{
+	macmenu.Undo: pages.EditUndo, macmenu.Redo: pages.EditRedo, macmenu.Cut: pages.EditCut,
+	macmenu.Copy: pages.EditCopy, macmenu.Paste: pages.EditPaste, macmenu.SelectAll: pages.EditSelectAll,
+}
+
+// pageCommand is a command of the menu bar while window w shows a page. A chart tab that is out of sight
+// takes none: it would do it at its next frame, long after. The Edit menu's go to the page, when it takes
+// them (pages.Editor). Settings… and the themes are the charts': they show the window's last chart tab
+// and act there.
+func (d *desktop) pageCommand(w *deskWindow, c macmenu.Command) {
+	if op, ok := pageEdits[c]; ok {
+		w.post(func() {
+			if t := w.shown(); t != nil && t.isPage() && !w.host.Modal() {
+				t.pt.ops = append(t.pt.ops, op)
+			}
+		})
+		return
+	}
+	sc, ok := menuCommands[c]
+	if !ok {
+		return
+	}
+	w.post(func() {
+		if w.gone || w.host.Modal() {
+			return
+		}
+		for i, t := range w.tabs {
+			if t == w.lastChart {
+				w.show(i)
+				if sh := w.shell(); sh != nil {
+					sh.Do(sc)
+				}
+				return
+			}
+		}
+	})
+}
+
+// pageEnabled is whether command c is enabled while window w shows a page, and pageChecked whether it is
+// ticked.
+func (d *desktop) pageEnabled(w *deskWindow, c macmenu.Command) bool {
+	if op, ok := pageEdits[c]; ok {
+		return w.pageCan.Load()&(1<<op) != 0
+	}
+	_, ok := menuCommands[c]
+	return ok && w.lastSh.Load() != nil
+}
+
+func (d *desktop) pageChecked(w *deskWindow, c macmenu.Command) bool {
+	sc, ok := menuCommands[c]
+	if _, edit := pageEdits[c]; edit || !ok {
+		return false
+	}
+	sh := w.lastSh.Load()
+	return sh != nil && sh.Checked(sc)
 }
 
 func (d *desktop) menuEnabled(c macmenu.Command) bool {
@@ -80,12 +143,18 @@ func (d *desktop) menuEnabled(c macmenu.Command) bool {
 	case macmenu.ReopenTab:
 		return d.canReopen()
 	}
+	if w := d.focused(); w != nil && w.pageShown.Load() {
+		return d.pageEnabled(w, c)
+	}
 	sc, ok := menuCommands[c]
 	sh := d.focusedShell()
 	return ok && sh != nil && sh.Enabled(sc)
 }
 
 func (d *desktop) menuChecked(c macmenu.Command) bool {
+	if w := d.focused(); w != nil && w.pageShown.Load() {
+		return d.pageChecked(w, c)
+	}
 	sc, ok := menuCommands[c]
 	sh := d.focusedShell()
 	return ok && sh != nil && sh.Checked(sc)

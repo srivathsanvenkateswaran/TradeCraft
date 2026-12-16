@@ -372,3 +372,28 @@ func TestTheOverlayPanelModes(t *testing.T) {
 		t.Errorf("closed: the preferences have %+v", got)
 	}
 }
+
+// Under a dialog the overlay's page is laid out disabled, as the window under it is.
+func TestTheOverlayUnderADialog(t *testing.T) {
+	enabled := true
+	tryRailPage(t, railPage{ID: "over", Name: "Overlay page", Order: 50, Overlay: true,
+		Layout: func(_ *Shell, gtx layout.Context) layout.Dimensions {
+			enabled = gtx.Enabled()
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}})
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.openRailPage("over")
+	ts.w.Frame()
+	if !enabled {
+		t.Fatal("the overlay's page is disabled with no dialog open")
+	}
+	press(t, ts.w, ticker(ts.shown.Symbol)) // symbol search, a modal dialog
+	ts.w.Frame()
+	if !ts.host.Modal() {
+		t.Fatal("symbol search isn't open")
+	}
+	if enabled {
+		t.Error("the overlay's page is enabled under a modal dialog")
+	}
+}

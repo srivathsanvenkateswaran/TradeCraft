@@ -25,8 +25,9 @@ import (
 // pageTab is what a page's tab keeps beside its address.
 type pageTab struct {
 	pg   pages.Page
-	th   *kit.Theme // the page's theme, on a shaper and a host of its own: another window may lay out a shell meanwhile
-	host kit.Host   // the page's menus and dialogs
+	th   *kit.Theme     // the page's theme, on a shaper and a host of its own: another window may lay out a shell meanwhile
+	ops  []pages.EditOp // the Edit menu's commands for the page's next frame (menu.go)
+	host kit.Host       // the page's menus and dialogs
 }
 
 // isPage is whether t shows a page.
@@ -96,11 +97,9 @@ func (d *desktop) pageEnv(t *deskTab) pages.Env {
 		Theme: t.pt.th, Now: time.Now, OpenURL: server.OpenBrowser,
 		Open: func(symbol string) { d.showOnChartTab(t, symbol) },
 		Go:   func(addr string) { d.pageGo(t, addr) },
-		Notify: func(text string) {
-			if sh := d.focusedShell(); sh != nil {
-				sh.Toast(text, kit.Info, 0)
-			}
-		},
+		// In the shown chart tab of the window that has the keyboard, when there is one: a tab out of sight
+		// would show it when it comes back.
+		Notify: func(text string) { d.toastFocused(text, kit.Info) },
 		Wake: func() {
 			if w := t.win.Load(); w != nil {
 				w.h.Invalidate()
@@ -170,10 +169,22 @@ func (d *desktop) showOnChartTab(from *deskTab, symbol string) {
 			}
 			d.mu.Unlock()
 		}
+		// A new chart tab here: when there is no chart tab anywhere, and when the one that was found has
+		// gone from its window by the time that window looks (closed, or moved to another).
+		fresh := func() {
+			w.post(func() {
+				if w.gone {
+					return
+				}
+				w.insertTab(&deskTab{layout: d.newLayout()}, len(w.tabs))
+				if sh := w.shell(); sh != nil && symbol != "" {
+					sh.ShowSymbol(symbol)
+				}
+			})
+		}
 		if tab == nil {
-			// No chart tab anywhere: a new one here.
-			w.insertTab(&deskTab{layout: d.newLayout()}, len(w.tabs))
-			target, tab = w, w.shown()
+			fresh()
+			return
 		}
 		target.post(func() {
 			for i, t := range target.tabs {
@@ -187,6 +198,7 @@ func (d *desktop) showOnChartTab(from *deskTab, symbol string) {
 				target.h.Front()
 				return
 			}
+			fresh()
 		})
 		target.h.Invalidate()
 	})
@@ -214,9 +226,28 @@ func (w *deskWindow) chartShell() *shell.Shell {
 // under it with its own menus over it.
 func (w *deskWindow) layoutPageTab(gtx layout.Context, t *deskTab) {
 	w.shownSh.Store(nil)
+	w.pageShown.Store(true)
 	pg := w.pageOf(t)
 	th := t.pt.th
 	th.Tokens = w.d.themeTokens()
+	// The Edit menu's commands that came since the last frame, and which of them the page takes now.
+	ed, _ := pg.(pages.Editor)
+	ops := t.pt.ops
+	t.pt.ops = nil
+	can := uint32(0)
+	if ed != nil {
+		for _, op := range ops {
+			if ed.CanEdit(op) {
+				ed.Edit(gtx, op)
+			}
+		}
+		for _, op := range pages.EditOps() {
+			if ed.CanEdit(op) {
+				can |= 1 << op
+			}
+		}
+	}
+	w.pageCan.Store(can)
 	w.readKeys(gtx)
 	w.tabMenuEvents(gtx)
 	w.closeQuestionEvents()
@@ -262,4 +293,20 @@ func (w *deskWindow) pageTheme(of *kit.Theme) *kit.Theme {
 	}
 	w.th.Tokens = of.Tokens
 	return w.th
+}
+
+// closePages ends every tab's page at the quit, those of tabs on their way between windows too.
+func (d *desktop) closePages() {
+	d.mu.Lock()
+	var tabs []*deskTab
+	for _, w := range d.wins {
+		tabs = append(tabs, w.tabs...)
+	}
+	for t := range d.moving {
+		tabs = append(tabs, t)
+	}
+	d.mu.Unlock()
+	for _, t := range tabs {
+		closePage(t)
+	}
 }

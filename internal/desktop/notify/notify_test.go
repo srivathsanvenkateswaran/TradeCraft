@@ -3,10 +3,12 @@
 package notify
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -46,14 +48,30 @@ func TestNotifyOnMac(t *testing.T) {
 
 // fakeBus is the notification server's object.
 type fakeBus struct {
-	method string
-	args   []any
-	err    error
+	method   string
+	args     []any
+	err      error
+	deadline time.Duration // how long the call was given
 }
 
-func (b *fakeBus) Call(method string, flags dbus.Flags, args ...any) *dbus.Call {
+func (b *fakeBus) CallWithContext(ctx context.Context, method string, flags dbus.Flags, args ...any) *dbus.Call {
 	b.method, b.args = method, args
+	if at, ok := ctx.Deadline(); ok {
+		b.deadline = time.Until(at)
+	}
 	return &dbus.Call{Err: b.err, Body: []any{uint32(7)}}
+}
+
+// A notification service that doesn't answer holds nothing up for good: the call is given busTimeout.
+func TestTheBusCallHasADeadline(t *testing.T) {
+	bus := &fakeBus{}
+	n := busNotifier{object: func() (caller, error) { return bus, nil }}
+	if err := n.notify("T", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if bus.deadline <= 0 || bus.deadline > busTimeout {
+		t.Errorf("the call was given %v, want up to %v", bus.deadline, busTimeout)
+	}
 }
 
 func TestNotifyOnLinux(t *testing.T) {
