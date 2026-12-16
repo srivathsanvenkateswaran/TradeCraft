@@ -60,7 +60,8 @@ const (
 // are a zone's offset and a city: "(UTC+5:30) Kolkata". The shell doesn't know the city.
 const localZoneName = "Local time"
 
-// bottomBar is the bar under the chart: the range tabs and Go to at its left, and the clock and ADJ at its right.
+// bottomBar is the bar under the chart: the range tabs and Go to at its left, and the clock, the session's button
+// and ADJ at its right.
 // tradingview.com has nothing for the price scale in it: A and L are at the foot of the price axis
 // (scaletoggles.go).
 type bottomBar struct {
@@ -73,8 +74,9 @@ type bottomBar struct {
 	rangeMenu kit.Menu
 	clock     kit.Area
 	zoneMenu  kit.Menu
-	adj       adjButton // ADJ, after the clock (adj.go)
-	widths    []int     // the tabs', in px, of the last layout
+	adj       adjButton  // ADJ or TRD, the last thing in the bar (adj.go)
+	sess      sessButton // RTH or ETH, after the clock (sessionbutton.go)
+	widths    []int      // the tabs', in px, of the last layout
 	// hidden is which tabs the history of the symbol on screen doesn't reach (history.go), allTf the
 	// interval All goes to, and menuOf the tab of each of rangeMenu's rows, which are the tabs that show.
 	hidden []bool
@@ -306,6 +308,7 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 		s.markZones()
 	}
 	s.followZone()
+	s.sessEvents(gtx)
 	s.adjEvents(gtx)
 }
 
@@ -370,9 +373,14 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	}
 	text := b.text
 	clockW := th.MeasureFigures(gtx, text, kit.Roomy) + 2*dp(bottomPad)
-	// ADJ is the last thing in the bar, and the clock ends where it starts (measurements file, sections 9 and
-	// 32.1).
-	adjW := s.adjWidth(gtx)
+	// After the clock come the session's button, where the chart has one, and ADJ, where the symbol has
+	// dividends, with adjGap before it (measurements 48: the clock ends where the session's button starts, and
+	// 9 are before ADJ; without either the clock is the last thing in the bar).
+	sessW, adjW := s.sessWidth(gtx), s.adjWidth(gtx)
+	if adjW > 0 {
+		adjW += dp(adjGap)
+	}
+	adjW += sessW // what is after the clock
 	clockX := r.Dx() - dp(bottomRight) - adjW - clockW
 	tick := time.Minute
 	if live {
@@ -455,5 +463,8 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 		t.Pop()
 		b.clock.Layout(gtx, th, box.Size(), barRadius)
 	})
-	at(clockX+clockW, func() { s.layoutAdj(gtx, height, cols) })
+	at(clockX+clockW, func() { s.layoutSess(gtx, height, cols) })
+	if w := s.adjWidth(gtx); w > 0 {
+		at(r.Dx()-dp(bottomRight)-w, func() { s.layoutAdj(gtx, height, cols) })
+	}
 }

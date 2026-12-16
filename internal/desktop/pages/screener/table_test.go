@@ -41,7 +41,7 @@ func TestTheTablesHeaderAndRows(t *testing.T) {
 	if mid := (nvda.Min.Y + nvda.Max.Y) / 2; mid < table.Min.Y+50+17 || mid > table.Min.Y+50+24 {
 		t.Errorf("the first row's ticker is at %v under a header of 50 from %d", nvda, table.Min.Y)
 	}
-	for _, s := range []string{"Apple Inc.", "189.84", "+1.23%", "−0.50%", "0.00%", "56.1M", "1.2T", "340B", "1,420.50", "Technology", "Energy", "—"} {
+	for _, s := range []string{"Apple Inc.", "189.84", "+1.23%", "−0.50%", "0.00%", "56.1 M", "1.2 T", "340 B", "1,420.50", "Technology", "Energy", "—"} {
 		if !h.has(s) {
 			t.Errorf("no cell says %q among %v", s, scrTexts(h.w))
 		}
@@ -67,8 +67,9 @@ func TestCells(t *testing.T) {
 		{"price", 189.84, "189.84", th.Text}, {"price", 47884.32, "47,884.32", th.Text}, {"price", 0.00002314, "0.00002314", th.Text},
 		{"price", 0.3141, "0.3141", th.Text}, {"price", 1.0865, "1.0865", th.Text}, {"price", 5.5, "5.50", th.Text}, {"price", 12, "12.00", th.Text},
 		{"percent", 1.234, "+1.23%", th.Up}, {"percent", -10.356, "−10.36%", th.Down}, {"percent", 0, "0.00%", th.Text},
-		{"money", 1.2e12, "1.2T", th.Text}, {"money", 3.4e11, "340B", th.Text}, {"number", 5.61e7, "56.1M", th.Text},
-		{"number", 54.321, "54.3", th.Text}, {"number", -0.5321, "−0.53", th.Text},
+		{"money", 1.2e12, "1.2 T", th.Text}, {"money", 3.4e11, "340 B", th.Text}, {"number", 5.61e7, "56.1 M", th.Text},
+		{"number", 8_890_000, "8.89 M", th.Text}, {"money", 4.74e12, "4.74 T", th.Text}, {"number", 430_430, "430.43 K", th.Text}, // tradingview.com's screener, 16 Dec 2026
+		{"number", 54.321, "54.32", th.Text}, {"number", -0.5321, "−0.53", th.Text},
 		{"rating", 0.7, "Strong buy", th.Up}, {"rating", 0.3, "Buy", th.Up}, {"rating", 0, "Neutral", th.Text},
 		{"rating", -0.3, "Sell", th.Down}, {"rating", -0.9, "Strong sell", th.Down},
 	} {

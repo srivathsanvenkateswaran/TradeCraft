@@ -23,8 +23,10 @@ import (
 // "watchlistFlags": by colour id, the symbols, in the order they were flagged. A colour id this build doesn't
 // know is kept as it is.
 //
-// The colours' values, names and the mark at the row's left are ours (P): TradingView's weren't measured signed
-// in ([A4]).
+// The colours and their order are tradingview.com's row of discs in a row's menu (measurements 48), the same
+// in both themes. Their names and the mark at the row's left are ours (P): a visitor can't flag a row. A
+// colour's id is the state's key, so the fourth disc, yellow since measurements 48, keeps the id "orange" it
+// had as an orange one: a flag kept under it stays in its place, now yellow and called Yellow.
 
 // wlFlagColour is one of the seven colours.
 type wlFlagColour struct {
@@ -32,15 +34,15 @@ type wlFlagColour struct {
 	col      color.NRGBA
 }
 
-// wlFlagColours are TradingView's seven, in its menu's order (P for the values: the palette's).
+// wlFlagColours are tradingview.com's seven, in its menu's order (measurements 48).
 var wlFlagColours = []wlFlagColour{
-	{"red", "Red", theme.Hex("#f23645")},
-	{"orange", "Orange", theme.Hex("#ff9800")},
-	{"green", "Green", theme.Hex("#089981")},
-	{"blue", "Blue", theme.Hex("#2962ff")},
-	{"purple", "Purple", theme.Hex("#9c27b0")},
-	{"cyan", "Cyan", theme.Hex("#00bcd4")},
-	{"pink", "Pink", theme.Hex("#e91e63")},
+	{"red", "Red", theme.Hex("#ff5252")},
+	{"blue", "Blue", theme.Hex("#2979ff")},
+	{"green", "Green", theme.Hex("#81c784")},
+	{"orange", "Yellow", theme.Hex("#fbc02d")}, // stored as "orange", the colour's id before measurements 48
+	{"purple", "Purple", theme.Hex("#ba68c8")},
+	{"cyan", "Cyan", theme.Hex("#00e5ff")},
+	{"pink", "Pink", theme.Hex("#f48fb1")},
 }
 
 // wlFlagMark is the mark's side at the row's left, in dp, 2 from the row's edge, before the symbol at 16 (P).

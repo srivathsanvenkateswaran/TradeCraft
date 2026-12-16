@@ -526,6 +526,9 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 	if i, j, ok := wl.rowMenu.menu.SubPicked(gtx); ok {
 		wl.rowMenu.woven.pickSub(i, j)
 	}
+	if i, j, ok := wl.rowMenu.menu.DiscPicked(gtx); ok { // a flag's colour
+		wl.rowMenu.woven.pickSub(i, j)
+	}
 	if wl.byMenu && !wl.rowMenu.menu.IsOpen(&s.host) { // the right-clicked row is selected while its menu is open
 		wl.byMenu = false
 		clear(wl.chosen)

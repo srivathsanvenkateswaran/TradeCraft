@@ -18,6 +18,8 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
@@ -239,7 +241,12 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	case len(p.items) > 0:
 		now := p.env.Now()
 		p.list.Layout(bg, th, len(p.items), func(gtx layout.Context, i int, _ kit.RowState) layout.Dimensions {
-			return pages.HeadlineRow(gtx, th, p.items[i], now)
+			d := pages.HeadlineRow(gtx, th, p.items[i], now)
+			// tradingview.com's line of 1 under each row, #222222 / #f2f2f2 (measurements 48): the rows' fill
+			// under the pointer.
+			line := max(1, gtx.Dp(1))
+			paint.FillShape(gtx.Ops, th.Hover, clip.Rect(image.Rect(0, d.Size.Y-line, d.Size.X, d.Size.Y)).Op())
+			return d
 		})
 		if _, end := p.list.InView(); p.more && end >= len(p.items)-nearEnd && !p.loads.Busy() {
 			p.ask(true)

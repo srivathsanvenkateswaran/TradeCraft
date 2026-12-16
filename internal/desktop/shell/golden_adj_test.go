@@ -75,10 +75,26 @@ func init() {
 	}
 	goldenPoses["adj-no-dividends"] = goldenScene{
 		data: data, config: config,
+		pose: func(t *testing.T, ts *testShell, s float32) { offChart(ts) },
+	}
+	goldenPoses["adj-menu"] = goldenScene{
+		data: data, config: config,
 		pose: func(t *testing.T, ts *testShell, s float32) {
-			r := button(t, ts.w, adjName)
-			ts.w.Move(centre(r))
-			ts.w.Advance(time.Second)
+			ts.setSymbol("US:AAPL")
+			ts.setTf("1D")
+			waitCompares(t, ts)
+			press(t, ts.w, adjOffName)
+			ts.w.Frame()
+		},
+	}
+	goldenPoses["session-menu"] = goldenScene{
+		data: data, config: config,
+		pose: func(t *testing.T, ts *testShell, s float32) {
+			ts.setSymbol("US:AAPL")
+			ts.setTf("5m")
+			waitCompares(t, ts)
+			press(t, ts.w, sessRegularName)
+			ts.w.Frame()
 		},
 	}
 	goldenPoses["adj-failed"] = goldenScene{
@@ -95,7 +111,7 @@ func init() {
 			waitCompares(t, ts)
 			ts.setAdjust(true)
 			waitCompares(t, ts)
-			r := button(t, ts.w, adjName)
+			r := button(t, ts.w, adjOffName)
 			ts.w.Move(centre(r))
 			ts.w.Advance(time.Second)
 		},

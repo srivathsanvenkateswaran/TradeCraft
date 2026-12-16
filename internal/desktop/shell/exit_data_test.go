@@ -154,8 +154,8 @@ func TestExitDataOnScreen(t *testing.T) {
 				t.Errorf("on %v: chart %d, which says nothing of its bars, has %+v", on, i, sl.badge.marks)
 			}
 		}
-		if ts.bottom.adj.area.On != on {
-			t.Errorf("ADJ is drawn on %v, want %v", ts.bottom.adj.area.On, on)
+		if ts.bottom.adj.on != on || ts.bottom.adj.label() != map[bool]string{true: adjName, false: adjOffName}[on] {
+			t.Errorf("the dividends' button reads %s, want it on %v", ts.bottom.adj.label(), on)
 		}
 		ratio := 1.0
 		if on {
@@ -183,7 +183,7 @@ func TestExitDataOnScreen(t *testing.T) {
 	}
 	ts.w.Move(600, 700)
 	for _, on := range []bool{true, false} {
-		press(t, ts.w, adjName)
+		ts.adjPick(t, map[bool]string{true: adjOnRow, false: adjOffRow}[on])
 		ts.setExtended(on)
 		waitCompares(t, ts)
 		if got := ts.setting(t, "adjust"); got != strconv.FormatBool(on) {

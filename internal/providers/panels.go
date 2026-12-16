@@ -275,10 +275,14 @@ func YahooActions(ctx context.Context, symbol string) ([]Dividend, []Split, erro
 	return a.Divs, a.Splits, err
 }
 
-// YahooName is s's name at Yahoo: RELIANCE.NS for an NSE listing, the ticker for a US one.
+// YahooName is s's name at Yahoo: RELIANCE.NS for an NSE listing, the ticker for a US one in Yahoo's form
+// (BRK-B for BRK.B), the ticker for any other.
 func YahooName(s Symbol) string {
-	if isIndia(s) {
+	switch {
+	case isIndia(s):
 		return yahooIndia(s)
+	case classOf(s) == USStock:
+		return yahooUS(s.Ticker)
 	}
 	return s.Ticker
 }

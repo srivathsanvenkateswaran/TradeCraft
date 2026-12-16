@@ -31,8 +31,8 @@ func init() {
 	}
 }
 
-// The buttons' colours, as measured on TradingView Desktop in the dark theme (measurements 47.2): Sell's red
-// and Buy's blue, not the candles' green. The light theme's weren't seen and are the same (P).
+// The buttons' colours, as measured on TradingView Desktop in the dark theme (measurements 47.2) and on
+// tradingview.com in both (48): Sell's red and Buy's blue, not the candles' green, the same in the light theme.
 var (
 	buySellSell = theme.Hex("#f23645")
 	buySellBuy  = theme.Hex("#2962ff")
@@ -73,8 +73,8 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
 	return []chart.LegendButton{
-		{ID: buySellPre + "sell", Text: "Sell", Sub: text, Color: buySellSell},
-		{ID: buySellPre + "buy", Text: "Buy", Sub: text, Color: buySellBuy},
+		{ID: buySellPre + "sell", Text: "Sell", Sub: text, Color: buySellSell, Over: theme.Hex("#331f20"), OverLight: theme.Hex("#ffebec"), OverLine: theme.Hex("#cc2f3c")},
+		{ID: buySellPre + "buy", Text: "Buy", Sub: text, Color: buySellBuy, Over: theme.Hex("#132042"), OverLight: theme.Hex("#e3effd"), OverLine: theme.Hex("#1e53e5")},
 	}
 }
 

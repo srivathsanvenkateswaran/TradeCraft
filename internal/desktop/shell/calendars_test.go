@@ -203,8 +203,9 @@ func TestCalendarTimesFollowTheChartsZone(t *testing.T) {
 }
 
 // An economic row has its time, its country, its importance and its title, and under them Actual, Forecast
-// and Prior with a dash for a figure that isn't there; the next event's time is in the red badge; a day
-// without a time says so.
+// and Prior as tradingview.com's panel has them (measurements 48): each in its own third of the row after the
+// time's column, "Prior: 2.5%", a figure that isn't there left out with its name, and a fall with U+2212. The
+// next event's time is in the red badge; a day without a time says so.
 func TestEconomicRows(t *testing.T) {
 	ts := calShell(t, calChart, &calMarket{}, nil)
 	c := &ts.newsOf().cal
@@ -212,7 +213,22 @@ func TestEconomicRows(t *testing.T) {
 		t.Errorf("a row is %v high, want 62", got)
 	}
 	ts.calHas(t, "Monday, January 5", "Tuesday, January 6", "Friday, January 9", "Factory Orders m/m", "DE", "US",
-		"Actual", "Forecast", "Prior", "0.4%", "0.1%", "-0.2%", "52.5", "—", "All day", "Employment Situation")
+		"Actual:", "Forecast:", "Prior:", "0.4%", "0.1%", "−0.2%", "52.5", "All day", "Employment Situation")
+	xs := map[string][]int{}
+	for _, x := range ts.w.Texts() {
+		if x.Bounds.In(ts.over.rect) {
+			xs[x.Text] = append(xs[x.Text], x.Bounds.Min.X)
+		}
+	}
+	// Factory Orders has all three, ISM no actual figure, JOLTS only the prior one and Employment none.
+	if len(xs["Actual:"]) != 1 || len(xs["Forecast:"]) != 2 || len(xs["Prior:"]) != 3 {
+		t.Fatalf("Actual: at %v, Forecast: at %v, Prior: at %v: want 1, 2 and 3 of them", xs["Actual:"], xs["Forecast:"], xs["Prior:"])
+	}
+	a, f, p := xs["Actual:"][0], xs["Forecast:"][0], xs["Prior:"][0]
+	third := (ts.over.rect.Max.X - a) / 3
+	if d := f - a; d < third-1 || d > third+1 || p-f != d || xs["Forecast:"][1] != f || xs["Prior:"][1] != p || xs["Prior:"][2] != p {
+		t.Errorf("Actual: at %d, Forecast: at %v, Prior: at %v: want each a third of the row's rest (%d) after the one before, on every row", a, xs["Forecast:"], xs["Prior:"], third)
+	}
 	// The clock is Monday's noon: 13:30 is the next event.
 	if c.next != 1 {
 		t.Errorf("the next event is row %d, want 1", c.next)

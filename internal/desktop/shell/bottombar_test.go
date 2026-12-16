@@ -300,15 +300,16 @@ func TestBottomBarSizes(t *testing.T) {
 			}
 			x += w
 		}
-		// ADJ is the last thing in the bar, its text and 6 dp at each side, and the clock ends where it starts.
-		adj := button(t, ts.w, adjName)
-		aw := ts.th.Measure(gtx, adjName, kit.Roomy).X + px(12)
-		if want := image.Rect(bar.Max.X-px(4)-aw, top, bar.Max.X-px(4), bar.Max.Y); adj != want {
-			t.Errorf("at %v× ADJ is at %v, want %v", scale, adj, want)
+		// A crypto chart has no ADJ and no session button (measurements 48): the clock is the last thing in
+		// the bar.
+		for _, name := range []string{adjName, adjOffName, sessRegularName, sessExtendedName} {
+			if _, ok := ts.w.FindButton(name); ok {
+				t.Errorf("at %v× a crypto chart's bar has the button %s", scale, name)
+			}
 		}
 		clock := button(t, ts.w, clockName)
 		w := ts.th.MeasureFigures(gtx, "12:00 UTC", kit.Roomy) + px(12)
-		if want := image.Rect(adj.Min.X-w, top, adj.Min.X, bar.Max.Y); clock != want {
+		if want := image.Rect(bar.Max.X-px(4)-w, top, bar.Max.X-px(4), bar.Max.Y); clock != want {
 			t.Errorf("at %v× the clock is at %v, want %v", scale, clock, want)
 		}
 		if got := ts.clockText(t); got != "12:00 UTC" {
@@ -359,7 +360,7 @@ func TestBottomBarCollapses(t *testing.T) {
 	if more.Min.X != bar.Min.X+8 || more.Min.Y != bar.Min.Y+1 || more.Max.Y != bar.Max.Y {
 		t.Errorf("the button is at %v in the bar at %v", more, bar)
 	}
-	if clock := button(t, ts.w, clockName); clock.Max.X != button(t, ts.w, adjName).Min.X || clock.Min.X < more.Max.X {
+	if clock := button(t, ts.w, clockName); clock.Max.X != bar.Max.X-4 || clock.Min.X < more.Max.X {
 		t.Errorf("the clock is at %v, the button at %v", clock, more)
 	}
 	press(t, ts.w, moreRangesName)
@@ -529,9 +530,9 @@ func TestTheBarKeepsItsFormWhenTheChartGoesLive(t *testing.T) {
 	if short := ts.th.MeasureFigures(gtx, "12:00 UTC", kit.Roomy); ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy)-short < 8 {
 		t.Fatal("the clock with seconds is hardly wider: the test shows nothing")
 	}
-	// Three dp too narrow for the tabs beside the clock with seconds and ADJ. Under 601 dp the window has no
-	// rail; the drawing column is left of the bar.
-	width += columnWidth() + ts.th.Measure(gtx, adjName, kit.Roomy).X + 12
+	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail; the
+	// drawing column is left of the bar.
+	width += columnWidth()
 	ts.w.Resize(image.Pt(width-3, 800))
 	if _, ok := ts.w.FindButton(moreRangesName); !ok {
 		t.Error("with the clock in minutes the tabs show, in a bar that is too narrow for them with seconds")

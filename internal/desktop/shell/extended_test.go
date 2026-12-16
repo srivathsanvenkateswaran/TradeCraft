@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -81,10 +82,26 @@ func TestExtendedHoursShadeTheBarsOutsideTheSession(t *testing.T) {
 	if len(shade) != len(bars) {
 		t.Fatalf("%d bars are marked, the chart has %d", len(shade), len(bars))
 	}
+	// The bars before the open are the pre-market's and those from the close on the post-market's, which
+	// tradingview.com shades in two colours.
 	for i, b := range bars {
-		if shade[i] == inSession(b) {
-			t.Fatalf("the bar of %s is shaded %v, in the session %v", time.Unix(b.Time, 0).UTC().Format(time.DateTime), shade[i], inSession(b))
+		at := time.Unix(b.Time, 0).UTC()
+		want := chart.InSession
+		switch m := at.Hour()*60 + at.Minute(); {
+		case inSession(b):
+		case at.Day() == 2 && m < 14*60+30:
+			want = chart.PreMarket
+		case at.Day() == 2:
+			want = chart.PostMarket
+		default:
+			continue // another day's bars: before or after, by that day's session
 		}
+		if shade[i] != want {
+			t.Fatalf("the bar of %s is marked %v, want %v", at.Format(time.DateTime), shade[i], want)
+		}
+	}
+	if !slices.Contains(shade, chart.PreMarket) || !slices.Contains(shade, chart.PostMarket) {
+		t.Fatalf("the marks have no pre-market or no post-market bar: %v", shade)
 	}
 	ts.setExtended(false)
 	waitCompares(t, ts)
@@ -226,7 +243,68 @@ func TestSettingsExtendedTradingHours(t *testing.T) {
 	if writes != 1 || ts.setting(t, "extendedHours") != "true" || len(asks) != 2 || !asks[1].Ext {
 		t.Fatalf("after Ok: %d writes, settings.extendedHours %q, loads %+v", writes, ts.setting(t, "extendedHours"), asks)
 	}
-	if !slices.Contains(ts.chart.SessionShade(), true) {
+	if !slices.ContainsFunc(ts.chart.SessionShade(), func(p chart.SessionPart) bool { return p != chart.InSession }) {
 		t.Error("no bar is shaded after Ok")
+	}
+}
+
+// The session's button is tradingview.com's (measurements 48): on a chart of bars within the day of a US stock
+// it is right after the clock and reads RTH, its menu is headed Session with Regular marked, and a pick of
+// Extended writes settings.extendedHours once, loads the chart with the pre- and post-market bars and makes
+// the button read ETH. A crypto chart and a daily chart have none.
+func TestTheSessionButtonPicksExtendedHours(t *testing.T) {
+	d := extData()
+	ts := stockShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"5m"}]}`, d, false)
+	b := &ts.bottom.sess
+	clock, sess := button(t, ts.w, clockName), button(t, ts.w, sessRegularName)
+	if sess.Min.X != clock.Max.X || sess.Dy() != 38 {
+		t.Errorf("RTH is at %v and the clock at %v: want it right after the clock, 38 high", sess, clock)
+	}
+	writes := 0
+	defer ts.store.Subscribe(func(state.Change) { writes++ })()
+	press(t, ts.w, sessRegularName)
+	if items := b.menu.Items; !b.menu.IsOpen(&ts.host) || len(items) != 3 || items[0].Header != "Session" ||
+		items[1].Label != "Regular" || !items[1].Picked || items[2].Label != "Extended" || items[2].Picked {
+		t.Fatalf("the menu is open %v with %+v", b.menu.IsOpen(&ts.host), items)
+	}
+	pick := func(row string) {
+		t.Helper()
+		if !b.menu.IsOpen(&ts.host) {
+			press(t, ts.w, sessLabel(ts.shown.ExtendedHours))
+		}
+		r, ok := findIn(ts.w, b.menu.Rect(), row)
+		if !ok {
+			t.Fatalf("the menu has no row %q", row)
+		}
+		ts.w.Click(centre(r))
+		ts.w.Frame()
+	}
+	pick("Regular")
+	if writes != 0 {
+		t.Fatalf("a pick of the row in use wrote %d times", writes)
+	}
+	pick("Extended")
+	waitCompares(t, ts)
+	ts.w.Frame()
+	asks := d.loads("US:AAPL", "5m")
+	if writes != 1 || ts.setting(t, "extendedHours") != "true" || len(asks) != 2 || !asks[1].Ext {
+		t.Fatalf("after Extended: %d writes, settings.extendedHours %q, loads %+v", writes, ts.setting(t, "extendedHours"), asks)
+	}
+	if _, ok := ts.w.FindButton(sessExtendedName); !ok {
+		t.Error("the button doesn't read ETH with extended trading hours")
+	}
+	pick("Regular")
+	waitCompares(t, ts)
+	if writes != 2 || ts.setting(t, "extendedHours") != "false" {
+		t.Errorf("after Regular: %d writes, settings.extendedHours %q", writes, ts.setting(t, "extendedHours"))
+	}
+
+	for _, state := range []string{`{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"5m"}]}`, `{"panes":[{"symbol":"US:AAPL","tf":"1D"}]}`} {
+		ts := stockShell(t, state, extData(), false)
+		for _, name := range []string{sessRegularName, sessExtendedName} {
+			if _, ok := ts.w.FindButton(name); ok {
+				t.Errorf("%s: the bar has the button %s", state, name)
+			}
+		}
 	}
 }

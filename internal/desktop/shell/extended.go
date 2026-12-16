@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/sessions"
@@ -208,10 +209,10 @@ func (s *Shell) shadeSessions() {
 	s.chart.SetSessionShade(outOfSession(sessions.For(d.Symbol), d.Bars))
 }
 
-// outOfSession is, for each of bars, whether it opened outside its day's regular session on ex: before the
-// open, after the close, or on a day without one.
-func outOfSession(ex sessions.Exchange, bars []series.Candle) []bool {
-	out := make([]bool, len(bars))
+// outOfSession is, for each of bars, where it opened in its day on ex: before the open, after the close (or on
+// a day without a session), or in the regular session.
+func outOfSession(ex sessions.Exchange, bars []series.Candle) []chart.SessionPart {
+	out := make([]chart.SessionPart, len(bars))
 	var day sessions.Day
 	have := false
 	for i, b := range bars {
@@ -222,7 +223,12 @@ func outOfSession(ex sessions.Exchange, bars []series.Candle) []bool {
 				return nil // an exchange without hours has nothing to shade
 			}
 		}
-		out[i] = t.Before(day.Open) || !t.Before(day.Close)
+		switch {
+		case t.Before(day.Open):
+			out[i] = chart.PreMarket
+		case !t.Before(day.Close):
+			out[i] = chart.PostMarket
+		}
 	}
 	return out
 }

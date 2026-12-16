@@ -59,18 +59,14 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 			n = max(n, decimalsOf(sym.ID, prev, c))
 			d.Change, d.ChangePct = roundTo(last.Close-prev, n), roundTo((last.Close-prev)/prev*100, 2)
 		}
-		// The average of the last 30 whole days: today's bar is still forming.
-		whole := c
-		if last.Time+86400 > now.Unix() {
-			whole = c[:len(c)-1]
+		// The average of the last 30 daily bars, the forming one among them, as tradingview.com's "Avg. volume
+		// (30D)" is: it rises with the day's volume (AAPL on 16 Dec 2026, 42.96 M at 15:14 UTC and 43.07 M at
+		// 15:36, where the 30 days before average 44.87 M).
+		var sum float64
+		for _, b := range c[max(0, len(c)-30):] {
+			sum += b.Volume
 		}
-		if len(whole) > 0 {
-			var sum float64
-			for _, b := range whole[max(0, len(whole)-30):] {
-				sum += b.Volume
-			}
-			d.AvgVolume30 = math.Round(sum / float64(min(30, len(whole))))
-		}
+		d.AvgVolume30 = math.Round(sum / float64(min(30, len(c))))
 	}
 	switch {
 	case providers.KindOf(sym.ID) == "crypto":

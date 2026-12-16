@@ -8,11 +8,11 @@ import (
 
 // The tiles' seven colours, from the largest fall to the largest rise. The light theme's are measured
 // (32.10): ≤ −3 % #991f29, −2 % #f23645, −1 % #f77c80, 0 % #c9c9c9, +1 % #42bd7f, +2 % #089950,
-// ≥ +3 % #056636. The dark theme's weren't (the pass read the page in the light theme only) and are a
-// proposal (P): the same hues, brighter the larger the move, on a neutral that is the dark theme's own grey.
+// ≥ +3 % #056636. The dark theme's are measured as well (48, from the page's legend on 16 Dec 2026): #f23645,
+// #b22833, #801922, #303030, #1a3326, #056636, #089950.
 var (
 	heatLight = [7]color.NRGBA{rgb(0x991f29), rgb(0xf23645), rgb(0xf77c80), rgb(0xc9c9c9), rgb(0x42bd7f), rgb(0x089950), rgb(0x056636)}
-	heatDark  = [7]color.NRGBA{rgb(0xf23645), rgb(0xb22833), rgb(0x7a1f27), rgb(0x464646), rgb(0x0b6b3d), rgb(0x089950), rgb(0x42bd7f)}
+	heatDark  = [7]color.NRGBA{rgb(0xf23645), rgb(0xb22833), rgb(0x801922), rgb(0x303030), rgb(0x1a3326), rgb(0x056636), rgb(0x089950)}
 )
 
 func rgb(v uint32) color.NRGBA {

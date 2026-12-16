@@ -241,3 +241,29 @@ func TestLegendButtonsStayClearOfTheChip(t *testing.T) {
 		t.Errorf("the sizes tried never had a chip (%v) or a button left out (%v)", sawChip, sawDropped)
 	}
 }
+
+// Under the pointer tradingview.com's Sell and Buy keep their texts' colour and get a tinted fill and a darker
+// line (measurements 48): Sell #ffebec / #331f20 with a line of #cc2f3c, Buy #e3effd / #132042 with #1e53e5.
+func TestALegendButtonUnderThePointerIsTinted(t *testing.T) {
+	sell := LegendButton{ID: "sell", Text: "Sell", Color: theme.Hex("#f23645"), Over: theme.Hex("#331f20"), OverLight: theme.Hex("#ffebec"), OverLine: theme.Hex("#cc2f3c")}
+	for _, c := range []struct {
+		th               theme.Tokens
+		over             bool
+		text, fill, line string
+	}{
+		{theme.Dark, false, "#f23645", "#000000", "#f23645"},
+		{theme.Light, false, "#f23645", "#ffffff", "#f23645"},
+		{theme.Dark, true, "#f23645", "#331f20", "#cc2f3c"},
+		{theme.Light, true, "#f23645", "#ffebec", "#cc2f3c"},
+	} {
+		text, fill, line := sell.look(c.th, c.over)
+		if text != theme.Hex(c.text) || fill != theme.Hex(c.fill) || line != theme.Hex(c.line) {
+			t.Errorf("%s, under the pointer %v: text %v on %v with a line of %v, want %s on %s with %s", c.th.Name, c.over, text, fill, line, c.text, c.fill, c.line)
+		}
+	}
+	// A button that names no colours for it keeps its look under the pointer.
+	plain := LegendButton{ID: "x", Color: theme.Hex("#2962ff")}
+	if text, fill, line := plain.look(theme.Dark, true); text != plain.Color || fill != theme.Dark.Bg || line != plain.Color {
+		t.Errorf("a button without colours for the pointer is %v on %v with %v", text, fill, line)
+	}
+}

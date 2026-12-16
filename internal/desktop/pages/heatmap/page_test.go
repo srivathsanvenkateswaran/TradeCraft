@@ -316,7 +316,7 @@ func TestTheHoverCard(t *testing.T) {
 	if card.Dx() != 436 || card.Dy() != 66 || card.Min.X+card.Max.X != m.Min.X+m.Max.X || m.Max.Y-card.Max.Y != 8 {
 		t.Fatalf("the card is at %v on a map at %v", card, m)
 	}
-	want := map[string]bool{"Price": false, "Market cap": false, "Change 1D, %": false, "10.00": false, "1T": false, "−4.00%": false, "TAA": false}
+	want := map[string]bool{"Price": false, "Market cap": false, "Change 1D, %": false, "10.00": false, "1 T": false, "−4.00%": false, "TAA": false}
 	for _, tx := range h.w.Texts() {
 		if _, ok := want[tx.Text]; ok && tx.Bounds.In(card) {
 			want[tx.Text] = true

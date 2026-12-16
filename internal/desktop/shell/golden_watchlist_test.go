@@ -10,7 +10,6 @@ import (
 
 	"gioui.org/io/key"
 
-	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/market"
 	"tradecraft/internal/series"
 )
@@ -97,11 +96,6 @@ func init() {
 		r := ts.rowOf(t, "AAPL")
 		ts.w.RightClick(float32(r.Min.X)+60*s, float32(r.Min.Y)+15*s)
 		ts.w.Frame()
-		m := &ts.watchlist.rowMenu.menu
-		i := slices.IndexFunc(m.Items, func(it kit.MenuItem) bool { return it.Label == "Flag colour" })
-		row, _ := findIn(ts.w, m.Rect(), m.Items[i].Label)
-		ts.w.Move(centre(row))
-		ts.w.Advance(time.Second)
 	}}
 	goldenPoses["watchlist-sections"] = goldenScene{state: wlGoldenSectioned, pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.setQuotes(goldenQuotes)

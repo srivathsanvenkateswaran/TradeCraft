@@ -438,7 +438,8 @@ func TestTabScrollsTheHeader(t *testing.T) {
 		t.Errorf("the eighteenth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
 	}
 	// The dot is no stop: the next are the drawing column's buttons, which a narrow window keeps (30.8),
-	// then three of the bottom bar's, which in a window this narrow has the ranges' menu button, the clock and ADJ.
+	// then two of the bottom bar's, which in a window this narrow has the ranges' menu button and the clock (a
+	// crypto chart has no ADJ).
 	// Then the menu's button again and the symbol, back at the start.
 	for _, it := range ts.bar.items {
 		ts.w.Press(key.NameTab, 0)
@@ -461,12 +462,8 @@ func TestTabScrollsTheHeader(t *testing.T) {
 		t.Error("the fifteenth Tab didn't reach the clock")
 	}
 	ts.w.Press(key.NameTab, 0)
-	if !ts.bottom.adj.area.Focused() {
-		t.Error("the sixteenth Tab didn't reach ADJ")
-	}
-	ts.w.Press(key.NameTab, 0)
 	if !ts.header.menu.Focused() {
-		t.Error("the seventeenth Tab didn't come back to the main menu's button")
+		t.Error("the sixteenth Tab didn't come back to the main menu's button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()

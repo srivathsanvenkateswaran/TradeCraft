@@ -118,6 +118,56 @@ func nasdaqToday(ctx context.Context, ticker string) ([]nqPoint, float64, error)
 	return pts, nqNum(d.Volume), nil
 }
 
+// yahooDayBar is Yahoo's daily bar of the day that starts at day (UTC midnight of the exchange's date), for
+// the open, high and low of a day Nasdaq has no row for yet. Nasdaq's chart of the day is one price a minute,
+// so a bar made from it alone has the first, highest and lowest of those: AAPL on 16 Dec 2026 at 15:15 UTC
+// was 325.0852, 327.06, 323.48 where Yahoo's day and tradingview.com had 326.58, 327.31, 323.20. One small
+// request a minute a symbol. It never holds a chart up for long: it waits yahooDayWait at most, a failure is
+// kept a minute like an answer, and it isn't asked while Yahoo rests or for alerts and background work
+// (their bars are the minutes' alone). Without it the minutes' bar stands.
+func yahooDayBar(ctx context.Context, ticker string, day int64) (series.Candle, bool) {
+	if !YahooAvailable() || PriorityOf(ctx) >= PriorityAlerts {
+		return series.Candle{}, false
+	}
+	symbol := yahooUS(ticker)
+	bars, err := cached("yahoo-day:"+symbol, time.Minute, func() ([]series.Candle, error) {
+		wait, cancel := context.WithTimeout(ctx, yahooDayWait)
+		defer cancel()
+		var j yahooChart
+		err := getJSON(wait, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
+			"?interval=1d&range=5d&includePrePost=false", yahooHeaders, &j)
+		if err == nil {
+			var bars []series.Candle
+			if bars, err = parseYahooChart(&j, "1D"); err == nil {
+				return bars, nil
+			}
+		}
+		yahooFailed(err)
+		if ctx.Err() != nil {
+			return nil, err // the caller went away: the next one asks again
+		}
+		return []series.Candle{}, nil // Yahoo's failure, or its silence past yahooDayWait, kept a minute
+	})
+	if err != nil {
+		return series.Candle{}, false
+	}
+	for i := len(bars) - 1; i >= 0; i-- {
+		if b := bars[i]; b.Time == day && b.Open > 0 && b.High >= b.Low && b.Low > 0 {
+			return b, true
+		}
+	}
+	return series.Candle{}, false
+}
+
+// yahooDayWait is how long a US daily chart waits for Yahoo's day (yahooDayBar).
+var yahooDayWait = 2 * time.Second
+
+// yahooUS is a US ticker as Yahoo writes it: a class share's dot or slash is a hyphen there (BRK.B and BRK/B
+// are BRK-B), as at Tiingo and FMP.
+func yahooUS(ticker string) string {
+	return strings.NewReplacer(".", "-", "/", "-").Replace(strings.ToUpper(ticker))
+}
+
 func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.Candle, error) {
 	if series.IsIntraday(tf) {
 		pts, _, err := nasdaqToday(ctx, ticker)
@@ -187,6 +237,13 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 			for _, p := range pts {
 				b.High = math.Max(b.High, p.Y)
 				b.Low = math.Min(b.Low, p.Y)
+			}
+			if y, ok := yahooDayBar(ctx, ticker, dayStart); ok {
+				// The minutes' first price isn't the day's open, nor are their highest and lowest its high and
+				// low (yahooDayBar). They are trades all the same, and Yahoo's day may be a minute or two older
+				// than they are, so the bar holds them. The last price and the volume stay Nasdaq's, as the days
+				// before are.
+				b.Open, b.High, b.Low = y.Open, math.Max(y.High, b.High), math.Min(y.Low, b.Low)
 			}
 			daily = append(daily, b)
 		}

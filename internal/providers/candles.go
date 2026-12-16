@@ -433,6 +433,14 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		// A source whose end takes the bar that opens at it, or a day's bar stamped at its start.
 		res.candles = slices.DeleteFunc(slices.Clone(res.candles), func(c series.Candle) bool { return c.Time >= end })
 	}
+	if res.served.source == "yahoo" && res.served.store != nil && yahooThousands(res.served.store.symbol) {
+		// Yahoo's volume of India's indices is in thousands of shares (yahooThousands). The bar store keeps
+		// Yahoo's own numbers, so this is where every chart of them, new or kept, gets the shares.
+		res.candles = slices.Clone(res.candles)
+		for i := range res.candles {
+			res.candles[i].Volume *= 1000
+		}
+	}
 	// Plain words on the chart; the technical reason stays in the server log and /api/health.
 	var busy []string
 	seen := map[string]bool{}
