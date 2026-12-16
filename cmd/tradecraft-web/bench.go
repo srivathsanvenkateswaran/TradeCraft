@@ -52,6 +52,9 @@ var benches = map[string]string{
 	"pan-grid":  "",
 	"load-grid": "",
 	"idle-grid": "",
+	// Stage 4's strategy on the chart: its run in the page on the 50,000 bars, and the frames meanwhile.
+	"backtest": `{"uid":"b1","id":"strategy:EMA cross (9/21)","params":{"indicators":{"fast":{"id":"ema","params":{"length":9}},"slow":{"id":"ema","params":{"length":21}}},` +
+		`"entryLong":[{"left":"fast","op":"crossesAbove","right":"slow"}],"exitLong":[{"left":"fast","op":"crossesBelow","right":"slow"}]}}`,
 }
 
 // gridOf is the grid of the measurements that have several charts: the browser's id of it, and how many.
@@ -87,9 +90,14 @@ type measurement struct {
 	started bool
 	hidden  bool // the browser stopped or slowed the page's frames for a while
 	frames  int
-	pan     bench.Pan
-	last    atomic.Pointer[series.Candle] // the chart's last bar while it pans
-	runs    int                           // of custom indicators, while it pans
+	// A backtest's measurement: the frames while the strategy ran, the last one's time and the longest wait
+	// between two.
+	btFrames int
+	btLast   time.Time
+	btGap    time.Duration
+	pan      bench.Pan
+	last     atomic.Pointer[series.Candle] // the chart's last bar while it pans
+	runs     int                           // of custom indicators, while it pans
 
 	candleJSON []byte        // the chart's bars as the server sent them, for decode
 	firstTook  time.Duration // to decode them the first time
@@ -175,6 +183,10 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 	}
 	now := time.Now()
 	m.frames++
+	if m.mode == "backtest" {
+		m.backtestFrame(sh, now)
+		return
+	}
 	c := sh.Chart()
 	if moved {
 		if m.pan.Done(now, build, total, c.VisibleBars()) {
@@ -214,6 +226,29 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 		m.pan.Start(now)
 		time.AfterFunc(10*time.Millisecond, m.wake) // not here: see step
 	}
+}
+
+// backtestFrame is a frame of the backtest's measurement: while the strategy runs it counts the frames and
+// the longest wait between two, asking for the next one as an animation does, and once the report is there
+// it tells how long the run took.
+func (m *measurement) backtestFrame(sh *shell.Shell, now time.Time) {
+	if m.started {
+		return
+	}
+	if took, bars, trades, ok := sh.StrategyReport(); ok {
+		m.started = true
+		m.tell(map[string]any{"bars": bars, "trades": trades, "backtestMs": ms(took), "framesMeanwhile": m.btFrames, "longestGapMs": ms(m.btGap)})
+		return
+	}
+	if !sh.StrategyBusy() {
+		return
+	}
+	if !m.btLast.IsZero() {
+		m.btGap = max(m.btGap, now.Sub(m.btLast))
+	}
+	m.btLast = now
+	m.btFrames++
+	time.AfterFunc(4*time.Millisecond, m.wake)
 }
 
 // gridState is the state of a grid measurement: gridOf's charts of BINANCE:BTCUSDT on 1h, each on its own

@@ -334,3 +334,27 @@ The size misses its proposed bound. Stage 2's last commit, c51c7906, built with 
 so stage 3 adds 580,168. The growth is the stage's own code that the page carries as the window does: about 16,900
 lines of Go more in the shell, the chart, the icons, the state, the layouts and replay packages, at about the rate
 of stage 2's 537 KB for 18,800 lines. Nothing else in the page grew.
+
+## Stage 4: a backtest
+
+A strategy on the chart is run in the page, by the same engine the server has (`internal/backtest`, compiled into the
+page), on a goroutine. A page has one thread, so the run hands it back every 8 ms: the engine asks its context between
+two indicators and between two bars, and the page's context sleeps for a millisecond when 8 ms have passed since it
+last did. Frames are drawn meanwhile.
+
+`/app?bench=backtest` measures it: the chart of 50,000 bars with EMA cross (9/21) on it, and the result once the
+report is there. `backtestMs` is from the run's start to its result, `framesMeanwhile` the frames drawn while it ran
+and `longestGapMs` the longest wait between two of them.
+
+| | Limit in Chrome | Measured |
+| --- | --- | ---: |
+| A backtest of 50,000 bars in the page (`backtestMs`) | 1,500 ms (P) | not measured in Chrome yet |
+| The same engine as WebAssembly in Node 26, without the page, best of three | | 26 to 50 ms for the five examples |
+| The same natively on the reference Mac | | 5 to 10 ms |
+
+2026-12-16, 07:58 IST, on the reference Mac at a load average of 21, while other builds ran. The Node and native rows
+time `backtest.Backtest` alone on the fixture's 50,000 bars, for each example strategy (309 to 1,119 trades). They say
+that the bound has two orders of magnitude of room; they aren't the page's number, which also has the frames between
+the engine's slices. `TestMeasurements/backtest` runs the measurement in Node on a fake browser and checks that the
+report comes and that frames were drawn while it ran. The Chrome row needs the run of "A run, step by step" above with
+`/app?bench=backtest`, five times.

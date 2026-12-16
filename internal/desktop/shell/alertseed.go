@@ -3,7 +3,6 @@ package shell
 import (
 	"encoding/json"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -119,8 +118,6 @@ func (s *Shell) seedFromDrawing(sl *slot, id string) alertSeed {
 		`,"extend":"` + extend + `"},"drawing":` + string(idJSON) + `}`)
 	return sd
 }
-
-var notKeyChar = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
 // indicatorKey is the key an alert's indicators object has a study under, as today's browser version
 // makes it: the id and the params' values, with what isn't a letter, a digit or "_" as "_".
