@@ -41,6 +41,7 @@ import (
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/market"
 	"tradecraft/internal/state"
 )
@@ -221,6 +222,10 @@ type Shell struct {
 	// (overlaypanel.go): closed until a registered tab or page is opened.
 	bottomPanel bottomPanel
 	over        overlayPanel
+	// missing is the missing-data views by what they say (missing.go), and dataFocus the provider whose
+	// row Settings › Data scrolls to when a view's link opened it; the section clears it.
+	missing   map[string]*pages.MissingView
+	dataFocus string
 	bottom      bottomBar // bottombar.go
 	scaleTip    scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
 	navTip      navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
