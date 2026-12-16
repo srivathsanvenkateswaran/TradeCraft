@@ -21,26 +21,50 @@ func IsSection(entry string) bool { return strings.HasPrefix(entry, sectionMark)
 // SectionName is the name a section's entry gives it.
 func SectionName(entry string) string { return strings.TrimPrefix(entry, sectionMark) }
 
-// ParseList is the entries of a list's file: separated by commas or line ends, each trimmed, the empty ones
-// and a section without a name dropped. A symbol that comes twice is kept once, where it came first, as a list
-// keeps it; a section whose name came before gets a number, " 2" and up, as AddSection names it, since two
-// sections of one name couldn't be told apart (P).
+// MaxEntries is the most entries a list's file gives, and MaxEntryLen the longest entry it keeps, in bytes: an
+// upload is one change of the state, and each symbol of it is looked up (P: TradingView's own limit wasn't
+// seen).
+const (
+	MaxEntries  = 1000
+	MaxEntryLen = 100
+)
+
+// ParseList is the entries of a list's file: separated by commas or line ends, each trimmed, the empty ones,
+// those longer than MaxEntryLen and a section without a name dropped, and none after the first MaxEntries. A
+// symbol that comes twice is kept once, where it came first, as a list keeps it; a section whose name came
+// before gets a number, " 2" and up, as AddSection names it, since two sections of one name couldn't be told
+// apart (P). It takes a time in proportion to the text.
 func ParseList(text string) []string {
-	fields := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' })
 	var out []string
-	for _, f := range fields {
+	seen := map[string]bool{}
+	next := map[string]int{} // a section's name: the number its next copy tries first
+	for f := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+		if len(out) == MaxEntries {
+			break
+		}
 		e := strings.TrimSpace(f)
+		if e == "" || len(e) > MaxEntryLen {
+			continue
+		}
 		if IsSection(e) {
 			name := strings.TrimSpace(SectionName(e))
 			if name == "" {
 				continue
 			}
-			out = append(out, uniqueSection(out, name))
+			e = sectionMark + name
+			if seen[e] {
+				n := max(next[name], 2)
+				for seen[sectionMark+name+" "+strconv.Itoa(n)] {
+					n++
+				}
+				next[name] = n + 1
+				e = sectionMark + name + " " + strconv.Itoa(n)
+			}
+		} else if seen[e] {
 			continue
 		}
-		if e != "" && !slices.Contains(out, e) {
-			out = append(out, e)
-		}
+		seen[e] = true
+		out = append(out, e)
 	}
 	return out
 }

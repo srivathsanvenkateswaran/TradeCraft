@@ -1,10 +1,12 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"image"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -108,6 +110,29 @@ func TestUnresolvedImportsAreKept(t *testing.T) {
 	}
 }
 
+// A file bigger than a list's file can be makes no list, and says so; two symbols that resolve to one id are
+// one entry.
+func TestUploadsAreCapped(t *testing.T) {
+	big := strings.Repeat("NASDAQ:AAPL,", wlImportMax/12+1)
+	file := "Big.txt"
+	f := &fakeFiles{open: func([]string) (string, []byte, error) { return file, []byte(big), nil }}
+	ts := wlFileShell(t, twoLists, f, tvResolve)
+	ts.wlPickListMenu(t, "Upload list…")
+	ts.wlSettleImport(t)
+	if slices.Contains(ts.listNames(), "Big") {
+		t.Error("a list was made of a file too big")
+	}
+	if _, ok := ts.w.Find(wlImportTooBig); !ok {
+		t.Errorf("no toast says %q", wlImportTooBig)
+	}
+	big, file = "NASDAQ:AAPL,US:AAPL,BINANCE:BTCUSDT,NASDAQ:AAPL", "Dupes.txt"
+	ts.wlPickListMenu(t, "Upload list…")
+	ts.wlSettleImport(t)
+	if got := ts.listOf("Dupes"); !slices.Equal(got, []string{"US:AAPL", "BINANCE:BTCUSDT"}) {
+		t.Errorf("the list is %q", got)
+	}
+}
+
 // Export list… writes the list on screen in TradingView's format, named after it.
 func TestExportListWritesTheFile(t *testing.T) {
 	f := &fakeFiles{}
@@ -123,5 +148,67 @@ func TestExportListWritesTheFile(t *testing.T) {
 	name, data := f.last()
 	if name != "Main.txt" || string(data) != "US:SPY,###TECH,US:AAPL,US:NVDA,###CRYPTO,BINANCE:BTCUSDT,BINANCE:ETHUSDT" {
 		t.Errorf("saved %q: %q", name, data)
+	}
+}
+
+// heldFiles is Files whose Save waits until release is closed.
+type heldFiles struct {
+	fakeFiles
+	release chan struct{}
+	saving  atomic.Bool
+}
+
+func (f *heldFiles) Save(ctx context.Context, name string, data []byte) (string, error) {
+	f.saving.Store(true)
+	<-f.release
+	return f.fakeFiles.Save(ctx, name, data)
+}
+
+// Close waits for an upload's lookups, which ask nothing more once it is called, and for an export's write.
+func TestCloseWaitsForUploadsAndExports(t *testing.T) {
+	var text strings.Builder
+	for i := range 40 {
+		text.WriteString("NASDAQ:S" + string(rune('A'+i%26)) + string(rune('A'+i/26)) + ",")
+	}
+	release := make(chan struct{})
+	var asked, inside atomic.Int32
+	f := &heldFiles{release: make(chan struct{})}
+	f.open = func([]string) (string, []byte, error) { return "Many.txt", []byte(text.String()), nil }
+	ts := wlFileShell(t, twoLists, &f.fakeFiles, func(raw string) (string, error) {
+		asked.Add(1)
+		inside.Add(1)
+		defer inside.Add(-1)
+		<-release
+		return tvResolve(raw)
+	})
+	ts.cfg.Files = f
+	ts.wlPickListMenu(t, "Upload list…")
+	ts.exportEntries("Main", []string{"US:AAPL"})
+	for end := time.Now().Add(5 * time.Second); inside.Load() == 0 || !f.saving.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the lookups and the write didn't start")
+		}
+	}
+	closed := make(chan struct{})
+	go func() { ts.Shell.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close didn't wait for the lookups and the write")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	close(f.release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close didn't end")
+	}
+	n := asked.Load()
+	if n >= 40 {
+		t.Errorf("%d symbols were looked up after the shell closed began", n)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if asked.Load() != n || inside.Load() != 0 {
+		t.Error("a lookup ran after Close")
 	}
 }

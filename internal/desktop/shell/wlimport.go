@@ -28,6 +28,13 @@ import (
 // wlImportLookups is how many symbols of an upload are looked up at once.
 const wlImportLookups = 4
 
+// wlImportMax is the biggest list's file an upload reads, in bytes, and wlImportTooBig the toast for a bigger
+// one: a list keeps watch.MaxEntries entries, which take far less (P).
+const (
+	wlImportMax    = 1 << 20
+	wlImportTooBig = "The file is too big for a list. A list's file is at most 1 MB."
+)
+
 // wlImported is an upload whose lookups are done: the list's name and entries, and how many symbols didn't
 // resolve.
 type wlImported struct {
@@ -35,14 +42,21 @@ type wlImported struct {
 	entries    []string
 	symbols    int
 	unresolved int
+	tooBig     bool
 	err        error
 }
 
-// wlImports is the uploads under way and those done, which the next frame takes.
+// wlImports is the uploads under way and those done, which the next frame takes, and the exports under way.
+// Close (wlClose) cancels their lookups and waits for them: an upload whose dialog is still open is waited
+// for no longer than the dialog, and asks nothing once it returns.
 type wlImports struct {
 	pending atomic.Int32
 	mu      sync.Mutex
 	done    []wlImported
+	shut    bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 // busy is whether an upload is under way or waits to be taken.
@@ -50,6 +64,32 @@ func (q *wlImports) busy() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.pending.Load() > 0 || len(q.done) > 0
+}
+
+// begin is the context of a piece of work that Close waits for, and false when the shell has closed; a true
+// one ends with q.wg.Done().
+func (q *wlImports) begin() (context.Context, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.shut {
+		return nil, false
+	}
+	if q.ctx == nil {
+		q.ctx, q.cancel = context.WithCancel(context.Background())
+	}
+	q.wg.Add(1)
+	return q.ctx, true
+}
+
+// close cancels the work under way and waits for it.
+func (q *wlImports) close() {
+	q.mu.Lock()
+	q.shut = true
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.mu.Unlock()
+	q.wg.Wait()
 }
 
 // wlImportedMany is the toast after an upload with n symbols, of which unresolved didn't resolve.
@@ -73,27 +113,40 @@ func (s *Shell) importList() {
 	q.pending.Add(1)
 	go func() {
 		res := wlImported{}
+		// The system's dialog waits for the user, however long: Close doesn't wait for it, and what it
+		// returns after Close is dropped.
+		name, b, err := files.Open(context.Background(), []string{".txt"})
+		ctx, ok := q.begin()
+		if !ok {
+			q.pending.Add(-1)
+			return
+		}
+		defer q.wg.Done()
 		defer func() {
 			q.mu.Lock()
-			q.done = append(q.done, res)
+			if !q.shut {
+				q.done = append(q.done, res)
+			}
 			q.pending.Add(-1)
 			q.mu.Unlock()
 			wake()
 		}()
-		// The system's dialog waits for the user, however long; the lookups have resolveTimeout.
-		name, b, err := files.Open(context.Background(), []string{".txt"})
 		if err != nil {
 			res.err = err // nothing was chosen, as the strategy dialog's import reads it
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
+		if len(b) > wlImportMax {
+			res.tooBig = true
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 		defer cancel()
 		res.name = strings.TrimSpace(strings.TrimSuffix(path.Base(strings.ReplaceAll(name, "\\", "/")), path.Ext(name)))
 		if res.name == "" {
 			res.name = "Imported"
 		}
 		res.entries = watch.ParseList(string(b))
-		// The lookups, a few at a time; each entry keeps its place.
+		// The lookups, a few at a time; each entry keeps its place. None starts once the shell closes.
 		var wg sync.WaitGroup
 		var mu sync.Mutex
 		slots := make(chan struct{}, wlImportLookups)
@@ -102,8 +155,16 @@ func (s *Shell) importList() {
 				continue
 			}
 			res.symbols++
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				continue
+			}
+			if ctx.Err() != nil {
+				<-slots
+				continue
+			}
 			wg.Add(1)
-			slots <- struct{}{}
 			go func() {
 				defer func() { <-slots; wg.Done() }()
 				id, err := data.Resolve(ctx, e)
@@ -118,9 +179,11 @@ func (s *Shell) importList() {
 		}
 		wg.Wait()
 		// Two entries that resolved to one id are one symbol: the first keeps its place.
-		var kept []string
+		kept := res.entries[:0]
+		seen := make(map[string]bool, len(res.entries))
 		for _, e := range res.entries {
-			if !slices.Contains(kept, e) {
+			if !seen[e] {
+				seen[e] = true
 				kept = append(kept, e)
 			}
 		}
@@ -137,6 +200,10 @@ func (s *Shell) takeImports() {
 	q.mu.Unlock()
 	for _, res := range done {
 		if res.err != nil { // no file was chosen
+			continue
+		}
+		if res.tooBig {
+			s.host.Toast(wlImportTooBig, kit.Failure)
 			continue
 		}
 		s.addImportedList(res)
@@ -182,14 +249,25 @@ func (s *Shell) exportEntries(name string, entries []string) {
 	}
 	files, text := s.cfg.Files, watch.FormatList(entries)
 	file := strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(name) + ".txt"
+	q := &s.watchlist.imports
+	ctx, ok := q.begin()
+	if !ok {
+		return
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
+		defer q.wg.Done()
+		ctx, cancel := context.WithTimeout(ctx, loadTimeout)
 		defer cancel()
 		where, err := files.Save(ctx, file, []byte(text))
-		if err != nil {
+		q.mu.Lock()
+		shut := q.shut
+		q.mu.Unlock()
+		switch {
+		case shut: // no toast for a shell that is closed
+		case err != nil:
 			s.Toast("The list wasn't saved: "+err.Error(), kit.Failure, 0)
-			return
+		default:
+			s.Toast("Saved "+where, kit.Info, 0)
 		}
-		s.Toast("Saved "+where, kit.Info, 0)
 	}()
 }
