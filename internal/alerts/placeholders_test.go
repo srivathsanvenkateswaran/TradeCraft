@@ -2,8 +2,10 @@ package alerts
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/series"
@@ -52,5 +54,42 @@ func TestAMessagesPlaceholdersAreFilledIn(t *testing.T) {
 		if texts[i] != want[i] {
 			t.Errorf("fire %d says %q, want %q", i, texts[i], want[i])
 		}
+	}
+}
+
+// The placeholders are filled in before the text is shortened: a message of placeholders that is within
+// the limit as written isn't longer than it once filled in, which a webhook such as Telegram's would refuse.
+func TestAFilledMessageIsShortenedAfter(t *testing.T) {
+	old := store.DataDir
+	store.DataDir = t.TempDir()
+	t.Cleanup(func() { store.DataDir = old })
+	m := New()
+	m.Now = func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }
+	m.Candles = func(context.Context, string, string, int) ([]series.Candle, error) {
+		bars := make([]series.Candle, 60)
+		for i := range bars {
+			c := 100.0
+			if i == 59 {
+				c = 120.5
+			}
+			bars[i] = series.Candle{Time: int64(1767600000 + i*60), Open: c, High: c, Low: c, Close: c, Volume: 1}
+		}
+		return bars, nil
+	}
+	var texts []string
+	m.OnFire(func(e *backtest.Object) { texts = append(texts, backtest.String(backtest.Prop(e, "text"))) })
+	msg := strings.Repeat("{{time}}", MaxMessage/len("{{time}}"))
+	if _, err := m.Add(backtest.NewObject("symbol", "BINANCE:BTCUSDT", "left", "close", "op", "crosses", "right", 110.0, "trigger", "once", "message", msg)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(texts) != 1 {
+		t.Fatalf("%d fires", len(texts))
+	}
+	said := strings.TrimSuffix(strings.TrimPrefix(texts[0], "Alert: "), " (price 120.5)")
+	if n := utf8.RuneCountInString(said); n > MaxMessage+1 || !strings.HasSuffix(said, "…") {
+		t.Errorf("the filled message has %d characters, want %d and the ellipsis", n, MaxMessage)
 	}
 }

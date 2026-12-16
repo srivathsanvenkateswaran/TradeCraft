@@ -868,7 +868,7 @@ func (m *Manager) fire(a *backtest.Object, bar series.Candle, symbol any) error 
 // the alert again and a webhook is sent at most once. When either file can't be written nothing is sent.
 func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, fresh series.Freshness) error {
 	price := bar.Close
-	said := filled(shortened(Describe(a, symbol)), symbol, bar)
+	said := shortened(filled(Describe(a, symbol), symbol, bar)) // filled first, so that what is sent is within the limit
 	text := "Alert: " + said + " (price " + backtest.NumString(price) + ")"
 	event := backtest.NewObject(
 		"id", uuid(),

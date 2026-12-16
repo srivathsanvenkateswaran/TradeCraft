@@ -319,7 +319,7 @@ Alerts are made, listed and edited in the window, and in the page at `/app`. The
 - a drawing: "Add alert…" in its right-click menu, or the bell in the selected drawing's toolbar. A trend line, ray, extended line, horizontal ray and parallel channel (its first line) become the right side of the condition, and the alert follows the drawing when you move it; a horizontal line is its price;
 - an indicator: More (`…`) on its legend row, then "Add alert on EMA…": its first output crossing the price;
 - a compare symbol: More on its legend row, then "Add alert on MSFT…": that symbol's close, checked on the chart's symbol's bars;
-- the watchlist's list menu, "Add alert on the list…": one alert for every symbol of the list. It needs a price and an expiry date, as TradingView's can't be open-ended.
+- the watchlist's list menu, "Add alert on the list…": one alert for every symbol of the list. It needs a price and an expiry date, as TradingView's can't be open-ended. A watchlist alert made by the browser version or the command line has no expiry; it stays open-ended when you edit it.
 
 **The dialog** has two tabs. Settings has the condition (what, an operator, and a value or another line), the trigger, the expiry, a name and a message. Notifications has Notify in app, Show toast notification, Play sound with one of TradeCraft's sounds and how many seconds it plays, a webhook URL and Send plain text.
 
@@ -333,7 +333,7 @@ Alerts are made, listed and edited in the window, and in the page at `/app`. The
 
 **The Alerts page** is the rail's second button, the bell. Its Alerts tab lists every alert, also those on symbols no chart shows, newest first, with its state: Active, Stopped, Triggered, Expired or Turned off (not used for a year). A click on a row shows its symbol on the chart, a double click opens it to edit, and a right click has Edit, Pause or Restart, Clone and Remove. The `+` makes one, the arrow sorts the list, and Options (`…`) restarts, pauses or deletes several at once and picks which show. Its Log tab lists what fired, newest first, and Options there saves it as a CSV file. An edit sends only what you changed, so the fired count and anything the page doesn't show stay as they are.
 
-**On the chart**, an active price alert on the chart's symbol is a dashed line at its price, with its name and a tag on the price scale. Drag the line to move the alert: the drop sends its new price and nothing else. A click on the line opens the alert. Every chart of that symbol shows the line. Alerts on indicators, drawings, other symbols and watchlists have no line.
+**On the chart**, an active price alert on the chart's symbol is a dashed line at its price, with its name and a tag on the price scale. Drag the line to move the alert: the drop sends its new price, to the symbol's tick, and nothing else. A click on the line opens the alert. Every chart of that symbol shows the line. Alerts on indicators, drawings, other symbols and watchlists have no line.
 
 **When one fires**, each window's shown tab shows a toast with the alert's name, what fired and the time; a click on it opens the log. With many at once the five newest show, with a count of the rest. The sound and the system's notification come once from the app itself (see [Notifications and sounds](#notifications-and-sounds)).
 

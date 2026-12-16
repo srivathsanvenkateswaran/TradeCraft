@@ -175,6 +175,11 @@ type alertDialog struct {
 
 	cancel, ok kit.Button
 	busy       bool
+	// seq tells this dialog from the one opened before it, for an answer that comes after it closed.
+	seq uint64
+	// openWatch is whether the alert is a watchlist alert without an expiry, as the browser and the command
+	// line make: open-ended, which the engine lets be while it hasn't the key.
+	openWatch bool
 	// refusal is why the form wasn't sent or the server refused it, and refusedAt the row it is under:
 	// "condition", "trigger", "expires", "message", "webhook", or "" for over the foot.
 	refusal, refusedAt string
@@ -494,6 +499,8 @@ func (d *alertDialog) expiryNames() []string {
 	switch {
 	case d.earnings:
 		return []string{expiryNext, expiryOpen}
+	case d.watchlist != "" && d.openWatch:
+		return []string{expiryOpen, expiryDate}
 	case d.watchlist != "":
 		return []string{expiryDate}
 	}
@@ -583,6 +590,7 @@ func (s *Shell) editAlert(id string) {
 	d.symbol, d.watchlist, d.tf, d.match = a.Symbol, a.Watchlist, a.TF, a.Match
 	if a.Watchlist != "" {
 		d.symbol = ""
+		d.openWatch = !d.was.has("expires")
 	}
 	// The chart that shows the alert's symbol gives the lists its studies and drawings: the active one first.
 	for _, sl := range append([]*slot{s.cur()}, s.slots...) {
@@ -652,6 +660,17 @@ func (s *Shell) editAlert(id string) {
 	d.webhook.SetText(a.Webhook)
 	s.showAlertDialog("Edit alert on ", "Save")
 	d.base, _ = d.build()
+	if d.base == nil { // a field the form can't read: what is changed is told from the alert as it is
+		d.base = d.was.bytes()
+		d.refusal, d.refusedAt = "", ""
+	}
+	if d.was.has("trigger") {
+		// The trigger as saved, which the one shown may not be (a price alert's oncePerBar from before the
+		// engine refused it): a save sends the one shown.
+		b := parseObj(d.base)
+		b.setRaw("trigger", d.was.vals["trigger"])
+		d.base = b.bytes()
+	}
 }
 
 // resetAlertDialog closes the dialog if it is open and gives back an empty one.
@@ -660,7 +679,7 @@ func (s *Shell) resetAlertDialog() *alertDialog {
 	if d.open {
 		s.closeAlertDialog()
 	}
-	*d = alertDialog{dec: 2, opened: s.cfg.Now().In(s.alertZone())}
+	*d = alertDialog{dec: 2, opened: s.cfg.Now().In(s.alertZone()), seq: d.seq + 1}
 	return d
 }
 
@@ -977,7 +996,11 @@ func (d *alertDialog) build() (json.RawMessage, bool) {
 	case expiryNext:
 		a.set("expires", "nextReport")
 	case expiryOpen:
-		a.setRaw("expires", json.RawMessage("null"))
+		if d.watchlist != "" {
+			a.drop("expires") // without the key, as it was made: null would be refused
+		} else {
+			a.setRaw("expires", json.RawMessage("null"))
+		}
 	default:
 		if d.date.IsZero() {
 			return d.refuse("expires", "Pick the date the alert expires on: a watchlist alert can't be open-ended.")
@@ -1011,6 +1034,9 @@ func (d *alertDialog) build() (json.RawMessage, bool) {
 	d.secs.Invalid = false
 	n.set("soundSecs", secs)
 	n.set("webhook", strings.TrimSpace(d.webhook.Text()))
+	if d.was.str("webhook") != "" { // today's browser version's own, which the engine falls back to
+		a.set("webhook", strings.TrimSpace(d.webhook.Text()))
+	}
 	n.set("plainText", d.plain.Value)
 	a.setRaw("notify", n.bytes())
 	return a.bytes(), true
@@ -1047,10 +1073,10 @@ func (s *Shell) submitAlertDialog() {
 		d.showRefusal()
 		return
 	}
-	id := d.editID
+	seq := d.seq
 	done := func(refused string) {
 		d := &s.alertsOf().dialog
-		if !d.open || d.editID != id {
+		if !d.open || d.seq != seq {
 			return
 		}
 		d.busy = false
@@ -1061,6 +1087,7 @@ func (s *Shell) submitAlertDialog() {
 		d.refusal, d.refusedAt = refused, refusedRow(refused)
 		d.showRefusal()
 	}
+	id := d.editID
 	if id == "" {
 		d.busy = true
 		s.createAlert(now, done)

@@ -72,6 +72,34 @@ func TestAFireShowsAToast(t *testing.T) {
 	}
 }
 
+// An alert the shell's list doesn't have yet, made elsewhere, is asked for before its toast shows.
+func TestANewAlertsToastOffIsHonoured(t *testing.T) {
+	ts, fa, _ := toastShell(t, "")
+	fa.put(strings.Replace(priceAlertJSON("q2", "BINANCE:BTCUSDT", 111, ""), `"name":"q2 line"`, `"name":"quiet new","notify":{"toast":false}`, 1))
+	fa.fire(fireOf("e3", "q2", "made elsewhere"))
+	ts.settleAlerts(t)
+	ts.w.Frame()
+	if _, ok := ts.w.Find("made elsewhere"); ok {
+		t.Error("an alert not yet listed, with its toast off, showed one")
+	}
+	// One that asks for a toast shows it, under its name.
+	fa.put(strings.Replace(priceAlertJSON("q3", "BINANCE:BTCUSDT", 112, ""), `"name":"q3 line"`, `"name":"fresh title"`, 1))
+	fa.fire(fireOf("e4", "q3", "also new"))
+	ts.settleAlerts(t)
+	ts.w.Frame()
+	text, ok := ts.w.Find("also new")
+	if !ok {
+		t.Fatal("a new alert's fire showed no toast")
+	}
+	titled := false
+	for _, x := range ts.w.Texts() {
+		titled = titled || x.Text == "fresh title" && x.Bounds.Max.Y <= text.Min.Y && x.Bounds.Max.Y > text.Min.Y-40
+	}
+	if !titled {
+		t.Error("a new alert's toast doesn't have its name over its text")
+	}
+}
+
 func TestAHiddenTabShowsNoToast(t *testing.T) {
 	ts, fa, _ := toastShell(t, "")
 	ts.SetHidden(true)
