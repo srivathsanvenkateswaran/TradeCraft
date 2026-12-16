@@ -23,7 +23,10 @@ type FocusSet struct {
 	mu     sync.Mutex
 	frame  time.Time  // of the last frame that began (begin)
 	typing *TextField // the field that had the focus when it was laid out in that frame
-	texts  []replaced // from Replace, for the field with the focus
+	// code is the code editor that was laid out last, and typingCode the one that had the focus when it was
+	// laid out in that frame (codeedit.go): it types as a field does.
+	code, typingCode *CodeEditor
+	texts            []replaced // from Replace, for the field with the focus
 }
 
 // replaced is a text that Replace was given, and how many frames have begun since.
@@ -77,7 +80,7 @@ func (fs *FocusSet) Typing(gtx layout.Context) bool {
 	fs.begin(gtx, true)
 	f := fs.focused(gtx)
 	if f == nil {
-		return false
+		return fs.codeTyping(gtx)
 	}
 	// Before anybody asks the field what changed: symbol search looks for a paste in this frame then.
 	fs.hand(gtx, f)
@@ -93,7 +96,7 @@ func (fs *FocusSet) begin(gtx layout.Context, typing bool) {
 	if !typing && gtx.Now.Equal(fs.frame) {
 		return
 	}
-	fs.frame, fs.typing = gtx.Now, nil
+	fs.frame, fs.typing, fs.typingCode = gtx.Now, nil, nil
 	kept := fs.texts[:0]
 	for _, r := range fs.texts {
 		if r.frames++; r.frames <= replaceFrames {
@@ -144,16 +147,19 @@ func (fs *FocusSet) laidOut(gtx layout.Context, f *TextField) {
 func (fs *FocusSet) HasField() bool {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	return fs.typing != nil
+	return fs.typing != nil || fs.typingCode != nil
 }
 
 // Selected is the selected text of the field that has the focus, and "" when none has it or nothing is
 // selected. It is for a page's copy and cut events and is called between frames, not in one.
 func (fs *FocusSet) Selected() string {
 	fs.mu.Lock()
-	f := fs.typing
+	f, code := fs.typing, fs.typingCode
 	fs.mu.Unlock()
 	if f == nil {
+		if code != nil {
+			return code.SelectedText()
+		}
 		return ""
 	}
 	return f.editor.SelectedText()

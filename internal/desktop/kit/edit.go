@@ -33,6 +33,11 @@ const (
 func (fs *FocusSet) Do(gtx layout.Context, c EditCommand) bool {
 	f := fs.focused(gtx)
 	if f == nil {
+		if e := fs.code; e != nil && gtx.Focused(e) {
+			e.edits = append(e.edits, c)
+			gtx.Execute(op.InvalidateCmd{})
+			return true
+		}
 		return false
 	}
 	f.edits = append(f.edits, c)

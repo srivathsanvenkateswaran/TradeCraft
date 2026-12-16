@@ -25,6 +25,10 @@ The desktop app embeds the Inter typeface, version 4.1 in the Regular, Medium, S
 Inter Project Authors, licensed under the SIL Open Font License 1.1
 (internal/desktop/fonts/OFL.txt).
 
+The indicator editor's text is drawn in Go Mono (golang.org/x/image/font/gofont/gomono), Copyright (c) 2016
+Bigelow & Holmes Inc., licensed as the Go project is, under its BSD-style licence, which the third-party
+licences below carry for golang.org/x/image.
+
 Third-party licences: internal/notices/THIRD_PARTY_NOTICES.txt, also in every release package and at /licenses.
 
 TradeCraft is an independent project. It is not affiliated with, endorsed by, or connected

@@ -61,6 +61,7 @@ func Gallery(th *Theme) *GalleryPage {
 		{"tips", "Tooltips and toasts", g.tips()}, {"icons", "Icons", g.icons()},
 		{"calendar", "Calendar", g.calendars()},
 		{"styles", "Drawing styles", g.styles()},
+		{"tree", "Tree and code", g.trees()},
 	}
 	for _, p := range g.pages {
 		g.nav = append(g.nav, &Button{Kind: Segment, Label: p.title})
@@ -797,4 +798,53 @@ func (g *GalleryPage) styles() layout.Widget {
 		y += gtx.Dp(34)
 		return layout.Dimensions{Size: image.Pt(gtx.Dp(400), y)}
 	}
+}
+
+// trees is the page of the tree and the code editor. The tree has a pane with the chart's series, selected,
+// a study that is hidden, with its eye crossed and its name muted, and a drawing that is locked; a click
+// selects a row. The editor has a small indicator's file with a line marked as an error's.
+func (g *GalleryPage) trees() layout.Widget {
+	icon := func(ic *icons.Icon, size unit.Dp) func(layout.Context, color.NRGBA) {
+		return func(gtx layout.Context, c color.NRGBA) {
+			in := gtx.Dp((TreeIconBox - size) / 2)
+			if size == TreeButtonIcon {
+				in = 0
+			}
+			defer op.Offset(image.Pt(in, in)).Push(gtx.Ops).Pop()
+			ic.Draw(gtx, size, c)
+		}
+	}
+	eye := TreeButton{ID: "hide", Icon: icon(icons.Eye, TreeButtonIcon), Tip: "Hide"}
+	shown := TreeButton{ID: "hide", Icon: icon(icons.EyeOff, TreeButtonIcon), Tip: "Show", On: true}
+	lock := TreeButton{ID: "lock", Icon: icon(icons.Lock, TreeButtonIcon), Tip: "Unlock", On: true}
+	bin := TreeButton{ID: TreeRemove, Icon: icon(icons.Trash, TreeButtonIcon), Tip: "Remove"}
+	rows := []TreeRow{
+		{ID: "pane", Text: "Main pane"},
+		{ID: "series", Depth: 1, Icon: icon(icons.TypeCandles, 24), Text: "AAPL, 1D", Bold: true, Selected: true, Buttons: []TreeButton{eye}},
+		{ID: "vol", Depth: 1, Icon: icon(icons.Indicators, 24), Text: "Vol", Dim: true, Buttons: []TreeButton{shown, bin}},
+		{ID: "line", Depth: 1, Icon: icon(icons.ToolTrend, 24), Text: "Trend line", Buttons: []TreeButton{eye, lock, bin}},
+		{ID: "pane2", Text: "Pane 2"},
+		{ID: "rsi", Depth: 1, Icon: icon(icons.Indicators, 24), Text: "RSI", Hint: "14", Buttons: []TreeButton{eye, bin}},
+	}
+	tree := &Tree{}
+	treeW := func(gtx layout.Context) layout.Dimensions {
+		for _, e := range tree.Events() {
+			if e.Kind == TreeSelect {
+				for i := range rows {
+					rows[i].Selected = rows[i].ID == e.Row
+				}
+			}
+		}
+		gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(300), gtx.Dp(unit.Dp(len(rows)*TreeRowHeight))))
+		return tree.Layout(gtx, g.th, rows)
+	}
+	code := &CodeEditor{Focus: &g.focus}
+	code.SetText("// A moving average of the close.\nexport default {\n  id: 'my-sma', name: `My ${'SMA'}`,\n  inputs: [{ id: 'length', default: 14 }],\n  compute(bars, { length }) {\n    const out = bars.map((b) => b.close / 2 ** 0)\n    return /sma/i.test(this.id) ? out : nul\n  },\n}")
+	code.Mark(7)
+	codeW := func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(460), gtx.Dp(unit.Dp(len(rows)*TreeRowHeight))))
+		return code.Layout(gtx, g.th)
+	}
+	list := []galleryRow{{"Tree, code", 24, []layout.Widget{treeW, codeW}}}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, list) }
 }
