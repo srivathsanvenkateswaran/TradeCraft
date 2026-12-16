@@ -166,8 +166,9 @@ func TestAnEventIdIsNotifiedOnce(t *testing.T) {
 	}
 }
 
-// Two windows, three tabs: a fill's toast shows in the shown tab of the window that had the keyboard
-// last, and in no other; a hidden tab's shell is given none to show later.
+// Two windows, three tabs: what the process itself has to say shows in the shown tab of the window that had
+// the keyboard last, and in no other; a hidden tab's shell is given none to show later. (A fill's toast is
+// each shell's own: shell, executions.go.)
 func TestOneToastWithThreeTabs(t *testing.T) {
 	d, _, screens, _ := twoDesk(t)
 	d.wins[0].show(0)
@@ -175,14 +176,12 @@ func TestOneToastWithThreeTabs(t *testing.T) {
 	d.wins[0].show(1)
 	screens[0].Frame()
 	d.wins[0].config(modeWindowed, true)
-	n := newEventNotifier(&fakeSink{}, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), d.toastFocused)
-	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "buy", Qty: 1, Price: 200})
-	n.flush()
+	const text = "Bought 1 AAPL at 200"
+	d.toastFocused(text, kit.Info)
 	for _, s := range screens {
 		s.Frame()
 		s.Frame()
 	}
-	const text = "Bought 1 US:AAPL at 200"
 	if _, ok := screens[0].Find(text); !ok {
 		t.Error("the focused window's shown tab has no toast")
 	}
@@ -252,4 +251,29 @@ func TestASlowNotificationHoldsNothingUp(t *testing.T) {
 		t.Errorf("%d toasts, want both at once", toasts)
 	}
 	close(sink.release)
+}
+
+// A fill plays Settings › Trading's execution sound at the alert volume, once, with its notification; with
+// "Show only rejection notifications" a fill is told of in no way. The toast is each shell's own.
+func TestAFillPlaysTheExecutionSound(t *testing.T) {
+	sink := &fakeSink{}
+	toasts := 0
+	n := atOnce(newEventNotifier(sink, func() state.AlertSettings { return state.AlertSettings{} }, soundOf("", 0), func(string, kit.ToastKind) { toasts++ }))
+	chime, only := "chime", true
+	set := &state.TradingSettings{ExecSound: &chime}
+	n.trading = func() *state.TradingSettings { return set }
+	n.execution(paper.Execution{Time: 5, Symbol: "US:AAPL", Side: "sell", Qty: 2, Price: 200.5, CID: "a"})
+	n.flush()
+	if len(sink.sounds) != 1 || sink.sounds[0] != "Chime" || sink.volumes[0] != 0.8 || len(sink.notes) != 1 || sink.notes[0] != "TradeCraft: Sold 2 AAPL at 200.5" {
+		t.Fatalf("the fill played %q at %v and notified %q", sink.sounds, sink.volumes, sink.notes)
+	}
+	if toasts != 0 {
+		t.Errorf("the process toasted the fill %d times: the shells do", toasts)
+	}
+	set = &state.TradingSettings{ExecSound: &chime, OnlyRejections: &only}
+	n.execution(paper.Execution{Time: 6, Symbol: "US:AAPL", Side: "buy", Qty: 2, Price: 201, CID: "b"})
+	n.flush()
+	if notes, sounds := sink.counts(); notes != 1 || sounds != 1 {
+		t.Errorf("with only rejections a fill made %d notifications and %d sounds more", notes-1, sounds-1)
+	}
 }

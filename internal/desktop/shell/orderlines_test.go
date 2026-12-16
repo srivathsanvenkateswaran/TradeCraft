@@ -449,6 +449,25 @@ func TestCreateLimitOrderFromALongPosition(t *testing.T) {
 	if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 112 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 96 {
 		t.Errorf("the ticket's order is %+v, %v: want a target of 112 and a stop of 96", o, err)
 	}
+	// The selected position's toolbar has the button too, before Settings.
+	ts.closeTicket()
+	ts.chart.Select("P")
+	ts.w.Frame()
+	ts.w.Frame()
+	k := slices.IndexFunc(ts.tbar.controls, func(c toolbarControl) bool { return c.key == "order" })
+	if k < 0 || ts.tbar.controls[k].area.Label != createLimitOrder || k+1 >= len(ts.tbar.controls) || ts.tbar.controls[k+1].key != "settings" {
+		t.Fatalf("the position's toolbar has no Create limit order before Settings: %d of %d", k, len(ts.tbar.controls))
+	}
+	ts.toolbarClicked(ts.tbar.controls[k])
+	if !tk.open || tk.orderType() != paper.Limit || tk.price.Text() != ts.priceText(btc, 100) {
+		t.Errorf("the toolbar's button opened the ticket %v at %q", tk.open, tk.price.Text())
+	}
+	ts.chart.Select("A")
+	ts.w.Frame()
+	ts.w.Frame()
+	if slices.ContainsFunc(ts.tbar.controls, func(c toolbarControl) bool { return c.key == "order" }) {
+		t.Error("a trend line's toolbar has Create limit order")
+	}
 	// A trend line has no such row.
 	c.Drawing = "A"
 	var b2 menuBuild

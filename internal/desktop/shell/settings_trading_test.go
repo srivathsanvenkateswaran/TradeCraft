@@ -260,13 +260,13 @@ func TestAnExecutionToastAndSound(t *testing.T) {
 	// The sound and the system's notification are the process's and the page's (the desktop's
 	// notify_events.go, the page's wire_trading.go): what they play is ExecutionNotice's.
 	x := paper.Execution{Symbol: btc, Side: paper.Sell, Qty: 1, Price: 101}
-	if text, sound, show := ExecutionNotice(x, []byte(`{"settings":{"trading":{"execSound":"Chime"}}}`)); text != "Sold 1 BTCUSDT at 101" || sound != "Chime" || !show {
+	if text, sound, show := ExecutionNoticeFrom(x, []byte(`{"settings":{"trading":{"execSound":"Chime"}}}`)); text != "Sold 1 BTCUSDT at 101" || sound != "Chime" || !show {
 		t.Errorf("a fill is told as %q with %q, shown %v", text, sound, show)
 	}
-	if _, sound, show := ExecutionNotice(x, []byte(`{"settings":{"trading":{"onlyRejections":true,"execSound":"Chime"}}}`)); sound != "" || show {
+	if _, sound, show := ExecutionNoticeFrom(x, []byte(`{"settings":{"trading":{"onlyRejections":true,"execSound":"Chime"}}}`)); sound != "" || show {
 		t.Errorf("with only rejections a fill is told with %q, shown %v", sound, show)
 	}
-	if _, sound, show := ExecutionNotice(x, nil); sound != "" || !show {
+	if _, sound, show := ExecutionNoticeFrom(x, nil); sound != "" || !show {
 		t.Errorf("without settings a fill is told with %q, shown %v", sound, show)
 	}
 }

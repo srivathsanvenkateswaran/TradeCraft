@@ -42,24 +42,39 @@ func executionText(x paper.Execution, dec int) string {
 	return fmt.Sprintf("%s %s %s at %s", side, qtyText(x.Qty), ticker(x.Symbol), price)
 }
 
-// ExecutionNotice is what the process, or a page that notifies itself, tells of a fill: the text, the sound
-// of Settings › Trading's Execution sound ("" for none), and whether it is told at all, which it isn't with
-// "Show only rejection notifications". settings is the state's "settings" key as /api/state?keys=settings
-// answers, or a whole state.
-func ExecutionNotice(x paper.Execution, settings []byte) (text, sound string, show bool) {
+// ExecutionNotice is what the process tells of a fill: the text, the sound of Settings › Trading's Execution
+// sound ("" for none), and whether it is told at all, which it isn't with "Show only rejection
+// notifications". t is the state's settings.trading, nil for none.
+func ExecutionNotice(x paper.Execution, t *state.TradingSettings) (text, sound string, show bool) {
 	text = executionText(x, -1)
-	if len(settings) == 0 {
-		return text, "", true
-	}
-	st, err := state.Parse(settings)
-	if err != nil {
-		return text, "", true
-	}
-	v := tradingValuesOf(st)
+	v := tradingValuesFrom(t)
 	if v.onlyRejections {
 		return text, "", false
 	}
 	return text, v.execSound, true
+}
+
+// ExecutionNoticeFrom is ExecutionNotice for a page that notifies itself: settings is the state's
+// "settings" key as /api/state?keys=settings answers, or nothing.
+func ExecutionNoticeFrom(x paper.Execution, settings []byte) (text, sound string, show bool) {
+	if len(settings) > 0 {
+		if st, err := state.Parse(settings); err == nil && st.Settings != nil {
+			return ExecutionNotice(x, st.Settings.Trading)
+		}
+	}
+	return ExecutionNotice(x, nil)
+}
+
+// AlertVolumeFrom is the alert volume of Settings › Alerts as a factor, 0 to 1, which the execution sound
+// is played at too: from the state's "settings" key as /api/state?keys=settings answers, the Settings
+// dialog's start value when it has none.
+func AlertVolumeFrom(settings []byte) float64 {
+	if len(settings) > 0 {
+		if st, err := state.Parse(settings); err == nil {
+			return alertValuesOf(st).volume / 100
+		}
+	}
+	return DefaultAlertVolume / 100.0
 }
 
 // executionsMade shows the toasts of fills that the engine told of, unless the tab was hidden when they
