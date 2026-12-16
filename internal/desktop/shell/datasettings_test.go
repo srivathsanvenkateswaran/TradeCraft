@@ -60,11 +60,21 @@ func (f *fakeSources) row(id string) *market.SourceRow {
 	return nil
 }
 
+// copyRow is r with fields of its own: the shell reads an answer while the fake changes its rows.
+func copyRow(r market.SourceRow) market.SourceRow {
+	r.Fields = slices.Clone(r.Fields)
+	return r
+}
+
 func (f *fakeSources) Rows(context.Context) ([]market.SourceRow, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("rows")
-	return slices.Clone(f.rows), f.host, nil
+	out := make([]market.SourceRow, len(f.rows))
+	for i, r := range f.rows {
+		out[i] = copyRow(r)
+	}
+	return out, f.host, nil
 }
 
 func (f *fakeSources) Backend(context.Context) (string, error) { return f.backend, nil }
@@ -81,18 +91,19 @@ func (f *fakeSources) Set(_ context.Context, id string, fields map[string]string
 	if f.set != nil {
 		r, err := f.set(id, fields)
 		if err == nil {
-			*f.row(id) = r
+			*f.row(id) = copyRow(r)
 		}
 		return r, err
 	}
 	r := f.row(id)
 	r.State = "works"
+	r.Fields = slices.Clone(r.Fields) // an answer the shell holds keeps its own
 	for i := range r.Fields {
 		if v, ok := fields[r.Fields[i].Name]; ok {
 			r.Fields[i].Masked, r.Fields[i].From = "••••"+v[max(0, len(v)-4):], "store"
 		}
 	}
-	return *r, nil
+	return copyRow(*r), nil
 }
 
 func (f *fakeSources) Test(_ context.Context, id string) (market.SourceRow, error) {
@@ -102,11 +113,11 @@ func (f *fakeSources) Test(_ context.Context, id string) (market.SourceRow, erro
 	if f.test != nil {
 		r, err := f.test(id)
 		if err == nil {
-			*f.row(id) = r
+			*f.row(id) = copyRow(r)
 		}
 		return r, err
 	}
-	return *f.row(id), nil
+	return copyRow(*f.row(id)), nil
 }
 
 func (f *fakeSources) Remove(_ context.Context, id string) error {
@@ -115,6 +126,7 @@ func (f *fakeSources) Remove(_ context.Context, id string) error {
 	f.note("remove %s", id)
 	r := f.row(id)
 	r.State = "not-set"
+	r.Fields = slices.Clone(r.Fields) // an answer the shell holds keeps its own
 	for i := range r.Fields {
 		r.Fields[i].Masked, r.Fields[i].From = "", ""
 	}
@@ -128,7 +140,7 @@ func (f *fakeSources) Login(_ context.Context, id, paste string) (string, market
 	if f.login != nil {
 		return f.login(id, paste)
 	}
-	return "", *f.row(id), nil
+	return "", copyRow(*f.row(id)), nil
 }
 
 func (f *fakeSources) SetContact(_ context.Context, contact string) error {
@@ -136,6 +148,7 @@ func (f *fakeSources) SetContact(_ context.Context, contact string) error {
 	defer f.mu.Unlock()
 	f.note("contact %q", contact)
 	r := f.row("sec")
+	r.Fields = slices.Clone(r.Fields) // an answer the shell holds keeps its own
 	r.State, r.Fields[0].Masked, r.Fields[0].From = "works", contact, "store"
 	if contact == "" {
 		r.State, r.Fields[0].From = "not-set", ""
