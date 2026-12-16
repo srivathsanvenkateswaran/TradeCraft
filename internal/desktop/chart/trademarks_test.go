@@ -122,3 +122,35 @@ func TestNoMarksAfterTheReplaysCut(t *testing.T) {
 		t.Errorf("a time event is under the pointer before they are drawn")
 	}
 }
+
+// Labels of marks on bars next to each other don't cover each other: one that would is moved further from its
+// bar, past the one it would cover, as TradingView's strategy labels are.
+func TestTradeMarkLabelsDontCollide(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	m.frame()
+	first := visibleBar(c, 0.5)
+	var marks []TradeMark
+	for k := range 2 {
+		b := c.data.Bars[first+k]
+		marks = append(marks,
+			TradeMark{Time: b.Time, Price: b.Close, Up: false, Label: "Exit long", Color: theme.Hex("#089981")},
+			TradeMark{Time: b.Time, Price: b.Close, Up: true, Label: "Exit short", Color: theme.Hex("#f23645")})
+	}
+	c.SetTradeMarks("strategy:Cross", marks)
+	m.frame()
+	drawn := c.trades.drawn
+	if len(drawn) != 4 {
+		t.Fatalf("%d marks are drawn, want 4", len(drawn))
+	}
+	for i, a := range drawn {
+		if a.text.Empty() {
+			t.Errorf("mark %d's label %q isn't drawn", i, a.label)
+		}
+		for _, b := range drawn[i+1:] {
+			if a.text.Overlaps(b.text) {
+				t.Errorf("the label %q at %v covers %q at %v", a.label, a.text, b.label, b.text)
+			}
+		}
+	}
+}

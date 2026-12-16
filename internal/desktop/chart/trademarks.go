@@ -35,12 +35,14 @@ type tradeState struct {
 	marks  map[string][]TradeMark
 	ver    uint64 // goes up with every change; the body's key has it, as the marks are drawn with the series
 
-	drawn []drawnTrade // as the last body drew them, for tests
-	lines []drawnPair
-	items []markItem
-	order []int
-	side  map[[2]int]float64 // how far the marks on a bar's side reach already, by bar and side
-	segs  []dash.Seg
+	drawn  []drawnTrade // as the last body drew them, for tests
+	lines  []drawnPair
+	items  []markItem
+	itemOf []int // the drawn trade of each of items
+	order  []int
+	placed []image.Rectangle  // the labels drawn so far, in the order of their middles
+	side   map[[2]int]float64 // how far the marks on a bar's side reach already, by bar and side
+	segs   []dash.Seg
 }
 
 // drawnTrade is a trade mark as the body drew it.
@@ -50,6 +52,7 @@ type drawnTrade struct {
 	up        bool
 	y         float32 // the arrow's middle, device px
 	label     string
+	text      image.Rectangle // where the label was drawn, device px; empty when it wasn't
 }
 
 // drawnPair is a line between two marks of a pair as the body drew it.
@@ -119,6 +122,7 @@ func (c *Chart) drawTradeMarks(gtx layout.Context, f *frame) {
 	textH := float64(fontSize)
 	odd := float32(lw%2) / 2
 	clear(s.side)
+	s.placed = s.placed[:0]
 	if s.side == nil {
 		s.side = map[[2]int]float64{}
 	}
@@ -148,7 +152,7 @@ func (c *Chart) drawTradeMarks(gtx layout.Context, f *frame) {
 		}
 
 		// Then the arrows and their labels, stacked away from the bar as markers are.
-		s.items = s.items[:0]
+		s.items, s.itemOf = s.items[:0], s.itemOf[:0]
 		for k := range marks {
 			m := &marks[k]
 			bar := c.barOf(m.Time)
@@ -185,6 +189,7 @@ func (c *Chart) drawTradeMarks(gtx layout.Context, f *frame) {
 			}
 			s.side[key] = off
 			s.items = append(s.items, it)
+			s.itemOf = append(s.itemOf, len(s.drawn))
 			s.drawn = append(s.drawn, drawnTrade{owner: owner, bar: bar, size: size, up: m.Up, y: it.y, label: m.Label})
 		}
 		r := float32(f.ratio)
@@ -196,18 +201,65 @@ func (c *Chart) drawTradeMarks(gtx layout.Context, f *frame) {
 		}
 		w := c.Theme.SmallWeight
 		middle := c.metrics(gtx, "0", w).middle * axisFontPx(gtx)
-		for _, it := range s.items {
-			if it.text == "" {
-				continue
+		// The labels from left to right, each one that would cover one drawn already moved away from its bar
+		// by a line at a time, at most labelSteps lines; one that has no room even then isn't drawn.
+		step := int(math.Round(textH * (1 + 2*markTextMargin) * f.ratio))
+		s.order = s.order[:0]
+		for k := range s.items {
+			if s.items[k].text != "" {
+				s.order = append(s.order, k)
 			}
+		}
+		slices.SortStableFunc(s.order, func(a, b int) int { return cmp.Compare(s.items[a].tx, s.items[b].tx) })
+		widest := 0
+		for _, k := range s.order {
+			it := &s.items[k]
 			rec := op.Record(ops)
 			d := c.label(gtx, ops, it.text, fontSize, it.col, w)
 			call := rec.Stop()
 			x := int(math.Round(it.tx*f.ratio - float64(d.Size.X)/2))
 			base := int(math.Round(it.ty*f.ratio + middle))
-			drawAt(ops, call, image.Pt(x, base-(d.Size.Y-d.Baseline)))
+			r := image.Rectangle{Min: image.Pt(x, base-(d.Size.Y-d.Baseline))}
+			r.Max = r.Min.Add(d.Size)
+			away := image.Pt(0, step)
+			if it.shape == "arrowDown" {
+				away.Y = -step
+			}
+			free := false
+			for range labelSteps + 1 {
+				if free = !s.covers(r, widest); free {
+					break
+				}
+				r = r.Add(away)
+			}
+			if !free {
+				continue
+			}
+			drawAt(ops, call, r.Min)
+			s.placed = append(s.placed, r)
+			widest = max(widest, r.Dx())
+			s.drawn[s.itemOf[k]].text = r
 		}
 	}
+}
+
+// labelSteps is how many lines further from its bar a trade mark's label may go to cover no other one.
+const labelSteps = 3
+
+// covers is whether r overlaps a label drawn already, none of which is wider than widest and none of which
+// has its middle right of r's.
+func (s *tradeState) covers(r image.Rectangle, widest int) bool {
+	middle := func(r image.Rectangle) int { return (r.Min.X + r.Max.X) / 2 }
+	for i := len(s.placed) - 1; i >= 0; i-- {
+		p := s.placed[i]
+		if middle(p)+widest+1 < middle(r) {
+			return false // this one and those before it end left of r
+		}
+		if p.Overlaps(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // markColor is a mark's colour, the chart's text colour for none, as a marker's is.
