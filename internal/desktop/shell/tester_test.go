@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"image"
 	"math"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // fakeFiles is a shell.Files that keeps what was saved and opens what it was given.
@@ -404,5 +406,24 @@ func TestANewRunUpdatesWithoutRebuildingTheChart(t *testing.T) {
 	ts.w.Frame()
 	if ts.tester.equity.chart != eq || len(eq.Data().Bars) != 401 {
 		t.Errorf("after a new run the equity chart was made again (%v) or has %d points", ts.tester.equity.chart != eq, len(eq.Data().Bars))
+	}
+}
+
+// Two saved sets of strategies of the same length in bytes each rebuild the tester's strategy menu.
+func TestTheStrategyMenuFollowsSavedStrategiesOfTheSameLength(t *testing.T) {
+	ts := testerShell(t, nil)
+	rules := exampleJSON(t, "EMA cross (9/21)")
+	put := func(name string) {
+		ts.cfg.State.Update("other", func(st *state.State) { st.Strategies = json.RawMessage(`{"` + name + `":` + rules + `}`) })
+		ts.w.Frame()
+		ts.w.Frame()
+	}
+	put("AAAA")
+	if m := ts.testerHead().menu; !slices.Contains(m, "AAAA") {
+		t.Fatalf("the menu with AAAA saved is %q", m)
+	}
+	put("BBBB")
+	if m := ts.testerHead().menu; !slices.Contains(m, "BBBB") || slices.Contains(m, "AAAA") {
+		t.Fatalf("after AAAA was replaced by BBBB, of the same length, the menu is %q", m)
 	}
 }

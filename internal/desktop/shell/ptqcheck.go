@@ -64,6 +64,20 @@ type ptqCheck struct {
 	lines   []ptqLine
 	link    string // PTQ's page of the strategy
 	seq     int    // the check whose answer counts
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup // the check's goroutine
+}
+
+// stop cancels the check in flight, if any. The dialog's closing and the shell's do.
+func (c *ptqCheck) stop() {
+	c.mu.Lock()
+	if c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+	}
+	c.seq++
+	c.running = false
+	c.mu.Unlock()
 }
 
 // checkWithPTQ sends the strategy study key of the active chart to PTQ, with the chart's symbol and
@@ -105,19 +119,25 @@ func (s *Shell) checkWithPTQ(key string) {
 	}
 	c := &s.ptqCheck
 	c.key, c.slot = key, sl
-	c.mu.Lock()
-	c.seq++
-	seq := c.seq
-	c.running, c.lines, c.link = true, []ptqLine{{text: ptqTesting}}, ""
-	c.mu.Unlock()
 	if !c.dialog.IsOpen(&s.host) {
 		c.again.Label, c.close.Label = ptqAgainName, "Close"
-		c.dialog = kit.Dialog{Title: ptqTitle, Width: 520, Body: s.layoutPTQCheck, Foot: []*kit.Button{&c.again, &c.close}}
+		c.dialog = kit.Dialog{Title: ptqTitle, Width: 520, Body: s.layoutPTQCheck, Foot: []*kit.Button{&c.again, &c.close}, OnClose: c.stop}
 		c.dialog.Open(&s.host, &s.tester.ptq)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*loadTimeout)
+	c.mu.Lock()
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.seq++
+	seq := c.seq
+	c.cancel = cancel
+	c.running, c.lines, c.link = true, []ptqLine{{text: ptqTesting}}, ""
+	c.mu.Unlock()
 	ptq, wake := s.cfg.PTQ, s.cfg.Wake
+	c.wg.Add(1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*loadTimeout)
+		defer c.wg.Done()
 		defer cancel()
 		lines, link := ptqAnswer(ctx, ptq, body)
 		c.mu.Lock()
@@ -132,15 +152,18 @@ func (s *Shell) checkWithPTQ(key string) {
 // ptqAnswer asks PTQ and reads its answer as the dialog's lines.
 func ptqAnswer(ctx context.Context, ptq PTQData, body []byte) (lines []ptqLine, link string) {
 	fail := func(text string) ([]ptqLine, string) { return []ptqLine{{text: text, tone: toneDown}}, "" }
-	if raw, err := ptq.Status(ctx); err == nil {
-		var st struct {
-			Connected bool `json:"connected"`
-		}
-		if json.Unmarshal(raw, &st) == nil && !st.Connected {
-			return fail(ptqNotFound)
-		}
+	// As today's page: a status that can't be had is PTQ not found (ptq.js ptqStatus).
+	raw, err := ptq.Status(ctx)
+	if err != nil {
+		return fail(ptqNotFound)
 	}
-	raw, err := ptq.Check(ctx, body)
+	var st struct {
+		Connected bool `json:"connected"`
+	}
+	if json.Unmarshal(raw, &st) == nil && !st.Connected {
+		return fail(ptqNotFound)
+	}
+	raw, err = ptq.Check(ctx, body)
 	if err != nil {
 		return fail(err.Error())
 	}

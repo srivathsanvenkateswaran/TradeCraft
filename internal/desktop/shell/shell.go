@@ -178,7 +178,8 @@ type Shell struct {
 	own         bool
 	syncs       uint64
 	dirty       atomic.Bool
-	reconnected atomic.Bool // set by Reconnected
+	stratsVer   atomic.Uint64 // counts the changes of the state's saved strategies (stateChanged)
+	reconnected atomic.Bool   // set by Reconnected
 	unsubscribe func()
 
 	told       toldTitle  // title.go
@@ -565,6 +566,8 @@ func (s *Shell) Close() {
 			s.closeSlot(sl)
 		}
 		s.defs.defsCancel()
+		s.ptqCheck.stop()
+		s.ptqCheck.wg.Wait()
 		s.header.checks.Stop()
 		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()

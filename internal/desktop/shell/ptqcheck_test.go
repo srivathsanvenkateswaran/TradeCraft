@@ -154,3 +154,66 @@ func TestCheckAgainOnceTheAnswerIsIn(t *testing.T) {
 	}
 	ptq.mu.Unlock()
 }
+
+// downPTQ is fakePTQ whose status can't be had, as when PTQ isn't listening.
+type downPTQ struct{ *fakePTQ }
+
+func (downPTQ) Status(context.Context) (json.RawMessage, error) {
+	return nil, errors.New("dial tcp 127.0.0.1:8750: connection refused")
+}
+
+// A PTQ whose status can't be had wasn't found, as today's page reads it (web/js/ptq.js ptqStatus), and
+// isn't sent the check.
+func TestCheckWithPTQWhenItsStatusFails(t *testing.T) {
+	ptq := downPTQ{&fakePTQ{connected: true, reply: `{}`}}
+	ts := testerShell(t, func(_ *fakeData, c *Config) { c.PTQ = ptq })
+	press(t, ts.w, "Check with PTQ")
+	got, _ := ptqLinesWhenDone(t, ts)
+	if !strings.Contains(got, ptqNotFound) || len(ptq.sent) != 0 {
+		t.Errorf("with PTQ's status failing the dialog shows\n%s\nafter %d checks sent", got, len(ptq.sent))
+	}
+}
+
+// waitingPTQ is fakePTQ whose Check waits until its request is cancelled, and says when it was.
+type waitingPTQ struct {
+	*fakePTQ
+	started, cancelled chan struct{}
+}
+
+func (w waitingPTQ) Check(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	w.started <- struct{}{}
+	<-ctx.Done()
+	close(w.cancelled)
+	return nil, ctx.Err()
+}
+
+// waitCancelled waits for the check's request to be cancelled.
+func waitCancelled(t *testing.T, ptq waitingPTQ, by string) {
+	t.Helper()
+	select {
+	case <-ptq.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s didn't cancel the check in flight", by)
+	}
+}
+
+// Closing the dialog, or the shell, cancels the check in flight.
+func TestClosingCancelsTheCheckWithPTQ(t *testing.T) {
+	newPTQ := func() waitingPTQ {
+		return waitingPTQ{&fakePTQ{connected: true}, make(chan struct{}, 1), make(chan struct{})}
+	}
+	ptq := newPTQ()
+	ts := testerShell(t, func(_ *fakeData, c *Config) { c.PTQ = ptq })
+	press(t, ts.w, "Check with PTQ")
+	<-ptq.started
+	ts.w.Frame()
+	press(t, ts.w, "Close")
+	waitCancelled(t, ptq, "the dialog's Close")
+
+	ptq = newPTQ()
+	ts = testerShell(t, func(_ *fakeData, c *Config) { c.PTQ = ptq })
+	press(t, ts.w, "Check with PTQ")
+	<-ptq.started
+	ts.Close()
+	waitCancelled(t, ptq, "the shell's Close")
+}
