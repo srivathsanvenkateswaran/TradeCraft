@@ -134,19 +134,20 @@ type page struct {
 	sizeBy  int // of heatSizes
 	noGroup bool
 
-	started  bool
-	gen      uint64
-	asking   bool
-	loaded   bool
-	askedAt  time.Time // when the map was last asked for, or when the answer that is shown came
-	at       time.Time // when the answer that is shown came
-	tiles    []market.HeatTile
-	fresh    series.Freshness
-	missing  *market.Missing
-	attr     string
-	err      string
-	dataVer  uint64
-	mapShown string // the market of the tiles
+	started   bool
+	gen       uint64
+	asking    bool
+	loaded    bool
+	askedAt   time.Time // when the map was last asked for, or when the answer that is shown came
+	at        time.Time // when the answer that is shown came
+	tiles     []market.HeatTile
+	fresh     series.Freshness
+	missing   *market.Missing
+	attr      string
+	err       string
+	dataVer   uint64
+	mapShown  string // the market of the tiles
+	sizeShown string // and what they are sized by: an id of heatSizes
 
 	mu     sync.Mutex
 	inbox  []func()
@@ -255,7 +256,7 @@ func (p *page) show(a heatAnswer) {
 	p.loaded, p.err = true, ""
 	p.tiles, p.fresh, p.missing, p.attr = a.page.Tiles, a.page.Fresh, a.page.Missing, a.page.Attribution
 	p.at, p.askedAt = a.at, a.at
-	p.mapShown = p.market()
+	p.mapShown, p.sizeShown = p.market(), heatSizes[p.sizeBy].id
 	p.hover, p.pressed = -1, -1
 	p.dataVer++
 }
@@ -277,6 +278,12 @@ func (p *page) load() {
 		p.show(a)
 		return
 	}
+	if p.mapShown != q.Market && len(p.tiles) > 0 {
+		// Another market's tiles aren't shown under this one's name while its map is on its way.
+		p.loaded, p.tiles, p.missing, p.err = false, nil, nil, ""
+		p.hover, p.pressed = -1, -1
+		p.dataVer++
+	}
 	p.asking, p.askedAt = true, p.now()
 	gen, src, ctx := p.gen, p.env.Market, p.ctx
 	p.spawn(func() {
@@ -291,7 +298,7 @@ func (p *page) load() {
 			p.asking = false
 			if err != nil {
 				// A map that is shown stays; without one the page says what went wrong.
-				if !p.loaded || len(p.tiles) == 0 || p.mapShown != q.Market {
+				if !p.loaded || len(p.tiles) == 0 || p.mapShown != q.Market || p.sizeShown != q.SizeBy {
 					p.loaded, p.tiles, p.missing = true, nil, nil
 					p.err = "The heatmap couldn't be loaded: " + err.Error()
 					p.dataVer++
@@ -693,7 +700,13 @@ func (p *page) layoutCard(gtx layout.Context, m image.Rectangle) {
 		price = pages.Price(tile.Price)
 	}
 	change, _ := pages.Percent(tile.Change)
-	stats := [][2]string{{price, "Price"}, {pages.Amount(tile.Size), heatSizes[p.sizeBy].name}, {change, p.kind.change}}
+	sizeName := heatSizes[0].name
+	for _, s := range heatSizes {
+		if s.id == p.sizeShown {
+			sizeName = s.name
+		}
+	}
+	stats := [][2]string{{price, "Price"}, {pages.Amount(tile.Size), sizeName}, {change, p.kind.change}}
 	top := (h - big - small) / 2
 	for _, s := range stats {
 		t := op.Offset(image.Pt(x, top)).Push(gtx.Ops)
@@ -760,14 +773,16 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	kit.Fill(gtx, image.Rectangle{Max: size}, 0, th.Bg)
 	dp := gtx.Dp
+	// The pointer's events first: they were made on the tiles of the last frame, which an answer taken
+	// now would replace under them.
+	p.events(gtx)
+	p.mapEvents(gtx)
 	p.take()
 	if !p.started {
 		// The first request is the first frame's: a page that isn't shown asks nothing.
 		p.started = true
 		p.load()
 	}
-	p.events(gtx)
-	p.mapEvents(gtx)
 	// The map is asked for again when it is as old as its market allows, while the page is laid out.
 	if p.loaded && !p.asking && p.env.Market != nil && !p.askedAt.IsZero() {
 		every := heatEvery(p.market())
