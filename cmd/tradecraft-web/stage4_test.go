@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"image"
 	"regexp"
 	"strings"
@@ -228,5 +230,49 @@ func TestPageAddressesAndBack(t *testing.T) {
 	}
 	if h, at := history(); !chartEntry.MatchString(strings.TrimSuffix(h, " /app/tcpage/other/")) || !strings.HasSuffix(h, " /app/tcpage/other/") || at != 2 {
 		t.Errorf("the history is %q at %d", h, at)
+	}
+}
+
+// Stage 4's panels' measurements: ?bench=screener and ?bench=heatmap open their page, let the screener's rows
+// through to webbench, and count the frames that the driver's wheel or pointer makes, from idleWait after the
+// first frame for panFor. The driver starts once window.tcBenchStarted is true.
+func TestThePanelsMeasurements(t *testing.T) {
+	wasPan, wasWait := panFor, idleWait
+	t.Cleanup(func() { panFor, idleWait = wasPan, wasWait })
+	panFor, idleWait = 300*time.Millisecond, 50*time.Millisecond
+	for mode, page := range map[string]string{"screener": "/screener/", "heatmap": "/heatmap/stock/"} {
+		js.Global().Delete("tcBench")
+		js.Global().Delete("tcBenchStarted")
+		var paths []string
+		srv := fakeServer{"POST /api/screen": `{"columns":[],"rows":[],"total":0}`, "GET /api/heatmap": `{"tiles":[]}`}
+		client := &webclient.Client{Fetch: asked{srv, &paths}}
+		m := newMeasurement("?bench="+mode, client, func() {})
+		if m == nil {
+			t.Fatalf("%s isn't a measurement", mode)
+		}
+		var opened string
+		m.openPage(func(addr string) { opened = addr })
+		if opened != page {
+			t.Errorf("%s opens %q", mode, opened)
+		}
+		if st, _, err := client.Fetch.Do(context.Background(), webclient.Request{Method: "POST", Path: "/api/screen", Body: []byte(`{}`)}); st != 200 || err != nil || len(paths) != 1 {
+			t.Errorf("%s: the screener's rows aren't asked: %d %v %v", mode, st, err, paths)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for js.Global().Get("tcBench").IsUndefined() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: no result", mode)
+			}
+			m.frameDone(nil, time.Millisecond, 2*time.Millisecond, false)
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !js.Global().Get("tcBenchStarted").Truthy() {
+			t.Errorf("%s: the driver wasn't told to start", mode)
+		}
+		var result map[string]any
+		json.Unmarshal([]byte(js.Global().Get("JSON").Call("stringify", js.Global().Get("tcBench")).String()), &result)
+		if result["bench"] != mode || result["frames"].(float64) < 5 || result["fps"].(float64) <= 0 || resultNumber(t, result, "frame.p99") <= 0 {
+			t.Errorf("%s: %v", mode, result)
+		}
 	}
 }

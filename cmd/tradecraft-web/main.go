@@ -70,6 +70,7 @@ func run() {
 	pv := newPageView(js.Global(), client, pagePath(js.Global()), w.Invalidate, show)
 	sh, st := openWith(client, goos, pagePath(js.Global()), query, show, w.Invalidate, pv)
 	shownPages = pv
+	m.openPage(pv.goTo) // a panels' measurement shows its page
 	// Gio sets the title when its window opens: it is to set the one there is.
 	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
 	started := sync.OnceFunc(keepHistory(js.Global(), pv.popped))

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall/js"
 	"time"
@@ -53,6 +54,10 @@ var benches = map[string]string{
 	"load-grid": "",
 	"idle-grid": "",
 	// Stage 4's strategy on the chart: its run in the page on the 50,000 bars, and the frames meanwhile.
+	// Stage 4's panels, each on its page: the screener's 6,000 rows and the heatmap's 500 tiles (webbench), and
+	// the frames that a wheel over the rows or a pointer over the tiles makes (pageFrame).
+	"screener": "",
+	"heatmap":  "",
 	"backtest": `{"uid":"b1","id":"strategy:EMA cross (9/21)","params":{"indicators":{"fast":{"id":"ema","params":{"length":9}},"slow":{"id":"ema","params":{"length":21}}},` +
 		`"entryLong":[{"left":"fast","op":"crossesAbove","right":"slow"}],"exitLong":[{"left":"fast","op":"crossesBelow","right":"slow"}]}}`,
 }
@@ -62,6 +67,9 @@ var gridOf = map[string]struct {
 	id     string
 	charts int
 }{"pan-grid": {"4", 4}, "load-grid": {"16", 16}, "idle-grid": {"16", 16}}
+
+// pageOf is the page that a panels' measurement opens in the chart's place.
+var pageOf = map[string]string{"screener": "/screener/", "heatmap": "/heatmap/stock/"}
 
 // drawingsOf is how many generated drawings the measurements that have some put on the chart.
 var drawingsOf = map[string]int{"pan-drawings": 200, "idle-drawings": 200, "memory-drawings": 1000}
@@ -101,6 +109,13 @@ type measurement struct {
 
 	candleJSON []byte        // the chart's bars as the server sent them, for decode
 	firstTook  time.Duration // to decode them the first time
+
+	// A panels' measurement: the first frame, whether frames are counted now, and the ones counted.
+	pageMu               sync.Mutex
+	pageFirst, pageLast  time.Time
+	pageOn               bool
+	pageGaps, pageBuilds []time.Duration
+	pageTotals           []time.Duration
 }
 
 // benchMode is the measurement that the query of the page's address asks for, or "".
@@ -140,7 +155,8 @@ func newMeasurement(query string, client *webclient.Client, wake func()) *measur
 func (m *measurement) Do(ctx context.Context, r webclient.Request) (int, []byte, error) {
 	const compute = "/api/indicators/compute"
 	path, _, _ := strings.Cut(r.Path, "?")
-	if r.Method != "GET" && path != compute || path == "/api/quotes" {
+	reads := path == compute || path == "/api/screen" && pageOf[m.mode] != "" // a POST that changes nothing
+	if r.Method != "GET" && !reads || path == "/api/quotes" {
 		return 200, []byte(`{}`), nil
 	}
 	status, body, err := m.server.Do(ctx, r)
@@ -183,6 +199,10 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 	}
 	now := time.Now()
 	m.frames++
+	if pageOf[m.mode] != "" {
+		m.pageFrame(now, build, total)
+		return
+	}
 	if m.mode == "backtest" {
 		m.backtestFrame(sh, now)
 		return
@@ -249,6 +269,57 @@ func (m *measurement) backtestFrame(sh *shell.Shell, now time.Time) {
 	m.btLast = now
 	m.btFrames++
 	time.AfterFunc(4*time.Millisecond, m.wake)
+}
+
+// openPage opens the page of a panels' measurement with goTo, the page view's.
+func (m *measurement) openPage(goTo func(addr string)) {
+	if m == nil || pageOf[m.mode] == "" {
+		return
+	}
+	goTo(pageOf[m.mode])
+}
+
+// pageFrame is a frame of a panels' measurement. The first starts the wait for the page's rows or tiles;
+// idleWait after it the frames are counted for panFor, and window.tcBenchStarted tells the driver to start
+// its wheel or its pointer (docs/web-perf.md). A page that nobody touches draws nothing, so what is counted
+// is the frames that the input makes, and how long each took.
+func (m *measurement) pageFrame(now time.Time, build, total time.Duration) {
+	m.pageMu.Lock()
+	defer m.pageMu.Unlock()
+	if m.pageFirst.IsZero() {
+		m.pageFirst = now
+		time.AfterFunc(idleWait, m.startPageFrames)
+		return
+	}
+	if !m.pageOn {
+		return
+	}
+	if !m.pageLast.IsZero() {
+		m.pageGaps = append(m.pageGaps, now.Sub(m.pageLast))
+	}
+	m.pageLast = now
+	m.pageBuilds = append(m.pageBuilds, build)
+	m.pageTotals = append(m.pageTotals, total)
+}
+
+func (m *measurement) startPageFrames() {
+	m.pageMu.Lock()
+	m.pageOn = true
+	m.pageMu.Unlock()
+	js.Global().Set("tcBenchStarted", true)
+	time.AfterFunc(panFor, m.tellPageFrames)
+}
+
+func (m *measurement) tellPageFrames() {
+	m.pageMu.Lock()
+	m.pageOn = false
+	n, secs := len(m.pageTotals), panFor.Seconds()
+	result := map[string]any{
+		"frames": n, "seconds": rounded(secs), "fps": rounded(float64(n) / secs),
+		"interval": timesMs(bench.TimesOf(m.pageGaps)), "build": timesMs(bench.TimesOf(m.pageBuilds)), "frame": timesMs(bench.TimesOf(m.pageTotals)),
+	}
+	m.pageMu.Unlock()
+	m.tell(result)
 }
 
 // gridState is the state of a grid measurement: gridOf's charts of BINANCE:BTCUSDT on 1h, each on its own
