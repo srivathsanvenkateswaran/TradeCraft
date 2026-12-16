@@ -329,6 +329,9 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 		return series.Chart{Symbol: s.ID, Tf: tf, Provider: "fixture", Candles: finishTf(bars, "1D", tf, limit), Notes: []string{}}, nil
 	}
 	key := "candles:" + s.ID + ":" + tf + ":" + strconv.Itoa(limit)
+	if extendedFor(ctx, s, tf) {
+		key += ":eth" // other bars than the regular session's: kept apart from them
+	}
 	if end > 0 {
 		key += ":before:" + strconv.FormatInt(end, 10)
 	}
@@ -358,6 +361,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 // loadCandles asks s's sources in order. With end (UTC seconds, 0 for none) it asks only those that take an
 // end time for the bars that opened before it, and is ErrNoHistory when there are none.
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
+	ctx = context.WithValue(ctx, extKey{}, extendedFor(ctx, s, tf))
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
