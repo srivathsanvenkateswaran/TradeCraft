@@ -452,7 +452,9 @@ func TestTheQuitQuestionIsSeenAndBounded(t *testing.T) {
 		t.Error("the window's question didn't bring the window forward")
 	}
 
-	// A window whose loop never runs: the quit goes on after the limit.
+	// A window whose loop never runs: the quit goes on after the limit. The first desktop closes first: its
+	// shells' questions (the watchlist's details) read the data folder that the second's temp home sets.
+	d.close()
 	old := quitAskLimit
 	quitAskLimit = 30 * time.Millisecond
 	defer func() { quitAskLimit = old }()

@@ -29,6 +29,10 @@ const QuoteKind = "quote"
 // quoteEvery is how often the polled quotes are asked for: the watchlist's 5 seconds.
 var quoteEvery = 5 * time.Second
 
+// quoteGather is how long the batch waits after a quote joins before it asks: the rows that a list shows come
+// together, and are one request (P).
+const quoteGather = 100 * time.Millisecond
+
 // quoteTimeout bounds one batch request.
 const quoteTimeout = 15 * time.Second
 
@@ -37,6 +41,9 @@ type quoteBatch struct {
 	entries []*entry
 	running bool
 	last    map[*entry]providers.Quote
+	// kick is told that a quote joined while the batch ran: it is asked for after quoteGather, not at the
+	// next round.
+	kick chan struct{}
 }
 
 // parseTicker is a 24-hour ticker message's price and change.
@@ -124,7 +131,17 @@ func (h *Hub) attachQuoteLocked(e *entry) {
 		}
 	}
 	b.entries = append(b.entries, e)
-	if b.running || h.opts.Quotes == nil {
+	if b.kick == nil {
+		b.kick = make(chan struct{}, 1)
+	}
+	if b.running {
+		select {
+		case b.kick <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if h.opts.Quotes == nil {
 		return
 	}
 	b.running = true
@@ -147,22 +164,29 @@ func (h *Hub) detachQuoteLocked(e *entry) {
 	}
 }
 
-// pollQuotes is the batch's goroutine: one request for every polled quote at once, then one each quoteEvery,
+// pollQuotes is the batch's goroutine: one request for every polled quote at once, quoteGather after the first
+// joined and after each that joins later, then one each quoteEvery,
 // at the best priority of their subscribers, until no quote is polled. A quote that didn't change is handed
 // to nobody.
 func (h *Hub) pollQuotes() {
 	defer h.tasks.done()
-	for first := true; ; first = false {
-		if !first {
-			select {
-			case <-h.ctx.Done():
-				h.mu.Lock()
-				h.quotes.running = false
-				h.mu.Unlock()
-				return
-			case <-time.After(quoteEvery):
-			}
+	h.mu.Lock()
+	kick := h.quotes.kick
+	h.mu.Unlock()
+	wait := quoteGather // the first round: the quotes that join together are one request
+	for {
+		select {
+		case <-h.ctx.Done():
+			h.mu.Lock()
+			h.quotes.running = false
+			h.mu.Unlock()
+			return
+		case <-kick: // one joined: a round after quoteGather, which the next ones wait for again
+			wait = quoteGather
+			continue
+		case <-time.After(wait):
 		}
+		wait = quoteEvery
 		h.mu.Lock()
 		var syms []string
 		seen := map[string]bool{}

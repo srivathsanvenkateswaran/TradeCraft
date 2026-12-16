@@ -139,6 +139,8 @@ type detailsPane struct {
 	cancel  context.CancelFunc
 	seq     uint64
 	pending atomic.Int32
+	wg      sync.WaitGroup // the questions' goroutines, which Close waits for
+	shut    atomic.Bool    // the shell is closed: nothing more is asked, also by a frame laid out after it
 	mu      sync.Mutex
 	inbox   []detailsPart
 
@@ -280,7 +282,7 @@ func (s *Shell) detailsSymbol() string { return s.cur().shown.Symbol }
 func (s *Shell) askDetails() {
 	p := &s.watchlist.details
 	sym := s.detailsSymbol()
-	if p.closed || s.Hidden() || sym == "" {
+	if p.closed || s.Hidden() || sym == "" || p.shut.Load() {
 		return
 	}
 	now := s.cfg.Now()
@@ -302,7 +304,9 @@ func (s *Shell) askDetails() {
 	seq, src, data, wake := p.seq, s.cfg.Market, s.cfg.Data, s.cfg.Wake
 	ask := func(kind int, fetch func(*detailsPart)) {
 		p.pending.Add(1)
+		p.wg.Add(1)
 		go func() {
+			defer p.wg.Done()
 			part := detailsPart{seq: seq, symbol: sym, kind: kind}
 			func() {
 				// A source that can't answer this question at all (a part of market.Source a build or a test
@@ -336,7 +340,7 @@ func (s *Shell) askDetails() {
 // scrolled to (P). A symbol whose source has no figures for it gets no seasonals either.
 func (s *Shell) askSeasonals() {
 	p := &s.watchlist.details
-	if p.seasAsked || !p.hasDet || p.ask == nil || p.closed || s.Hidden() {
+	if p.seasAsked || !p.hasDet || p.ask == nil || p.closed || s.Hidden() || p.shut.Load() {
 		return
 	}
 	p.seasAsked = true
@@ -696,4 +700,18 @@ func detailsMinus(s string) string {
 		return "−" + rest
 	}
 	return s
+}
+
+func init() {
+	// A closed shell's questions end with it: their goroutines read what the process may change after it.
+	addShellInit("watchlist-details", func(s *Shell) {
+		s.onClose(func() {
+			p := &s.watchlist.details
+			p.shut.Store(true)
+			if p.cancel != nil {
+				p.cancel()
+			}
+			p.wg.Wait()
+		})
+	})
 }
