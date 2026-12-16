@@ -74,6 +74,9 @@ type settingsValues struct {
 	// SymbolLabels is the compare's setting, which the dialog has no control for: a chart template carries it
 	// and Apply defaults keeps it.
 	SymbolLabels bool
+	// ExtendedHours is Symbol › Extended trading hours (settings.extendedHours, extended.go). Like the number
+	// of bars it is everyone's and waits for Ok: the chart isn't loaded again for a preview.
+	ExtendedHours bool
 }
 
 // defaultSettings is what a state without settings shows, and what the Template menu's Apply defaults
@@ -85,7 +88,8 @@ func defaultSettings() settingsValues {
 // chartSettingsOf is the dialog's part of a view.
 func chartSettingsOf(v view) settingsValues {
 	return settingsValues{UTC: v.UTC, Bars: v.Bars, LegendVolume: v.LegendVolume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
-		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels}
+		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom, SymbolLabels: v.SymbolLabels,
+		ExtendedHours: v.ExtendedHours}
 }
 
 // preview puts the values on a view, but the number of bars, which waits until the dialog closes.
@@ -104,6 +108,7 @@ type chartSettingsDialog struct {
 
 	zone         kit.Select    // Symbol: Timezone
 	bars         kit.TextField // Symbol: Bars to load per chart
+	extended     kit.Checkbox  // Symbol: Extended trading hours
 	legendVolume kit.Checkbox  // Status line: Volume
 	vert, horz   kit.Checkbox  // Canvas: the grid's lines
 	top, bottom  kit.TextField // Canvas: the margins
@@ -147,6 +152,7 @@ func (s *Shell) initChartSettings() {
 	d.top = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
 	d.bottom = kit.TextField{Numeric: true, Whole: true, Stepper: true, Width: settingsNumber}
 	d.legendVolume.Label = "Volume"
+	d.extended.Label = extendedName
 	d.vert.Label, d.horz.Label = "Vertical grid lines", "Horizontal grid lines"
 	d.dialog = kit.Dialog{
 		Title: settingsName, Width: settingsWidth, Margin: settingsMargin,
@@ -198,6 +204,7 @@ func (d *chartSettingsDialog) show(sv settingsValues) {
 		d.zone.Value = zoneUTC
 	}
 	d.bars.SetText(strconv.Itoa(sv.Bars))
+	d.extended.Value = sv.ExtendedHours
 	d.legendVolume.Value = sv.LegendVolume
 	d.vert.Value, d.horz.Value = sv.VertGrid, sv.HorzGrid
 	d.top.SetText(strconv.Itoa(sv.MarginTop))
@@ -296,6 +303,12 @@ func (s *Shell) saveSettings(was, now settingsValues, extra map[string]json.RawM
 				st.Settings = &state.Settings{}
 			}
 			st.Settings.Bars = &now.Bars
+		}
+		if now.ExtendedHours != was.ExtendedHours {
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			st.Settings.ExtendedHours = &now.ExtendedHours
 		}
 		if now != was {
 			base := settingsLookOf(st)
@@ -402,6 +415,9 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	d.all.Changed(gtx)
 	if d.zone.Changed(gtx) {
 		d.draft.UTC, changed = d.zone.Value == zoneUTC, true
+	}
+	if d.extended.Changed(gtx) {
+		d.draft.ExtendedHours = d.extended.Value // nothing to preview: it waits for Ok
 	}
 	if d.legendVolume.Changed(gtx) {
 		d.draft.LegendVolume, changed = d.legendVolume.Value, true
@@ -520,6 +536,7 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		cg, row = p.begin("Bars to load per chart")
 		d.bars.Layout(cg, th, &s.focus)
 		p.end(row)
+		p.check(&d.extended)
 	case sectionStatus:
 		p.heading("INSTRUMENT")
 		p.check(&d.legendVolume)

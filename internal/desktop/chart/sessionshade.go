@@ -42,6 +42,9 @@ func (c *Chart) SetSessionShade(out []bool) {
 	s.ver++
 }
 
+// SessionShade is the marks SetSessionShade was last given, nil for none. It is for reading only.
+func (c *Chart) SessionShade() []bool { return c.shade.out }
+
 // drawSessionShade fills the stretches of marked bars among those drawn in f, in a pane whose plot is f.plot
 // and whose origin is the plot's. first is whether the pane is the price pane, whose stretches are kept for
 // the tests. It must use nothing that preKey doesn't cover.

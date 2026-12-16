@@ -199,9 +199,19 @@ func appendBars(b []byte, bars []series.Candle) []byte {
 // follows live.PlanFor: Binance's socket from the page where there is one and a Dial, polls through the
 // server everywhere else.
 func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	return c.liveOf(liveKey{symbol: symbol, provider: provider, tf: tf}, out)
+}
+
+// LiveExtended is Live for a chart loaded with extended hours (shell.ExtendedLive): a stream of its own,
+// which the server is asked for with eth, and whose last bars are asked for with eth=1.
+func (c *Client) LiveExtended(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	return c.liveOf(liveKey{symbol: symbol, provider: provider, tf: tf, eth: true}, out)
+}
+
+func (c *Client) liveOf(key liveKey, out func(live.Update)) shell.Feed {
 	if c.ClientID != "" {
-		return c.live.join(c, symbol, provider, tf, out)
+		return c.live.join(c, key, out)
 	}
-	deps := live.Deps{Dial: c.Dial, Candles: c.pollCandles, Repair: c.Candles, After: c.after, Now: c.Now}
-	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
+	deps := live.Deps{Dial: c.Dial, Candles: key.candles(c), Repair: c.Candles, After: c.after, Now: c.Now}
+	return live.Start(context.Background(), key.symbol, key.tf, live.PlanFor(key.symbol, key.provider, key.tf), deps, out)
 }

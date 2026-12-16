@@ -174,7 +174,7 @@ func (s *Shell) showRange(t *rangeTab) {
 		s.applyRange(t)
 		return
 	}
-	r.pending, r.pendingFor = t, loadKey{s.shown.Symbol, tf}
+	r.pending, r.pendingFor = t, s.keyOf(s.shown.Symbol, tf)
 	if s.shown.TF != tf {
 		s.setTf(tf) // the sync loads the chart, with rangeBars
 		return
@@ -222,10 +222,10 @@ func (s *Shell) needBars(t *rangeTab, tf string, least int) int {
 // rangeBars is how many bars a load of symbol on tf asks for: bars, the settings' count, or what the
 // range that waits for this load needs when that is more.
 func (s *Shell) rangeBars(symbol, tf string, bars int) int {
-	if t := s.ranges.pending; t != nil && s.ranges.pendingFor == (loadKey{symbol, tf}) {
+	if t := s.ranges.pending; t != nil && s.ranges.pendingFor == s.keyOf(symbol, tf) {
 		return max(bars, s.needBars(t, tf, bars))
 	}
-	if f := &s.follow; f.tab != nil && f.key == (loadKey{symbol, tf}) {
+	if f := &s.follow; f.tab != nil && f.key == s.keyOf(symbol, tf) {
 		return max(bars, s.needBars(f.tab, tf, bars))
 	}
 	return bars

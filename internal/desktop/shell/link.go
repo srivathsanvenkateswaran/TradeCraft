@@ -271,7 +271,7 @@ func (s *Shell) takeLink() {
 			if on.Time {
 				for _, sl := range s.slots {
 					at := e.Time
-					sl.timeAt, sl.timeKey, sl.timeLinked = &at, loadKey{sl.shown.Symbol, sl.shown.TF}, true
+					sl.timeAt, sl.timeKey, sl.timeLinked = &at, s.keyOf(sl.shown.Symbol, sl.shown.TF), true
 				}
 			}
 		}

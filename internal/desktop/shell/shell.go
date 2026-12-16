@@ -227,6 +227,7 @@ type Shell struct {
 	missing   map[string]*pages.MissingView
 	dataFocus string
 	bottom    bottomBar // bottombar.go
+	barsSet   barsWant  // extended.go: extended hours and ADJ as the state has them
 	scaleTip  scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
 	navTip    navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
 	ranges    ranges    // ranges.go

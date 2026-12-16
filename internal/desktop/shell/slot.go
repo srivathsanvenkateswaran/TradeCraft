@@ -54,6 +54,7 @@ type slot struct {
 	draw    drawState  // drawings.go
 	older   *olderBars // olderbars.go: replay's and compare's pages of older bars (PR 7 and PR 8)
 	compare compareState
+	opts    slotOpts // extended.go
 	replay  replayState
 	heights paneHeights // paneheights.go
 
