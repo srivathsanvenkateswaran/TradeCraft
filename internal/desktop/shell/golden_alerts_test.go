@@ -38,9 +38,6 @@ func init() {
 			d.conds[0].value.SetText("49000")
 			d.conds[0].value2.SetText("47000")
 			d.setExpiry(1)
-			d.calOpen = true
-			d.cal.Day = d.date
-			d.cal.Show(d.date)
 		})},
 		"alert-dialog-notify": {config: withAlerts(), pose: open(price, func(d *alertDialog) { d.tabs.Selected = 1 })},
 	}

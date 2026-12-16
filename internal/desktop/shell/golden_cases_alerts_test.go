@@ -5,7 +5,7 @@ func init() {
 	addGoldenScenes(
 		"alert-dialog",         // Create alert from the chart's price: Settings, as it opens
 		"alert-dialog-drawing", // from a Trendline: the line on the right side, the four triggers with the interval
-		"alert-dialog-channel", // Inside Channel with its two bounds, and a date for the expiry with its calendar open
+		"alert-dialog-channel", // Inside Channel with its two bounds, and a date for the expiry
 		"alert-dialog-notify",  // the Notifications tab as it starts
 		"alerts-page",          // the rail's Alerts page with three alerts, newest first, the pointer on the second
 		"alerts-log",           // its Log tab with two events

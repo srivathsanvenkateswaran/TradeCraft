@@ -197,7 +197,7 @@ func TestTheLogTab(t *testing.T) {
 	ts.alertsOf().page.tab = 1
 	ts.w.Frame()
 	got := ts.sideTexts()
-	want := []string{"AAPL", "4 Jan 2026 15:30", "Alert: US:AAPL 1D: close Crossing Down 150 (price 149.5)", "ETHUSDT", "3 Jan 2026 08:05", "Alert expired"}
+	want := []string{"AAPL", "4 Jan 2026 15:30", "US:AAPL 1D: close Crossing Down 150 (price 149.5)", "ETHUSDT", "3 Jan 2026 08:05", "Alert expired"}
 	if !inOrder(got, want) {
 		t.Fatalf("the log shows %q, want in order %q", got, want)
 	}
@@ -205,7 +205,7 @@ func TestTheLogTab(t *testing.T) {
 	ts.Shell.cfg.Alerts.(*alertsFake).fire(`{"id":"e2","alertId":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: BTC at 100","price":100,"at":"2026-01-05T11:59:00.000Z"}`)
 	ts.settleAlerts(t)
 	ts.settleAlerts(t)
-	if got := ts.sideTexts(); !inOrder(got, []string{"BTCUSDT", "5 Jan 2026 11:59", "Alert: BTC at 100", "AAPL"}) {
+	if got := ts.sideTexts(); !inOrder(got, []string{"BTCUSDT", "5 Jan 2026 11:59", "BTC at 100", "AAPL"}) {
 		t.Errorf("after a fire the log shows %q", got)
 	}
 }

@@ -1397,7 +1397,6 @@ func (s *Shell) layoutAlertSettings(f *alertForm) {
 		if !d.date.IsZero() {
 			d.dateBtn.Label = d.date.Format("Mon 2 Jan 2006")
 		}
-		d.dateBtn.Open = d.calOpen
 		f.at(x, w-cw-gap, func(gtx layout.Context) layout.Dimensions { return d.dateBtn.Layout(gtx, th) })
 		f.field(x+w-cw, cw, &d.clock)
 		f.line(ctl)

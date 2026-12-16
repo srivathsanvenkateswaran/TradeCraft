@@ -521,7 +521,7 @@ func (s *Shell) layoutAlertsBody(gtx layout.Context) layout.Dimensions {
 			if strings.Contains(sym, ":") {
 				sym = ticker(sym)
 			}
-			return s.layoutAlertRow(gtx, sym, e.At.In(zone).Format("2 Jan 2006 15:04"), th.Muted, e.Text)
+			return s.layoutAlertRow(gtx, sym, e.At.In(zone).Format("2 Jan 2006 15:04"), th.Muted, strings.TrimPrefix(e.Text, "Alert: "))
 		})
 		return layout.Dimensions{Size: size}
 	}
