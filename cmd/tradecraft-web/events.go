@@ -22,6 +22,7 @@ type events struct {
 	indicators func()             // an "indicators" event
 	sources    func()             // a "sources" event: a key, or a daily login, changed on the server
 	alert      func(data []byte)  // an "alert" event: a fired alert's log entry; nil drops them
+	paper      func(data []byte)  // a "paper" event: a fill of the paper account; nil drops them
 	opened     func()             // the stream is open: at the start, and after every time it broke
 
 	// client is the page's id, which the stream is opened with so that the server can send it the live
@@ -147,6 +148,11 @@ func (e events) listenWith(q *liveQueue) {
 	on("alert", func(ev js.Value) {
 		if e.alert != nil {
 			go e.alert([]byte(ev.Get("data").String()))
+		}
+	})
+	on("paper", func(ev js.Value) {
+		if e.paper != nil {
+			go e.paper([]byte(ev.Get("data").String()))
 		}
 	})
 	on("error", func(js.Value) {

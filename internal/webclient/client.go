@@ -53,6 +53,8 @@ type Client struct {
 	live pageLive
 	// alerts is the page's alerts, and who listens for the stream's "alert" events (alerts.go).
 	alerts Alerts
+	// trading is the page's paper account, and who listens for its changes (trading.go).
+	trading Trading
 }
 
 // get asks for path with the query q and decodes the answer into out.

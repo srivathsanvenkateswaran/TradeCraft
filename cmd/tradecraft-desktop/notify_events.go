@@ -16,10 +16,9 @@ import (
 )
 
 // The desktop process tells about each alert fire and each paper execution once, whatever windows are
-// open (overview, decision 9): the system's notification and the sound at the alert volume, and for a
-// fill a toast in the window that has the keyboard. A shell plays and sends nothing itself, so three tabs
-// on one alert are one notification; a fired alert's toast is each shell's own, in its shown tab (shell,
-// alerttoast.go). Alerts that fire together, a watchlist's at the open, are one sound and one
+// open (overview, decision 9): the system's notification and the sound at the alert volume. A shell plays
+// and sends nothing itself, so three tabs on one alert are one notification; a fired alert's toast and a
+// fill's are each shell's own, in its shown tab (shell, alerttoast.go and executions.go). Alerts that fire together, a watchlist's at the open, are one sound and one
 // notification that sums them. /api/health says "notifies": true while this runs, and a page on this
 // machine then leaves it to the process.
 
@@ -36,7 +35,10 @@ type eventNotifier struct {
 	settings func() state.AlertSettings
 	// soundOf is the sound an alert asks for, how long, and whether the alert is known: its notify block.
 	soundOf func(alertID string) (name string, secs float64, ok bool)
-	toast   func(text string, kind kit.ToastKind) // a fill's; nil shows none
+	toast   func(text string, kind kit.ToastKind) // kept for what the process itself has to say; a fill's toast is each shell's
+	// trading is Settings › Trading as the state has it: the execution sound, and whether fills are told
+	// of at all. nil is the start values.
+	trading func() *state.TradingSettings
 	// after runs f once d has passed: time.AfterFunc, and the tests' own.
 	after func(d time.Duration, f func())
 
@@ -178,7 +180,9 @@ func (n *eventNotifier) tellBurst() {
 	n.send(func() { n.sink.Notify("TradeCraft", text) })
 }
 
-// execution tells about a fill of the paper account.
+// execution tells about a fill of the paper account: the system's notification and Settings › Trading's
+// execution sound, at the alert volume. Its toast is each shell's own, in its shown tab (shell,
+// executions.go), as a fired alert's.
 func (n *eventNotifier) execution(x paper.Execution) {
 	id := x.CID
 	if id == "" {
@@ -187,15 +191,19 @@ func (n *eventNotifier) execution(x paper.Execution) {
 	if !n.first("exec:" + id) {
 		return
 	}
-	side := "Bought"
-	if x.Side == paper.Sell {
-		side = "Sold"
+	var set *state.TradingSettings
+	if n.trading != nil {
+		set = n.trading()
 	}
-	text := fmt.Sprintf("%s %v %s at %v", side, x.Qty, x.Symbol, x.Price)
+	text, sound, show := shell.ExecutionNotice(x, set)
+	if !show {
+		return // Show only rejection notifications
+	}
+	if s := n.sound(sound); s != "" {
+		volume := n.volume()
+		n.send(func() { n.sink.PlaySound(s, volume, 0) })
+	}
 	n.send(func() { n.sink.Notify("TradeCraft", text) })
-	if n.toast != nil {
-		n.toast(text, kit.Info)
-	}
 }
 
 // stop ends it: what comes after is dropped.
@@ -212,7 +220,7 @@ func (n *eventNotifier) stop() {
 // notifyEvents sends the system's notification and plays the sound for each alert fire and each paper
 // execution once, by event id, from alerts.OnFire and the paper engine, with or without a window. e may be
 // nil (no state). The returned function stops it.
-func notifyEvents(m *alerts.Manager, e *engine.Engine, sink notifierSink, settings func() state.AlertSettings, toast func(string, kit.ToastKind)) (stop func()) {
+func notifyEvents(m *alerts.Manager, e *engine.Engine, sink notifierSink, settings func() state.AlertSettings, trading func() *state.TradingSettings, toast func(string, kit.ToastKind)) (stop func()) {
 	soundOf := func(alertID string) (string, float64, bool) {
 		for _, a := range m.List() {
 			if backtest.String(backtest.Prop(a, "id")) != alertID {
@@ -225,6 +233,7 @@ func notifyEvents(m *alerts.Manager, e *engine.Engine, sink notifierSink, settin
 		return "", 0, false
 	}
 	n := newEventNotifier(sink, settings, soundOf, toast)
+	n.trading = trading
 	stopFire := m.OnFire(n.alert)
 	if e != nil {
 		e.OnExecution(n.execution)
@@ -240,6 +249,17 @@ func (d *desktop) alertSettings() (out state.AlertSettings) {
 	d.state.View(func(st *state.State) {
 		if st.Settings != nil && st.Settings.Alerts != nil {
 			out = *st.Settings.Alerts
+		}
+	})
+	return out
+}
+
+// tradingSettings is Settings › Trading as the state has it, nil for none.
+func (d *desktop) tradingSettings() (out *state.TradingSettings) {
+	d.state.View(func(st *state.State) {
+		if st.Settings != nil && st.Settings.Trading != nil {
+			t := *st.Settings.Trading
+			out = &t
 		}
 	})
 	return out

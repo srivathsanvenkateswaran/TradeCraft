@@ -20,7 +20,10 @@ import (
 //	DELETE /api/paper/orders/{id}               cancels it, and the brackets that wait for it
 //	POST   /api/paper/positions/{symbol}/close  { qty }: that much of the position, all of it for 0
 //	POST   /api/paper/positions/{symbol}/reverse
-//	POST   /api/paper/reset                     { initial }: an empty account, keeping the commission
+//	POST   /api/paper/commission                { kind, value }, kind "none" for none: the fills' commission from
+//	                                            now on. From the computer TradeCraft runs on only
+//	POST   /api/paper/reset                     { initial }: an empty account, keeping the commission. From
+//	                                            the computer TradeCraft runs on only
 //
 // An order that can't be placed as it is, or one past the buying power, is 400.
 func init() {
@@ -100,6 +103,24 @@ func init() {
 				return nil, err
 			}
 			return account(p.Reverse(r.PathValue("symbol")))
+		})
+		s.api("POST /api/paper/commission", func(r *http.Request) (any, error) {
+			// What every fill costs from now on: the owner's to set, as a reset is.
+			if err := hostOnly(r, "change the paper account's commission"); err != nil {
+				return nil, err
+			}
+			p, err := e()
+			if err != nil {
+				return nil, err
+			}
+			var c paper.Commission
+			if err := ReadBody(r, 4<<10, &c); err != nil {
+				return nil, err
+			}
+			if c.Kind == "none" {
+				return account(p.SetCommission(nil))
+			}
+			return account(p.SetCommission(&c))
 		})
 		s.api("POST /api/paper/reset", func(r *http.Request) (any, error) {
 			// Emptying the account loses its history: the owner's to do, as TradingView's reset is.

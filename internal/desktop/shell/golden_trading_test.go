@@ -1,0 +1,86 @@
+//go:build golden
+
+package shell
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/replay"
+	"tradecraft/internal/paper"
+)
+
+func init() {
+	withTrading := func(cfg *Config) { cfg.Trading, cfg.Notifier = newTradingFake(), &fakeNotifier{} }
+	// account is the scene's account: long 0.5 of the chart's symbol from a market order 2% over the last
+	// price, with a take profit 6% over the last price and a stop loss just under it, a working limit to buy
+	// 0.25 more 1% under it, and a short of 40 of a symbol that no chart shows. Every line is on the scale.
+	account := func(t *testing.T, ts *testShell) {
+		ft := ts.Shell.cfg.Trading.(*tradingFake)
+		last := ts.lastClose()
+		round := func(v float64) *float64 { v = math.Round(v/50) * 50; return &v }
+		ctx := context.Background()
+		ft.price(goldenSymbol, *round(last * 1.02))
+		ft.price("NASDAQ:MSFT", 410)
+		must(t)(ft.Place(ctx, paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Market, Qty: 0.5,
+			Bracket: paper.Bracket{TakeProfit: round(last * 1.06), StopLoss: round(last * 0.995)}}))
+		ft.price(goldenSymbol, last)
+		must(t)(ft.Place(ctx, paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Limit, Price: round(last * 0.99), Qty: 0.25}))
+		must(t)(ft.Place(ctx, paper.Order{Symbol: "NASDAQ:MSFT", Side: paper.Sell, Type: paper.Market, Qty: 40}))
+		ts.setPrice("NASDAQ:MSFT", 402.5)
+		ts.settleTrading(t)
+		ts.w.Advance(10 * time.Second) // the fills' toasts have gone
+		ts.w.Frame()
+	}
+	maps := map[string]goldenScene{
+		"trading-panel": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			account(t, ts)
+			ts.openBottom(tradingTab)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"order-ticket": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			ts.settleTrading(t)
+			ts.openTicket(goldenSymbol, paper.Buy, paper.Limit, math.Round(ts.lastClose()*0.98/50)*50, "")
+			tk := &ts.tradingOf().ticket
+			tk.qty.SetText("0.5")
+			tk.tpOn.Value, tk.slOn.Value = true, true
+			tk.unit.Value = unitPercent
+			tk.tp.SetText("5")
+			tk.sl.SetText("2")
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"order-lines": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			account(t, ts)
+			ts.w.Move(ts.inSlot(0, 0.5, 1.2)) // off the chart
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"settings-trading": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			ts.settleTrading(t)
+			ts.openSettingsOn("trading")
+			ts.w.Frame()
+		}},
+		"replay-trading": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			ts.settleTrading(t)
+			d := ts.slots[0].chart.Data()
+			ts.replayFrom(replay.End(d.Bars[len(d.Bars)-60].Time, d.Tf), 0)
+			waitReplay(t, ts)
+			ts.replayPlace(paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Market, Qty: 0.5}, nil)
+			ts.forward(t)
+			ts.forward(t)
+			ts.openBottom(replayTab)
+			ts.w.Move(ts.inSlot(0, 0.5, 1.2))
+			ts.w.Frame()
+			ts.w.Frame()
+			ts.w.Advance(10 * time.Second) // the fill's toast has gone
+			ts.w.Frame()
+		}},
+	}
+	for name, scene := range maps {
+		goldenPoses[name] = scene
+	}
+}
