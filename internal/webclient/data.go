@@ -18,10 +18,11 @@ import (
 
 // Client's methods of shell.Data.
 
-// Candles is GET /api/candles.
+// Candles is GET /api/candles, with eth=1 for a request that asks for the pre- and post-market bars too
+// (series.WithExtended).
 func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	var ch series.Chart
-	err := c.get(ctx, "/api/candles", url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}}, &ch)
+	err := c.get(ctx, "/api/candles", withEth(ctx, url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}}), &ch)
 	if err != nil {
 		return series.Chart{}, err
 	}
@@ -33,10 +34,18 @@ func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (ser
 func (c *Client) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
 	var ch series.Chart
 	q := url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}, "end": {strconv.FormatInt(end, 10)}}
-	if err := c.get(ctx, "/api/candles", q, &ch); err != nil {
+	if err := c.get(ctx, "/api/candles", withEth(ctx, q), &ch); err != nil {
 		return series.Chart{}, err
 	}
 	return ch, nil
+}
+
+// withEth is q with eth=1 when ctx's request asks for the pre- and post-market bars too.
+func withEth(ctx context.Context, q url.Values) url.Values {
+	if series.Extended(ctx) {
+		q.Set("eth", "1")
+	}
+	return q
 }
 
 // Search is GET /api/search.
