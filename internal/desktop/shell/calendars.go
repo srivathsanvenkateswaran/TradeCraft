@@ -656,9 +656,9 @@ func calDayHead(gtx layout.Context, th *kit.Theme, date, today time.Time) layout
 	return layout.Dimensions{Size: size}
 }
 
-// calEconRowOf draws an economic row (32.6): the time over the country and the importance mark in a column
-// of 79, then the title over Actual, Forecast and Prior, the actual at 600 and a dash for a figure that
-// isn't there. next puts the time in the red badge.
+// calEconRowOf draws an economic row (32.6, 48): the time over the country and the importance mark in a column
+// of 79, then the title over Actual, Forecast and Prior, the actual at 600. next puts the time in the red
+// badge.
 func calEconRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, zone *time.Location, next bool) layout.Dimensions {
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(calEconRow))
 	dp := gtx.Dp
@@ -690,16 +690,23 @@ func calEconRowOf(gtx layout.Context, th *kit.Theme, r *market.CalendarRow, zone
 	}
 	x := dp(calTimeCol)
 	calText(gtx, th, x, top, r.Title, kit.Roomy, th.Text)
-	for _, f := range [3]struct {
+	// tradingview.com's panel (measurements 48): each figure in its own third of what is right of the time's
+	// column, to the panel's edge, as "Prior: 2.5%"; one that isn't there is left out with its name.
+	third := (size.X + dp(calPad) - x) / 3
+	for i, f := range [3]struct {
 		label, value string
 		st           kit.TextStyle
-	}{{"Actual", r.Actual, kit.Heavy}, {"Forecast", r.Forecast, kit.Roomy}, {"Prior", r.Previous, kit.Roomy}} {
+	}{{"Actual:", r.Actual, kit.Heavy}, {"Forecast:", r.Forecast, kit.Roomy}, {"Prior:", r.Previous, kit.Roomy}} {
 		if f.value == "" {
-			f.value = "—"
+			continue
 		}
-		x += calText(gtx, th, x, second+dp(1), f.label, kit.Small, th.Muted) + dp(6)
-		x += calText(gtx, th, x, second, f.value, f.st, th.Text) + dp(16)
+		fx := x + i*third
+		fx += calText(gtx, th, fx, second+dp(1), f.label, kit.Small, th.Muted) + dp(4)
+		calText(gtx, th, fx, second, detailsMinus(f.value), f.st, th.Text)
 	}
+	// A line of 1 under the row, to the panel's edge: #222222 / #f2f2f2, the rows' fill under the pointer.
+	line := max(1, dp(1))
+	kit.Fill(gtx, image.Rect(0, size.Y-line, size.X+dp(calPad), size.Y), 0, th.Hover)
 	return layout.Dimensions{Size: size}
 }
 
