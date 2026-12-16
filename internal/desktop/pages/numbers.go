@@ -107,3 +107,34 @@ func Ticker(symbol string) string {
 	}
 	return symbol
 }
+
+// Money is a figure of a statement, a report or a calendar as tradingview.com's legend writes a volume
+// (measurements 16): from a thousand up to two decimals, without a 0 at the end, and a space before K, M, B or
+// T ("416.2 B", "37.18 K", "3.88 T"); under a thousand with two decimals, as an EPS is ("6.08"). A number that
+// rounds up to a thousand of its unit is written in the next one. A fall has U+2212, and no value is "—". (P)
+// for the statements and the calendars, whose figures weren't measured: Amount is the screener's shorter form.
+func Money(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	a := math.Abs(v)
+	units := [...]float64{1, 1e3, 1e6, 1e9, 1e12}
+	i := 0
+	for i < len(units)-1 && a >= units[i+1] {
+		i++
+	}
+	if i < len(units)-1 && math.Round(a/units[i]*100)/100 >= 1000 {
+		i++
+	}
+	var s string
+	if i == 0 {
+		s = strconv.FormatFloat(a, 'f', 2, 64)
+	} else {
+		s = strings.TrimRight(strings.TrimRight(strconv.FormatFloat(a/units[i], 'f', 2, 64), "0"), ".")
+		s += " " + [...]string{"", "K", "M", "B", "T"}[i]
+	}
+	if v < 0 && strings.Trim(s, "0. KMBT") != "" {
+		s = "−" + s
+	}
+	return s
+}

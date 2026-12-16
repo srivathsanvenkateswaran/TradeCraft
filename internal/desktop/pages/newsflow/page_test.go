@@ -172,7 +172,7 @@ func TestNewerFirstAndMoreOnScroll(t *testing.T) {
 		switch {
 		case q.Before.IsZero():
 			return market.NewsPage{Items: shuffled}, nil
-		case q.Before.Equal(first[29].Time):
+		case q.Before.Equal(first[29].Time.Add(time.Second)):
 			return market.NewsPage{Items: older}, nil
 		}
 		return market.NewsPage{Missing: &market.Missing{What: "Headlines", Why: "There are no headlines for this right now."}}, nil
@@ -195,7 +195,7 @@ func TestNewerFirstAndMoreOnScroll(t *testing.T) {
 		nt.settle()
 	}
 	q := m.queries()
-	if len(q) != 2 || !q[1].Before.Equal(first[29].Time) || q[1].Limit != 30 {
+	if len(q) != 2 || !q[1].Before.Equal(first[29].Time.Add(time.Second)) || q[1].Limit != 30 {
 		t.Fatalf("scrolling to the end asked %+v", q)
 	}
 	if got := nt.p.items; len(got) != 35 || got[34].Title != "older headline 5" {
@@ -264,5 +264,57 @@ func TestASymbolFilterFromTheDetails(t *testing.T) {
 	}
 	if p, ok := pages.Open(nt.p.env, "/news-flow/US-AAPL/").(*page); !ok || p.symbol != "US:AAPL" {
 		t.Error("the address isn't News Flow's")
+	}
+}
+
+// Headlines in the same second as a page's last one aren't skipped: the next page is asked from the second
+// after it, and what the list has already isn't listed twice. A page with nothing new ends the feed.
+func TestPagingKeepsHeadlinesOfTheSameSecond(t *testing.T) {
+	all := newsItems("crypto", newsNow, 40)
+	for i := 26; i < 34; i++ {
+		all[i].Time = all[26].Time // eight headlines in one second, over the page's end
+	}
+	m := &newsMarket{pages: func(q market.NewsQuery) (market.NewsPage, error) {
+		var out []market.NewsItem
+		for _, it := range all {
+			if (q.Before.IsZero() || it.Time.Before(q.Before)) && len(out) < q.Limit {
+				out = append(out, it)
+			}
+		}
+		return market.NewsPage{Items: out}, nil
+	}}
+	nt := openNews(t, "/news-flow/", m)
+	for i := 0; i < 30; i++ {
+		nt.Scroll(300, 400, 0, 400)
+		nt.settle()
+	}
+	if got := nt.p.items; len(got) != 40 {
+		t.Errorf("%d headlines after the scrolls, want the feed's 40", len(got))
+	}
+	seen := map[string]bool{}
+	for _, it := range nt.p.items {
+		if seen[it.Title] {
+			t.Errorf("%q is listed twice", it.Title)
+		}
+		seen[it.Title] = true
+	}
+}
+
+// No headline is highlighted until the pointer is on it: the list has no selected row (32.11).
+func TestNoRowIsHighlightedWithoutTheHover(t *testing.T) {
+	m := &newsMarket{pages: func(market.NewsQuery) (market.NewsPage, error) {
+		return market.NewsPage{Items: newsItems("crypto", newsNow, 5)}, nil
+	}}
+	nt := openNews(t, "/news-flow/", m)
+	nt.Move(1000, 600) // beside the list
+	nt.Frame()
+	if h := nt.p.list.Hovered(); h >= 0 || nt.p.list.Selected >= 0 {
+		t.Errorf("row %d is hovered and row %d selected with the pointer beside the list", h, nt.p.list.Selected)
+	}
+	r, _ := nt.Find("crypto headline 2")
+	nt.Move(float32(r.Min.X+5), float32(r.Min.Y+5))
+	nt.Frame()
+	if h := nt.p.list.Hovered(); h != 1 {
+		t.Errorf("the pointer on the second headline hovers row %d", h)
 	}
 }

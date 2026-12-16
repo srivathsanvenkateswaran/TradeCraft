@@ -115,7 +115,12 @@ func Slug(prefix, ticker string) string {
 	return string(b)
 }
 
-// Unslug is the two parts a Slug was made of.
+// symbolMarks is the characters other than letters and digits that a symbol's id has: "BRK.B", "ES1!",
+// "M&M", "^GSPC", "ES=F". An address's code for anything else (a "/", a ":", a space, a control character)
+// names no symbol.
+const symbolMarks = ".!&-_^=+$"
+
+// Unslug is the two parts a Slug was made of, of a symbol's characters only (symbolMarks).
 func Unslug(slug string) (prefix, ticker string, ok bool) {
 	var parts [2][]byte
 	n := 0
@@ -135,6 +140,9 @@ func Unslug(slug string) (prefix, ticker string, ok bool) {
 			}
 			c = byte(v)
 			i += 2
+			if !strings.ContainsRune(symbolMarks, rune(c)) { // what a Slug writes as a code is one of these
+				return "", "", false
+			}
 		case !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'):
 			return "", "", false
 		}

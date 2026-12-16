@@ -81,7 +81,8 @@ func TestSymbolsInAddresses(t *testing.T) {
 			t.Errorf("%q reads back as %q, %v", got, back, ok)
 		}
 	}
-	for _, bad := range []string{"", "AAPL", "US-", "US-A_", "US-A_ZZ", "US-A B"} {
+	// Only a symbol's characters are read from their codes: no "/", ":", space or control character.
+	for _, bad := range []string{"", "AAPL", "US-", "US-A_", "US-A_ZZ", "US-A B", "US-A_2F_2E_2E_2Fx", "US-A_00", "US-A_3AB", "US-A_20B", "US-A_5CB", "US-A_25B", "US-A_E9"} {
 		if s, ok := SlugSymbol(bad); ok {
 			t.Errorf("%q reads as %q", bad, s)
 		}

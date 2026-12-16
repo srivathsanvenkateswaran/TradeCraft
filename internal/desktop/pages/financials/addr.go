@@ -35,10 +35,16 @@ func shortExchange(ex string) string {
 // Addr is the address of symbol's financials. A US symbol's has the exchange it lists on, as
 // tradingview.com's (overview, decision 2), and US while exchange isn't known; every other symbol's has its
 // id's own exchange.
+//
+// A symbol without an exchange in its id ("BTCUSD") has an empty one ("-BTCUSD"), and an exchange that isn't
+// one of usExchanges keeps US: "OTHER-X" would read back as another symbol.
 func Addr(symbol, exchange string) string {
-	prefix, ticker, _ := strings.Cut(symbol, ":")
+	prefix, ticker, ok := strings.Cut(symbol, ":")
+	if !ok {
+		prefix, ticker = "", symbol
+	}
 	if prefix == "US" {
-		if ex := shortExchange(exchange); ex != "" {
+		if ex := shortExchange(exchange); slices.Contains(usExchanges, ex) {
 			prefix = ex
 		}
 	}
@@ -53,8 +59,11 @@ func SymbolOf(addr string) (symbol string, ok bool) {
 		return "", false
 	}
 	prefix, ticker, ok := pages.Unslug(parts[1])
-	if !ok || prefix == "" {
+	if !ok {
 		return "", false
+	}
+	if prefix == "" {
+		return ticker, true
 	}
 	if slices.Contains(usExchanges, prefix) {
 		prefix = "US"

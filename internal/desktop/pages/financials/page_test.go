@@ -184,16 +184,16 @@ func openFinHeld(t *testing.T, addr string, m *finSource) *finTest {
 func TestTheFinancialsPage(t *testing.T) {
 	m := &finSource{}
 	ft := openFin(t, "/symbols/NASDAQ-AAPL/financials-overview/", m)
-	ft.has(t, "Apple Inc.", "Fundamentals and stats", "Total revenue", "FY2025", "FY2024", "416.00B", "391.00B", "Research and development", "34.50B", "—", "Data from SEC EDGAR")
+	ft.has(t, "Apple Inc.", "Fundamentals and stats", "Total revenue", "FY2025", "FY2024", "416 B", "391 B", "Research and development", "34.5 B", "—", "Data from SEC EDGAR")
 	for _, name := range []string{"Income statement", "Balance sheet", "Cash flow", "Statistics", "Annual", "Quarterly"} {
 		if _, ok := ft.FindButton(name); !ok {
 			t.Errorf("no %q", name)
 		}
 	}
 	ft.click(t, "Balance sheet")
-	ft.has(t, "Total assets", "364.00B")
+	ft.has(t, "Total assets", "364 B")
 	ft.click(t, "Quarterly")
-	ft.has(t, "Q3 FY2026", "91.00B")
+	ft.has(t, "Q3 FY2026", "91 B")
 	ft.click(t, "Statistics")
 	ft.has(t, "Market cap", "2.94T", "P/E", "29.41")
 	if !slices.Equal(m.periods, []string{"US:AAPL FY", "US:AAPL FQ"}) {

@@ -42,3 +42,20 @@ func TestAnUnknownExchangeKeepsUS(t *testing.T) {
 		}
 	}
 }
+
+// A symbol without an exchange in its id has an address that reads back as it, and an exchange that isn't a
+// US one leaves a US symbol's address at US: "OTHER-X" would be another symbol.
+func TestOddSymbolsAddresses(t *testing.T) {
+	for _, c := range []struct{ symbol, exchange, addr string }{
+		{"BTCUSD", "", "/symbols/-BTCUSD/financials-overview/"},
+		{"US:X", "OTHER", "/symbols/US-X/financials-overview/"},
+		{"US:X", "Cboe BZX", "/symbols/CBOE-X/financials-overview/"},
+	} {
+		if got := Addr(c.symbol, c.exchange); got != c.addr {
+			t.Errorf("%s on %q is at %q, want %q", c.symbol, c.exchange, got, c.addr)
+		}
+		if got, ok := SymbolOf(c.addr); !ok || got != c.symbol {
+			t.Errorf("%q reads as %q (%v), want %s", c.addr, got, ok, c.symbol)
+		}
+	}
+}

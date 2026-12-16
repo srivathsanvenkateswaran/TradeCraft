@@ -13,6 +13,7 @@ import (
 	"image"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -76,21 +77,13 @@ type page struct {
 	lacks *market.Missing   // why there are none
 }
 
-// ticker is a symbol's part after its exchange.
-func ticker(symbol string) string {
-	if i := strings.LastIndexByte(symbol, ':'); i >= 0 {
-		return symbol[i+1:]
-	}
-	return symbol
-}
-
 // New is the page at addr.
 func New(env pages.Env, addr string) pages.Page {
 	p := &page{env: env}
 	p.symbol, _ = pages.SlugSymbol(strings.Trim(strings.TrimPrefix(pages.Clean(addr), Prefix), "/"))
 	p.loads.Wake = env.Wake
 	if p.symbol != "" {
-		p.filters = append(p.filters, filter{label: ticker(p.symbol), title: ticker(p.symbol) + " news", q: market.NewsQuery{Symbol: p.symbol}})
+		p.filters = append(p.filters, filter{label: pages.Ticker(p.symbol), title: pages.Ticker(p.symbol) + " news", q: market.NewsQuery{Symbol: p.symbol}})
 	}
 	if len(pages.WatchSymbols(env.View)) > 0 {
 		p.filters = append(p.filters, filter{label: "Watchlist", title: "Watchlist news", watch: true})
@@ -107,7 +100,7 @@ func New(env pages.Env, addr string) pages.Page {
 
 func (p *page) Title() string {
 	if p.symbol != "" {
-		return ticker(p.symbol) + " news"
+		return pages.Ticker(p.symbol) + " news"
 	}
 	return "News Flow"
 }
@@ -131,7 +124,9 @@ func (p *page) ask(older bool) {
 	q := f.q
 	q.Limit = pageSize
 	if older && len(p.items) > 0 {
-		q.Before = p.items[len(p.items)-1].Time
+		// From the second after the last one's: Before is strictly older, and a feed has several headlines in
+		// a second. take leaves out those the list has.
+		q.Before = p.items[len(p.items)-1].Time.Truncate(time.Second).Add(time.Second)
 	}
 	p.loads.Start(f.label, func(ctx context.Context) (market.NewsPage, error) { return src.News(ctx, q) })
 }
@@ -177,9 +172,16 @@ func (p *page) take() {
 	items := slices.Clone(r.Val.Items)
 	slices.SortStableFunc(items, func(a, b market.NewsItem) int { return b.Time.Compare(a.Time) })
 	if p.older {
-		// A page that isn't full is the feed's last. What is on the page stays.
-		p.more = len(items) >= pageSize && r.Err == nil
-		p.items = append(p.items, items...)
+		// A page that isn't full is the feed's last, and so is one with nothing new. What is on the page stays.
+		n := len(p.items)
+		for _, it := range items {
+			if !slices.ContainsFunc(p.items, func(have market.NewsItem) bool {
+				return have.URL == it.URL && have.Title == it.Title && have.Time.Equal(it.Time)
+			}) {
+				p.items = append(p.items, it)
+			}
+		}
+		p.more = len(items) >= pageSize && r.Err == nil && len(p.items) > n
 		return
 	}
 	p.items, p.lacks = items, r.Val.Missing
