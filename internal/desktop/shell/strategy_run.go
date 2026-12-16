@@ -45,7 +45,8 @@ type strategyRun struct {
 	Note string
 
 	key   runKey
-	marks bool // its trades are drawn on the chart (marksKey)
+	marks bool          // its trades are drawn on the chart (marksKey)
+	took  time.Duration // from the run's start to its result, the lower bars' load included
 }
 
 // runKey is what a run is for.
@@ -144,7 +145,7 @@ func (s *Shell) takeStrategy(sl *slot, ind state.Indicator, has bool) {
 		return
 	}
 	st.ver++
-	r.Val.Ver = st.ver
+	r.Val.Ver, r.Val.took = st.ver, r.Took
 	st.run = r.Val
 	if r.Val.Err != nil {
 		logf("shell: the strategy %s didn't run: %v", r.Val.Name, r.Val.Err)
@@ -314,3 +315,17 @@ func (c *yieldingCtx) Err() error {
 	}
 	return c.Context.Err()
 }
+
+// StrategyReport is the active chart's strategy's report, once its run has landed: how long the run took,
+// on how many bars, and how many trades it made. The page's measurement of a backtest reads it
+// (docs/web-perf.md). It is for the goroutine that lays the shell out.
+func (s *Shell) StrategyReport() (took time.Duration, bars, trades int, ok bool) {
+	run := s.cur().strat.run
+	if run == nil || run.Result == nil {
+		return 0, 0, 0, false
+	}
+	return run.took, len(run.Bars), len(run.Result.Trades), true
+}
+
+// StrategyBusy is whether the active chart's strategy is being run, or is about to be.
+func (s *Shell) StrategyBusy() bool { return s.cur().strat.busy() }
