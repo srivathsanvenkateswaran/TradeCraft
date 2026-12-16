@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -76,6 +77,8 @@ type Engine struct {
 	bad       error // the stored account couldn't be read: nothing is changed or written
 	subs      map[string]*sub
 	listeners []func(paper.Execution)
+	watchers  map[int]func(paper.Account, []paper.Execution)
+	watchSeq  int
 	stopped   bool
 	seen      bool // an update came since the account was last written
 }
@@ -141,6 +144,26 @@ func (e *Engine) OnExecution(fn func(paper.Execution)) {
 	e.mu.Lock()
 	e.listeners = append(e.listeners, fn)
 	e.mu.Unlock()
+}
+
+// OnChange has fn called after every change of the account, once it is on disk, with a copy of the account
+// and the fills that made the change: none for an order placed, moved or cancelled, a reset or a commission.
+// fn is called while the engine is held, so it must not call the engine back; it hands the change on. The
+// returned function stops it.
+func (e *Engine) OnChange(fn func(paper.Account, []paper.Execution)) (stop func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.watchers == nil {
+		e.watchers = map[int]func(paper.Account, []paper.Execution){}
+	}
+	e.watchSeq++
+	n := e.watchSeq
+	e.watchers[n] = fn
+	return func() {
+		e.mu.Lock()
+		delete(e.watchers, n)
+		e.mu.Unlock()
+	}
 }
 
 // Account is a copy of the account.
@@ -370,6 +393,9 @@ func (e *Engine) announce(ex []paper.Execution) {
 			fn(x)
 		}
 	}
+	for _, fn := range e.watchers {
+		fn(*e.acct.Clone(), slices.Clone(ex))
+	}
 }
 
 // ErrStopped is a change asked of an engine that has stopped.
@@ -488,6 +514,26 @@ func (e *Engine) Reverse(symbol string) (paper.Account, error) {
 // Reset empties the account with initial in cash (paper.DefaultInitial for 0), keeping its commission.
 func (e *Engine) Reset(initial float64) (paper.Account, error) {
 	return e.change(func(a *paper.Account, _ int64) ([]paper.Execution, error) { a.Reset(initial); return nil, nil })
+}
+
+// SetCommission sets the account's commission (paper.Commission: "percent", "fixed" or "perContract"), or
+// with nil takes it away, which leaves the account's own fee. It counts for the fills from now on.
+func (e *Engine) SetCommission(c *paper.Commission) (paper.Account, error) {
+	if c != nil {
+		switch {
+		case c.Kind != "percent" && c.Kind != "fixed" && c.Kind != "perContract":
+			return e.Account(), fmt.Errorf("%w: a commission is percent, fixed or perContract, not %q", paper.ErrInvalid, c.Kind)
+		case !(c.Value >= 0) || math.IsInf(c.Value, 0) || c.Kind == "percent" && c.Value > 100:
+			return e.Account(), fmt.Errorf("%w: a commission can't be %v", paper.ErrInvalid, c.Value)
+		}
+	}
+	return e.change(func(a *paper.Account, _ int64) ([]paper.Execution, error) {
+		a.Commission = nil
+		if c != nil {
+			a.Commission = &paper.Commission{Kind: c.Kind, Value: c.Value}
+		}
+		return nil, nil
+	})
 }
 
 // Stop cancels the subscriptions. The engine changes nothing after it.

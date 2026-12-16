@@ -200,6 +200,7 @@ The app holds the paper account and fills its orders as prices arrive, with ever
 | `DELETE /api/paper/orders/<id>` | Cancels it, and the brackets that wait for it |
 | `POST /api/paper/positions/<symbol>/close` | `{ "qty": 1 }` closes that much of the position at the last price, all of it for `0` or none |
 | `POST /api/paper/positions/<symbol>/reverse` | Turns the position the other way at the last price |
+| `POST /api/paper/commission` | `{ "kind": "percent", "value": 0.1 }` sets the commission of the fills from now on: `percent` of the order's value, `fixed` an order, or `perContract` a unit. `{ "kind": "none" }` takes it away, which leaves the account's `feePct` |
 | `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission and the client ids it has seen. This computer only: a paired browser gets `403` |
 
 - An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing, and so is a change of `qty` past it. An account has up to 500 working orders, an order's stop loss and take profit counted, and follows up to 100 symbols; an order past either is refused before a source is asked for its price. `id`, `placed`, `bracket`, `parent` and `oco` in a request are the account's own and are ignored.
