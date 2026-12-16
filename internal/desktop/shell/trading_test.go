@@ -411,7 +411,8 @@ func TestTheHistoryTab(t *testing.T) {
 	ft.acct.History = []paper.Execution{
 		{Time: 1_800_000_003_000, Symbol: btc, Side: paper.Buy, Qty: 1, Price: 100, Note: ""},
 		{Time: 1_800_000_002_000, Symbol: btc, Side: paper.Sell, Qty: 1, Price: 101, Realized: 1, Note: "take profit", AfterGap: true},
-		{Time: 1_800_000_001_000, Symbol: aapl, Side: paper.Buy, Qty: 3, Price: 200, Fee: 0.6, Fresh: series.Freshness{Kind: series.Delayed}},
+		// Two months earlier: further back than a 32-bit difference of milliseconds holds, as in a page.
+		{Time: 1_800_000_001_000 - 60*86_400_000, Symbol: aapl, Side: paper.Buy, Qty: 3, Price: 200, Fee: 0.6, Fresh: series.Freshness{Kind: series.Delayed}},
 	}
 	ts := tradeShell(t, btcChart+`}`, ft)
 	ts.openBottom(tradingTab)

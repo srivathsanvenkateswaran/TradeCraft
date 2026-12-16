@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"math"
@@ -363,7 +364,7 @@ func orderRowsOf(a *paper.Account) []paper.Order {
 			rows = append(rows, o)
 		}
 	}
-	slices.SortStableFunc(rows, func(x, y paper.Order) int { return int(y.Placed - x.Placed) })
+	slices.SortStableFunc(rows, func(x, y paper.Order) int { return cmp.Compare(y.Placed, x.Placed) })
 	return rows
 }
 
@@ -395,7 +396,7 @@ func historyRowsOf(a *paper.Account) []historyRow {
 		}
 		rows = append(rows, historyRow{x, strings.Join(notes, ", ")})
 	}
-	slices.SortStableFunc(rows, func(x, y historyRow) int { return int(y.Time - x.Time) })
+	slices.SortStableFunc(rows, func(x, y historyRow) int { return cmp.Compare(y.Time, x.Time) })
 	return rows
 }
 
