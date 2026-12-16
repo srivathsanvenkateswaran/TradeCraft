@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/market"
 )
 
@@ -264,7 +265,7 @@ func scrPillText(d filterDef, f *market.ScreenFilter) string {
 // scrFilterNumber is a filter's number as its pill and its field write it: 10B, 1.5M, −2.
 func scrFilterNumber(kind string, v float64) string {
 	if kind == "money" || kind == "number" {
-		return scrAmount(v)
+		return pages.Amount(v)
 	}
 	return scrMinus(strconv.FormatFloat(v, 'f', -1, 64))
 }
@@ -275,36 +276,4 @@ func scrMinus(s string) string {
 		return "−" + s[1:]
 	}
 	return s
-}
-
-// scrAmount is a large number as the table writes it: 1.2T, 340B, 5.61M, 12.3K, and 950 as it is.
-func scrAmount(v float64) string {
-	a := math.Abs(v)
-	unit, suffix := 1.0, ""
-	switch {
-	case a >= 1e12:
-		unit, suffix = 1e12, "T"
-	case a >= 1e9:
-		unit, suffix = 1e9, "B"
-	case a >= 1e6:
-		unit, suffix = 1e6, "M"
-	case a >= 1e3:
-		unit, suffix = 1e3, "K"
-	}
-	x := a / unit
-	decimals := 2
-	switch {
-	case x >= 100:
-		decimals = 0
-	case x >= 10:
-		decimals = 1
-	}
-	s := strconv.FormatFloat(x, 'f', decimals, 64)
-	if strings.Contains(s, ".") {
-		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
-	}
-	if v < 0 && s != "0" {
-		s = "−" + s
-	}
-	return s + suffix
 }

@@ -4,9 +4,7 @@ import (
 	"cmp"
 	"image"
 	"image/color"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gioui.org/font"
@@ -60,55 +58,6 @@ func scrTitle(c market.Column) string {
 // scrUnits is what follows a price, smaller: the market's currency (32.5 has "USD" after prices).
 var scrUnits = map[string]string{mktUS: "USD", mktETF: "USD", mktIndia: "INR", mktCrypto: "USDT"}
 
-// scrTicker is a symbol without its exchange.
-func scrTicker(symbol string) string {
-	if i := strings.IndexByte(symbol, ':'); i >= 0 {
-		return symbol[i+1:]
-	}
-	return symbol
-}
-
-// scrGroup writes the digits before the point with a comma every three.
-func scrGroup(s string) string {
-	whole, rest := s, ""
-	if i := strings.IndexByte(s, '.'); i >= 0 {
-		whole, rest = s[:i], s[i:]
-	}
-	var b strings.Builder
-	for i, r := range whole {
-		if i > 0 && (len(whole)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(r)
-	}
-	return b.String() + rest
-}
-
-// scrPrice is a price in the decimals its size asks for (P): a screen's row doesn't say its symbol's
-// decimals, so 2 from 10 up, 4 under that and 8 under a cent, as the watchlist's prices come out.
-func scrPrice(v float64) string {
-	a := math.Abs(v)
-	var s string
-	switch {
-	case a >= 10 || a == 0:
-		s = strconv.FormatFloat(a, 'f', 2, 64)
-	case a >= 1:
-		s = strconv.FormatFloat(a, 'f', 4, 64)
-		for strings.HasSuffix(s, "0") && len(s)-strings.IndexByte(s, '.') > 3 {
-			s = s[:len(s)-1]
-		}
-	case a >= 0.01:
-		s = strconv.FormatFloat(a, 'f', 4, 64)
-	default:
-		s = strings.TrimRight(strconv.FormatFloat(a, 'f', 8, 64), "0")
-	}
-	s = scrGroup(s)
-	if v < 0 {
-		s = "−" + s
-	}
-	return s
-}
-
 // The technical rating's words, which are TradingView's, and where each starts (the rating is −1 to 1).
 func scrRating(v float64) string {
 	switch {
@@ -129,16 +78,16 @@ func scrRating(v float64) string {
 func scrCellText(th theme.Tokens, c market.Column, v float64) (string, color.NRGBA) {
 	switch c.Kind {
 	case "price":
-		return scrPrice(v), th.Text
+		return pages.Price(v), th.Text
 	case "percent":
-		s := strconv.FormatFloat(math.Abs(v), 'f', 2, 64) + "%"
-		switch {
-		case s == "0.00%":
-			return s, th.Text
-		case v > 0:
-			return "+" + s, th.Up
+		s, dir := pages.Percent(v)
+		switch dir {
+		case 1:
+			return s, th.Up
+		case -1:
+			return s, th.Down
 		}
-		return "−" + s, th.Down
+		return s, th.Text
 	case "rating":
 		word := scrRating(v)
 		switch {
@@ -149,7 +98,7 @@ func scrCellText(th theme.Tokens, c market.Column, v float64) (string, color.NRG
 		}
 		return word, th.Text
 	}
-	return scrAmount(v), th.Text
+	return pages.Amount(v), th.Text
 }
 
 // scrSortRows puts rows in the order the source gives them for a sort by column: the largest first with
@@ -365,7 +314,7 @@ func (p *page) symbolCell(gtx layout.Context, r *market.ScreenRow, letter string
 	m := op.Record(gtx.Ops)
 	cg := gtx
 	cg.Constraints = layout.Constraints{Max: image.Pt(1<<16, h)}
-	td := th.Centred(cg, scrTicker(r.Symbol), 12, font.SemiBold, lineH, th.Text)
+	td := th.Centred(cg, pages.Ticker(r.Symbol), 12, font.SemiBold, lineH, th.Text)
 	call := m.Stop()
 	chip := image.Pt(td.Size.X+2*dp(scrChipPad), h)
 	kit.Fill(gtx, image.Rectangle{Max: chip}, dp(scrChipR), th.Hover)

@@ -1076,7 +1076,7 @@ func (p *page) freshLine() string {
 	if !p.loaded || p.err != "" || p.loadedAt.IsZero() || p.total == 0 {
 		return ""
 	}
-	line := scrGroup(strconv.Itoa(p.total)) + " symbols"
+	line := pages.Grouped(strconv.Itoa(p.total)) + " symbols"
 	if p.total == 1 {
 		line = "1 symbol"
 	}
