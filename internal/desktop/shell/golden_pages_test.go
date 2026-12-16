@@ -79,7 +79,7 @@ func init() {
 	goldenPoses["screeners"] = goldenScene{config: func(cfg *Config) { cfg.Market = &scrXMarket{} },
 		pose: func(t *testing.T, ts *testShell, s float32) {
 			press(t, ts.w, screenersName)
-			r := ts.scrXWait(t, "MSFT")
+			r := ts.scrXWait(t, "Microsoft Corporation")
 			ts.w.Move(float32(r.Max.X)+120*s, float32(r.Min.Y)+4*s)
 			ts.w.Frame()
 		}}

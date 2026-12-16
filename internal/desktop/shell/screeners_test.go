@@ -189,6 +189,7 @@ func scrXShell(t *testing.T, stateJSON string) (*testShell, *scrXMarket, *[]stri
 }
 
 // scrXWait lays frames out until the overlay shows text: the page's answers come on goroutines of their own.
+// The text is one that only the screener shows, a company's name: the watchlist under the panel has tickers.
 func (ts *testShell) scrXWait(t *testing.T, text string) image.Rectangle {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -222,8 +223,8 @@ func TestTheScreenersButtonOpensTheOverlay(t *testing.T) {
 	if ts.over.rect != image.Rect(640, 0, 1280, 800) {
 		t.Fatalf("the overlay is at %v", ts.over.rect)
 	}
-	ts.scrXWait(t, "AAPL")
-	for _, s := range []string{"Stock Screener", "All stocks", "Symbol", "Price", "NVDA"} {
+	ts.scrXWait(t, "Apple Inc.")
+	for _, s := range []string{"Stock Screener", "All stocks", "Price", "NVIDIA Corporation", "+1.04%"} {
 		if _, ok := findIn(ts.w, ts.over.rect, s); !ok {
 			t.Errorf("the overlay has no %q", s)
 		}
@@ -243,7 +244,7 @@ func TestTheScreenersButtonOpensTheOverlay(t *testing.T) {
 		t.Fatal("the screener's menu has no ETF Screener")
 	}
 	ts.w.Click(centre(r))
-	ts.scrXWait(t, "SPY")
+	ts.scrXWait(t, "SPDR S&P 500 ETF Trust")
 	if q := mk.asked(); q[len(q)-1].Market != "us-etf" || len(*opened) != 0 || ts.over.page != screenersID {
 		t.Errorf("ETF Screener asked %+v and opened %v", q[len(q)-1], *opened)
 	}
@@ -270,7 +271,7 @@ func TestTheScreenersButtonOpensTheOverlay(t *testing.T) {
 	}
 	// Opened again it is the stock screener, as the button's.
 	press(t, ts.w, screenersName)
-	ts.scrXWait(t, "AAPL")
+	ts.scrXWait(t, "Apple Inc.")
 
 	bare := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, bare.Shell, bare.w, bare.data)
@@ -284,7 +285,7 @@ func TestTheScreenersButtonOpensTheOverlay(t *testing.T) {
 func TestAnOverlayRowSetsTheChartsSymbol(t *testing.T) {
 	ts, _, opened := scrXShell(t, "")
 	press(t, ts.w, screenersName)
-	r := ts.scrXWait(t, "MSFT")
+	r := ts.scrXWait(t, "Microsoft Corporation")
 	ts.w.Click(float32(r.Max.X+120), float32(r.Min.Y+4))
 	ts.w.Frame()
 	ts.w.Frame()
@@ -294,7 +295,7 @@ func TestAnOverlayRowSetsTheChartsSymbol(t *testing.T) {
 	if ts.over.page != screenersID || ts.over.rect.Empty() || len(*opened) != 0 {
 		t.Errorf("the panel went, or a page opened: %v", *opened)
 	}
-	ts.scrXWait(t, "MSFT")
+	ts.scrXWait(t, "Microsoft Corporation")
 	if got := ts.scrState().current(); got != "US:MSFT" {
 		t.Errorf("the marked row is %q's", got)
 	}

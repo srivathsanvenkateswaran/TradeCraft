@@ -65,7 +65,7 @@ func TestExitPages(t *testing.T) {
 
 	// The stock screener, two filters, a sort.
 	press(t, ts.w, screenersName)
-	ts.scrXWait(t, "AAPL")
+	ts.scrXWait(t, "Apple Inc.")
 	pick := func(pill, preset string) {
 		t.Helper()
 		press(t, ts.w, pill)
@@ -76,7 +76,7 @@ func TestExitPages(t *testing.T) {
 			t.Fatalf("the %s pill's menu has no %q", pill, preset)
 		}
 		ts.w.Click(centre(r))
-		ts.scrXWait(t, "AAPL")
+		ts.scrXWait(t, "Apple Inc.")
 	}
 	pick("Mkt cap", "Mega")
 	pick("Price", "Above 100")
@@ -125,7 +125,7 @@ func TestExitPages(t *testing.T) {
 	}
 
 	// A row's chart: the active chart's symbol, and the panel stays.
-	r := ts.scrXWait(t, "MSFT")
+	r := ts.scrXWait(t, "Microsoft Corporation")
 	ts.w.Click(float32(r.Max.X+120), float32(r.Min.Y+4))
 	ts.w.Frame()
 	ts.w.Frame()
@@ -179,7 +179,7 @@ func TestExitPages(t *testing.T) {
 		t.Fatalf("the screens changed with the shell: %v", screens())
 	}
 	press(t, ts2.w, screenersName)
-	ts2.scrXWait(t, "AAPL")
+	ts2.scrXWait(t, "Apple Inc.")
 	press(t, ts2.w, "All stocks")
 	ts2.w.Frame()
 	ts2.w.Frame()
@@ -189,7 +189,7 @@ func TestExitPages(t *testing.T) {
 	}
 	ts2.w.Click(centre(r))
 	ts2.scrXWait(t, "Large and dear")
-	ts2.scrXWait(t, "AAPL")
+	ts2.scrXWait(t, "Apple Inc.")
 	if q := mk2.asked(); len(q[len(q)-1].Filters) != 2 || q[len(q)-1].Sort != "change" || !q[len(q)-1].Desc {
 		t.Errorf("the saved screen asked %+v", q[len(q)-1])
 	}
