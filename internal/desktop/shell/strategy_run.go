@@ -61,6 +61,12 @@ type runKey struct {
 	forming         series.Candle // the bar that forms at the cut, with its values so far
 }
 
+// sameReport is whether a run for k and one for o make the same report but for the bars a live chart adds
+// at a close: the same strategy, settings, symbol, interval and replay cut.
+func (k runKey) sameReport(o runKey) bool {
+	return k.uid == o.uid && k.id == o.id && k.params == o.params && k.symbol == o.symbol && k.tf == o.tf && k.replay == o.replay && k.end == o.end
+}
+
 // strategySlot is what a chart keeps of its strategy.
 type strategySlot struct {
 	runs loader.Loader[*strategyRun]

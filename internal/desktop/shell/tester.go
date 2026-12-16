@@ -67,6 +67,8 @@ const (
 	buyHoldName        = "Buy & hold"
 	binsTitle          = "P&L distribution, % per trade"
 	testerRunning      = "Running the strategy…"
+	// (P) TradingView dims its report while it recalculates; its words weren't seen.
+	testerRecalculating = "Recalculating…"
 )
 
 func init() {
@@ -104,6 +106,10 @@ type testerTab struct {
 
 	quantRun    kit.Button
 	quantScroll kit.List
+
+	// recalculating is whether the report shown is waiting for a run for other settings, another strategy or
+	// a moved replay cut, as of the last frame.
+	recalculating bool
 }
 
 // testerChoice is a row of the head's menu.
@@ -231,8 +237,11 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 		put(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, span, kit.Body, th.Muted) })
 	}
 	put(func(gtx layout.Context) layout.Dimensions { return t.hold.Layout(gtx, th) })
-	if st.runs.Pending() != "" && run != nil {
-		put(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, "Updating…", kit.Body, th.Muted) })
+	t.recalculating = run != nil && !run.key.sameReport(st.want)
+	if t.recalculating {
+		put(func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, testerRecalculating, kit.Body, th.Muted)
+		})
 	}
 	// At the right: the export, and the PTQ check when the binary has PTQ.
 	right := size.X - dp(testerPad)
@@ -295,6 +304,11 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 			s.layoutTradesAnalysis(bgtx)
 		case tabTrades:
 			s.layoutTrades(bgtx)
+		}
+		// The old report dimmed while it waits for other settings or another strategy; not for a replay's
+		// step, which would have it blink at each one.
+		if t.recalculating && (run.key.uid != st.want.uid || run.key.id != st.want.id || run.key.params != st.want.params) {
+			kit.Fill(gtx, image.Rectangle{Max: body.Size()}, 0, color.NRGBA{R: th.Bg.R, G: th.Bg.G, B: th.Bg.B, A: 0x99})
 		}
 	}
 	return layout.Dimensions{Size: size}

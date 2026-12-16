@@ -470,3 +470,41 @@ func TestTheStrategyMenuFollowsSavedStrategiesOfTheSameLength(t *testing.T) {
 		t.Fatalf("after AAAA was replaced by BBBB, of the same length, the menu is %q", m)
 	}
 }
+
+// While a run for new settings is in flight the tester says so over the report it still shows, which is
+// dimmed, as TradingView's is while it recalculates; the new report takes its place without the cue.
+func TestTheTesterSaysItRecalculates(t *testing.T) {
+	ts := testerShell(t, nil)
+	if ts.tester.recalculating {
+		t.Fatal("the tester says it recalculates with its report in")
+	}
+	if _, ok := ts.w.Find(testerRecalculating); ok {
+		t.Fatal("the cue is on screen with the report in")
+	}
+	old := ts.testerRun()
+	gate := make(chan struct{})
+	strategyGate = gate
+	t.Cleanup(func() { strategyGate = nil })
+	ind, _ := ts.strategyStudy()
+	strat := old.Strategy.Clone()
+	strat.Set("feePct", 0.3)
+	ts.setStrategy(*ind.UID, strategyName(ind), strat)
+	ts.w.Frame()
+	ts.w.Frame()
+	if ts.testerRun() != old {
+		t.Fatal("the report went before its new run ended")
+	}
+	r, ok := ts.w.Find(testerRecalculating)
+	if !ts.tester.recalculating || !ok || !r.In(ts.regions.panel) {
+		t.Errorf("while the run is in flight the tester's cue is %v at %v (found %v)", ts.tester.recalculating, r, ok)
+	}
+	close(gate)
+	strategyGate = nil
+	waitForStrategy(t, ts)
+	if ts.testerRun() == old || ts.tester.recalculating {
+		t.Error("after the run the report is the old one, or the tester still says it recalculates")
+	}
+	if _, ok := ts.w.Find(testerRecalculating); ok {
+		t.Error("the cue is on screen after the run")
+	}
+}
