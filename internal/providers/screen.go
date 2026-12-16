@@ -32,8 +32,9 @@ import (
 type DailyStore interface {
 	// Daily is symbol's stored daily bars, the oldest first; none when the store has none.
 	Daily(symbol string) []series.Candle
-	// Want queues symbol for the background filler; reason is "screener".
-	Want(symbol, reason string)
+	// Want queues symbol for the background filler; reason is "screener". ctx is the screen's request: only
+	// the host's are worked for (ForHost).
+	Want(ctx context.Context, symbol, reason string)
 }
 
 var dailyStore atomic.Pointer[DailyStore]
@@ -540,7 +541,7 @@ func clearTechnicals() {
 
 // technicalsOf is symbol's technical columns from s's daily bars, kept a while; nil when s has none, and then
 // symbol is queued for the filler.
-func technicalsOf(s DailyStore, symbol string) map[string]float64 {
+func technicalsOf(ctx context.Context, s DailyStore, symbol string) map[string]float64 {
 	technicals.Lock()
 	t, ok := technicals.by[symbol]
 	technicals.Unlock()
@@ -551,7 +552,7 @@ func technicalsOf(s DailyStore, symbol string) map[string]float64 {
 	if bars := s.Daily(symbol); len(bars) >= 2 {
 		values = Technicals(bars)
 	} else {
-		s.Want(symbol, "screener")
+		s.Want(ctx, symbol, "screener")
 	}
 	technicals.Lock()
 	technicals.by[symbol] = technicalsAt{values, time.Now()}
@@ -603,7 +604,7 @@ func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error
 	for i, r := range u.rows {
 		rows[i] = r
 		if needTech {
-			tech := technicalsOf(store, r.Symbol)
+			tech := technicalsOf(ctx, store, r.Symbol)
 			if tech == nil {
 				lacking++
 				continue
@@ -621,7 +622,7 @@ func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error
 
 	page := market.ScreenPage{Columns: []market.Column{}, Rows: []market.ScreenRow{}, Fresh: u.fresh, Missing: u.missing}
 	for _, f := range q.Filters {
-		keep, err := filterOf(f, available, store)
+		keep, err := filterOf(ctx, f, available, store)
 		if err != nil {
 			return market.ScreenPage{}, err
 		}
@@ -676,9 +677,9 @@ func Screen(ctx context.Context, q market.ScreenQuery) (market.ScreenPage, error
 }
 
 // filterOf is what a filter keeps.
-func filterOf(f market.ScreenFilter, available []string, store DailyStore) (func(market.ScreenRow) bool, error) {
+func filterOf(ctx context.Context, f market.ScreenFilter, available []string, store DailyStore) (func(market.ScreenRow) bool, error) {
 	if len(f.Rules) > 0 {
-		return customCondition(f.Rules, store)
+		return customCondition(ctx, f.Rules, store)
 	}
 	if !slices.Contains(available, f.Column) {
 		return nil, statusError(400, "This market has no column "+strconv.Quote(f.Column))
@@ -727,7 +728,7 @@ const (
 
 // customCondition is our "Custom condition" pill: the rule builder's { indicators, rules }, as /api/scan takes
 // them, true at a symbol's last stored daily bar.
-func customCondition(raw json.RawMessage, store DailyStore) (func(market.ScreenRow) bool, error) {
+func customCondition(ctx context.Context, raw json.RawMessage, store DailyStore) (func(market.ScreenRow) bool, error) {
 	body, err := backtest.Decode(raw)
 	if err != nil {
 		return nil, statusError(400, "The custom condition isn't JSON")
@@ -766,7 +767,7 @@ func customCondition(raw json.RawMessage, store DailyStore) (func(market.ScreenR
 		}
 		bars := store.Daily(r.Symbol)
 		if len(bars) == 0 {
-			store.Want(r.Symbol, "screener")
+			store.Want(ctx, r.Symbol, "screener")
 			return false
 		}
 		build := backtest.ConditionFn(bars, indicators, backtest.On(r.Symbol, "1D"))

@@ -3,6 +3,7 @@ package barstore
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -133,4 +134,43 @@ func visionBar(row []string) (c series.Candle, err error) {
 		}
 	}
 	return c, nil
+}
+
+// visionURL is where Binance Vision keeps its monthly spot klines.
+const visionURL = "https://data.binance.vision/data/spot/monthly/klines/"
+
+// Vision fetches one month of Binance's spot klines from data.binance.vision into the store, under
+// VisionSource and symbol ("BTCUSDT"). get fetches a URL; the caller's waits on its limiter and keeps the
+// request gentle. Only a month that is over has a file. Nothing of a file is kept unless it has its checksum
+// and every row is a bar of that month.
+func Vision(ctx context.Context, s *Store, get func(ctx context.Context, url string) ([]byte, error), symbol, interval string, month time.Time) error {
+	name, err := VisionFile(symbol, interval, month)
+	if err != nil {
+		return err
+	}
+	y, m, _ := month.UTC().Date()
+	month = time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+	if month.AddDate(0, 1, 0).Unix() > s.now().Unix() {
+		return fmt.Errorf("Binance Vision has no file of %s yet: the month isn't over", month.Format("January 2006"))
+	}
+	// The ticket comes before the download, so that a Forget meanwhile refuses what was on its way.
+	found, err := s.Read(Key{VisionSource, symbol, interval}, 0, 0)
+	if err != nil {
+		return err
+	}
+	u := visionURL + symbol + "/" + visionInterval[interval] + "/" + name
+	zipped, err := get(ctx, u)
+	if err != nil {
+		return fmt.Errorf("Binance Vision's %s: %w", name, err)
+	}
+	sum, err := get(ctx, u+".CHECKSUM")
+	if err != nil {
+		return fmt.Errorf("Binance Vision's checksum of %s: %w", name, err)
+	}
+	bars, err := ParseVision(zipped, sum, symbol, interval, month)
+	if err != nil {
+		return err
+	}
+	f := series.Freshness{Kind: series.EndOfDay, Source: "Binance Vision"}
+	return s.KeepVisionMonth(symbol, interval, month, bars, f, found.Ticket)
 }

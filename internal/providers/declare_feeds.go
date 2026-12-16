@@ -161,7 +161,7 @@ func oandaBars(a barsAsk) []link {
 	case "FX":
 		return fxChain(a.ctx, t, a.tf, a.limit, a.end)
 	case "OANDA":
-		return []link{{name: "OANDA", fn: func() ([]series.Candle, error) {
+		return []link{{name: "OANDA", store: oandaStore(t), fn: func() ([]series.Candle, error) {
 			return oandaCandles(a.ctx, t, a.tf, a.limit, a.end)
 		}}}
 	}

@@ -50,6 +50,7 @@ func onlineLocal(t *testing.T) (*Local, *atomic.Int32) {
 	t.Cleanup(func() {
 		httpx.Client.Transport, httpx.Offline, store.DataDir = oldRT, oldOffline, oldDir
 		providers.SetLimiter(oldLimiter)
+		providers.SetStore(nil)
 		httpx.Shared = httpx.NewCache(400)
 	})
 	paths := testPaths()
@@ -138,5 +139,51 @@ func TestLocalSkipsTheWriteWhenAnAppHoldsTheLock(t *testing.T) {
 	}
 	if n := usageCount(t, l.Paths.DataDir, "coinbase"); n != 2 {
 		t.Fatalf("usage.json counts %d, want 2", n)
+	}
+}
+
+// barsKept is whether the data folder's bar store has Coinbase's daily bars of BTC-USD.
+func barsKept(t *testing.T, dir string) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, "cache", "bars", "coinbase", "BTC-USD", "1D"))
+	return err == nil
+}
+
+func TestTheCLIKeepsBarsUnderTheLock(t *testing.T) {
+	l, _ := onlineLocal(t)
+	if _, err := l.Candles(context.Background(), "COINBASE:BTC-USD", "1D", 10); err != nil {
+		t.Fatal(err)
+	}
+	if !barsKept(t, l.Paths.DataDir) {
+		t.Fatal("the bars the command fetched weren't kept")
+	}
+	if w, err := instance.TryAcquire(l.Paths.DataDir); err != nil {
+		t.Fatalf("the lock wasn't released: %v", err)
+	} else {
+		w.Release()
+	}
+}
+
+func TestTheCLIKeepsBarsInMemoryWithoutTheLock(t *testing.T) {
+	l, _ := onlineLocal(t)
+	w, err := instance.Acquire(l.Paths.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Candles(context.Background(), "COINBASE:BTC-USD", "1D", 10); err != nil {
+		t.Fatal(err)
+	}
+	// This test holds the lock as an app would, so the process "holds" it too: what counts is that the
+	// command itself didn't write while another Writer had the folder.
+	w.Release()
+	if barsKept(t, l.Paths.DataDir) {
+		t.Fatal("the command wrote the bar store while another process held the lock")
+	}
+	// The next command, with the lock free, keeps what this process fetched.
+	if _, err := l.Candles(context.Background(), "COINBASE:BTC-USD", "1D", 11); err != nil {
+		t.Fatal(err)
+	}
+	if !barsKept(t, l.Paths.DataDir) {
+		t.Fatal("the bars held in memory weren't kept once the lock was free")
 	}
 }

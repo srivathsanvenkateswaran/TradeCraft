@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 
 	"tradecraft/internal/desktop/shell"
@@ -115,4 +116,34 @@ type noNetwork struct{}
 
 func (noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("no network in tests")
+}
+
+type wantList struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (w *wantList) Want(symbol, reason string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.list = append(w.list, symbol+" "+reason)
+}
+
+// The desktop app is the host: its charts of US stocks are filled in the background, as the host's pages are.
+func TestADesktopChartIsWantedForTheFill(t *testing.T) {
+	httpx.Offline = true
+	oldDir := providers.FixtureDir
+	providers.FixtureDir = filepath.Join("..", "..", "quant-terminal", "test", "fixtures")
+	t.Cleanup(func() { httpx.Offline, providers.FixtureDir = false, oldDir })
+	w := &wantList{}
+	providers.SetFiller(w)
+	defer providers.SetFiller(nil)
+	if _, err := (&providerData{}).Candles(context.Background(), "US:AAPL", "1D", 100); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.list) != 1 || w.list[0] != "AAPL chart" {
+		t.Fatalf("wanted %v", w.list)
+	}
 }

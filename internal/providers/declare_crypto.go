@@ -28,7 +28,7 @@ func init() {
 				return nil
 			}
 			pair := strings.TrimSuffix(a.s.Ticker, ".P")
-			return []link{{name: "Binance futures", fn: func() ([]series.Candle, error) {
+			return []link{{name: "Binance futures", store: &storeLink{source: "binance-futures", symbol: pair, natives: binanceNative[1:], want: wantPlus}, fn: func() ([]series.Candle, error) {
 				return binanceCandles(a.ctx, pair, a.tf, a.limit, true, a.end)
 			}}}
 		},
@@ -48,12 +48,13 @@ func init() {
 		bars: func(a barsAsk) []link {
 			pair := strings.TrimSuffix(a.s.Ticker, ".P")
 			fn := func() ([]series.Candle, error) { return bybitCandles(a.ctx, pair, a.tf, a.limit, a.end) }
+			kept := &storeLink{source: "bybit", symbol: pair, natives: bybitOrder, want: wantPlus}
 			switch a.s.Exchange {
 			case "BINANCE":
 				// Another exchange's perpetual: its own prices and history.
-				return []link{{name: "Bybit", fn: fn, standIn: true, instrument: pair + " perpetual"}}
+				return []link{{name: "Bybit", fn: fn, standIn: true, instrument: pair + " perpetual", store: kept}}
 			case "BYBIT":
-				return []link{{name: "Bybit", fn: fn}}
+				return []link{{name: "Bybit", fn: fn, store: kept}}
 			}
 			return nil
 		},
@@ -127,7 +128,7 @@ func coinbaseBars(a barsAsk) []link {
 	t := a.s.Ticker
 	switch {
 	case a.class == Crypto && a.s.Exchange == "COINBASE":
-		return []link{{name: "Coinbase", fn: func() ([]series.Candle, error) {
+		return []link{{name: "Coinbase", store: coinbaseStore(t), fn: func() ([]series.Candle, error) {
 			return coinbaseCandles(a.ctx, t, a.tf, a.limit, a.end)
 		}}}
 	case a.class == Crypto && a.s.Exchange == "BINANCE":
@@ -135,12 +136,12 @@ func coinbaseBars(a barsAsk) []link {
 		if !usdQuoted(quote) {
 			return nil
 		}
-		return []link{{name: "Coinbase", standIn: true, instrument: base + "-USD", fn: func() ([]series.Candle, error) {
+		return []link{{name: "Coinbase", standIn: true, instrument: base + "-USD", store: coinbaseStore(base + "-USD"), fn: func() ([]series.Candle, error) {
 			return coinbaseCandles(a.ctx, base+"-USD", a.tf, a.limit, a.end)
 		}}}
 	case a.class == Forex && a.s.Exchange == "FX":
 		if m, ok := metals[t]; ok && m.token != "" {
-			return []link{{name: "Coinbase", standIn: true, instrument: m.token + "-USD", fn: func() ([]series.Candle, error) {
+			return []link{{name: "Coinbase", standIn: true, instrument: m.token + "-USD", store: coinbaseStore(m.token + "-USD"), fn: func() ([]series.Candle, error) {
 				return coinbaseCandles(a.ctx, m.token+"-USD", a.tf, a.limit, a.end)
 			}}}
 		}
