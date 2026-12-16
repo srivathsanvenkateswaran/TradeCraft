@@ -142,7 +142,7 @@ ok "a browser paired with the ordinary code isn't the host and gets no host code
 # A new host code, beside the server.
 out=$(dc exec -T tradecraft tradecraft-server pairing host-code) || fail "pairing host-code: $out"
 fresh=$(sed -n 's/^Host code: \([2-9A-Z]\{4\}-[2-9A-Z]\{4\}-[2-9A-Z]\{4\}-[2-9A-Z]\{4\}\) .*/\1/p' <<<"$out")
-[ -n "$fresh" ] && [ "$fresh" != "$hostcode" ] || fail "pairing host-code printed: $out"
+if [ -z "$fresh" ] || [ "$fresh" = "$hostcode" ]; then fail "pairing host-code printed: $out"; fi
 codes | grep -q "is the new host code" || fail "the new host code isn't in the log"
 ok "docker exec … tradecraft-server pairing host-code gives a new host code"
 
