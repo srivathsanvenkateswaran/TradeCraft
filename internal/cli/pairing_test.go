@@ -203,7 +203,7 @@ func hostPairingApp(t *testing.T) (ts *httptest.Server, dir string, srv *server.
 	return ts, dir, srv
 }
 
-var hostCodeLine = regexp.MustCompile(`Host code: ([2-9A-Z]{4}-[2-9A-Z]{4}) \(until \d\d:\d\d\)`)
+var hostCodeLine = regexp.MustCompile(`Host code: ([2-9A-Z]{4}(?:-[2-9A-Z]{4}){3}) \(until \d\d:\d\d\)`)
 
 // pairing host-code prints the host code, on the host only, and says why there is none without -host-pairing.
 func TestPairingHostCode(t *testing.T) {

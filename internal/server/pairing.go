@@ -36,8 +36,9 @@ import (
 // from the bridge's gateway, as other containers and machines may too, so no address can stand for the
 // host. The browser that types the host code is paired as the host, and may do what only the host may. The
 // host code is shown only where the host's owner sees it (the server's terminal or log, the host's /pair
-// page, `tradecraft-server pairing host-code` on the host), lasts pairCodeLife, pairs one browser, and its
-// wrong guesses count with the ordinary code's.
+// page, `tradecraft-server pairing host-code` on the host), lasts pairCodeLife and pairs one browser. It is
+// 16 symbols, about 79 bits, so the pauses after wrong codes, which guard the ordinary code, don't apply to
+// it: they would let anyone who reaches the port keep the owner from becoming the host.
 const (
 	pairCodeLife  = 15 * time.Minute
 	pairTries     = 5                // wrong codes from one address (an IPv6 /64) before it is paused
@@ -146,7 +147,7 @@ func (p *Pairing) newCode() {
 	}
 }
 
-// makeCode is a new random code, "ABCD-EFGH".
+// makeCode is a new random code, "ABCD-EFGH". A host code is two of them.
 func makeCode() string {
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -182,7 +183,7 @@ func (p *Pairing) hostCodeNow() (string, time.Time) {
 
 // newHostCode replaces the host code and shows the new one. p.mu is held.
 func (p *Pairing) newHostCode() {
-	p.hostCode = makeCode()
+	p.hostCode = makeCode() + "-" + makeCode()
 	p.hostUntil = p.now().Add(pairCodeLife)
 	if p.showHost != nil {
 		p.showHost(p.hostCode, p.hostUntil)
@@ -418,17 +419,19 @@ func (p *Pairing) try(typed, address, name string) (token string, status int, re
 	defer p.mu.Unlock()
 	now := p.now()
 	key := limitKey(address)
-	if until := p.paused[key]; now.Before(until) {
-		return "", 429, until.Sub(now)
-	}
-	if now.Before(p.allUntil) {
-		return "", 429, p.allUntil.Sub(now)
-	}
+	// The host code is long enough (about 79 bits) that guessing it needs no limit, so it is compared before
+	// the pauses: wrong codes from others can't keep the host's owner out.
 	typed = normalizeCode(typed)
-	right := p.code != "" && now.Before(p.until) &&
-		subtle.ConstantTimeCompare([]byte(typed), []byte(normalizeCode(p.code))) == 1
 	asHost := p.hostOn && p.hostCode != "" && now.Before(p.hostUntil) &&
 		subtle.ConstantTimeCompare([]byte(typed), []byte(normalizeCode(p.hostCode))) == 1
+	if until := p.paused[key]; now.Before(until) && !asHost {
+		return "", 429, until.Sub(now)
+	}
+	if now.Before(p.allUntil) && !asHost {
+		return "", 429, p.allUntil.Sub(now)
+	}
+	right := !asHost && p.code != "" && now.Before(p.until) &&
+		subtle.ConstantTimeCompare([]byte(typed), []byte(normalizeCode(p.code))) == 1
 	if !right && !asHost {
 		p.wrongCode(key, now) // the next try is refused when this one was one too many
 		return "", 403, 0
@@ -488,9 +491,6 @@ func (p *Pairing) wrongCode(key string, now time.Time) {
 		log.Printf("%d wrong pairing codes in %v: pairing is paused until %s, and the code is replaced",
 			pairTriesAll, pairWindow, p.allUntil.Format("15:04"))
 		p.newCode()
-		if p.hostCode != "" && now.Before(p.hostUntil) { // the guesses may have been at it
-			p.newHostCode()
-		}
 	}
 }
 

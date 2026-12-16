@@ -387,7 +387,7 @@ func TestLoopbackServerPrintsNoCode(t *testing.T) {
 	}
 }
 
-var hostLine = regexp.MustCompile(`Host:\s+open (http://localhost:\d+/pair) on this computer and type ([2-9A-Z]{4}-[2-9A-Z]{4})`)
+var hostLine = regexp.MustCompile(`Host:\s+open (http://localhost:\d+/pair) on this computer and type ([2-9A-Z]{4}(?:-[2-9A-Z]{4}){3})`)
 
 // sub runs the binary's subcommand on dir, as docker exec runs it beside the server.
 func sub(t *testing.T, dir string, args ...string) (string, int) {

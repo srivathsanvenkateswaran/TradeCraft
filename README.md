@@ -633,14 +633,14 @@ A home machine is the better place: a cloud server's address is often refused or
 Only the host may enter keys, change custom indicators, pair and revoke browsers and stop the server, and the host is a browser on the same computer that opens `http://localhost:3777`. A browser that can't, because the server runs in a container or a VM, or you reach the computer over a remote desktop that has its own network, can become the host with the host code. Start the server with `-host-pairing` (or `TC_HOST_PAIRING=1`; the Docker image and the systemd unit have it on) and it prints, under the pairing code:
 
 ```
-  Host:  open http://localhost:3777/pair on this computer and type ABCD-EFGH  (until 14:05)
+  Host:  open http://localhost:3777/pair on this computer and type ABCD-EFGH-JKMN-PQRS  (until 14:05)
          It pairs that browser as this computer's own: keys, indicators, pairing others.
 ```
 
 The browser that types it on `/pair` is paired as the host, wherever it connects from. No address counts as the host: in Docker the host's browser, other containers and, with the port open to the network, other machines all arrive from Docker's gateway, so only the code tells them apart. The host code:
 
 - is printed in the server's terminal or log, shown on the host's own `/pair` page, and printed by `tradecraft-server pairing host-code` run on the host (in Docker, `docker exec`), and nowhere else;
-- pairs one browser and lasts 15 minutes. Wrong codes count with the ordinary code's: five from one address pause that address, twenty from anywhere pause pairing and replace the codes;
+- pairs one browser and lasts 15 minutes. It is 16 characters, too many to guess, so the pauses after wrong codes don't stop it: someone who keeps typing wrong codes can hold up the ordinary code, but not you;
 - is printed at start while no host browser is paired: at the first start, and after every host browser was revoked or went 90 days unseen. A new one comes from `tradecraft-server pairing host-code`, the Make a host code button on the host's `/pair` page, or a restart.
 
 A host browser is marked Host in the list of paired browsers, and revoking it there, or with `tradecraft-server pairing revoke <id>`, ends its rights at once, open pages included. It stays the host after a restart with `-host-pairing`; without `-host-pairing` it is an ordinary paired browser. Whoever reads the server's log can make themselves the host, so keep the log to yourself.

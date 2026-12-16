@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,7 +54,7 @@ var (
 func hostCode(t *testing.T, s *Server) string {
 	t.Helper()
 	c, until := s.Pairing().HostCode()
-	if len(c) != 9 || c[4] != '-' || !until.After(time.Now()) || until.After(time.Now().Add(pairCodeLife+time.Minute)) {
+	if len(c) != 19 || c[4] != '-' || c[9] != '-' || c[14] != '-' || !until.After(time.Now()) || until.After(time.Now().Add(pairCodeLife+time.Minute)) {
 		t.Fatalf("the host code is %q until %v", c, until)
 	}
 	return c
@@ -215,45 +216,55 @@ func TestNoAddressIsTheHost(t *testing.T) {
 	}
 }
 
-// Wrong codes count the same whichever code was meant: one address is paused after pairTries, and then
-// neither code gets it in; wrong codes from everywhere pause both and replace both.
-func TestWrongHostCodesCountWithTheOthers(t *testing.T) {
+// The host code is long enough that guessing it needs no limit, so wrong codes, which pause the ordinary
+// code, can't keep the host's owner out: a right host code gets through a pause of its address and a pause
+// of everyone, and isn't replaced by one. Wrong guesses at it still count against the ordinary code.
+func TestWrongCodesDontLockTheHostCodeOut(t *testing.T) {
 	s, shown := hostPairingServer(t)
 	hc := hostCode(t, s)
-	b := bridge
+	// Docker Desktop: everyone arrives from the gateway, the owner too.
+	guesser := desktop
 	for i := range pairTries {
-		if w := b.pair(s, "AAAA-AAAA", "/"); w.Code != 403 {
+		if w := guesser.pair(s, "AAAA-AAAA-AAAA-AAAA", "/"); w.Code != 403 {
 			t.Fatalf("wrong code %d: %d", i+1, w.Code)
 		}
 	}
-	for _, c := range []string{hc, code(t, s)} {
-		if w := b.pair(s, c, "/"); w.Code != 429 || len(b.cookies) != 0 {
-			t.Fatalf("a right code during the pause: %d", w.Code)
-		}
+	if w := guesser.pair(s, code(t, s), "/"); w.Code != 429 || len(guesser.cookies) != 0 {
+		t.Fatalf("the ordinary code during the address's pause: %d", w.Code)
+	}
+	owner := desktop
+	if w := owner.pair(s, hc, "/"); w.Code != 303 || !isHost(s, owner) {
+		t.Fatalf("the host code during the address's pause: %d", w.Code)
 	}
 	// From everywhere.
 	s, shown = hostPairingServer(t)
 	hc = hostCode(t, s)
-	ordinary := code(t, s)
 	pauseAll(s)
-	l := laptop
-	if w := l.pair(s, hc, "/"); w.Code != 429 {
+	p := phone
+	if w := p.pair(s, code(t, s), "/"); w.Code != 429 {
+		t.Errorf("the ordinary code while pairing is paused: %d", w.Code)
+	}
+	if len(*shown) != 1 {
+		t.Errorf("the pause replaced the host code: shown %v", *shown)
+	}
+	b := bridge
+	if w := b.pair(s, hc, "/"); w.Code != 303 || !isHost(s, b) {
 		t.Errorf("the host code while pairing is paused: %d", w.Code)
 	}
-	s.Pairing().now = func() time.Time { return time.Now().Add(pairPause + time.Minute) }
-	if w := l.pair(s, hc, "/"); w.Code != 403 {
-		t.Errorf("the old host code after the pause: %d", w.Code)
+}
+
+// A host code is 16 symbols, about 79 bits.
+func TestTheHostCodeIsLong(t *testing.T) {
+	s, _ := hostPairingServer(t)
+	c := hostCode(t, s)
+	if len(normalizeCode(c)) != 16 || strings.Count(c, "-") != 3 {
+		t.Errorf("the host code is %q", c)
 	}
-	if w := l.pair(s, ordinary, "/"); w.Code != 403 {
-		t.Errorf("the old code after the pause: %d", w.Code)
-	}
-	// The new host code was shown to the host, and works.
-	if len(*shown) != 2 || (*shown)[1] == hc {
-		t.Fatalf("host codes shown %v", *shown)
-	}
-	p := phone
-	if w := p.pair(s, (*shown)[1], "/"); w.Code != 303 || !isHost(s, p) {
-		t.Errorf("the replaced host code: %d", w.Code)
+	// The pairing form takes it whole.
+	page := bridge.do(s, "GET", "/pair", "").Body.String()
+	m := regexp.MustCompile(`maxlength="(\d+)"`).FindStringSubmatch(page)
+	if m == nil || len(m[1]) == 0 || atoi(m[1]) < len(c) {
+		t.Errorf("the form's field takes %v characters, the host code has %d", m, len(c))
 	}
 }
 
@@ -381,7 +392,7 @@ func TestAFreshHostCodeOnlyFromTheHost(t *testing.T) {
 		Code  string    `json:"code"`
 		Until time.Time `json:"until"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &got) != nil || w.Code != 200 || len(got.Code) != 9 || got.Until.IsZero() {
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil || w.Code != 200 || len(got.Code) != 19 || got.Until.IsZero() {
 		t.Fatalf("the host asks: %d %s", w.Code, w.Body)
 	}
 	if len(*shown) != 1 || (*shown)[0] != got.Code {
@@ -468,3 +479,5 @@ func TestTheHostCodeIsLoggedByDefault(t *testing.T) {
 		t.Errorf("logged %q", logged.String())
 	}
 }
+
+func atoi(s string) int { n, _ := strconv.Atoi(s); return n }

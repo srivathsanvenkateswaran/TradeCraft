@@ -172,7 +172,7 @@ h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 <form method="post" action="/pair">
 <input type="hidden" name="next" value="{{.Next}}">
 <label for="code">Pairing code</label>
-<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16" placeholder="XXXX-XXXX" required autofocus>
+<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX" required autofocus>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <button class="wide" type="submit">Pair</button>
 </form>
