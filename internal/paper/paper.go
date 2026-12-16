@@ -143,6 +143,21 @@ func (a *Account) Reset(initial float64) {
 	*a = *f
 }
 
+// RevKey is the account's field with its revision: the live engine counts each change it writes, so that
+// a copy can be told older or newer than another. It is kept with the fields this model doesn't know.
+const RevKey = "rev"
+
+// Rev is a's revision, 0 for an account that has none (one no engine wrote, or today's browser's).
+func (a *Account) Rev() uint64 {
+	var rev uint64
+	if raw, ok := a.Extra[RevKey]; ok {
+		if json.Unmarshal(raw, &rev) != nil {
+			return 0
+		}
+	}
+	return rev
+}
+
 // Clone is a copy of a that shares nothing with it.
 func (a *Account) Clone() *Account {
 	c := *a

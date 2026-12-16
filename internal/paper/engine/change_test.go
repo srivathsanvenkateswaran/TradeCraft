@@ -83,3 +83,34 @@ func TestSetCommission(t *testing.T) {
 		t.Errorf("no commission: %+v, %v", a.Commission, err)
 	}
 }
+
+// Every change the engine writes goes up a revision, which a copy of the account carries, so that a window
+// can tell an older answer from a newer one; a retry that changes nothing keeps it.
+func TestEveryChangeGoesUpARevision(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	if a := r.e.Account(); a.Rev() != 0 {
+		rev := a.Rev()
+		t.Fatalf("a fresh account is at revision %d", rev)
+	}
+	o := paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(95), Qty: 1, CID: "tc-one"}
+	a, err := r.e.Place(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := r.saved(t); a.Rev() != 1 || saved.Rev() != 1 {
+		t.Errorf("after one change the answer is at %d and the file at %d, want 1", a.Rev(), saved.Rev())
+	}
+	if a, _ = r.e.Place(o); a.Rev() != 1 {
+		t.Errorf("a retry moved the revision to %d", a.Rev())
+	}
+	if a, _ = r.e.Cancel(a.Orders[0].ID); a.Rev() != 2 {
+		t.Errorf("a cancel left the revision at %d, want 2", a.Rev())
+	}
+	if a, _ = r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(90), Qty: 1}); a.Rev() != 3 {
+		t.Errorf("a second order left the revision at %d, want 3", a.Rev())
+	}
+	if a, _ = r.e.Reset(0); a.Rev() != 4 {
+		t.Errorf("a reset left the revision at %d, want 4", a.Rev())
+	}
+}

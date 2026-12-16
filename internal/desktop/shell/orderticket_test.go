@@ -262,7 +262,7 @@ func TestAModifySendsModify(t *testing.T) {
 	ft := twoPositions(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
 	o := ts.orderRows()[0]
-	ts.openTicketOn(o)
+	ts.openTicketOn(o, false)
 	ts.w.Frame()
 	tk := &ts.tradingOf().ticket
 	if tk.modify != o.ID || tk.side != paper.Sell || tk.price.Text() != ts.priceText(btc, 150) || tk.qty.Text() != "1" || tk.submit.Label != "Modify order" {

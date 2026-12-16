@@ -186,7 +186,7 @@ func (s *Shell) liveAccountView() accountView {
 		close:   func(sym string) { s.closePosition(sym, 0) },
 		reverse: s.reversePosition,
 		cancel:  s.cancelOrder,
-		modify:  func(o paper.Order) { s.openTicketOn(o) },
+		modify:  func(o paper.Order) { s.openTicketOn(o, false) },
 	}
 }
 

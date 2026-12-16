@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"strings"
+
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/paper"
 )
@@ -13,6 +15,10 @@ import (
 
 // buySellOwner is the chart's owner name of the buttons.
 const buySellOwner = "trading"
+
+// buySellPre starts the buttons' ids, so that trading takes the clicks on its own buttons from the chart and
+// leaves other owners' to them.
+const buySellPre = buySellOwner + ":"
 
 // buySell is what the shell keeps of the buttons it gave the charts.
 type buySell struct {
@@ -49,8 +55,8 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
 	return []chart.LegendButton{
-		{ID: "sell", Text: "Sell", Sub: text, Fill: s.th.Down},
-		{ID: "buy", Text: "Buy", Sub: text, Fill: s.th.Up},
+		{ID: buySellPre + "sell", Text: "Sell", Sub: text, Fill: s.th.Down},
+		{ID: buySellPre + "buy", Text: "Buy", Sub: text, Fill: s.th.Up},
 	}
 }
 
@@ -77,10 +83,10 @@ func (s *Shell) buySellFrame() {
 	}
 }
 
-// buySellEvent is a click on a button of the chart the shell works on.
+// buySellEvent is a click on a button of the chart the shell works on: its id, with or without buySellPre.
 func (s *Shell) buySellEvent(id string) {
 	side := paper.Buy
-	switch id {
+	switch strings.TrimPrefix(id, buySellPre) {
 	case "sell":
 		side = paper.Sell
 	case "buy":
@@ -91,18 +97,17 @@ func (s *Shell) buySellEvent(id string) {
 }
 
 // tradeNow is what a direct entry does (Buy, Sell, a menu's order row, a key): the ticket filled in, or,
-// with One-click trading, the order placed at once for the ticket's quantity (1 at the start).
+// with One-click trading, the order placed at once for the ticket's quantity (1 at the start). A price is
+// rounded to the decimals the chart writes it in, as the row or the key showed it.
 func (s *Shell) tradeNow(symbol string, side paper.Side, typ paper.OrderType, price float64) {
+	if typ != paper.Market {
+		price = s.directPrice(symbol, price)
+	}
 	if !s.tradingSettings().oneClick {
 		s.openTicket(symbol, side, typ, price, "")
 		return
 	}
-	tk := &s.tradingOf().ticket
-	qty, ok := ticketNumber(&tk.qty)
-	if !ok || !(qty > 0) {
-		qty = 1
-	}
-	o := paper.Order{Symbol: symbol, Side: side, Type: typ, Qty: qty}
+	o := paper.Order{Symbol: symbol, Side: side, Type: typ, Qty: s.oneClickQty()}
 	if typ != paper.Market {
 		o.Price = &price
 	}
@@ -111,4 +116,18 @@ func (s *Shell) tradeNow(symbol string, side paper.Side, typ paper.OrderType, pr
 		return
 	}
 	s.placeOrder(o, nil)
+}
+
+// oneClickQty is the quantity a direct entry sends, and that its row says: the ticket's last, 1 at the start.
+// Without One-click trading it is the quantity the ticket opens with.
+func (s *Shell) oneClickQty() float64 {
+	if qty, ok := ticketNumber(&s.tradingOf().ticket.qty); ok && qty > 0 {
+		return qty
+	}
+	return 1
+}
+
+// directPrice is the price a direct entry at price sends and its row says: price in symbol's decimals.
+func (s *Shell) directPrice(symbol string, price float64) float64 {
+	return roundTo(price, s.symbolDecimals(symbol, price))
 }

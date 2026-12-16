@@ -376,6 +376,8 @@ func (e *Engine) write(work *paper.Account) error {
 		}
 	}
 	work.Extra[checkedKey] = json.RawMessage(fmt.Sprint(checked))
+	// Each write is the account's next revision, which every copy of it carries (paper.Account.Rev).
+	work.Extra[paper.RevKey] = json.RawMessage(fmt.Sprint(e.acct.Rev() + 1))
 	b, err := json.Marshal(work)
 	if err != nil {
 		return err

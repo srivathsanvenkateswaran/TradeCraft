@@ -117,7 +117,7 @@ func TestExitTrading(t *testing.T) {
 
 	// A limit sell at 120 with a take profit at 110 and a stop loss at 130, from the chart's menu.
 	ts.openChartMenu(chart.DrawingEvent{Label: "120", Price: 120})
-	ts.cmenu.pick(ts.rowStarting(t, ts.cmenu.menu.Items, "Sell 1 "+ticker(btc)+" @ 120 limit"))
+	ts.cmenu.pick(ts.rowStarting(t, ts.cmenu.menu.Items, "Sell 4 "+ticker(btc)+" @ 120 limit"))
 	ts.cmenu.menu.Close(&ts.host)
 	if !tk.open || tk.side != paper.Sell || tk.orderType() != paper.Limit {
 		t.Fatalf("the menu's row opened the ticket %v to %s a %s", tk.open, tk.side, tk.orderType())

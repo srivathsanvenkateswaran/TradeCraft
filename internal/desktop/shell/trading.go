@@ -199,9 +199,14 @@ func (s *Shell) loadAccount() {
 	})
 }
 
-// setAccount takes the account as the engine has it now.
+// setAccount takes the account as the engine has it now. An answer can come after a newer change was told
+// (a call's answer behind a change's, or a page's two requests crossing): an account of an older revision
+// than the one the shell has is left. One without a revision (0) is always taken.
 func (s *Shell) setAccount(a paper.Account) {
 	st := s.tradingOf()
+	if rev := a.Rev(); rev != 0 && st.loaded && rev < st.acct.Rev() {
+		return
+	}
 	st.acct, st.loaded = a, true
 	st.rev++
 }
@@ -276,7 +281,9 @@ func (s *Shell) tradingPrice(symbol string) (float64, bool) {
 	if p, ok := s.price(symbol); ok && p > 0 {
 		return p, true
 	}
-	// A chart that shows it and has had no live bar yet: its last bar's close, also while it replays.
+	// A chart that shows it and has had no live bar yet: its last bar's close. That is the series' last bar,
+	// not the replay's cut, also while the chart replays: this is the live account's price, and a replay's is
+	// replayPrice.
 	for _, sl := range s.slots {
 		if d := sl.chart.Data(); sl.shown.Symbol == symbol && d != nil && d.Symbol == symbol && len(d.Bars) > 0 {
 			return d.Bars[len(d.Bars)-1].Close, true
@@ -545,12 +552,13 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 	s.layoutTicket(gtx)
 }
 
-// tradingSlotEvents reads what the pointer did to the Buy and Sell buttons of the chart the shell works on.
+// tradingSlotEvents reads what the pointer did to the Buy and Sell buttons of the chart the shell works on,
+// and leaves the clicks on other owners' extras to them.
 func (s *Shell) tradingSlotEvents() {
 	if !s.hasTrading() {
 		return
 	}
-	for _, id := range s.chart.LegendExtraEvents() {
+	for _, id := range s.chart.TakeLegendExtraEvents(buySellPre) {
 		s.buySellEvent(id)
 	}
 }

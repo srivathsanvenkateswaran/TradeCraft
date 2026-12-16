@@ -115,7 +115,7 @@ var accessTable = []access{
 	{pattern: "DELETE /api/paper/orders/{id}", method: del, path: "/api/paper/orders/none", paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/close", method: post, path: "/api/paper/positions/US:AAPL/close", body: `{}`, paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/reverse", method: post, path: "/api/paper/positions/US:AAPL/reverse", paired: shared},
-	{pattern: "POST /api/paper/commission", method: post, path: "/api/paper/commission", body: `{"kind":"none"}`, paired: shared},
+	{pattern: "POST /api/paper/commission", method: post, path: "/api/paper/commission", body: `{"kind":"none"}`, paired: hostsOnly},
 	{pattern: "POST /api/paper/reset", method: post, path: "/api/paper/reset", body: `{}`, paired: hostsOnly},
 	// Every panel's data (routes_panels.go)
 	{pattern: "GET /api/details", method: get, path: "/api/details?symbol=AAPL", paired: shared},

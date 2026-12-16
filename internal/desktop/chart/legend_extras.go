@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -92,6 +93,21 @@ func (c *Chart) LegendExtraEvents() []string {
 	ev := c.extras.events
 	c.extras.events = nil
 	return ev
+}
+
+// TakeLegendExtraEvents is LegendExtraEvents for one owner: the ids with prefix, which its extras' ids start
+// with, clicked since the last call, in order. It takes them and leaves the others'.
+func (c *Chart) TakeLegendExtraEvents(prefix string) []string {
+	var mine, rest []string
+	for _, id := range c.extras.events {
+		if strings.HasPrefix(id, prefix) {
+			mine = append(mine, id)
+		} else {
+			rest = append(rest, id)
+		}
+	}
+	c.extras.events = rest
+	return mine
 }
 
 // hasMarks and hasButtons say whether any owner has a mark, or a button.

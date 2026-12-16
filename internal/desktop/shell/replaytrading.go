@@ -335,11 +335,7 @@ func (s *Shell) layoutReplayTrading(gtx layout.Context) layout.Dimensions {
 		close:   func(sym string) { s.replayClose(sym, 0) },
 		reverse: s.replayReverse,
 		cancel:  s.replayCancel,
-		modify: func(o paper.Order) {
-			if s.replaySlot(o.Symbol) != nil {
-				s.openTicketOn(o)
-			}
-		},
+		modify:  func(o paper.Order) { s.openTicketOn(o, true) },
 	}
 	if !s.rp.has {
 		v.notice = replayEnded

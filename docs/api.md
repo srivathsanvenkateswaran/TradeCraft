@@ -189,18 +189,18 @@ The app holds the paper account and fills its orders as prices arrive, with ever
   "positions": { "US:AAPL": { "qty": 10, "avg": 101 } },
   "orders": [{ "id": "o1800000005000", "symbol": "US:AAPL", "side": "sell", "type": "limit", "price": 110, "qty": 10, "placed": 1800000005000, "cid": "k3" }],
   "history": [{ "time": 1800000005000, "symbol": "US:AAPL", "side": "buy", "qty": 10, "price": 101, "fee": 0, "realized": 0, "note": "" }],
-  "checkedTo": 1800000005000 }
+  "checkedTo": 1800000005000, "rev": 2 }
 ```
 
 | Request | Does |
 |---|---|
-| `GET /api/paper` | The account |
+| `GET /api/paper` | The account. `rev` goes up by one with every change the server saves, so of two answers the one with the higher `rev` is the newer |
 | `POST /api/paper/orders` | Places `{ symbol, side, type, qty, price, stopPrice, takeProfit, stopLoss, note, cid }`. `side` is `buy` or `sell`; `type` is `market`, `limit`, `stop` (its trigger in `price`) or `stopLimit` (the trigger in `stopPrice`, the limit in `price`). `takeProfit` and `stopLoss` are prices: they become orders of their own that wait for this one to fill. A market order fills at the last price. A second request with the same `cid` is the first one, and places nothing, so a retry is safe |
 | `PATCH /api/paper/orders/<id>` | Changes `price`, `stopPrice`, `qty` or `note` of a working order |
 | `DELETE /api/paper/orders/<id>` | Cancels it, and the brackets that wait for it |
 | `POST /api/paper/positions/<symbol>/close` | `{ "qty": 1 }` closes that much of the position at the last price, all of it for `0` or none |
 | `POST /api/paper/positions/<symbol>/reverse` | Turns the position the other way at the last price |
-| `POST /api/paper/commission` | `{ "kind": "percent", "value": 0.1 }` sets the commission of the fills from now on: `percent` of the order's value, `fixed` an order, or `perContract` a unit. `{ "kind": "none" }` takes it away, which leaves the account's `feePct` |
+| `POST /api/paper/commission` | `{ "kind": "percent", "value": 0.1 }` sets the commission of the fills from now on: `percent` of the order's value, `fixed` an order, or `perContract` a unit. `{ "kind": "none" }` takes it away, which leaves the account's `feePct`. This computer only: a paired browser gets `403` |
 | `POST /api/paper/reset` | `{ "initial": 100000 }`: an empty account with that much cash, keeping its fee or commission and the client ids it has seen. This computer only: a paired browser gets `403` |
 
 - An order that can't be placed as it is (no price for a limit, a bracket on the wrong side) or one past the buying power (1:1, no margin) is 400 and changes nothing, and so is a change of `qty` past it. An account has up to 500 working orders, an order's stop loss and take profit counted, and follows up to 100 symbols; an order past either is refused before a source is asked for its price. `id`, `placed`, `bracket`, `parent` and `oco` in a request are the account's own and are ignored.

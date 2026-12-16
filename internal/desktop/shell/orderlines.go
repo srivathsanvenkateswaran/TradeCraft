@@ -296,6 +296,6 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 		}
 		s.cancelOrder(id)
 	case "click":
-		s.openTicketOn(*o)
+		s.openTicketOn(*o, replay)
 	}
 }

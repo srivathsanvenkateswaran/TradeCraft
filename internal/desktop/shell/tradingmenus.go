@@ -64,30 +64,39 @@ func init() {
 			}
 		}
 	}
-	at := func(c menuCtx) string { return " 1 " + ticker(c.Symbol) + " @ " + c.PriceLabel }
+	// What a limit or stop row says is what it sends (tradeNow): the quantity, the price in the chart's
+	// decimals, and the side it had when the menu opened, also when the price crosses the row's before the pick.
+	at := func(s *Shell, c menuCtx) string {
+		return " " + qtyText(s.oneClickQty()) + " " + ticker(c.Symbol) + " @ " + c.PriceLabel
+	}
+	side := func(s *Shell, c menuCtx) paper.Side {
+		return c.keep("limitSide", func() any { return s.limitSide(c.Price) }).(paper.Side)
+	}
 	addMenuRow(MenuChart, menuRow{ID: "limit", Order: 40,
 		Row: row(func(s *Shell, c menuCtx) kit.MenuItem {
-			side := s.limitSide(c.Price)
+			sd := side(s, c)
 			k := "S"
-			if side == paper.Buy {
+			if sd == paper.Buy {
 				k = "B"
 			}
-			return kit.MenuItem{Label: orderSide(side) + at(c) + " limit", Keys: kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: k}}
+			return kit.MenuItem{Label: orderSide(sd) + at(s, c) + " limit", Keys: kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: k}}
 		}),
-		Act: act(func(s *Shell, c menuCtx) { s.tradeNow(c.Symbol, s.limitSide(c.Price), paper.Limit, c.Price) }),
+		Act: act(func(s *Shell, c menuCtx) { s.tradeNow(c.Symbol, side(s, c), paper.Limit, c.Price) }),
 	})
 	addMenuRow(MenuChart, menuRow{ID: "stop", Order: 50,
 		Row: row(func(s *Shell, c menuCtx) kit.MenuItem {
-			return kit.MenuItem{Label: orderSide(other(s.limitSide(c.Price))) + at(c) + " stop"}
+			return kit.MenuItem{Label: orderSide(other(side(s, c))) + at(s, c) + " stop"}
 		}),
-		Act: act(func(s *Shell, c menuCtx) { s.tradeNow(c.Symbol, other(s.limitSide(c.Price)), paper.Stop, c.Price) }),
+		Act: act(func(s *Shell, c menuCtx) { s.tradeNow(c.Symbol, other(side(s, c)), paper.Stop, c.Price) }),
 	})
 	addMenuRow(MenuChart, menuRow{ID: "order", Order: 60,
 		Row: row(func(s *Shell, c menuCtx) kit.MenuItem {
 			return kit.MenuItem{Label: "Add order on " + ticker(c.Symbol) + " at " + c.PriceLabel + "…", Keys: kit.Shortcut{Mods: key.ModShift, Key: "T"}}
 		}),
 		// Add order always opens the ticket: it is where the order is made.
-		Act: act(func(s *Shell, c menuCtx) { s.openTicket(c.Symbol, s.limitSide(c.Price), paper.Limit, c.Price, "") }),
+		Act: act(func(s *Shell, c menuCtx) {
+			s.openTicket(c.Symbol, side(s, c), paper.Limit, s.directPrice(c.Symbol, c.Price), "")
+		}),
 	})
 	addMenuRow(MenuPositionTool, menuRow{ID: "limitorder", Order: 5, Group: 0,
 		Row: func(s *Shell, c menuCtx) (kit.MenuItem, bool) {
@@ -140,7 +149,9 @@ func (s *Shell) initTradingKeys() {
 			if s.host.Modal() {
 				return
 			}
-			s.tradeNow(s.cur().shown.Symbol, side, paper.Limit, s.lastCloseOf(s.cur()))
+			// The active chart is the one the key acts on, also for the account: a live chart's is the live one.
+			sl := s.cur()
+			s.within(sl, func() { s.tradeNow(sl.shown.Symbol, side, paper.Limit, s.lastCloseOf(sl)) })
 		}
 	}
 	s.addBinding(binding{Name: "T", Mods: key.ModShift, Web: true, Do: func() {

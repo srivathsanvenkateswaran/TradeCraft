@@ -154,3 +154,18 @@ func TestTheSameTradeMarksBuildNoBody(t *testing.T) {
 		t.Error("other marks didn't build the body")
 	}
 }
+
+// An owner takes the clicks on its own extras, by the prefix of their ids, and leaves the others' to theirs.
+func TestAnOwnerTakesOnlyItsClicks(t *testing.T) {
+	c := testChart()
+	c.extras.events = []string{"trading:buy", "status:market", "trading:sell"}
+	if got := c.TakeLegendExtraEvents("trading:"); !slices.Equal(got, []string{"trading:buy", "trading:sell"}) {
+		t.Errorf("trading took %q", got)
+	}
+	if got := c.TakeLegendExtraEvents("status:"); !slices.Equal(got, []string{"status:market"}) {
+		t.Errorf("status took %q", got)
+	}
+	if got := c.LegendExtraEvents(); len(got) != 0 {
+		t.Errorf("left %q", got)
+	}
+}

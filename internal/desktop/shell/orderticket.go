@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"image"
 	"math"
@@ -97,6 +98,8 @@ type orderTicket struct {
 	submit, closeBtn kit.Button
 
 	cid     string // the client id of the order being entered, made at its first send
+	cidOf   string // the order the client id was made for, as JSON: a changed order gets another id
+	seq     uint64 // counts the ticket's openings: an answer for an earlier one leaves this one alone
 	sending bool
 	refused string
 	rect    image.Rectangle // where the ticket was drawn last, in px of the window; empty while closed
@@ -144,14 +147,18 @@ func (tk *orderTicket) setType(t paper.OrderType) {
 	}
 }
 
-// replaySlot is the chart a new ticket for symbol trades the replay account on: the active chart when it
-// replays and shows the symbol, else any chart that does. nil is the live account.
+// replaySlot is the chart a new ticket or a direct entry for symbol trades the replay account on. The
+// chart the action came from (the one the shell works on) decides when it shows the symbol: itself when it
+// replays, and nil, the live account, when it doesn't. Otherwise it is any chart that replays the symbol.
 func (s *Shell) replaySlot(symbol string) *slot {
 	if !s.rp.has {
 		return nil
 	}
-	if sl := s.cur(); s.replaying(sl) && sl.shown.Symbol == symbol {
-		return sl
+	if sl := s.slot; sl != nil && s.hasSlot(sl) && sl.shown.Symbol == symbol {
+		if s.replaying(sl) {
+			return sl
+		}
+		return nil
 	}
 	for _, sl := range s.slots {
 		if s.replaying(sl) && sl.shown.Symbol == symbol {
@@ -179,7 +186,8 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	tk := &s.tradingOf().ticket
 	tk.init()
 	tk.open, tk.symbol, tk.side, tk.modify, tk.was = true, symbol, side, modify, paper.Order{}
-	tk.cid, tk.sending, tk.refused = "", false, ""
+	tk.cid, tk.cidOf, tk.sending, tk.refused = "", "", false, ""
+	tk.seq++
 	tk.replay, tk.slotID = false, 0
 	if sl := s.replaySlot(symbol); sl != nil {
 		tk.replay, tk.slotID = true, sl.id
@@ -203,8 +211,10 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	s.cfg.Wake()
 }
 
-// openTicketOn opens the ticket on a working order, to change it.
-func (s *Shell) openTicketOn(o paper.Order) {
+// openTicketOn opens the ticket on a working order, to change it: an order of the replay account, or of the
+// live one. The account is the order's, whichever chart is active: the Trading panel's orders are live, the
+// Replay Trading tab's the replay's, and an order line's those of the account its chart shows.
+func (s *Shell) openTicketOn(o paper.Order, replay bool) {
 	price := 0.0
 	if o.Price != nil {
 		price = *o.Price
@@ -213,6 +223,19 @@ func (s *Shell) openTicketOn(o paper.Order) {
 	tk := &s.tradingOf().ticket
 	if !tk.open {
 		return
+	}
+	tk.replay, tk.slotID = false, 0
+	if replay {
+		// The chart the action came from when it replays the symbol, else the one that feeds its price.
+		sl := s.slot
+		if sl == nil || !s.hasSlot(sl) || sl.shown.Symbol != o.Symbol || !s.replaying(sl) {
+			sl = s.replayFeeder(o.Symbol)
+		}
+		if sl == nil {
+			s.closeTicket() // no chart replays the symbol: the order can't be changed now
+			return
+		}
+		tk.replay, tk.slotID = true, sl.id
 	}
 	tk.was = o
 	tk.qty.SetText(qtyText(o.Qty))
@@ -270,6 +293,9 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 		p = entry + dir*value/qty
 	case unitPercent:
 		p = entry * (1 + dir*value/100)
+		if tick > 0 {
+			p = math.Round(p/tick) * tick // a price the chart has
+		}
 	default:
 		return value
 	}
@@ -417,13 +443,21 @@ func (s *Shell) submitTicket() {
 		tk.refused = err.Error()
 		return
 	}
+	seq := tk.seq
 	done := func(keep bool) func(string) {
 		return func(refused string) {
+			if tk.seq != seq {
+				// The ticket was opened again since: the answer isn't the new order's. A refusal is a toast.
+				if refused != "" {
+					s.host.Toast(refused, kit.Failure)
+				}
+				return
+			}
 			tk.sending, tk.refused = false, refused
 			if refused != "" {
 				return
 			}
-			tk.cid = "" // the next order is another one
+			tk.cid, tk.cidOf = "", "" // the next order is another one
 			if !keep {
 				s.closeTicket()
 			}
@@ -450,8 +484,10 @@ func (s *Shell) submitTicket() {
 		}, done(false))
 		return
 	}
-	if tk.cid == "" {
-		tk.cid = newCID()
+	// A retry of the same order keeps its id, so the engine makes one order of both; a changed one is another
+	// order, with an id of its own.
+	if key, _ := json.Marshal(o); tk.cid == "" || tk.cidOf != string(key) {
+		tk.cid, tk.cidOf = newCID(), string(key)
 	}
 	o.CID = tk.cid
 	if tk.replay {
