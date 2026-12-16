@@ -293,11 +293,11 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 		p = entry + dir*value/qty
 	case unitPercent:
 		p = entry * (1 + dir*value/100)
-		if tick > 0 {
-			p = math.Round(p/tick) * tick // a price the chart has
-		}
 	default:
 		return value
+	}
+	if tick > 0 {
+		p = math.Round(p/tick) * tick // a price the chart has
 	}
 	return math.Round(p*1e10) / 1e10
 }
@@ -486,7 +486,16 @@ func (s *Shell) submitTicket() {
 	}
 	// A retry of the same order keeps its id, so the engine makes one order of both; a changed one is another
 	// order, with an id of its own.
-	if key, _ := json.Marshal(o); tk.cid == "" || tk.cidOf != string(key) {
+	// The brackets count as entered: in ticks, money or percent their prices follow the last price, which
+	// moves between a send and its retry.
+	keyed := o
+	keyed.Bracket = paper.Bracket{}
+	if key, _ := json.Marshal(struct {
+		O          paper.Order
+		Unit       int
+		TPOn, SLOn bool
+		TP, SL     string
+	}{keyed, tk.unit.Value, tk.tpOn.Value, tk.slOn.Value, strings.TrimSpace(tk.tp.Text()), strings.TrimSpace(tk.sl.Text())}); tk.cid == "" || tk.cidOf != string(key) {
 		tk.cid, tk.cidOf = newCID(), string(key)
 	}
 	o.CID = tk.cid

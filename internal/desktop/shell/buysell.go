@@ -16,9 +16,19 @@ import (
 // buySellOwner is the chart's owner name of the buttons.
 const buySellOwner = "trading"
 
-// buySellPre starts the buttons' ids, so that trading takes the clicks on its own buttons from the chart and
-// leaves other owners' to them.
+// buySellPre starts the buttons' ids, which are trading's among the legend's extras: the shell's one reader
+// of their clicks (legendextras.go) hands these to trading.
 const buySellPre = buySellOwner + ":"
+
+func init() {
+	for _, id := range []string{"buy", "sell"} {
+		onLegendExtra(buySellPre+id, func(s *Shell) {
+			if s.hasTrading() {
+				s.buySellEvent(id)
+			}
+		})
+	}
+}
 
 // buySell is what the shell keeps of the buttons it gave the charts.
 type buySell struct {

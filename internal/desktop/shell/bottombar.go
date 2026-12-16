@@ -60,7 +60,7 @@ const (
 // are a zone's offset and a city: "(UTC+5:30) Kolkata". The shell doesn't know the city.
 const localZoneName = "Local time"
 
-// bottomBar is the bar under the chart: the range tabs and Go to at its left and the clock at its right.
+// bottomBar is the bar under the chart: the range tabs and Go to at its left, and the clock and ADJ at its right.
 // tradingview.com has nothing for the price scale in it: A and L are at the foot of the price axis
 // (scaletoggles.go).
 type bottomBar struct {
@@ -73,7 +73,8 @@ type bottomBar struct {
 	rangeMenu kit.Menu
 	clock     kit.Area
 	zoneMenu  kit.Menu
-	widths    []int // the tabs', in px, of the last layout
+	adj       adjButton // ADJ, after the clock (adj.go)
+	widths    []int     // the tabs', in px, of the last layout
 	// hidden is which tabs the history of the symbol on screen doesn't reach (history.go), allTf the
 	// interval All goes to, and menuOf the tab of each of rangeMenu's rows, which are the tabs that show.
 	hidden []bool
@@ -305,6 +306,7 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 		s.markZones()
 	}
 	s.followZone()
+	s.adjEvents(gtx)
 }
 
 // zoneShift is by how much the times of d's bars are moved for the zone the chart shows now: the local
@@ -368,7 +370,10 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	}
 	text := b.text
 	clockW := th.MeasureFigures(gtx, text, kit.Roomy) + 2*dp(bottomPad)
-	clockX := r.Dx() - dp(bottomRight) - clockW
+	// ADJ is the last thing in the bar, and the clock ends where it starts (measurements file, sections 9 and
+	// 32.1).
+	adjW := s.adjWidth(gtx)
+	clockX := r.Dx() - dp(bottomRight) - adjW - clockW
 	tick := time.Minute
 	if live {
 		tick = time.Second
@@ -382,7 +387,7 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	if key := (wideKey{offset, gtx.Metric.PxPerSp, th}); key != b.wideOf || b.wide == 0 {
 		b.wideOf, b.wide = key, th.MeasureFigures(gtx, clockText(now, true), kit.Roomy)+2*dp(bottomPad)
 	}
-	tabsEnd := r.Dx() - dp(bottomRight) - b.wide
+	tabsEnd := r.Dx() - dp(bottomRight) - adjW - b.wide
 
 	// The tabs, at the left, or their menu's button when the tabs would come too near the clock.
 	tabsW := 0
@@ -450,4 +455,5 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 		t.Pop()
 		b.clock.Layout(gtx, th, box.Size(), barRadius)
 	})
+	at(clockX+clockW, func() { s.layoutAdj(gtx, height, cols) })
 }

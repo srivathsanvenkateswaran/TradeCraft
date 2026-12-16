@@ -201,3 +201,27 @@ func TestEditCommandsComeAfterTheLetters(t *testing.T) {
 		t.Errorf("a, b then Undo left %q", w.field.Text())
 	}
 }
+
+// A Secret field shows a dot for each letter, as a browser's password field, keeps the text it was given,
+// and gives nothing to the clipboard: Copy and Cut leave it and the text as they are.
+func TestASecretFieldIsMaskedAndNotCopied(t *testing.T) {
+	w := newEditWindow(t, true)
+	w.field.Secret = true
+	w.frame(nil)
+	if w.field.editor.Mask != '•' {
+		t.Errorf("the editor's mask is %q, want a dot", w.field.editor.Mask)
+	}
+	if got := w.field.Text(); got != "hello" {
+		t.Errorf("the field's text is %q", got)
+	}
+	for _, c := range []EditCommand{EditCopy, EditCut} {
+		w.do(c)
+		w.frame(nil)
+		if text, ok := w.clipboard(t); ok {
+			t.Errorf("command %d wrote %q to the clipboard", c, text)
+		}
+	}
+	if got := w.field.Text(); got != "hello" {
+		t.Errorf("Cut changed the text to %q", got)
+	}
+}

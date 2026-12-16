@@ -19,8 +19,14 @@ type MissingView struct {
 	link kit.Button
 }
 
-// keyLink is the link's text for a provider.
-func keyLink(provider string) string { return "Add a " + provider + " key in Settings" }
+// KeyLink is the words of a link to the key of the provider with the id, by its display name where this
+// version knows it: the missing view's, and the chart's failed load's.
+func KeyLink(provider string) string {
+	if name := ProviderName(provider); name != "" {
+		provider = name
+	}
+	return "Add a key for " + provider + " in Settings"
+}
 
 // backAt is the line for a source that rests until t.
 func backAt(t time.Time) string { return "Back at " + t.Local().Format("15:04") + "." }
@@ -57,7 +63,7 @@ func (v *MissingView) Layout(gtx layout.Context, th *kit.Theme, m market.Missing
 		add(func() layout.Dimensions { return th.Wrapped(lg, backAt(m.Until), kit.Body, th.Muted) })
 	}
 	if m.Provider != "" {
-		v.link.Kind, v.link.Label = kit.Plain, keyLink(m.Provider)
+		v.link.Kind, v.link.Label = kit.Plain, KeyLink(m.Provider)
 		add(func() layout.Dimensions { return v.link.Layout(lg, th) })
 	}
 	total := 0

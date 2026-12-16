@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"slices"
-	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -19,11 +18,12 @@ import (
 
 // LegendMark is a mark in the symbol's legend row after the title: the data's freshness, the market's state. It is
 // TradingView's status pill's item (measurements 32.1): an icon if it has one, then Text, in Color on a tint of it.
-// Tip is the tooltip LegendTip gives while the pointer is on it.
+// Tip is the tooltip LegendTip gives while the pointer is on it. Tint, when it isn't zero, is the colour the
+// fill is a tint of instead of Color: TradingView's items have a darker word on a lighter colour's tint.
 type LegendMark struct {
 	ID, Text, Tip string
 	Icon          func(gtx layout.Context, c color.NRGBA) // drawn in an 18 dp square
-	Color         color.NRGBA
+	Color, Tint   color.NRGBA
 }
 
 // LegendButton is a button in the symbol's legend row after the values, such as Buy and Sell: Text, then Sub in a
@@ -95,19 +95,15 @@ func (c *Chart) LegendExtraEvents() []string {
 	return ev
 }
 
-// TakeLegendExtraEvents is LegendExtraEvents for one owner: the ids with prefix, which its extras' ids start
-// with, clicked since the last call, in order. It takes them and leaves the others'.
-func (c *Chart) TakeLegendExtraEvents(prefix string) []string {
-	var mine, rest []string
-	for _, id := range c.extras.events {
-		if strings.HasPrefix(id, prefix) {
-			mine = append(mine, id)
-		} else {
-			rest = append(rest, id)
+// LegendExtra is where the legend last drew the mark or the button with the id, in the chart's local device
+// pixels, and whether it drew one.
+func (c *Chart) LegendExtra(id string) (image.Rectangle, bool) {
+	for _, h := range c.leg.hits {
+		if h.act == ActExtra && h.study == extraPrefix+id {
+			return c.outRect(h.r), true
 		}
 	}
-	c.extras.events = rest
-	return mine
+	return image.Rectangle{}, false
 }
 
 // hasMarks and hasButtons say whether any owner has a mark, or a button.
@@ -176,7 +172,11 @@ func (c *Chart) legendMarks(gtx layout.Context, f *frame, area image.Rectangle, 
 	paint.FillShape(ops, c.Theme.LegendVeil, clip.Rect(image.Rect(start, y, x, y+h)).Op())
 	for _, it := range items {
 		m := it.m
-		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(m.Color.R, m.Color.G, m.Color.B, alpha), c.Theme.Bg),
+		tint := m.Color
+		if m.Tint != (color.NRGBA{}) {
+			tint = m.Tint
+		}
+		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(tint.R, tint.G, tint.B, alpha), c.Theme.Bg),
 			kept.RRect(clip.UniformRRect(it.r, f.px(extraMarkRadius))))
 		tx := it.r.Min.X + f.px(extraMarkPadText)
 		if m.Icon != nil {

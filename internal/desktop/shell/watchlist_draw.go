@@ -249,6 +249,7 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
 		defer clip.Rect{Max: image.Pt(room, gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
+		s.layoutWatchLetter(lgtx, row, d.Size)
 		return layout.Dimensions{Size: image.Pt(indent+min(room, d.Size.X), d.Size.Y)}
 	}
 	text, colour, from, mark := wlNoQuote, th.Text, -1, th.Text

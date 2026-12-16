@@ -104,7 +104,9 @@ type fakeData struct {
 	// late is what Candles says of how late its bars of a timeframe are (series.Chart.Late).
 	late  map[string]int64
 	fresh series.Freshness // what Candles says of how current the bars are
-	gates map[string]chan struct{}
+	// freshBy, when it has the symbol, is what Candles says of how current that symbol's bars are.
+	freshBy map[string]series.Freshness
+	gates   map[string]chan struct{}
 	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
 	gateEnded chan error
 	// history is each symbol's bars that CandlesBefore slices; a symbol it hasn't is ErrNoHistory. older,
@@ -207,6 +209,9 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 		bars = b
 	}
 	gate, late, fresh := f.gates[tf], f.late[tf], f.fresh
+	if by, ok := f.freshBy[symbol]; ok {
+		fresh = by
+	}
 	switch f.answerTf {
 	case "":
 	case "-":

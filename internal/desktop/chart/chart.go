@@ -278,6 +278,7 @@ type Chart struct {
 
 	extras     legendExtras   // what the owners put in the legend's first row (legend_extras.go)
 	trades     tradeState     // the trade marks (trademarks.go)
+	shade      sessionShade   // the bars outside the regular session (sessionshade.go)
 	timeEvents timeEventState // the events on the time scale (timeevents.go)
 }
 

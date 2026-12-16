@@ -201,10 +201,10 @@ func (s *Shell) loadAccount() {
 
 // setAccount takes the account as the engine has it now. An answer can come after a newer change was told
 // (a call's answer behind a change's, or a page's two requests crossing): an account of an older revision
-// than the one the shell has is left. One without a revision (0) is always taken.
+// than the one the shell has is left, and so is one without a revision (0) once the shell has one with.
 func (s *Shell) setAccount(a paper.Account) {
 	st := s.tradingOf()
-	if rev := a.Rev(); rev != 0 && st.loaded && rev < st.acct.Rev() {
+	if st.loaded && a.Rev() < st.acct.Rev() {
 		return
 	}
 	st.acct, st.loaded = a, true
@@ -550,17 +550,6 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 	s.buySellFrame()
 	s.executionMarksFrame()
 	s.layoutTicket(gtx)
-}
-
-// tradingSlotEvents reads what the pointer did to the Buy and Sell buttons of the chart the shell works on,
-// and leaves the clicks on other owners' extras to them.
-func (s *Shell) tradingSlotEvents() {
-	if !s.hasTrading() {
-		return
-	}
-	for _, id := range s.chart.TakeLegendExtraEvents(buySellPre) {
-		s.buySellEvent(id)
-	}
 }
 
 // tradingQuotes asks for the prices of the positions that no chart of the shell shows, while the Trading

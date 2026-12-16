@@ -1592,6 +1592,21 @@ var (
 		15.6, 15.6,
 		20, 20,
 	}}
+	SettingsData = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMLCCLMCC", coords: []float32{
+		6.5, 8.5,
+		6.5, 6.84, 9.86, 5.5, 14, 5.5,
+		18.14, 5.5, 21.5, 6.84, 21.5, 8.5,
+		21.5, 10.16, 18.14, 11.5, 14, 11.5,
+		9.86, 11.5, 6.5, 10.16, 6.5, 8.5,
+		6.5, 8.5,
+		6.5, 19.5,
+		6.5, 21.16, 9.86, 22.5, 14, 22.5,
+		18.14, 22.5, 21.5, 21.16, 21.5, 19.5,
+		21.5, 8.5,
+		6.5, 14,
+		6.5, 15.66, 9.86, 17, 14, 17,
+		18.14, 17, 21.5, 15.66, 21.5, 14,
+	}}
 	Settings = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCLCCCLCCLCCLCCLCCCLCCLCCLCCLCCCLCLCLCCLCCLCCCLCLCLCCLCZ", coords: []float32{
 		15, 12,
 		15, 13.6569, 13.6569, 15, 12, 15,
@@ -1665,6 +1680,54 @@ var (
 		8.29, 13.91,
 		3.82, 10.04,
 		9.71, 9.54,
+	}}
+	StatusClosed = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZML", coords: []float32{
+		19.5, 12,
+		19.5, 16.1421, 16.1421, 19.5, 12, 19.5,
+		7.8579, 19.5, 4.5, 16.1421, 4.5, 12,
+		4.5, 7.8579, 7.8579, 4.5, 12, 4.5,
+		16.1421, 4.5, 19.5, 7.8579, 19.5, 12,
+		8.5, 12,
+		15.5, 12,
+	}}
+	StatusHoliday = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLL", coords: []float32{
+		7, 4.5,
+		7, 19.5,
+		7, 5.5,
+		17.5, 5.5,
+		15, 9.25,
+		17.5, 13,
+		7, 13,
+	}}
+	StatusOpen = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCCCCZ", coords: []float32{
+		19.5, 12,
+		19.5, 16.1421, 16.1421, 19.5, 12, 19.5,
+		7.8579, 19.5, 4.5, 16.1421, 4.5, 12,
+		4.5, 7.8579, 7.8579, 4.5, 12, 4.5,
+		16.1421, 4.5, 19.5, 7.8579, 19.5, 12,
+		14.5, 12,
+		14.5, 13.3807, 13.3807, 14.5, 12, 14.5,
+		10.6193, 14.5, 9.5, 13.3807, 9.5, 12,
+		9.5, 10.6193, 10.6193, 9.5, 12, 9.5,
+		13.3807, 9.5, 14.5, 10.6193, 14.5, 12,
+	}}
+	StatusPost = &Icon{box: 24, stroke: 1.6, verbs: "MLMLMLL", coords: []float32{
+		4.5, 18.5,
+		19.5, 18.5,
+		12, 5.5,
+		12, 14,
+		8, 10,
+		12, 14,
+		16, 10,
+	}}
+	StatusPre = &Icon{box: 24, stroke: 1.6, verbs: "MLMLMLL", coords: []float32{
+		4.5, 18.5,
+		19.5, 18.5,
+		12, 6,
+		12, 14.5,
+		8, 10,
+		12, 6,
+		16, 10,
 	}}
 	StyleFill = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMCCCCZ", coords: []float32{
 		4.5, 13.5,
@@ -2489,8 +2552,14 @@ var all = []struct {
 	{"Scripts", Scripts},
 	{"ScrollLatest", ScrollLatest},
 	{"Search", Search},
+	{"SettingsData", SettingsData},
 	{"Settings", Settings},
 	{"Star", Star},
+	{"StatusClosed", StatusClosed},
+	{"StatusHoliday", StatusHoliday},
+	{"StatusOpen", StatusOpen},
+	{"StatusPost", StatusPost},
+	{"StatusPre", StatusPre},
 	{"StyleFill", StyleFill},
 	{"StyleLine", StyleLine},
 	{"StyleText", StyleText},

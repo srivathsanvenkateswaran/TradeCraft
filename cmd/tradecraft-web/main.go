@@ -93,6 +93,7 @@ func run() {
 			}
 		},
 		indicators: sh.IndicatorsChanged,
+		sources:    sh.SourcesChanged,
 		alert:      client.AlertEvent,
 		paper:      client.PaperEvent,
 		// Also the first time: what was changed between the state's answer and the stream's start came

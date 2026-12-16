@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"image"
 	"slices"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -112,7 +113,13 @@ func (s *Shell) legendTooltip(gtx layout.Context, chartAt image.Point) {
 		*t = legendTip{act: act, r: r, spot: &kit.Spot{}}
 	}
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
-	t.spot.Layout(gtx, s.th, r.Size(), true, kit.Tip{Name: s.chart.LegendTip()})
+	// A mark's tooltip (legendextras.go) may have a sentence under its name, after a line break.
+	tip := s.chart.LegendTip()
+	if act == chart.ActExtra {
+		tip = s.legendExtraTip(gtx, tip)
+	}
+	name, desc, _ := strings.Cut(tip, "\n")
+	t.spot.Layout(gtx, s.th, r.Size(), true, kit.Tip{Name: name, Desc: desc})
 }
 
 // changeIndicators changes the indicators of the pane on screen with fn, in one State.Update. Each entry

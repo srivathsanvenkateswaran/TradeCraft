@@ -19,8 +19,12 @@ import (
 	"tradecraft/internal/state"
 )
 
-// loadKey is what a load asked for.
-type loadKey struct{ symbol, tf string }
+// loadKey is what a load asked for: a symbol's bars on an interval, as the settings for extended hours and
+// ADJ had them for that symbol and interval (extended.go). Shell.keyOf makes one.
+type loadKey struct {
+	symbol, tf string
+	opts       barsOpts
+}
 
 // loaded is a load's result: the chart's data and the symbol that was asked for, which the data's may
 // differ from when Data resolved it.
@@ -31,6 +35,8 @@ type loaded struct {
 	dropped int // bars cleanBars dropped
 	// reached is whether the source said that the symbol's first bar is among the bars (history.go).
 	reached bool
+	// fresh is how current the source said the bars are (freshbadge.go).
+	fresh series.Freshness
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -54,7 +60,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	defer s.retryCompares() // a compare that failed is tried again with the chart's own load
 	utc := s.shown.UTC
-	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
+	s.asked, s.askedBars, s.loadErr, s.loading = s.keyOf(symbol, tf), bars, nil, true
 	if s.slot == s.cur() {
 		if r := &s.ranges; r.pendingFor != s.asked {
 			r.pending = nil
@@ -98,7 +104,7 @@ func (s *Shell) loadComing() bool { return s.loads.Busy() || s.queue.waits(s.slo
 // fetch is a load's work, on the load's goroutine: up to bars bars of symbol on tf from Data, made into
 // the chart's data, with times shifted to the local time zone unless utc.
 func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool) (*loaded, error) {
-	data, now := s.cfg.Data, s.cfg.Now
+	data, now := s.bars(), s.cfg.Now
 	ch, err := data.Candles(ctx, symbol, tf, bars)
 	if err != nil {
 		return nil, err
@@ -125,7 +131,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached, fresh: ch.Freshness}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -172,17 +178,19 @@ func (s *Shell) applyLoad() bool {
 		}
 		s.follow = follow{}
 		s.loadErr, s.emptyLoad = r.Err, true
+		s.fresh = series.Freshness{} // no bars, and nothing to say of them
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		s.showDrawings(&s.shown)
 		return true
 	}
 	l := r.Val
+	s.fresh = l.fresh
 	s.forgetMTF(l.data.Symbol)
 	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
-	if active && s.goToKeepsView(l) {
+	if s.optsKeepView(l) || active && s.goToKeepsView(l) {
 		s.chart.ReplaceSeries(l.data)
 	} else {
 		s.chart.SetSeries(l.data)
@@ -246,7 +254,7 @@ func (s *Shell) message() (title, detail string, another bool) {
 		return "", "", false
 	}
 	if s.loadErr != nil {
-		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.loadErr.Error(), true
+		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.failureDetail(), true
 	}
 	switch s.chart.Status() {
 	case chart.NoBars:
@@ -268,6 +276,7 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 			s.header.onSymbol()
 		}
 	}
+	s.keyOfferEvents(gtx)
 	if title == "" || r.Empty() {
 		return
 	}
@@ -296,10 +305,18 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		button = m.Stop()
 		height += gtx.Dp(msgButtonGap) + buttonSize.Y
 	}
+	// The key a source lacks, offered between the text and the button (loadfailure.go).
+	offer, offered := s.keyOffer(gtx, width)
+	if offered {
+		height += gtx.Dp(msgGap) + offer.size.Y
+	}
 	// A chart too low for the whole card, as in a grid of many charts, keeps the title: the button goes first,
 	// then the line under the title (P until measurements [P]).
 	if height > r.Dy() && another {
 		another, height = false, height-gtx.Dp(msgButtonGap)-buttonSize.Y
+	}
+	if height > r.Dy() && offered {
+		offered, height = false, height-gtx.Dp(msgGap)-offer.size.Y
 	}
 	if height > r.Dy() && detail != "" {
 		detail, height = "", height-gtx.Dp(msgGap)-body.size.Y
@@ -311,6 +328,11 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		y += gtx.Dp(msgGap)
 		body.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-body.size.X)/2, y))
 		y += body.size.Y
+	}
+	if offered {
+		y += gtx.Dp(msgGap)
+		offer.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-offer.size.X)/2, y))
+		y += offer.size.Y
 	}
 	if another {
 		t := op.Offset(image.Pt(r.Min.X+(r.Dx()-buttonSize.X)/2, y+gtx.Dp(msgButtonGap))).Push(gtx.Ops)

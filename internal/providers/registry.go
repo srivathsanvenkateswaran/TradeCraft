@@ -57,6 +57,9 @@ type Capability struct {
 	Rank int
 	// Tf narrows a bars capability to "intraday" or "daily" timeframes; "" serves both.
 	Tf string
+	// Exchanges narrows a capability to the symbols of these exchanges among the class's; nil serves them all.
+	// A failed chart names a source without its key only where it would serve the symbol (triedOf).
+	Exchanges []string
 }
 
 // Limit is one of a provider's limits, set below the published one.

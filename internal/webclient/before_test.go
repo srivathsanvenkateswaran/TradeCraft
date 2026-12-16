@@ -62,3 +62,20 @@ func TestCandlesBeforeFromTheServer(t *testing.T) {
 		t.Errorf("Kraken: %v, want shell.ErrNoHistory", err)
 	}
 }
+
+// A request made with series.WithExtended asks the server with eth=1, in a load and in a page before a time;
+// one without it is the address it always was.
+func TestCandlesPassExtendedHours(t *testing.T) {
+	want := series.Chart{Symbol: "US:AAPL", Tf: "5m", Provider: "Yahoo", Candles: testBars(3), Notes: []string{}}
+	c := serve(t, map[string]any{
+		"/api/candles?eth=1&limit=100&symbol=US%3AAAPL&tf=5m":                want,
+		"/api/candles?end=1700010800&eth=1&limit=100&symbol=US%3AAAPL&tf=5m": want,
+	})
+	ext := series.WithExtended(context.Background())
+	if got, err := c.Candles(ext, "US:AAPL", "5m", 100); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("a load: %+v, %v", got, err)
+	}
+	if got, err := c.CandlesBefore(ext, "US:AAPL", "5m", 1700010800, 100); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("a page: %+v, %v", got, err)
+	}
+}

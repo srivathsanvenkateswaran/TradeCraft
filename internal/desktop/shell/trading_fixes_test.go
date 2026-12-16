@@ -303,7 +303,7 @@ func withRev(a paper.Account, rev uint64) paper.Account {
 }
 
 // An account older than the one the shell has (an answer that came after a newer change) doesn't replace
-// it; an account without a revision always does.
+// it.
 func TestAnOlderAccountDoesntReplaceANewer(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
@@ -317,12 +317,6 @@ func TestAnOlderAccountDoesntReplaceANewer(t *testing.T) {
 	ts.setAccount(withRev(older, 8))
 	if c := ts.account().Cash; c != 95_000 {
 		t.Errorf("the account of revision 8 didn't replace that of 7: cash %v", c)
-	}
-	plain := *paper.Fresh(0)
-	plain.Cash = 80_000
-	ts.setAccount(plain)
-	if c := ts.account().Cash; c != 80_000 {
-		t.Errorf("an account without a revision didn't replace the shell's: cash %v", c)
 	}
 }
 
@@ -353,5 +347,78 @@ func TestTheBuySellIDsAreTradings(t *testing.T) {
 		if !strings.HasPrefix(b.ID, buySellOwner+":") {
 			t.Errorf("the button %q has the id %q", b.Text, b.ID)
 		}
+	}
+}
+
+// A click on the legend's Buy button opens the ticket: the shell's one reader of the legend's clicks hands
+// it to trading, beside the data and market marks' own.
+func TestAClickOnBuyReachesTrading(t *testing.T) {
+	ft := newTradingFake()
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.w.Frame()
+	r := ts.markOf(t, ts.slot, buySellPre+"buy")
+	ts.w.Click(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
+	ts.w.Frame()
+	if tk := &ts.tradingOf().ticket; !tk.open || tk.side != paper.Buy {
+		t.Errorf("a click on Buy left the ticket open %v on %s", tk.open, tk.side)
+	}
+}
+
+// A market order with a take profit in ticks, sent again unchanged after "may have been placed", is the same
+// order also when the price moved meanwhile: its bracket's price follows the last price, the ticket doesn't.
+func TestAResentBracketedMarketOrderIsOneOrder(t *testing.T) {
+	was := ticketTimeout
+	ticketTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { ticketTimeout = was })
+	ft := newTradingFake()
+	ft.price(btc, 100)
+	la := &lateAnswer{tradingFake: ft, slow: ticketTries}
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.cfg.Trading = la
+	tk := &ts.tradingOf().ticket
+	ts.setPrice(btc, 100)
+	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
+	tk.unit.Value = unitTicks
+	tk.tpOn.Value = true
+	tk.tp.SetText("100")
+	ts.w.Frame()
+	ts.submitTicket()
+	ts.settleTrading(t)
+	first := cidsOf(ft.said())
+	if tk.refused == "" || len(first) == 0 {
+		t.Fatalf("three lost answers sent %q and said %q", first, tk.refused)
+	}
+	ts.setPrice(btc, 105)
+	ts.submitTicket()
+	ts.settleTrading(t)
+	if again := cidsOf(ft.said()); len(again) != 1 || again[0] != first[0] {
+		t.Errorf("the unchanged ticket went again with %q, want %q", again, first[0])
+	}
+	a := must(t)(ft.Account(context.Background()))
+	if n := len(a.History); n != 1 {
+		t.Errorf("the unchanged ticket sent again made %d fills, want 1", n)
+	}
+}
+
+// Money brackets are prices on the tick too.
+func TestMoneyBracketsAreOnTheTick(t *testing.T) {
+	// 100.13 + 50/3 = 116.7966…
+	if got := bracketPrice(100.13, paper.Buy, true, 50, unitMoney, 0.01, 3); got != 116.80 {
+		t.Errorf("50 over 3 units from 100.13 is %v, want 116.80", got)
+	}
+}
+
+// Once the shell has an account with a revision, one without (0) is older.
+func TestAnAccountWithoutARevisionDoesntReplaceOneWith(t *testing.T) {
+	ft := newTradingFake()
+	ts := tradeShell(t, btcChart+`}`, ft)
+	newer := *paper.Fresh(0)
+	newer.Cash = 90_000
+	ts.setAccount(withRev(newer, 3))
+	plain := *paper.Fresh(0)
+	plain.Cash = 80_000
+	ts.setAccount(plain)
+	if c := ts.account().Cash; c != 90_000 {
+		t.Errorf("an account without a revision replaced one of revision 3: cash %v", c)
 	}
 }

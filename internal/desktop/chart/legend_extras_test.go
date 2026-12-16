@@ -76,6 +76,12 @@ func TestLegendExtrasAfterTheTitle(t *testing.T) {
 		t.Errorf("the values end at %d, Sell is at %v and Buy at %v: want the buttons after the values, Sell first", last, sell, buy)
 	}
 
+	if r, ok := c.LegendExtra("market"); !ok || r != c.outRect(market) {
+		t.Errorf("LegendExtra says the mark is at %v, %v; it was drawn at %v", r, ok, market)
+	}
+	if _, ok := c.LegendExtra("nothing"); ok {
+		t.Error("LegendExtra found an extra nobody set")
+	}
 	m.hover(middle(market))
 	if tip := c.LegendTip(); tip != "Market open" {
 		t.Errorf("the mark's tooltip is %q", tip)
@@ -152,20 +158,5 @@ func TestTheSameTradeMarksBuildNoBody(t *testing.T) {
 	m.frame()
 	if c.BodyBuilds() == builds {
 		t.Error("other marks didn't build the body")
-	}
-}
-
-// An owner takes the clicks on its own extras, by the prefix of their ids, and leaves the others' to theirs.
-func TestAnOwnerTakesOnlyItsClicks(t *testing.T) {
-	c := testChart()
-	c.extras.events = []string{"trading:buy", "status:market", "trading:sell"}
-	if got := c.TakeLegendExtraEvents("trading:"); !slices.Equal(got, []string{"trading:buy", "trading:sell"}) {
-		t.Errorf("trading took %q", got)
-	}
-	if got := c.TakeLegendExtraEvents("status:"); !slices.Equal(got, []string{"status:market"}) {
-		t.Errorf("status took %q", got)
-	}
-	if got := c.LegendExtraEvents(); len(got) != 0 {
-		t.Errorf("left %q", got)
 	}
 }

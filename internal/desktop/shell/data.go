@@ -73,11 +73,13 @@ type Symbol struct {
 	Exchange string `json:"exchange"`
 }
 
-// Quote is /api/quotes' value for one symbol: a price and its change, or an error.
+// Quote is /api/quotes' value for one symbol: a price and its change, or an error. Fresh is how current the
+// price is, as its source declares it; zero when nothing said so.
 type Quote struct {
-	Price     float64 `json:"price"`
-	ChangePct float64 `json:"changePct"`
-	Err       string  `json:"error"`
+	Price     float64          `json:"price"`
+	ChangePct float64          `json:"changePct"`
+	Err       string           `json:"error"`
+	Fresh     series.Freshness `json:"fresh,omitzero"`
 }
 
 // Source is one data source's health, as /api/health's "providers" has it.

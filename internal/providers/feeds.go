@@ -369,7 +369,7 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 		}
 		for _, b := range j.Bars[ticker] {
 			t, _ := parseISO(b.T)
-			if intraday && !inUsSession(t) {
+			if intraday && !inUsHours(ctx, t) {
 				continue
 			}
 			time := t
@@ -453,7 +453,7 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 			return false
 		}
 		t := int64(math.Floor(r.T / 1000))
-		if intraday && !inUsSession(t) {
+		if intraday && !inUsHours(ctx, t) {
 			return false
 		}
 		time := t

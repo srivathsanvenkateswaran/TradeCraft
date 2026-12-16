@@ -556,7 +556,7 @@ func (s *Shell) goToTime(w goToWait) {
 		need := barsIn(s.cfg.Now().Unix()-w.from, d.Tf, s.askedBars)
 		need = min(need+goToSpare, series.MaxBars)
 		if need > s.askedBars {
-			w.on, w.key, w.bars = true, loadKey{s.shown.Symbol, s.shown.TF}, need
+			w.on, w.key, w.bars = true, s.keyOf(s.shown.Symbol, s.shown.TF), need
 			s.goTo.wait = w
 			s.load(s.shown.Symbol, s.shown.TF, need)
 			return
