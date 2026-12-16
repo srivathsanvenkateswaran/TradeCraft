@@ -1,0 +1,323 @@
+package shell
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"slices"
+	"sync"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/market"
+	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
+	"tradecraft/internal/state"
+)
+
+// ADJ, TradingView's "Adjust data for dividends" (measurements file, sections 9 and 32.1): a toggle in the
+// bottom bar after the clock, saved as settings.adjust.
+//
+// The bars come from their source adjusted for splits and not for dividends (the data design's
+// "Adjustments"). With ADJ on, a dividend's ratio is (close - amount) / close, with the close of the last day
+// before its ex-date as it traded, and every bar before the ex-date has its open, high, low and close times
+// the ratios of all the dividends after it: the back-adjustment TradingView's help describes. Volumes stay.
+//
+// What isn't TradingView's, or wasn't measured, is proposed (the measurements file lists each as (P)):
+//
+//   - Only a day's bars and longer are adjusted. A week's or a month's bar is adjusted by the dividends after
+//     the day it opened on, so the bar an ex-date falls inside is adjusted whole.
+//   - The ratios come from the symbol's own days, asked for once beside the chart's bars (adjDailyBars of
+//     them), whatever the chart's interval is. A page of older bars doesn't hold the closes before the
+//     dividends after it, and a week's bars hold no day's close at all; with the days' ratios a page, a
+//     compare and a replay's window all meet the bars beside them without a step.
+//   - A replay shows the bars as the chart has them, adjusted for every dividend to date, also those after
+//     its cut. The update interval's bars are adjusted with the chart's, so the forming bar fits.
+//   - Where nobody has dividends (crypto, forex, futures, or a program without a market source) the button
+//     is there, off and without effect, and its tooltip says why. TradingView hides it there.
+//   - A chart whose dividends can't be loaded fails to load and says so, where showing it unadjusted under a
+//     lit ADJ would be wrong prices without a word.
+
+const (
+	// adjName is the button's text and adjTip its tooltip: TradingView's.
+	adjName = "ADJ"
+	adjTip  = "Adjust data for dividends"
+	// adjIntraday is under the tooltip's name on a chart of bars within the day: ours.
+	adjIntraday = "Bars within the day stay as they traded."
+	// adjDailyBars is how many of the symbol's days the ratios are worked out from: sixty years of them.
+	adjDailyBars = 15000
+	// adjKeep is how long a symbol's ratios are kept before its dividends and days are asked for again.
+	adjKeep = time.Hour
+)
+
+// adjButton is ADJ in the bottom bar.
+type adjButton struct {
+	area kit.Area
+	// off is why the chart on screen can't be adjusted, which the tooltip says, or "" when it can. It and
+	// intraday, whether the chart's bars are within the day, are worked out when the chart's symbol or interval
+	// isn't the one they were worked out for, not in every frame.
+	off      string
+	intraday bool
+	symbol   string
+	tf       string
+	known    bool
+}
+
+// dividendExchanges are the exchanges whose stocks a source has dividends for: the classes that
+// internal/providers declares Actions for (US and Indian stocks).
+var dividendExchanges = map[string]bool{"US": true, "NSE": true, "BSE": true}
+
+// noDividends is why symbol's bars can't be adjusted, in the tooltip's words, or "" when they can. It may be
+// called on any goroutine.
+func (s *Shell) noDividends(symbol string) string {
+	if s.cfg.Market == nil {
+		return "No source of dividends is set up"
+	}
+	if !dividendExchanges[sessions.For(symbol).ID()] {
+		return symbol + " has no dividends to adjust for"
+	}
+	return ""
+}
+
+// setAdjust writes settings.adjust, in one write. The sync that follows loads the charts again.
+func (s *Shell) setAdjust(on bool) {
+	s.update(func(st *state.State) {
+		if st.Settings == nil {
+			st.Settings = &state.Settings{}
+		}
+		st.Settings.Adjust = &on
+	})
+}
+
+// adjEvents takes the button's clicks: each turns the setting over, unless the chart on screen can't be
+// adjusted.
+func (s *Shell) adjEvents(gtx layout.Context) {
+	b := &s.bottom.adj
+	if v := &s.shown; !b.known || b.symbol != v.Symbol || b.tf != v.TF {
+		b.known, b.symbol, b.tf = true, v.Symbol, v.TF
+		b.off, b.intraday = s.noDividends(v.Symbol), series.IsIntraday(v.TF)
+	}
+	for b.area.Clicked(gtx) {
+		if b.off == "" {
+			s.setAdjust(!s.shown.Adjust)
+		}
+	}
+}
+
+// adjWidth is the button's width in px: its text and the bar's padding at each side (38.7 on TradingView).
+func (s *Shell) adjWidth(gtx layout.Context) int {
+	return s.th.Measure(gtx, adjName, kit.Roomy).X + 2*gtx.Dp(bottomPad)
+}
+
+// layoutAdj draws the button at the origin, as high as the bar. On, it has the fill of the bar's marked tab
+// (P: TradingView's look when on wasn't measured); where the chart can't be adjusted its text is the disabled
+// buttons' and the pointer changes nothing.
+func (s *Shell) layoutAdj(gtx layout.Context, height int, cols headerColours) {
+	b, th := &s.bottom.adj, s.th
+	a := &b.area
+	a.Label, a.On = adjName, s.shown.Adjust && b.off == ""
+	tip := kit.Tip{Name: adjTip, Side: kit.Above}
+	if b.off != "" {
+		tip.Name = b.off
+	} else if b.intraday {
+		tip.Desc = adjIntraday
+	}
+	a.Tip = tip
+	box := image.Rect(0, 0, s.adjWidth(gtx), height)
+	col := th.Text
+	if b.off != "" {
+		col = th.DisabledText
+	} else {
+		barFill(gtx, th, box, a, a.On, cols)
+	}
+	size := th.Measure(gtx, adjName, kit.Roomy)
+	t := op.Offset(image.Pt((box.Dx()-size.X)/2, (box.Dy()-size.Y)/2)).Push(gtx.Ops)
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: size}
+	th.Label(lgtx, adjName, kit.Roomy, col)
+	t.Pop()
+	a.Layout(gtx, th, box.Size(), barRadius)
+}
+
+// ---------- the adjustment ----------
+
+// divStep is one day with a dividend: the bars of the days before it have their prices times cum, the ratios
+// of this day's dividend and of every later one.
+type divStep struct {
+	day int64 // the ex-date, in days since 1970
+	cum float64
+}
+
+// divFactors is a symbol's steps, the oldest first.
+type divFactors []divStep
+
+// exDay is the day of a dividend stamped t: a stamp at a midnight of UTC is a date (Nasdaq's and Tiingo's),
+// any other is an instant of the ex-date on the exchange's clock (Yahoo's, at the session's open), or UTC's
+// where the exchange has none.
+func exDay(ex sessions.Exchange, t int64) int64 {
+	if t%86400 == 0 {
+		return t / 86400
+	}
+	return clockDay(ex, t)
+}
+
+// clockDay is the day of the instant t on ex's clock, in days since 1970.
+func clockDay(ex sessions.Exchange, t int64) int64 {
+	if date := ex.ClockDate(time.Unix(t, 0)); date != "" {
+		if d, err := time.Parse(time.DateOnly, date); err == nil {
+			return d.Unix() / 86400
+		}
+	}
+	return floorDay(t)
+}
+
+func floorDay(t int64) int64 {
+	d := t / 86400
+	if t%86400 < 0 {
+		d--
+	}
+	return d
+}
+
+// factorsOf works out each dividend's ratio from days, the symbol's daily bars as they traded, oldest first:
+// (close - amount) / close of the last day before the ex-date. Two dividends of one day are one amount. A
+// dividend before the first day has no close to go by and is left out, as is one that isn't less than the
+// close. Splits are left out too: the bars come adjusted for them.
+func factorsOf(ex sessions.Exchange, days []series.Candle, divs []market.ChartEvent) divFactors {
+	amounts := map[int64]float64{}
+	for _, d := range divs {
+		if d.Kind == market.DividendEvent && d.Value > 0 {
+			amounts[exDay(ex, d.Time)] += d.Value
+		}
+	}
+	var out divFactors
+	for day, amount := range amounts {
+		// The last bar of a day before the ex-date.
+		i, _ := slices.BinarySearchFunc(days, day, func(b series.Candle, day int64) int { return int(floorDay(b.Time) - day) })
+		if i == 0 {
+			continue
+		}
+		if c := days[i-1].Close; c > amount {
+			out = append(out, divStep{day, (c - amount) / c})
+		}
+	}
+	slices.SortFunc(out, func(a, b divStep) int { return int(a.day - b.day) })
+	for i := len(out) - 2; i >= 0; i-- {
+		out[i].cum *= out[i+1].cum
+	}
+	return out
+}
+
+// before is what the prices of a bar of day are multiplied by: the ratios of the dividends after that day.
+func (f divFactors) before(day int64) float64 {
+	i, _ := slices.BinarySearchFunc(f, day+1, func(s divStep, day int64) int { return int(s.day - day) })
+	if i == len(f) {
+		return 1
+	}
+	return f[i].cum
+}
+
+// apply is bars with their prices adjusted, in a slice of its own. daily is whether the bars are a day's or
+// longer, stamped with their date; bars within the day have the date of ex's clock.
+func (f divFactors) apply(ex sessions.Exchange, bars []series.Candle, daily bool) []series.Candle {
+	out := slices.Clone(bars)
+	if len(f) == 0 {
+		return out
+	}
+	for i := range out {
+		b := &out[i]
+		day := floorDay(b.Time)
+		if !daily {
+			day = clockDay(ex, b.Time)
+		}
+		if k := f.before(day); k != 1 {
+			b.Open, b.High, b.Low, b.Close = b.Open*k, b.High*k, b.Low*k, b.Close*k
+		}
+	}
+	return out
+}
+
+// adjust is daily bars back-adjusted for divs, a symbol's dividends and splits: each bar before a dividend's
+// ex-date has its prices times that dividend's ratio, which comes from the close before the ex-date among
+// bars. The result is a new slice.
+func adjust(bars []series.Candle, divs []market.ChartEvent) []series.Candle {
+	return factorsOf(sessions.Exchange{}, bars, divs).apply(sessions.Exchange{}, bars, true)
+}
+
+// divBook is the ratios of the symbols whose charts were adjusted, kept for adjKeep. Loads use it on their
+// own goroutines.
+type divBook struct {
+	mu sync.Mutex
+	of map[string]divKept
+}
+
+type divKept struct {
+	f  divFactors
+	at time.Time
+}
+
+// kept is symbol's ratios, when they were worked out.
+func (b *divBook) kept(symbol string) (divKept, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	k, ok := b.of[symbol]
+	return k, ok
+}
+
+// factors is symbol's ratios, from the book or from its dividends and its days, which are asked for as they
+// traded. Two loads that ask at once may both ask the sources, which share the answer themselves.
+func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) {
+	book := &s.barsSet.divs
+	if k, ok := book.kept(symbol); ok && s.cfg.Now().Sub(k.at) < adjKeep {
+		return k.f, nil
+	}
+	divs, err := s.cfg.Market.Dividends(ctx, symbol)
+	if err != nil {
+		return nil, err
+	}
+	var f divFactors
+	if slices.ContainsFunc(divs, func(d market.ChartEvent) bool { return d.Kind == market.DividendEvent && d.Value > 0 }) {
+		ch, err := s.cfg.Data.Candles(ctx, symbol, "1D", adjDailyBars)
+		if err != nil {
+			return nil, err
+		}
+		days, _ := cleanBars(slices.Clone(ch.Candles))
+		f = factorsOf(sessions.For(symbol), days, divs)
+	}
+	book.mu.Lock()
+	if book.of == nil {
+		book.of = map[string]divKept{}
+	}
+	book.of[symbol] = divKept{f, s.cfg.Now()}
+	book.mu.Unlock()
+	return f, nil
+}
+
+// adjusted is bars of symbol on tf adjusted for its dividends, in a slice of its own. Without the dividends
+// there is no chart: the bars as they traded under a lit ADJ would be wrong prices that nothing says are wrong.
+func (s *Shell) adjusted(ctx context.Context, symbol, tf string, bars []series.Candle) ([]series.Candle, error) {
+	f, err := s.factors(ctx, symbol)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("Its dividends couldn't be loaded, so its prices can't be adjusted (%v). ADJ in the bottom bar turns the adjustment off.", err)
+	}
+	return f.apply(sessions.For(symbol), bars, !series.IsIntraday(tf)), nil
+}
+
+// adjustLive is a feed's bars of symbol on tf as the chart has them: adjusted when its bars are, by the ratios
+// its load worked out. It asks nobody: a frame calls it.
+func (s *Shell) adjustLive(symbol, tf string, bars []series.Candle) []series.Candle {
+	if !s.barsSet.adj.Load() || !s.optsFor(symbol, tf).adj {
+		return bars
+	}
+	k, ok := s.barsSet.divs.kept(symbol)
+	if !ok || len(k.f) == 0 {
+		return bars
+	}
+	return k.f.apply(sessions.For(symbol), bars, true)
+}

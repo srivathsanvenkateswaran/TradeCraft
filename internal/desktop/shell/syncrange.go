@@ -101,7 +101,7 @@ func (s *Shell) pickRange(t *rangeTab) {
 			same = append(same, sl)
 			return
 		}
-		key := loadKey{s.shown.Symbol, tf}
+		key := s.keyOf(s.shown.Symbol, tf)
 		if sl == s.cur() {
 			s.ranges.pending, s.ranges.pendingFor = t, key
 		} else {
@@ -143,7 +143,7 @@ func (s *Shell) followRange(t *rangeTab) {
 		s.applyFollowRange(t)
 		return
 	}
-	s.follow = follow{tab: t, key: loadKey{s.shown.Symbol, tf}}
+	s.follow = follow{tab: t, key: s.keyOf(s.shown.Symbol, tf)}
 	s.load(s.shown.Symbol, tf, need)
 }
 
@@ -183,7 +183,7 @@ func (s *Shell) followTime(w goToWait) {
 		need := barsIn(s.cfg.Now().Unix()-w.from, d.Tf, s.askedBars)
 		need = min(need+goToSpare, series.MaxBars)
 		if need > s.askedBars {
-			w.on, w.key, w.bars = true, loadKey{s.shown.Symbol, s.shown.TF}, need
+			w.on, w.key, w.bars = true, s.keyOf(s.shown.Symbol, s.shown.TF), need
 			s.follow.to = w
 			s.load(s.shown.Symbol, s.shown.TF, need)
 			return
@@ -200,7 +200,7 @@ func (s *Shell) followLoaded() {
 		if tf := s.rangeTf(f.tab); tf != s.asked.tf {
 			// The load told the history, and with it that the tab belongs on another interval (All): go on
 			// to it, as the active chart does (applyLoad).
-			s.follow = follow{tab: f.tab, key: loadKey{s.shown.Symbol, tf}}
+			s.follow = follow{tab: f.tab, key: s.keyOf(s.shown.Symbol, tf)}
 			s.change(func(_ *state.State, p *state.Pane) { p.TF = &tf })
 		} else {
 			s.applyFollowRange(f.tab)

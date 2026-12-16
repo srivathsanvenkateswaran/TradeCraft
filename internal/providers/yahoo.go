@@ -134,13 +134,13 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 	iv := yahooNative[base]
 	var j yahooChart
 	err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
-		"?interval="+iv[0]+"&range="+iv[1]+"&includePrePost=false", yahooHeaders, &j)
+		"?interval="+iv[0]+"&range="+iv[1]+"&includePrePost="+prePost(ctx), yahooHeaders, &j)
 	if err != nil {
 		yahooFailed(err)
 		mark("yahoo", false, err)
 		return nil, err
 	}
-	out, missing, partial, err := parseYahooRows(&j, base)
+	out, missing, partial, err := parseYahooRows(&j, base, extended(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 		var j yahooChart
 		err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
 			"?interval="+yahooNative[base][0]+"&period1="+strconv.FormatInt(period1, 10)+"&period2="+
-			strconv.FormatInt(period2, 10)+"&includePrePost=false", yahooHeaders, &j)
+			strconv.FormatInt(period2, 10)+"&includePrePost="+prePost(ctx), yahooHeaders, &j)
 		if err != nil && yahooNoData(err) && !series.IsIntraday(base) {
 			// "Data doesn't exist for startDate = …, endDate = …": the window is before the first trade.
 			mark("yahoo", true, nil)
@@ -202,7 +202,7 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 			mark("yahoo", false, err)
 			return nil, err
 		}
-		bars, missing, partial, err := parseYahooRows(&j, base)
+		bars, missing, partial, err := parseYahooRows(&j, base, extended(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -312,13 +312,13 @@ func parseYahoo(raw []byte, tf string) ([]series.Candle, error) {
 }
 
 func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
-	bars, _, _, err := parseYahooRows(j, tf)
+	bars, _, _, err := parseYahooRows(j, tf, false)
 	return bars, err
 }
 
 // parseYahooRows is parseYahooChart, and the times of the rows that came without a price: missing, those it
 // leaves out, without an open or a close, and partial, those it keeps without a high or a low.
-func parseYahooRows(j *yahooChart, tf string) (bars []series.Candle, missing, partial []int64, err error) {
+func parseYahooRows(j *yahooChart, tf string, ext bool) (bars []series.Candle, missing, partial []int64, err error) {
 	if len(j.Chart.Result) == 0 {
 		if j.Chart.Error != nil && j.Chart.Error.Description != "" {
 			return nil, nil, nil, errors.New(j.Chart.Error.Description)
@@ -361,7 +361,13 @@ func parseYahooRows(j *yahooChart, tf string) (bars []series.Candle, missing, pa
 			}
 			at = int64(math.Floor(float64(t+o)/86400)) * 86400
 		} else {
-			at = t - (((t-anchor)%secs)+secs)%secs
+			grid := anchor
+			if ext && !inUsSession(t) {
+				// Before the open and after the close Yahoo's bars are on the hour, where the regular session's
+				// are on its start's grid: one grid for both put the bar of 16:00 on the one of 15:30.
+				grid = 0
+			}
+			at = t - (((t-grid)%secs)+secs)%secs
 		}
 		switch {
 		case !c.ok || !o.ok:

@@ -125,11 +125,16 @@ type datedChart struct {
 }
 
 // candles answers /api/candles: the latest bars, or with end= (UTC seconds) the bars that opened before it.
+// With eth=1 the pre- and post-market bars come too, where the symbol's exchange has them (series.WithExtended).
 func candles(r *http.Request) (series.Chart, error) {
 	symbol, tf, limit := lastQuery(r, "symbol"), lastQuery(r, "tf"), providers.ParseLimit(lastQuery(r, "limit"))
+	ctx := r.Context()
+	if lastQuery(r, "eth") == "1" {
+		ctx = series.WithExtended(ctx)
+	}
 	e := lastQuery(r, "end")
 	if e == "" {
-		return providers.GetCandles(r.Context(), symbol, tf, limit)
+		return providers.GetCandles(ctx, symbol, tf, limit)
 	}
 	end, err := strconv.ParseInt(e, 10, 64)
 	if err != nil || end < 0 {
@@ -138,7 +143,7 @@ func candles(r *http.Request) (series.Chart, error) {
 	// With the request's cancel, unlike GetCandles: a page before a time is one chart's, seldom shared, and a
 	// replay that moves on leaves the fetch for the page before behind. CandlesBefore fetches again for a
 	// caller whose shared fetch another's cancel ended.
-	return providers.CandlesBefore(r.Context(), symbol, tf, end, limit)
+	return providers.CandlesBefore(ctx, symbol, tf, end, limit)
 }
 
 // noHistory is the 422 of a symbol whose sources can't give bars before a time.

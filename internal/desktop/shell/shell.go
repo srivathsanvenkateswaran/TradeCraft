@@ -229,6 +229,7 @@ type Shell struct {
 	// sources is Settings › Data (datasettings.go).
 	sources  dataSettings
 	bottom   bottomBar // bottombar.go
+	barsSet  barsWant  // extended.go: extended hours and ADJ as the state has them
 	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
 	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
 	ranges   ranges    // ranges.go
