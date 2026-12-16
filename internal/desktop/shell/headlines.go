@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -47,9 +48,19 @@ func (s *Shell) headlineRows(items []market.NewsItem) []headlineRow {
 			}
 			meta += headlineAge(now.Sub(it.Time))
 		}
-		rows = append(rows, headlineRow{Title: it.Title, Meta: meta, URL: it.URL})
+		rows = append(rows, headlineRow{Title: it.Title, Meta: meta, URL: WebURL(it.URL)})
 	}
 	return rows
+}
+
+// WebURL is u when it is an absolute http or https URL with a host and no user, and "" otherwise: a
+// headline's link comes from a feed, and only a web page is opened from it.
+func WebURL(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil {
+		return ""
+	}
+	return p.String()
 }
 
 // headlineAge is how old a headline is, as TradingView writes it (P): "just now", "13 minutes ago", "2 hours
