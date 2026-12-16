@@ -529,11 +529,14 @@ func TestAltInThePage(t *testing.T) {
 	if !p.do("key", "l", "KeyL", "alt").Bool() {
 		t.Error("Alt+L isn't cancelled")
 	}
-	if p.do("key", "d", "KeyD", "alt").Bool() {
-		t.Error("Alt+D is cancelled, the browser's address bar")
+	if !p.do("key", "d", "KeyD", "alt").Bool() {
+		t.Error("Alt+D (the data window) isn't cancelled: the browser's address bar takes it")
 	}
-	if !slices.Equal(p.shorts, []string{"L"}) {
-		t.Errorf("the app heard %q with Alt, want L", p.shorts)
+	if p.do("key", "x", "KeyX", "alt").Bool() {
+		t.Error("Alt+X, which the app has no use for, is cancelled")
+	}
+	if !slices.Equal(p.shorts, []string{"L", "D"}) {
+		t.Errorf("the app heard %q with Alt, want L and D", p.shorts)
 	}
 }
 

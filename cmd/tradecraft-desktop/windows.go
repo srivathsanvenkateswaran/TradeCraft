@@ -153,9 +153,10 @@ type deskWindow struct {
 
 	postMu          sync.Mutex
 	posted          []func()
-	closeAfterFrame bool        // closeWindow waits for a frame that shows the pointer
-	gone            bool        // closed: nothing more is laid out
-	dead            atomic.Bool // gone, for the goroutines that post to it
+	closeAfterFrame bool         // closeWindow waits for a frame that shows the pointer
+	gone            bool         // closed: nothing more is laid out
+	dead            atomic.Bool  // gone, for the goroutines that post to it
+	editorsDirty    atomic.Int32 // editorsUnsaved as the window's last frame left it, for a quit asked in another window
 }
 
 // post leaves fn for the window's goroutine, which runs it at its next event, and wakes it.
@@ -319,6 +320,7 @@ func (w *deskWindow) layout(gtx layout.Context) {
 	under := offset(gtx, image.Pt(0, strip))
 	sh.Layout(cgtx)
 	under.Pop()
+	w.editorsDirty.Store(int32(w.editorsUnsaved()))
 	w.layoutOver(gtx, w.theme(sh))
 	t := w.shown()
 	if w.gone || t == nil {

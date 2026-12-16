@@ -3594,7 +3594,46 @@ where they have a number. Everything else below is a proposal (P), in the code's
 | Settings › Status line | "Open market status", a checkbox before Volume, ticked at the start; unticked hides the item; kept as the look's `legendMarketStatus` | 23.7 for the row and its order |
 | A failed load's card | "Couldn't load NSE:XYZ on 1D." over the sources tried in plain words, "Upstox (not set), Angel One (not set), Yahoo (no such symbol)", then a link "Add a key for Upstox in Settings" when a source only lacks its key, then Change symbol. On a browser paired from another machine no link: the line ends ". A key for Upstox is added on the computer TradeCraft runs on." | 14.2 for the card; (P) for the words and the link |
 
-## 41. The watchlist's details, flags, sections and menus (stage 4's PR 13, 2026-12-16)
+## 42. Object tree, data window, indicator editor, snapshots and export: proposals where sections 2, 12 and 32 have no number (stage 4's PR 11, 2026-12-16)
+
+The chart tools' pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and
+section [A4] (TM2: the snapshot menu's and the export dialog's own looks, signed in) hasn't been measured. What it puts on
+screen follows the sections above where they have a number (2 for Take a snapshot's place and size, 6.3 for the rail, 10 for
+the chart menu's "Object tree", 12 and 32.15 for `⌥D`, `⌥⌘S` and `⇧⌘S`, 32.2 for the page's head, 32.3 for the tree's and the
+data window's rows, 32.4 for the overlay panel and the editor's line numbers and text, 32.14 for the snapshot menu), and
+these proposals where they don't. Each is (P) in the code's comments. Names are TradingView's; the sentences are
+TradeCraft's; the three icons (stacked sheets for the rail's Object tree, `</>` for the editor, a camera) are our own.
+
+| Part | Proposal (P) | From |
+|---|---|---|
+| The tree's order | the series, the compares, the indicators on the price, the volume, then the symbol's drawings in the order the state has them; 32.3 was read with a series and a volume | 32.3 |
+| A chart with an indicator pane | a row for each pane, "Main pane" and "Pane 2" on, without an icon or buttons, and what the pane holds one level in, 16 further right; a chart of one pane has no pane rows | not seen |
+| A compare's row | the symbol without its exchange, with Hide and Remove | not seen |
+| A drawing's row | the tool's icon and name, its text's first line after it in the muted colour; Hide, Lock and Remove under the pointer; 32.3 saw no lock on a study | not seen |
+| A hidden or locked row | the crossed eye and the closed lock stay without the pointer, and a hidden row's name is in the muted colour; the drawing column's Hide and Lock dim every row they cover and are named in its tips, "Hide (all drawings are hidden)" and "Lock (all drawings are locked)", while the eye and the lock stay the row's own, which a click toggles | not seen |
+| A row's icon | 24 in the row's box of 28; a button's fill under the pointer is the step button's, with corners of 4 | 32.3 has the boxes |
+| The page's head | the Alerts page's control (32.2) and 12 under it; TradingView's toolbar over the tree isn't built | 32.2 |
+| The chart's own series | no Hide: the app can't hide a chart's series; a click on a study's row selects it in the tree only | 32.3 has Hide, and the selection on the chart |
+| Undo of the eye | "hide trendline" and "show trendline" | 30.6's form; the labels weren't read |
+| The data window's head of a source | the tree's icon at 18, 8 before the title; no Hide data button; a compare's value is named Close | 32.3 |
+| The data window's date | "Mon 22 Sep '25", and a Time row "20:00" for an interval under a day, in the chart's zone | the time axis' tag |
+| The data window without "Last day change" | left out: it needs the day's bars beside the chart's | 32.3 has it |
+| The editor's name | "Indicator editor": Pine Editor is TradingView's product, and the files are JavaScript | 32.4 |
+| The editor's head | the indicator's name in a field, Save, "Save and add to chart" and Open with the files, in a row of 34 with 12 under it; a line of 12 muted about what an indicator may do | today's browser version's tab; 32.4 has the name at 20 px over two buttons and Publish script |
+| The editor's text | Go Mono 13 on lines of 18, numbers in a column 39 wide ending 8 before its edge, the caret's line's number in the text colour; no minimap | 32.4 (Menlo, which isn't ours to ship) |
+| The editor's colours | keywords in the accent colour, strings in the up colour, numbers and regular expressions in the warning colour, comments muted | not measured |
+| An error's line | a tint of the down colour over the line, its number in the down colour, the message under the editor | not seen |
+| The find field | a card 300 × 44 at the editor's top right: a field, "1 of 3" and a close button | not seen (Monaco's) |
+| Tab | two spaces, as today's browser version; a tab character is drawn to the next stop of 4 | today's browser version |
+| A file changed on disk | looked for every 2 s while an editor is open in the desktop app; without edits it is loaded, with edits a question with Reload and "Keep my edits" | overview, decision 24 |
+| Closing a tab with unsaved edits | "Close tab?" with "Close without saving" alone | 22.2's question |
+| The snapshot's menu | 224 wide under the button with the kit's header "Chart snapshot" and the two rows a local program can do; the header is drawn as the kit draws every menu header | 32.14 |
+| The snapshot's picture | what the charts draw in the frame it is asked in, every chart of a grid or the maximized one, at the window's scale, the crosshair included when the pointer is on a chart, and nothing that is over the charts; `SYMBOL_2026-12-16_10-30-00.png` | not seen: needs a download |
+| Copy image where it can't | the row greyed with a hint that names `wl-copy` and `xclip` | overview, decision 29 |
+| Export chart data | in Manage layouts after Rename; a dialog with the chart, Time format (UNIX timestamp, ISO time, then today's own three), and today's options under them; the file's head `time,open,high,low,close,volume` and each plot by its title, a repeated title with " (2)" after it, a title with the separator, a quote or a line break in quotes | overview, decision 33; [A4] not measured; (P) for the repeats |
+| Import bars and PTQ | rows of the main menu in a group of their own; the PTQ tab's lines are today's browser version's tab as text | ours |
+
+## 43. The watchlist's details, flags, sections and menus (stage 4's PR 13, 2026-12-16)
 
 This pull request measured nothing: its worker was not to use TradingView's apps or the owner's account. What it
 puts on screen follows sections 6.1, 6.2, 6.4, 6.5 and 32.8 where they have a number, and these proposals where they
@@ -3643,7 +3682,7 @@ and TM1's details rows will confirm or overturn them.
 - Panel resizing by drag.
 - An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Task 38 measured the panes on TradingView's chart widget (section 17), but not a plot on the price pane; until then the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.
 
-## 40. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
+## 41. Paper trading in the window and the page: proposals until TradingView's are measured signed in (stage 4's PR 9, 2026-12-16)
 
 The trading pull request measured nothing new: its worker was not to use TradingView's apps or the owner's account, and section
 [A4] (TM2: the Trading panel, the order ticket, the chart's lines and Replay Trading, signed in) hasn't been measured. What it

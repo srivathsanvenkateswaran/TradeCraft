@@ -81,7 +81,10 @@ func TestForward(t *testing.T) {
 		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
 		// The app's are L, P, I, R, G, the tools' T, F, H, J, V and C, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
-		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},
+		// ⌥D opens the data window, as on tradingview.com (measurements 32.15), also where Alt+D is the
+		// browser's address bar; Alt+E, its menu on Windows, is nobody's shortcut and stays the browser's.
+		{"alt D, the data window", Key{Key: "d", Code: "KeyD", Alt: true}, "d", true, true},
+		{"alt E, the browser's menu on Windows", Key{Key: "e", Code: "KeyE", Alt: true}, "", false, false},
 		// Alt+F is Chrome's menu on Windows, and arms Fib retracement on TradingView's page (25.1), as here.
 		{"alt F, which arms Fib retracement", Key{Key: "f", Code: "KeyF", Alt: true}, "f", true, true},
 		{"option F on a Mac", Key{Key: "ƒ", Code: "KeyF", Alt: true}, "f", true, true},
@@ -344,7 +347,7 @@ func TestTheBrowsersOwnKeysAreLeftAlone(t *testing.T) {
 	// Alt with the arrows is Back and Forward; with a digit, a tab.
 	for _, k := range []Key{
 		{Key: "ArrowLeft", Code: "ArrowLeft", Alt: true}, {Key: "ArrowRight", Code: "ArrowRight", Alt: true},
-		{Key: "1", Code: "Digit1", Alt: true}, {Key: "d", Code: "KeyD", Alt: true},
+		{Key: "1", Code: "Digit1", Alt: true}, {Key: "e", Code: "KeyE", Alt: true},
 	} {
 		if key, forward, cancel := Forward(k); forward || cancel {
 			t.Errorf("%+v: %q %v %v", k, key, forward, cancel)
@@ -402,7 +405,17 @@ func TestCmdSIsTheLayoutsInThePage(t *testing.T) {
 		// The other system's form isn't the app's.
 		{"Ctrl+S on a Mac", Key{Key: "s", Code: "KeyS", Ctrl: true, Mac: true}, "", false, false},
 		{"the Windows key with S", Key{Key: "s", Code: "KeyS", Meta: true}, "", false, false},
-		{"⇧⌘S", Key{Key: "S", Code: "KeyS", Meta: true, Shift: true, Mac: true}, "", false, false},
+		// ⌥⌘S saves the chart's image and ⇧⌘S copies it (measurements 32.15), by the key's place: ⌥ changes
+		// what it types. With both, or in a field, they are nobody's.
+		{"⇧⌘S", Key{Key: "S", Code: "KeyS", Meta: true, Shift: true, Mac: true}, "s", true, true},
+		{"⌥⌘S", Key{Key: "ß", Code: "KeyS", Meta: true, Alt: true, Mac: true}, "s", true, true},
+		{"Ctrl+Alt+S", Key{Key: "s", Code: "KeyS", Ctrl: true, Alt: true}, "s", true, true},
+		{"Ctrl+Shift+S", Key{Key: "S", Code: "KeyS", Ctrl: true, Shift: true}, "s", true, true},
+		{"⌥⇧⌘S", Key{Key: "Í", Code: "KeyS", Meta: true, Alt: true, Shift: true, Mac: true}, "", false, false},
+		{"⌥⌘S in a field", Key{Key: "ß", Code: "KeyS", Meta: true, Alt: true, Mac: true, OnTextArea: true}, "", false, false},
+		// ⌘F in a field is the indicator editor's find: the browser's own, which finds nothing in a canvas, stays shut.
+		{"⌘F in a field", Key{Key: "f", Code: "KeyF", Meta: true, Mac: true, OnTextArea: true}, "", false, true},
+		{"⌘F on the chart", Key{Key: "f", Code: "KeyF", Meta: true, Mac: true}, "", false, false},
 		{"⌘S while an input method works", Key{Key: "s", Code: "KeyS", Meta: true, Mac: true, Composing: true}, "", false, false},
 	} {
 		if key, forward, cancel := Forward(c.in); key != c.key || forward != c.forward || cancel != c.cancel {

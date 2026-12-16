@@ -352,6 +352,8 @@ func (w *deskWindow) closeTab(i int) {
 	if t := w.tabs[i]; w.d.unsavedAlone(t) {
 		w.askClose(t)
 		return
+	} else if w.asksAboutEditor(t) {
+		return
 	}
 	w.closeTabNow(i)
 }
