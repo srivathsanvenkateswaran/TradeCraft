@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,14 +171,38 @@ func TestADropDuringAFireKeepsTheFire(t *testing.T) {
 	fa.mu.Lock()
 	fa.list[0] = []byte(strings.NewReplacer(`"active":true`, `"active":false,"stopReason":"triggered"`, `"fired":0`, `"fired":1`).Replace(string(fa.list[0])))
 	fa.mu.Unlock()
-	ts.alertLineEvent(chart.PriceLineEvent{Owner: alertLinesOwner, ID: "a1", Kind: "drop", Price: 112.5})
+	ts.alertLineEvent(chart.PriceLineEvent{Owner: alertLinesOwner, ID: "a1", Kind: "drop", Price: 112})
 	ts.settleAlerts(t)
-	if calls := fa.said(); len(calls) != 1 || calls[0] != `update a1 {"right":112.5}` {
+	if calls := fa.said(); len(calls) != 1 || calls[0] != `update a1 {"right":112}` {
 		t.Fatalf("the drop asked %q", calls)
 	}
 	v, _ := ts.alertsOf().alertByID("a1")
 	if v.Fired != 1 || v.Active || v.Status != "triggered" {
 		t.Errorf("after the drop the alert is %s", v.Raw)
+	}
+}
+
+// A dropped price is written to the symbol's tick, as the chart writes its prices, not with a float's tail.
+func TestADroppedPriceIsADecimal(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(priceAlertJSON("a1", "BINANCE:BTCUSDT", 110, ""))
+	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(d *fakeData, c *Config) {
+		c.Alerts = fa
+		d.bars = slices.Clone(d.bars) // the bars are shared with the other tests
+		for i := range d.bars {
+			d.bars[i].Close += 0.1 // a tick of 0.1
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.settleAlerts(t)
+	ts.w.Frame()
+	if dec := ts.chart.Decimals(); dec != 1 {
+		t.Fatalf("the chart writes %d decimals", dec)
+	}
+	ts.alertLineEvent(chart.PriceLineEvent{Owner: alertLinesOwner, ID: "a1", Kind: "drop", Price: 101.30000000000001})
+	ts.settleAlerts(t)
+	if calls := fa.said(); len(calls) != 1 || calls[0] != `update a1 {"right":101.3}` {
+		t.Fatalf("the drop asked %q", calls)
 	}
 }
 

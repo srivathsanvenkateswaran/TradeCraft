@@ -152,6 +152,18 @@ func TestTheRowMenu(t *testing.T) {
 	if !p.rowMenu.IsOpen(&ts.host) || p.menuOf != "a1" {
 		t.Errorf("a right click opened the menu of %q", p.menuOf)
 	}
+	// The list changes between the press and the frame that reads it: the menu is still the pressed row's.
+	p.rowMenu.Close(&ts.host)
+	ts.w.Frame()
+	st := ts.alertsOf()
+	st.post(ts.Shell, func(*Shell) {
+		st.putAlert(json.RawMessage(`{"id":"a0","symbol":"BINANCE:SOLUSDT","tf":"1m","left":"close","op":"crosses","right":5,"trigger":"once","active":true,"fired":0,"createdAt":"2026-01-09T10:00:00.000Z"}`))
+	})
+	ts.w.RightClick(float32(r.Min.X+3), float32(r.Min.Y+3))
+	ts.w.Frame()
+	if !p.rowMenu.IsOpen(&ts.host) || p.menuOf != "a1" {
+		t.Errorf("a right click on a row that moved opened the menu of %q", p.menuOf)
+	}
 }
 
 func TestPauseIsOnePatch(t *testing.T) {
@@ -167,7 +179,7 @@ func TestPauseIsOnePatch(t *testing.T) {
 	}
 	ts.alertRowAction("a3", "Restart")
 	ts.settleAlerts(t)
-	if calls := fa.said(); len(calls) != 1 || calls[0] != `update a3 {"active":true}` {
+	if calls := fa.said(); len(calls) != 1 || calls[0] != `update a3 {"active":true,"lastBar":null,"lastBars":{}}` {
 		t.Fatalf("Restart asked %q", calls)
 	}
 	ts.alertRowAction("a2", "Remove")

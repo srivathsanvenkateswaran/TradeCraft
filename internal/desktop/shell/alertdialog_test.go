@@ -671,3 +671,137 @@ func TestTheAlertDialogKeepsItsChart(t *testing.T) {
 		t.Errorf("after its chart went the dialog is open: %v", d.open)
 	}
 }
+
+// patchOf is the one update the save asked, read.
+func patchOf(t *testing.T, fa *alertsFake, id string) map[string]any {
+	t.Helper()
+	calls := fa.said()
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "update "+id+" ") {
+		t.Fatalf("the save asked %q", calls)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "update "+id+" ")), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// Today's browser version writes an alert's webhook at the top, which the engine falls back to: clearing it
+// in the dialog clears that one too.
+func TestClearingAnOldWebhookStopsIt(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(`{"id":"w1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"once",
+		"webhook":"https://example.invalid/hook","message":"","active":true,"fired":0}`)
+	ts, _ := dialogShell(t, fa)
+	ts.editAlert("w1")
+	ts.w.Frame()
+	d := ts.alertDialog()
+	if d.webhook.Text() != "https://example.invalid/hook" {
+		t.Fatalf("the dialog shows the webhook %q", d.webhook.Text())
+	}
+	d.webhook.SetText("")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	p := patchOf(t, fa, "w1")
+	if w, has := p["webhook"]; !has || w != "" {
+		t.Errorf("clearing the webhook sent %v", p)
+	}
+	if n, _ := p["notify"].(map[string]any); n["webhook"] != "" {
+		t.Errorf("clearing the webhook sent the notify %v", p["notify"])
+	}
+}
+
+// A watchlist alert the browser or the command line made has no expiry: it is open-ended, which the engine
+// lets be. The dialog shows it so and saves only what was changed.
+func TestAnOpenEndedWatchlistAlertSaves(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(`{"id":"wl1","watchlist":"Main","tf":"1h","left":"close","op":">","right":100,"trigger":"once","webhook":"","message":"",
+		"active":true,"fired":2,"createdAt":"2026-01-01T00:00:00.000Z","lastBars":{"BINANCE:BTCUSDT":1767600000}}`)
+	ts, _ := dialogShell(t, fa)
+	ts.editAlert("wl1")
+	ts.w.Frame()
+	d := ts.alertDialog()
+	if d.refusal != "" {
+		t.Errorf("opening it says %q", d.refusal)
+	}
+	if names := d.expiryNames(); names[min(d.expiry.Value, len(names)-1)] != expiryOpen {
+		t.Errorf("its expiry shows %q of %q", names[d.expiry.Value], names)
+	}
+	d.name.SetText("renamed")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	if calls := fa.said(); len(calls) != 1 || calls[0] != `update wl1 {"name":"renamed"}` {
+		t.Fatalf("the save asked %q", calls)
+	}
+	// One with a date isn't offered open-ended, and a new one neither.
+	fa.put(`{"id":"wl2","watchlist":"Main","tf":"1h","left":"close","op":">","right":100,"trigger":"once","active":true,"fired":0,
+		"expires":"2027-01-01T00:00:00Z"}`)
+	ts.loadAlerts()
+	ts.settleAlerts(t)
+	ts.editAlert("wl2")
+	if got := ts.alertDialog().expiryNames(); !slices.Equal(got, []string{expiryDate}) {
+		t.Errorf("a dated watchlist alert's expiry offers %q", got)
+	}
+}
+
+// When the form can't be read at opening, a save still sends only what was changed, never the whole alert.
+func TestAnUnreadableFormSavesOnlyTheChange(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(`{"id":"wl3","watchlist":"Main","tf":"1h","left":"close","op":">","right":100,"trigger":"once","active":true,"fired":2,
+		"expires":"not a time","createdAt":"2026-01-01T00:00:00.000Z"}`)
+	ts, _ := dialogShell(t, fa)
+	ts.editAlert("wl3")
+	ts.w.Frame()
+	d := ts.alertDialog()
+	if d.base == nil {
+		t.Fatal("the edit has no base")
+	}
+	d.pickDate(testStart.AddDate(0, 0, 7))
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	p := patchOf(t, fa, "wl3")
+	for _, k := range []string{"id", "fired", "active", "createdAt", "watchlist"} {
+		if _, has := p[k]; has {
+			t.Errorf("the save sent %q: %v", k, p)
+		}
+	}
+	if _, has := p["expires"]; !has {
+		t.Errorf("the save didn't send the date: %v", p)
+	}
+}
+
+// A price alert saved before the engine had its two triggers shows Only Once; a save sends it.
+func TestAnOldPerBarPriceAlertSavesOnlyOnce(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(`{"id":"o1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerBar",
+		"webhook":"","message":"","active":true,"fired":0}`)
+	ts, _ := dialogShell(t, fa)
+	ts.editAlert("o1")
+	ts.w.Frame()
+	d := ts.alertDialog()
+	if d.trigID != "once" {
+		t.Fatalf("it shows the trigger %q", d.trigID)
+	}
+	d.name.SetText("renamed")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	if p := patchOf(t, fa, "o1"); p["trigger"] != "once" || p["name"] != "renamed" {
+		t.Errorf("the save sent %v", p)
+	}
+}
+
+// A create's answer closes the dialog it was for, not another opened meanwhile.
+func TestACreatesAnswerClosesOnlyItsDialog(t *testing.T) {
+	fa := &alertsFake{}
+	ts, _ := dialogShell(t, fa)
+	ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	fa.mu.Lock() // the answer waits until the second dialog is open
+	ts.submitAlertDialog()
+	ts.closeAlertDialog()
+	ts.openAlertDialog(ts.seedFromChart(ts.cur(), 120))
+	fa.mu.Unlock()
+	ts.settleAlerts(t)
+	if d := ts.alertDialog(); !d.open {
+		t.Error("the first create's answer closed the second dialog")
+	}
+}

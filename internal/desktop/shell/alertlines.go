@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"strconv"
 	"strings"
 
 	"gioui.org/layout"
@@ -179,7 +180,8 @@ func (s *Shell) moveAlertLine(id string, second bool, price float64) {
 	if second {
 		key = "right2"
 	}
-	value := json.RawMessage(plainNum(price))
+	// Written as the chart writes its prices, to the symbol's tick: 101.3, not a float's 101.30000000000001.
+	value := json.RawMessage(tickNum(price, s.chart.Decimals()))
 	patch := rawObj{vals: map[string]json.RawMessage{}}
 	var conds []json.RawMessage
 	if json.Unmarshal(parseObj(a.Raw).vals["conditions"], &conds); len(conds) > 0 {
@@ -197,4 +199,16 @@ func (s *Shell) moveAlertLine(id string, second bool, price float64) {
 			s.host.Toast(refused, kit.Failure)
 		}
 	})
+}
+
+// tickNum is v with at most dec decimals, as a decimal number without trailing zeros.
+func tickNum(v float64, dec int) string {
+	text := strconv.FormatFloat(v, 'f', max(dec, 0), 64)
+	if strings.Contains(text, ".") {
+		text = strings.TrimRight(strings.TrimRight(text, "0"), ".")
+	}
+	if text == "-0" {
+		text = "0"
+	}
+	return text
 }

@@ -97,6 +97,10 @@ type alertsPage struct {
 	rows          []string // the ids of the alerts listed, in the list's order
 	rowsOf        string   // what rows was made of
 	press         byte     // the tag of the handler that sees a right click on a row
+	// drawn and drawnOff are the rows and the list's offset as the last frame drew them, which a press
+	// read in this frame was on.
+	drawn    []string
+	drawnOff int
 
 	sortMenu, optMenu, rowMenu kit.Menu
 	menuOf                     string // the alert the row menu is for
@@ -429,7 +433,8 @@ func (s *Shell) alertRowAction(id, action string) {
 	case "Pause":
 		s.patchAlert(id, json.RawMessage(`{"active":false}`), nil)
 	case "Restart":
-		s.patchAlert(id, json.RawMessage(`{"active":true}`), nil)
+		// As today's browser version: the bars it fired in are forgotten, so that it can fire in them again.
+		s.patchAlert(id, json.RawMessage(`{"active":true,"lastBar":null,"lastBars":{}}`), nil)
 	case "Clone":
 		o := parseObj(a.Raw)
 		for _, k := range serverAlertKeys {
@@ -558,11 +563,12 @@ func (s *Shell) layoutAlertsBody(gtx layout.Context) layout.Dimensions {
 		if !isPointer || !e.Buttons.Contain(pointer.ButtonSecondary) {
 			continue
 		}
-		if i := (int(e.Position.Y) + p.list.Offset()) / max(dp(alertsRow), 1); i >= 0 && i < len(rows) {
+		if i := (int(e.Position.Y) + p.drawnOff) / max(dp(alertsRow), 1); i >= 0 && i < len(p.drawn) {
 			origin := s.regions.side.Max.Sub(size) // the body is the panel's foot
-			s.openAlertRowMenu(rows[i], origin.Add(image.Pt(int(e.Position.X), int(e.Position.Y))))
+			s.openAlertRowMenu(p.drawn[i], origin.Add(image.Pt(int(e.Position.X), int(e.Position.Y))))
 		}
 	}
+	p.drawn, p.drawnOff = rows, p.list.Offset()
 	return layout.Dimensions{Size: size}
 }
 

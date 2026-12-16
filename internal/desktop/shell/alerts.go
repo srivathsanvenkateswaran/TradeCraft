@@ -262,6 +262,9 @@ type alertsState struct {
 	rev    uint64 // counts the list's and the log's changes, for what is made of them
 	// loading is whether a request for the list is out, and reload whether another was wanted meanwhile.
 	loading, reload bool
+	// held is the fired events of alerts the list didn't have yet, whose toasts wait for the list that
+	// says whether they want one.
+	held []json.RawMessage
 
 	mu      sync.Mutex
 	inbox   []func(s *Shell) // run in the next frame, in order
@@ -401,6 +404,14 @@ func (s *Shell) loadAlerts() {
 			if st.reload {
 				st.reload = false
 				s.loadAlerts()
+			} else {
+				// This list was asked for after the fires held: their alerts are in it, unless they are
+				// gone, and then the toast shows as one without its alert.
+				held := st.held
+				st.held = nil
+				for _, ev := range held {
+					s.showAlertToast(ev)
+				}
 			}
 		}, wake
 	})
@@ -523,7 +534,11 @@ func (s *Shell) alertFired(ev json.RawMessage, hidden bool) {
 		st.rev++
 	}
 	s.loadAlerts()
-	if !hidden {
+	switch _, listed := st.alertByID(e.AlertID); {
+	case hidden:
+	case listed:
 		s.showAlertToast(ev)
+	default: // made elsewhere since the list came: the list asked for now says whether it wants a toast
+		st.held = append(st.held, ev)
 	}
 }
