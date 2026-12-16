@@ -817,8 +817,8 @@ func TestPositionRowsKeepTheirPlace(t *testing.T) {
 // Of two kinds whose prefixes both fit an id, the one with the longer prefix runs the study, whichever was
 // registered first.
 func TestTheLongestStudyPrefixWins(t *testing.T) {
-	tryRow(t, &studyKinds, "fin:", 10, studyKind{Prefix: "fin:"})
-	tryRow(t, &studyKinds, "fin:est:", 20, studyKind{Prefix: "fin:est:"})
+	tryRow(t, &studyKinds, "fin:", 970, studyKind{Prefix: "fin:"}) // past the kinds that are registered
+	tryRow(t, &studyKinds, "fin:est:", 980, studyKind{Prefix: "fin:est:"})
 	if k, ok := studyKindOf("fin:est:eps"); !ok || k.Prefix != "fin:est:" {
 		t.Errorf("fin:est:eps goes to %+v", k)
 	}
