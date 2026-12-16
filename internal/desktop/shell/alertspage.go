@@ -83,6 +83,7 @@ const alertSortStart = 7
 type alertsPage struct {
 	tab      int // 0 Alerts, 1 Log
 	inited   bool
+	shown    bool            // the page was on screen in the last frame
 	headRect image.Rectangle // the segmented control, in px of the window
 	tabs     [2]kit.Area
 	create   kit.Area

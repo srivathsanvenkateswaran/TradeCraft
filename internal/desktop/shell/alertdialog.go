@@ -418,9 +418,16 @@ func (d *alertDialog) setRight(i, k int) {
 	d.sidesChanged()
 }
 
-// sidesChanged keeps the trigger among those the alert may have now, and takes a refusal away.
+// sidesChanged keeps the trigger among those the alert may have now, and takes a refusal away. A channel's
+// bounds and a move's size are values, whatever the right side was before.
 func (d *alertDialog) sidesChanged() {
 	d.refusal, d.refusedAt = "", ""
+	for i := range d.conds {
+		c := &d.conds[i]
+		if op := c.ops[min(c.op.Value, len(c.ops)-1)].ID; channelOp(op) || movingOp(op) {
+			c.right.Value = 0
+		}
+	}
 	ts := d.triggers()
 	if !slices.ContainsFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID }) {
 		d.trigID = ts[0].ID
@@ -1170,6 +1177,7 @@ func (s *Shell) layoutAlertDialog(gtx layout.Context) layout.Dimensions {
 	if gtx.Enabled() && !s.alertDialogEvents(gtx) {
 		return layout.Dimensions{}
 	}
+	d.ok.Disabled = d.busy // until the server has answered
 	width := gtx.Constraints.Max.X
 	y := d.tabs.Layout(gtx, th).Size.Y + gtx.Dp(setPadY)
 	f := alertForm{s: s, gtx: gtx, width: width, y: y}

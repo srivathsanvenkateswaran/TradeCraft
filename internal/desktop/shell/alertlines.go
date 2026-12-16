@@ -108,6 +108,13 @@ func (s *Shell) alertsFrame(gtx layout.Context) {
 	s.takeAlerts()
 	s.alertToastEvents()
 	st := s.alertsOf()
+	// The page opened: what was added or changed elsewhere meanwhile (today's browser version, the command
+	// line) is asked for, since only fires are told.
+	if shown := !s.regions.side.Empty() && s.sidePage().ID == "alerts"; shown != st.page.shown {
+		if st.page.shown = shown; shown && st.loaded {
+			s.loadAlerts()
+		}
+	}
 	ls := &st.lines
 	if ls.of == nil {
 		ls.of, ls.set = map[uint64]string{}, map[uint64][]chart.PriceLine{}
