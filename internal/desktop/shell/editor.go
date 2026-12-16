@@ -105,7 +105,8 @@ type editorAsk uint8
 const (
 	askReload editorAsk = iota // the file changed on disk while the editor has unsaved edits
 	askDelete
-	askDrop // another file or a new one while the editor has unsaved edits
+	askDrop    // another file or a new one while the editor has unsaved edits
+	askReplace // a save under a name whose file is another indicator's
 )
 
 // editorPage is the page's state.
@@ -128,6 +129,7 @@ type editorPage struct {
 	stop      func() // ends it
 	defsSeen  uint64 // the count of IndicatorsChanged the file was last looked at for
 	reading   bool   // a look at the file is under way
+	lookAgain bool   // a change was told while a look or a save was under way
 
 	ask         kit.Dialog
 	askKind     editorAsk
@@ -202,6 +204,7 @@ func (s *Shell) initEditor() *editorPage {
 			q.later(s, func(s *Shell) { s.editorLook(name) })
 		})
 		p.defsSeen = s.defs.asked.Load()
+		s.editorLook("") // what changed while nobody listened
 	}
 	return p
 }
@@ -254,14 +257,31 @@ func (s *Shell) editorSave(add bool) {
 	if name == "" {
 		name = "indicator"
 	}
-	code := p.code.Text()
 	file := customFileOf(name)
+	if file != p.file && slices.Contains(p.files, file) {
+		data := ""
+		if add {
+			data = "add"
+		}
+		s.editorAsk(askReplace, "Replace "+file+"?", "Another indicator is saved as "+file+". Saving under this name replaces it.", "Replace", "Cancel", kit.Danger, data)
+		return
+	}
+	s.editorSaveNow(name, file, add)
+}
+
+// editorSaveNow writes the editor's text as file.
+func (s *Shell) editorSaveNow(name, file string, add bool) {
+	p := &s.toolsOf().editor
+	code := p.code.Text()
 	p.saving = true
 	s.toolsGo(func(ctx context.Context) func(*Shell) {
 		err := s.cfg.Custom.Save(ctx, name, code)
 		return func(s *Shell) {
 			p := &s.toolsOf().editor
 			p.saving = false
+			if p.lookAgain {
+				defer s.editorLook("")
+			}
 			if err != nil {
 				p.err = err.Error()
 				if m := customLineRe.FindStringSubmatch(p.err); m != nil {
@@ -295,9 +315,14 @@ func (s *Shell) editorLook(name string) {
 	if name != "" {
 		s.editorList()
 	}
-	if p.file == "" || name != "" && name != p.file || p.reading || p.saving {
+	if p.file == "" || name != "" && name != p.file {
 		return
 	}
+	if p.reading || p.saving {
+		p.lookAgain = true
+		return
+	}
+	p.lookAgain = false
 	file := p.file
 	p.reading = true
 	s.toolsGo(func(ctx context.Context) func(*Shell) {
@@ -305,6 +330,9 @@ func (s *Shell) editorLook(name string) {
 		return func(s *Shell) {
 			p := &s.toolsOf().editor
 			p.reading = false
+			if p.lookAgain {
+				defer s.editorLook("")
+			}
 			code = strings.ReplaceAll(code, "\r\n", "\n")
 			if err != nil || p.file != file || code == p.base {
 				return // gone, or as the editor knows it: a save writes it again
@@ -367,6 +395,12 @@ func (s *Shell) layoutEditorAsk(gtx layout.Context) layout.Dimensions {
 			})
 		case askDrop:
 			s.editorGo(p.askText)
+		case askReplace:
+			name := strings.TrimSpace(p.name.Text())
+			if name == "" {
+				name = "indicator"
+			}
+			s.editorSaveNow(name, customFileOf(name), p.askText == "add")
 		}
 	}
 	return s.th.Wrapped(gtx, p.unsavedFile, kit.Roomy, s.th.Text)

@@ -24,6 +24,7 @@ type codeEdXFiles struct {
 	saveErr   error
 	listeners []func(string)
 	stopped   int
+	afterSave func() // when set, runs once after a Save has written, as another program's write
 }
 
 func (f *codeEdXFiles) List(context.Context) ([]string, error) {
@@ -49,12 +50,18 @@ func (f *codeEdXFiles) Read(_ context.Context, name string) (string, error) {
 
 func (f *codeEdXFiles) Save(_ context.Context, name, code string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.saves = append(f.saves, name+": "+code)
 	if f.saveErr != nil {
+		f.mu.Unlock()
 		return f.saveErr
 	}
 	f.files[customFileOf(name)] = code
+	after := f.afterSave
+	f.afterSave = nil
+	f.mu.Unlock()
+	if after != nil {
+		after()
+	}
 	return nil
 }
 
@@ -377,5 +384,92 @@ func TestKeysInTheEditorStayInTheEditor(t *testing.T) {
 	ts.w.Frame()
 	if files.stopped != 1 {
 		t.Errorf("after the panel closed the editor stopped listening %d times", files.stopped)
+	}
+}
+
+// Saving under the name of another indicator's file asks first, and Cancel leaves that file as it was: a new
+// indicator named as one on disk, or the open file renamed to another's name.
+func TestSavingOverAnotherIndicatorAsks(t *testing.T) {
+	ts, files := codeEdXShell(t)
+	p := &ts.toolsOf().editor
+	if p.file != "" {
+		t.Fatalf("starts on file %q", p.file)
+	}
+	p.name.SetText("Ribbon")
+	ts.w.Frame()
+	press(t, ts.w, "Save")
+	ts.toolsXSettle(t)
+	if !p.ask.IsOpen(&ts.host) || p.ask.Title != "Replace ribbon.js?" {
+		t.Fatalf("a new indicator saved as ribbon.js asks nothing (open %v, %q)", p.ask.IsOpen(&ts.host), p.ask.Title)
+	}
+	press(t, ts.w, "Cancel")
+	ts.toolsXSettle(t)
+	if got := files.files["ribbon.js"]; got != codeEdXRibbon || len(files.saved()) != 0 {
+		t.Fatalf("Cancel wrote ribbon.js (%d saves):\n%s", len(files.saved()), got)
+	}
+	// The open file renamed to another's name.
+	ts.codeEdXOpen(t, "zigzag.js")
+	p.name.SetText("ribbon")
+	ts.w.Frame()
+	press(t, ts.w, "Save")
+	ts.toolsXSettle(t)
+	if !p.ask.IsOpen(&ts.host) {
+		t.Fatal("zigzag.js saved as ribbon.js asks nothing")
+	}
+	press(t, ts.w, "Replace")
+	ts.toolsXSettle(t)
+	if got := files.files["ribbon.js"]; got != "export default { name: 'Zig' }\n" || p.file != "ribbon.js" {
+		t.Errorf("after Replace the editor is on %q and ribbon.js is\n%s", p.file, got)
+	}
+	// Its own file saves without a question.
+	ts.codeEdXType(t, "// mine\n")
+	press(t, ts.w, "Save")
+	ts.toolsXSettle(t)
+	if p.ask.IsOpen(&ts.host) || !strings.HasSuffix(files.files["ribbon.js"], "// mine\n") {
+		t.Errorf("saving the open file asked (%v) or didn't write", p.ask.IsOpen(&ts.host))
+	}
+}
+
+// A change on disk while the editor's panel was closed is looked at when the panel opens again: a page hears
+// it as IndicatorsChanged, and a desktop poll of another tab may have taken the folder's report of it.
+func TestAChangeWhileThePanelWasClosedIsTaken(t *testing.T) {
+	ts, files := codeEdXShell(t)
+	p := &ts.toolsOf().editor
+	ts.codeEdXOpen(t, "ribbon.js")
+	ts.closeOverlay()
+	ts.toolsXSettle(t)
+	if p.listening {
+		t.Fatal("still listening with the panel closed")
+	}
+	files.mu.Lock()
+	files.files["ribbon.js"] = "export default { name: 'Theirs' }\n"
+	files.mu.Unlock()
+	ts.IndicatorsChanged()
+	ts.toolsXSettle(t)
+	ts.openRailPage(editorID)
+	ts.toolsXSettle(t)
+	ts.toolsXSettle(t)
+	if got := p.code.Text(); got != "export default { name: 'Theirs' }\n" || p.base != got {
+		t.Errorf("after reopening the editor has\n%s", got)
+	}
+}
+
+// A change told while a save is under way is looked at when the save ends: the folder reports a change once,
+// so without that look the editor would keep its own text as the disk's and the next save would write over
+// the other program's.
+func TestAChangeDuringASaveIsLookedAtAfter(t *testing.T) {
+	ts, files := codeEdXShell(t)
+	p := &ts.toolsOf().editor
+	ts.codeEdXOpen(t, "ribbon.js")
+	ts.codeEdXType(t, "// mine\n")
+	const theirs = "export default { name: 'Theirs' }\n"
+	files.mu.Lock()
+	files.afterSave = func() { files.write("ribbon.js", theirs) }
+	files.mu.Unlock()
+	press(t, ts.w, "Save")
+	ts.toolsXSettle(t)
+	ts.toolsXSettle(t)
+	if got := p.code.Text(); got != theirs || p.base != theirs || p.code.Changed() {
+		t.Errorf("after a change told during the save the editor has base %q, changed %v and\n%s", p.base, p.code.Changed(), got)
 	}
 }
