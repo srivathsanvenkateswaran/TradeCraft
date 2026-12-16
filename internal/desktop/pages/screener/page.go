@@ -147,7 +147,8 @@ type page struct {
 	fresh    series.Freshness
 	missing  *market.Missing
 	err      string
-	loadedAt time.Time
+	loadedAt time.Time // when the rows that are shown came
+	askedAt  time.Time // when they were last asked for again
 
 	mu     sync.Mutex
 	inbox  []func()
@@ -303,14 +304,23 @@ func (p *page) refresh() {
 	if p.env.Market == nil {
 		return
 	}
+	// What one answer left out is asked for again: the source that answered may have been a fallback.
+	p.lacking = nil
 	if !p.loaded || p.total == 0 {
 		p.reload()
 		return
 	}
 	p.gen++
 	p.got, p.asking = map[int]bool{}, map[int]bool{}
-	p.loadedAt = p.now() // asked now: not again until it is due, whatever comes of it
-	p.wanted(p.table.InView())
+	p.askedAt = p.now() // asked now: not again until it is due, whatever comes of it
+	// Only the chunks in view are asked for: the rows of the others go, and are asked for when they come
+	// into view, so that no symbol is listed twice, or not at all, by chunks from either side of a change.
+	first, end := p.table.InView()
+	if from, to := max(first, 0)/scrChunk*scrChunk, ((min(end+scrAhead, p.total)-1)/scrChunk+1)*scrChunk; from < to {
+		clear(p.rows[:min(from, len(p.rows))])
+		clear(p.rows[min(to, len(p.rows)):])
+	}
+	p.wanted(first, end)
 }
 
 // allIn is whether every row of the screen is in memory.
@@ -345,7 +355,7 @@ func (p *page) ask(c int) {
 	p.asking[c] = true
 	q := p.scr.query(c*scrChunk, scrChunk)
 	q.Columns = slices.DeleteFunc(q.Columns, func(id string) bool { return p.lacking[id] })
-	q.Filters = slices.DeleteFunc(q.Filters, func(f market.ScreenFilter) bool { return len(f.Rules) == 0 && p.lacking[f.Column] })
+	// A filter is always asked for: without its column the source says so, rather than rows it didn't filter.
 	if p.lacking[q.Sort] {
 		q.Sort, q.Desc = "", false
 	}
@@ -370,6 +380,7 @@ func (p *page) answer(gen uint64, c int, q market.ScreenQuery, pg market.ScreenP
 		if !p.loaded || p.total == 0 {
 			p.loaded, p.err = true, "The screener couldn't be loaded: "+err.Error()
 		}
+		p.got[c] = true // not asked for again in every frame: the next refresh asks
 		return
 	}
 	p.err, p.loaded, p.loadedAt = "", true, p.now()
@@ -1264,21 +1275,23 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints = layout.Constraints{Max: size} // no least size: a button is as large as it needs
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	kit.Fill(gtx, image.Rectangle{Max: size}, 0, th.Bg)
-	p.take()
 	if p.opt.Focus == nil {
 		// The page's own focus set has no window that asks it each frame, so the page does: a field that
 		// isn't laid out any more then counts no longer (CanEdit).
 		p.ownFocus.Typing(gtx)
 	}
+	// The events first: a row's click was made on the rows of the last frame, which an answer taken now
+	// would replace under it.
+	p.events(gtx)
+	p.take()
 	if !p.started {
 		// The first request is the first frame's: a page that isn't shown asks nothing.
 		p.started = true
 		p.reload()
 	}
-	p.events(gtx)
 	// The rows in view are asked for again when they are a minute old, while the page is laid out.
 	if p.loaded && p.err == "" && p.total > 0 && len(p.asking) == 0 && p.env.Market != nil {
-		if age := p.now().Sub(p.loadedAt); age >= scrRefresh {
+		if age := p.now().Sub(later(p.loadedAt, p.askedAt)); age >= scrRefresh {
 			p.refresh()
 		} else {
 			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(scrRefresh - age)})
@@ -1288,4 +1301,11 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	p.tableRect = image.Rect(0, head, size.X, size.Y)
 	p.layoutTable(gtx, p.tableRect)
 	return layout.Dimensions{Size: size}
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
