@@ -363,7 +363,10 @@ func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
 	waitForStudies(t, ts)
 	waitForSources(t, ts)
 	drainWakes(ts)
-	patch(t, ts, "paper", `{"cash":5}`)
+	// The paper account is the engine's to write (state.PaperOrigin): the store refuses it from anyone else.
+	if err := ts.store.PatchFrom(state.PaperOrigin, "", map[string]json.RawMessage{"paper": json.RawMessage(`{"cash":5}`)}); err != nil {
+		t.Fatal(err)
+	}
 	if len(ts.data.woke) != 0 || ts.dirty.Load() {
 		t.Error("a change of the paper account woke the window")
 	}
