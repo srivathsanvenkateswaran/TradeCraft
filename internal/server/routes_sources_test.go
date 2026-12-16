@@ -442,3 +442,18 @@ func TestStopClosesTheKeys(t *testing.T) {
 		t.Errorf("catalogues are still written to %s", dir)
 	}
 }
+
+// The host's own app logs in through SourceLogin, which is the login route: a provider without a daily login
+// is refused in the route's words, and Angel One without today's code is asked for it.
+func TestSourceLoginIsTheRoutes(t *testing.T) {
+	s := sourcesServer(t, fine)
+	if _, _, err := s.SourceLogin(t.Context(), "finnhub", ""); err == nil || !strings.Contains(err.Error(), "no daily login") {
+		t.Errorf("a login of Finnhub: %v", err)
+	}
+	if _, _, err := s.SourceLogin(t.Context(), "angelone", ""); err == nil || !strings.Contains(err.Error(), "Type today's code") {
+		t.Errorf("Angel One without a code: %v", err)
+	}
+	if s.Sources() != s.sources {
+		t.Error("Sources isn't the server's own")
+	}
+}

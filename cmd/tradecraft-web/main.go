@@ -84,6 +84,7 @@ func run() {
 		origin:     "http:" + id,
 		state:      st.RemoteChange,
 		indicators: sh.IndicatorsChanged,
+		sources:    sh.SourcesChanged,
 		// Also the first time: what was changed between the state's answer and the stream's start came
 		// with no event. A chart that couldn't load while the server was away loads now.
 		opened: func() {

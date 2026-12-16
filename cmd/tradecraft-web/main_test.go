@@ -310,6 +310,7 @@ func TestTheEventStream(t *testing.T) {
 		origin:     "http:abcd1234",
 		state:      func(c state.Change) { got <- "state " + c.Origin + " " + strings.Join(c.Keys, ",") },
 		indicators: func() { got <- "indicators" },
+		sources:    func() { got <- "sources" },
 		opened:     func() { got <- "opened" },
 	}.listen()
 	if n := sources().Length(); n != 1 || sources().Index(0).Get("url").String() != "/api/events" {
@@ -337,6 +338,8 @@ func TestTheEventStream(t *testing.T) {
 	want("state desktop panes,settings")
 	fire(first, "indicators", "{}")
 	want("indicators")
+	fire(first, "sources", "{}") // a key or a daily login changed: Settings › Data reads its rows again
+	want("sources")
 	// A stream that broke and that the browser opens again itself: the page leaves it alone.
 	first.Set("readyState", 0)
 	fire(first, "error", "")
