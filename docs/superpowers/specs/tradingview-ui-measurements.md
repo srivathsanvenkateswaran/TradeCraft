@@ -3655,12 +3655,12 @@ and TM1's details rows will confirm or overturn them.
 | The flag colours | Red #f23645, Orange #ff9800, Green #089981, Blue #2962ff, Purple #9c27b0, Cyan #00bcd4, Pink #e91e63, in TradingView's order; ⌥↵ flags in the colour picked last, red at first | (P): signed in only |
 | The flag's mark | our flag icon filled in its colour, 12 square, 2 from the row's left, in the middle of the row | (P): the titles' 12 × 13 sort-by-flag mark is the only size seen (6.4) |
 | Selected rows | ⌘ (Ctrl) and a click selects or deselects a row, ⇧ and a click the rows from the last clicked; their fill is a selected row's (#142e61 / #bbd9fb); a right-clicked row has it while its menu is open; a plain click selects none | 6.1 for the fill; (P) for the keys |
-| Flagged lists | "Red list" and so on in the list menu after the lists, with the colour's swatch, for each colour that has a flag; the remove button there takes the flag off; not kept | (P) |
+| Flagged lists | "Red list" and so on in the list menu after the lists, with the colour's swatch, for each colour that has a flag; the remove button there takes the flag off; not kept; when its last flag goes, the lists are shown again | (P) |
 | A section's heading | a row of 30 with a line on top, a chevron in an 18 box at 16 (#808080), down while open and right while collapsed, the name at 42 in 11/16 capitals, muted; it stays at the top while its rows scroll; collapsing isn't kept | 6.4 for the chevron, 42 and the type; (P) for 30, where TradingView's is 37 (36 stuck), and for collapsing |
 | The list menu | Make a copy… · Rename · Add section… · Clear list · Delete list · a line · Create new list… · Upload list… · Export list… · a line · the lists · flagged lists · All lists | 6.4's order for the first; (P) for Export's place |
-| The list's file | comma-separated entries, `###NAME` for a section, named `<list>.txt`; an upload is a new list named after the file, numbered when the name is taken; a symbol that doesn't resolve is kept as written | (P) until TM2 |
+| The list's file | comma-separated entries, `###NAME` for a section, named `<list>.txt`; an upload is a new list named after the file, numbered when the name is taken; a symbol that doesn't resolve is kept as written; a file of 1 MB at most, its first 1,000 entries, none longer than 100 | (P) until TM2 |
 | Sorted lists | show no sections: the list's symbols sorted together | (P) |
-| Live prices of the rows | a Binance symbol's 24-hour ticker stream, every other symbol in one request every 5 s for all subscribers; gathered for 250 ms | the plan's T77; (P) for the 250 |
+| Live prices of the rows | a Binance symbol's 24-hour ticker stream, every other symbol in one request every 5 s for all subscribers, and a row that comes into view on its own 100 ms after; gathered for 250 ms; the same in the page at `/app`, on its event stream | the plan's T77; (P) for the 100 and the 250 |
 
 ## Not seen
 
