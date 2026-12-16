@@ -1,0 +1,442 @@
+package chart
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strconv"
+
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kept"
+)
+
+// PriceLine is a line across a pane at a price that the app owns: an alert's, an order's or a position's. It is
+// drawn over the series and under the crosshair, with its label in a box on the line and a tag on the pane's
+// right price scale, and it carries no time, so a replay leaves it as it is.
+type PriceLine struct {
+	ID        string
+	Price     float64
+	Color     color.NRGBA
+	Dash      []float32 // in dp, a dash's length then a gap's, as often as wanted; nil is solid
+	Label     string    // the box on the line ("Alert", "Buy 1 @ 101.50", "+12.40"); "" has no box
+	Tag       string    // the price scale's tag text; "" the price
+	Draggable bool
+	Close     bool // an × in the box
+	Pane      int  // a Study.Pane: 0 for the price pane
+}
+
+// PriceLineEvent is what the pointer did to a price line: "drag" at each move that changes the price under it,
+// "drop" when it is let go after a drag, "close" for its ×, and "click" for a click on it or its box. Price is the
+// price under the pointer, snapped to the scale's tick, for "drag" and "drop", and the line's for the others.
+type PriceLineEvent struct {
+	Owner, ID string
+	Kind      string // "drag", "drop", "close", "click"
+	Price     float64
+}
+
+// The look of a price line, in dp. TradingView's alert and order lines weren't measured (the measurements file has
+// no row for them); these are proposals (P) in the price axis' own sizes, so that the box and the tag on the axis
+// are as high as each other and as the last price's tag.
+const (
+	priceLineBoxPad   = 6.0  // between the label's text and the box's ends (P)
+	priceLineBoxRight = 8.0  // from the box's right end to the plot's right edge, as the legend leaves it (P)
+	priceLineCloseW   = 16.0 // the ×'s part at the box's right end (P)
+	priceLineCross    = 3.5  // half of the ×'s width (P)
+	priceLineRadius   = 2.0  // the box's corners, as the price axis' tags have them (P)
+	// priceLineHit is how far from a line the pointer still takes it, besides half the line's width: TradingView's
+	// for a drawing's line (measurements 30.2, "half the width plus 3 px").
+	priceLineHit = 3.0
+)
+
+// priceLineState is the chart's price lines by owner, and what the pointer does to them.
+type priceLineState struct {
+	owners []string // in order, which is the order they are drawn in
+	lines  map[string][]PriceLine
+	// held is the price a line was dropped at, by owner and id, until its owner sets its lines again: the line
+	// stays where it was let go meanwhile, rather than jumping back for the frames before the app moves it.
+	held   map[[2]string]float64
+	grab   lineGrab
+	events []PriceLineEvent
+	drawn  []drawnPriceLine // as the last frame drew them, for the pointer and for tests
+	rects  []rect           // a line's dashes
+}
+
+// lineGrab is a press on a price line and what it has become.
+type lineGrab struct {
+	on        bool
+	owner, id string
+	part      linePart
+	pane      int
+	draggable bool
+	start     f32.Point
+	moved     bool    // further than clickSlop: a drag
+	price     float64 // the line's price, and while it is dragged the one under the pointer
+	line      float64 // the line's own price, which "close" and "click" report
+}
+
+// linePart is what of a price line the pointer is on.
+type linePart uint8
+
+const (
+	partLine linePart = iota
+	partBox
+	partClose
+)
+
+// drawnPriceLine is a price line as a frame drew it, in device pixels at the chart's origin.
+type drawnPriceLine struct {
+	owner, id       string
+	pane            int
+	draggable       bool
+	price           float64
+	y               int             // the row its middle is on
+	span            [2]int          // where it starts and ends across
+	dashes          int             // how many pieces it was drawn in: 1 when solid
+	hit             image.Rectangle // where the pointer takes it
+	box, close, tag image.Rectangle // its label's box, the × in it, and its tag on the axis; empty without
+	label, tagText  string
+}
+
+// SetPriceLines replaces the price lines of owner ("alerts", "orders") and leaves the other owners'. The owners'
+// lines are drawn in the order of the owners' names, each owner's in its order, a later one over an earlier. A
+// change draws the chart's body again no more than a move of the pointer does: the lines are over it.
+func (c *Chart) SetPriceLines(owner string, lines []PriceLine) {
+	s := &c.plines
+	if s.lines == nil {
+		s.lines = map[string][]PriceLine{}
+	}
+	for k := range s.held {
+		if k[0] == owner {
+			delete(s.held, k)
+		}
+	}
+	if len(lines) == 0 {
+		delete(s.lines, owner)
+		if i, ok := slices.BinarySearch(s.owners, owner); ok {
+			s.owners = slices.Delete(s.owners, i, i+1)
+		}
+		return
+	}
+	s.lines[owner] = slices.Clone(lines)
+	if i, ok := slices.BinarySearch(s.owners, owner); !ok {
+		s.owners = slices.Insert(s.owners, i, owner)
+	}
+}
+
+// PriceLineEvents is what the pointer did to the price lines since the last call, in order. The call takes them:
+// the next one has only what came after it.
+func (c *Chart) PriceLineEvents() []PriceLineEvent {
+	ev := c.plines.events
+	c.plines.events = nil
+	return ev
+}
+
+// snapPrice is p on the nearest multiple of tick, a power of ten, written with no more decimals than tick has.
+func snapPrice(p, tick float64) float64 {
+	if !(tick > 0) || !finite(p) {
+		return p
+	}
+	dec := max(0, int(math.Round(-math.Log10(tick))))
+	v, err := strconv.ParseFloat(strconv.FormatFloat(math.Round(p/tick)*tick, 'f', dec, 64), 64)
+	if err != nil {
+		return p
+	}
+	return v
+}
+
+// lineScale is the price scale of pane (a Study.Pane) in f, the plot it is drawn in, and the decimals of its prices.
+// It is false for a pane that isn't shown or has no scale.
+func lineScale(f *frame, pane int) (ps scale.PriceScale, plot image.Rectangle, dec int, ok bool) {
+	if pane == 0 {
+		return f.ps, f.plot, f.decimals, true
+	}
+	for k := range f.panes {
+		if p := &f.panes[k]; p.pane == pane && !p.empty {
+			return p.ps, p.rect, f.studyDecimals(pane), true
+		}
+	}
+	return ps, plot, 0, false
+}
+
+// linePrice is where line of owner is drawn: where the pointer drags it, where it was dropped, or its price.
+func (s *priceLineState) linePrice(owner string, l *PriceLine) float64 {
+	if g := &s.grab; g.on && g.moved && g.owner == owner && g.id == l.ID {
+		return g.price
+	}
+	if p, ok := s.held[[2]string{owner, l.ID}]; ok {
+		return p
+	}
+	return l.Price
+}
+
+// drawPriceLines draws the price lines in the plots of f, over the body and under the crosshair: each line across
+// its pane, then its label's box at the plot's right end. The tags are priceLineTags'. A line whose price is
+// above or below its pane isn't drawn, and takes no pointer.
+func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
+	s := &c.plines
+	s.drawn = s.drawn[:0]
+	if len(s.owners) == 0 {
+		return
+	}
+	ops := gtx.Ops
+	lw := f.lineWidth()
+	for _, owner := range s.owners {
+		for k := range s.lines[owner] {
+			l := &s.lines[owner][k]
+			ps, plot, dec, ok := lineScale(f, l.Pane)
+			price := s.linePrice(owner, l)
+			if !ok || !finite(price) {
+				continue
+			}
+			y := plot.Min.Y + f.px(ps.Y(price))
+			if y < plot.Min.Y || y >= plot.Max.Y {
+				continue
+			}
+			col := l.Color
+			if col.A == 0 {
+				col = c.Theme.Accent
+			}
+			d := drawnPriceLine{owner: owner, id: l.ID, pane: l.Pane, draggable: l.Draggable, price: price, y: y,
+				span: [2]int{plot.Min.X, plot.Max.X}, label: l.Label}
+			top := y - lw/2
+			d.hit = image.Rect(plot.Min.X, top-f.px(priceLineHit), plot.Max.X, top+lw+f.px(priceLineHit))
+
+			pc := clip.Rect(plot).Push(ops)
+			s.rects = s.rects[:0]
+			if len(l.Dash) == 0 {
+				s.rects = append(s.rects, rect{plot.Min.X, top, plot.Max.X, top + lw})
+			} else {
+				pat := make(dash.Pattern, len(l.Dash))
+				for i, v := range l.Dash {
+					pat[i] = math.Max(1, math.Round(float64(v)*f.ratio))
+				}
+				s.rects = c.dashedH(s.rects, plot.Min.X, plot.Max.X, top, lw, pat)
+			}
+			d.dashes = len(s.rects)
+			c.fillDashes(ops, s.rects, col)
+			if l.Label != "" {
+				d.box, d.close = c.priceLineBox(gtx, f, plot, y, l, col)
+			}
+			pc.Pop()
+
+			d.tagText = l.Tag
+			if d.tagText == "" {
+				d.tagText = scale.Conv{Fixed: true, Decimals: dec}.PriceLabel(price)
+			}
+			s.drawn = append(s.drawn, d)
+		}
+	}
+}
+
+// priceLineBox draws the box of l's label on row y at the right end of plot, with its × if it has one, and returns
+// where the box and the × are. The box is the line's colour with the label in black or white on it, as the price
+// axis' tags are.
+func (c *Chart) priceLineBox(gtx layout.Context, f *frame, plot image.Rectangle, y int, l *PriceLine, col color.NRGBA) (box, cl image.Rectangle) {
+	ops := gtx.Ops
+	w := f.px(priceLineBoxPad) + scale.Round(c.axisTextWidth(gtx, f, l.Label)*f.ratio) + f.px(priceLineBoxPad)
+	if l.Close {
+		w += f.px(priceLineCloseW)
+	}
+	h := f.tagRows(0)
+	x1 := plot.Max.X - f.px(priceLineBoxRight)
+	box = image.Rect(x1-w, y-h/2, x1, y-h/2+h)
+	rad := f.px(priceLineRadius)
+	paint.FillShape(ops, col, kept.RRect(clip.UniformRRect(box, rad)))
+	text := contrast(col)
+	base := float64(box.Min.Y+box.Max.Y)/2 + c.inkMiddle(gtx, l.Label, c.Theme.SmallWeight)
+	c.axisText(gtx, l.Label, text, c.Theme.SmallWeight, box.Min.X+f.px(priceLineBoxPad), scale.Round(base))
+	if !l.Close {
+		return box, image.Rectangle{}
+	}
+	cl = image.Rect(x1-f.px(priceLineCloseW), box.Min.Y, x1, box.Max.Y)
+	lw := f.lineWidth()
+	sep := text
+	sep.A = 0x66 // the line between the label and the ×, at 40 % (P)
+	paint.FillShape(ops, sep, clip.Rect(image.Rect(cl.Min.X, box.Min.Y+lw, cl.Min.X+lw, box.Max.Y-lw)).Op())
+	mid := f32.Pt(float32(cl.Min.X+cl.Max.X)/2, float32(cl.Min.Y+cl.Max.Y)/2)
+	r := float32(priceLineCross * f.ratio)
+	var p clip.Path
+	p.Begin(ops)
+	p.MoveTo(mid.Add(f32.Pt(-r, -r)))
+	p.LineTo(mid.Add(f32.Pt(r, r)))
+	p.MoveTo(mid.Add(f32.Pt(r, -r)))
+	p.LineTo(mid.Add(f32.Pt(-r, r)))
+	paint.FillShape(ops, text, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+	return box, cl
+}
+
+// priceLineTags draws the tags of the lines that drawPriceLines drew in pane (a Study.Pane), on the price axis'
+// part next to it, in the lines' colours, over the last price's tag and under the crosshair's.
+func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
+	s := &c.plines
+	for i := range s.drawn {
+		d := &s.drawn[i]
+		if d.pane != pane {
+			continue
+		}
+		_, plot, _, _ := lineScale(f, pane)
+		col := c.Theme.Accent
+		for _, l := range s.lines[d.owner] {
+			if l.ID == d.id && l.Color.A != 0 {
+				col = l.Color
+			}
+		}
+		yDp := float64(d.y-plot.Min.Y) / f.ratio
+		t := op.Offset(image.Pt(0, plot.Min.Y)).Push(gtx.Ops)
+		c.priceTag(gtx, f, yDp, 0, d.tagText, "", col)
+		t.Pop()
+		d.tag = f.priceTagBox(yDp, 0, math.Ceil(c.tagTextWidth(gtx, f, d.tagText))).Add(image.Pt(0, plot.Min.Y))
+	}
+}
+
+// drawPriceLineTags draws the tags of the indicator panes' lines, each clipped to its pane's part of the axis. The
+// price pane's are drawn with the last price (drawOverlay).
+func (c *Chart) drawPriceLineTags(gtx layout.Context, f *frame) {
+	for k := range f.panes {
+		p := &f.panes[k]
+		has := false
+		for i := range c.plines.drawn {
+			has = has || c.plines.drawn[i].pane == p.pane
+		}
+		if !has {
+			continue
+		}
+		cl := clip.Rect(image.Rect(f.plot.Max.X, p.rect.Min.Y, f.size.X, p.rect.Max.Y)).Push(gtx.Ops)
+		c.priceLineTags(gtx, f, p.pane)
+		cl.Pop()
+	}
+}
+
+// priceLineAt is the price line under pos, in the chart's local device pixels, as the last frame drew it, and what
+// of it: the last one drawn there, which is on top, and on it the ×, then the box, then the line.
+func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
+	pt := image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))
+	s := &c.plines
+	for i := len(s.drawn) - 1; i >= 0; i-- {
+		d := &s.drawn[i]
+		switch {
+		case pt.In(d.close):
+			return d, partClose, true
+		case pt.In(d.box):
+			return d, partBox, true
+		case pt.In(d.hit):
+			return d, partLine, true
+		}
+	}
+	return nil, 0, false
+}
+
+// linesTakePointer is whether the price lines take the pointer now: not while a drawing tool is armed, whose
+// click goes to the drawing, nor while the chart waits for a bar to be picked.
+func (c *Chart) linesTakePointer() bool { return c.drawIn.tool == "" && !c.pick.on }
+
+// priceLinePress takes a press at pos on a price line: on a line that can be dragged, on any line's box, or on its
+// ×. A press on a line that can't be dragged, beside its box, is the plot's.
+func (c *Chart) priceLinePress(pos f32.Point) bool {
+	if !c.linesTakePointer() {
+		return false
+	}
+	d, part, ok := c.priceLineAt(pos)
+	if !ok || part == partLine && !d.draggable {
+		return false
+	}
+	c.plines.grab = lineGrab{on: true, owner: d.owner, id: d.id, part: part, pane: d.pane, draggable: d.draggable,
+		start: pos, price: d.price, line: d.price}
+	return true
+}
+
+// priceLineDrag moves a pressed line with the pointer at pos, once it has gone further than a click's slop, and
+// reports the price under the pointer when it changes. It says whether a line has the press, so that the chart
+// doesn't pan.
+func (c *Chart) priceLineDrag(pos f32.Point) bool {
+	g := &c.plines.grab
+	if !g.on {
+		return false
+	}
+	if g.part == partClose || !g.draggable {
+		return true
+	}
+	r := c.ratio
+	if !g.moved && math.Abs(float64(pos.X-g.start.X))+math.Abs(float64(pos.Y-g.start.Y)) <= clickSlop*r {
+		return true
+	}
+	g.moved = true
+	ps, plot, dec, ok := lineScale(&c.last, g.pane)
+	if !ok || !c.lastOK {
+		return true
+	}
+	p := snapPrice(ps.Price((float64(pos.Y)-float64(plot.Min.Y))/r), scale.MinMove(dec))
+	if finite(p) && p != g.price {
+		g.price = p
+		c.plines.events = append(c.plines.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: "drag", Price: p})
+	}
+	return true
+}
+
+// priceLineRelease ends a press on a price line at pos: a drag is dropped where it is, a press on the × let go on
+// it closes, and one let go on the line or its box where it was pressed is a click. It says whether a line had the
+// press.
+func (c *Chart) priceLineRelease(pos f32.Point) bool {
+	s := &c.plines
+	g := s.grab
+	if !g.on {
+		return false
+	}
+	s.grab = lineGrab{}
+	if g.moved {
+		if s.held == nil {
+			s.held = map[[2]string]float64{}
+		}
+		s.held[[2]string{g.owner, g.id}] = g.price
+		s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: "drop", Price: g.price})
+		return true
+	}
+	d, part, ok := c.priceLineAt(pos)
+	if !ok || d.owner != g.owner || d.id != g.id || (part == partClose) != (g.part == partClose) {
+		return true
+	}
+	kind := "click"
+	if part == partClose {
+		kind = "close"
+	}
+	s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: kind, Price: g.line})
+	return true
+}
+
+// priceLineCancel forgets a press on a line, which then goes back to its price.
+func (c *Chart) priceLineCancel() { c.plines.grab = lineGrab{} }
+
+// addPriceLineInput gives the lines their cursors over the plots' own: a line that can be dragged, and its box,
+// the up and down arrows; a box that only takes a click, and the ×, the hand.
+func (c *Chart) addPriceLineInput(gtx layout.Context) {
+	if !c.linesTakePointer() {
+		return
+	}
+	for i := range c.plines.drawn {
+		d := &c.plines.drawn[i]
+		area := func(r image.Rectangle, cur pointer.Cursor) {
+			if r.Empty() {
+				return
+			}
+			a := clip.Rect(r).Push(gtx.Ops)
+			cur.Add(gtx.Ops)
+			a.Pop()
+		}
+		if d.draggable {
+			area(d.hit, pointer.CursorRowResize)
+			area(d.box, pointer.CursorRowResize)
+		} else {
+			area(d.box, pointer.CursorPointer)
+		}
+		area(d.close, pointer.CursorPointer)
+	}
+}
