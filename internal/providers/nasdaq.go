@@ -118,6 +118,35 @@ func nasdaqToday(ctx context.Context, ticker string) ([]nqPoint, float64, error)
 	return pts, nqNum(d.Volume), nil
 }
 
+// yahooDayBar is Yahoo's daily bar of the day that starts at day (UTC midnight of the exchange's date), for
+// the open, high and low of a day Nasdaq has no row for yet. Nasdaq's chart of the day is one price a minute,
+// so a bar made from it alone has the first, highest and lowest of those: AAPL on 16 Dec 2026 at 15:15 UTC
+// was 325.0852, 327.06, 323.48 where Yahoo's day and tradingview.com had 326.58, 327.31, 323.20. One small
+// request a minute a symbol; not while Yahoo rests, and without it the minutes' bar stands.
+func yahooDayBar(ctx context.Context, ticker string, day int64) (series.Candle, bool) {
+	if !YahooAvailable() {
+		return series.Candle{}, false
+	}
+	bars, err := cached("yahoo-day:"+ticker, time.Minute, func() ([]series.Candle, error) {
+		var j yahooChart
+		if err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(ticker)+
+			"?interval=1d&range=5d&includePrePost=false", yahooHeaders, &j); err != nil {
+			yahooFailed(err)
+			return nil, err
+		}
+		return parseYahooChart(&j, "1D")
+	})
+	if err != nil {
+		return series.Candle{}, false
+	}
+	for i := len(bars) - 1; i >= 0; i-- {
+		if b := bars[i]; b.Time == day && b.Open > 0 && b.High >= b.Low && b.Low > 0 {
+			return b, true
+		}
+	}
+	return series.Candle{}, false
+}
+
 func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.Candle, error) {
 	if series.IsIntraday(tf) {
 		pts, _, err := nasdaqToday(ctx, ticker)
@@ -187,6 +216,11 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 			for _, p := range pts {
 				b.High = math.Max(b.High, p.Y)
 				b.Low = math.Min(b.Low, p.Y)
+			}
+			if y, ok := yahooDayBar(ctx, ticker, dayStart); ok {
+				// The minutes' first, highest and lowest prices aren't the day's open, high and low
+				// (yahooDayBar). The last price and the volume stay Nasdaq's, as the days before are.
+				b.Open, b.High, b.Low = y.Open, math.Max(y.High, b.Close), math.Min(y.Low, b.Close)
 			}
 			daily = append(daily, b)
 		}

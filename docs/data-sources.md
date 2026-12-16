@@ -128,6 +128,8 @@ Yahoo answers `interval=1wk` with `range=max` with a bar a month, not a week (16
 
 Yahoo's volume of India's indices (^NSEI, ^NSEBANK, ^BSESN) is in thousands of shares: 267900 for ^NSEI's 15 Dec 2026 where tradingview.com has 267.88 M, on each day of 2 to 15 Dec and on the weeks and months. TradeCraft multiplies it by 1,000 on the way out; the bar store keeps Yahoo's own number. Bars within the day have no volume for these indices on Yahoo. Indian stocks' volume is in shares.
 
+Nasdaq's history table gets a day's row after the close. Until then a US stock's daily chart ends with a bar made from Nasdaq's chart of the day, which is one price a minute: its first, highest and lowest prices aren't the day's open, high and low (AAPL on 16 Dec 2026 at 15:15 UTC: 325.0852, 327.06, 323.48, where tradingview.com and Yahoo's day had 326.58, 327.31, 323.20). That bar now takes its open, high and low from Yahoo's daily bar of the day (`interval=1d&range=5d`, once a minute a symbol) and keeps Nasdaq's last price and volume; the last price is the high or the low when it is outside Yahoo's. While Yahoo rests or fails the minutes' bar stands. During the day Yahoo's open can still differ from tradingview.com's free feed, which is Cboe One's (MSFT on 16 Dec: 422.92 against 423.40).
+
 Older bars come only from the symbol's own sources, never from a stand-in for another instrument, whose
 prices and volume differ: with Binance down, a Binance chart's older page is an error, not Coinbase's
 BTC-USD. A symbol whose sources are all stand-ins keeps the first, which serves its charts: spot gold and
