@@ -116,6 +116,13 @@ type ChartEvent struct {
 	Impact int       `json:"impact,omitempty"` // economic events: 1 low, 2 medium, 3 high
 	// Value is a number the card shows: a dividend's amount, a split's new shares for one old one.
 	Value float64 `json:"value,omitempty"`
+	// An earnings report's figures, nil where the source has none: EPS and revenue as reported and as
+	// estimated, and the fiscal quarter the report is for, as its last month ("Sep 2025").
+	EPSActual       *float64 `json:"epsActual,omitempty"`
+	EPSEstimate     *float64 `json:"epsEstimate,omitempty"`
+	RevenueActual   *float64 `json:"revenueActual,omitempty"`
+	RevenueEstimate *float64 `json:"revenueEstimate,omitempty"`
+	Period          string   `json:"period,omitempty"`
 }
 
 // Source is every panel's data. Each answer carries its freshness and, where it is empty or partial, what is

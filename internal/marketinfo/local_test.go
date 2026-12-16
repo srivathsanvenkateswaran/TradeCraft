@@ -744,3 +744,50 @@ func TestAChangeInTheFinerSteps(t *testing.T) {
 		t.Errorf("price %v, change %v", d.Price, d.Change)
 	}
 }
+
+// An earnings event carries its figures as numbers, for the mark's colour and the card's rows: EPS and its
+// estimate and the quarter it ends from Nasdaq's surprises; EPS, revenue and their estimates from Finnhub's
+// calendar.
+func TestEarningsEventsCarryTheirFigures(t *testing.T) {
+	from, to := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC).Unix()
+	is := func(p *float64, v float64) bool { return p != nil && *p == v }
+	l, _ := localWith(t, nil, "nasdaq surprise")
+	ev, err := l.Events(context.Background(), "US:AAPL", from, to, []market.EventKind{market.EarningsEvent})
+	if err != nil || len(ev) != 2 {
+		t.Fatalf("Nasdaq's: %+v, %v", ev, err)
+	}
+	if e := ev[1]; !is(e.EPSActual, 1.85) || !is(e.EPSEstimate, 1.77) || e.Period != "Sep 2025" || e.RevenueActual != nil || e.RevenueEstimate != nil {
+		t.Errorf("Nasdaq's report: %+v", e)
+	}
+	l, _ = localWith(t, finnhubKey, "finnhub earnings")
+	from, to = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix(), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Unix() // the file's report is 2026-10-30
+	ev, err = l.Events(context.Background(), "US:AAPL", from, to, []market.EventKind{market.EarningsEvent})
+	if err != nil || len(ev) != 1 {
+		t.Fatalf("Finnhub's: %+v, %v", ev, err)
+	}
+	if e := ev[0]; !is(e.EPSActual, 1.85) || !is(e.EPSEstimate, 1.77) || !is(e.RevenueActual, 102470000000) || !is(e.RevenueEstimate, 102230000000) {
+		t.Errorf("Finnhub's report: %+v", e)
+	}
+}
+
+// The earnings calendar says when in the day a company reports, where its source does, and Nasdaq's has the
+// company's market cap.
+func TestEarningsCalendarHasTheHourAndMarketCap(t *testing.T) {
+	q := market.CalendarQuery{Kind: market.EarningsCalendar, From: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
+	l, _ := localWith(t, nil, "nasdaq earnings")
+	p, err := l.Calendar(context.Background(), q)
+	if err != nil || len(p.Rows) != 1 {
+		t.Fatalf("Nasdaq's: %+v, %v", p.Rows, err)
+	}
+	if r := p.Rows[0]; r.Hour != market.AfterClose || r.MarketCap == nil || *r.MarketCap != 150e9 {
+		t.Errorf("Nasdaq's row: %+v", r)
+	}
+	l, _ = localWith(t, finnhubKey, "finnhub earnings")
+	p, err = l.Calendar(context.Background(), q)
+	if err != nil || len(p.Rows) != 1 {
+		t.Fatalf("Finnhub's: %+v, %v", p.Rows, err)
+	}
+	if r := p.Rows[0]; r.Hour != market.AfterClose {
+		t.Errorf("Finnhub's row: %+v", r)
+	}
+}
