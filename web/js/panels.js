@@ -1309,6 +1309,8 @@ export function initPanels(app) {
   const isMargin = (p) => p.balance !== undefined;
   const rateOf = (p, pos) => (!pos.currency || pos.currency === (p.currency || "USD") ? 1 : p.rates?.[pos.currency]?.rate || 0);
   const ccy = (p) => p.currency || "USD";
+  // pv is a futures contract's multiplier: what a move of 1 in its price is worth for one contract.
+  const pv = (pos) => (pos.pointValue > 0 ? pos.pointValue : 1);
   // Takes the account a route answered with, as the server's: the saver doesn't send it back.
   const tookPaper = (acct) => {
     app.saver?.assume("paper", acct);
@@ -1388,7 +1390,7 @@ export function initPanels(app) {
   function equity() {
     const p = paper();
     if (isMargin(p))
-      return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((price(s) ?? pos.avg) - pos.avg) * rateOf(p, pos), p.balance);
+      return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((price(s) ?? pos.avg) - pos.avg) * pv(pos) * rateOf(p, pos), p.balance);
     return (
       p.cash +
       Object.entries(p.positions).reduce(
@@ -1402,7 +1404,7 @@ export function initPanels(app) {
   const margin = (p) =>
     Object.entries(p.positions).reduce((a, [s, pos]) => {
       const r = rateOf(p, pos);
-      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((price(s) ?? pos.avg) - pos.avg)) * r) / (pos.leverage || 1);
+      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((price(s) ?? pos.avg) - pos.avg)) * pv(pos) * r) / (pos.leverage || 1);
     }, 0);
   function drawPaperNumbers() {
     const p = paper();
@@ -1420,7 +1422,7 @@ export function initPanels(app) {
         Object.entries(p.positions)
           .map(([s, x]) => {
             const px = price(s) ?? x.avg,
-              quote = x.qty * (px - x.avg),
+              quote = x.qty * (px - x.avg) * (isMargin(p) ? pv(x) : 1),
               rate = isMargin(p) ? rateOf(p, x) : 1,
               pnl = rate ? quote * rate : quote,
               // In the account's dollars; without a rate, in the symbol's own currency, said so.

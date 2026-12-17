@@ -106,3 +106,18 @@ func TestPmTheHistorySaysTheRate(t *testing.T) {
 		t.Errorf("the history is %+v", rows)
 	}
 }
+
+// At 1280 wide, beside Commission and Reset, every figure of the head shows, inside the panel.
+func TestPmEveryHeadFigureShowsAt1280(t *testing.T) {
+	ft := twoPositions(t)
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.openBottom(tradingTab)
+	ts.w.Frame()
+	chart := ts.regions.chart
+	panel := image.Rect(chart.Min.X, chart.Max.Y, chart.Max.X, 800) // under the chart, as wide, to the window's foot
+	for _, want := range []string{"Account balance", "Equity", "Account margin", "Available funds", "Unrealized P&L", "Realized P&L", "Positions"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(panel) {
+			t.Errorf("the panel doesn't show %q in %v (at %v)", want, panel, got)
+		}
+	}
+}

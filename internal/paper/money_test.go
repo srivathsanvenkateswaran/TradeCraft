@@ -21,21 +21,30 @@ func cents(v float64) float64 { return math.Round(v*100) / 100 }
 
 func TestTermsOf(t *testing.T) {
 	for sym, want := range map[string]Terms{
-		"BINANCE:BTCUSDT":   {"USDT", 2},
-		"BINANCE:BTCUSDT.P": {"USDT", 2},
-		"COINBASE:BTC-USD":  {"USD", 2},
-		"KRAKEN:XBTEUR":     {"EUR", 2},
-		"BINANCE:ETHBTC":    {"BTC", 2},
-		"US:AAPL":           {"USD", StockLeverage},
-		"NASDAQ:AAPL":       {"USD", StockLeverage},
-		"NSE:RELIANCE":      {"INR", StockLeverage},
-		"FX:EURUSD":         {"USD", ForexLeverage},
-		"FX:USDJPY":         {"JPY", ForexLeverage},
-		"CME:ES1!":          {"USD", FuturesLeverage},
-		"YAHOO:SAP.DE":      {"EUR", StockLeverage},
-		"YAHOO:VOD.L":       {"GBX", StockLeverage},
-		"YAHOO:^N225":       {Unknown, 1},
-		"CSV:mine":          {Unknown, 1},
+		"BINANCE:BTCUSDT":   {"USDT", 2, 0},
+		"BINANCE:BTCUSDT.P": {"USDT", 2, 0},
+		"COINBASE:BTC-USD":  {"USD", 2, 0},
+		"KRAKEN:XBTEUR":     {"EUR", 2, 0},
+		"BINANCE:ETHBTC":    {"BTC", 2, 0},
+		"US:AAPL":           {"USD", StockLeverage, 0},
+		"NASDAQ:AAPL":       {"USD", StockLeverage, 0},
+		"NSE:RELIANCE":      {"INR", StockLeverage, 0},
+		"FX:EURUSD":         {"USD", ForexLeverage, 0},
+		"FX:USDJPY":         {"JPY", ForexLeverage, 0},
+		"CME:ES1!":          {"USD", FuturesLeverage, 50},
+		"CME:MES1!":         {"USD", FuturesLeverage, 5},
+		"CME:NQ1!":          {"USD", FuturesLeverage, 20},
+		"CME:MNQ1!":         {"USD", FuturesLeverage, 2},
+		"CME_MINI:ES1!":     {"USD", FuturesLeverage, 50},
+		"NYMEX:CL1!":        {"USD", FuturesLeverage, 1000},
+		"COMEX:GC1!":        {"USD", FuturesLeverage, 100},
+		"YAHOO:CL=F":        {"USD", FuturesLeverage, 1000},
+		"YAHOO:GC=F":        {"USD", FuturesLeverage, 100},
+		"CME:XYZ1!":         {"USD", FuturesLeverage, UnknownPointValue},
+		"YAHOO:SAP.DE":      {"EUR", StockLeverage, 0},
+		"YAHOO:VOD.L":       {"GBX", StockLeverage, 0},
+		"YAHOO:^N225":       {Unknown, 1, 0},
+		"CSV:mine":          {Unknown, 1, 0},
 	} {
 		if got := TermsOf(sym); got != want {
 			t.Errorf("TermsOf(%s) = %+v, want %+v", sym, got, want)
@@ -228,7 +237,44 @@ func TestAPositionKeepsItsTerms(t *testing.T) {
 	// A copy without the markets (the page's, read from JSON) knows them from the position.
 	c := a.Clone()
 	c.Market = nil
-	if got := c.TermsFor(btc); got != (Terms{"USDT", 2}) {
+	if got := c.TermsFor(btc); got != (Terms{"USDT", 2, 0}) {
 		t.Errorf("terms from the position: %+v", got)
+	}
+}
+
+// A futures contract counts at its multiplier, as TradingView's ticket does (measurements 50.6): one ES at
+// 7,105 is a trade value of 355,250 USD and 35,525 of margin at 10x, and a point is 50 USD.
+func TestFuturesCountAtTheirPointValue(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	es := "CME:ES1!"
+	ex, err := a.PlaceAt(market(es, Buy, 1), Price{Last: 7105}, 1, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex[0].PointValue != 50 || a.Positions[es].PointValue != 50 {
+		t.Errorf("the fill %+v and the position %+v", ex[0], a.Positions[es])
+	}
+	if v := a.ValueOf(es, 7107.25); v.PnL != 112.5 || v.Value != 355362.5 || v.Margin != 35536.25 {
+		t.Errorf("1 ES up 2.25 points: %+v, want +112.50 USD and 35,536.25 of margin", v)
+	}
+	if tv, _ := a.InAccount(es, 7105); tv != 355250 {
+		t.Errorf("its trade value: %v", tv)
+	}
+	// 2 more would hold 106,575 USD of margin, past the 100,000.
+	if _, err := a.PlaceAt(market(es, Buy, 2), Price{Last: 7105}, 2, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("3 ES with 100,000: %v", err)
+	}
+	ex, err = a.CloseAt(es, 0, Price{Last: 7101.5}, 3, live)
+	if err != nil || ex[0].Realized != -175 || a.Balance != 99825 {
+		t.Errorf("closing 3.5 points lower: %+v %v, balance %v; want −175", ex, err, a.Balance)
+	}
+	// A percent commission is of the contract's value: 0.01% of 355,075.
+	a.Commission = &Commission{Kind: "percent", Value: 0.01}
+	ex, _ = a.PlaceAt(market("CME:MNQ1!", Buy, 1), Price{Last: 27085.25}, 4, live)
+	near(t, "MNQ's commission", ex[0].Fee, 27085.25*2*0.0001)
+	// A contract whose multiplier isn't known isn't traded at a guess.
+	if _, err := a.PlaceAt(market("CME:XYZ1!", Buy, 1), Price{Last: 100}, 5, live); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "point value") {
+		t.Errorf("an unknown contract: %v", err)
 	}
 }

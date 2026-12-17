@@ -20,11 +20,56 @@ const AccountCurrency = "USD"
 // Unknown is the Currency of a symbol whose prices' currency TradeCraft can't tell from its id.
 const Unknown = "?"
 
-// Terms is how a symbol trades on the account: the currency its prices are in ("" is the account's) and the
-// leverage its market is given (the margin is the value over it; 0 is 1).
+// Terms is how a symbol trades on the account: the currency its prices are in ("" is the account's), the
+// leverage its market is given (the margin is the value over it; 0 is 1), and its point value, what a move of
+// 1 in its price is worth for one unit (a futures contract's multiplier: 50 for ES; 0 is 1, and
+// UnknownPointValue a futures contract whose multiplier TradeCraft doesn't know, which isn't traded).
 type Terms struct {
-	Currency string
-	Leverage float64
+	Currency   string
+	Leverage   float64
+	PointValue float64
+}
+
+// UnknownPointValue is the PointValue of a futures symbol whose contract multiplier isn't known.
+const UnknownPointValue = -1
+
+// pointValues are the futures contracts' multipliers by root: what a move of 1 in the price is worth for one
+// contract, in the contract's currency, as TradingView's paper ticket counts them (measurements 50.6).
+var pointValues = map[string]float64{
+	"ES": 50, "MES": 5, "NQ": 20, "MNQ": 2, "YM": 5, "MYM": 0.5, "RTY": 50, "M2K": 5,
+	"CL": 1000, "MCL": 100, "QM": 500, "NG": 10000, "QG": 2500, "RB": 42000, "HO": 42000,
+	"GC": 100, "MGC": 10, "SI": 5000, "SIL": 1000, "HG": 25000, "PL": 50, "PA": 100,
+	"ZB": 1000, "ZN": 1000, "ZF": 1000, "ZT": 2000, "UB": 1000,
+	"ZC": 50, "ZS": 50, "ZW": 50, "ZL": 600, "ZM": 100, "LE": 400, "HE": 400, "GF": 500,
+	"6E": 125000, "6J": 12500000, "6B": 62500, "6A": 100000, "6C": 100000, "6S": 125000,
+	"BTC": 5, "MBT": 0.1, "ETH": 50, "MET": 0.1,
+}
+
+// futuresRoot is a futures ticker's root: ES of ES1!, ES2! or Yahoo's ES=F.
+func futuresRoot(ticker string) string {
+	if r, ok := strings.CutSuffix(ticker, "=F"); ok {
+		return r
+	}
+	return strings.TrimRight(strings.TrimSuffix(ticker, "!"), "0123456789")
+}
+
+// futures is the terms of a futures contract with this ticker, priced in dollars.
+func futures(ticker string) Terms {
+	pv, ok := pointValues[futuresRoot(ticker)]
+	if !ok {
+		pv = UnknownPointValue
+	}
+	return Terms{Currency: AccountCurrency, Leverage: FuturesLeverage, PointValue: pv}
+}
+
+// pointValue is t's point value: 1 where it has none. An unknown one is 1 too: no order opens a position in
+// such a symbol (afford), so only a position saved before point values can hold one, and it goes on as it
+// was counted.
+func (t Terms) pointValue() float64 {
+	if t.PointValue <= 0 {
+		return 1
+	}
+	return t.PointValue
 }
 
 // Rate is what one of a currency is worth in the account's currency, read at Time (Unix ms) from Source.
@@ -113,8 +158,8 @@ func TermsOf(symbol string) Terms {
 		return Terms{Currency: Unknown, Leverage: ForexLeverage}
 	case ex == "US" || ex == "NASDAQ" || ex == "NYSE" || ex == "AMEX" || ex == "ARCA" || ex == "BATS" || ex == "OTC":
 		return usd(StockLeverage)
-	case ex == "CME" || ex == "CME_MINI" || ex == "CBOT" || ex == "NYMEX" || ex == "COMEX":
-		return usd(FuturesLeverage)
+	case ex == "CME" || ex == "CME_MINI" || ex == "CBOT" || ex == "CBOT_MINI" || ex == "NYMEX" || ex == "COMEX":
+		return futures(ticker)
 	case ex == "NSE" || ex == "BSE":
 		return Terms{Currency: "INR", Leverage: StockLeverage}
 	case ex == "DERIV":
@@ -127,7 +172,7 @@ func TermsOf(symbol string) Terms {
 			return Terms{Currency: Unknown, Leverage: StockLeverage}
 		}
 		if strings.HasSuffix(ticker, "=F") {
-			return usd(FuturesLeverage)
+			return futures(ticker)
 		}
 		return usd(StockLeverage) // a US listing
 	}
@@ -149,8 +194,8 @@ func (a *Account) TermsFor(symbol string) Terms {
 	switch p, ok := a.Positions[symbol]; {
 	case a.Market != nil:
 		t = a.Market(symbol)
-	case ok && p.Currency != "":
-		t = Terms{Currency: p.Currency, Leverage: p.Leverage}
+	case ok && (p.Currency != "" || p.PointValue != 0):
+		t = Terms{Currency: p.Currency, Leverage: p.Leverage, PointValue: p.PointValue}
 	}
 	if t.Currency == a.currency() {
 		t.Currency = ""
@@ -227,8 +272,9 @@ type PositionValue struct {
 	Currency      string  // the symbol's currency, "" for the account's
 	Rate          float64 // to the account's, 0 when there is none
 	PnL, PnLQuote float64 // in the account's currency (0 without a rate) and in the symbol's
-	Value, Margin float64 // its market value and margin in the account's currency (0 without a rate)
+	Value, Margin float64 // its market value (trade value and P&L) and margin in the account's currency (0 without a rate)
 	Leverage      float64
+	PointValue    float64 // what a move of 1 in the price is worth for one unit
 	OK            bool
 }
 
@@ -236,13 +282,14 @@ type PositionValue struct {
 func (a *Account) ValueOf(symbol string, mark float64) PositionValue {
 	p := a.Positions[symbol]
 	t := a.TermsFor(symbol)
-	v := PositionValue{Currency: t.Currency, Leverage: t.Leverage, PnLQuote: p.Qty * (mark - p.Avg)}
+	pv := t.pointValue()
+	v := PositionValue{Currency: t.Currency, Leverage: t.Leverage, PointValue: pv, PnLQuote: p.Qty * (mark - p.Avg) * pv}
 	if r, ok := a.RateOf(t.Currency); ok && t.Currency != Unknown {
 		v.Rate, v.OK = r, true
 		v.PnL = v.PnLQuote * r
 		// TradingView's Market value: the trade value (what it cost) and its P&L, which for a long is its
 		// size at the mark and for a short as much more as it gained (measurements 50.5).
-		v.Value = math.Abs(p.Qty)*p.Avg*r + v.PnL
+		v.Value = math.Abs(p.Qty)*p.Avg*pv*r + v.PnL
 		v.Margin = v.Value / t.Leverage
 	}
 	return v
@@ -297,8 +344,9 @@ func (a *Account) marginOf(symbol string, q, px float64) (margin, fee float64, o
 	if !ok || t.Currency == Unknown {
 		return 0, 0, false
 	}
-	feeQ, feeA := a.feeParts(q, px)
-	return q * px * r / t.Leverage, feeQ*r + feeA, true
+	pv := t.pointValue()
+	feeQ, feeA := a.feeParts(q, px*pv)
+	return q * px * pv * r / t.Leverage, feeQ*r + feeA, true
 }
 
 // feeParts is the commission of a fill: the part in the symbol's currency (a percent of its value) and the
@@ -318,10 +366,12 @@ func (a *Account) feeParts(qty, px float64) (quote, account float64) {
 	return math.Abs(qty*px) * (a.FeePct / 100), 0
 }
 
-// InAccount is amount, in symbol's currency, in the account's at the rate it has; amount as it is and false
-// when there is none.
-func (a *Account) InAccount(symbol string, amount float64) (float64, bool) {
+// InAccount is points, a quantity times a price or a move of it, as money in the account's currency: times
+// symbol's point value and the rate the account has for its currency. Without a rate it is that money in the
+// symbol's currency, and false.
+func (a *Account) InAccount(symbol string, points float64) (float64, bool) {
 	t := a.TermsFor(symbol)
+	amount := points * t.pointValue()
 	if r, ok := a.RateOf(t.Currency); ok && t.Currency != Unknown {
 		return amount * r, true
 	}

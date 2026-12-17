@@ -181,6 +181,9 @@ func migrate(a *paper.Account, raw []byte, terms func(string) paper.Terms) bool 
 		if t.Leverage > 0 && t.Leverage != 1 {
 			p.Leverage = t.Leverage
 		}
+		if t.PointValue > 0 && t.PointValue != 1 {
+			p.PointValue = t.PointValue
+		}
 		a.Positions[sym] = p
 		changed = true
 	}

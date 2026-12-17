@@ -247,6 +247,8 @@ func (a *Account) afford(symbol string, q, px float64, more string) error {
 	margin, fee, ok := a.marginOf(symbol, q, px)
 	t := a.TermsFor(symbol)
 	switch {
+	case t.PointValue == UnknownPointValue:
+		return fmt.Errorf("%w: TradeCraft doesn't know the contract multiplier (point value) of %s, so it can't count the money of a position in it", ErrRejected, symbol)
 	case !ok && t.Currency == Unknown:
 		return fmt.Errorf("%w: TradeCraft can't tell which currency %s is priced in, so it can't count the margin of a position in it", ErrRejected, symbol)
 	case !ok:

@@ -67,12 +67,13 @@ type Order struct {
 // Position is what is held of a symbol: a negative Qty is short. Currency and Leverage are the terms it was
 // opened on (Terms): the currency its prices are in ("" for the account's) and its market's leverage.
 type Position struct {
-	Qty      float64                    `json:"qty"`
-	Avg      float64                    `json:"avg"`
-	Currency string                     `json:"currency,omitempty"`
-	Leverage float64                    `json:"leverage,omitempty"`
-	Extra    map[string]json.RawMessage `json:"-"`
-	nulls    []string
+	Qty        float64                    `json:"qty"`
+	Avg        float64                    `json:"avg"`
+	Currency   string                     `json:"currency,omitempty"`
+	Leverage   float64                    `json:"leverage,omitempty"`
+	PointValue float64                    `json:"pointValue,omitempty"` // a futures contract's multiplier; none is 1
+	Extra      map[string]json.RawMessage `json:"-"`
+	nulls      []string
 }
 
 // Execution is one fill, the history's entry.
@@ -98,7 +99,10 @@ type Execution struct {
 	// Avg is the position's average price before a fill that closed some of it (TradingView's "Position AVG
 	// Price was").
 	Avg float64 `json:"avg,omitempty"`
-	CID string  `json:"cid,omitempty"`
+	// PointValue is a futures contract's multiplier, by which its price moves were counted (TradingView's
+	// "point value: 50.000000"); none is 1.
+	PointValue float64 `json:"pointValue,omitempty"`
+	CID        string  `json:"cid,omitempty"`
 	// Fresh is how current the price it filled at was; the history says "delayed" when it was.
 	Fresh series.Freshness `json:"-"`
 	// AfterGap: it filled on the bars that came after the stream had been down or the app stopped.
@@ -275,19 +279,20 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	}
 	t := a.TermsFor(sym)
 	pos := a.Positions[sym]
-	feeQ, feeA := a.feeParts(qty, px)
+	pv := t.pointValue()
+	feeQ, feeA := a.feeParts(qty, px*pv)
 	realized := 0.0
 	e := Execution{Time: at, Symbol: sym, Side: side, Qty: qty, Price: px, PriceKind: kind, Note: note, CID: cid, Fresh: f, AfterGap: afterGap}
 	if pos.Qty != 0 && sign(pos.Qty) != sign(signed) {
 		closing := sign(signed) * math.Min(math.Abs(signed), math.Abs(pos.Qty))
-		realized = -closing * (px - pos.Avg)
+		realized = -closing * (px - pos.Avg) * pv
 		e.Avg = pos.Avg
 	}
 	nq := pos.Qty + signed
 	if math.Abs(nq) <= 1e-12*math.Max(math.Abs(pos.Qty), math.Abs(signed)) {
 		nq = 0 // what float arithmetic leaves of a position that was closed by scaled brackets
 	}
-	held := Position{Qty: nq, Avg: pos.Avg, Currency: t.Currency, Leverage: t.Leverage, Extra: pos.Extra}
+	held := Position{Qty: nq, Avg: pos.Avg, Currency: t.Currency, Leverage: t.Leverage, PointValue: t.PointValue, Extra: pos.Extra}
 	if held.Leverage == 1 {
 		held.Leverage = 0
 	}
@@ -304,6 +309,9 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 		a.Positions[sym] = held
 	}
 	e.Currency = t.Currency
+	if t.PointValue > 0 && t.PointValue != 1 {
+		e.PointValue = t.PointValue
+	}
 	if r, ok := a.RateOf(t.Currency); ok && t.Currency != Unknown {
 		if t.Currency != "" {
 			e.Rate = r
@@ -424,7 +432,7 @@ type positionJSON Position
 
 func (p *Position) UnmarshalJSON(raw []byte) error {
 	*p = Position{}
-	extra, nulls, err := split(raw, (*positionJSON)(p), "qty", "avg", "currency", "leverage")
+	extra, nulls, err := split(raw, (*positionJSON)(p), "qty", "avg", "currency", "leverage", "pointValue")
 	p.Extra, p.nulls = extra, nulls
 	return err
 }
@@ -440,7 +448,7 @@ type executionWire struct {
 }
 
 var executionKeys = []string{"time", "symbol", "side", "qty", "price", "fee", "realized", "note", "cid", "afterGap", "fresh", "delayed",
-	"currency", "rate", "accountFee", "priceKind", "avg"}
+	"currency", "rate", "accountFee", "priceKind", "avg", "pointValue"}
 
 func (e *Execution) UnmarshalJSON(raw []byte) error {
 	*e = Execution{}

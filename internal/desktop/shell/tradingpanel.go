@@ -28,6 +28,8 @@ import (
 // The panel's lengths in dp (P).
 const (
 	tradingHead     unit.Dp = 52 // the row with the summary
+	pmHeadRow       unit.Dp = 44 // the summary's own row, when it doesn't fit beside the name
+	pmCellGapMin    unit.Dp = 16 // the least room between two of the summary's cells
 	tradingPad      unit.Dp = 12 // at the panel's sides, and between two cells of the summary
 	tradingCellGap  unit.Dp = 28
 	tradingTabsGap  unit.Dp = 4
@@ -281,13 +283,34 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},
 			cells[3], cells[2])
 	}
-	for _, c := range cells {
+	// Every figure shows (measurements 50.6): the cells share the room beside the name, closer together when
+	// it is short, and go to a row of their own under it when even that is too little.
+	widths, total := make([]int, len(cells)), 0
+	for i, c := range cells {
+		widths[i] = max(th.Measure(gtx, c.label, kit.Tiny).X, th.Measure(gtx, c.value, kit.Roomy).X)
+		total += widths[i]
+	}
+	gap, row := dp(tradingCellGap), 0
+	if n := len(cells) - 1; n > 0 && x+total+n*gap > right {
+		gap = max(dp(pmCellGapMin), (right-x-total)/n)
+		if x+total+n*gap > right {
+			// A row of their own, under the name and the buttons.
+			x, row, gap = pad, dp(pmHeadRow), dp(tradingCellGap)
+			if total+n*gap > size.X-2*pad {
+				gap = max(dp(pmCellGapMin), (size.X-2*pad-total)/n)
+			}
+		}
+	}
+	for i, c := range cells {
 		ls, vs := th.Measure(gtx, c.label, kit.Tiny), th.Measure(gtx, c.value, kit.Roomy)
-		w := max(ls.X, vs.X)
-		if x+w > right {
+		w := widths[i]
+		if x+w > size.X-pad {
 			break
 		}
-		top := (head - ls.Y - vs.Y - dp(2)) / 2
+		top := row + (head-ls.Y-vs.Y-dp(2))/2
+		if row > 0 {
+			top = head - dp(6) + (row-ls.Y-vs.Y-dp(2))/2
+		}
 		at := op.Offset(image.Pt(x, top)).Push(gtx.Ops)
 		cg := gtx
 		cg.Constraints = layout.Constraints{Max: ls}
@@ -297,11 +320,14 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		cg.Constraints = layout.Constraints{Max: vs}
 		th.Label(cg, c.value, kit.Roomy, c.col)
 		at.Pop()
-		x += w + dp(tradingCellGap)
+		x += w + gap
 	}
 
 	// The tabs.
 	y := head
+	if row > 0 {
+		y += row - dp(6)
+	}
 	tg := gtx
 	tg.Constraints = layout.Exact(image.Pt(max(0, size.X-2*pad), 0))
 	tg.Constraints.Min.Y = 0

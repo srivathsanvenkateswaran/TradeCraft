@@ -4319,7 +4319,7 @@ Leverage (beh, the ticket's "Trade value (Nx)" and the Orders tab's Leverage and
 | Crypto | BINANCE:BTCUSDT 2x; BINANCE:ETHBTC 2x, its trade value in USD (1,441.80 for 0.2 at 2x), so a BTC-priced pair is turned into dollars too | 2x; ETHBTC in dollars at Coinbase's BTC-USD |
 | Stocks | NASDAQ:AAPL 1x: the ticket says "Shares", has no Trade value box, and puts 328.15 USD beside 1 share; a buy limit of 1 at 250.00 had Leverage 1x and Margin 250.00 USD in the Orders tab. NYSE:BRK.B the same (557.99 USD for 1 share) | 1x |
 | Forex | FX:EURUSD 20x (1,000 units: Trade value 1,070.83 USD, margin 53.54 USD, pip value 0.1 USD); FX:USDJPY 20x (1,000 at 161.257: Trade value 999.31 USD, margin 49.97 USD, so JPY is turned into dollars) | 20x |
-| Futures | CME_MINI:ES1! 10x: 1 contract is Trade value 355,250.00 USD and margin 35,525.00 USD, its price times a point value of 50 | 10x, but without the point value: 1 contract counts as its price (not fixed here) |
+| Futures | CME_MINI:ES1! 10x: 1 contract is Trade value 355,250.00 USD and margin 35,525.00 USD, its price times a point value of 50 | 10x, at the contract's point value (50.6) |
 | NSE | NSE:RELIANCE is "Non-tradable symbol" on the paper account (delayed data only) | tradeable, in rupees at Yahoo's USDINR |
 
 The USDT rate (beh): TradingView's Balance history gave 0.998880 for each close between 13:50:49 and 13:51:10 UTC. At those seconds Kraken's USDTUSD was bid 0.99889–0.99891, ask 0.99892–0.99893, last 0.99890–0.99892, and Coinbase's USDT-USD bid 0.99889, ask 0.99890, last 0.99889–0.99890. TradingView's rate is 1 to 2 hundred-thousandths under both, so it isn't either of them (its source wasn't found). TradeCraft takes Kraken's last close (then Coinbase's): on a profit of 1,000 USDT that is about 0.02 USD more than TradingView's. Every rate TradeCraft used is in its history entry, as TradingView's is in its Balance history.
@@ -4337,4 +4337,23 @@ The trades (beh; TradingView's fills from its Balance history and Positions tab,
 
 Each market order filled 1 to 2 dollars away from the bid or ask the ticket showed 2.5 s before the click (45,483.50 shown, 45,485.68 filled): TradingView fills at the quote when the order arrives, and so does TradeCraft, which asks the exchange for its book when the order comes.
 
-What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); a futures contract's point value; NSE symbols, which TradingView doesn't paper trade; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
+What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); NSE symbols, which TradingView doesn't paper trade; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
+
+### 50.6 Futures point values and the account panel's head (2026-12-17, 14:55–15:05 UTC, same account and browser)
+
+TradingView's paper ticket counts a futures contract at its multiplier: its "Tick value" is the price's tick times the point value, and "Trade value (10x)" is the price times the point value for one contract. Read on the ticket's Market tab, one contract each, nothing placed (beh):
+
+| Symbol | Tick value (tick) | Trade value (10x) | Point value | TradeCraft |
+|---|---|---|---|---|
+| CME_MINI:ES1! | 12.50 USD (0.25) | 355,250.00 USD | 50 | 50 |
+| CME_MINI:NQ1! | 5.00 USD (0.25) | 541,895.00 USD | 20 | 20 |
+| CME_MINI:MES1! | 1.25 USD (0.25) | 35,680.00 USD | 5 | 5 |
+| CME_MINI:MNQ1! | 0.5 USD (0.25) | 54,170.50 USD | 2 | 2 |
+| NYMEX:CL1! | 10.00 USD (0.01) | 80,510.00 USD | 1,000 | 1,000 |
+| COMEX:GC1! | 10.00 USD (0.1) | 368,930.00 USD | 100 | 100 |
+| COMEX:SI1! | 25.00 USD (0.005) | 217,700.00 USD | 5,000 | 5,000 |
+| CBOT_MINI:YM1! | 5.00 USD (1) | 243,460.00 USD | 5 | 5 |
+
+TradeCraft now counts a futures contract's P&L, trade value, margin and percent commission at its point value, from a table of the CME, CBOT, NYMEX and COMEX roots (`internal/paper/money.go`), for its own `CME:ES1!` style ids, Yahoo's `ES=F` and TradingView's `CME_MINI:ES1!`. A contract whose root isn't in the table is refused, not counted as its price. Replay Trading counts its contracts at their point value too.
+
+The Trading panel's head at 1280 × 800 (px): with Account margin and Available funds added, its six figures (about 520 px) don't fit between "Paper Trading" and Commission… and Reset account… in the panel's 875 px. TradingView's head is one line that scrolls sideways (50.3). TradeCraft's now puts them closer together when the room is short, and on a row of their own under the name when even that isn't enough, so that none is cut: at 1280 they take the second row.
