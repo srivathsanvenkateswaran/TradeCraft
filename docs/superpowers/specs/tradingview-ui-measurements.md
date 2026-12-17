@@ -4155,12 +4155,12 @@ The rest of paper trading wasn't seen (49.1).
 
 ### 49.7 What differs, the money first
 
-1. **A short trade's commission** (49.3, fixed in 49.8): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
-2. **A position still open at the end** (49.3, fixed in 49.8): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
+1. **A short trade's commission** (49.3, fixed in 49.9): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
+2. **A position still open at the end** (49.3, fixed in 49.9): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
 3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same. Fixed since: a daily chart with a strategy, or scrolled back to its first bar, has Yahoo's days before Nasdaq's ten years, from 12 Dec 1980 for AAPL, and the same strategy makes the same 74 trades (49.3, "The history before Nasdaq's ten years").
-4. **The tester's defaults** (49.3, fixed in 49.8): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
+4. **The tester's defaults** (49.3, fixed in 49.9): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
 5. **EBIT** (49.4): TradeCraft's "Earnings Before Interest and Tax" is Nasdaq's 159.24 B, which is pretax income; TradingView's EBIT is 158.06 B, operating income. EPS, EBITDA, free cash flow and debt aren't there.
-6. **Signals in the trade list** (49.3, fixed in 49.8): "Reverse" where TradingView names the order (RsiLE, RsiSE).
+6. **Signals in the trade list** (49.3, fixed in 49.9): "Reverse" where TradingView names the order (RsiLE, RsiSE).
 7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL.
 8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names.
 9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
@@ -4169,7 +4169,37 @@ The rest of paper trading wasn't seen (49.1).
 
 The same on both sides: every indicator value read (49.2), every bar adjusted for dividends (49.4), the income statement's, balance sheet's and cash flow's figures where both have the row (49.4), the alert operators' order (49.5), and every trade's dates and prices in 49.3.
 
-### 49.8 The Strategy Tester's money again, after the fix (2026-12-17, 10:55–11:05 UTC, tradingview.com, Basic plan)
+### 49.8 The financials' table and the lines worked out (2026-12-17, 10:50–11:05 UTC, the same account, CSS)
+
+Read on `/symbols/NASDAQ-AAPL/financials-income-statement/`, `…-balance-sheet/` and `…-cash-flow/` with `?statements-period=FY` and `FQ`, at 1280 × 800, beside TradeCraft's `/api/financials/v2` on Nasdaq's figures (no keys, no SEC contact) after the change.
+
+| Part | tradingview.com |
+|---|---|
+| The table | from x 12, 910 wide; the names' column 370 (the names 20 in, at 32), then the periods' columns, 80 wide and 96 apart, the last 20 from the table's right; the oldest period at the left, scrolled to show the newest |
+| The head | 48 high over a line of 1 (#222222); "Metrics" 14px #8c8c8c over "Currency: USD" 14px #b8b8b8; each period right-aligned in its column: the year "2026" 14px/18px over its end "Sep 2026" 12px/16px, both #8c8c8c; a quarter "Q4 '26" over "Sep 2026"; "TTM" alone |
+| A main line | 56 high: the name 14px/18px #b8b8b8 and each figure 14px/18px #b8b8b8 right-aligned, both 9 from the row's top; under the figure its change 13px/18px from 27, #089981 up and #f23645 down ("+15.06%", "−2.80%"); no change under TTM |
+| Another line | 40 high, the name and the figures 9 from the top, no change |
+| The line under a row | 1px #222222 (#131313 under a row drawn on the chart above, which is filled #132042) |
+| A figure | two decimals always, a narrow space before the letter: "394.33 B", "97.00 B", "−565.00 M", "6.11", "0.00"; "—" for none |
+| The change | (now − then) / \|then\|: 15.20 B after 2.94 B is "+417.72%", −17.28 B after 15.20 B "−213.72%"; in the quarterly view from the same quarter a year before (Q4 '26 114.48 B on Q4 '25 102.47 B: "+11.72%") |
+| TTM | last, for the income statement and the cash flow; none on the balance sheet |
+| Main lines | income: Total revenue, Gross profit, Operating income, Pretax income, Net income, Basic EPS, Diluted EPS, EBITDA, EBIT; balance sheet: Total assets, Total liabilities, Total equity; cash flow: from operating, investing and financing activities, Free cash flow |
+
+TradingView's AAPL figures for the lines TradeCraft lacked, and where they come from:
+
+| Line | tradingview.com, FY2026 (FY2025) | TradeCraft now (Nasdaq's lines) |
+|---|---|---|
+| EBIT | 158.06 B (133.05 B), operating income; Q4 '26 35.63 B | 158.06 B (133.05 B): Nasdaq's "Earnings Before Interest and Tax" (159.24 B, its pretax income) takes operating income's figures |
+| EBITDA | 171.49 B (144.75 B); Q4 '26 39.08 B, Q3 39.02 B, Q2 39.32 B | operating income + Depreciation (13.42 B): 171.49 B (144.75 B); 39.08 B, 39.02 B, 39.32 B |
+| Free cash flow | 136.06 B (98.77 B), 108.81 B for 2024 | Net Cash Flow-Operating 145.10 B less Capital Expenditures 9.04 B: 136.06 B (98.77 B), 108.81 B |
+| TTM | revenue 478.83 B, EBITDA 171.49 B, free cash flow 136.06 B | the four quarters' sums: the same |
+| Basic and diluted EPS | 9.01 and 8.98 (7.49 and 7.46); diluted TTM 8.97 | not in Nasdaq's statements: left out. From SEC EDGAR (with a contact) `EarningsPerShareBasic` and `EarningsPerShareDiluted`, FMP's `eps` and `epsDiluted` |
+| Total debt | 85.76 B (112.38 B) | left out: Nasdaq's short-term debt 11.90 B and long-term debt 68.21 B make 80.11 B; TradingView's has the leases besides |
+| Net debt | 29.04 B (57.68 B): total debt less cash and short-term investments (36.31 B + 20.42 B) | left out, as total debt is |
+
+TradeCraft's details pane writes a coin's market cap, fully diluted value, volume and supplies, and a stock's market cap, as amounts ("915.96 B", "20.12 M", "4.75 T"), and the coin's distance from its all-time high as "−63.90%".
+
+### 49.9 The Strategy Tester's money again, after the fix (2026-12-17, 10:55–11:05 UTC, tradingview.com, Basic plan)
 
 Items 1, 2, 4 and 6 of 49.7 fixed in `internal/backtest` (and the browser version's copy, `web/lib/backtest.js`), then the same comparison run again. TradingView: the built-in "RSI strategy" on NASDAQ:AAPL 1D, its Properties set to 10,000 USD, Quantity 1, Commission 0.1 Percent, the rest left; read in its report and its list of trades (CSS). TradeCraft: `internal/backtest` on the 5,000 daily bars its sources gave for AAPL (2 Feb 2007 to 16 Dec 2026), the same rules with `entryLongName` RsiLE and `entryShortName` RsiSE, 0.1 % commission, no slippage, an order size of 1 % of equity so that the account never runs dry (a trade's P&L per share and in per cent don't depend on its size). Nothing was saved on the account: every request to TradingView other than GET was stopped.
 

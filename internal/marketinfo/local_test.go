@@ -5,6 +5,7 @@ package marketinfo_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -55,6 +56,8 @@ func both(a, b testKeys) testKeys {
 type route struct {
 	host, path, query, file string
 	status                  int
+	times                   int           // how many requests it answers before the routes after it do; 0: all
+	hold                    chan struct{} // the answer waits until it is closed; nil: none
 }
 
 // fakeNet answers the upstream hosts of a test from its routes; whatever else it is asked answers 404. It counts
@@ -63,6 +66,7 @@ type fakeNet struct {
 	t      *testing.T
 	mu     sync.Mutex
 	routes []route
+	used   map[int]int // requests answered, by route
 	asked  []string
 	prios  []providers.Priority // each request's priority
 	next   http.RoundTripper
@@ -77,8 +81,25 @@ func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.prios = append(f.prios, providers.PriorityOf(r.Context()))
 	routes := f.routes
 	f.mu.Unlock()
-	for _, rt := range routes {
+	for i, rt := range routes {
 		if r.URL.Host == rt.host && strings.HasPrefix(r.URL.Path, rt.path) && strings.Contains(r.URL.RawQuery, rt.query) {
+			if rt.times > 0 {
+				f.mu.Lock()
+				if f.used == nil {
+					f.used = map[int]int{}
+				}
+				spent := f.used[i] >= rt.times
+				if !spent {
+					f.used[i]++
+				}
+				f.mu.Unlock()
+				if spent {
+					continue
+				}
+			}
+			if rt.hold != nil {
+				<-rt.hold
+			}
 			if rt.status != 0 {
 				return status(r, rt.status, `{"error":"made up"}`), nil
 			}
@@ -256,6 +277,12 @@ func TestDetailsForACoin(t *testing.T) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
+	// Written as the pane's other amounts and percents are (measurements 49.7, item 11).
+	for name, value := range map[string]string{"Market cap": "41.38\u202fB", "Circulating supply": "591.57\u202fM", "From all-time high": "\u221276.15%"} {
+		if s, _ := statOf(d.Stats, name); s.Value != value {
+			t.Errorf("%s: %q, want %q", name, s.Value, value)
+		}
+	}
 }
 
 func TestNewsChainUS(t *testing.T) {
@@ -407,7 +434,8 @@ func TestFundamentalsSECFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Fresh.Source != "SEC EDGAR" || len(f.Statements) != 3 || f.Statements[0].Columns[0] != "FY2025" {
+	// The trailing twelve months first, from SEC EDGAR's quarters, then the years.
+	if f.Fresh.Source != "SEC EDGAR" || len(f.Statements) != 3 || !slices.Equal(f.Statements[0].Columns[:2], []string{"TTM", "FY2025"}) {
 		t.Fatalf("%+v", f)
 	}
 	if a := net.askedOf("finnhub.io/api/v1/stock/financials-reported"); len(a) != 0 {
@@ -450,6 +478,84 @@ func TestFundamentalsSECFirst(t *testing.T) {
 	f, err = l.Financials(context.Background(), "YAHOO:RELIANCE.NS", "FY")
 	if err != nil || f.Missing == nil || len(f.Statements) != 0 {
 		t.Errorf("India: %+v, %v", f, err)
+	}
+}
+
+// Nasdaq sometimes refuses the statements and answers the next ask: they are asked once more, and an answer
+// without them isn't kept. A fund, whose statements come back empty, isn't asked twice.
+func TestNasdaqStatementsAskedAgain(t *testing.T) {
+	l, net := localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, times: 1}}, net.routes...)
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials.json"})
+	f, err := l.Financials(context.Background(), "US:AAPL", "FY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Fresh.Source != "Nasdaq" || len(f.Statements) == 0 || f.Statements[0].Columns[0] != "9/27/2025" {
+		t.Errorf("after a refusal: %+v", f)
+	}
+	if a := net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1"); len(a) != 2 {
+		t.Errorf("the statements asked %d times: %q", len(a), a)
+	}
+
+	// Refused twice: the summary's answer comes, and isn't kept, so the next ask tries the statements again.
+	l, net = localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, times: 2}}, net.routes...)
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials.json"})
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); len(f.Statements) != 0 {
+		t.Errorf("statements out of two refusals: %+v", f)
+	}
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); len(f.Statements) == 0 {
+		t.Errorf("the answer without statements was kept: %+v", f)
+	}
+
+	// A fund: the statements' answer is there and empty.
+	l, net = localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials_fund.json"}}, net.routes...)
+	l.Financials(context.Background(), "US:AAPL", "FY")
+	if a := net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1"); len(a) != 1 {
+		t.Errorf("a fund's statements asked %d times", len(a))
+	}
+}
+
+// One who asks while a refused ask is under way gets its error, not nothing: no "funds don't file them" for
+// AAPL, and no 200 with null for today's browser version. Refused again on the second ask, the statements'
+// source says Nasdaq didn't send them.
+func TestARefusalShared(t *testing.T) {
+	l, net := localWith(t, nil, "nasdaq summary")
+	hold := make(chan struct{})
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, hold: hold}}, net.routes...)
+	type answer struct {
+		f   *marketinfo.Financials
+		err error
+	}
+	first, second := make(chan answer, 1), make(chan answer, 1)
+	ask := func(to chan answer) {
+		f, err := marketinfo.GetFinancials(context.Background(), "US:AAPL", "annual")
+		to <- answer{f, err}
+	}
+	go ask(first)
+	for i := 0; i < 2000 && len(net.askedOf("api.nasdaq.com/api/company/AAPL/financials")) == 0; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	go ask(second)
+	time.Sleep(50 * time.Millisecond) // the second waits on the first's ask
+	close(hold)
+	a, b := <-first, <-second
+	if a.err != nil || a.f == nil || a.f.Income != nil || len(a.f.Stats) == 0 {
+		t.Errorf("the first: %+v, %v", a.f, a.err)
+	}
+	var he *httpx.Error
+	if b.f != nil || !errors.As(b.err, &he) || he.Status != 502 {
+		t.Errorf("the one who joined: %+v, %v", b.f, b.err)
+	}
+	if n := len(net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1")); n != 1 {
+		t.Errorf("asked %d times: the second didn't join", n)
+	}
+	// Through the chain, refused twice: Nasdaq's refusal, not a fund's lack.
+	f, err := l.Financials(context.Background(), "US:AAPL", "FY")
+	if err != nil || f.Missing == nil || !strings.Contains(f.Missing.Why, "didn't send AAPL's financials") {
+		t.Errorf("refused twice: %+v, %v", f.Missing, err)
 	}
 }
 
@@ -699,7 +805,7 @@ func TestDetailsFiguresAreTidy(t *testing.T) {
 	if d.Change != -3.14 || d.ChangePct != -0.94 || d.AvgVolume30 != math.Round((6e7+4e7+1e6)/3) {
 		t.Errorf("change %v %v, average %v", d.Change, d.ChangePct, d.AvgVolume30)
 	}
-	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3881519100000" {
+	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3.88\u202fT" {
 		t.Errorf("%+v", s)
 	}
 }
@@ -791,5 +897,18 @@ func TestEarningsCalendarHasTheHourAndMarketCap(t *testing.T) {
 	}
 	if r := p.Rows[0]; r.Hour != market.AfterClose {
 		t.Errorf("Finnhub's row: %+v", r)
+	}
+}
+
+// Finnhub's quarterly view says its quarters are as filed; its years and other sources' quarters don't.
+func TestFinnhubQuartersNote(t *testing.T) {
+	l, net := localWith(t, finnhubKey, "nasdaq summary", "finnhub metric", "finnhub profile")
+	net.routes = append(net.routes, route{host: "finnhub.io", path: "/api/v1/stock/financials-reported", file: "../../../providers/testdata/finnhub/reported.json"})
+	f, err := l.Financials(context.Background(), "US:AAPL", "FQ")
+	if err != nil || f.Fresh.Source != "Finnhub" || !strings.HasPrefix(f.Note, "Quarters as filed") {
+		t.Errorf("quarters: %q from %s, %v", f.Note, f.Fresh.Source, err)
+	}
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); f.Note != "" {
+		t.Errorf("years: %q", f.Note)
 	}
 }

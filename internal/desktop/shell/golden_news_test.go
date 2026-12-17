@@ -79,15 +79,25 @@ func (m *newsGoldenMarket) Financials(_ context.Context, symbol, period string) 
 	row := func(name string, vals ...*float64) market.StatementRow {
 		return market.StatementRow{Metric: market.Metric{Name: name, Unit: "USD"}, Values: vals}
 	}
-	cols := []string{"FY2025", "FY2024", "FY2023", "FY2022"}
+	key := func(name string, vals ...*float64) market.StatementRow {
+		r := row(name, vals...)
+		r.Key = true
+		return r
+	}
+	cols := []string{"TTM", "FY2025", "FY2024", "FY2023", "FY2022"}
 	return market.Financials{Symbol: symbol, Statements: []market.Statement{
 		{Name: "Income statement", Period: period, Columns: cols, Rows: []market.StatementRow{
-			row("Total revenue", v(416.2e9), v(391e9), v(383.3e9), v(394.3e9)), row("Cost of goods sold", v(221e9), v(210.4e9), v(214.1e9), v(223.5e9)),
-			row("Gross profit", v(195.2e9), v(180.7e9), v(169.1e9), v(170.8e9)), row("Research and development", v(34.6e9), v(31.4e9), v(29.9e9), nil),
-			row("Operating income", v(133.1e9), v(123.2e9), v(114.3e9), v(119.4e9)), row("Net income", v(112e9), v(93.7e9), v(97e9), v(99.8e9)),
-			row("Basic EPS", v(7.49), v(6.11), v(6.16), v(6.15))}},
-		{Name: "Balance sheet", Period: period, Columns: cols, Rows: []market.StatementRow{row("Total assets", v(359.2e9), v(365e9), v(352.6e9), v(352.8e9))}},
-		{Name: "Cash flow", Period: period, Columns: cols, Rows: []market.StatementRow{row("Free cash flow", v(98.8e9), v(108.8e9), v(99.6e9), v(111.4e9))}},
+			key("Total revenue", v(426.3e9), v(416.2e9), v(391e9), v(383.3e9), v(394.3e9)),
+			row("Cost of goods sold", v(225.1e9), v(221e9), v(210.4e9), v(214.1e9), v(223.5e9)),
+			key("Gross profit", v(201.2e9), v(195.2e9), v(180.7e9), v(169.1e9), v(170.8e9)),
+			row("Research and development", v(35.9e9), v(34.6e9), v(31.4e9), v(29.9e9), nil),
+			key("Operating income", v(137.4e9), v(133.1e9), v(123.2e9), v(114.3e9), v(119.4e9)),
+			key("Net income", v(115.6e9), v(112e9), v(93.7e9), v(97e9), v(99.8e9)),
+			key("Basic EPS", v(7.78), v(7.49), v(6.11), v(6.16), v(6.15)),
+			key("EBITDA", v(149.8e9), v(144.7e9), v(134.7e9), v(125.8e9), v(130.5e9)),
+			key("EBIT", v(137.4e9), v(133.1e9), v(123.2e9), v(114.3e9), v(119.4e9))}},
+		{Name: "Balance sheet", Period: period, Columns: cols[1:], Rows: []market.StatementRow{key("Total assets", v(359.2e9), v(365e9), v(352.6e9), v(352.8e9))}},
+		{Name: "Cash flow", Period: period, Columns: cols, Rows: []market.StatementRow{key("Free cash flow", v(101.2e9), v(98.8e9), v(108.8e9), v(99.6e9), v(111.4e9))}},
 	}, Stats: []market.Stat{{Name: "Market cap", Value: "2.94T"}, {Name: "P/E", Value: "29.41"}}, Attribution: "Data from SEC EDGAR"}, nil
 }
 

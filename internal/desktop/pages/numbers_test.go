@@ -21,6 +21,13 @@ func TestNumbers(t *testing.T) {
 			t.Errorf("Percent(%v) = %q, want %q", v, got, want)
 		}
 	}
+	// A statement's figures: always two decimals, a narrow space before the letter.
+	for v, want := range map[float64]string{394.33e9: "394.33\u202fB", 97e9: "97.00\u202fB", -565e6: "−565.00\u202fM", 6.11: "6.11", 0: "0.00",
+		-245.232e9: "−245.23\u202fB", 999_999e6: "1.00\u202fT", 4.2e12: "4.20\u202fT", -0.001: "0.00", 12_345: "12.35\u202fK", math.NaN(): "—"} {
+		if got := Figure(v); got != want {
+			t.Errorf("Figure(%v) = %q, want %q", v, got, want)
+		}
+	}
 	// A number that rounds up to a thousand of its unit is written in the next one.
 	for v, want := range map[float64]string{999_950: "1M", 999.7: "1K", 999_999_999_999.9: "1T", -999_960_000: "−1B", 999_400: "999K"} {
 		if got := Amount(v); got != want {
