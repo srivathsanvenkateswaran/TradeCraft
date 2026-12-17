@@ -256,6 +256,12 @@ func TestDetailsForACoin(t *testing.T) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
+	// Written as the pane's other amounts and percents are (measurements 49.7, item 11).
+	for name, value := range map[string]string{"Market cap": "41.38\u202fB", "Circulating supply": "591.57\u202fM", "From all-time high": "\u221276.15%"} {
+		if s, _ := statOf(d.Stats, name); s.Value != value {
+			t.Errorf("%s: %q, want %q", name, s.Value, value)
+		}
+	}
 }
 
 func TestNewsChainUS(t *testing.T) {

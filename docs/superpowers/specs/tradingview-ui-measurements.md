@@ -4150,3 +4150,33 @@ The rest of paper trading wasn't seen (49.1).
 11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
 
 The same on both sides: every indicator value read (49.2), every bar adjusted for dividends (49.4), the income statement's, balance sheet's and cash flow's figures where both have the row (49.4), the alert operators' order (49.5), and every trade's dates and prices in 49.3.
+
+### 49.8 The financials' table and the lines worked out (2026-12-17, 10:50–11:05 UTC, the same account, CSS)
+
+Read on `/symbols/NASDAQ-AAPL/financials-income-statement/`, `…-balance-sheet/` and `…-cash-flow/` with `?statements-period=FY` and `FQ`, at 1280 × 800, beside TradeCraft's `/api/financials/v2` on Nasdaq's figures (no keys, no SEC contact) after the change.
+
+| Part | tradingview.com |
+|---|---|
+| The table | from x 12, 910 wide; the names' column 370 (the names 20 in, at 32), then the periods' columns, 80 wide and 96 apart, the last 20 from the table's right; the oldest period at the left, scrolled to show the newest |
+| The head | 48 high over a line of 1 (#222222); "Metrics" 14px #8c8c8c over "Currency: USD" 14px #b8b8b8; each period right-aligned in its column: the year "2026" 14px/18px over its end "Sep 2026" 12px/16px, both #8c8c8c; a quarter "Q4 '26" over "Sep 2026"; "TTM" alone |
+| A main line | 56 high: the name 14px/18px #b8b8b8 and each figure 14px/18px #b8b8b8 right-aligned, both 9 from the row's top; under the figure its change 13px/18px from 27, #089981 up and #f23645 down ("+15.06%", "−2.80%"); no change under TTM |
+| Another line | 40 high, the name and the figures 9 from the top, no change |
+| The line under a row | 1px #222222 (#131313 under a row drawn on the chart above, which is filled #132042) |
+| A figure | two decimals always, a narrow space before the letter: "394.33 B", "97.00 B", "−565.00 M", "6.11", "0.00"; "—" for none |
+| The change | (now − then) / \|then\|: 15.20 B after 2.94 B is "+417.72%", −17.28 B after 15.20 B "−213.72%"; in the quarterly view from the same quarter a year before (Q4 '26 114.48 B on Q4 '25 102.47 B: "+11.72%") |
+| TTM | last, for the income statement and the cash flow; none on the balance sheet |
+| Main lines | income: Total revenue, Gross profit, Operating income, Pretax income, Net income, Basic EPS, Diluted EPS, EBITDA, EBIT; balance sheet: Total assets, Total liabilities, Total equity; cash flow: from operating, investing and financing activities, Free cash flow |
+
+TradingView's AAPL figures for the lines TradeCraft lacked, and where they come from:
+
+| Line | tradingview.com, FY2026 (FY2025) | TradeCraft now (Nasdaq's lines) |
+|---|---|---|
+| EBIT | 158.06 B (133.05 B), operating income; Q4 '26 35.63 B | 158.06 B (133.05 B): Nasdaq's "Earnings Before Interest and Tax" (159.24 B, its pretax income) takes operating income's figures |
+| EBITDA | 171.49 B (144.75 B); Q4 '26 39.08 B, Q3 39.02 B, Q2 39.32 B | operating income + Depreciation (13.42 B): 171.49 B (144.75 B); 39.08 B, 39.02 B, 39.32 B |
+| Free cash flow | 136.06 B (98.77 B), 108.81 B for 2024 | Net Cash Flow-Operating 145.10 B less Capital Expenditures 9.04 B: 136.06 B (98.77 B), 108.81 B |
+| TTM | revenue 478.83 B, EBITDA 171.49 B, free cash flow 136.06 B | the four quarters' sums: the same |
+| Basic and diluted EPS | 9.01 and 8.98 (7.49 and 7.46); diluted TTM 8.97 | not in Nasdaq's statements: left out. From SEC EDGAR (with a contact) `EarningsPerShareBasic` and `EarningsPerShareDiluted`, FMP's `eps` and `epsDiluted` |
+| Total debt | 85.76 B (112.38 B) | left out: Nasdaq's short-term debt 11.90 B and long-term debt 68.21 B make 80.11 B; TradingView's has the leases besides |
+| Net debt | 29.04 B (57.68 B): total debt less cash and short-term investments (36.31 B + 20.42 B) | left out, as total debt is |
+
+TradeCraft's details pane writes a coin's market cap, fully diluted value, volume and supplies, and a stock's market cap, as amounts ("915.96 B", "20.12 M", "4.75 T"), and the coin's distance from its all-time high as "−63.90%".

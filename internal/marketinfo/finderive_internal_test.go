@@ -148,6 +148,12 @@ func TestFinDeriveOtherSources(t *testing.T) {
 	if finCount(got, "ebitda") != 0 {
 		t.Error("EBITDA without depreciation")
 	}
+	// Depreciation over other periods than operating income's isn't added to it.
+	other := nasdaqAAPL()
+	other[2].Columns = []string{"9/27/2025", "9/28/2024"}
+	if got := finDerive(other); finCount(got, "ebitda") != 0 {
+		t.Error("EBITDA from another year's depreciation")
+	}
 }
 
 func TestFinInARow(t *testing.T) {

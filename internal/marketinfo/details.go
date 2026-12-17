@@ -420,7 +420,12 @@ func coinDetails(ctx context.Context, sym providers.Symbol, d *market.Details) {
 			shown += " (" + c.ATHDate[:10] + ")"
 		}
 		add("All-time high", c.ATH, "USD", shown)
-		add("From all-time high", c.ATHChange, "%", "")
+		// A percent as the pane's others are written: two decimals and the sign, "−63.90%".
+		pct := strconv.FormatFloat(math.Abs(c.ATHChange), 'f', 2, 64) + "%"
+		if c.ATHChange < 0 {
+			pct = "\u2212" + pct
+		}
+		add("From all-time high", c.ATHChange, "%", pct)
 	}
 }
 

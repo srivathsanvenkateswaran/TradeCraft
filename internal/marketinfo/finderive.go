@@ -116,9 +116,10 @@ func finDerive(sts []market.Statement) []market.Statement {
 	}
 	if op != nil && len(op) == n {
 		// EBITDA, where the source hasn't it: operating income and depreciation and amortization, which is in
-		// the cash flow, over the same periods (the statements share their columns).
+		// the cash flow, when that statement has the same periods.
 		if s, _ := finRow(sts, finEBITDA); s < 0 {
-			if da := finValues(sts, finDepreciation); da != nil {
+			if ds, _ := finRow(sts, finDepreciation); ds >= 0 && slices.Equal(sts[ds].Columns, sts[inc].Columns) {
+				da := finValues(sts, finDepreciation)
 				if v := finCombine(op, da, n, func(x, y float64) float64 { return x + math.Abs(y) }); v != nil {
 					add(inc, "ebitda", "EBITDA", v)
 				}
@@ -143,8 +144,7 @@ func finDerive(sts []market.Statement) []market.Statement {
 	return sts
 }
 
-// finQuarter is a quarter's column as a count of quarters, for telling whether four are in a row: "Q3 FY2026"
-// and "Q3 2026" (fiscal quarters), or Nasdaq's end date "12/27/2025" (as days, ok false for a quarter label).
+// finQuarterLabel is a quarter's column as SEC EDGAR ("Q3 FY2026"), FMP and Finnhub ("Q3 2026") write it.
 var finQuarterLabel = regexp.MustCompile(`^Q([1-4]) (?:FY)?(\d{4})$`)
 
 // finInARow is whether the newest four of cols (newest first) are four quarters one after another.
