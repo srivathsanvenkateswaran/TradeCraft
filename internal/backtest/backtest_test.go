@@ -16,7 +16,7 @@ import (
 
 func TestFillsOnTheNextBarOpen(t *testing.T) {
 	bars := btc(t)
-	r := mustBacktest(t, bars, backtest.Example("EMA cross (9/21)"), backtest.Options{})
+	r := mustBacktest(t, bars, with(t, backtest.Example("EMA cross (9/21)"), `{"slippagePct":0.05}`), backtest.Options{})
 	if len(r.Trades) <= 5 {
 		t.Fatalf("%d trades", len(r.Trades))
 	}
@@ -192,8 +192,8 @@ func TestMaxBarsInTrade(t *testing.T) {
 	if early.ExitReason != "Exit long" || early.Bars >= 5 {
 		t.Errorf("early: %+v", early)
 	}
-	if n := len(mustBacktest(t, b, with(t, s, `{"maxBarsInTrade":0}`), backtest.Options{}).Trades); n != 1 {
-		t.Errorf("0 turns it off: %d trades", n)
+	if r := mustBacktest(t, b, with(t, s, `{"maxBarsInTrade":0}`), backtest.Options{}); len(r.Trades) != 0 || r.Open == nil {
+		t.Errorf("0 turns it off: %d trades, open %v", len(r.Trades), r.Open)
 	}
 }
 
@@ -218,8 +218,8 @@ func TestSpreadFillsAtAskAndBid(t *testing.T) {
 func TestLongStopTriggersOnTheBid(t *testing.T) {
 	b := []series.Candle{day(0, 100, 100, 100, 100), day(1, 100, 100, 98.15, 99), day(2, 99, 99, 99, 99)}
 	s := obj(t, `{`+noCosts+`,"stopLossPct":2,"entryLong":[{"left":"close","op":">","right":0}]}`)
-	if r := mustBacktest(t, b, s, backtest.Options{}); r.Trades[0].ExitReason != "End of data" {
-		t.Errorf("mid: %s", r.Trades[0].ExitReason)
+	if r := mustBacktest(t, b, s, backtest.Options{}); len(r.Trades) != 0 || r.Open == nil {
+		t.Errorf("mid: the position stays open: %+v, open %v", r.Trades, r.Open)
 	}
 	if r := mustBacktest(t, b, with(t, s, `{"spreadPct":0.2}`), backtest.Options{}); r.Trades[0].ExitReason != "Stop" {
 		t.Errorf("bid 98.05 < stop 98.098: %s", r.Trades[0].ExitReason)
@@ -422,18 +422,18 @@ func TestSettingsAsStringsAndTruthiness(t *testing.T) {
 	if !reflect.DeepEqual(a.Trades, b.Trades) {
 		t.Error("numbers as strings should test the same")
 	}
-	if b.Stats.FeesAndSlippage != "0.2% fee + 0.05% slippage per side" {
+	if b.Stats.FeesAndSlippage != "0.2% fee + 0% slippage per side" {
 		t.Errorf("%q", b.Stats.FeesAndSlippage)
 	}
 	// "0" is truthy in JS: a stop at the entry price.
 	z := mustBacktest(t, bars, with(t, base, `{"stopLossPct":"0","feePct":0,"slippagePct":0}`), backtest.Options{})
 	for _, tr := range z.Trades {
-		if tr.ExitReason != "Stop" && tr.ExitReason != "End of data" {
+		if tr.ExitReason != "Stop" {
 			t.Errorf("stopLossPct \"0\" puts the stop at the entry: %+v", tr)
 			break
 		}
 	}
-	if s := mustBacktest(t, bars, with(t, base, `{"spreadPct":"0"}`), backtest.Options{}).Stats.FeesAndSlippage; s != "0.1% fee + 0.05% slippage per side + 0% spread" {
+	if s := mustBacktest(t, bars, with(t, base, `{"spreadPct":"0"}`), backtest.Options{}).Stats.FeesAndSlippage; s != "0% fee + 0% slippage per side + 0% spread" {
 		t.Errorf("%q", s)
 	}
 }
@@ -444,7 +444,7 @@ func TestStatsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"netProfit":0,"netProfitPct":0,"buyHoldPct":0,"cagrPct":0,"totalTrades":0,"winRatePct":null,"profitFactor":0,"maxDrawdownPct":0,"avgTradePct":null,"avgWinPct":null,"avgLossPct":null,"largestWin":null,"largestLoss":null,"sharpe":null,"sortino":null,"exposurePct":0,"feesAndSlippage":"0.1% fee + 0.05% slippage per side","fills":"Stop first when a bar touches both","intrabarCovered":0}`
+	want := `{"netProfit":0,"netProfitPct":0,"openPnl":0,"totalPnl":0,"totalPnlPct":0,"buyHoldPct":0,"cagrPct":0,"totalTrades":0,"winRatePct":null,"profitFactor":0,"maxDrawdownPct":0,"avgTradePct":null,"avgWinPct":null,"avgLossPct":null,"largestWin":null,"largestLoss":null,"sharpe":null,"sortino":null,"exposurePct":0,"feesAndSlippage":"0% fee + 0% slippage per side","fills":"Stop first when a bar touches both","intrabarCovered":0}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}

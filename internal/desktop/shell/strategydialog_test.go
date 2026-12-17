@@ -199,7 +199,7 @@ func TestPropertiesMapToSettings(t *testing.T) {
 			t.Errorf("Properties has no %q", label)
 		}
 	}
-	if d.capital.Text() != "10000" || d.size.Text() != "100" || d.fee.Text() != "0.1" || d.slip.Text() != "0.05" || d.spread.Text() != "0" || d.fills.Value != fillOf("worst") {
+	if d.capital.Text() != "100000" || d.size.Text() != "100" || d.fee.Text() != "0" || d.slip.Text() != "0" || d.spread.Text() != "0" || d.fills.Value != fillOf("worst") {
 		t.Errorf("the fields start with %q, %q, %q, %q, %q and fills %d", d.capital.Text(), d.size.Text(), d.fee.Text(), d.slip.Text(), d.spread.Text(), d.fills.Value)
 	}
 	if !slices.Equal(d.fills.Options, []string{"Stop first when a bar touches both", "Standard OHLC", "Using bar magnifier"}) {
@@ -256,7 +256,7 @@ func TestOKIsOneUpdate(t *testing.T) {
 	}
 	ts.openSettings("s1")
 	ts.w.Frame()
-	if d.fee.Text() != "0.1" {
+	if d.fee.Text() != "0" {
 		t.Errorf("opened again after Cancel the commission is %q", d.fee.Text())
 	}
 	d.rules.setNumber(0, 0, true, 12)

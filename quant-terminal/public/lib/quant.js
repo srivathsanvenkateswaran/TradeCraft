@@ -347,12 +347,12 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, ste
     });
 
   // costs
-  const stressSlip = Math.max((strategy.slippagePct ?? 0.05) * 3, 0.05);
+  const stressSlip = Math.max((strategy.slippagePct ?? 0) * 3, 0.05);
   const stressed = backtest(
     bars,
     {
       ...strategy,
-      feePct: (strategy.feePct ?? 0.1) * 2,
+      feePct: (strategy.feePct ?? 0) * 2,
       slippagePct: stressSlip,
       spreadPct: (strategy.spreadPct ?? 0) * 2,
     },

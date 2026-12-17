@@ -4137,12 +4137,12 @@ The rest of paper trading wasn't seen (49.1).
 
 ### 49.7 What differs, the money first
 
-1. **A short trade's commission** (49.3): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
-2. **A position still open at the end** (49.3): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
+1. **A short trade's commission** (49.3, fixed in 49.8): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
+2. **A position still open at the end** (49.3, fixed in 49.8): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
 3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same.
-4. **The tester's defaults** (49.3): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
+4. **The tester's defaults** (49.3, fixed in 49.8): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
 5. **EBIT** (49.4): TradeCraft's "Earnings Before Interest and Tax" is Nasdaq's 159.24 B, which is pretax income; TradingView's EBIT is 158.06 B, operating income. EPS, EBITDA, free cash flow and debt aren't there.
-6. **Signals in the trade list** (49.3): "Reverse" where TradingView names the order (RsiLE, RsiSE).
+6. **Signals in the trade list** (49.3, fixed in 49.8): "Reverse" where TradingView names the order (RsiLE, RsiSE).
 7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL.
 8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names.
 9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
@@ -4150,3 +4150,47 @@ The rest of paper trading wasn't seen (49.1).
 11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
 
 The same on both sides: every indicator value read (49.2), every bar adjusted for dividends (49.4), the income statement's, balance sheet's and cash flow's figures where both have the row (49.4), the alert operators' order (49.5), and every trade's dates and prices in 49.3.
+
+### 49.8 The Strategy Tester's money again, after the fix (2026-12-17, 10:55–11:05 UTC, tradingview.com, Basic plan)
+
+Items 1, 2, 4 and 6 of 49.7 fixed in `internal/backtest` (and the browser version's copy, `web/lib/backtest.js`), then the same comparison run again. TradingView: the built-in "RSI strategy" on NASDAQ:AAPL 1D, its Properties set to 10,000 USD, Quantity 1, Commission 0.1 Percent, the rest left; read in its report and its list of trades (CSS). TradeCraft: `internal/backtest` on the 5,000 daily bars its sources gave for AAPL (2 Feb 2007 to 16 Dec 2026), the same rules with `entryLongName` RsiLE and `entryShortName` RsiSE, 0.1 % commission, no slippage, an order size of 1 % of equity so that the account never runs dry (a trade's P&L per share and in per cent don't depend on its size). Nothing was saved on the account: every request to TradingView other than GET was stopped.
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| Properties' defaults (seen again) | Initial capital 100,000 USD, 100 % of equity, Pyramiding 1, Commission 0 Percent, Slippage 0 ticks | the same: 100,000, 100 %, no commission, no slippage; one position at a time |
+| The open trade | #74 short from Jun 2 at 307.46, **OPEN**, exit date "—", −19.74 USD, −6.42 % | the report's `openTrade`: short from 2 Jun 2026 at 307.46, valued at the last close 326.57: −19.744 a share, −6.415 % |
+| Counts | Total trades 73, Profitable trades 56.16 % (41/73) | the open trade is in none of them |
+| Total PnL and Net profit | Total PnL −98.18 USD (−0.98 %); All metrics: Net profit −0.79 %, Total PnL −0.98 %: the open P&L is in Total PnL and not in Net profit | `stats.netProfit` of the closed trades, `stats.openPnl`, and `stats.totalPnl` = net profit + open P&L |
+| Signals | By signals: RsiLE +114.15 USD, RsiSE −212.65 USD | an entry's signal is its name; a reversal's exit is named after the entry that reversed it: a long's exit RsiSE, a short's RsiLE |
+
+The list of trades, P&L a share and in per cent (TradingView's numbers; TradeCraft's trade is on the same dates at the same prices):
+
+| # | Side | Entry → exit | tradingview.com | TradeCraft |
+|---|---|---|---|---|
+| 74 | short | Jun 2, 2026 → open | −19.74, −6.42 % | −19.74, −6.42 % |
+| 73 | long | Jan 14 → Jun 2, 2026 | +47.40, +18.25 % | +47.40, +18.25 % |
+| 72 | short | Aug 12, 2025 → Jan 14, 2026 | −31.97, −14.01 % | −31.97, −14.01 % |
+| 71 | long | Jan 23 → Aug 12, 2025 | +2.82, +1.25 % | +2.82, +1.25 % |
+| 70 | short | May 23, 2024 → Jan 23, 2025 | −34.18, −17.88 % | −34.18, −17.88 % |
+| 69 | long | Jan 9 → May 23, 2024 | +6.69, +3.63 % | +6.69, +3.63 % |
+| 68 | short | Nov 27, 2023 → Jan 9, 2024 | +5.63, +2.96 % | +5.63, +2.96 % |
+| 67 | long | Aug 9 → Nov 27, 2023 | +8.68, +4.79 % | +8.68, +4.79 % |
+| 66 | short | Feb 7 → Aug 9, 2023 | −30.56, −20.27 % | −30.56, −20.27 % |
+| 65 | long | Oct 4, 2022 → Feb 7, 2023 | +5.31, +3.66 % | +5.31, +3.66 % |
+| 64 | short | Jul 20, 2021 → Oct 4, 2022 | −1.86, −1.29 % | −1.86, −1.29 % |
+| 63 | long | Mar 2 → Jul 20, 2021 | +14.78, +11.50 % | +14.78, +11.50 % |
+| 62 | short | Jun 12, 2020 → Mar 2, 2021 | −42.44, −49.20 % | −42.44, −49.20 % |
+| 61 | long | Mar 3 → Jun 12, 2020 | +10.10, +13.29 % | +10.10, +13.29 % |
+| 60 | short | Oct 30, 2019 → Mar 3, 2020 | −14.87, −24.27 % | −14.86, −24.27 % |
+| 59 | long | Jun 5 → Oct 30, 2019 | +15.01, +32.55 % | +15.01, +32.55 % |
+| 58 | short | Mar 26 → Jun 5, 2019 | +1.76, +3.66 % | +1.75, +3.65 % |
+| 57 | long | Nov 29, 2018 → Mar 26, 2019 | +2.16, +4.72 % | +2.16, +4.72 % |
+| 56 | short | May 14 → Nov 29, 2018 | +1.49, +3.14 % | +1.49, +3.16 % |
+| 55 | long | Feb 7 → May 14, 2018 | +6.39, +15.66 % | +6.39, +15.66 % |
+| 54 | short | Jan 13, 2017 → Feb 7, 2018 | −11.06, −37.10 % | −11.07, −37.12 % |
+
+Every trade from the 2020 split on agrees to the cent, shorts and the open one included. The four before it that differ do so by their prices, not by the money: TradingView's bars before the 4-for-1 split of Aug 2020 are rounded to the cent after the split (#56 enters at 47.25 and covers at 45.67), where TradeCraft's keep the quarter of the price as it was (47.2525 and 45.665). On TradingView's prices TradeCraft's arithmetic gives its figures: #56 (47.25 − 45.67) − 0.04725 − 0.04567 = 1.4871, 3.14 % of 47.29725.
+
+Paper trading (`internal/paper`, and `web/js/panels.js` in the browser version) was read for the same mistake and hasn't it: each fill pays its commission on its own quantity × price, a short's cover included.
+
+Still open from 49.7: the history (item 3, TradingView from 1980, TradeCraft's sources from 2007 for this one), and the report's layout (item 9), which is a later change.

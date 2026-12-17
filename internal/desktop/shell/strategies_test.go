@@ -202,7 +202,7 @@ func TestItsLegendRow(t *testing.T) {
 	if st == nil {
 		t.Fatal("the strategy has no study on the chart")
 	}
-	if st.Name != "EMA cross (9/21)" || st.Args != "10000 100% 0.1%" || st.Err != "" || st.Pane != 0 {
+	if st.Name != "EMA cross (9/21)" || st.Args != "100000 100% 0%" || st.Err != "" || st.Pane != 0 {
 		t.Errorf("the legend row is %q %q with the error %q in pane %d", st.Name, st.Args, st.Err, st.Pane)
 	}
 	ts.legendEvent(chart.LegendEvent{Study: "s1", Act: chart.ActSettings})

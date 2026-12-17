@@ -9,7 +9,8 @@
 //   exitMatch: 'all',        // 'any': exit on whichever exit condition fires first
 //   maxBarsInTrade: 0,       // time exit: close after this many bars if nothing else has (0 = off)
 //   stopLossPct: 0, takeProfitPct: 0, trailingStopPct: 0,
-//   initialCapital: 10000, positionPct: 100, feePct: 0.1, slippagePct: 0.05,
+//   initialCapital: 100000, positionPct: 100, feePct: 0, slippagePct: 0, // TradingView's defaults
+//   entryLongName: 'Long', entryShortName: 'Short', // the entries' signals, as TradingView's order ids
 //   spreadPct: 0,            // bid to ask: buys fill at the ask, sells at the bid, stops trigger on that side
 //   intrabar: 'worst',       // how stops and targets fill inside a bar, see FILLS below
 // }
@@ -171,10 +172,11 @@ const periodsPerYear = (bars) => {
 // step is the interval of bars in seconds, and days their trading days (resolveSeries).
 export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   const s = {
-    initialCapital: 10000,
+    // TradingView's Properties: 100,000 of capital, no commission and no slippage.
+    initialCapital: 100000,
     positionPct: 100,
-    feePct: 0.1,
-    slippagePct: 0.05,
+    feePct: 0,
+    slippagePct: 0,
     spreadPct: 0,
     intrabar: "worst",
     stopLossPct: 0,
@@ -182,6 +184,10 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
     trailingStopPct: 0,
     exitMatch: "all",
     maxBarsInTrade: 0,
+    // The names of the entries, TradingView's order ids: an entry's signal, and the signal of the exit of
+    // the other side's position that it reverses.
+    entryLongName: "Long",
+    entryShortName: "Short",
     entryLong: [],
     exitLong: [],
     entryShort: [],
@@ -194,6 +200,9 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
     xL = exits(s.exitLong.map(cond));
   const eS = allOf(s.entryShort.map(cond)),
     xS = exits(s.exitShort.map(cond));
+  const nameOf = (v, def) => (typeof v === "string" && v.trim() !== "" ? v : def);
+  const longName = nameOf(s.entryLongName, "Long"),
+    shortName = nameOf(s.entryShortName, "Short");
   const fee = s.feePct / 100,
     slip = s.slippagePct / 100,
     half = s.spreadPct / 200;
@@ -241,14 +250,16 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
     };
   };
 
-  const closePos = (i, price, reason) => {
-    const fill = price * (1 - pos.side * slip);
-    const proceeds =
-      pos.side === 1 ? pos.qty * fill : pos.qty * (2 * pos.entry - fill);
-    const net = proceeds * (1 - fee);
+  // settle is the position closed at fill: what comes back to the cash, and the trade. Each side pays its
+  // commission on what it trades, as TradingView: the entry on qty x entry (in cost), the exit on qty x fill.
+  // A short's cash comes back as the money it was opened with plus its gain, qty x (2 x entry - fill).
+  const settle = (i, fill, reason) => {
+    const net =
+      pos.side === 1
+        ? pos.qty * fill * (1 - fee)
+        : pos.qty * (2 * pos.entry - fill) - pos.qty * fill * fee;
     const cost = pos.qty * pos.entry * (1 + fee);
-    cash += net;
-    trades.push({
+    return [net, {
       side: pos.side === 1 ? "long" : "short",
       entryTime: pos.entryTime,
       exitTime: bars[i].time,
@@ -260,7 +271,12 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
       bars: i - pos.entryIndex,
       entryReason: pos.reason,
       exitReason: reason,
-    });
+    }];
+  };
+  const closePos = (i, price, reason) => {
+    const [net, t] = settle(i, price * (1 - pos.side * slip), reason);
+    cash += net;
+    trades.push(t);
     pos = null;
   };
 
@@ -310,7 +326,7 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
     if (pending) {
       if (pending.close && pos) closePos(i, exitQuote(b.open), pending.reason);
       if (pending.side && !pos)
-        openPos(i, pending.side, b.open, pending.reason);
+        openPos(i, pending.side, b.open, pending.side === 1 ? longName : shortName);
       pending = null;
     }
     // 2. stops and targets inside this bar (see FILLS)
@@ -320,25 +336,26 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
         walkExit(i, to > from ? subBars.slice(from, to) : [b]);
       } else worstExit(i, b);
     }
-    // 3. signals on this close -> orders for the next open
+    // 3. signals on this close -> orders for the next open. A reversal's exit is named after the entry
+    // that reverses it, as TradingView's.
     if (i < bars.length - 1) {
       if (pos?.side === 1 && (xL(i) || eS(i)))
         pending = {
           close: true,
-          reason: xL(i) ? "Exit long" : "Reverse",
+          reason: xL(i) ? "Exit long" : shortName,
           side: eS(i) ? -1 : 0,
         };
       else if (pos?.side === -1 && (xS(i) || eL(i)))
         pending = {
           close: true,
-          reason: xS(i) ? "Exit short" : "Reverse",
+          reason: xS(i) ? "Exit short" : longName,
           side: eL(i) ? 1 : 0,
         };
       // Time exit: the position has been open maxBarsInTrade bars at this close, so it goes at the next open.
       else if (pos && s.maxBarsInTrade > 0 && i - pos.entryIndex + 1 >= s.maxBarsInTrade)
         pending = { close: true, reason: "Time exit", side: 0 };
-      else if (!pos && eL(i)) pending = { side: 1, reason: "Long entry" };
-      else if (!pos && eS(i)) pending = { side: -1, reason: "Short entry" };
+      else if (!pos && eL(i)) pending = { side: 1, reason: longName };
+      else if (!pos && eS(i)) pending = { side: -1, reason: shortName };
     }
     // 4. mark to market
     const mtm = pos
@@ -348,10 +365,18 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
       : 0;
     equity.push({ time: b.time, value: cash + mtm });
   }
-  if (pos) closePos(bars.length - 1, exitQuote(bars.at(-1).close), "End of data");
+  // A position still open is TradingView's open trade: valued at the last close, its exit's commission
+  // paid, and not one of the trades.
+  let openTrade = null;
+  if (pos) {
+    const [net, t] = settle(bars.length - 1, exitQuote(bars.at(-1).close), "");
+    openTrade = t;
+    cash += net;
+    pos = null;
+  }
   if (equity.length) equity[equity.length - 1].value = cash;
 
-  const st = stats(bars, trades, equity, s);
+  const st = stats(bars, trades, equity, s, openTrade);
   st.fills =
     s.intrabar === "magnifier"
       ? `Bar magnifier: lower-timeframe bars inside ${covered} of ${bars.length} bars${covered < bars.length ? ", the rest on the OHLC path" : ""}`
@@ -359,12 +384,16 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
         ? "OHLC path: open, nearer extreme, far extreme, close"
         : "Stop first when a bar touches both";
   st.intrabarCovered = covered;
-  return { trades, equity, stats: st };
+  return { trades, openTrade, equity, stats: st };
 }
 
-export function stats(bars, trades, equity, s) {
+// stats summarises a test. open is a position still open after the last bar (null for none): the last
+// equity has its P&L in it, which counts in Total PnL and not in Net profit.
+export function stats(bars, trades, equity, s, open = null) {
   const start = s.initialCapital,
     end = equity.at(-1)?.value ?? start;
+  const openPnl = open ? open.pnl : 0,
+    closed = end - openPnl;
   let peak = -Infinity,
     maxDd = 0;
   for (const e of equity) {
@@ -386,18 +415,21 @@ export function stats(bars, trades, equity, s) {
     grossLoss = -losses.reduce((a, t) => a + t.pnl, 0);
   const years =
     bars.length > 1 ? (bars.at(-1).time - bars[0].time) / (365 * 86400) : 0;
-  const inMarket = trades.reduce((a, t) => a + t.bars, 0);
+  const inMarket = trades.reduce((a, t) => a + t.bars, open ? open.bars : 0);
   const round = (v, d = 2) =>
     Number.isFinite(v) ? Number(v.toFixed(d)) : null;
   return {
-    netProfit: round(end - start),
-    netProfitPct: round(((end - start) / start) * 100),
+    netProfit: round(closed - start),
+    netProfitPct: round(((closed - start) / start) * 100),
+    openPnl: round(openPnl),
+    totalPnl: round(end - start),
+    totalPnlPct: round(((end - start) / start) * 100),
     buyHoldPct: bars.length
       ? round(((bars.at(-1).close - bars[0].close) / bars[0].close) * 100)
       : null,
     cagrPct:
-      years > 0 && end > 0
-        ? round(((end / start) ** (1 / years) - 1) * 100)
+      years > 0 && closed > 0 // of the net profit, as the open P&L is in Total PnL alone
+        ? round(((closed / start) ** (1 / years) - 1) * 100)
         : null,
     totalTrades: trades.length,
     winRatePct: trades.length

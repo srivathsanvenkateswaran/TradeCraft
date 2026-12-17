@@ -75,10 +75,11 @@ YYYY-MM-DD; the chart's events take UTC seconds. Lists are comma-separated. The 
 }
 ```
 
-It returns `{ symbol, tf, provider, bars, from, to, stats, trades }`:
+It returns `{ symbol, tf, provider, bars, from, to, stats, trades, openTrade }`:
 
-- `stats`: `netProfitPct`, `buyHoldPct`, `maxDrawdownPct`, `totalTrades`, `winRatePct`, `profitFactor`, `sharpe`, `sortino`, `avgTradePct`, `exposurePct` and more.
-- `trades`: `[{ side, entryTime, exitTime, entryPrice, exitPrice, pnlPct, bars, entryReason, exitReason }]`.
+- `stats`: `netProfit` and `netProfitPct` (the closed trades', TradingView's Net profit), `openPnl`, `totalPnl` and `totalPnlPct` (net profit plus the open trade's P&L, TradingView's Total PnL), `buyHoldPct`, `maxDrawdownPct`, `totalTrades`, `winRatePct`, `profitFactor`, `sharpe`, `sortino`, `avgTradePct`, `exposurePct` and more.
+- `trades`: `[{ side, entryTime, exitTime, entryPrice, exitPrice, pnlPct, bars, entryReason, exitReason }]`, the closed trades. A reversal's exit reason is the name of the entry that reversed it.
+- `openTrade`: the position still open after the last bar, or `null`, in the same shape: its exit is the last bar's close, with the exit's commission and no slippage, and its `exitReason` is empty. It isn't counted in `totalTrades`, the win rate or the averages.
 - `equity` (when you send `"equity": true`): `[{ time, value }]` per bar.
 - `quantChecks` (when you send `"quantChecks": true`): `{ passed, total, gates: [{ label, value, pass }], walkForward, monteCarlo }`. The same walk-forward, overfitting, deflated Sharpe, cost stress, nearby settings and Monte Carlo checks as the tester's gold box.
 

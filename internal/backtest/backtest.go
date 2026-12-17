@@ -7,8 +7,9 @@
 //	{ indicators: { fast: { id: 'ema', params: { length: 9 } }, ... },
 //	  entryLong: [ { left: 'fast', op: 'crossesAbove', right: 'slow' } ], exitLong: [...],
 //	  entryShort: [], exitShort: [], exitMatch: 'all', maxBarsInTrade: 0,
-//	  stopLossPct: 0, takeProfitPct: 0, trailingStopPct: 0, initialCapital: 10000, positionPct: 100,
-//	  feePct: 0.1, slippagePct: 0.05, spreadPct: 0, intrabar: 'worst' }
+//	  stopLossPct: 0, takeProfitPct: 0, trailingStopPct: 0, initialCapital: 100000, positionPct: 100,
+//	  feePct: 0, slippagePct: 0, spreadPct: 0, intrabar: 'worst', entryLongName: 'Long',
+//	  entryShortName: 'Short' }
 //
 // It is read as decoded JSON (see value.go) with the JS coercions: numbers given as strings work,
 // missing settings take the defaults, and a setting's truthiness decides whether it is on. Signals
@@ -432,7 +433,9 @@ func pathOf(x series.Candle) [4]float64 {
 
 // ---------- results ----------
 
-// Trade is one closed trade.
+// Trade is one trade. Result.Trades are the closed ones; Result.Open is the position still open after the
+// last bar, as if closed at that bar's close: its ExitTime and ExitPrice are that bar's and its PnL is the
+// open P&L, with the exit's commission and without slippage, as TradingView's open P&L.
 type Trade struct {
 	Side        string  // long or short
 	EntryTime   int64   // bar time of the fill
@@ -490,9 +493,18 @@ func (p Point) MarshalJSON() ([]byte, error) {
 }
 
 // Stats is the summary of a test. NaN fields are null in JSON (JS null).
+//
+// NetProfit is the closed trades' profit, as TradingView's Net profit; OpenPnL is an open trade's P&L
+// (0 without one), and TotalPnL their sum, as TradingView's Total PnL. The percentages are of the initial
+// capital. Total trades, the win rate, the averages, the largest win and loss and the CAGR are of the
+// closed trades; the drawdown and the Sharpe and Sortino ratios are of the equity, which has the open
+// trade marked to market, and the time in market counts its bars.
 type Stats struct {
 	NetProfit       jsonx.F `json:"netProfit"`
 	NetProfitPct    jsonx.F `json:"netProfitPct"`
+	OpenPnL         jsonx.F `json:"openPnl"`
+	TotalPnL        jsonx.F `json:"totalPnl"`
+	TotalPnLPct     jsonx.F `json:"totalPnlPct"`
 	BuyHoldPct      jsonx.F `json:"buyHoldPct"`
 	CagrPct         jsonx.F `json:"cagrPct"`
 	TotalTrades     int     `json:"totalTrades"`
@@ -514,9 +526,11 @@ type Stats struct {
 	IntrabarCovered int `json:"intrabarCovered"`
 }
 
-// Result is one backtest.
+// Result is one backtest. A position still open after the last bar isn't one of Trades: it is Open (nil
+// without one), as TradingView keeps an open trade out of its trades' counts and averages.
 type Result struct {
 	Trades []Trade `json:"trades"`
+	Open   *Trade  `json:"openTrade"`
 	Equity []Point `json:"equity"`
 	Stats  *Stats  `json:"stats"`
 }
@@ -549,10 +563,11 @@ var defaultSettings = []struct {
 	key string
 	val func() any
 }{
-	{"initialCapital", func() any { return 10000.0 }},
+	// TradingView's Properties: 100,000 of capital, no commission and no slippage (measurements 49.3).
+	{"initialCapital", func() any { return 100000.0 }},
 	{"positionPct", func() any { return 100.0 }},
-	{"feePct", func() any { return 0.1 }},
-	{"slippagePct", func() any { return 0.05 }},
+	{"feePct", func() any { return 0.0 }},
+	{"slippagePct", func() any { return 0.0 }},
 	{"spreadPct", func() any { return 0.0 }},
 	{"intrabar", func() any { return "worst" }},
 	{"stopLossPct", func() any { return 0.0 }},
@@ -560,6 +575,10 @@ var defaultSettings = []struct {
 	{"trailingStopPct", func() any { return 0.0 }},
 	{"exitMatch", func() any { return "all" }},
 	{"maxBarsInTrade", func() any { return 0.0 }},
+	// The names of the entries, TradingView's order ids: an entry's signal in the list of trades, and the
+	// signal of the exit of the other side's position that it reverses.
+	{"entryLongName", func() any { return "Long" }},
+	{"entryShortName", func() any { return "Short" }},
 	{"entryLong", func() any { return []any{} }},
 	{"exitLong", func() any { return []any{} }},
 	{"entryShort", func() any { return []any{} }},
@@ -713,6 +732,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	stopLoss, takeProfit, trailing := num("stopLossPct"), num("takeProfitPct"), num("trailingStopPct")
 	hasSL, hasTP, hasTrail := on("stopLossPct"), on("takeProfitPct"), on("trailingStopPct")
 	maxBars := num("maxBarsInTrade")
+	longName, shortName := nameOf(Prop(s, "entryLongName"), "Long"), nameOf(Prop(s, "entryShortName"), "Short")
 	intrabar, _ := s.vals["intrabar"].(string)
 
 	// Sub-bars inside each bar, for the magnifier: subAt[i] = [from, to) into SubBars.
@@ -769,26 +789,32 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 			pos.target, pos.hasTarget = float64(fill*(1+(side*takeProfit)/100)), true
 		}
 	}
-	closePos := func(i int, price float64, reason string) {
-		fill := float64(price * (1 - float64(pos.side*slip)))
-		var proceeds float64
+	// settle is the position closed at fill: what comes back to the cash, and the trade. Each side pays its
+	// commission on what it trades, as TradingView: the entry on qty × entry (in cost), the exit on qty × fill.
+	// A short's cash comes back as the money it was opened with plus its gain, qty × (2 × entry − fill).
+	settle := func(i int, fill float64, reason string) (float64, Trade) {
+		var net float64
 		if pos.side == 1 {
-			proceeds = float64(pos.qty * fill)
+			net = float64(float64(pos.qty*fill) * (1 - fee))
 		} else {
-			proceeds = float64(pos.qty * (float64(2*pos.entry) - fill))
+			proceeds := float64(pos.qty * (float64(2*pos.entry) - fill))
+			net = proceeds - float64(float64(pos.qty*fill)*fee)
 		}
-		net := float64(proceeds * (1 - fee))
 		cost := float64(pos.qty * pos.entry * (1 + fee))
-		cash += net
 		side := "short"
 		if pos.side == 1 {
 			side = "long"
 		}
-		trades = append(trades, Trade{
+		return net, Trade{
 			Side: side, EntryTime: pos.entryTime, ExitTime: bars[i].Time, EntryPrice: pos.entry, ExitPrice: fill,
 			Qty: pos.qty, PnL: net - cost, PnLPct: float64(((net - cost) / cost) * 100), Bars: i - pos.entryIndex,
 			EntryReason: pos.reason, ExitReason: reason,
-		})
+		}
+	}
+	closePos := func(i int, price float64, reason string) {
+		net, t := settle(i, float64(price*(1-float64(pos.side*slip))), reason)
+		cash += net
+		trades = append(trades, t)
 		pos = nil
 	}
 	trail := func(p float64) {
@@ -894,7 +920,11 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 				closePos(i, exitQuote(b.Open), pending.reason)
 			}
 			if pending.side != 0 && pos == nil {
-				openPos(i, pending.side, b.Open, pending.reason)
+				name := longName
+				if pending.side == -1 {
+					name = shortName
+				}
+				openPos(i, pending.side, b.Open, name)
 			}
 			pending = nil
 		}
@@ -913,8 +943,9 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		// 3. signals on this close -> orders for the next open
 		if i < len(bars)-1 {
 			switch {
+			// A reversal's exit is named after the entry that reverses it, as TradingView's.
 			case pos != nil && pos.side == 1 && (xL(i) || eS(i)):
-				o := &order{close: true, reason: "Reverse"}
+				o := &order{close: true, reason: shortName}
 				if xL(i) {
 					o.reason = "Exit long"
 				}
@@ -923,7 +954,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 				}
 				pending = o
 			case pos != nil && pos.side == -1 && (xS(i) || eL(i)):
-				o := &order{close: true, reason: "Reverse"}
+				o := &order{close: true, reason: longName}
 				if xS(i) {
 					o.reason = "Exit short"
 				}
@@ -935,9 +966,9 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 			case pos != nil && maxBars > 0 && float64(i-pos.entryIndex+1) >= maxBars:
 				pending = &order{close: true, reason: "Time exit"}
 			case pos == nil && eL(i):
-				pending = &order{side: 1, reason: "Long entry"}
+				pending = &order{side: 1, reason: longName}
 			case pos == nil && eS(i):
-				pending = &order{side: -1, reason: "Short entry"}
+				pending = &order{side: -1, reason: shortName}
 			}
 		}
 		// 4. mark to market
@@ -951,14 +982,20 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		}
 		equity = append(equity, Point{Time: b.Time, Value: cash + mtm})
 	}
+	// A position still open is TradingView's open trade: valued at the last close, its exit's commission
+	// paid, and not one of the trades.
+	var open *Trade
 	if pos != nil {
-		closePos(len(bars)-1, exitQuote(bars[len(bars)-1].Close), "End of data")
+		net, t := settle(len(bars)-1, exitQuote(bars[len(bars)-1].Close), "")
+		open = &t
+		cash += net
+		pos = nil
 	}
 	if len(equity) > 0 {
 		equity[len(equity)-1].Value = cash
 	}
 
-	st := StatsOf(bars, trades, equity, s)
+	st := StatsWithOpen(bars, trades, open, equity, s)
 	switch intrabar {
 	case "magnifier":
 		st.Fills = fmt.Sprintf("Bar magnifier: lower-timeframe bars inside %d of %d bars", covered, len(bars))
@@ -971,7 +1008,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		st.Fills = "Stop first when a bar touches both"
 	}
 	st.IntrabarCovered = covered
-	return &Result{Trades: trades, Equity: equity, Stats: st}, nil
+	return &Result{Trades: trades, Open: open, Equity: equity, Stats: st}, nil
 }
 
 func periodsPerYear(bars []series.Candle) float64 {
@@ -982,14 +1019,33 @@ func periodsPerYear(bars []series.Candle) float64 {
 	return (365 * 86400) / step
 }
 
-// StatsOf summarises a test (JS stats). s holds the settings it reads (initialCapital, feePct,
-// slippagePct, spreadPct): the strategy after Settings.
+// nameOf is an entry's name: the setting when it is a string with something in it, or else def.
+func nameOf(v any, def string) string {
+	if n, ok := v.(string); ok && strings.TrimSpace(n) != "" {
+		return n
+	}
+	return def
+}
+
+// StatsOf summarises a test without an open trade (JS stats). s holds the settings it reads
+// (initialCapital, feePct, slippagePct, spreadPct): the strategy after Settings.
 func StatsOf(bars []series.Candle, trades []Trade, equity []Point, s any) *Stats {
+	return StatsWithOpen(bars, trades, nil, equity, s)
+}
+
+// StatsWithOpen is StatsOf for a test that ends with the position open (nil for none): equity's last
+// value has the open P&L in it, which counts in Total PnL and not in Net profit.
+func StatsWithOpen(bars []series.Candle, trades []Trade, open *Trade, equity []Point, s any) *Stats {
 	start := Num(Prop(s, "initialCapital"))
 	end := start
 	if len(equity) > 0 {
 		end = equity[len(equity)-1].Value
 	}
+	openPnL, openBars := 0.0, 0
+	if open != nil {
+		openPnL, openBars = open.PnL, open.Bars
+	}
+	closed := end - openPnL
 	peak, maxDd := math.Inf(-1), 0.0
 	for _, e := range equity {
 		peak = math.Max(peak, e.Value)
@@ -1036,7 +1092,7 @@ func StatsOf(bars []series.Candle, trades []Trade, equity []Point, s any) *Stats
 	if len(bars) > 1 {
 		years = float64(bars[len(bars)-1].Time-bars[0].Time) / (365 * 86400)
 	}
-	inMarket := 0
+	inMarket := openBars
 	for _, t := range trades {
 		inMarket += t.Bars
 	}
@@ -1053,8 +1109,11 @@ func StatsOf(bars []series.Candle, trades []Trade, equity []Point, s any) *Stats
 		return r2(a / float64(len(ts)))
 	}
 	st := &Stats{
-		NetProfit:      r2(end - start),
-		NetProfitPct:   r2(((end - start) / start) * 100),
+		NetProfit:      r2(closed - start),
+		NetProfitPct:   r2(((closed - start) / start) * 100),
+		OpenPnL:        r2(openPnL),
+		TotalPnL:       r2(end - start),
+		TotalPnLPct:    r2(((end - start) / start) * 100),
 		BuyHoldPct:     jsonx.F(nan),
 		CagrPct:        jsonx.F(nan),
 		TotalTrades:    len(trades),
@@ -1074,8 +1133,8 @@ func StatsOf(bars []series.Candle, trades []Trade, equity []Point, s any) *Stats
 		st.BuyHoldPct = r2(((last - first) / first) * 100)
 		st.ExposurePct = r2((float64(inMarket) / float64(len(bars))) * 100)
 	}
-	if years > 0 && end > 0 {
-		st.CagrPct = r2((math.Pow(end/start, 1/years) - 1) * 100)
+	if years > 0 && closed > 0 { // of the net profit, as the open P&L is in Total PnL alone
+		st.CagrPct = r2((math.Pow(closed/start, 1/years) - 1) * 100)
 	}
 	if len(trades) > 0 {
 		st.WinRatePct = r2((float64(len(wins)) / float64(len(trades))) * 100)

@@ -114,7 +114,7 @@ func TestExitTester(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if name, data := files.last(); name != "BTCUSDT-1h-trades.csv" || string(data) != backtest.TradesCSV(run.Result.Trades) {
+	if name, data := files.last(); name != "BTCUSDT-1h-trades.csv" || string(data) != backtest.TradesCSV(listedTrades(run.Result)) {
 		t.Errorf("the export wrote %q", name)
 	}
 	params := strategyParams(t, ts)

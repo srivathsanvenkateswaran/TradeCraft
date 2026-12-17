@@ -89,6 +89,9 @@ func TestParityWithJS(t *testing.T) {
 		`"stopLossPct":"0"`,
 		`"spreadPct":"0","takeProfitPct":null,"intrabar":"bogus"`,
 		`"feePct":null`,
+		// TradingView's RSI strategy's reversals, its order ids and a commission on both sides of a short.
+		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":"RsiLE","entryShortName":"RsiSE","feePct":0.1`,
+		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":" ","entryShortName":7,"slippagePct":0.05,"feePct":0.1`,
 	} {
 		add("btc", ema[:len(ema)-1]+","+extra+"}", "", false)
 	}

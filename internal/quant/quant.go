@@ -727,12 +727,12 @@ func QuantChecks(bars []series.Candle, strategy any, opt Options) (*Checks, erro
 		}
 		return backtest.Num(v)
 	}
-	stressSlip := math.Max(orDefault("slippagePct", 0.05)*3, 0.05)
+	stressSlip := math.Max(orDefault("slippagePct", 0)*3, 0.05)
 	stressedStrategy := backtest.ToObject(strategy)
 	if stressedStrategy == nil {
 		stressedStrategy = &backtest.Object{}
 	}
-	stressedStrategy.Set("feePct", orDefault("feePct", 0.1)*2)
+	stressedStrategy.Set("feePct", orDefault("feePct", 0)*2)
 	stressedStrategy.Set("slippagePct", stressSlip)
 	stressedStrategy.Set("spreadPct", orDefault("spreadPct", 0)*2)
 	stressed, err := backtest.Backtest(bars, stressedStrategy, bo)

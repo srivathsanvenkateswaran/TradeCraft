@@ -64,8 +64,8 @@ test("rules, the tester and custom indicators are told it too", () => {
   assert.equal(conditionFn(bars, indicators, {}, 604800)(rule)(5), true);
   assert.equal(conditionFn(bars, indicators)(rule)(5), false);
   const strategy = { indicators, entryLong: [rule] };
-  assert.equal(backtest(bars, strategy, { step: 604800 }).trades.length, 1);
-  assert.equal(backtest(bars, strategy).trades.length, 0);
+  assert.ok(backtest(bars, strategy, { step: 604800 }).openTrade, "the long is open at the end");
+  assert.equal(backtest(bars, strategy).openTrade, null);
 });
 
 test("a stock's 4h value is on the bar that has its last price, live and in a replay", () => {

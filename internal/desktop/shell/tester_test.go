@@ -267,6 +267,48 @@ func TestThePerformanceRows(t *testing.T) {
 	}
 }
 
+// A position open at the end, as TradingView's open trade: an Open P&L tile after Net profit with the total
+// under it, Open P&L on its side's column and Total P&L in Performance analysis, and in the List of trades
+// the newest row with Open for its exit's signal; the counts stay the closed trades'.
+func TestAnOpenTradeInTheReport(t *testing.T) {
+	run := statsFixture()
+	run.Result.Open = &backtest.Trade{Side: "short", EntryTime: 16000, ExitTime: 19000, EntryPrice: 102, ExitPrice: 104, Qty: 10, PnL: -20.2, PnLPct: -1.98, Bars: 3, EntryReason: "Short"}
+	st := run.Result.Stats
+	st.OpenPnL, st.TotalPnL, st.TotalPnLPct = -20.2, 106.8, 1.07
+	tiles := metricTiles(run)
+	if len(tiles) < 3 || tiles[0].Label != "Net profit" || tiles[1].Label != "Open P&L" || tiles[1].Value != "-20.20" || tiles[1].Sub != "Total +1.07%" ||
+		tiles[1].Tone != toneDown || tiles[2].Label != "Max drawdown" {
+		t.Errorf("the tiles are %+v", tiles)
+	}
+	by := rowsByLabel(performanceRows(run))
+	for label, want := range map[string][3]string{
+		"Net profit":   {"+127.00", "+75.00", "+52.00"},
+		"Open P&L":     {"-20.20", "—", "-20.20"},
+		"Total P&L":    {"+106.80", "", ""},
+		"Total trades": {"4", "3", "1"},
+	} {
+		if r := by[label]; [3]string{r.All, r.Long, r.Short} != want {
+			t.Errorf("%s is %q, want %q", label, [3]string{r.All, r.Long, r.Short}, want)
+		}
+	}
+	list := listedTrades(run.Result)
+	if len(list) != 5 || list[4].ExitReason != "Open" || run.Result.Open.ExitReason != "" {
+		t.Fatalf("the list is %+v", list)
+	}
+	cells := tradeCells(list[4], 5, "1h", true)
+	if cells[0][0] != "5" || cells[0][1] != "Exit short" || cells[0][3] != "Open" || cells[0][6] != "-20.20" || cells[1][3] != "Short" {
+		t.Errorf("the open trade's lines are %q", cells)
+	}
+	// Without one, its rows have dashes and there is no tile.
+	run = statsFixture()
+	if tiles := metricTiles(run); tiles[1].Label != "Max drawdown" {
+		t.Errorf("without an open trade the tiles are %+v", tiles)
+	}
+	if r := rowsByLabel(performanceRows(run))["Open P&L"]; r.All != "—" {
+		t.Errorf("without an open trade Open P&L is %+v", r)
+	}
+}
+
 // Trades analysis counts the winners and the losers, their streaks and how long they were held.
 func TestTradesAnalysis(t *testing.T) {
 	by := rowsByLabel(tradesAnalysisRows(statsFixture()))
@@ -315,9 +357,14 @@ func TestTheListOfTrades(t *testing.T) {
 		}
 	}
 	run := ts.testerRun()
-	n := len(run.Result.Trades)
+	list := listedTrades(run.Result)
+	n := len(list)
 	if n < 3 {
 		t.Fatalf("the report has %d trades", n)
+	}
+	// The position still open at the end is the newest row, its exit's signal Open, and not a trade.
+	if run.Result.Open == nil || n != len(run.Result.Trades)+1 || list[n-1].ExitReason != "Open" || run.Result.Stats.TotalTrades != n-1 {
+		t.Errorf("the open trade: %+v in a list of %d for %d trades", run.Result.Open, n, run.Result.Stats.TotalTrades)
 	}
 	// A trade's number is in the first column, at the panel's left.
 	number := func(k int) (image.Rectangle, bool) {
@@ -333,7 +380,7 @@ func TestTheListOfTrades(t *testing.T) {
 	if !ok || !ok2 || first.Min.Y >= second.Min.Y {
 		t.Fatalf("the newest trade, %d, is at %v and the one before it at %v", n, first, second)
 	}
-	newest := run.Result.Trades[n-1]
+	newest := list[n-1]
 	at := func(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02 15:04") }
 	cells := tradeCells(newest, n, "1h", true)
 	exit := []string{strconv.Itoa(n), "Exit long", at(newest.ExitTime), newest.ExitReason, scale.FormatPrice(newest.ExitPrice),
@@ -409,7 +456,7 @@ func TestExportTradesIsTodaysCSV(t *testing.T) {
 	if name != "BTCUSDT-1h-trades.csv" {
 		t.Errorf("the file is %q, want BTCUSDT-1h-trades.csv", name)
 	}
-	if want := backtest.TradesCSV(ts.testerRun().Result.Trades); string(data) != want || !strings.HasPrefix(want, "side,entry_time,") {
+	if want := backtest.TradesCSV(listedTrades(ts.testerRun().Result)); string(data) != want || !strings.HasSuffix(want, ",Open") || !strings.HasPrefix(want, "side,entry_time,") {
 		t.Errorf("the file has\n%s\nwant\n%s", data, want)
 	}
 	ts.w.Frame()
