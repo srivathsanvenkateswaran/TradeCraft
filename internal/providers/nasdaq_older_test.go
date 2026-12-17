@@ -1,0 +1,341 @@
+package providers
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tradecraft/internal/series"
+)
+
+// Nasdaq's ten years and Yahoo's days before them, on answers recorded on 17 Dec 2026: Nasdaq's AAPL history
+// table (19 Dec 2016 to 16 Dec 2026) and Yahoo's AAPL daily chart from period1=0 to 14 Jul 2017.
+
+const (
+	nqFirstDay = 1482105600 // 19 Dec 2016, the first of Nasdaq's rows
+	aaplFirst  = 345427200  // 12 Dec 1980, AAPL's first trading day
+)
+
+// recorded is a gzipped answer from testdata/history.
+func recorded(t *testing.T, name string) []byte {
+	t.Helper()
+	f, err := os.Open(filepath.Join("testdata", "history", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// olderNet answers Nasdaq's history table and Yahoo's daily windows from the recordings, with each price
+// times scale (1 as recorded, ½ after a split) for Nasdaq and Yahoo. Nasdaq has no chart of today.
+type olderNet struct {
+	nasdaq, yahoo []byte
+	nqScale       atomic.Value // float64
+	yScale        atomic.Value // float64
+}
+
+func newOlderNet(t *testing.T) *olderNet {
+	n := &olderNet{nasdaq: recorded(t, "nasdaq-aapl-historical-2026-12-17.json.gz"), yahoo: recorded(t, "yahoo-aapl-1d-1980-2017.json.gz")}
+	n.nqScale.Store(1.0)
+	n.yScale.Store(1.0)
+	return n
+}
+
+func (n *olderNet) handle(t *testing.T) func(r *http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "api.nasdaq.com" && strings.HasSuffix(r.URL.Path, "/historical"):
+			var j map[string]any
+			if err := json.Unmarshal(n.nasdaq, &j); err != nil {
+				t.Error(err)
+			}
+			scale := n.nqScale.Load().(float64)
+			for _, row := range j["data"].(map[string]any)["tradesTable"].(map[string]any)["rows"].([]any) {
+				m := row.(map[string]any)
+				for _, k := range []string{"open", "high", "low", "close"} {
+					v, _ := strconv.ParseFloat(strings.TrimPrefix(m[k].(string), "$"), 64)
+					m[k] = "$" + strconv.FormatFloat(v*scale, 'f', -1, 64)
+				}
+			}
+			return jsonResp(r, 200, j), nil
+		case r.URL.Host == "query1.finance.yahoo.com" && r.URL.Query().Get("period1") != "":
+			return n.yahooWindow(t, r), nil
+		}
+		return status(r, 404, "not mocked"), nil
+	}
+}
+
+// yahooWindow is the recording's days from period1 to period2, as Yahoo answers a window.
+func (n *olderNet) yahooWindow(t *testing.T, r *http.Request) *http.Response {
+	var j struct {
+		Chart struct {
+			Result []struct {
+				Meta       map[string]any `json:"meta"`
+				Timestamp  []int64        `json:"timestamp"`
+				Indicators struct {
+					Quote []map[string][]*float64 `json:"quote"`
+				} `json:"indicators"`
+			} `json:"result"`
+		} `json:"chart"`
+	}
+	if err := json.Unmarshal(n.yahoo, &j); err != nil {
+		t.Error(err)
+	}
+	p1, _ := strconv.ParseInt(r.URL.Query().Get("period1"), 10, 64)
+	p2, _ := strconv.ParseInt(r.URL.Query().Get("period2"), 10, 64)
+	res := j.Chart.Result[0]
+	q := res.Indicators.Quote[0]
+	scale := n.yScale.Load().(float64)
+	var ts []int64
+	out := map[string][]*float64{}
+	for i, at := range res.Timestamp {
+		if at < p1 || at >= p2 {
+			continue
+		}
+		ts = append(ts, at)
+		for k, col := range q {
+			v := col[i]
+			if v != nil && k != "volume" {
+				x := *v * scale
+				v = &x
+			}
+			out[k] = append(out[k], v)
+		}
+	}
+	if len(ts) == 0 {
+		return status(r, 400, `{"chart":{"result":null,"error":{"code":"Bad Request","description":"Data doesn't exist for startDate = `+
+			strconv.FormatInt(p1, 10)+`, endDate = `+strconv.FormatInt(p2, 10)+`"}}}`)
+	}
+	return jsonResp(r, 200, map[string]any{"chart": map[string]any{"error": nil, "result": []any{map[string]any{
+		"meta": res.Meta, "timestamp": ts, "indicators": map[string]any{"quote": []any{out}}}}}})
+}
+
+// aaplChart is US:AAPL's chart of limit bars on tf, failing the test on an error.
+func aaplChart(t *testing.T, ctx context.Context, tf string, limit int) series.Chart {
+	t.Helper()
+	ch, err := loadCandles(ctx, sym("US", "AAPL"), tf, limit, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
+// joinedWell fails the test unless bars are ascending without a repeated time.
+func joinedWell(t *testing.T, bars []series.Candle) {
+	t.Helper()
+	for i := 1; i < len(bars); i++ {
+		if bars[i].Time <= bars[i-1].Time {
+			t.Fatalf("bar %d at %d after %d", i, bars[i].Time, bars[i-1].Time)
+		}
+	}
+}
+
+func barAt(bars []series.Candle, at int64) (series.Candle, bool) {
+	for _, b := range bars {
+		if b.Time == at {
+			return b, true
+		}
+	}
+	return series.Candle{}, false
+}
+
+func onDay(s string) int64 {
+	d, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		panic(err)
+	}
+	return d.Unix()
+}
+
+// A daily chart that asks for more than Nasdaq's ten years goes back to AAPL's first day, 12 Dec 1980, as
+// tradingview.com's does: Yahoo's days before 19 Dec 2016, Nasdaq's from it, no day twice and none left out.
+func TestAUSDailyChartGoesBackToTheFirstTrade(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	ch := aaplChart(t, context.Background(), "1D", series.MaxBars)
+	bars := ch.Candles
+	joinedWell(t, bars)
+	if !ch.Reached {
+		t.Error("the chart doesn't say that its first bar is AAPL's first")
+	}
+	if ch.Provider != "Nasdaq" {
+		t.Errorf("provider %q, want Nasdaq's", ch.Provider)
+	}
+	// Recorded: Yahoo's first day; tradingview.com's first bar is the same day (measurements section 50).
+	if f := bars[0]; f.Time != aaplFirst || f.Open != 0.1283479928970337 || f.Close != 0.1283479928970337 || f.Volume != 469033600 {
+		t.Errorf("the first bar is %+v, want 12 Dec 1980 at 0.12835 on 469,033,600", f)
+	}
+	// The last of Yahoo's days and the first of Nasdaq's, each as its source has it.
+	if b, ok := barAt(bars, onDay("2016-12-16")); !ok || b.Open != 29.11750030517578 || b.Close != 28.99250030517578 || b.Volume != 177404400 {
+		t.Errorf("16 Dec 2016 is %+v (%v), want Yahoo's 29.1175 to 28.9925 on 177,404,400", b, ok)
+	}
+	if b, ok := barAt(bars, nqFirstDay); !ok || b.Open != 28.95 || b.Close != 29.16 || b.Volume != 111027040 {
+		t.Errorf("19 Dec 2016 is %+v (%v), want Nasdaq's 28.95 to 29.16 on 111,027,040", b, ok)
+	}
+	nasdaqDays, yahooDays := 0, 0
+	for _, b := range bars {
+		if b.Time >= nqFirstDay {
+			nasdaqDays++
+		} else {
+			yahooDays++
+		}
+	}
+	if nasdaqDays != 2512 {
+		t.Errorf("%d of Nasdaq's days, want its 2,512 rows", nasdaqDays)
+	}
+	if yahooDays != 9084 { // Yahoo's days of the recording before 19 Dec 2016
+		t.Errorf("%d of Yahoo's days before Nasdaq's, want 9,084", yahooDays)
+	}
+	if last := bars[len(bars)-1]; last.Time != onDay("2026-12-16") || last.Close != 326.57 {
+		t.Errorf("the last bar is %+v, want Nasdaq's 16 Dec 2026 at 326.57", last)
+	}
+}
+
+// A chart that wants no more than Nasdaq's ten years doesn't ask Yahoo; one that wants a few more asks it
+// once, for about as many days as it wants.
+func TestOnlyAChartThatWantsOlderDaysAsksYahoo(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	if ch := aaplChart(t, context.Background(), "1D", 2000); len(ch.Candles) != 2000 || ch.Candles[0].Time < nqFirstDay {
+		t.Fatalf("a chart of 2,000 bars has %d from %d", len(ch.Candles), ch.Candles[0].Time)
+	}
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Fatalf("a chart within Nasdaq's ten years asked Yahoo: %v", asked)
+	}
+	ch := aaplChart(t, context.Background(), "1D", 3000)
+	if len(ch.Candles) != 3000 || ch.Reached {
+		t.Fatalf("a chart of 3,000 bars has %d, reached %v", len(ch.Candles), ch.Reached)
+	}
+	joinedWell(t, ch.Candles)
+	asked := requestsTo("query1.finance.yahoo.com")
+	if len(asked) != 1 {
+		t.Fatalf("Yahoo asked %d times: %v", len(asked), asked)
+	}
+	p1, _ := strconv.ParseInt(query(t, asked[0], "period1"), 10, 64)
+	if days := (nqFirstDay - p1) / 86400; days > 1000 {
+		t.Errorf("Yahoo asked for %d days before Nasdaq's for 488 bars: %s", days, asked[0])
+	}
+	// The screener's and the fill's loads keep to Nasdaq's ten years.
+	resetState()
+	setHandler(net.handle(t))
+	for _, p := range []Priority{PriorityScreener, PriorityBackfill} {
+		if ch := aaplChart(t, WithPriority(context.Background(), p), "1D", 3000); len(ch.Candles) != 2512 {
+			t.Errorf("priority %d: %d bars, want Nasdaq's 2,512", p, len(ch.Candles))
+		}
+	}
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Errorf("the screener's or the fill's load asked Yahoo: %v", asked)
+	}
+}
+
+// Weekly and monthly charts are built from the joined days, so the week and the month of the join are
+// whole ones, and the weeks before it are Yahoo's days'.
+func TestWeeksAndMonthsAreBuiltFromTheJoinedDays(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	daily := aaplChart(t, context.Background(), "1D", series.MaxBars).Candles
+	for _, tf := range []string{"1W", "1M"} {
+		ch := aaplChart(t, context.Background(), tf, 5000)
+		want := series.Resample(daily, series.MustParseTf(tf))
+		sameBars(t, tf, ch.Candles, want)
+		if !ch.Reached {
+			t.Errorf("%s: the chart doesn't say that its first bar is AAPL's first", tf)
+		}
+	}
+	weeks := aaplChart(t, context.Background(), "1W", 5000).Candles
+	// The week of 12 Dec 2016 is Yahoo's five days, that of 19 Dec Nasdaq's four.
+	if w, ok := barAt(weeks, onDay("2016-12-12")); !ok || w.Open != 28.322500228881836 || w.Close != 28.99250030517578 || w.High != 29.1825008392334 {
+		t.Errorf("the week of 12 Dec 2016 is %+v (%v)", w, ok)
+	}
+	if w, ok := barAt(weeks, nqFirstDay); !ok || w.Open != 28.95 || w.Close != 29.13 || w.High != 29.375 || w.Low != 28.8975 {
+		t.Errorf("the week of 19 Dec 2016 is %+v (%v), want Nasdaq's 28.95, 29.375, 28.8975, 29.13", w, ok)
+	}
+	if weeks[0].Time != onDay("1980-12-08") {
+		t.Errorf("the first week is %d, want that of 8 Dec 1980", weeks[0].Time)
+	}
+}
+
+// Yahoo's days are kept in the bar store: a second chart reads them from the disk and asks Yahoo nothing.
+func TestTheDaysBeforeNasdaqsAreKept(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	withBarStore(t, nil)
+	first := aaplChart(t, context.Background(), "1D", series.MaxBars)
+	FlushStore()
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 1 {
+		t.Fatalf("the first chart asked Yahoo %d times: %v", len(asked), asked)
+	}
+	resetState() // the request cache, not the store
+	setHandler(net.handle(t))
+	second := aaplChart(t, context.Background(), "1D", series.MaxBars)
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Fatalf("the second chart asked Yahoo: %v", asked)
+	}
+	sameBars(t, "the second chart", second.Candles, first.Candles)
+	if !second.Reached {
+		t.Error("the second chart doesn't say that its first bar is AAPL's first")
+	}
+	resetState()
+	setHandler(net.handle(t))
+	page := aaplChart(t, context.Background(), "1D", 3000)
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Fatalf("a chart of 3,000 bars asked Yahoo with its days kept: %v", asked)
+	}
+	sameBars(t, "a chart of 3,000 bars", page.Candles, first.Candles[len(first.Candles)-3000:])
+}
+
+// A split after Yahoo's days were kept shows at the join, where Nasdaq's first days are Yahoo's too: the kept
+// days are fetched again. Days that still differ from Nasdaq's aren't joined.
+func TestASplitSinceTheDaysWereKeptFetchesThemAgain(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	withBarStore(t, nil)
+	aaplChart(t, context.Background(), "1D", series.MaxBars)
+	FlushStore()
+	// A 2-for-1 split: both sources halve their past.
+	net.nqScale.Store(0.5)
+	net.yScale.Store(0.5)
+	resetState()
+	setHandler(net.handle(t))
+	ch := aaplChart(t, context.Background(), "1D", series.MaxBars)
+	FlushStore()
+	joinedWell(t, ch.Candles)
+	if b, ok := barAt(ch.Candles, onDay("2016-12-16")); !ok || b.Close != 28.99250030517578/2 {
+		t.Errorf("16 Dec 2016 after the split is %+v (%v), want Yahoo's halved close", b, ok)
+	}
+	if ch.Candles[0].Time != aaplFirst {
+		t.Errorf("the chart starts at %d after the split", ch.Candles[0].Time)
+	}
+	// Yahoo's days unlike Nasdaq's, with none kept: the chart is Nasdaq's ten years.
+	SetStore(nil)
+	net.yScale.Store(1.0)
+	resetState()
+	setHandler(net.handle(t))
+	ch = aaplChart(t, context.Background(), "1D", series.MaxBars)
+	if len(ch.Candles) != 2512 || ch.Candles[0].Time != nqFirstDay || ch.Reached {
+		t.Errorf("with Yahoo's days unlike Nasdaq's the chart has %d bars from %d, reached %v; want Nasdaq's 2,512", len(ch.Candles), ch.Candles[0].Time, ch.Reached)
+	}
+}

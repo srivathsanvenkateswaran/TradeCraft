@@ -170,6 +170,10 @@ func (s *Shell) startStrategy(sl *slot, ind state.Indicator, has bool) {
 		st.due = false
 		return
 	}
+	if s.histForStrategy() {
+		st.due = true // it runs on the whole history, once that has come
+		return
+	}
 	key, _, ready := s.strategyKey(ind)
 	if !ready {
 		st.due = true

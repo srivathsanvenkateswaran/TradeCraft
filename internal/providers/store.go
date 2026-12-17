@@ -81,6 +81,7 @@ type rawAnswer struct {
 	bars             []series.Candle
 	noPrice          []int64
 	begins           int64 // when the symbol was first traded, as the source says it (see SetBegins)
+	newest           int64 // a later bar's open than the answer's, that the source was seen to have (barstore.Answer.Newest)
 	hasBegin, broken bool  // broken: the answer can't be kept (pages from two exchanges)
 }
 
@@ -625,7 +626,7 @@ func (r *storeRead) keepAll(answers []rawAnswer) {
 		jobs = append(jobs, keepJob{
 			k: r.key(src),
 			a: barstore.Answer{Ticket: t, From: x.from, To: x.to, NoStart: x.noStart, NoEnd: x.noEnd, Bars: x.bars,
-				CutOld: x.cutOld, CutNew: x.cutNew, NoPrice: x.noPrice,
+				CutOld: x.cutOld, CutNew: x.cutNew, NoPrice: x.noPrice, Newest: x.newest,
 				Fresh: linkFreshness(r.l, r.a.s, r.a.class, r.a.tf)},
 			begins: x.begins, hasBegin: x.hasBegin,
 		})

@@ -76,6 +76,7 @@ type slot struct {
 	pressed, clicked bool
 	pressAt          f32.Point
 	moves            int // chart.ViewMoves as of the last frame (syncRangeView)
+	histMoves        int // chart.ViewMoves as histScrollBack last looked at them
 	timeAt           *int64
 	timeKey          loadKey // what the chart asked for when timeAt came: another load drops it
 	timeLinked       bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
