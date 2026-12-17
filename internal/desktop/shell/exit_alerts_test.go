@@ -92,7 +92,8 @@ func TestExitAlerts(t *testing.T) {
 	t.Cleanup(func() { store.DataDir = old })
 	m := alerts.New()
 	m.Now = func() time.Time { return testStart }
-	// The engine's bars: the last close is 120, over a close of 100.
+	// The engine's bars: the last minute opened at 100 and is at 120. A new price alert on 1m starts from the
+	// minute's open, as TradingView's does.
 	m.Candles = func(_ context.Context, _, _ string, limit int) ([]series.Candle, error) {
 		bars := make([]series.Candle, 0, 60)
 		for i := 0; i < 60; i++ {
@@ -100,7 +101,7 @@ func TestExitAlerts(t *testing.T) {
 			if i == 59 {
 				c = 120
 			}
-			bars = append(bars, series.Candle{Time: int64(1767600000 + i*60), Open: c, High: c + 1, Low: c - 1, Close: c, Volume: 1})
+			bars = append(bars, series.Candle{Time: int64(1767600000 + i*60), Open: 100, High: c + 1, Low: 99, Close: c, Volume: 1})
 		}
 		return bars, nil
 	}
