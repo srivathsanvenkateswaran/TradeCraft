@@ -218,8 +218,20 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 		if base == "1D" {
 			// All of the window's days, which are inside the depth Yahoo keeps them for.
 			x := yahooKept(&j, base, bars, missing, partial)
-			// A day's bar opens at its midnight, UTC: a period2 within the day says nothing of that day.
+			// A day's bar opens at its midnight, UTC: a period2 within the day says nothing of that day, unless
+			// the day's bar came (Yahoo stamps a stock's day at its open, before period2).
 			x.from, x.to = period1, floorDiv(period2, 86400)*86400
+			if n := len(x.bars); n > 0 && x.bars[n-1].Time == x.to {
+				x.to += 86400
+			}
+			// The day of the last trade, when it is after the window's last bar, is a bar Yahoo has: the
+			// window's last day is over, and the store can keep it (a page that ends in the past, such as the
+			// days before Nasdaq's ten years, would otherwise be asked for its last day each time).
+			if m := j.Chart.Result[0].Meta; m.RegularMarketTime != nil && len(x.bars) > 0 {
+				if d := yahooDay(m.Gmtoffset, m.ExchangeTimezoneName, int64(*m.RegularMarketTime)); d > x.bars[len(x.bars)-1].Time {
+					x.newest = d
+				}
+			}
 			tapAnswer(ctx, x)
 		}
 		pages = append(pages, bars)

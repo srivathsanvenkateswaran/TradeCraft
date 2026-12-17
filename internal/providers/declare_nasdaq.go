@@ -17,7 +17,8 @@ func init() {
 			return Declaration{
 				Name: "Nasdaq",
 				Serves: []Capability{
-					// Ten years of daily bars go before Yahoo's; its intraday bars cover today only, without
+					// Ten years of daily bars go before Yahoo's, with Yahoo's days before them when a chart wants
+					// more (nasdaq_older.go); its intraday bars cover today only, without
 					// volume, so they go after.
 					{Class: USStock, Kind: Bars, Fresh: unknown, Tf: "daily", Rank: 30},
 					{Class: USStock, Kind: Bars, Fresh: unknown, Tf: "intraday", Rank: 50},
@@ -45,7 +46,9 @@ func init() {
 			}
 			t := a.s.Ticker
 			return []link{{name: "Nasdaq", noEnd: true, fn: func() ([]series.Candle, error) {
-				return nasdaqCandles(a.ctx, t, a.tf, a.limit)
+				return nasdaqCandlesOlder(a.ctx, t, a.tf, a.limit, func(daily []series.Candle, n int) ([]series.Candle, bool) {
+					return nasdaqOlder(a, daily, n)
+				})
 			}}}
 		},
 	})

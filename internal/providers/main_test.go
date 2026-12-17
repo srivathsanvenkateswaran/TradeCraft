@@ -122,6 +122,7 @@ func resetState() {
 	binanceSymsLast = nil
 	binanceSymsMu.Unlock()
 	nqClass.Clear()
+	olderMismatch.Clear()
 	restMu.Lock()
 	clear(resting)
 	restMu.Unlock()
