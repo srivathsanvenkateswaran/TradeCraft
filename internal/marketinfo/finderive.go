@@ -12,6 +12,7 @@ package marketinfo
 // short-term and 68.21 B long-term) haven't, so any sum of them would be another number under its name.
 
 import (
+	"context"
 	"math"
 	"regexp"
 	"slices"
@@ -209,7 +210,7 @@ func finTTM(sts, q []market.Statement) []market.Statement {
 		vals := make([]*float64, len(sts[i].Rows))
 		for j, r := range sts[i].Rows {
 			v := qrows[r.Metric.ID]
-			if len(v) < 4 {
+			if len(v) < 4 || !finSummable(r) {
 				continue
 			}
 			sum, all := 0.0, true
@@ -262,4 +263,57 @@ func finMarkKeys(sts []market.Statement) []market.Statement {
 		}
 	}
 	return sts
+}
+
+// finQuarterly is how a source's quarterly statements are, by provider id. "discrete": each column is that
+// quarter alone (SEC EDGAR's quarters are picked by their length, Nasdaq's and FMP's are three months). Finnhub's
+// are as filed: a 10-Q's cash flow runs from the year's start, and its fourth quarter is the 10-K's year, so
+// nothing is summed or combined across its quarters.
+var finQuarterly = map[string]string{"sec": "discrete", "nasdaq": "discrete", "fmp": "discrete"}
+
+// finFreeQuarters is the sources whose quarters cost nothing more to ask for in the annual view: SEC EDGAR's
+// come with the same filings, Nasdaq has no quota. FMP's 250 requests a day aren't spent on a TTM column there.
+var finFreeQuarters = map[string]bool{"sec": true, "nasdaq": true}
+
+// finShape is the statements source by gave for period, as the page shows them: EBIT as operating income,
+// EBITDA and free cash flow worked out, the trailing twelve months first, the main lines marked. quarters
+// asks the same source for its quarterly statements, for the annual view's TTM. Of a source whose quarters
+// aren't discrete, the quarterly statements are shown as filed, with nothing worked out from them.
+func finShape(ctx context.Context, by, period string, sts []market.Statement, quarters func(context.Context) ([]market.Statement, error)) []market.Statement {
+	discrete := finQuarterly[by] == "discrete"
+	if period == "FQ" && !discrete {
+		return finMarkKeys(finClone(sts))
+	}
+	out := finDerive(sts)
+	switch {
+	case period == "FQ":
+		out = finTTM(out, out)
+	case discrete && finFreeQuarters[by]:
+		if q, err := quarters(ctx); err == nil {
+			out = finTTM(out, finDerive(q))
+		}
+	}
+	return finMarkKeys(out)
+}
+
+// finSummable is whether a row's four quarters add up to its twelve months: a flow of money, or earnings per
+// share (tradingview.com's TTM diluted EPS for AAPL is the four quarters' sum, 8.97, beside the year's 8.98).
+// Not a count of shares, a ratio or another per-share figure, or a balance at a date such as the cash at the
+// end of the period.
+func finSummable(r market.StatementRow) bool {
+	id, name, unit := finKey(r.Metric.ID), finKey(r.Metric.Name), strings.ToLower(r.Metric.Unit)
+	eps := strings.Contains(id, "earningspershare") || strings.Contains(name, "earningspershare") || slices.Contains([]string{"eps", "epsdiluted", "epsbasic"}, id)
+	if eps {
+		return true
+	}
+	if strings.Contains(unit, "share") || strings.Contains(unit, "/") || unit == "pure" || unit == "%" {
+		return false
+	}
+	for _, w := range []string{"shares", "sharesoutstanding", "pershare", "ratio", "margin", "endofperiod", "beginningofperiod",
+		"endofyear", "beginningofyear", "atendof", "atbeginningof"} {
+		if strings.Contains(id, w) || strings.Contains(name, w) {
+			return false
+		}
+	}
+	return true
 }

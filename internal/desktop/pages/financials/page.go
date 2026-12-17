@@ -305,10 +305,7 @@ func (p *page) statement(gtx layout.Context, th *kit.Theme, st market.Statement)
 		}
 		total += heights[i]
 	}
-	back := 1 // a quarter's change is from the same quarter a year before
-	if st.Period == "FQ" {
-		back = 4
-	}
+	prev := yearBefore(st.Columns)
 	rg := gtx
 	rg.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
 	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
@@ -336,7 +333,7 @@ func (p *page) statement(gtx layout.Context, th *kit.Theme, st market.Statement)
 				if !r.Key {
 					continue
 				}
-				if ch, ok := change(r.Values, c, back, st.Columns); ok {
+				if ch, ok := change(r.Values, c, prev[c]); ok {
 					s, dir := pages.Percent(ch)
 					col := th.Muted
 					switch dir {
@@ -355,30 +352,83 @@ func (p *page) statement(gtx layout.Context, th *kit.Theme, st market.Statement)
 	t.Pop()
 }
 
-// change is the change in percent of a row's figure in column c from the one back columns older, as
-// tradingview.com writes under a main line's figure: (now − then) / |then|. There is none for the trailing
-// twelve months, nor where either figure is missing or the older one is 0.
-func change(vals []*float64, c, back int, cols []string) (float64, bool) {
-	o := c + back
-	if c >= len(cols) || cols[c] == market.TTM || o >= len(vals) || c >= len(vals) || vals[c] == nil || vals[o] == nil || *vals[o] == 0 {
+// change is the change in percent of a row's figure in column c from the one in column o, the same period a
+// year before, as tradingview.com writes under a main line's figure: (now − then) / |then|. There is none
+// where there is no such column (o < 0, as for TTM), where either figure is missing or the older one is 0.
+func change(vals []*float64, c, o int) (float64, bool) {
+	if o < 0 || c >= len(vals) || o >= len(vals) || vals[c] == nil || vals[o] == nil || *vals[o] == 0 {
 		return 0, false
 	}
 	return (*vals[c] - *vals[o]) / math.Abs(*vals[o]) * 100, true
 }
 
-// statementUnit is the currency of a statement's figures, as its rows say it; "" when they don't.
+// yearBefore is, for each column, the column of the same period a year before it, or -1: a year's is the year
+// before, a quarter's the same quarter of the year before ("Q3 FY2025" for "Q3 FY2026"; for a period that ends
+// on a date, the one that ends 350 to 380 days before). It goes by the periods, not the columns' places, so a
+// quarter a source hasn't doesn't make the change one from another quarter. TTM has none.
+func yearBefore(cols []string) []int {
+	type when struct {
+		end      time.Time // a period that ends on a date
+		q, year  int       // a fiscal label: q 0 for a year
+		labelled bool
+	}
+	of := func(c string) (when, bool) {
+		if t, err := time.Parse("1/2/2006", c); err == nil {
+			return when{end: t}, true
+		}
+		if m := fiscalYear.FindStringSubmatch(c); m != nil {
+			y, _ := strconv.Atoi(m[1])
+			return when{year: y, labelled: true}, true
+		}
+		if m := fiscalQuarterFull.FindStringSubmatch(c); m != nil {
+			q, _ := strconv.Atoi(m[1])
+			y, _ := strconv.Atoi(m[2])
+			return when{q: q, year: y, labelled: true}, true
+		}
+		return when{}, false
+	}
+	out := make([]int, len(cols))
+	for i, c := range cols {
+		out[i] = -1
+		a, ok := of(c)
+		if !ok || c == market.TTM {
+			continue
+		}
+		for j, d := range cols {
+			b, ok := of(d)
+			if !ok || j == i || a.labelled != b.labelled {
+				continue
+			}
+			if a.labelled && b.q == a.q && b.year == a.year-1 {
+				out[i] = j
+			} else if !a.labelled {
+				if days := a.end.Sub(b.end).Hours() / 24; days >= 350 && days <= 380 {
+					out[i] = j
+				}
+			}
+		}
+	}
+	return out
+}
+
+// statementUnit is the currency of a statement's figures, as its rows say it, in capitals ("USD" for FMP's and
+// Finnhub's "usd"); "" when no row's unit is a currency (Finnhub's "usd/shares" and "shares" aren't).
 func statementUnit(st market.Statement) string {
 	for _, r := range st.Rows {
-		if r.Metric.Unit != "" {
-			return r.Metric.Unit
+		if currencyUnit.MatchString(r.Metric.Unit) {
+			return strings.ToUpper(r.Metric.Unit)
 		}
 	}
 	return ""
 }
 
+var currencyUnit = regexp.MustCompile(`^[A-Za-z]{3}$`)
+
 var (
 	fiscalYear    = regexp.MustCompile(`^FY(\d{4})$`)
 	fiscalQuarter = regexp.MustCompile(`^(Q[1-4]) (?:FY)?\d{2}(\d{2})$`)
+	// fiscalQuarterFull is fiscalQuarter with the quarter's number and the whole year.
+	fiscalQuarterFull = regexp.MustCompile(`^Q([1-4]) (?:FY)?(\d{4})$`)
 )
 
 // columnTitle is a period's title in the table's head and the line under it, as tradingview.com writes them:

@@ -397,17 +397,10 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 	if got.by == "" {
 		out.Missing = got.missing("Statements for "+t, "No source has statements for "+t+" (funds don't file them).", "sec")
 	} else {
-		out.Statements, out.Fresh = finDerive(got.value), sourced(got.by, providers.Fundamentals)
-		// The trailing twelve months, from the same source's quarters.
-		quarters := out.Statements
-		if period == "FY" {
-			if q, err := statementSources(sym, "FQ")[got.by](ctx); err == nil {
-				quarters = finDerive(q)
-			} else {
-				quarters = nil
-			}
-		}
-		out.Statements = finMarkKeys(finTTM(out.Statements, quarters))
+		out.Fresh = sourced(got.by, providers.Fundamentals)
+		out.Statements = finShape(ctx, got.by, period, got.value, func(ctx context.Context) ([]market.Statement, error) {
+			return statementSources(sym, "FQ")[got.by](ctx)
+		})
 	}
 	var d market.Details
 	stockDetails(ctx, sym, &d)
@@ -440,6 +433,10 @@ func statementSources(sym providers.Symbol, period string) map[string]func(conte
 		},
 		"nasdaq": func(ctx context.Context) ([]market.Statement, error) {
 			f, err := GetFinancials(ctx, sym.ID, nasdaqFreq)
+			if err != nil && !offline() {
+				// Nasdaq sometimes refuses the first ask after a while without one, and answers the next.
+				f, err = GetFinancials(ctx, sym.ID, nasdaqFreq)
+			}
 			if err != nil || f == nil {
 				return nil, err
 			}

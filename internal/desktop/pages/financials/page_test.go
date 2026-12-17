@@ -311,3 +311,41 @@ func TestColumnTitles(t *testing.T) {
 		}
 	}
 }
+
+// A change is from the same period a year before, found by the period and not by the column's place: with a
+// quarter missing, Q3 2026 isn't set against Q2 2025.
+func TestYearBefore(t *testing.T) {
+	for _, c := range []struct {
+		cols []string
+		want []int
+	}{
+		{[]string{"TTM", "9/26/2026", "9/27/2025", "9/28/2024"}, []int{-1, 2, 3, -1}},
+		{[]string{"TTM", "9/26/2026", "6/27/2026", "3/28/2026", "12/27/2025", "9/27/2025"}, []int{-1, 5, -1, -1, -1, -1}},
+		// Q2 2026 missing: Q3 2026 has no quarter a year before in view, Q4 2026 has Q4 2025.
+		{[]string{"Q4 FY2026", "Q3 FY2026", "Q1 FY2026", "Q4 FY2025", "Q3 FY2025", "Q2 FY2025"}, []int{3, 4, -1, -1, -1, -1}},
+		{[]string{"Q3 2026", "Q1 2026", "Q4 2025", "Q2 2025"}, []int{-1, -1, -1, -1}},
+		{[]string{"FY2025", "FY2024", "FY2022"}, []int{1, -1, -1}},
+		// 6/27/2026 with 6/28/2025 missing: nothing from the quarter before it.
+		{[]string{"6/27/2026", "3/29/2025"}, []int{-1, -1}},
+	} {
+		if got := yearBefore(c.cols); !slices.Equal(got, c.want) {
+			t.Errorf("%q: %v, want %v", c.cols, got, c.want)
+		}
+	}
+}
+
+// The head's currency is a row's currency in capitals, never a per-share or a count unit.
+func TestStatementUnit(t *testing.T) {
+	st := func(units ...string) market.Statement {
+		var s market.Statement
+		for _, u := range units {
+			s.Rows = append(s.Rows, market.StatementRow{Metric: market.Metric{Unit: u}})
+		}
+		return s
+	}
+	for want, s := range map[string]market.Statement{"USD": st("usd/shares", "shares", "usd"), "EUR": st("EUR"), "": st("usd/shares", "shares", "pure")} {
+		if got := statementUnit(s); got != want {
+			t.Errorf("%+v: %q, want %q", s, got, want)
+		}
+	}
+}

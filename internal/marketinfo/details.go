@@ -80,7 +80,7 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 	return d, nil
 }
 
-// statAmounts is stats with each figure of a million or more that a source wrote as a bare number ("915458629452",
+// statAmounts is stats with each amount (amountStats) of a million or more that a source wrote as a bare number ("915458629452",
 // "4,745,048,066,640") written as tradingview.com writes an amount: two decimals and its letter, "915.46 B"
 // (measurements 49.4 and 49.7). A copy: the stats may be a cache's.
 func statAmounts(stats []market.Stat) []market.Stat {
@@ -89,7 +89,7 @@ func statAmounts(stats []market.Stat) []market.Stat {
 	}
 	out := slices.Clone(stats)
 	for i, st := range out {
-		if math.Abs(st.Num) < 1e6 || st.Value == "" {
+		if !slices.Contains(amountStats, st.Name) || math.Abs(st.Num) < 1e6 || st.Value == "" {
 			continue
 		}
 		if n := num(st.Value); n != nil && float64(*n) == st.Num {
@@ -98,6 +98,9 @@ func statAmounts(stats []market.Stat) []market.Stat {
 	}
 	return out
 }
+
+// amountStats are the key stats that are amounts: a market cap, a coin's value, volume and supplies.
+var amountStats = []string{"Market cap", "Fully diluted value", "24h volume", "Circulating supply", "Total supply", "Max supply", "Average volume"}
 
 // amount is a large number in two decimals with K, M, B or T after a narrow space, as tradingview.com writes
 // a market cap or a volume: "915.46\u202fB". A number that rounds to a thousand of its unit is in the next one.

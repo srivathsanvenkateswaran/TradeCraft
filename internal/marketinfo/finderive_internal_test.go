@@ -1,6 +1,7 @@
 package marketinfo
 
 import (
+	"context"
 	"math"
 	"slices"
 	"testing"
@@ -242,10 +243,11 @@ func TestStatAmounts(t *testing.T) {
 		{Name: "Average volume", Value: "999,996", Num: 999996},
 		{Name: "All-time high", Value: "126080.47 (2025-10-06)", Num: 126080.47, Unit: "USD"},
 		{Name: "Max supply", Value: "No cap"},
-		{Name: "Big", Value: "999999999", Num: 999999999},
+		{Name: "Market cap", Value: "999999999", Num: 999999999},
+		{Name: "Shares outstanding", Value: "14720000000", Num: 14720000000},
 	}
 	got := statAmounts(in)
-	want := []string{"915.46 B", "#1", "915.46 B", "31.23 B", "19.97 M", "4.75 T", "999,996", "126080.47 (2025-10-06)", "No cap", "1.00 B"}
+	want := []string{"915.46 B", "#1", "915.46 B", "31.23 B", "19.97 M", "4.75 T", "999,996", "126080.47 (2025-10-06)", "No cap", "1.00 B", "14720000000"}
 	for i, s := range got {
 		if s.Value != want[i] {
 			t.Errorf("%s: %q, want %q", s.Name, s.Value, want[i])
@@ -253,5 +255,101 @@ func TestStatAmounts(t *testing.T) {
 	}
 	if in[0].Value != "915458629452" {
 		t.Error("the source's stats changed")
+	}
+}
+
+// The review's probe: a company with cash from operations of 10 and capital expenditures of 2 each quarter,
+// operating income 5 and depreciation 1 a quarter, and 100 diluted shares. Finnhub's quarters are as filed: a
+// 10-Q's cash flow is the year so far (10, 20, 30) and its fourth quarter the 10-K's year (40). Summing those
+// would make the TTM cash from operations 100, free cash flow 80 (not 32) and the shares 400, and a quarter's
+// EBITDA would mix three months of income with the year's depreciation. So Finnhub's quarters get none of it.
+func finnhubYTD() []market.Statement {
+	cols := []string{"Q4 2026", "Q3 2026", "Q2 2026", "Q1 2026"}
+	return []market.Statement{
+		{Name: "Income statement", Period: "FQ", Columns: cols, Rows: []market.StatementRow{
+			finRowOf("us-gaap_OperatingIncomeLoss", "Operating income", 20, 5, 5, 5),
+			{Metric: market.Metric{ID: "us-gaap_WeightedAverageNumberOfDilutedSharesOutstanding", Name: "Diluted shares", Unit: "shares"}, Values: finNums(100, 100, 100, 100)}}},
+		{Name: "Cash flow", Period: "FQ", Columns: cols, Rows: []market.StatementRow{
+			finRowOf("us-gaap_DepreciationDepletionAndAmortization", "Depreciation", 4, 3, 2, 1),
+			finRowOf("us-gaap_NetCashProvidedByUsedInOperatingActivities", "Cash from operations", 40, 30, 20, 10),
+			finRowOf("us-gaap_PaymentsToAcquirePropertyPlantAndEquipment", "Payments for property", 8, 6, 4, 2),
+			finRowOf("us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash at end of period", 50, 45, 40, 35)}},
+	}
+}
+
+func TestFinnhubQuartersAreAsFiled(t *testing.T) {
+	no := func(context.Context) ([]market.Statement, error) { t.Fatal("asked for quarters"); return nil, nil }
+	got := finShape(context.Background(), "finnhub", "FQ", finnhubYTD(), no)
+	for _, st := range got {
+		if st.Columns[0] == market.TTM {
+			t.Errorf("%s has a TTM column: %q", st.Name, st.Columns)
+		}
+	}
+	for _, id := range []string{"ebitda", "ebit", "free_cash_flow"} {
+		if finCount(got, id) != 0 {
+			t.Errorf("%s worked out from Finnhub's quarters", id)
+		}
+	}
+	if v := finFind(t, got, "Cash flow", "us-gaap_NetCashProvidedByUsedInOperatingActivities"); v[0] != 40 {
+		t.Errorf("the filed figures changed: %v", v)
+	}
+	// Its years are years: worked out as any source's.
+	years := finnhubYTD()
+	for i := range years {
+		years[i].Period, years[i].Columns = "FY", []string{"FY2026", "FY2025", "FY2024", "FY2023"}
+	}
+	if got := finShape(context.Background(), "finnhub", "FY", years, no); finCount(got, "free_cash_flow") != 1 || got[0].Columns[0] == market.TTM {
+		t.Errorf("Finnhub's years: %+v", got)
+	}
+}
+
+// A source of discrete quarters (the same company, each column that quarter alone) gets TTM, free cash flow and
+// EBITDA, and the TTM column sums only flows: not the shares, not the cash at the end of the period.
+func TestTTMSumsOnlyFlows(t *testing.T) {
+	cols := []string{"9/26/2026", "6/27/2026", "3/28/2026", "12/27/2025"}
+	q := []market.Statement{
+		{Name: "Income statement", Period: "FQ", Columns: cols, Rows: []market.StatementRow{
+			finRowOf("operating_income", "Operating Income", 5, 5, 5, 5),
+			finRowOf("earnings_per_share_diluted", "Diluted EPS", 2.01, 2.02, 2.10, 2.84),
+			{Metric: market.Metric{ID: "diluted_shares_outstanding", Name: "Diluted shares outstanding", Unit: "shares"}, Values: finNums(100, 100, 100, 100)},
+			{Metric: market.Metric{ID: "gross_margin", Name: "Gross margin", Unit: "%"}, Values: finNums(40, 40, 40, 40)}}},
+		{Name: "Cash flow", Period: "FQ", Columns: cols, Rows: []market.StatementRow{
+			finRowOf("depreciation", "Depreciation", 1, 1, 1, 1),
+			finRowOf("net_cash_flow_operating", "Net Cash Flow-Operating", 10, 10, 10, 10),
+			finRowOf("capital_expenditures", "Capital Expenditures", -2, -2, -2, -2),
+			finRowOf("cash_at_end_of_period", "Cash at end of period", 50, 45, 40, 35)}},
+	}
+	got := finShape(context.Background(), "nasdaq", "FQ", q, nil)
+	for id, want := range map[string]float64{"net_cash_flow_operating": 40, "free_cash_flow": 32, "ebitda": 24, "operating_income": 20} {
+		st := "Cash flow"
+		if id == "ebitda" || id == "operating_income" {
+			st = "Income statement"
+		}
+		if v := finFind(t, got, st, id); v[0] != want {
+			t.Errorf("TTM %s %v, want %v", id, v[0], want)
+		}
+	}
+	if v := finFind(t, got, "Income statement", "earnings_per_share_diluted"); math.Abs(v[0]-8.97) > 1e-9 {
+		t.Errorf("TTM EPS %v, want 8.97 as tradingview.com's", v[0])
+	}
+	for _, r := range [][2]string{{"Income statement", "diluted_shares_outstanding"}, {"Income statement", "gross_margin"}, {"Cash flow", "cash_at_end_of_period"}} {
+		if v := finFind(t, got, r[0], r[1]); !math.IsNaN(v[0]) {
+			t.Errorf("TTM %s %v: it isn't a flow", r[1], v[0])
+		}
+	}
+}
+
+// In the annual view, the quarters for TTM are asked of SEC EDGAR and Nasdaq, not of FMP, whose free key has
+// 250 requests a day.
+func TestAnnualTTMSpendsNoQuota(t *testing.T) {
+	asked := 0
+	quarters := func(context.Context) ([]market.Statement, error) { asked++; return nil, errString("none") }
+	finShape(context.Background(), "fmp", "FY", nasdaqAAPL(), quarters)
+	if asked != 0 {
+		t.Error("FMP asked for its quarters in the annual view")
+	}
+	finShape(context.Background(), "nasdaq", "FY", nasdaqAAPL(), quarters)
+	if asked != 1 {
+		t.Error("Nasdaq not asked for its quarters")
 	}
 }
