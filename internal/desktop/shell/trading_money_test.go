@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"tradecraft/internal/paper"
 )
@@ -40,6 +41,7 @@ func pmMoneyShell(t *testing.T) (*testShell, *tradingFake) {
 		c.Data = &pmBookData{fakeData: f, books: books}
 	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.setPrice(btc, 45810.00) // the chart's last trade, beside the book: a book far from it isn't used
 	ft.price(btc, 45810.01)
 	ts.settleTrading(t)
 	ts.openBottom(tradingTab)
@@ -119,5 +121,22 @@ func TestPmEveryHeadFigureShowsAt1280(t *testing.T) {
 		if got, ok := ts.w.Find(want); !ok || !got.In(panel) {
 			t.Errorf("the panel doesn't show %q in %v (at %v)", want, panel, got)
 		}
+	}
+}
+
+// A book is used while it is fresh and near the last price: an old one, or one 5% away, isn't.
+func TestPmAnOldOrFarBookIsntUsed(t *testing.T) {
+	ts, _ := pmMoneyShell(t)
+	st := ts.tradingOf()
+	if q, _ := ts.pmQuote(btc); !q.Quoted() {
+		t.Fatalf("the fresh book isn't used: %+v", q)
+	}
+	st.booksGot = st.booksGot.Add(-pmBooksLast - time.Second)
+	if q, _ := ts.pmQuote(btc); q.Quoted() {
+		t.Errorf("an old book is used: %+v", q)
+	}
+	st.books[btc], st.booksGot = paper.Price{Bid: 48100, Ask: 48100.5}, time.Now()
+	if q, _ := ts.pmQuote(btc); q.Quoted() {
+		t.Errorf("a book 5%% from the last price is used: %+v", q)
 	}
 }

@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { dropOrders, knownOrders, syncBrackets } from "./paper.js";
+import { dropOrders, knownOrders, pointValue, syncBrackets, termsOf, toBalance } from "./paper.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
 import {
@@ -1298,8 +1298,17 @@ export function initPanels(app) {
   // The live account is the server's (/api/paper): it places, changes and fills the orders with every
   // window closed, and this page shows what the state has under "paper" and never writes it.
   const replayPane = () => (app.active?.replay ? app.active : null);
-  const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
-  const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
+  // The replay account counts as the desktop's Replay Trading does, which keeps the same file: a balance
+  // that moves by what is realized less fees, every symbol in its own money at 1x, and a futures contract at
+  // its point value. One written before balances, with a cash, is read as that cash plus its positions' cost.
+  const freshAccount = () => ({ initial: 100000, balance: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
+  const replayAccount = () => {
+    const a = app.state.replayPaper || app.stateDefault("replayPaper", freshAccount());
+    const b = toBalance(a);
+    if (b !== a) app.state.replayPaper = b; // the replay account is the page's own to write
+    return b;
+  };
+  const paper = () => (replayPane() ? replayAccount() : livePaper());
   // Until the server has written one, the account it starts: 100,000 USD and no commission.
   const livePaper = () => app.state.paper || { initial: 100000, currency: "USD", balance: 100000, feePct: 0, positions: {}, orders: [], history: [] };
   // The live account is in US dollars and trades on margin, as TradingView's paper account (measurements
@@ -1307,10 +1316,36 @@ export function initPanels(app) {
   // (rates), and it holds its value over its market's leverage as margin. An account that the server wrote
   // before currencies has a cash instead of a balance, and is read until the server writes it again.
   const isMargin = (p) => p.balance !== undefined;
-  const rateOf = (p, pos) => (!pos.currency || pos.currency === (p.currency || "USD") ? 1 : p.rates?.[pos.currency]?.rate || 0);
+  const ccyRate = (p, c) => (!c || c === (p.currency || "USD") ? 1 : p.rates?.[c]?.rate || 0);
+  const rateOf = (p, pos) => ccyRate(p, pos.currency);
   const ccy = (p) => p.currency || "USD";
   // pv is a futures contract's multiplier: what a move of 1 in its price is worth for one contract.
-  const pv = (pos) => (pos.pointValue > 0 ? pos.pointValue : 1);
+  const pv = pointValue;
+  // books is the live positions' bid and ask (GET /api/spread, which the crypto exchanges answer), asked for
+  // while the panel shows: a long is valued at the bid and a short at the ask, as TradingView values them.
+  let books = {}, booksAt = 0;
+  const askBooks = async () => {
+    const p = app.state.paper;
+    if (!p || replayPane() || Date.now() - booksAt < 5000) return;
+    booksAt = Date.now();
+    const got = {};
+    await Promise.all(Object.keys(p.positions).map(async (s) => {
+      try {
+        const r = await api.get(`/api/spread?symbol=${encodeURIComponent(s)}`);
+        if (r.bid > 0 && r.ask >= r.bid) got[s] = { bid: r.bid, ask: r.ask, at: Date.now() };
+      } catch {
+        /* no quote: the last price */
+      }
+    }));
+    books = got;
+    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed")) drawPaperNumbers();
+  };
+  // mark is what a position of qty is valued at: the bid or the ask while fresh, else the last price.
+  const mark = (s, qty) => {
+    const b = !replayPane() && books[s];
+    if (b && Date.now() - b.at < 10000) return qty > 0 ? b.bid : b.ask;
+    return price(s);
+  };
   // Takes the account a route answered with, as the server's: the saver doesn't send it back.
   const tookPaper = (acct) => {
     app.saver?.assume("paper", acct);
@@ -1344,24 +1379,26 @@ export function initPanels(app) {
     const rp = acct ? null : replayPane();
     const signed = side === "buy" ? qty : -qty;
     const pos = p.positions[sym] || { qty: 0, avg: 0 };
-    const fee = Math.abs(qty * px) * (p.feePct / 100);
+    // An open position keeps the point value it was opened with; a new one has its contract's.
+    const held = pos.qty !== 0 ? pointValue(pos) : pointValue(termsOf(sym));
+    const fee = Math.abs(qty * px * held) * (p.feePct / 100);
     let realized = 0;
     if (pos.qty !== 0 && Math.sign(pos.qty) !== Math.sign(signed)) {
       const closing =
         Math.sign(signed) * Math.min(Math.abs(signed), Math.abs(pos.qty));
-      realized = -closing * (px - pos.avg);
+      realized = -closing * (px - pos.avg) * held;
     }
     const nq = pos.qty + signed;
+    const opened = (avg) => {
+      const tv = termsOf(sym).pointValue;
+      return tv > 0 && tv !== 1 ? { qty: nq, avg, pointValue: tv } : { qty: nq, avg };
+    };
+    const kept = (avg) => (pos.pointValue ? { qty: nq, avg, pointValue: pos.pointValue } : { qty: nq, avg });
     if (nq === 0) delete p.positions[sym];
-    else if (pos.qty === 0 || Math.sign(nq) !== Math.sign(pos.qty))
-      p.positions[sym] = { qty: nq, avg: px };
-    else if (Math.sign(signed) === Math.sign(pos.qty))
-      p.positions[sym] = {
-        qty: nq,
-        avg: (pos.qty * pos.avg + signed * px) / nq,
-      };
-    else p.positions[sym] = { qty: nq, avg: pos.avg };
-    p.cash -= signed * px + fee;
+    else if (pos.qty === 0 || Math.sign(nq) !== Math.sign(pos.qty)) p.positions[sym] = opened(px);
+    else if (Math.sign(signed) === Math.sign(pos.qty)) p.positions[sym] = kept((pos.qty * pos.avg + signed * px) / nq);
+    else p.positions[sym] = kept(pos.avg);
+    p.balance += realized - fee;
     p.history.unshift({
       time: rp ? rp.bars[rp.replay.index].time * 1000 : Date.now(),
       symbol: sym,
@@ -1388,40 +1425,35 @@ export function initPanels(app) {
       drawPaperNumbers();
   });
   function equity() {
-    const p = paper();
-    if (isMargin(p))
-      return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((price(s) ?? pos.avg) - pos.avg) * pv(pos) * rateOf(p, pos), p.balance);
-    return (
-      p.cash +
-      Object.entries(p.positions).reduce(
-        (a, [s, pos]) => a + pos.qty * (price(s) ?? pos.avg),
-        0,
-      )
-    );
+    const p = toBalance(paper());
+    return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((mark(s, pos.qty) ?? pos.avg) - pos.avg) * pv(pos) * rateOf(p, pos), p.balance);
   }
   // margin is what the live account's positions hold: their market value in dollars (what they cost and
   // their P&L, as TradingView counts it) over their leverage.
   const margin = (p) =>
     Object.entries(p.positions).reduce((a, [s, pos]) => {
       const r = rateOf(p, pos);
-      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((price(s) ?? pos.avg) - pos.avg)) * pv(pos) * r) / (pos.leverage || 1);
+      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((mark(s, pos.qty) ?? pos.avg) - pos.avg)) * pv(pos) * r) / (pos.leverage || 1);
     }, 0);
   function drawPaperNumbers() {
-    const p = paper();
+    const p = toBalance(paper());
     const eq = equity();
     const el = $("#ppEq");
+    askBooks();
     if (el && isMargin(p)) {
       const m = margin(p);
-      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div><div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
-    } else if (el) {
-      el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${fmtPrice(p.cash)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
+      // What was realized in a currency without a rate, kept in it until one comes.
+      const other = Object.entries(p.unconverted || {}).filter(([, v]) => Math.abs(v) >= 0.005)
+        .map(([c, v]) => `<div class="stat"><div class="k">Not in ${esc(ccy(p))} (no rate)</div><div class="v ${v >= 0 ? "up" : "down"}">${fmtPrice(v)} ${esc(c)}</div></div>`).join("");
+      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div>${other}<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
+
     }
     const pos = $("#ppPos");
     if (pos) {
       pos.innerHTML =
         Object.entries(p.positions)
           .map(([s, x]) => {
-            const px = price(s) ?? x.avg,
+            const px = mark(s, x.qty) ?? x.avg,
               quote = x.qty * (px - x.avg) * (isMargin(p) ? pv(x) : 1),
               rate = isMargin(p) ? rateOf(p, x) : 1,
               pnl = rate ? quote * rate : quote,
@@ -1469,7 +1501,14 @@ export function initPanels(app) {
       }
       if (!cur || !(amt > 0))
         return app.toast("Need a live price and an amount.", "err");
-      const qty = amt / cur;
+      // Amount is in the account's dollars: a contract's point value and its currency's rate count. The
+      // replay account counts in the symbol's own money.
+      const t = termsOf(sym);
+      if (t.pointValue === -1) return app.toast(`The contract multiplier of ${ticker(sym)} isn't known, so it can't be traded.`, "err");
+      const rate = replayPane() ? 1 : ccyRate(livePaper(), t.currency === "?" ? "" : t.currency);
+      if (!rate) return app.toast(`There is no ${t.currency} to USD rate yet: try again in a moment.`, "err");
+      const per = pointValue(t) * rate;
+      const qty = amt / (cur * per);
       const sl = Number($("#ppSl").value),
         tp = Number($("#ppTp").value);
       const entry = type === "market" ? cur : Number($("#ppPrice").value);
@@ -1477,7 +1516,7 @@ export function initPanels(app) {
         dir = side === "buy" ? 1 : -1;
       if (!replayPane()) {
         // The live account: the server places it, and fills it as prices arrive.
-        const order = { symbol: sym, side, type, qty: type === "market" ? qty : amt / entry };
+        const order = { symbol: sym, side, type, qty: type === "market" ? qty : amt / (entry * per) };
         if (type !== "market") {
           if (!(entry > 0)) return app.toast("Set a price for the order.", "err");
           order.price = entry;
@@ -1528,7 +1567,7 @@ export function initPanels(app) {
           side,
           type,
           price: entry,
-          qty: amt / entry,
+          qty: amt / (entry * per),
         });
         addBracket(id);
         app.toast(`${type} ${side} order placed.`);
@@ -1549,7 +1588,7 @@ export function initPanels(app) {
       if (!replayPane()) return paperRoute(() => api.post("/api/paper/reset", { initial: Number($("#ppInit").value) || 100000 }));
       app.state.replayPaper = {
         initial: Number($("#ppInit").value) || 100000,
-        cash: Number($("#ppInit").value) || 100000,
+        balance: Number($("#ppInit").value) || 100000,
         feePct: Number($("#ppFee").value) || 0,
         positions: {},
         orders: [],
@@ -1696,8 +1735,8 @@ export function initPanels(app) {
 
   // Limit and stop orders in the replay account fill when a replayed bar's range reaches them.
   function checkReplayOrders(pane, bar) {
-    const p = app.state.replayPaper;
-    if (!p?.orders.length) return;
+    if (!app.state.replayPaper?.orders.length) return;
+    const p = replayAccount();
     for (const o of knownOrders(p)) {
       if (o.symbol !== pane.cfg.symbol) continue;
       let px = null;

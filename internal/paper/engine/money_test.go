@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"sync/atomic"
 	"testing"
@@ -116,7 +117,8 @@ func TestAnOldAccountIsMigrated(t *testing.T) {
 	if a.Balance != 100000 || a.Currency != "USD" || a.Extra["x-later"] == nil {
 		t.Fatalf("the account read: %+v", a)
 	}
-	if p := a.Positions[btcusdt]; p.Currency != "USDT" || p.Leverage != 2 || p.Avg != 45750.81 {
+	// It keeps the terms it was opened on, 1x, with its symbol's currency.
+	if p := a.Positions[btcusdt]; p.Currency != "USDT" || p.Leverage != 0 || p.Avg != 45750.81 {
 		t.Errorf("its position: %+v", p)
 	}
 	s := r.saved(t)
@@ -168,5 +170,59 @@ func TestTheRateIsAskedForWhileHeld(t *testing.T) {
 	}
 	if got := r.saved(t).Rates["USDT"].Rate; got != 0.9980 {
 		t.Errorf("state.json's rate: %v", got)
+	}
+}
+
+// TestTheMigrationKeepsTheGapToCheck: an old account's first start writes it in its new form without
+// moving checkedTo past the bars it still has to check, so a stop the price went through while the app was
+// closed fills; and a start of an account in the new form writes nothing.
+func TestTheMigrationKeepsTheGapToCheck(t *testing.T) {
+	const x = "US:X"
+	since := t0*1000 - 120000
+	old := `{"initial":100000,"cash":99000,"feePct":0,"positions":{"US:X":{"qty":10,"avg":100}},` +
+		`"orders":[{"id":"s1","symbol":"US:X","side":"sell","type":"stop","price":95,"qty":10}],"history":[],"checkedTo":` +
+		fmt.Sprint(since) + `}`
+	r := newMoneyRig(t, old)
+	if got := r.saved(t).Extra["checkedTo"]; string(got) != fmt.Sprint(since) {
+		t.Fatalf("the migration wrote checkedTo %s, want %d: the bars since would go unchecked", got, since)
+	}
+	r.src.set(x, bar(t0-120, 100, 100, 99, 99), bar(t0-60, 99, 99, 94, 96), flat(t0, 96))
+	r.feed.send(x, hub.Update{Bars: []series.Candle{flat(t0, 96)}})
+	s := r.saved(t)
+	if len(s.History) != 1 || s.History[0].Price != 95 || len(s.Positions) != 0 || s.Balance != 99950 {
+		t.Fatalf("the stop the price went through while the app was closed: %+v", s)
+	}
+	// A start of the account in its new form writes nothing at once.
+	r.e.Stop() // which writes what it saw
+	stopped := r.saved(t)
+	rev := stopped.Rev()
+	e2 := engine.NewWith(r.st, engine.Options{Feed: &feed{}, Candles: r.src.candles, Now: func() time.Time { return time.UnixMilli(r.now.Load()) }, Terms: paper.TermsOf})
+	defer e2.Stop()
+	if again := r.saved(t); again.Rev() != rev {
+		t.Errorf("a start of a migrated account wrote it again: revision %d, was %d", again.Rev(), rev)
+	}
+}
+
+// TestAnOldFuturesPositionKeepsItsTerms is the owner's rule: a position opened before point values keeps a
+// point value of 1 and 1x until it is closed, and a new one has today's terms. 2 ES bought at 7,000 before,
+// now at 7,010, show +20, not +1,000.
+func TestAnOldFuturesPositionKeepsItsTerms(t *testing.T) {
+	es := "CME:ES1!"
+	r := newMoneyRig(t, `{"initial":100000,"cash":86000,"feePct":0,"positions":{"CME:ES1!":{"qty":2,"avg":7000}},"orders":[],"history":[]}`)
+	a := r.e.Account()
+	if v := a.ValueOf(es, 7010); v.PnL != 20 || v.Leverage != 1 || v.PointValue != 1 {
+		t.Fatalf("the old 2 ES at 7,010: %+v, want +20 at 1x", v)
+	}
+	// Closed, then opened again: today's terms, 50 a point at 10x.
+	r.src.set(es, flat(t0, 7010))
+	if a, err := r.e.Close(es, 0); err != nil || a.History[0].Realized != 20 {
+		t.Fatalf("closing it: %+v %v", a.History, err)
+	}
+	a, err := r.e.Place(paper.Order{Symbol: es, Side: paper.Buy, Type: paper.Market, Qty: 1})
+	if err != nil || a.Positions[es].PointValue != 50 || a.Positions[es].Leverage != 10 {
+		t.Fatalf("a new ES: %+v %v", a.Positions[es], err)
+	}
+	if v := a.ValueOf(es, 7011); v.PnL != 50 {
+		t.Errorf("the new ES a point up: %+v", v)
 	}
 }

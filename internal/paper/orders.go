@@ -240,7 +240,8 @@ func check(o *Order) error {
 // afford refuses opening q of symbol at px when its margin and fee are more than the buying power (P until
 // TM2: working orders reserve nothing, and an order that only reduces a position is never refused), or when
 // the symbol's currency has no rate to count them in. more says what is asked: "it" or "the new quantity".
-func (a *Account) afford(symbol string, q, px float64, more string) error {
+// at (Unix ms; 0 when not known) is when: a rate older than MaxRateAge then is refused too.
+func (a *Account) afford(symbol string, q, px float64, at int64, more string) error {
 	if !(q > 0) {
 		return nil
 	}
@@ -253,6 +254,8 @@ func (a *Account) afford(symbol string, q, px float64, more string) error {
 		return fmt.Errorf("%w: TradeCraft can't tell which currency %s is priced in, so it can't count the margin of a position in it", ErrRejected, symbol)
 	case !ok:
 		return fmt.Errorf("%w: there is no %s to %s rate yet to count this order's margin in, so it isn't placed: try again in a moment", ErrRejected, t.Currency, a.currency())
+	case at > 0 && a.RateAge(t.Currency, at) > MaxRateAge:
+		return fmt.Errorf("%w: the %s to %s rate is %s old, too old to count this order's margin in, so it isn't placed: try again once it is renewed", ErrRejected, t.Currency, a.currency(), Age(a.RateAge(t.Currency, at)))
 	}
 	if bp := a.buyingPower(); margin+fee > bp+1e-9 {
 		lev := ""
@@ -376,7 +379,7 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 		return nil, err
 	}
 	if !o.IsBracket {
-		if err := a.afford(o.Symbol, a.opening(o.Symbol, o.Side, o.Qty), entry, "it"); err != nil {
+		if err := a.afford(o.Symbol, a.opening(o.Symbol, o.Side, o.Qty), entry, at, "it"); err != nil {
 			return nil, err
 		}
 	}
@@ -444,7 +447,7 @@ func (a *Account) Modify(id string, o Order) error {
 	if old := a.Orders[i]; m.Qty > old.Qty && !m.IsBracket {
 		if px, ok := level(&m); ok {
 			q := a.opening(m.Symbol, m.Side, m.Qty) - a.opening(m.Symbol, m.Side, old.Qty)
-			if err := a.afford(m.Symbol, q, px, "the new quantity"); err != nil {
+			if err := a.afford(m.Symbol, q, px, 0, "the new quantity"); err != nil {
 				return err
 			}
 		}
@@ -516,6 +519,12 @@ func (a *Account) ReverseAt(symbol string, px Price, at int64, f series.Freshnes
 	last, kind := px.For(side)
 	if !(last > 0) {
 		return nil, invalid("there is no price for %s to reverse at", symbol)
+	}
+	// The new position, on the other side, must be within what closing the old one leaves.
+	closed := a.Clone()
+	closed.fill(symbol, side, math.Abs(pos.Qty), last, kind, "", "", at, f, false)
+	if err := closed.afford(symbol, math.Abs(pos.Qty), last, at, "the reversed position"); err != nil {
+		return nil, err
 	}
 	return []Execution{a.fill(symbol, side, 2*math.Abs(pos.Qty), last, kind, "reversed", "", at, f, false)}, nil
 }

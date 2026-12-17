@@ -144,9 +144,12 @@ type Account struct {
 	Unconverted map[string]float64 `json:"unconverted,omitempty"`
 	// Market is how each symbol trades (TermsOf in the app). Nil keeps every symbol in the account's currency
 	// at 1x, as the replay account and the tests have it.
-	Market func(symbol string) Terms  `json:"-"`
-	Extra  map[string]json.RawMessage `json:"-"`
-	nulls  []string
+	Market func(symbol string) Terms `json:"-"`
+	// Marks is what each position is valued at for the buying power (Available): the engine's last prices.
+	// Nil, or a symbol it has no price for, values a position at its average price.
+	Marks func(symbol string, qty float64) (float64, bool) `json:"-"`
+	Extra map[string]json.RawMessage                       `json:"-"`
+	nulls []string
 }
 
 // ErrRejected is an order the account refuses: more than its buying power.
@@ -175,7 +178,7 @@ func Fresh(initial float64) *Account {
 func (a *Account) Reset(initial float64) {
 	f := Fresh(initial)
 	f.FeePct, f.Commission, f.Extra, f.CIDs = a.FeePct, a.Commission, a.Extra, a.CIDs
-	f.Rates, f.Market = a.Rates, a.Market
+	f.Rates, f.Market, f.Marks = a.Rates, a.Market, a.Marks
 	*a = *f
 }
 
@@ -277,8 +280,8 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	if a.Positions == nil {
 		a.Positions = map[string]Position{}
 	}
-	t := a.TermsFor(sym)
 	pos := a.Positions[sym]
+	t := a.TermsFor(sym) // the position's own, while it is open
 	pv := t.pointValue()
 	feeQ, feeA := a.feeParts(qty, px*pv)
 	realized := 0.0
@@ -292,7 +295,12 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	if math.Abs(nq) <= 1e-12*math.Max(math.Abs(pos.Qty), math.Abs(signed)) {
 		nq = 0 // what float arithmetic leaves of a position that was closed by scaled brackets
 	}
-	held := Position{Qty: nq, Avg: pos.Avg, Currency: t.Currency, Leverage: t.Leverage, PointValue: t.PointValue, Extra: pos.Extra}
+	held := Position{Qty: nq, Avg: pos.Avg, Currency: pos.Currency, Leverage: pos.Leverage, PointValue: pos.PointValue, Extra: pos.Extra}
+	if pos.Qty == 0 || nq != 0 && sign(nq) != sign(pos.Qty) {
+		// A new position, or the other side of one this fill closed: today's terms.
+		nt := a.MarketTerms(sym)
+		held.Currency, held.Leverage, held.PointValue = nt.Currency, nt.Leverage, nt.PointValue
+	}
 	if held.Leverage == 1 {
 		held.Leverage = 0
 	}

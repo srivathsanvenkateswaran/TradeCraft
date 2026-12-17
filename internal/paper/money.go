@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -151,11 +152,15 @@ func TermsOf(symbol string) Terms {
 			}
 		}
 		return Terms{Currency: Unknown, Leverage: CryptoLeverage}
-	case ex == "FX" || ex == "OANDA" || ex == "FX_IDC":
-		if len(ticker) == 6 {
-			return Terms{Currency: ticker[3:], Leverage: ForexLeverage}
+	case ex == "FX" || ex == "OANDA" || ex == "FX_IDC" || ex == "FXCM":
+		return forex(strings.ReplaceAll(ticker, "_", "")) // OANDA's EUR_USD is EURUSD
+	case ex == "YAHOO" && strings.HasSuffix(ticker, "=X"):
+		// Yahoo's pairs: EURJPY=X, USDJPY=X, and JPY=X for dollars in yen.
+		t := strings.TrimSuffix(ticker, "=X")
+		if len(t) == 3 {
+			t = "USD" + t
 		}
-		return Terms{Currency: Unknown, Leverage: ForexLeverage}
+		return forex(t)
 	case ex == "US" || ex == "NASDAQ" || ex == "NYSE" || ex == "AMEX" || ex == "ARCA" || ex == "BATS" || ex == "OTC":
 		return usd(StockLeverage)
 	case ex == "CME" || ex == "CME_MINI" || ex == "CBOT" || ex == "CBOT_MINI" || ex == "NYMEX" || ex == "COMEX":
@@ -179,6 +184,14 @@ func TermsOf(symbol string) Terms {
 	return Terms{Currency: Unknown, Leverage: 1}
 }
 
+// forex is the terms of a currency pair's ticker, EURUSD: priced in its second currency.
+func forex(pair string) Terms {
+	if len(pair) == 6 {
+		return Terms{Currency: pair[3:], Leverage: ForexLeverage}
+	}
+	return Terms{Currency: Unknown, Leverage: ForexLeverage}
+}
+
 // currency is the account's currency: an account from before currencies is in dollars.
 func (a *Account) currency() string {
 	if a.Currency == "" {
@@ -190,13 +203,25 @@ func (a *Account) currency() string {
 // TermsFor is how symbol trades on a: by its Market when it has one, else by the terms its position was
 // opened with, else in the account's currency at 1x (an account without markets: the replay account, a test's).
 func (a *Account) TermsFor(symbol string) Terms {
-	var t Terms
-	switch p, ok := a.Positions[symbol]; {
-	case a.Market != nil:
-		t = a.Market(symbol)
-	case ok && (p.Currency != "" || p.PointValue != 0):
-		t = Terms{Currency: p.Currency, Leverage: p.Leverage, PointValue: p.PointValue}
+	if p, ok := a.Positions[symbol]; ok && p.Qty != 0 {
+		// A position keeps the terms it was opened on until it is closed: one opened before currencies,
+		// leverage and point values has its stored currency (or the account's), 1x and a point value of 1.
+		return a.normal(Terms{Currency: p.Currency, Leverage: p.Leverage, PointValue: p.PointValue})
 	}
+	return a.MarketTerms(symbol)
+}
+
+// MarketTerms is how a new position in symbol trades: by the account's Market, or in its currency at 1x.
+func (a *Account) MarketTerms(symbol string) Terms {
+	var t Terms
+	if a.Market != nil {
+		t = a.Market(symbol)
+	}
+	return a.normal(t)
+}
+
+// normal is t with the account's currency as "" and a leverage of at least 1.
+func (a *Account) normal(t Terms) Terms {
 	if t.Currency == a.currency() {
 		t.Currency = ""
 	}
@@ -227,6 +252,36 @@ func (a *Account) SetRate(currency string, r Rate) {
 		a.Rates = map[string]Rate{}
 	}
 	a.Rates[currency] = r
+	// What was realized in this currency while it had no rate goes into the balance at the rate now had.
+	if v, ok := a.Unconverted[currency]; ok {
+		a.Balance += v * r.Rate
+		delete(a.Unconverted, currency)
+	}
+}
+
+// MaxRateAge is how old a currency's rate may be for an order that opens a position in it: older, and the
+// order is refused until the rate is renewed.
+const MaxRateAge = 30 * 60 * 1000 // Unix ms
+
+// Age is a duration in Unix ms as a reader says it: "45 s", "12 min", "3 h".
+func Age(ms int64) string {
+	switch {
+	case ms < 60_000:
+		return fmt.Sprintf("%d s", max(ms, 0)/1000)
+	case ms < 3_600_000:
+		return fmt.Sprintf("%d min", ms/60_000)
+	}
+	return fmt.Sprintf("%d h", ms/3_600_000)
+}
+
+// RateAge is how old currency's rate is at time at (Unix ms): -1 for the account's own currency or a rate
+// without a time.
+func (a *Account) RateAge(currency string, at int64) int64 {
+	r, ok := a.Rates[currency]
+	if !ok || r.Time == 0 || currency == "" || currency == a.currency() {
+		return -1
+	}
+	return at - r.Time
 }
 
 // Currencies is the currencies other than the account's that the positions and working orders are priced in.
@@ -333,7 +388,18 @@ func (a *Account) Summary(mark func(symbol string, qty float64) (float64, bool))
 // buyingPower is what new positions can take, at the positions' average prices: the balance less the margin
 // they hold. A position without a rate holds what can't be counted, and is left out.
 func (a *Account) buyingPower() float64 {
-	return a.Summary(func(string, float64) (float64, bool) { return 0, false }).Available
+	return a.Available()
+}
+
+// Available is the account's Available funds, what new positions can take: its equity less the margin
+// its positions hold, each at its mark (Marks; its average price without one), as TradingView counts them.
+// The panel shows the same figure.
+func (a *Account) Available() float64 {
+	mark := a.Marks
+	if mark == nil {
+		mark = func(string, float64) (float64, bool) { return 0, false }
+	}
+	return a.Summary(mark).Available
 }
 
 // marginOf is the margin that q of symbol at px takes, and the fee of its fill, in the account's currency;

@@ -46,6 +46,13 @@ const (
 	tradeSide    = 8
 )
 
+// pmBooksLast is how long a bid and ask are used after they came, two of their refreshes; pmBookNear how far
+// their middle may be from the last price, as a part of it.
+const (
+	pmBooksLast = 2 * tradingQuoteEvery
+	pmBookNear  = 0.01
+)
+
 // tradingQuoteEvery is how often the panel asks for the prices of the positions that no chart shows (P: the
 // watchlist's own pace).
 const tradingQuoteEvery = 5 * time.Second
@@ -81,9 +88,10 @@ type tradingState struct {
 	quoting  bool
 	// books is the bid and ask of the positions' and the ticket's symbols where a source quotes them,
 	// asked for as quotes is; booksAt and booking as quotesAt and quoting.
-	books   map[string]paper.Price
-	booksAt time.Time
-	booking bool
+	books    map[string]paper.Price
+	booksAt  time.Time
+	booking  bool
+	booksGot time.Time // when the last answer came: books older than pmBooksLast are left unused
 
 	panel  tradingPanel
 	ticket orderTicket
@@ -339,7 +347,11 @@ func (s *Shell) accountSummary() accountSums {
 func (s *Shell) pmQuote(symbol string) (paper.Price, bool) {
 	last, ok := s.tradingPrice(symbol)
 	px := paper.Price{Last: last}
-	if b, has := s.tradingOf().books[symbol]; has && b.Quoted() {
+	// A book is used while it is fresh, and while it is near the last price: one from before a fast move,
+	// or of another market than the chart's, would value the position at a price that is gone.
+	st := s.tradingOf()
+	if b, has := st.books[symbol]; has && b.Quoted() && time.Since(st.booksGot) < pmBooksLast &&
+		(!ok || math.Abs((b.Bid+b.Ask)/2-last) <= pmBookNear*last) {
 		px.Bid, px.Ask = b.Bid, b.Ask
 		if !ok {
 			px.Last, ok = (b.Bid+b.Ask)/2, true
@@ -745,7 +757,7 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 		return func(s *Shell) {
 			st := s.tradingOf()
 			st.booking = false
-			st.books = got
+			st.books, st.booksGot = got, time.Now()
 		}
 	})
 }

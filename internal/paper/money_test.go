@@ -1,8 +1,10 @@
 package paper
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"strings"
 	"testing"
 )
@@ -20,34 +22,23 @@ func usdtAccount() *Account {
 func cents(v float64) float64 { return math.Round(v*100) / 100 }
 
 func TestTermsOf(t *testing.T) {
-	for sym, want := range map[string]Terms{
-		"BINANCE:BTCUSDT":   {"USDT", 2, 0},
-		"BINANCE:BTCUSDT.P": {"USDT", 2, 0},
-		"COINBASE:BTC-USD":  {"USD", 2, 0},
-		"KRAKEN:XBTEUR":     {"EUR", 2, 0},
-		"BINANCE:ETHBTC":    {"BTC", 2, 0},
-		"US:AAPL":           {"USD", StockLeverage, 0},
-		"NASDAQ:AAPL":       {"USD", StockLeverage, 0},
-		"NSE:RELIANCE":      {"INR", StockLeverage, 0},
-		"FX:EURUSD":         {"USD", ForexLeverage, 0},
-		"FX:USDJPY":         {"JPY", ForexLeverage, 0},
-		"CME:ES1!":          {"USD", FuturesLeverage, 50},
-		"CME:MES1!":         {"USD", FuturesLeverage, 5},
-		"CME:NQ1!":          {"USD", FuturesLeverage, 20},
-		"CME:MNQ1!":         {"USD", FuturesLeverage, 2},
-		"CME_MINI:ES1!":     {"USD", FuturesLeverage, 50},
-		"NYMEX:CL1!":        {"USD", FuturesLeverage, 1000},
-		"COMEX:GC1!":        {"USD", FuturesLeverage, 100},
-		"YAHOO:CL=F":        {"USD", FuturesLeverage, 1000},
-		"YAHOO:GC=F":        {"USD", FuturesLeverage, 100},
-		"CME:XYZ1!":         {"USD", FuturesLeverage, UnknownPointValue},
-		"YAHOO:SAP.DE":      {"EUR", StockLeverage, 0},
-		"YAHOO:VOD.L":       {"GBX", StockLeverage, 0},
-		"YAHOO:^N225":       {Unknown, 1, 0},
-		"CSV:mine":          {Unknown, 1, 0},
-	} {
-		if got := TermsOf(sym); got != want {
-			t.Errorf("TermsOf(%s) = %+v, want %+v", sym, got, want)
+	raw, err := os.ReadFile("testdata/terms.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for sym, c := range cases {
+		if sym == "_" {
+			continue
+		}
+		var want [3]any
+		json.Unmarshal(c, &want)
+		w := Terms{Currency: want[0].(string), Leverage: want[1].(float64), PointValue: want[2].(float64)}
+		if got := TermsOf(sym); got != w {
+			t.Errorf("TermsOf(%s) = %+v, want %+v", sym, got, w)
 		}
 	}
 }
@@ -223,7 +214,8 @@ func TestNoRateIsNoGuess(t *testing.T) {
 		t.Errorf("a position without a rate: %+v", v)
 	}
 	s = a.Summary(func(string, float64) (float64, bool) { return 205, true })
-	if s.Other["EUR"] != 105 || s.Unrealized != 0 {
+	// The 100 EUR realized without a rate went into the balance when the rate came, at 1.07.
+	if s.Other["EUR"] != 5 || s.Unrealized != 0 || a.Balance != 100107 || len(a.Unconverted) != 0 {
 		t.Errorf("summary %+v", s)
 	}
 }
@@ -276,5 +268,42 @@ func TestFuturesCountAtTheirPointValue(t *testing.T) {
 	// A contract whose multiplier isn't known isn't traded at a guess.
 	if _, err := a.PlaceAt(market("CME:XYZ1!", Buy, 1), Price{Last: 100}, 5, live); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "point value") {
 		t.Errorf("an unknown contract: %v", err)
+	}
+}
+
+// An old rate refuses a new position and says how old it is; the buying power is the Available funds at the
+// marks, the panel's figure; a reverse must fit what closing leaves.
+func TestRateAgeMarksAndReverse(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.SetRate("USDT", Rate{Rate: 1, Time: 1_000})
+	_, err := a.PlaceAt(market(btc, Buy, 1), Price{Last: 100}, 1_000+MaxRateAge+60_000, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "31 min old") {
+		t.Errorf("an order on a rate 31 minutes old: %v", err)
+	}
+	a.SetRate("USDT", Rate{Rate: 1, Time: 2_000_000})
+	if _, err := a.PlaceAt(market(btc, Buy, 1000), Price{Last: 100}, 2_000_001, live); err != nil {
+		t.Fatal(err)
+	}
+	// Long 1,000 at 100, 2x: 50,000 of margin at the average. At a mark of 80 the equity is 80,000 and the
+	// margin 40,000: 40,000 available, the panel's figure, and 1,100 more (44,000 of margin) can't be bought,
+	// though at the average prices there would be 50,000.
+	a.Marks = func(string, float64) (float64, bool) { return 80, true }
+	if got := a.Available(); got != 40000 {
+		t.Errorf("available at the mark: %v", got)
+	}
+	if _, err := a.PlaceAt(market(btc, Buy, 1100), Price{Last: 80}, 2_000_002, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("past the available funds at the marks: %v", err)
+	}
+	// Short 100 at 100 with 10,000 (5,000 of margin), reversed at 150: closing leaves 5,000, and a long of
+	// 100 at 150 needs 7,500.
+	b := Fresh(10000)
+	b.Market = TermsOf
+	b.SetRate("USDT", Rate{Rate: 1})
+	if _, err := b.PlaceAt(market(btc, Sell, 100), Price{Last: 100}, 1, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ReverseAt(btc, Price{Last: 150}, 2, live); !errors.Is(err, ErrRejected) || len(b.History) != 1 {
+		t.Errorf("a reverse past what closing leaves: %v", err)
 	}
 }

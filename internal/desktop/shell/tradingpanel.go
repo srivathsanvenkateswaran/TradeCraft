@@ -278,6 +278,9 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		cells[0].value = pmMoneyOf(v.acct, sum.Balance)
 		head := []cell{cells[0]}
 		for _, c := range slices.Sorted(maps.Keys(sum.Other)) {
+			if round8(sum.Other[c]) == 0 {
+				continue
+			}
 			head = append(head, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
 		}
 		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},

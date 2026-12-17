@@ -799,6 +799,15 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		}
 		if ok {
 			rows = [][2]string{{trade, pmMoneyOf(&a, value)}, {pmLabelMargin, pmMoneyOf(&a, margin)}, {pmLabelFunds, pmMoneyOf(&a, funds)}, {labelFee, amount(fee)}}
+			// The rate its dollars are counted at, and how old it is.
+			if c := a.TermsFor(tk.symbol).Currency; c != "" {
+				r, _ := a.RateOf(c)
+				text := strconv.FormatFloat(r, 'f', 6, 64)
+				if age := a.RateAge(c, time.Now().UnixMilli()); age >= 0 {
+					text += " · " + paper.Age(age) + " ago"
+				}
+				rows = append(rows, [2]string{c + " rate", text})
+			}
 		} else {
 			c := a.TermsFor(tk.symbol).Currency
 			text := amount(value) + " " + c

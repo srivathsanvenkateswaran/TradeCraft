@@ -59,6 +59,10 @@ type Options struct {
 const (
 	rateIdle  = 5 * time.Minute
 	rateOrder = time.Minute
+	// rateRetryFirst is how long after a failed rate it is asked for again, doubling each time; rateLogEvery
+	// how often a currency's failures are logged at most.
+	rateRetryFirst = 30 * time.Second
+	rateLogEvery   = 10 * time.Minute
 )
 
 // TF is the interval the engine follows a symbol on: its bars are the path that the price took.
@@ -97,6 +101,11 @@ type Engine struct {
 	stopped   bool
 	seen      bool            // an update came since the account was last written
 	rating    map[string]bool // the currencies whose rate is being asked for
+	// rateFails is, by currency, how often in a row its rate couldn't be had, rateRetry when it is asked for
+	// again (Unix ms), and rateLogged when a failure was last logged.
+	rateFails  map[string]int
+	rateRetry  map[string]int64
+	rateLogged map[string]int64
 }
 
 // sub is one symbol's subscription.
@@ -128,7 +137,8 @@ func spreadQuote(ctx context.Context, symbol string) (float64, float64, error) {
 // NewWith reads st's account and subscribes its symbols. The first update of each counts as a gap: the
 // bars since the account was last written are filled by their path.
 func NewWith(st *state.Store, o Options) *Engine {
-	e := &Engine{st: st, opts: o, subs: map[string]*sub{}, rating: map[string]bool{}}
+	e := &Engine{st: st, opts: o, subs: map[string]*sub{}, rating: map[string]bool{},
+		rateFails: map[string]int{}, rateRetry: map[string]int64{}, rateLogged: map[string]int64{}}
 	e.acct = paper.Fresh(0)
 	migrated := false
 	if raw := st.Get("paper"); len(raw) > 0 && string(raw) != "null" {
@@ -142,17 +152,22 @@ func NewWith(st *state.Store, o Options) *Engine {
 		}
 	}
 	e.acct.Market = o.Terms
+	e.acct.Marks = e.marks
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if migrated && e.bad == nil {
-		// An account from before currencies: written at once in its new form, its money unchanged.
-		if err := e.write(e.acct.Clone()); err != nil {
-			log.Printf("paper trading couldn't write the account in its new form; it is read again at the next start: %v", err)
-		}
-	}
 	if e.bad == nil {
 		since := checkedTo(e.acct)
 		e.resync(func(s *sub) { s.missed = since })
+		if migrated {
+			// An account from before currencies: written at once in its new form, its money unchanged. It is
+			// written after the subscriptions are made, so that its checkedTo stays the time since which the
+			// bars are still to be checked, and a stop the price went through while the app was closed fills.
+			if work := e.acct.Clone(); e.write(work) == nil {
+				e.acct = work
+			} else {
+				log.Print("paper trading couldn't write the account in its new form; it is read again at the next start")
+			}
+		}
 		e.refreshRates()
 	}
 	return e
@@ -164,30 +179,33 @@ func NewWith(st *state.Store, o Options) *Engine {
 func migrate(a *paper.Account, raw []byte, terms func(string) paper.Terms) bool {
 	var keys map[string]json.RawMessage
 	json.Unmarshal(raw, &keys)
-	_, hasBalance := keys["balance"]
-	changed := !hasBalance || a.Currency == ""
+	if _, hasBalance := keys["balance"]; hasBalance {
+		return false // in this form already: "" is the account's currency, and its positions have their terms
+	}
 	if a.Currency == "" {
 		a.Currency = paper.AccountCurrency
 	}
-	if terms == nil {
-		return changed
-	}
+	// A position opened before keeps the terms it was opened on until it is closed: 1x and a point value of
+	// 1. Only the currency its prices are in, a fact of its symbol, is written to it.
 	for sym, p := range a.Positions {
-		if p.Currency != "" || p.Qty == 0 {
+		if terms == nil || p.Currency != "" || p.Qty == 0 {
 			continue
 		}
-		t := terms(sym)
-		p.Currency = t.Currency
-		if t.Leverage > 0 && t.Leverage != 1 {
-			p.Leverage = t.Leverage
+		if c := terms(sym).Currency; c != "" && c != paper.AccountCurrency {
+			p.Currency = c
+			a.Positions[sym] = p
 		}
-		if t.PointValue > 0 && t.PointValue != 1 {
-			p.PointValue = t.PointValue
-		}
-		a.Positions[sym] = p
-		changed = true
 	}
-	return changed
+	return true
+}
+
+// marks is what the account values a position at for its buying power: the stream's last price of its
+// symbol, its average price without one. It is called with mu held, from a change of the account.
+func (e *Engine) marks(symbol string, _ float64) (float64, bool) {
+	if s := e.subs[symbol]; s != nil && s.price > 0 {
+		return s.price, true
+	}
+	return 0, false
 }
 
 func (e *Engine) now() time.Time {
@@ -236,7 +254,7 @@ func (e *Engine) OnChange(fn func(paper.Account, []paper.Execution)) (stop func(
 func (e *Engine) Account() paper.Account {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return *e.acct.Clone()
+	return e.copyOut()
 }
 
 // symbols is what the engine follows: the symbols of the working orders that it fills, and of the positions.
@@ -434,7 +452,7 @@ func (e *Engine) refreshRates() {
 	}
 	now := e.now().UnixMilli()
 	for _, c := range e.acct.Currencies() {
-		if r, ok := e.acct.Rates[c]; e.rating[c] || ok && now-r.Time < rateIdle.Milliseconds() {
+		if r, ok := e.acct.Rates[c]; e.rating[c] || now < e.rateRetry[c] || ok && now-r.Time < rateIdle.Milliseconds() {
 			continue
 		}
 		e.rating[c] = true
@@ -443,7 +461,16 @@ func (e *Engine) refreshRates() {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			delete(e.rating, c)
-			if err != nil || e.stopped || e.bad != nil {
+			if err != nil {
+				// Asked again after rateRetryFirst, then twice as long each time, at most rateIdle.
+				e.rateFails[c]++
+				wait := min(rateRetryFirst<<min(e.rateFails[c]-1, 10), rateIdle)
+				e.rateRetry[c] = e.now().UnixMilli() + wait.Milliseconds()
+				return
+			}
+			delete(e.rateFails, c)
+			delete(e.rateRetry, c)
+			if e.stopped || e.bad != nil {
 				return
 			}
 			work := e.acct.Clone()
@@ -462,7 +489,16 @@ func (e *Engine) loadRate(currency string) (paper.Rate, error) {
 	defer cancel()
 	r, err := e.opts.Rate(providers.WithPriority(ctx, providers.PriorityLive), currency)
 	if err != nil {
-		log.Printf("paper trading couldn't get a rate for %s: %v", currency, err)
+		e.mu.Lock()
+		now := e.now().UnixMilli()
+		say := now-e.rateLogged[currency] >= rateLogEvery.Milliseconds()
+		if say {
+			e.rateLogged[currency] = now
+		}
+		e.mu.Unlock()
+		if say {
+			log.Printf("paper trading couldn't get a rate for %s (said at most once in %v): %v", currency, rateLogEvery, err)
+		}
 		return r, err
 	}
 	if !(r.Rate > 0) {
@@ -530,7 +566,7 @@ func (e *Engine) announce(ex []paper.Execution) {
 		}
 	}
 	for _, fn := range e.watchers {
-		fn(*e.acct.Clone(), slices.Clone(ex))
+		fn(e.copyOut(), slices.Clone(ex))
 	}
 }
 
@@ -597,27 +633,27 @@ func (e *Engine) change(fn func(a *paper.Account, at int64) ([]paper.Execution, 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped {
-		return *e.acct.Clone(), ErrStopped
+		return e.copyOut(), ErrStopped
 	}
 	if e.bad != nil {
-		return *e.acct.Clone(), e.bad
+		return e.copyOut(), e.bad
 	}
 	work := e.acct.Clone()
 	before, _ := json.Marshal(work)
 	ex, err := fn(work, e.now().UnixMilli())
 	if err != nil {
-		return *e.acct.Clone(), err
+		return e.copyOut(), err
 	}
 	if after, _ := json.Marshal(work); string(after) == string(before) {
-		return *e.acct.Clone(), nil // a retry, or nothing to do: nothing to write
+		return e.copyOut(), nil // a retry, or nothing to do: nothing to write
 	}
 	if err := e.write(work); err != nil {
-		return *e.acct.Clone(), fmt.Errorf("couldn't save the paper account, so nothing changed: %w", err)
+		return e.copyOut(), fmt.Errorf("couldn't save the paper account, so nothing changed: %w", err)
 	}
 	e.acct = work
 	e.announce(ex)
 	e.resync(nil)
-	return *e.acct.Clone(), nil
+	return e.copyOut(), nil
 }
 
 // Place places an order: a market order at the last price, the others to wait for theirs.
@@ -720,4 +756,12 @@ func (e *Engine) Stop() {
 		s.cancel()
 		delete(e.subs, sym)
 	}
+}
+
+// copyOut is a copy of the account to hand out: without the engine's marks, which read its subscriptions
+// under mu.
+func (e *Engine) copyOut() paper.Account {
+	c := e.acct.Clone()
+	c.Marks = nil
+	return *c
 }
