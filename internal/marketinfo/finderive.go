@@ -312,6 +312,13 @@ func finSummable(r market.StatementRow) bool {
 	if strings.Contains(unit, "share") || strings.Contains(unit, "/") || unit == "pure" || unit == "%" {
 		return false
 	}
+	// The cash a period ends with, as us-gaap names it (CashCashEquivalentsRestrictedCashAndRestrictedCash
+	// Equivalents, CashAndCashEquivalentsAtCarryingValue), is a balance; the change in it and the effect of
+	// exchange rates on it are flows.
+	if strings.Contains(words, " cash ") && strings.Contains(words, " equivalents ") &&
+		!strings.Contains(words, " increase ") && !strings.Contains(words, " decrease ") && !strings.Contains(words, " effect ") {
+		return false
+	}
 	// Whole words, so that "operations" and "separation" aren't a ratio.
 	for _, w := range []string{"shares", "outstanding", "per share", "ratio", "margin", "end of period", "beginning of period",
 		"end of year", "beginning of year"} {

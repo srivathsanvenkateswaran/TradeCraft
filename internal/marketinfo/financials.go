@@ -350,7 +350,7 @@ func GetFinancials(ctx context.Context, symbol, frequency string) (*Financials, 
 			*t.dst = tbl
 		}
 		if out.Income == nil && len(stats) == 0 && refused {
-			return nil, statusError(502, "Nasdaq didn't send "+sym.Ticker+"'s financials.")
+			return nil, finRefusedError(sym.Ticker)
 		}
 		if out.Income == nil && len(stats) == 0 {
 			return nil, statusError(404, "Nasdaq has no financials for "+sym.Ticker+" (ETFs and funds don't file them).")
@@ -363,9 +363,18 @@ func GetFinancials(ctx context.Context, symbol, frequency string) (*Financials, 
 		return out, nil
 	})
 	if errors.Is(err, errFinRefused) {
+		if out == nil {
+			// One who joined the refused ask gets the error alone (httpx.Cached passes no value with an error).
+			return nil, finRefusedError(sym.Ticker)
+		}
 		return out, nil
 	}
 	return out, err
+}
+
+// finRefusedError is what a refusal of ticker's statements says.
+func finRefusedError(ticker string) error {
+	return statusError(502, "Nasdaq didn't send "+ticker+"'s financials.")
 }
 
 // errFinRefused marks Nasdaq's answer without the statements it failed to send, so that the cache doesn't keep it.

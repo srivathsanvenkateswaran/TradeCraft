@@ -377,6 +377,10 @@ func TestFinSummableWords(t *testing.T) {
 		{row("us-gaap_CashCashEquivalentsAtEndOfPeriod", "Cash", "usd"), false},
 		{row("cash_at_beginning_of_period", "Cash at beginning of period", "USD"), false},
 		{row("dividends_per_share", "Dividends per share", "USD"), false},
+		{row("us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash, cash equivalents and restricted cash", "usd"), false},
+		{row("us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect", "Increase in cash", "usd"), true},
+		{row("us-gaap_EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Effect of exchange rates on cash", "usd"), true},
+		{row("net_cash_flow", "Net Cash Flow", "USD"), true},
 	} {
 		if got := finSummable(c.r); got != c.want {
 			t.Errorf("%s (%s): %v", c.r.Metric.ID, c.r.Metric.Name, got)

@@ -443,6 +443,9 @@ func statementSources(sym providers.Symbol, period string) map[string]func(conte
 				// Nasdaq sometimes refuses the first ask after a while without one, and answers the next. A fund,
 				// whose statements come back empty, isn't asked again.
 				f, err = GetFinancials(ctx, sym.ID, nasdaqFreq)
+				if err == nil && f != nil && f.refused {
+					return nil, finRefusedError(t) // refused again: not a fund without statements
+				}
 			}
 			if err != nil || f == nil {
 				return nil, err

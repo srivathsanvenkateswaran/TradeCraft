@@ -5,6 +5,7 @@ package marketinfo_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -55,7 +56,8 @@ func both(a, b testKeys) testKeys {
 type route struct {
 	host, path, query, file string
 	status                  int
-	times                   int // how many requests it answers before the routes after it do; 0: all
+	times                   int           // how many requests it answers before the routes after it do; 0: all
+	hold                    chan struct{} // the answer waits until it is closed; nil: none
 }
 
 // fakeNet answers the upstream hosts of a test from its routes; whatever else it is asked answers 404. It counts
@@ -94,6 +96,9 @@ func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 				if spent {
 					continue
 				}
+			}
+			if rt.hold != nil {
+				<-rt.hold
 			}
 			if rt.status != 0 {
 				return status(r, rt.status, `{"error":"made up"}`), nil
@@ -510,6 +515,47 @@ func TestNasdaqStatementsAskedAgain(t *testing.T) {
 	l.Financials(context.Background(), "US:AAPL", "FY")
 	if a := net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1"); len(a) != 1 {
 		t.Errorf("a fund's statements asked %d times", len(a))
+	}
+}
+
+// One who asks while a refused ask is under way gets its error, not nothing: no "funds don't file them" for
+// AAPL, and no 200 with null for today's browser version. Refused again on the second ask, the statements'
+// source says Nasdaq didn't send them.
+func TestARefusalShared(t *testing.T) {
+	l, net := localWith(t, nil, "nasdaq summary")
+	hold := make(chan struct{})
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, hold: hold}}, net.routes...)
+	type answer struct {
+		f   *marketinfo.Financials
+		err error
+	}
+	first, second := make(chan answer, 1), make(chan answer, 1)
+	ask := func(to chan answer) {
+		f, err := marketinfo.GetFinancials(context.Background(), "US:AAPL", "annual")
+		to <- answer{f, err}
+	}
+	go ask(first)
+	for i := 0; i < 2000 && len(net.askedOf("api.nasdaq.com/api/company/AAPL/financials")) == 0; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	go ask(second)
+	time.Sleep(50 * time.Millisecond) // the second waits on the first's ask
+	close(hold)
+	a, b := <-first, <-second
+	if a.err != nil || a.f == nil || a.f.Income != nil || len(a.f.Stats) == 0 {
+		t.Errorf("the first: %+v, %v", a.f, a.err)
+	}
+	var he *httpx.Error
+	if b.f != nil || !errors.As(b.err, &he) || he.Status != 502 {
+		t.Errorf("the one who joined: %+v, %v", b.f, b.err)
+	}
+	if n := len(net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1")); n != 1 {
+		t.Errorf("asked %d times: the second didn't join", n)
+	}
+	// Through the chain, refused twice: Nasdaq's refusal, not a fund's lack.
+	f, err := l.Financials(context.Background(), "US:AAPL", "FY")
+	if err != nil || f.Missing == nil || !strings.Contains(f.Missing.Why, "didn't send AAPL's financials") {
+		t.Errorf("refused twice: %+v, %v", f.Missing, err)
 	}
 }
 
