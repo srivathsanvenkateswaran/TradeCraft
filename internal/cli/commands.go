@@ -666,6 +666,8 @@ func readInput(e *env, file string) ([]byte, error) {
 
 type statsView struct {
 	NetProfitPct    *float64 `json:"netProfitPct"`
+	OpenPnL         *float64 `json:"openPnl"`
+	TotalPnLPct     *float64 `json:"totalPnlPct"`
 	BuyHoldPct      *float64 `json:"buyHoldPct"`
 	CagrPct         *float64 `json:"cagrPct"`
 	TotalTrades     int      `json:"totalTrades"`
@@ -731,6 +733,9 @@ func runBacktest(e *env, a args) error {
 	fmt.Fprintf(e.out, "%s %v from %s: %d bars, %s to %s\n\n", s.Symbol, s.Tf, s.Provider, s.Bars, s.From, s.To)
 	t := newTable(e.out)
 	t.row("Net profit", fmtPctP(st.NetProfitPct), "buy and hold "+fmtPctP(st.BuyHoldPct))
+	if s.OpenTrade != nil {
+		t.row("Open P&L", fmtNumP(st.OpenPnL), "total P&L "+fmtPctP(st.TotalPnLPct))
+	}
 	t.row("CAGR", fmtPctP(st.CagrPct))
 	t.row("Max drawdown", fmtPctU(st.MaxDrawdownPct))
 	t.row("Trades", strconv.Itoa(st.TotalTrades), "win rate "+fmtPctU(st.WinRatePct))
@@ -766,6 +771,12 @@ func runBacktest(e *env, a args) error {
 		for _, tr := range s.Trades {
 			t.row("  "+tr.Side, tr.Entry, tr.Exit, fmtNumP(tr.EntryPrice), fmtNumP(tr.ExitPrice), fmtPctP(tr.PnLPct), strconv.Itoa(tr.Bars), tr.ExitReason)
 		}
+		t.flush()
+	}
+	if tr := s.OpenTrade; tr != nil {
+		fmt.Fprintln(e.out, "\nOpen trade, valued at the last close:")
+		t := newTable(e.out)
+		t.row("  "+tr.Side, tr.Entry, tr.Exit, fmtNumP(tr.EntryPrice), fmtNumP(tr.ExitPrice), fmtPctP(tr.PnLPct), strconv.Itoa(tr.Bars), tr.ExitReason)
 		t.flush()
 	}
 	fmt.Fprintln(e.out, "\nA backtest shows how rules did on past prices. It doesn't tell you whether the result was luck.")

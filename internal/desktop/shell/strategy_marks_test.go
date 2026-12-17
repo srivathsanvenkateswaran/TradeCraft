@@ -11,20 +11,22 @@ import (
 	"tradecraft/internal/state"
 )
 
-// A long trade is an arrow up under its entry's bar labelled Long and an arrow down over its exit's bar with
-// the exit's reason, joined as a pair; a short trade is the other way round.
+// A long trade is an arrow up under its entry's bar labelled with the entry's name and an arrow down over its
+// exit's bar with the exit's reason, joined as a pair; a short trade is the other way round. A position open
+// at the end has its entry's arrow alone.
 func TestEntriesAndExitsAsMarks(t *testing.T) {
 	r := &backtest.Result{Trades: []backtest.Trade{
-		{Side: "long", EntryTime: 100, ExitTime: 500, EntryPrice: 10, ExitPrice: 12, PnL: 20, PnLPct: 20, EntryReason: "Long entry", ExitReason: "Exit long"},
-		{Side: "short", EntryTime: 700, ExitTime: 900, EntryPrice: 12, ExitPrice: 13, PnL: -8, PnLPct: -8.3, EntryReason: "Short entry", ExitReason: "Stop loss"},
-	}}
+		{Side: "long", EntryTime: 100, ExitTime: 500, EntryPrice: 10, ExitPrice: 12, PnL: 20, PnLPct: 20, EntryReason: "Long", ExitReason: "Exit long"},
+		{Side: "short", EntryTime: 700, ExitTime: 900, EntryPrice: 12, ExitPrice: 13, PnL: -8, PnLPct: -8.3, EntryReason: "RsiSE", ExitReason: "Stop loss"},
+	}, Open: &backtest.Trade{Side: "long", EntryTime: 1000, ExitTime: 1200, EntryPrice: 11, ExitPrice: 12, PnL: 9, EntryReason: "RsiLE"}}
 	got := tradeMarks(r, "Golden cross")
 	blue, orange, up, down := theme.Hex("#2962ff"), theme.Hex("#ff6d00"), theme.Hex("#089981"), theme.Hex("#f23645")
 	want := []chart.TradeMark{
 		{Time: 100, Price: 10, Up: true, Label: "Long", Color: blue, Pair: 1},
 		{Time: 500, Price: 12, Up: false, Label: "Exit long", Color: up, Pair: 1},
-		{Time: 700, Price: 12, Up: false, Label: "Short", Color: orange, Pair: 2},
+		{Time: 700, Price: 12, Up: false, Label: "RsiSE", Color: orange, Pair: 2},
 		{Time: 900, Price: 13, Up: true, Label: "Stop loss", Color: down, Pair: 2},
+		{Time: 1000, Price: 11, Up: true, Label: "RsiLE", Color: blue}, // open at the end: its entry alone
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%d marks, want %d: %+v", len(got), len(want), got)
@@ -45,7 +47,7 @@ func TestAHiddenStrategyDrawsNoMarks(t *testing.T) {
 	ts := strategyShell(t, strategyPane("EMA cross (9/21)", exampleJSON(t, "EMA cross (9/21)")), withBars(wavyBars(400, testStart.Add(-30*time.Minute))))
 	owner := "strategy:EMA cross (9/21)"
 	run := ts.slot.strat.run
-	if n := len(ts.chart.TradeMarks(owner)); n == 0 || n != 2*len(run.Result.Trades) {
+	if n := len(ts.chart.TradeMarks(owner)); n == 0 || n != marksOf(run.Result) {
 		t.Fatalf("the chart has %d marks for %d trades", n, len(run.Result.Trades))
 	}
 	ts.toggleIndicator("s1")
@@ -60,7 +62,7 @@ func TestAHiddenStrategyDrawsNoMarks(t *testing.T) {
 	ts.toggleIndicator("s1")
 	waitForStudies(t, ts)
 	waitForStrategy(t, ts)
-	if n := len(ts.chart.TradeMarks(owner)); n != 2*len(run.Result.Trades) {
+	if n := len(ts.chart.TradeMarks(owner)); n != marksOf(run.Result) {
 		t.Errorf("shown again, the strategy has %d marks", n)
 	}
 	// Its Style's switch: the same rules with marks off.
@@ -92,7 +94,7 @@ func TestReplacingAStrategyReplacesItsMarks(t *testing.T) {
 		t.Errorf("the replaced strategy still has %d marks", n)
 	}
 	run := ts.slot.strat.run
-	if run == nil || run.Name != "RSI mean reversion (30/55)" || len(ts.chart.TradeMarks("strategy:RSI mean reversion (30/55)")) != 2*len(run.Result.Trades) || len(run.Result.Trades) == 0 {
+	if run == nil || run.Name != "RSI mean reversion (30/55)" || len(ts.chart.TradeMarks("strategy:RSI mean reversion (30/55)")) != marksOf(run.Result) || len(run.Result.Trades) == 0 {
 		t.Fatalf("the new strategy's report is %+v", run)
 	}
 	ts.removeIndicator(*strategyStudies(ts)[0].UID)
@@ -130,7 +132,16 @@ func TestAnotherSymbolDropsTheReportAtOnce(t *testing.T) {
 	close(gate)
 	strategyGate = nil
 	waitForStrategy(t, ts)
-	if run := ts.slot.strat.run; run == nil || run.Symbol != "B:TWO" || len(run.Bars) != 350 || len(ts.chart.TradeMarks(owner)) != 2*len(run.Result.Trades) {
+	if run := ts.slot.strat.run; run == nil || run.Symbol != "B:TWO" || len(run.Bars) != 350 || len(ts.chart.TradeMarks(owner)) != marksOf(run.Result) {
 		t.Errorf("the new symbol's report is %+v", run)
 	}
+}
+
+// marksOf is how many marks a report has on the chart: two for each trade and one for an open one.
+func marksOf(r *backtest.Result) int {
+	n := 2 * len(r.Trades)
+	if r.Open != nil {
+		n++
+	}
+	return n
 }

@@ -34,7 +34,7 @@ func TestTheShellsRunIsTheServers(t *testing.T) {
 	cases["Magnified"] = `{"indicators":{"fast":{"id":"ema","params":{"length":5}},"slow":{"id":"ema","params":{"length":20}}},` +
 		`"entryLong":[{"left":"fast","op":"crossesAbove","right":"slow"}],"exitLong":[{"left":"fast","op":"crossesBelow","right":"slow"}],` +
 		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"exitShort":[{"left":"fast","op":"crossesAbove","right":"slow"}],` +
-		`"stopLossPct":4,"takeProfitPct":9,"intrabar":"magnifier","feePct":0.2,"positionPct":50}`
+		`"stopLossPct":4,"takeProfitPct":9,"intrabar":"magnifier","feePct":0.2,"positionPct":50,"settingsVersion":2}`
 	for name, params := range cases {
 		t.Run(name, func(t *testing.T) {
 			pane := strings.Replace(strategyPane(name, params), `"tf":"1h"`, `"tf":"1D"`, 1)

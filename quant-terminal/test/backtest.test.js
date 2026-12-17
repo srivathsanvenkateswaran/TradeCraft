@@ -6,7 +6,7 @@ import { backtest, EXAMPLE_STRATEGIES, tradesCsv, magnifierTf } from '../public/
 const bars = JSON.parse(readFileSync(new URL('./fixtures/btc-1d.json', import.meta.url), 'utf8'));
 
 test('fills on the next bar open, never the signal bar', () => {
-  const r = backtest(bars, EXAMPLE_STRATEGIES['EMA cross (9/21)']);
+  const r = backtest(bars, { ...EXAMPLE_STRATEGIES['EMA cross (9/21)'], slippagePct: 0.05 });
   assert.ok(r.trades.length > 5);
   for (const t of r.trades) {
     const i = bars.findIndex((b) => b.time === t.entryTime);
@@ -94,7 +94,8 @@ test('maxBarsInTrade closes a trade after that many bars unless an exit fires fi
   const early = backtest(b, { ...s, exitLong: [{ left: 'close', op: '>=', right: 103 }] }).trades[0];
   assert.equal(early.exitReason, 'Exit long');
   assert.ok(early.bars < 5);
-  assert.ok(backtest(b, { ...s, maxBarsInTrade: 0 }).trades.length === 1, '0 turns it off');
+  const off = backtest(b, { ...s, maxBarsInTrade: 0 });
+  assert.ok(off.trades.length === 0 && off.openTrade, '0 turns it off: the position is still open');
 });
 
 // @mats8038: real tick and spread simulation.
@@ -112,7 +113,8 @@ test('the spread fills buys at the ask and sells at the bid', () => {
 test("a long's stop triggers on the bid, so the spread can set it off when the mid doesn't", () => {
   const b = [day(0, 100, 100, 100, 100), day(1, 100, 100, 98.15, 99), day(2, 99, 99, 99, 99)];
   const s = { ...noCosts, stopLossPct: 2, entryLong: [{ left: 'close', op: '>', right: 0 }] };
-  assert.equal(backtest(b, s).trades[0].exitReason, 'End of data');
+  const mid = backtest(b, s);
+  assert.ok(mid.trades.length === 0 && mid.openTrade, 'the position is still open');
   assert.equal(backtest(b, { ...s, spreadPct: 0.2 }).trades[0].exitReason, 'Stop'); // bid 98.05 < stop 98.098
 });
 

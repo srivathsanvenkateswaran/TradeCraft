@@ -4,7 +4,7 @@
 //   - probability of backtest overfitting (PBO) by combinatorially symmetric cross-validation
 //   - probabilistic and deflated Sharpe ratio (Bailey & Lopez de Prado), for skew, fat tails and
 //     the number of versions tried
-//   - cost stress: double the fees, triple the slippage (at least 0.05% a side, so zero isn't left at zero)
+//   - cost stress: double the commission (at least 0.1%) and triple the slippage (at least 0.05% a side), so zero isn't left at zero
 //   - Monte Carlo: reshuffle the trades thousands of times to see the spread of outcomes
 //   - parameter robustness: do nearby settings hold up, or is it one lucky number?
 // Each variant's returns come from one full backtest: signals only use past bars, so a variant's
@@ -347,12 +347,15 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, ste
     });
 
   // costs
-  const stressSlip = Math.max((strategy.slippagePct ?? 0.05) * 3, 0.05);
+  // Double the commission and triple the slippage, each at least a floor, so that a strategy without costs
+  // (TradingView's defaults) is still stressed.
+  const stressFee = Math.max((strategy.feePct ?? 0) * 2, 0.1);
+  const stressSlip = Math.max((strategy.slippagePct ?? 0) * 3, 0.05);
   const stressed = backtest(
     bars,
     {
       ...strategy,
-      feePct: (strategy.feePct ?? 0.1) * 2,
+      feePct: stressFee,
       slippagePct: stressSlip,
       spreadPct: (strategy.spreadPct ?? 0) * 2,
     },
@@ -361,7 +364,7 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, ste
   gates.push({
     key: "cost",
     label: "Cost stress",
-    value: `${stressed.stats.netProfitPct >= 0 ? "+" : ""}${stressed.stats.netProfitPct}% with double fees and ${+stressSlip.toFixed(3)}% slippage a side${strategy.spreadPct ? " and double the spread" : ""} (needs above 0)`,
+    value: `${stressed.stats.netProfitPct >= 0 ? "+" : ""}${stressed.stats.netProfitPct}% with ${+stressFee.toFixed(3)}% commission and ${+stressSlip.toFixed(3)}% slippage a side${strategy.spreadPct ? " and double the spread" : ""} (needs above 0)`,
     pass: stressed.stats.netProfitPct > 0,
   });
 
