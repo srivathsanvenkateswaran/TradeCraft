@@ -268,3 +268,35 @@ func TestTheDataWindowsLengths(t *testing.T) {
 		t.Errorf("the volume's value is %d under the series' last row, want %d", vol-last, 23+26+36)
 	}
 }
+
+// On an intraday chart Last day change is the quote's, the one the title has: the day's change, not the
+// bar's. Without a quote the row isn't there.
+func TestLastDayChangeIsTheQuotes(t *testing.T) {
+	ts := dataWinXShell(t, treeXState())
+	sym := ts.shown.Symbol
+	if slices.Contains(dataWinXNames(ts.dataWinXRows()), "Last day change") {
+		t.Fatal("an hourly chart without a quote has a Last day change")
+	}
+	for pct, want := range map[float64]struct {
+		text string
+		up   bool
+	}{25: {"+25" + fmtNum(0, ts.chart.Decimals())[1:] + " (+25.00%)", true}, -20: {"−20" + fmtNum(0, ts.chart.Decimals())[1:] + " (−20.00%)", false}} {
+		price := 100 * (1 + pct/100) // from a close of 100 the day before
+		ts.titleQuote.quotes = map[string]*wlQuote{sym: newWlQuote(sym, Quote{Price: price, ChangePct: pct}, nil)}
+		rows, _, _ := ts.dataRows(nil)
+		i := slices.IndexFunc(rows, func(r windowRow) bool { return r.name == "Last day change" })
+		if i < 0 {
+			t.Fatalf("with a quote of %v %% there is no Last day change", pct)
+		}
+		col := ts.th.Down
+		if want.up {
+			col = ts.th.Up
+		}
+		if rows[i].value != want.text || rows[i].col != col {
+			t.Errorf("a quote of %v at %v %% reads %q in %v, want %q in %v", price, pct, rows[i].value, rows[i].col, want.text, col)
+		}
+		if rows[i-1].name != "Vol" || rows[i+1].name != "Vol" || !rows[i+1].head {
+			t.Errorf("it is between %q and %q, want after Vol and last of the series' part", rows[i-1].name, rows[i+1].name)
+		}
+	}
+}

@@ -134,9 +134,12 @@ func (s *Shell) awdDayChange() (text string, col color.NRGBA, ok bool) {
 	conv := scale.Conv{Fixed: true, Decimals: c.Decimals()}
 	prev, cur := math.NaN(), math.NaN()
 	if !s.replaying(s.slot) {
-		q := s.watchlist.quotes[s.shown.Symbol]
-		if q == nil {
-			q = s.titleQuote.quotes[s.shown.Symbol]
+		// The quote the title has (quoteForTitle): the watchlist's while the panel has a row of the symbol,
+		// and otherwise the one that is asked for the title.
+		sym := s.shown.Symbol
+		q := s.titleQuote.quotes[sym]
+		if s.watchShown() && slices.Contains(s.watchlist.syms, sym) {
+			q = s.watchlist.quotes[sym]
 		}
 		if q != nil && !math.IsNaN(q.change) && q.price != 0 {
 			prev, cur = q.price-q.change, q.price
