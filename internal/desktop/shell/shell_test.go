@@ -91,6 +91,8 @@ type fakeData struct {
 	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)
 	// short and limited are what Candles says of older bars (series.Chart.Short and Limited).
 	short, limited bool
+	// shortIf, when set, says for each request whether it is short too.
+	shortIf func(limit int) bool
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
@@ -201,6 +203,9 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
 	blocked, err, bars, provider, answer, short, limited := f.blocked, f.err, f.bars, f.provider, f.answer, f.short, f.limited
+	if f.shortIf != nil {
+		short = short || f.shortIf(limit)
+	}
 	if provider == "" {
 		provider = "Test"
 	}

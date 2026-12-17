@@ -86,9 +86,11 @@ type slot struct {
 	// histLimited whether the latest one's source has older bars it doesn't join to them.
 	histTries   int
 	histLimited bool
-	timeAt      *int64
-	timeKey     loadKey // what the chart asked for when timeAt came: another load drops it
-	timeLinked  bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
+	histKey     loadKey // what the load that histTries count for asked
+
+	timeAt     *int64
+	timeKey    loadKey // what the chart asked for when timeAt came: another load drops it
+	timeLinked bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
 	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
 	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
 	// source has.

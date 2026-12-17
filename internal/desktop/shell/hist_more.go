@@ -33,6 +33,9 @@ const (
 // aren't joined, which asking again soon won't bring). A load that isn't short starts the waits again.
 func (s *Shell) histLoaded(short, limited bool) {
 	s.histShort, s.histLimited = short, limited
+	if s.histKey != s.asked {
+		s.histKey, s.histTries = s.asked, 0 // another symbol or interval: its waits start anew
+	}
 	if !short {
 		s.histTries = 0
 		return
@@ -58,12 +61,13 @@ const histShortNote = "Older history didn't load, so this ran on less of it"
 
 // histDeeper loads the chart the shell works on again with n bars, in place of the bars on screen and without
 // moving the view (optsKeepView). The range tab that is marked stays marked, as the view stays: the load only
-// adds older bars. The live feed starts again with the bars, as after any load.
+// adds older bars. All doesn't: the view no longer has all of them. The live feed starts again with the bars,
+// as after any load.
 func (s *Shell) histDeeper(n int) {
 	active := s.ranges.active
 	s.load(s.shown.Symbol, s.shown.TF, n)
 	s.opts.keep, s.opts.keepOn = s.asked, true
-	if s.slot == s.cur() {
+	if s.slot == s.cur() && active != nil && active.From(s.cfg.Now()) != (time.Time{}) {
 		s.ranges.active = active
 	}
 }
@@ -87,8 +91,16 @@ func (s *Shell) histMayLoad() bool {
 }
 
 // histScrollBack loads older bars when the user has scrolled the chart back to its first bar. A view that the
-// app moved there (a load, a range tab) doesn't: it loaded what it needs itself.
+// app moved there (a load, a range tab) doesn't: it loaded what it needs itself. A chart whose load came short
+// is loaded again, as many bars, once its wait is over; one with a strategy is the strategy's to load
+// (histForStrategy), with its whole history.
 func (s *Shell) histScrollBack() {
+	if s.histShort && s.histMayLoad() {
+		if _, has := s.strategyStudy(); !has {
+			s.histDeeper(s.askedBars)
+			return
+		}
+	}
 	m := s.chart.ViewMoves()
 	if m == s.histMoves || !s.histMayLoad() {
 		return // a move while a load comes is looked at once it has come

@@ -110,7 +110,9 @@ func (d barsData) Candles(ctx context.Context, symbol, tf string, limit int) (se
 	if err != nil || !o.adj {
 		return ch, err
 	}
-	ch.Candles, err = d.s.adjusted(ctx, symbol, tf, ch.Candles)
+	var short bool
+	ch.Candles, short, err = d.s.adjusted(ctx, symbol, tf, ch.Candles)
+	ch.Short = ch.Short || short
 	return ch, err
 }
 
@@ -123,7 +125,9 @@ func (d barsData) CandlesBefore(ctx context.Context, symbol, tf string, end int6
 	if err != nil || !o.adj {
 		return ch, err
 	}
-	ch.Candles, err = d.s.adjusted(ctx, symbol, tf, ch.Candles)
+	var short bool
+	ch.Candles, short, err = d.s.adjusted(ctx, symbol, tf, ch.Candles)
+	ch.Short = ch.Short || short
 	return ch, err
 }
 

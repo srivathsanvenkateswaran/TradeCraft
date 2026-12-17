@@ -493,3 +493,62 @@ func TestAShortChartIsNotCached(t *testing.T) {
 		t.Fatalf("the second chart: %d bars, short %v, %v; want 3,000 from Yahoo back", len(ch.Candles), ch.Short, err)
 	}
 }
+
+// A refusal of Yahoo's whole service (401, 403) isn't Yahoo saying it hasn't the symbol: the chart is short,
+// to be asked again, not limited. Yahoo's 404 and its 400 with no data are.
+func TestOnlyYahoosNoDataIsLimited(t *testing.T) {
+	for _, c := range []struct {
+		code    int
+		body    string
+		limited bool
+	}{
+		{401, "Unauthorized", false},
+		{403, "Forbidden", false},
+		{429, "Too Many Requests", false},
+		{404, `{"chart":{"error":{"description":"No data found, symbol may be delisted"}}}`, true},
+		{400, `{"chart":{"error":{"description":"No data found for this date range"}}}`, true},
+		{400, `{"chart":{"error":{"description":"Invalid input"}}}`, false},
+	} {
+		resetState()
+		net := newOlderNet(t)
+		h := net.handle(t)
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "query1.finance.yahoo.com" {
+				return status(r, c.code, c.body), nil
+			}
+			return h(r)
+		})
+		ch := aaplChart(t, context.Background(), "1D", 3000)
+		if ch.Limited != c.limited || ch.Short == c.limited || len(ch.Candles) != 2512 {
+			t.Errorf("%d %s: limited %v, short %v, %d bars", c.code, c.body, ch.Limited, ch.Short, len(ch.Candles))
+		}
+	}
+	yahooDownUntil.Store(0)
+}
+
+// Yahoo's fresh answer has no day before Nasdaq's first: nothing to join and nothing limited, and when its
+// window reached the first trade Nasdaq's first day is the symbol's.
+func TestNoDaysBeforeNasdaqsIsNotLimited(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	h := net.handle(t)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "query1.finance.yahoo.com" {
+			return h(r)
+		}
+		// Yahoo's days start with Nasdaq's first, as for a stock listed then.
+		q := r.URL.Query()
+		q.Set("period1", strconv.FormatInt(nqFirstDay, 10))
+		r2 := r.Clone(r.Context())
+		r2.URL.RawQuery = q.Encode()
+		res := net.yahooWindow(t, r2)
+		var j map[string]any
+		json.NewDecoder(res.Body).Decode(&j)
+		j["chart"].(map[string]any)["result"].([]any)[0].(map[string]any)["meta"].(map[string]any)["firstTradeDate"] = nqFirstDay + 14*3600
+		return jsonResp(r, 200, j), nil
+	})
+	ch := aaplChart(t, context.Background(), "1D", 3000)
+	if len(ch.Candles) != 2512 || ch.Limited || ch.Short || !ch.Reached {
+		t.Fatalf("%d bars, limited %v, short %v, reached %v; want Nasdaq's 2,512, reached", len(ch.Candles), ch.Limited, ch.Short, ch.Reached)
+	}
+}

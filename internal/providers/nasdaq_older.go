@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log"
@@ -84,7 +85,7 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 			markLimited(a.ctx)
 			return nil, false
 		}
-		olderMismatch.Delete(symbol)
+		olderMismatch.CompareAndDelete(symbol, at) // not one that another chart stored since
 	}
 	k := min(nasdaqOlderOverlap, len(daily))
 	// Yahoo's days before end have Nasdaq's first k: its day is stamped at the open, 13:30 or 14:30 UTC, and
@@ -99,10 +100,10 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 			return nil, false
 		}
 		log.Printf("%s: the days before Nasdaq's ten years didn't load from Yahoo: %v", a.s.ID, err)
-		if st := errStatus(err); st >= 400 && st < 500 && st != 429 {
-			return notJoined(a.ctx, symbol) // Yahoo hasn't them: asking again in a minute won't bring them
+		if yahooHasnt(err) {
+			return notJoined(a.ctx, symbol) // asking again in a minute won't bring them
 		}
-		markShort(a.ctx)
+		markShort(a.ctx) // a refusal of the whole service (401, 403, 429) or a fault: they may come later
 		return nil, false
 	}
 	got, err := httpx.Joined(httpx.Shared, key, func() (olderDays, error) {
@@ -123,6 +124,14 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 	})
 	if err != nil {
 		return failed(err)
+	}
+	if i, _ := slices.BinarySearchFunc(fresh.bars, daily[0].Time, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) }); i == 0 {
+		// No day before Nasdaq's first: there is nothing more to join, and when Yahoo's window reached the first
+		// trade, Nasdaq's first day is the symbol's.
+		if fresh.reached {
+			ranOut(a.ctx)
+		}
+		return nil, false
 	}
 	before, ok := joinsAt(fresh, daily[:k])
 	if !ok {
@@ -188,4 +197,15 @@ func forgetStoredDaily(source, symbol string) {
 	} else if err := k.s.ForgetInterval(key); err != nil && !quiet(err) {
 		log.Printf("couldn't forget %s's daily bars of %s: %v", source, symbol, err)
 	}
+}
+
+// yahooHasnt is whether err is Yahoo saying that it hasn't the symbol's days: a 404 ("No data found, symbol
+// may be delisted"), or a 400 whose body says there is no data. Other refusals (401, 403, 429) are of the
+// service, not of the symbol.
+func yahooHasnt(err error) bool {
+	var e *httpx.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	return e.Status == 404 || e.Status == 400 && (bytes.Contains(e.Body, []byte("No data")) || bytes.Contains(e.Body, []byte("Data doesn't exist")))
 }

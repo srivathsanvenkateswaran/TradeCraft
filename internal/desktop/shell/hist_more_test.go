@@ -192,7 +192,7 @@ func TestAShortHistoryIsAskedAgain(t *testing.T) {
 		t.Fatalf("the loads were %+v and loadedAll %v, want one load that isn't all", calls, ts.loadedAll)
 	}
 	// A range tab marked meanwhile stays marked through the retry, whose load only adds older bars.
-	tab := &rangeTab{}
+	tab := &rangeTab{Label: "1Y", From: func(now time.Time) time.Time { return now.AddDate(-1, 0, 0) }}
 	ts.ranges.active, ts.ranges.settle = tab, true // marked as a click marks it: the view it shows is noted at the next layout
 	// Yahoo is back; within the minute nothing is asked, after it the whole history.
 	ts.data.mu.Lock()
@@ -217,27 +217,33 @@ func TestAShortHistoryIsAskedAgain(t *testing.T) {
 	}
 }
 
-// ADJ's ratios worked out from days short of older ones that didn't load (series.Chart.Short) aren't kept:
-// the load that brings the older days works them out again, so the older bars are adjusted for the dividends
-// before Nasdaq's ten years too.
-func TestADJDoesNotKeepRatiosFromAShortLoad(t *testing.T) {
+// ADJ's ratios worked out from days short of older ones that didn't load (series.Chart.Short) make the chart
+// short too, are kept a minute at most, and the chart's retry works them out again: a 3,000-bar daily chart
+// whose 50,000 days for the ratios came short (Nasdaq's ten years) has its bars before them adjusted once the
+// older days come. The pages and loads within the minute don't ask for the days again.
+func TestADJFromShortDaysIsAskedAgain(t *testing.T) {
 	bars := dayBars(20000, 100)
+	ex := len(bars) - 2800 // inside the chart's 3,000 bars, before Nasdaq's 2,512
 	d := &stockData{
 		bars: map[string][]series.Candle{"* 1D": bars},
-		divs: map[string][]market.ChartEvent{"US:OLD": {{Kind: market.DividendEvent, Time: bars[1000].Time + 14*3600 + 1800, Value: 2}}},
+		divs: map[string][]market.ChartEvent{"US:OLD": {{Kind: market.DividendEvent, Time: bars[ex].Time + 14*3600 + 1800, Value: 2}}},
 	}
 	var short atomic.Bool
 	short.Store(true)
+	var now atomic.Int64
+	now.Store(testStart.UnixNano())
 	quiet(t)
-	ts := openTestShellWith(t, `{"settings":{"adjust":true,"bars":20000},"panes":[{"symbol":"US:OLD","tf":"1D"}]}`, &memPrefs{}, image.Pt(1280, 800), 1,
+	ts := openTestShellWith(t, `{"settings":{"adjust":true,"bars":3000},"panes":[{"symbol":"US:OLD","tf":"1D"}]}`, &memPrefs{}, image.Pt(1280, 800), 1,
 		func(f *fakeData, cfg *Config) {
+			cfg.Now = func() time.Time { return time.Unix(0, now.Load()) }
 			f.answer = func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
-				if short.Load() {
-					limit = min(limit, 2512) // Nasdaq's ten years alone
+				if short.Load() && limit > 3000 {
+					limit = 2512 // the days for the ratios: Nasdaq's ten years alone
 				}
 				return d.candles(ctx, symbol, tf, limit)
 			}
-			f.short = true
+			f.shortIf = func(limit int) bool { return short.Load() && limit > 3000 }
+			f.older = d.before
 			cfg.Market = d
 		})
 	waitCompares(t, ts)
@@ -251,25 +257,68 @@ func TestADJDoesNotKeepRatiosFromAShortLoad(t *testing.T) {
 		}
 		return n
 	}
-	if n := len(ts.chart.Data().Bars); n != 2512 || !ts.histShort {
-		t.Fatalf("the short chart has %d bars, short %v", n, ts.histShort)
+	got := ts.chart.Data().Bars
+	if len(got) != 3000 || !ts.histShort {
+		t.Fatalf("the chart has %d bars, short %v; want 3,000, short: its ratios came from short days", len(got), ts.histShort)
 	}
+	first := len(bars) - 3000
+	if !samePrice(got[0].Close, 100) {
+		t.Fatalf("with short ratios the first bar closes at %v, as traded", got[0].Close)
+	}
+	// A page within the minute takes the ratios worked out, without asking for the days again.
 	asked := daysAsked()
-	// The older days come: the ratios are worked out again from them.
-	short.Store(false)
-	ts.data.mu.Lock()
-	ts.data.short = false
-	ts.data.mu.Unlock()
-	f, err := ts.factors(context.Background(), "US:OLD")
-	if err != nil {
+	if _, err := ts.bars().CandlesBefore(context.Background(), "US:OLD", "1D", bars[first].Time, 50); err != nil {
 		t.Fatal(err)
 	}
-	if daysAsked() != asked+1 {
-		t.Fatalf("the days were asked for %d times more, want once: ratios from a short load were kept", daysAsked()-asked)
+	if daysAsked() != asked {
+		t.Fatalf("a page within the minute asked for the days %d times more", daysAsked()-asked)
 	}
-	if k := f.before(floorDay(bars[0].Time)); !samePrice(100*k, 98) {
-		adj := []series.Candle{{Close: 100 * k}}
-		t.Errorf("a bar before the dividend closes at %v after the older days came, want 98", adj[0].Close)
+	// The older days come; after the minute the chart is loaded again, and its bars before the ex-date are
+	// adjusted.
+	short.Store(false)
+	now.Add(int64(61 * time.Second))
+	for range 3 {
+		ts.w.Frame()
+		if ts.loadComing() {
+			waitForLoad(t, ts.Shell, ts.w, ts.data)
+		}
+	}
+	ts.w.Frame()
+	got = ts.chart.Data().Bars
+	if ts.histShort || len(got) != 3000 {
+		t.Fatalf("after the retry: short %v, %d bars", ts.histShort, len(got))
+	}
+	if !samePrice(got[0].Close, 98) || !samePrice(got[ex-first].Close, 100) {
+		t.Errorf("after the retry the first bar closes at %v and the ex-date's at %v, want 98 and 100", got[0].Close, got[ex-first].Close)
+	}
+}
+
+// A new symbol or interval starts the short loads' waits anew, and All isn't left marked by a load that adds
+// older bars, whose view no longer has all of them.
+func TestHistWaitsAreTheChartsOwn(t *testing.T) {
+	quiet(t)
+	ts := openTestShellWith(t, `{"panes":[{"tf":"1D"}],"settings":{"bars":500,"utc":true}}`, &memPrefs{}, image.Pt(1280, 800), 1, histData(stepBars(5000, 24*time.Hour, day0)))
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.histLoaded(true, false)
+	ts.histLoaded(true, false)
+	if ts.histTries != 2 {
+		t.Fatalf("%d tries, want 2", ts.histTries)
+	}
+	ts.Shell.asked.symbol = "US:OTHER"
+	ts.histLoaded(true, false)
+	if ts.histTries != 1 || ts.histRetry != ts.cfg.Now().Add(histRetryAfter) {
+		t.Errorf("another symbol's first short load: %d tries, retry at %v", ts.histTries, ts.histRetry)
+	}
+	ts.Shell.asked.symbol = ts.shown.Symbol
+	for _, tab := range rangeTabs {
+		ts.ranges.active, ts.ranges.settle = &tab, true
+		ts.histDeeper(1000)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.w.Frame()
+		marked := ts.ranges.active != nil
+		if all := tab.Label == "All"; marked == all {
+			t.Errorf("%s: marked %v after a load of older bars", tab.Label, marked)
+		}
 	}
 }
 
