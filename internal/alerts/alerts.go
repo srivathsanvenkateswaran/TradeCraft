@@ -1079,6 +1079,7 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 	var groups []*group
 	byKey := map[string]*group{}
 	now := m.now()
+	keep := map[string]bool{}
 	m.mu.Lock()
 	retired := false
 	for _, a := range m.alerts {
@@ -1115,7 +1116,11 @@ func (m *Manager) evaluateOnce(ctx context.Context) error {
 			}
 			g.alerts, g.lists, g.needs = append(g.alerts, a), append(g.lists, list), append(g.needs, n)
 			g.want = max(g.want, n.Load(now))
+			keep[refKey(a, symbol)] = true
 		}
+	}
+	if m.feed == nil {
+		m.forgetRefs(keep) // with a feed, moved keeps the streams' own
 	}
 	m.mu.Unlock()
 	if m.kept == nil {
@@ -1332,10 +1337,11 @@ func (m *Manager) settle(a *backtest.Object, v verdict, symbol string) error {
 func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string, test func(int) (bool, error)) (fired, err error) {
 	if ticked(a) {
 		list := backtest.Truthy(backtest.Prop(a, "watchlist"))
-		if len(bars) == 0 || !list && !backtest.Truthy(backtest.Prop(a, "active")) {
+		if len(bars) == 0 || !list && !backtest.Truthy(backtest.Prop(a, "active")) || m.feed != nil {
+			// With a feed, the stream checks it price by price: a poll's close would move its price back.
 			return nil, nil
 		}
-		p := m.tickPick(a, list, symbol, backtest.String(backtest.Prop(a, "tf")), bars, m.now(), false)
+		p := m.tickPick(a, list, symbol, backtest.String(backtest.Prop(a, "tf")), "poll", bars, m.now(), false)
 		if p.at < 0 {
 			return nil, nil
 		}
@@ -1399,8 +1405,8 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 	return m.fire(a, bar, backtest.Prop(a, "symbol")), nil
 }
 
-// withinMinute is whether a fired in this clock minute: Every Time's limit.
-func (m *Manager) withinMinute(a *backtest.Object) bool { return sameMinute(a, m.now()) }
+// withinMinute is whether a fired too lately for Every Time or Once Per Minute to fire again (minuteHeld).
+func (m *Manager) withinMinute(a *backtest.Object) bool { return minuteHeld(a, m.now()) }
 
 // Start runs Evaluate every interval (15 s in the app), the first time 2 s from now. A second Start
 // does nothing until Stop.

@@ -320,6 +320,145 @@ func TestAnUpdateChecksOnlyItsSymbolsAlerts(t *testing.T) {
 	}
 }
 
+// A price at the level exactly is on neither side: touching it and going back is no crossing, and going on
+// through it is one.
+func TestTouchingTheLevelIsNoCrossing(t *testing.T) {
+	for _, c := range []struct {
+		op     string
+		prices []float64
+		want   []float64
+	}{
+		{"crossesAbove", []float64{101, 100, 101}, nil},
+		{"crossesBelow", []float64{99, 100, 99.5}, nil},
+		{"crosses", []float64{101, 100, 101, 100, 99}, []float64{99}},
+		{"crossesAbove", []float64{99, 100, 101}, []float64{101}},
+	} {
+		open := 102.0
+		if c.op != "crossesAbove" || c.prices[0] < 100 {
+			open = c.prices[0]
+		}
+		if c.op == "crossesBelow" {
+			open = 98
+		}
+		f, src, now := newFeed(), newBars(minutely(400, end, open)), clock(end+5)
+		m := streamed(t, f, src, now)
+		a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"`+c.op+`","right":100,"trigger":"oncePerMinute"}`)
+		alerts.WaitOpen(m)
+		k := newTicker(t, f, now, "X", "1m", end, open)
+		for i, p := range c.prices {
+			k.at(end+10+int64(i), p)
+		}
+		t.Run(c.op, func(t *testing.T) { wantPrices(t, m, a, c.want...) })
+	}
+	// An alert made with the minute's open at the level waits for the first side.
+	f, src, now := newFeed(), newBars(minutely(400, end, 100)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"once"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 100)
+	k.at(end+10, 99.5)
+	wantPrices(t, m, a)
+	k.at(end+20, 100.5)
+	wantPrices(t, m, a, 100.5)
+}
+
+// A manual check (POST /api/alerts/check) while the stream checks the alert leaves it to the stream: the poll's
+// close isn't written over the price the stream saw.
+func TestAManualCheckLeavesAStreamedAlertAlone(t *testing.T) {
+	f, src, now := newFeed(), newBars(minutely(400, end, 100)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"crosses","right":110,"trigger":"oncePerMinute"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 100)
+	k.at(end+10, 120)
+	now.Store(end + 65)
+	evaluate(t, m) // the source still says 100
+	k.next(end+70, end+60, 120)
+	wantPrices(t, m, a, 120)
+}
+
+// After a gap longer than the bars kept, the last price seen is days old: it isn't compared with the oldest
+// bar, which would fire on a crossing long past.
+func TestALongGapDoesntCompareAnOldPrice(t *testing.T) {
+	f, src, now := newFeed(), newBars(minutely(400, end, 101)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerMinute"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 101)
+	k.at(end+10, 101.5)
+	later := end + 3*24*3600
+	now.Store(later + 5)
+	src.set("X", minutely(400, later, 99))
+	f.send("X", "1m", hub.Update{Gap: true, Bars: []series.Candle{bar(later, 99)}})
+	wantPrices(t, m, a)
+}
+
+// After the app was down longer than the bars reach, the alert starts from the oldest of them, so a crossing
+// still among them fires.
+func TestARestartLongerThanTheBarsStillFires(t *testing.T) {
+	f, src, now := newFeed(), newBars(minutely(400, end, 101)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerMinute"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 101)
+	k.next(end+61, end+60, 101)
+	m.Stop()
+
+	later := end + 1000*60 // 1,000 minutes on: the 400 bars begin after the one it was checked to
+	down := minutely(400, later, 101)
+	down[len(down)-5].Close = 99
+	src.set("X", down)
+	m2 := onFeed(t, newFeed(), src, clock(later+5))
+	alerts.WaitOpen(m2)
+	wantPrices(t, m2, a, 99)
+}
+
+// Bars from another source make the alert start again from the close of its checked bar, not from the other
+// source's last price.
+func TestAnotherSourcesBarsAreNotComparedWithTheLastPrice(t *testing.T) {
+	f, src, now := newFeed(), newBars(minutely(400, end, 101)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerMinute"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 101)
+	k.next(end+61, end+60, 101)
+	k.at(end+70, 101.5)
+	now.Store(end + 80)
+	src.set("X", minutely(400, end+60, 99)) // the other source has the symbol at 99 all along
+	f.send("X", "1m", hub.Update{Poll: true, Source: "other", Bars: []series.Candle{bar(end+60, 99)}})
+	wantPrices(t, m, a)
+}
+
+// Renaming an alert or changing its message doesn't start it again: the price it saw stays.
+func TestARenameKeepsThePrice(t *testing.T) {
+	f, src, now := newFeed(), newBars(hourly(400, end, 101)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1h","left":"close","op":"crosses","right":100,"trigger":"once"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1h", end, 101)
+	k.at(end+10, 101.5)
+	if _, err := m.Update(id(a), obj(t, `{"name":"BTC 100","message":"through 100"}`)); err != nil {
+		t.Fatal(err)
+	}
+	k.at(end+20, 99)
+	wantPrices(t, m, a, 99)
+}
+
+// Once Per Minute on an indicator alert keeps 60 s from the last fire: the clock minute is measured for price
+// alerts only.
+func TestAnIndicatorsOncePerMinuteKeeps60Seconds(t *testing.T) {
+	f, src, now := newFeed(), newBars(minutely(400, end, 100)), clock(end+5)
+	m := streamed(t, f, src, now)
+	a := add(t, m, `{"symbol":"X","tf":"1m","left":"close","op":">","right":"sma.value","indicators":{"sma":{"id":"sma","params":{"period":5}}},"trigger":"oncePerMinute"}`)
+	alerts.WaitOpen(m)
+	k := newTicker(t, f, now, "X", "1m", end, 100)
+	k.at(end+50, 101)
+	k.next(end+70, end+60, 101.5)
+	wantPrices(t, m, a, 101)
+	k.at(end+111, 102)
+	wantPrices(t, m, a, 101, 102)
+}
+
 // BenchmarkAnUpdateOfManyPriceAlerts is one update of a symbol that 500 price alerts watch, with 50 other
 // symbols' alerts beside them.
 func BenchmarkAnUpdateOfManyPriceAlerts(b *testing.B) {

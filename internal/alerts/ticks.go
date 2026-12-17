@@ -39,9 +39,16 @@ func ticked(a *backtest.Object) bool {
 
 // priceRef is the last price a ticked alert saw of one symbol: what the next price is compared with.
 type priceRef struct {
-	price  float64
-	bar    int64  // the time of the bar it was the close of
-	edited string // the alert's editedAt when it was seen: an edit starts it again, as TradingView's restart
+	price    float64
+	bar      int64  // the time of the bar it was the close of
+	sig      string // the alert's condition and trigger when it was seen: changing them starts it again, as TradingView's restart
+	provider string // the source the price came from: another source's prices aren't compared with it
+}
+
+// sigOf is what of a its priceRef goes by: its condition and trigger, not its name or message.
+func sigOf(a *backtest.Object) string {
+	b, _ := backtest.Marshal(ConditionsOf(a))
+	return string(b) + "|" + backtest.String(backtest.Prop(a, "trigger"))
 }
 
 // refKey is a's priceRef's key for symbol.
@@ -82,13 +89,15 @@ func crossed(c any, from, to float64) bool {
 	if math.IsNaN(from) || math.IsNaN(to) || math.IsNaN(r) {
 		return false
 	}
+	// A price at the level is on neither side: tickPick doesn't move its price onto one, so touching the level
+	// and going back is no crossing, and a start at the level waits for the first side.
 	switch op {
 	case "crossesAbove":
-		return from <= r && to > r
+		return from < r && to > r
 	case "crossesBelow":
-		return from >= r && to < r
+		return from > r && to < r
 	case "crosses":
-		return from <= r && to > r || from >= r && to < r
+		return from < r && to > r || from > r && to < r
 	}
 	r2 := num(backtest.Prop(c, "right2"))
 	if math.IsNaN(r2) {
@@ -99,6 +108,23 @@ func crossed(c any, from, to float64) bool {
 		return !in(from) && in(to)
 	}
 	return in(from) && !in(to)
+}
+
+// onLevel is whether price is at a crossing's level, where it is on neither side.
+func onLevel(c any, price float64) bool {
+	op, _ := backtest.Prop(c, "op").(string)
+	return strings.HasPrefix(op, "crosses") && price == num(backtest.Prop(c, "right"))
+}
+
+// minuteHeld is whether a, firing Every Time or Once Per Minute, fired too lately to fire at now. A price
+// alert's Every Time goes by the clock minute, as measured (50.5); the other alerts' Once Per Minute keeps
+// 60 s from the last fire until TradingView's is measured.
+func minuteHeld(a *backtest.Object, now time.Time) bool {
+	if !IntervalDependent(a) {
+		return sameMinute(a, now)
+	}
+	at, err := time.Parse(time.RFC3339Nano, backtest.String(backtest.Prop(a, "lastFiredAt")))
+	return err == nil && now.Sub(at) < time.Minute
 }
 
 // sameMinute is whether a fired in the clock minute of now: Every Time fires once in a minute at most, and
@@ -118,7 +144,7 @@ func sameMinute(a *backtest.Object, now time.Time) bool {
 // and the price fires on the next price), and from the price it first sees on a longer one. catchUp says that
 // the bars may be ones missed: those that closed more than maxMissedAge ago move the price on without firing,
 // as they do when it starts from a bar's close.
-func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf string, bars []series.Candle, now time.Time, catchUp bool) (p pick) {
+func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf, provider string, bars []series.Candle, now time.Time, catchUp bool) (p pick) {
 	p.at = -1
 	last := len(bars) - 1
 	if last < 0 {
@@ -127,18 +153,22 @@ func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf string, bar
 	if m.refs == nil {
 		m.refs = map[string]priceRef{}
 	}
-	key, ed := refKey(a, symbol), editedOf(a)
+	key, sig, ed := refKey(a, symbol), sigOf(a), editedOf(a)
 	from, ok := m.refs[key]
-	edited := ok && from.edited != ed // edited while it was watched: it starts again, as a new one
-	replay := false                   // from is a bar's close, not a price the alert saw: what it fired on already is passed over
-	if edited {
-		ok = false
+	edited := ok && from.sig != sig // edited while it was watched: it starts again, as a new one
+	if ok && (edited || from.provider != provider) {
+		ok = false // edited, or the bars are another source's now: its last price isn't one of theirs
 	}
+	replay := false // from is a bar's close, not a price the alert saw: what it fired on already is passed over
 	if !ok && !edited {
 		if to, has := checkedTo(a, list, symbol); has {
 			j, found := slices.BinarySearchFunc(bars, int64(to), func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
-			if found && j < last && editedBefore(ed, bars[j+1].Time) {
+			switch {
+			case found && j < last && editedBefore(ed, bars[j+1].Time):
 				from, ok, replay = priceRef{price: bars[j].Close, bar: bars[j+1].Time}, true, true
+			case !found && j == 0 && last > 0 && editedBefore(ed, bars[0].Time):
+				// Down longer than the bars reach: from the oldest of them, so the crossings still among them count.
+				from, ok, replay = priceRef{price: bars[0].Close, bar: bars[1].Time}, true, true
 			}
 		}
 	}
@@ -149,6 +179,11 @@ func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf string, bar
 		}
 	}
 	start, _ := slices.BinarySearchFunc(bars, from.bar, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+	if from.bar < bars[0].Time && last > 0 {
+		// The price it last saw is older than the bars (a long gap): it starts from the oldest of them, as a
+		// replay does, so a crossing from a days-old price doesn't fire.
+		from.price, start = bars[0].Close, 1
+	}
 	start = min(start, last)
 	cond := ConditionsOf(a)[0]
 	trigger := backtest.String(backtest.Prop(a, "trigger"))
@@ -156,14 +191,20 @@ func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf string, bar
 	if !list && !backtest.Truthy(backtest.Prop(a, "active")) {
 		done = true
 	}
-	if trigger == TriggerOncePerMinute && sameMinute(a, now) {
+	if trigger == TriggerOncePerMinute && minuteHeld(a, now) {
 		done = true
 	}
 	floor, fired := lastFired(a, list, symbol)
 	cutoff := now.Add(-maxMissedAge)
 	price := from.price
+	if onLevel(cond, price) {
+		price = math.NaN() // no side yet: the first price off the level gives it
+	}
 	for i := start; i <= last; i++ {
 		next := bars[i].Close
+		if onLevel(cond, next) {
+			continue // on neither side: the price before it stays the one compared with
+		}
 		hit := !done && p.at < 0 && crossed(cond, price, next)
 		if hit && (catchUp || replay) && i < last && closedAt(symbol, tf, bars, i).Before(cutoff) {
 			hit = false // too long ago: TradingView fires nothing older
@@ -176,7 +217,7 @@ func (m *Manager) tickPick(a *backtest.Object, list bool, symbol, tf string, bar
 		}
 		price = next
 	}
-	m.refs[key] = priceRef{price: price, bar: bars[last].Time, edited: ed}
+	m.refs[key] = priceRef{price: price, bar: bars[last].Time, sig: sig, provider: provider}
 	return p
 }
 

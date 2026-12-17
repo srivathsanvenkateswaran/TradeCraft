@@ -403,6 +403,13 @@ func (m *Manager) onUpdate(st *stream, u hub.Update) {
 	} else if _, again := st.win.apply(u); again {
 		reload = true
 	}
+	if foreign {
+		m.mu.Lock()
+		for _, mb := range m.index[st.key] {
+			delete(m.refs, refKey(mb.a, st.symbol)) // another source's prices: the last one seen isn't compared with them
+		}
+		m.mu.Unlock()
+	}
 	if reload {
 		m.load(ctx, st, want)
 		if st.win == nil {
@@ -477,7 +484,7 @@ func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.
 	} else if !backtest.Truthy(backtest.Prop(a, "active")) {
 		return p
 	}
-	if trigger == TriggerOncePerMinute && sameMinute(a, now) {
+	if trigger == TriggerOncePerMinute && minuteHeld(a, now) {
 		return p
 	}
 	lo := hi
@@ -584,12 +591,12 @@ func (m *Manager) checkStream(st *stream, catchUp bool) {
 		p := picks[i]
 		switch {
 		case ticked(a):
-			p = m.tickPick(a, mb.list != "", st.symbol, st.tf, w.k.bars, now, catchUp)
+			p = m.tickPick(a, mb.list != "", st.symbol, st.tf, st.provider, w.k.bars, now, catchUp)
 		case ticks[i] || m.edits != edits: // an edit came in, or fire let go of m.mu while a webhook was sent
 			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now, catchUp)
 		}
 		changed := setCheckedTo(a, mb.list != "", st.symbol, closed)
-		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && sameMinute(a, m.now()) {
+		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && minuteHeld(a, m.now()) {
 			p.at = -1 // another stream of the alert fired it while this one checked
 		}
 		var err error
