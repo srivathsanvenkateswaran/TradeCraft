@@ -56,8 +56,8 @@ func typeError(msg string) error { return &Error{Status: 500, Msg: msg} }
 // Per Minute (its Every Time for a price alert).
 var Triggers = []string{"once", "oncePerBar", "oncePerBarClose", TriggerOncePerMinute}
 
-// TriggerOncePerMinute fires an alert at most once a minute while its condition holds: TradingView's Once Per
-// Minute, and its Every Time for a price alert.
+// TriggerOncePerMinute fires an alert at most once in a clock minute while its condition holds: TradingView's
+// Once Per Minute, and its Every Time for a price alert.
 const TriggerOncePerMinute = "oncePerMinute"
 
 // maxLog is how many fired alerts the log keeps.
@@ -151,6 +151,7 @@ func (m *Manager) Load() {
 		x.Set("active", false) // a check that is running may still have it
 	}
 	m.alerts, m.log = a, l
+	m.refs = nil // the prices seen were of the alerts read before
 	m.from = store.DataDir
 	m.edits++
 	m.gen++ // a webhook under way doesn't write its outcome into this log
@@ -1329,6 +1330,27 @@ func (m *Manager) settle(a *backtest.Object, v verdict, symbol string) error {
 // decide fires a on its bar if test holds there and its trigger lets it. fired is the error of firing. Call with
 // m.mu held.
 func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string, test func(int) (bool, error)) (fired, err error) {
+	if ticked(a) {
+		list := backtest.Truthy(backtest.Prop(a, "watchlist"))
+		if len(bars) == 0 || !list && !backtest.Truthy(backtest.Prop(a, "active")) {
+			return nil, nil
+		}
+		p := m.tickPick(a, list, symbol, backtest.String(backtest.Prop(a, "tf")), bars, m.now(), false)
+		if p.at < 0 {
+			return nil, nil
+		}
+		if !list {
+			a.Set("lastBar", float64(p.bar.Time))
+			return m.fire(a, p.bar, backtest.Prop(a, "symbol")), nil
+		}
+		last, ok := backtest.Prop(a, "lastBars").(*backtest.Object)
+		if !ok {
+			last = backtest.NewObject()
+			a.Set("lastBars", last)
+		}
+		last.Set(symbol, float64(p.bar.Time))
+		return m.fire(a, p.bar, symbol), nil
+	}
 	trigger := backtest.Prop(a, "trigger")
 	i := len(bars) - 1
 	if trigger == "oncePerBarClose" {
@@ -1377,11 +1399,8 @@ func (m *Manager) decide(a *backtest.Object, bars []series.Candle, symbol string
 	return m.fire(a, bar, backtest.Prop(a, "symbol")), nil
 }
 
-// withinMinute is whether a fired less than a minute ago.
-func (m *Manager) withinMinute(a *backtest.Object) bool {
-	t, err := time.Parse(time.RFC3339Nano, backtest.String(backtest.Prop(a, "lastFiredAt")))
-	return err == nil && m.now().Sub(t) < time.Minute
-}
+// withinMinute is whether a fired in this clock minute: Every Time's limit.
+func (m *Manager) withinMinute(a *backtest.Object) bool { return sameMinute(a, m.now()) }
 
 // Start runs Evaluate every interval (15 s in the app), the first time 2 s from now. A second Start
 // does nothing until Stop.

@@ -70,6 +70,7 @@ type streamState struct {
 	capped     map[string]bool  // with m.mu: the watchlist alerts whose list was cut to MaxListSymbols, logged
 	hookCtx    context.Context
 	hookCancel context.CancelFunc
+	refs       map[string]priceRef // with m.mu: the last price each ticked alert saw, by refKey
 }
 
 // member is an alert that checks a stream's symbol: list is the watchlist it does so for, "" for none.
@@ -292,6 +293,14 @@ func (m *Manager) moved() {
 		st.companion.Store(companions[k])
 	}
 	m.index = index
+	keep := map[string]bool{}
+	for k, members := range index {
+		symbol, _, _ := cutKey(k)
+		for _, mb := range members {
+			keep[refKey(mb.a, symbol)] = true
+		}
+	}
+	m.forgetRefs(keep)
 	m.mu.Unlock()
 	for _, cancel := range gone {
 		cancel()
@@ -468,10 +477,8 @@ func pickBar(a *backtest.Object, j *judging, list bool, symbol string, now time.
 	} else if !backtest.Truthy(backtest.Prop(a, "active")) {
 		return p
 	}
-	if trigger == TriggerOncePerMinute {
-		if at, err := time.Parse(time.RFC3339Nano, backtest.String(backtest.Prop(a, "lastFiredAt"))); err == nil && now.Sub(at) < time.Minute {
-			return p
-		}
+	if trigger == TriggerOncePerMinute && sameMinute(a, now) {
+		return p
 	}
 	lo := hi
 	if to, ok := checkedTo(a, list, symbol); ok {
@@ -540,8 +547,11 @@ func (m *Manager) checkStream(st *stream, catchUp bool) {
 	}
 	edits := m.edits
 	copies := make([]*backtest.Object, len(members))
+	ticks := make([]bool, len(members))
 	for i, mb := range members {
-		copies[i] = mb.a.Clone()
+		if ticks[i] = ticked(mb.a); !ticks[i] { // a ticked alert is worked out price by price, with m.mu, below
+			copies[i] = mb.a.Clone()
+		}
 	}
 	m.mu.Unlock()
 	if retired {
@@ -554,6 +564,9 @@ func (m *Manager) checkStream(st *stream, catchUp bool) {
 	picks := make([]pick, len(members))
 	for i, a := range copies {
 		m.judged.Add(1)
+		if ticks[i] {
+			continue
+		}
 		picks[i] = pickBar(a, prepare(a, &w.k, members[i].needs.Of(w.k.id), now, e.env()), members[i].list != "", st.symbol, now, catchUp)
 	}
 	e.offline = true
@@ -569,11 +582,14 @@ func (m *Manager) checkStream(st *stream, catchUp bool) {
 			continue
 		}
 		p := picks[i]
-		if m.edits != edits { // an edit came in, or fire let go of m.mu while a webhook was sent
+		switch {
+		case ticked(a):
+			p = m.tickPick(a, mb.list != "", st.symbol, st.tf, w.k.bars, now, catchUp)
+		case ticks[i] || m.edits != edits: // an edit came in, or fire let go of m.mu while a webhook was sent
 			p = pickBar(a, prepare(a, &w.k, mb.needs.Of(w.k.id), now, e.env()), mb.list != "", st.symbol, now, catchUp)
 		}
 		changed := setCheckedTo(a, mb.list != "", st.symbol, closed)
-		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && m.withinMinute(a) {
+		if p.at >= 0 && backtest.Prop(a, "trigger") == TriggerOncePerMinute && sameMinute(a, m.now()) {
 			p.at = -1 // another stream of the alert fired it while this one checked
 		}
 		var err error
