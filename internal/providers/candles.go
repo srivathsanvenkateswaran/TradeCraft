@@ -45,6 +45,8 @@ type depth struct {
 	ranOut bool
 	// late is how far past their interval the bars have prices from (series.Late).
 	late int64
+	// short: older bars than these were wanted and exist, but couldn't be had now (series.Chart.Short).
+	short bool
 }
 
 type depthKey struct{}
@@ -59,6 +61,13 @@ func trackDepth(ctx context.Context) (context.Context, *depth) {
 func ranOut(ctx context.Context) {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
 		d.ranOut = true
+	}
+}
+
+// markShort notes that ctx's request wanted older bars that couldn't be had now.
+func markShort(ctx context.Context) {
+	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
+		d.short = true
 	}
 }
 
@@ -400,7 +409,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	for i := range chain {
 		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
-			depth.ranOut, depth.late = false, 0
+			depth.ranOut, depth.late, depth.short = false, 0, false
 			bars, err := fn()
 			if forget {
 				depth.ranOut = false
@@ -493,7 +502,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late,
+	if depth.short {
+		notes = append(notes, "Older bars than these didn't load just now; they are asked for again later.")
+	}
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late, Short: depth.short,
 		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
 

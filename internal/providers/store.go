@@ -146,6 +146,7 @@ type keepJob struct {
 	begins   int64
 	hasBegin bool
 	forget   bool   // forget k's symbol at k's source, before what comes after it
+	interval bool   // with forget: k's interval only
 	clear    string // clear where the symbols of this source begin
 }
 
@@ -319,7 +320,15 @@ func (k *keeper) markChanged(key barstore.Key) {
 func (k *keeper) seenChanged(key barstore.Key) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.changed[key.Source+"/"+key.Symbol]
+	return k.changed[key.Source+"/"+key.Symbol] || k.changed[key.Source+"/"+key.Symbol+"/"+key.Interval]
+}
+
+// markIntervalChanged is markChanged for k's interval alone.
+func (k *keeper) markIntervalChanged(key barstore.Key) {
+	k.mu.Lock()
+	k.changed[key.Source+"/"+key.Symbol+"/"+key.Interval] = true
+	k.mu.Unlock()
+	k.add(keepJob{k: key, forget: true, interval: true})
 }
 
 // add queues jobs, after what is queued.
@@ -372,7 +381,11 @@ func (k *keeper) do(j keepJob) bool {
 		return err == nil
 	}
 	if j.forget {
-		err := k.s.ForgetSymbol(j.k.Source, j.k.Symbol)
+		forget := func() error { return k.s.ForgetSymbol(j.k.Source, j.k.Symbol) }
+		if j.interval {
+			forget = func() error { return k.s.ForgetInterval(j.k) }
+		}
+		err := forget()
 		if err != nil && !quiet(err) {
 			log.Printf("couldn't forget %s's bars of %s: %v", j.k.Source, j.k.Symbol, err)
 		}

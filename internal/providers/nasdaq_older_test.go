@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/barstore"
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/series"
 )
 
@@ -337,5 +339,102 @@ func TestASplitSinceTheDaysWereKeptFetchesThemAgain(t *testing.T) {
 	ch = aaplChart(t, context.Background(), "1D", series.MaxBars)
 	if len(ch.Candles) != 2512 || ch.Candles[0].Time != nqFirstDay || ch.Reached {
 		t.Errorf("with Yahoo's days unlike Nasdaq's the chart has %d bars from %d, reached %v; want Nasdaq's 2,512", len(ch.Candles), ch.Candles[0].Time, ch.Reached)
+	}
+}
+
+// Days that don't join Nasdaq's even afresh are remembered: the next chart asks Yahoo nothing, and what the
+// store keeps of the symbol stays. A split's refetch forgets the symbol's daily bars at Yahoo and no other
+// interval.
+func TestAJoinThatKeepsFailingIsNotAskedAgain(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	setHandler(net.handle(t))
+	st := withBarStore(t, nil)
+	aaplChart(t, context.Background(), "1D", series.MaxBars)
+	FlushStore()
+	// An hour's bars of the symbol at Yahoo, as if kept: a refetch of the days must leave them.
+	hourKey := barstore.Key{Source: "yahoo", Symbol: "AAPL", Interval: "1h"}
+	f, _ := st.Read(hourKey, 0, 1)
+	hours := []series.Candle{{Time: onDay("2020-01-02") + 14*3600, Open: 1, High: 1, Low: 1, Close: 1, Volume: 1}}
+	if err := st.Keep(hourKey, barstore.Answer{Ticket: f.Ticket, From: hours[0].Time, To: hours[0].Time + 7200, Bars: hours, Newest: hours[0].Time + 3600}); err != nil {
+		t.Fatal(err)
+	}
+	dayKey := barstore.Key{Source: "yahoo", Symbol: "AAPL", Interval: "1D"}
+	kept := len(stored(t, st, dayKey).Bars)
+
+	// Yahoo's days unlike Nasdaq's, kept and afresh: one fresh request, then none.
+	net.nqScale.Store(0.5)
+	resetState()
+	setHandler(net.handle(t))
+	if ch := aaplChart(t, context.Background(), "1D", series.MaxBars); len(ch.Candles) != 2512 || ch.Short {
+		t.Fatalf("with days that don't join: %d bars, short %v; want Nasdaq's 2,512", len(ch.Candles), ch.Short)
+	}
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 1 {
+		t.Fatalf("Yahoo asked %d times, want once afresh: %v", len(asked), asked)
+	}
+	FlushStore()
+	if n := len(stored(t, st, dayKey).Bars); n != kept {
+		t.Errorf("the store has %d of Yahoo's days, had %d: a join that fails mustn't wipe them", n, kept)
+	}
+	resetCalls()
+	httpx.Shared = httpx.NewCache(400) // the request cache, not what the process remembers
+	aaplChart(t, context.Background(), "1D", series.MaxBars)
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Fatalf("a symbol whose days didn't join was asked again: %v", asked)
+	}
+
+	// A split: Yahoo's fresh days join, the kept ones go, and only the daily ones.
+	net.yScale.Store(0.5)
+	resetState()
+	setHandler(net.handle(t))
+	ch := aaplChart(t, context.Background(), "1D", series.MaxBars)
+	FlushStore()
+	if b, ok := barAt(ch.Candles, onDay("2016-12-16")); !ok || b.Close != 28.99250030517578/2 {
+		t.Errorf("after the split 16 Dec 2016 is %+v (%v), want Yahoo's halved close", b, ok)
+	}
+	if got := stored(t, st, hourKey).Bars; len(got) != 1 {
+		t.Errorf("the refetch of Yahoo's days took its hours too: %d kept", len(got))
+	}
+}
+
+// Days wanted while Yahoo fails: the chart is Nasdaq's ten years, says it is short of older bars, and the next
+// chart asks again.
+func TestOlderDaysThatFailAreAskedAgain(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	var down atomic.Bool
+	down.Store(true)
+	h := net.handle(t)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if down.Load() && r.URL.Host == "query1.finance.yahoo.com" {
+			return status(r, 503, "down"), nil
+		}
+		return h(r)
+	})
+	ch := aaplChart(t, context.Background(), "1D", 3000)
+	if len(ch.Candles) != 2512 || !ch.Short || ch.Reached || len(ch.Notes) == 0 {
+		t.Fatalf("with Yahoo down: %d bars, short %v, reached %v, notes %v", len(ch.Candles), ch.Short, ch.Reached, ch.Notes)
+	}
+	down.Store(false)
+	ch = aaplChart(t, context.Background(), "1D", 3000)
+	if len(ch.Candles) != 3000 || ch.Short {
+		t.Fatalf("with Yahoo back: %d bars, short %v", len(ch.Candles), ch.Short)
+	}
+}
+
+// The join needs a day both have: Yahoo's days that have none of Nasdaq's first days aren't taken.
+func TestAJoinNeedsADayBothHave(t *testing.T) {
+	first := []series.Candle{{Time: nqFirstDay, Open: 28.95, High: 29.345, Low: 28.9375, Close: 29.16}}
+	got := olderDays{bars: []series.Candle{
+		{Time: nqFirstDay - 3*86400, Open: 29, High: 29, Low: 29, Close: 29},
+		{Time: nqFirstDay + 86400, Open: 29.2, High: 29.4, Low: 29.1, Close: 29.2}, // not one of first's
+	}}
+	if _, ok := joinsAt(got, first); ok {
+		t.Error("days without one of Nasdaq's joined")
+	}
+	got.bars[1].Time = nqFirstDay
+	got.bars[1].Open, got.bars[1].Close = 28.95, 29.16
+	if before, ok := joinsAt(got, first); !ok || len(before) != 1 || cap(before) != 1 {
+		t.Errorf("the days with Nasdaq's first: %v, %v (cap %d)", before, ok, cap(before))
 	}
 }

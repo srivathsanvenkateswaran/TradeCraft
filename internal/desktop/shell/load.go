@@ -37,6 +37,8 @@ type loaded struct {
 	reached bool
 	// fresh is how current the source said the bars are (freshbadge.go).
 	fresh series.Freshness
+	// short is whether the source said that older bars it has were wanted and couldn't be had now.
+	short bool
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -131,7 +133,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached, fresh: ch.Freshness}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached, fresh: ch.Freshness, short: ch.Short}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -162,7 +164,13 @@ func (s *Shell) applyLoad() bool {
 		return false // another chart's, or one this chart no longer asks for
 	}
 	active := s.slot == s.cur()
-	s.loadedAll = r.Err == nil && (r.Val.reached || len(r.Val.data.Bars)+r.Val.dropped < s.askedBars)
+	// Bars short of older ones the source has but couldn't give now aren't all: they are asked for again later
+	// (hist_more.go).
+	s.histShort = r.Err == nil && r.Val.short
+	if s.histShort {
+		s.histRetry = s.cfg.Now().Add(histRetryAfter)
+	}
+	s.loadedAll = r.Err == nil && !r.Val.short && (r.Val.reached || len(r.Val.data.Bars)+r.Val.dropped < s.askedBars)
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
 	// New bars, or none: the indicators are computed again.

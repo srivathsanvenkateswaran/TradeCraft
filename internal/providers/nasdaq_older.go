@@ -6,7 +6,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
-	"time"
+	"sync"
 
 	"tradecraft/internal/barstore"
 	"tradecraft/internal/httpx"
@@ -22,7 +22,7 @@ import (
 // Dec 2026, are the same opens, highs, lows and closes at both (29.16, 29.2375, 29.265, 29.0725, 29.13), so
 // the days join as they are and ADJ adjusts them alike. Yahoo is asked for its days up to a few of Nasdaq's
 // first (nasdaqOlderOverlap), and those are compared: a split since Yahoo's days were kept shows there, and
-// they are fetched again; days that still differ aren't joined.
+// they are fetched again; days that still differ aren't joined, nor asked for again in the process.
 //
 // Yahoo's days go through the bar store (store.go), so a symbol's are asked for once and read from the disk
 // after that, and a chart that wants no more than Nasdaq's ten years asks nothing more. The screener's and the
@@ -31,10 +31,6 @@ import (
 // nasdaqOlderOverlap is how many of Nasdaq's first days Yahoo's answer has too, to check that both are
 // adjusted alike.
 const nasdaqOlderOverlap = 5
-
-// nasdaqOlderKeep is how long the days before Nasdaq's are kept in memory, besides the bar store: they are
-// more than ten years old, and a split since is seen at the join each time they are used.
-const nasdaqOlderKeep = time.Hour
 
 // olderDays is the days before Nasdaq's first, as one request for them found them.
 type olderDays struct {
@@ -56,12 +52,21 @@ func nasdaqOlderNeed(daily []series.Candle, tf string, limit int) int {
 	return min((limit-have+1)*ratioFor(tf, "1D"), series.MaxBars)
 }
 
+// olderMismatch is the US stocks whose Yahoo days didn't join Nasdaq's, as fetched afresh, in this process:
+// they aren't asked for again until it restarts, so a chart of one asks Yahoo nothing more.
+var olderMismatch sync.Map // Yahoo's symbol -> true
+
 // nasdaqOlder is up to n of Yahoo's daily bars of a's US stock before daily's first, the oldest first, and
 // whether the first of them is the stock's first trading day. It is nil when Yahoo has none that join daily's
 // (its days at the join have other prices than Nasdaq's), when it can't be asked, and for the screener's and
-// the fill's loads.
+// the fill's loads. When the days were wanted but couldn't be had now (Yahoo failed or rests), the chart is
+// marked short (depth.short), so that a caller may ask again later.
 func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool) {
 	if n <= 0 || len(daily) == 0 || PriorityOf(a.ctx) >= PriorityScreener {
+		return nil, false
+	}
+	symbol := yahooUS(a.s.Ticker)
+	if _, bad := olderMismatch.Load(symbol); bad {
 		return nil, false
 	}
 	k := min(nasdaqOlderOverlap, len(daily))
@@ -69,40 +74,67 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 	// the bar store knows the day it keeps for 22 hours from its midnight (barstore's apart), so that a page
 	// that ends within those is read from the disk.
 	end := daily[k-1].Time + 20*3600
-	symbol := yahooUS(a.s.Ticker)
+	// Callers that ask at once share one fetch, which isn't kept: the bar store keeps the days, and a cache
+	// entry of up to 50,000 bars an asked count would hold their memory for nothing.
 	key := "nasdaq-older:" + symbol + ":" + strconv.FormatInt(end, 10) + ":" + strconv.Itoa(n)
-	for try := 0; try < 2; try++ {
-		got, err := cached(key, nasdaqOlderKeep, func() (olderDays, error) {
-			return yahooOlderDays(a, symbol, end, n+k)
-		})
-		if err != nil {
-			if !isCancel(err) {
-				log.Printf("%s: the days before Nasdaq's ten years didn't load from Yahoo: %v", a.s.ID, err)
-			}
-			return nil, false
+	failed := func(err error) ([]series.Candle, bool) {
+		if !isCancel(err) {
+			log.Printf("%s: the days before Nasdaq's ten years didn't load from Yahoo: %v", a.s.ID, err)
+			markShort(a.ctx)
 		}
-		i, _ := slices.BinarySearchFunc(got.bars, daily[0].Time, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
-		before, overlap := got.bars[:i], got.bars[i:]
-		if len(before) == 0 {
-			return nil, false
-		}
-		if len(overlap) > 0 && !changed(daily[:k], overlap) {
-			return last(before, n), got.reached && len(before) <= n
-		}
-		// No day to compare, or a split since Yahoo's days were kept: they are asked for again, once.
-		httpx.Shared.Forget(key)
-		if try == 0 && len(overlap) > 0 {
-			forgetStored("yahoo", symbol)
-			continue
-		}
-		break
+		return nil, false
 	}
-	log.Printf("%s: Yahoo's days at the join with Nasdaq's ten years aren't Nasdaq's, so the chart starts with Nasdaq's", a.s.ID)
-	return nil, false
+	got, err := httpx.Joined(httpx.Shared, key, func() (olderDays, error) {
+		return yahooOlderDays(a, symbol, end, n+k, true)
+	})
+	if err != nil {
+		return failed(err)
+	}
+	if before, ok := joinsAt(got, daily[:k]); ok {
+		return last(before, n), got.reached && len(before) <= n
+	}
+	// The kept days differ from Nasdaq's at the join, or there was none to compare. Yahoo is asked afresh,
+	// past the store: days that join now mean a split since the kept ones were kept, and those go (this
+	// symbol's daily bars at Yahoo, no other interval) to be kept again by the next chart. Days that still
+	// don't join aren't asked for again in this process.
+	fresh, err := httpx.Joined(httpx.Shared, key+":fresh", func() (olderDays, error) {
+		return yahooOlderDays(a, symbol, end, n+k, false)
+	})
+	if err != nil {
+		return failed(err)
+	}
+	before, ok := joinsAt(fresh, daily[:k])
+	if !ok {
+		olderMismatch.Store(symbol, true)
+		log.Printf("%s: Yahoo's days at the join with Nasdaq's ten years aren't Nasdaq's, so the chart starts with Nasdaq's", a.s.ID)
+		return nil, false
+	}
+	if len(got.bars) > 0 {
+		forgetStoredDaily("yahoo", symbol)
+	}
+	return last(before, n), fresh.reached && len(before) <= n
 }
 
-// yahooOlderDays asks Yahoo, through the bar store, for want daily bars of symbol before end.
-func yahooOlderDays(a barsAsk, symbol string, end int64, want int) (olderDays, error) {
+// joinsAt is got's days before first's, when got has at least one of first's days and each that it has is
+// first's but for rounding.
+func joinsAt(got olderDays, first []series.Candle) ([]series.Candle, bool) {
+	i, _ := slices.BinarySearchFunc(got.bars, first[0].Time, func(c series.Candle, t int64) int { return cmpInt(c.Time, t) })
+	before, overlap := got.bars[:i], got.bars[i:]
+	matched := 0
+	for _, c := range overlap {
+		if _, ok := slices.BinarySearchFunc(first, c.Time, func(o series.Candle, t int64) int { return cmpInt(o.Time, t) }); ok {
+			matched++
+		}
+	}
+	if len(before) == 0 || matched == 0 || changed(first, overlap) {
+		return nil, false
+	}
+	return slices.Clip(before), true
+}
+
+// yahooOlderDays asks Yahoo for want daily bars of symbol before end: through the bar store when stored, else
+// Yahoo itself, whose answer isn't kept.
+func yahooOlderDays(a barsAsk, symbol string, end int64, want int, stored bool) (olderDays, error) {
 	ctx, d := trackDepth(context.WithValue(a.ctx, extKey{}, false))
 	ya := barsAsk{ctx: ctx, s: a.s, class: USStock, tf: "1D", limit: want, end: end}
 	links := yahooBars(ya)
@@ -111,7 +143,10 @@ func yahooOlderDays(a barsAsk, symbol string, end int64, want int) (olderDays, e
 	}
 	l := links[0]
 	l.source = "yahoo"
-	bars, err := throughStore(ya, l, 0, yahooBars).fn()
+	if stored {
+		l = throughStore(ya, l, 0, yahooBars)
+	}
+	bars, err := l.fn()
 	if err != nil {
 		return olderDays{}, err
 	}
@@ -119,17 +154,18 @@ func yahooOlderDays(a barsAsk, symbol string, end int64, want int) (olderDays, e
 	return olderDays{bars: bars, reached: d.ranOut}, nil
 }
 
-// forgetStored deletes what the bar store keeps of symbol's daily bars at source, as a chart that sees them
-// changed does (storeRead.fetch).
-func forgetStored(source, symbol string) {
+// forgetStoredDaily deletes what the bar store keeps of symbol's daily bars at source, and nothing of its other
+// intervals.
+func forgetStoredDaily(source, symbol string) {
 	k := storeNow.Load()
 	if k == nil {
 		return
 	}
 	log.Printf("%s's daily bars of %s changed since they were kept, so they are fetched again", source, symbol)
+	key := barstore.Key{Source: source, Symbol: symbol, Interval: "1D"}
 	if k.held {
-		k.markChanged(barstore.Key{Source: source, Symbol: symbol, Interval: "1D"})
-	} else if err := k.s.ForgetSymbol(source, symbol); err != nil && !quiet(err) {
-		log.Printf("couldn't forget %s's bars of %s: %v", source, symbol, err)
+		k.markIntervalChanged(key)
+	} else if err := k.s.ForgetInterval(key); err != nil && !quiet(err) {
+		log.Printf("couldn't forget %s's daily bars of %s: %v", source, symbol, err)
 	}
 }

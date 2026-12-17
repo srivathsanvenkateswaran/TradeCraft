@@ -429,8 +429,9 @@ func TestAnAnswerFromBeforeAForgetIsRefused(t *testing.T) {
 	put(t, s, other, bars)
 	answer := func(t Ticket) Answer { return Answer{Ticket: t, From: from, To: to, Bars: bars, Newest: to} }
 	for what, forget := range map[string]func() error{
-		"its source": func() error { return s.Forget("tiingo") },
-		"its symbol": func() error { return s.ForgetSymbol("tiingo", "US:AAPL") },
+		"its source":   func() error { return s.Forget("tiingo") },
+		"its symbol":   func() error { return s.ForgetSymbol("tiingo", "US:AAPL") },
+		"its interval": func() error { return s.ForgetInterval(hour) },
 		"by another process": func() error {
 			o, _ := openAt(t, dir, 0, "2026-12-15 12:00")
 			return o.Forget("tiingo")

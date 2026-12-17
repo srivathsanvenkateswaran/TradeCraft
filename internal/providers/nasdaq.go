@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,7 +267,7 @@ func nasdaqCandlesOlder(ctx context.Context, ticker, tf string, limit int, older
 		// The days before the ten years, when the chart wants more bars than these make. They are added before
 		// the resampling, so that the week or month of the join is a whole one.
 		if days, reached := older(daily[:history], nasdaqOlderNeed(daily, tf, limit)); len(days) > 0 {
-			daily = append(days, daily...)
+			daily = append(slices.Clip(days), daily...)
 			if reached {
 				ranOut(ctx)
 			}

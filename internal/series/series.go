@@ -221,6 +221,9 @@ type Chart struct {
 	// had as many as were asked for. False says nothing: a source that sends a fixed number of bars at
 	// most, or doesn't say where it ends, leaves it so.
 	Reached bool `json:"reached,omitempty"`
+	// Short is whether the source has older bars than Candles that were asked for and couldn't be had just now
+	// (Yahoo's days before Nasdaq's ten years while Yahoo failed or rested): asking again later may bring them.
+	Short bool `json:"short,omitempty"`
 	// Late is how many seconds past the end of their interval the bars may have prices from (Late).
 	Late int64 `json:"late,omitempty"`
 	// Freshness is how current the bars are, from the serving source's declaration. Left out when zero, so a

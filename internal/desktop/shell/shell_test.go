@@ -89,6 +89,8 @@ type fakeData struct {
 	// answer, when set, is asked for each request's bars, and whether the symbol's first bar is among
 	// them (series.Chart.Reached), instead of bars; it runs on the request's goroutine, without the lock.
 	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)
+	// short is what Candles says of older bars that couldn't be had (series.Chart.Short).
+	short bool
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
@@ -198,7 +200,7 @@ func (f *fakeData) setSources(m map[string]Source, err error) {
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
-	blocked, err, bars, provider, answer := f.blocked, f.err, f.bars, f.provider, f.answer
+	blocked, err, bars, provider, answer, short := f.blocked, f.err, f.bars, f.provider, f.answer, f.short
 	if provider == "" {
 		provider = "Test"
 	}
@@ -241,7 +243,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached, Late: late, Freshness: fresh}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached, Late: late, Freshness: fresh, Short: short}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {

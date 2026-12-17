@@ -450,15 +450,22 @@ func TestForgetASource(t *testing.T) {
 		put(t, s, k, walk(from, 10, step, 1))
 		begins(t, s, k, from)
 	}
-	if err := s.ForgetSymbol("tiingo", "US:AAPL"); err != nil {
-		t.Fatal(err)
-	}
 	gone := func(k Key) {
 		t.Helper()
 		check(t, s, k, from, to, nil, [2]int64{from, to})
 		if beginOf(s, k) != 0 {
 			t.Errorf("%v still begins", k)
 		}
+	}
+	// One interval of a symbol: its other intervals stay.
+	if err := s.ForgetInterval(keys[1]); err != nil {
+		t.Fatal(err)
+	}
+	gone(keys[1])
+	check(t, s, keys[0], from, to, bars)
+	sizeIsRight(t, s)
+	if err := s.ForgetSymbol("tiingo", "US:AAPL"); err != nil {
+		t.Fatal(err)
 	}
 	gone(keys[0])
 	gone(keys[1])

@@ -64,8 +64,10 @@ const (
 	// asked, and adjRetry after them: ours.
 	adjFailed = "Off: the dividends couldn't be loaded, so the prices are as they traded. Asked: "
 	adjRetry  = ". Click to ask again."
-	// adjDailyBars is how many of the symbol's days the ratios are worked out from: sixty years of them.
-	adjDailyBars = 15000
+	// adjDailyBars is how many of the symbol's days the ratios are worked out from: as many as a chart can
+	// have, so that a daily chart's oldest bars are adjusted for every dividend after them (KO's and IBM's
+	// days go back to 1962, more than 15,000 of them).
+	adjDailyBars = series.MaxBars
 	// adjKeep is how long a symbol's ratios are kept before its dividends and days are asked for again.
 	adjKeep = time.Hour
 )

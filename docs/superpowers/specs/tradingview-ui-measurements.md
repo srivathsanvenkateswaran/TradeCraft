@@ -4088,7 +4088,7 @@ TradeCraft's short trades differ because it charges a short's exit commission on
 | Closes more than 0.5 % apart, of the 9,078 days both have | | 9, all from 1987 to 1997 at prices under 0.41, where TradingView has six decimals: 6 Feb 1987 0.236607 against 0.241071 |
 | The RSI strategy above, 1 % of equity an order, 0.1 % commission | 74 trades, 41 of the 73 closed profitable | 74 trades from 13 Mar 1981, 41 profitable (the 74th, closed as "End of data", is the open one) |
 
-Yahoo's days and Nasdaq's are both split-adjusted and not adjusted for dividends: the five days from 19 Dec 2016 are the same opens, highs, lows and closes at both, which TradeCraft checks at each join. ADJ adjusts the older days like the newer ones. In the window and the page the chart asks for them when it is scrolled back to its first bar and when a daily, weekly or monthly chart has a strategy, which then runs on the whole history as TradingView's does.
+Yahoo's days and Nasdaq's are both split-adjusted and not adjusted for dividends: the five days from 19 Dec 2016 are the same opens, highs, lows and closes at both, which TradeCraft checks at each join. ADJ adjusts the older days like the newer ones. In the window and the page a daily, weekly or monthly chart asks for them when it is scrolled back to its first bar and when it has a strategy, which then runs on the whole history as TradingView's does. When they don't load, the Strategy Tester's note under the figures says "Older history didn't load, so this ran on less of it" (ours) and the range in its head shows where it started.
 
 The report's layout (CSS, px):
 
