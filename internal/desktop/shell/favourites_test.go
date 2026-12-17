@@ -23,7 +23,7 @@ func favIndicatorsOf(ts *testShell) (out []string) {
 // above the templates, and a click on one adds it to the chart.
 func TestFavouritesInTheChevronsMenu(t *testing.T) {
 	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
-	name := "Accumulation/Distribution"
+	name := "Accumulation/distribution"
 	row, ok := ts.w.Find(name)
 	if !ok {
 		t.Fatal("the first indicator isn't listed")

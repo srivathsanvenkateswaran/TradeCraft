@@ -531,6 +531,7 @@ func byID(list []ta.Def) (map[string]ta.Def, []ta.Def) {
 	inOrder := make([]ta.Def, 0, len(list))
 	for _, d := range list {
 		if _, ok := defs[d.ID]; !ok {
+			d = indicators.Shown(d) // the plots in TradingView's order and by its names (49.2)
 			defs[d.ID] = d
 			inOrder = append(inOrder, d)
 		}

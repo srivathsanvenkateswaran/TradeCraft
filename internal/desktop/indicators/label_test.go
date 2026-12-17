@@ -93,7 +93,8 @@ func TestJSNumbers(t *testing.T) {
 }
 
 // The legend's inputs have the price source among them, in the definition's order, as TradingView's legend
-// has "EMA 9 close" (measurements file, 20.3). An indicator source stays " on" its parent.
+// has "EMA 9 close" (measurements file, 20.3), or in TradingView's own where that was read: "RSI 14 close",
+// "MACD close 12 26 9" (49.2). An indicator source stays " on" its parent.
 func TestLegendArgs(t *testing.T) {
 	lib := Registry{}
 	ema := spec("e", "ema", map[string]any{"length": 21.0})
@@ -110,10 +111,10 @@ func TestLegendArgs(t *testing.T) {
 	}{
 		{ema, "21 close"},
 		{emaHigh, "9 high"},
-		{rsi, "14 close 14"},
-		{sma, "5 on RSI 14 close 14"},
-		{macd, "12 26 9 close"},
-		{rsiDay, "14 close 14 (1D)"},
+		{rsi, "14 close"},
+		{sma, "5 on RSI 14 close"},
+		{macd, "close 12 26 9"},
+		{rsiDay, "14 close (1D)"},
 	} {
 		if got := LegendArgs(lib, c.sp, all, "1h"); got != c.want {
 			t.Errorf("LegendArgs(%s %v) = %q, want %q", c.sp.ID, c.sp.Params, got, c.want)

@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/ta"
 )
@@ -297,6 +298,12 @@ func (s *Shell) pickerDefs() {
 		p.defs = slices.Clone(st.defsList)
 		if p.defs == nil {
 			p.defs = []ta.Def{}
+		}
+		// The dialog lists each by TradingView's name for it, in sentence case (measurements 49.2): the names
+		// are this copy's, and the search and the order go by them. An abbreviation the library's name ends
+		// with ("RSI") still finds its indicator by the id.
+		for i := range p.defs {
+			p.defs[i].Name = indicators.Title(p.defs[i])
 		}
 		slices.SortStableFunc(p.defs, func(a, b ta.Def) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))

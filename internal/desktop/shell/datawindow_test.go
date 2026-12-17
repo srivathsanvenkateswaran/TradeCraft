@@ -43,13 +43,14 @@ func dataWinXNames(rows []string) (out []string) {
 }
 
 // The rows are the bar's date and time, then under a head for each source its values: the symbol's prices,
-// change and volume, the studies on the price, then each indicator pane's (32.3). A study of one plot has its
+// change and volume, the studies on the price, then each indicator pane's (32.3). A study's head is
+// TradingView's, "RSI (14, close)" (49.2). A study of one plot has its
 // short name for it, "EMA", as the export's column has: its plot's own name is the study's long one, which the
 // panel cut to "Exponential Moving Avera…".
 func TestTheDataWindowsRows(t *testing.T) {
 	ts := dataWinXShell(t, treeXState())
 	got := dataWinXNames(ts.dataWinXRows())
-	want := []string{"Date", "Time", "# BTCUSDT · 1h · BINANCE", "Open", "High", "Low", "Close", "Change", "# Vol", "Volume", "# EMA 21 close", "EMA", "# RSI 14 close 14", "RSI", "RSI-based MA"}
+	want := []string{"Date", "Time", "# BTCUSDT · 1h · BINANCE", "Open", "High", "Low", "Close", "Change", "Vol", "# Vol", "Volume", "# EMA (21, close)", "EMA", "# RSI (14, close)", "RSI", "RSI-based MA"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the rows are\n%q\nwant\n%q", got, want)
 	}
@@ -207,5 +208,63 @@ func TestOneRemainingPlotKeepsItsName(t *testing.T) {
 	}
 	if !slices.Contains(names, "Basis") || !slices.Contains(names, "EMA") {
 		t.Errorf("the rows are %q, want BB's one plot as Basis and the EMA as EMA", names)
+	}
+}
+
+// tradingview.com's words and order (49.2): the head has "1D", Bollinger's rows are Basis, Upper, Lower under
+// "BB (20, SMA, close, 2)", MACD's third is "Signal line", and the series' part ends with Vol and, on a daily
+// chart without a quote, the last bar's change as Last day change.
+func TestTheDataWindowsWordsAreTradingViews(t *testing.T) {
+	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[{"uid":"b1","id":"bb","params":{}},{"uid":"m1","id":"macd","params":{}}]}],"active":0}`)
+	got := dataWinXNames(ts.dataWinXRows())
+	want := []string{"Date", "# BTCUSDT · 1D · BINANCE", "Open", "High", "Low", "Close", "Change", "Vol", "Last day change",
+		"# Vol", "Volume", "# BB (20, SMA, close, 2)", "Basis", "Upper", "Lower", "# MACD (close, 12, 26, 9)", "Histogram", "MACD", "Signal line"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the rows are\n%q\nwant\n%q", got, want)
+	}
+	rows := ts.toolsOf().tree.dw.rows
+	value := func(name string) windowRow {
+		return rows[slices.IndexFunc(rows, func(r windowRow) bool { return r.name == name })]
+	}
+	// With no pointer on the chart the bar is the last one, whose change is the day's.
+	if day, bar := value("Last day change"), value("Change"); day.value != bar.value || day.value == "" {
+		t.Errorf("Last day change is %q, the last bar's change %q", day.value, bar.value)
+	}
+	if vol, study := value("Vol"), value("Volume"); vol.value != study.value || vol.col != value("Close").col {
+		t.Errorf("Vol is %q in %v, the volume %q and the bar's colour %v", vol.value, vol.col, study.value, value("Close").col)
+	}
+	// On an older bar the day's change stays the last day's.
+	day := value("Last day change").value
+	ts.w.Move(ts.inChart(0.3, 0.3))
+	ts.w.Frame()
+	ts.w.Frame()
+	rows = ts.toolsOf().tree.dw.rows
+	if got := value("Last day change").value; got != day {
+		t.Errorf("with the crosshair on an older bar Last day change is %q, was %q", got, day)
+	}
+}
+
+// The window's lengths are tradingview.com's (49.9): the date's middle 15 under the list's top, a line 40
+// under it, a head's title 26 under its line, the first value 36 under that and the values 26 apart.
+func TestTheDataWindowsLengths(t *testing.T) {
+	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}],"active":0}`)
+	mid := func(name string) int {
+		r, ok := ts.w.Find(name)
+		if !ok {
+			t.Fatalf("no %q on screen", name)
+		}
+		return (r.Min.Y + r.Max.Y) / 2
+	}
+	date, head, open, high := mid("Date"), mid("BTCUSDT · 1D · BINANCE"), mid("Open"), mid("High")
+	if head-date != 51 || open-head != 36 || high-open != 26 {
+		t.Errorf("Date at %d, the head %d under it, Open %d under that, High %d under Open; want 51, 36 and 26", date, head-date, open-head, high-open)
+	}
+	if r, _ := ts.w.Find("BTCUSDT · 1D · BINANCE"); r.Min.X != ts.regions.side.Min.X+52 {
+		t.Errorf("the head's title starts %d in, want 52", r.Min.X-ts.regions.side.Min.X)
+	}
+	// The next head is 26 under its line, which is 23 under the middle of the last value.
+	last, vol := mid("Last day change"), mid("Volume")
+	if vol-last != 23+26+36 {
+		t.Errorf("the volume's value is %d under the series' last row, want %d", vol-last, 23+26+36)
 	}
 }

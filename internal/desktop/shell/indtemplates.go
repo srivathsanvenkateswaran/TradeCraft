@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/layouts"
 	"tradecraft/internal/state"
@@ -135,7 +136,7 @@ func (s *Shell) layoutIndTemplateMenu(gtx layout.Context) layout.Dimensions {
 	var favs []favourite
 	for _, id := range s.favIndicators() {
 		if d, ok := s.indicatorDef(id); ok && len(favs) < favMost {
-			favs = append(favs, favourite{id, d.Name})
+			favs = append(favs, favourite{id, indicators.Title(d)}) // as the dialog lists it
 		}
 	}
 	for len(m.favs) < len(favs) {
