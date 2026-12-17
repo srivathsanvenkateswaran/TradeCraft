@@ -19,8 +19,9 @@ import (
 // The Create alert dialog (P: TradingView's needs an account and wasn't measured; measurements 38). What
 // it is tested against, top to bottom, on the Settings tab of a price alert, then on Notifications.
 var (
-	alertSettingsRows      = []string{"Condition", "Trigger", "Expiration", "Alert name", "Message"}
-	alertNotificationsRows = []string{"Notify in app", "Show toast notification", "Play sound", "Webhook URL", "Send plain text"}
+	alertSettingsRows = []string{"Condition", "Add condition", "Trigger", "Expiration", "Message", "Notifications"}
+	// tradingview.com's order (49.5), without Send email and the schedule, which the engine can't honour.
+	alertNotificationsRows = []string{"Notify in app", "Show toast notification", "Webhook URL", "Play sound", "Send plain text"}
 	alertOperators         = []string{"Crossing", "Crossing Up", "Crossing Down", "Greater Than", "Less Than", "Entering Channel",
 		"Exiting Channel", "Inside Channel", "Outside Channel", "Moving Up", "Moving Down", "Moving Up %", "Moving Down %"}
 	valuationNames = []string{"Market cap", "P/E", "PEG", "P/B", "Price to tangible book", "P/S", "Price to cash flow",
@@ -156,23 +157,36 @@ func TestTheDialogsControlsInOrder(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 101.5))
 	got := ts.dialogLabels()
-	want := slices.Concat([]string{"Create alert on BTCUSDT", "Settings", "Notifications"}, alertSettingsRows, []string{"Cancel", "Create"})
+	want := slices.Concat([]string{"Create alert on"}, alertSettingsRows, []string{"Cancel", "Create"})
 	if !inOrder(got, want) {
 		t.Fatalf("the dialog shows %q, want in order %q", got, want)
 	}
-	if !slices.Contains(got, "BTCUSDT") || !slices.Contains(got, "Crossing") || !slices.Contains(got, "Value") || !slices.Contains(got, "Only Once") || !slices.Contains(got, "Open-ended alert") {
-		t.Errorf("the price alert's controls aren't shown as seeded: %q", got)
+	// It starts as tradingview.com's (49.5): Crossing the price, Once only, an expiry 30 days on at the minute
+	// it is, the message the condition in words, and the app and a toast for a fire.
+	expires := testStart.In(ts.alertZone()).AddDate(0, 0, 30).Truncate(time.Minute)
+	for _, text := range []string{"BTCUSDT", "Crossing", "Value", "Once only", expires.Format("January 2, 2006 at 15:04"), "BTCUSDT Crossing " + fmtNum(101.5, ts.chart.Decimals()), "App, Toasts, Sound"} {
+		if !slices.Contains(got, text) {
+			t.Errorf("the dialog doesn't show %q: %q", text, got)
+		}
+	}
+	if slices.Contains(got, "Settings") || d.expKind != expiryCustom || !d.date.Equal(expires) {
+		t.Errorf("tabs shown: %v; the expiry is %q at %v, want %v", slices.Contains(got, "Settings"), d.expKind, d.date, expires)
 	}
 	if got := d.conds[0].value.Text(); got != fmtNum(101.5, ts.chart.Decimals()) {
 		t.Errorf("the value field has %q", got)
 	}
-	d.tabs.Selected = 1
-	ts.w.Frame()
-	if got := ts.dialogLabels(); !inOrder(got, alertNotificationsRows) {
-		t.Errorf("Notifications shows %q, want in order %q", got, alertNotificationsRows)
+	if w := d.dialog.Rect().Dx(); w != 480 {
+		t.Errorf("the dialog is %d wide, want 480", w)
 	}
-	if w := d.dialog.Rect().Dx(); w != alertDialogWidth {
-		t.Errorf("the dialog is %d wide, want %d", w, alertDialogWidth)
+	// The Notifications row opens its view, whose button is Apply.
+	ts.clickText(t, "App, Toasts, Sound")
+	if got := ts.dialogLabels(); d.view != alertViewNotify || !inOrder(got, slices.Concat([]string{"Notifications"}, alertNotificationsRows, []string{"Cancel", "Apply"})) {
+		t.Errorf("Notifications (view %d) shows %q, want in order %q", d.view, got, alertNotificationsRows)
+	}
+	for _, not := range []string{"Send email", "Notification schedule"} {
+		if slices.Contains(ts.dialogLabels(), not) {
+			t.Errorf("the view offers %q, which nothing honours", not)
+		}
 	}
 }
 
@@ -182,7 +196,7 @@ func TestTheConditionSourceLists(t *testing.T) {
 	c := &d.conds[0]
 	// The left side: the symbol's price, each study's outputs, the compares. BTCUSDT isn't a stock: no figures.
 	left := sourceNames(c.lefts)
-	if !prefixed(left, "BTCUSDT", "EMA", "MACD", "MACD", "MACD", "MSFT") || !slices.ContainsFunc(left, func(s string) bool { return strings.HasSuffix(s, ": Signal") }) {
+	if !prefixed(left, "BTCUSDT", "EMA", "MACD", "MACD", "MACD", "MSFT") || !slices.ContainsFunc(left, func(s string) bool { return strings.HasSuffix(s, ": Signal line") }) {
 		t.Errorf("the left side offers %q", left)
 	}
 	for _, n := range valuationNames {
@@ -246,8 +260,8 @@ func TestTheEarningsAlertForm(t *testing.T) {
 		!slices.Equal(d.when.Options, []string{"Published", "Beats estimates by", "Misses estimates by", "Greater than", "Less than"}) {
 		t.Fatalf("the earnings form is %v %q %q", d.earnings, d.figure.Options, d.when.Options)
 	}
-	if got := d.expiryNames(); !slices.Equal(got, []string{"Next report", "Open-ended alert"}) {
-		t.Errorf("its expiry offers %q", got)
+	if got := d.expiryIDs(); !slices.Equal(got, []string{expiryNext, expiryOpen}) || d.expKind != expiryNext || d.expiryText() != "Next report" {
+		t.Errorf("its expiry offers %q and starts on %q", got, d.expKind)
 	}
 	if d.canAddCondition() {
 		t.Error("an earnings alert is offered Add condition")
@@ -263,7 +277,7 @@ func TestTheEarningsAlertForm(t *testing.T) {
 		t.Errorf("Beats estimates by starts at %q %%, want 1", got)
 	}
 	d.amount.SetText("2.5")
-	d.expiry.Value = 1
+	d.pickExpiry(expiryOpen)
 	a := built(t, d)
 	if c, _ := json.Marshal(a["conditions"]); string(c) != `[{"figure":"revenue","value":2.5,"when":"beats"}]` || a["expires"] != nil {
 		t.Errorf("Revenue beating by 2.5 %% sends %s expiring %v", c, a["expires"])
@@ -340,7 +354,7 @@ func TestAMovingOperatorAsksBars(t *testing.T) {
 func TestPriceAlertTriggers(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
-	if got := choiceNames(d.triggers()); !slices.Equal(got, []string{"Only Once", "Every Time"}) {
+	if got := choiceNames(d.triggers()); !slices.Equal(got, []string{"Once only", "Every time"}) {
 		t.Errorf("a price alert's triggers are %q", got)
 	}
 	if d.showsInterval() {
@@ -357,11 +371,11 @@ func TestIntervalAlertTriggers(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	for what, sd := range map[string]alertSeed{"study": ts.seedFromStudy(ts.cur(), "u1"), "drawing": ts.seedFromDrawing(ts.cur(), "t1")} {
 		d := ts.openAlert(t, sd)
-		if got := choiceNames(d.triggers()); !slices.Equal(got, []string{"Only Once", "Once Per Bar", "Once Per Bar Close", "Once Per Minute"}) {
+		if got := choiceNames(d.triggers()); !slices.Equal(got, []string{"Once only", "Once per bar", "Once per bar close", "Once per minute"}) {
 			t.Errorf("from a %s the triggers are %q", what, got)
 		}
-		if !d.showsInterval() || d.interval.Options[d.interval.Value] != "1 hour" {
-			t.Errorf("from a %s the interval is %v %q", what, d.showsInterval(), d.interval.Options[d.interval.Value])
+		if !d.showsInterval() || d.tfs[d.tfAt] != "1h" || !slices.Contains(ts.dialogLabels(), "1 hour") {
+			t.Errorf("from a %s the interval is %v %q, shown %q", what, d.showsInterval(), d.tfs[d.tfAt], ts.dialogLabels())
 		}
 		d.setTrigger("oncePerBarClose")
 		if a := built(t, d); a["tf"] != "1h" || a["trigger"] != "oncePerBarClose" {
@@ -390,7 +404,7 @@ func TestAddConditionUpToFive(t *testing.T) {
 	ts.w.Frame()
 	// Each is a button with its preview, which opens it again.
 	labels := ts.dialogLabels()
-	if n := len(slices.DeleteFunc(slices.Clone(labels), func(s string) bool { return !strings.HasPrefix(s, "BTCUSDT Crossing") })); n != 5 {
+	if n := len(slices.DeleteFunc(slices.Clone(labels), func(s string) bool { return !strings.HasPrefix(s, "BTCUSDT Crossing") || strings.Contains(s, " and ") })); n != 5 {
 		t.Fatalf("%d conditions are shown by their preview: %q", n, labels)
 	}
 	r, ok := ts.w.Find("BTCUSDT Crossing " + fmtNum(100, ts.chart.Decimals()))
@@ -457,37 +471,116 @@ func TestAnAnyAlertKeepsAny(t *testing.T) {
 	}
 }
 
-func TestExpirationOpenEndedForOtherAlerts(t *testing.T) {
+// The expiry's choices are tradingview.com's six (49.5), each with its date; a new alert starts 30 days on,
+// and Open-ended is there to pick.
+func TestTheExpirysChoices(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
-	if got := d.expiryNames(); !slices.Equal(got, []string{"Open-ended alert", "On a date"}) || d.expiry.Value != 0 {
-		t.Fatalf("a chart alert's expiry offers %q and starts on %d", got, d.expiry.Value)
+	now := testStart.In(ts.alertZone())
+	if got := d.expiryIDs(); !slices.Equal(got, []string{expiryOpen, expirySession, expirySession2, expiryWeek, expiryMonth, expiryCustom}) {
+		t.Fatalf("a chart alert's expiry offers %q", got)
 	}
-	if a := built(t, d); a["expires"] != nil {
-		t.Errorf("open-ended is sent as %v", a["expires"])
+	var names, notes []string
+	for _, c := range d.expiryChoices() {
+		names, notes = append(names, c.Name), append(notes, c.Note)
+	}
+	if !slices.Equal(names, []string{"Open-ended", "End of trading session", "End of next trading session", "1 week", "1 month", "Custom date"}) {
+		t.Errorf("they are named %q", names)
+	}
+	// Crypto's session is the UTC day.
+	midnight := testStart.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).In(ts.alertZone())
+	wantNotes := []string{"Won't expire", midnight.Format("Jan 2, 15:04"), midnight.AddDate(0, 0, 1).Format("Jan 2, 15:04"),
+		now.AddDate(0, 0, 7).Format("Jan 2, 15:04"), now.AddDate(0, 1, 0).Format("Jan 2, 15:04"), ""}
+	if !slices.Equal(notes, wantNotes) {
+		t.Errorf("their dates are %q, want %q", notes, wantNotes)
+	}
+	want := now.AddDate(0, 0, 30).Truncate(time.Minute)
+	if a := built(t, d); a["expires"] != want.UTC().Format(time.RFC3339) {
+		t.Errorf("a new alert expires at %v, want 30 days on, %v", a["expires"], want.UTC().Format(time.RFC3339))
+	}
+	d.pickExpiry(expiryOpen)
+	if a := built(t, d); a["expires"] != nil || d.expiryText() != "Open-ended" {
+		t.Errorf("open-ended is sent as %v and shown as %q", a["expires"], d.expiryText())
 	} else if _, has := a["expires"]; !has {
 		t.Error("open-ended isn't said")
 	}
-	d.setExpiry(1)
-	want := testStart.AddDate(0, 1, 0)
-	if !d.date.Equal(want) {
-		t.Errorf("a date starts a month from now: %v, want %v", d.date, want)
+	d.pickExpiry(expiryWeek)
+	if a := built(t, d); a["expires"] != now.AddDate(0, 0, 7).UTC().Format(time.RFC3339) {
+		t.Errorf("1 week is sent as %v", a["expires"])
 	}
-	if a := built(t, d); a["expires"] != want.UTC().Format(time.RFC3339) {
-		t.Errorf("the date is sent as %v", a["expires"])
+	d.pickExpiry(expirySession)
+	if a := built(t, d); a["expires"] != midnight.UTC().Format(time.RFC3339) {
+		t.Errorf("End of trading session is sent as %v, want %v", a["expires"], midnight.UTC())
+	}
+}
+
+// A US stock's session ends with the regular session: 16:00 in New York, before the open and in the session
+// alike, and the next day's once it is over (49.5).
+func TestASessionsEndIsTheRegularClose(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	for at, want := range map[string][2]string{
+		"2026-12-17 05:45": {"2026-12-17 16:00", "2026-12-18 16:00"}, // Thursday, before the open
+		"2026-12-17 12:00": {"2026-12-17 16:00", "2026-12-18 16:00"},
+		"2026-12-17 17:00": {"2026-12-18 16:00", "2026-12-21 16:00"}, // after the close: Friday, then Monday
+	} {
+		now, _ := time.ParseInLocation("2006-01-02 15:04", at, ny)
+		first, second, ok := sessionEnds("NASDAQ:AAPL", now)
+		if got := [2]string{first.In(ny).Format("2006-01-02 15:04"), second.In(ny).Format("2006-01-02 15:04")}; !ok || got != want {
+			t.Errorf("at %s the sessions end %v (%v), want %v", at, got, ok, want)
+		}
+	}
+}
+
+// The menu's choices set the date, and Custom date opens a popup whose button sets what it shows.
+func TestTheCustomDatePopup(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	was := d.date
+	ts.clickText(t, d.expiryText())
+	if !d.expiry.menu.IsOpen(&ts.host) {
+		t.Fatal("the Expiration row didn't open its menu")
+	}
+	ts.clickText(t, "Custom date")
+	if !ts.host.IsOpen(&d.custom) || !d.date.Equal(was) {
+		t.Fatalf("Custom date: popup open %v, the date %v (was %v)", ts.host.IsOpen(&d.custom), d.date, was)
+	}
+	if _, ok := ts.w.Find("Set custom date"); !ok {
+		t.Error("the popup has no title")
+	}
+	if got := d.dateField.Text() + " " + d.clock.Text(); got != was.Format("2006-01-02 15:04") {
+		t.Errorf("the popup starts on %q, want the alert's %v", got, was)
+	}
+	d.dateField.SetText("2030-02-03")
+	d.clock.SetText("09:30")
+	ts.w.Frame()
+	ts.clickText(t, "Set 2030-02-03")
+	want := time.Date(2030, 2, 3, 9, 30, 0, 0, ts.alertZone())
+	if ts.host.IsOpen(&d.custom) || !d.date.Equal(want) || d.expiryText() != "February 3, 2030 at 09:30" {
+		t.Errorf("after Set: popup open %v, the date %v, shown %q", ts.host.IsOpen(&d.custom), d.date, d.expiryText())
+	}
+	// A date that can't be read stays in the popup, marked.
+	ts.openAlertCustomDate()
+	ts.w.Frame()
+	d.clock.SetText("9.30")
+	if d.setCustomDate() || !d.clock.Invalid || !d.date.Equal(want) {
+		t.Errorf("a time that can't be read: invalid %v, the date %v", d.clock.Invalid, d.date)
 	}
 }
 
 func TestWatchlistExpirationHasNoOpenEnded(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	d := ts.openAlert(t, ts.seedFromWatchlist("Main"))
-	if got := d.expiryNames(); !slices.Equal(got, []string{"On a date"}) {
+	if got := d.expiryIDs(); !slices.Equal(got, []string{expiryWeek, expiryMonth, expiryCustom}) {
 		t.Fatalf("a watchlist alert's expiry offers %q", got)
 	}
-	if !d.date.IsZero() {
-		t.Fatalf("it starts with the date %v", d.date)
+	if want := testStart.In(ts.alertZone()).AddDate(0, 0, 30).Truncate(time.Minute); !d.date.Equal(want) {
+		t.Fatalf("it starts with the date %v, want %v", d.date, want)
 	}
 	d.conds[0].value.SetText("100") // a list has no price to start from
+	d.date = time.Time{}
 	if _, ok := d.build(); ok || d.refusedAt != "expires" {
 		t.Errorf("a watchlist alert without a date was sent (refusal at %q)", d.refusedAt)
 	}
@@ -498,17 +591,55 @@ func TestWatchlistExpirationHasNoOpenEnded(t *testing.T) {
 	}
 }
 
+// An alert saved without an expiry is open-ended: the dialog shows it so, and a save of something else leaves
+// its expiry alone.
+func TestAStoredOpenEndedAlertStaysOpenEnded(t *testing.T) {
+	for _, expires := range []string{`,"expires":null`, ``} {
+		fa := &alertsFake{}
+		fa.put(`{"id":"o1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"once","active":true,"fired":0` + expires + `}`)
+		ts, _ := dialogShell(t, fa)
+		ts.editAlert("o1")
+		ts.w.Frame()
+		d := ts.alertDialog()
+		if d.expKind != expiryOpen || d.expiryText() != "Open-ended" || !slices.Contains(ts.dialogLabels(), "Open-ended") {
+			t.Fatalf("an alert saved with %q shows the expiry %q (%q): %q", expires, d.expKind, d.expiryText(), ts.dialogLabels())
+		}
+		d.name.SetText("renamed")
+		ts.submitAlertDialog()
+		ts.settleAlerts(t)
+		if p := patchOf(t, fa, "o1"); len(p) != 1 || p["name"] != "renamed" {
+			t.Errorf("renaming an alert saved with %q sent %v", expires, p)
+		}
+	}
+}
+
+// The Message row opens "Edit message": the alert's name, its message and the placeholders to add. Apply
+// keeps what was typed and Cancel doesn't; the row shows the name, a full stop and the message (49.5).
 func TestTheNameAndMessage(t *testing.T) {
 	ts, _ := dialogShell(t, &alertsFake{})
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	usual := d.messageText()
+	ts.clickText(t, usual)
 	got := ts.dialogLabels()
-	if !slices.ContainsFunc(got, func(s string) bool {
-		return strings.Contains(s, "{{ticker}}") && strings.Contains(s, "{{close}}") && strings.Contains(s, "{{time}}")
-	}) {
-		t.Errorf("the message's placeholders aren't named: %q", got)
+	if d.view != alertViewMessage || !inOrder(got, []string{"Edit message", "Alert name", "Message", "Add placeholder", "Cancel", "Apply"}) {
+		t.Fatalf("the Message row opened view %d: %q", d.view, got)
 	}
+	if !slices.Equal(d.placeholder.Options, []string{"{{ticker}}", "{{close}}", "{{time}}"}) {
+		t.Errorf("the placeholders are %q", d.placeholder.Options)
+	}
+	d.name.SetText("thrown away")
+	ts.clickText(t, "Cancel")
+	if d.view != alertViewMain || d.name.Text() != "" || !d.open {
+		t.Fatalf("after Cancel: view %d, the name %q, open %v", d.view, d.name.Text(), d.open)
+	}
+	ts.clickText(t, usual)
 	d.name.SetText(" BTC at 100 ")
 	d.message.SetText("{{ticker}} is at {{close}}")
+	ts.w.Frame()
+	ts.clickText(t, "Apply")
+	if d.view != alertViewMain || !slices.Contains(ts.dialogLabels(), "BTC at 100. {{ticker}} is at {{close}}") {
+		t.Errorf("after Apply: view %d, shown %q", d.view, ts.dialogLabels())
+	}
 	a := built(t, d)
 	if a["name"] != "BTC at 100" || a["message"] != "{{ticker}} is at {{close}}" {
 		t.Errorf("the name and message are sent as %q and %q", a["name"], a["message"])
@@ -524,8 +655,15 @@ func TestNotificationsDefaults(t *testing.T) {
 		t.Errorf("the notifications start as %s", n)
 	}
 	d.sound.Value = false
-	d.webhook.SetText("https://example.com/hook")
+	d.webhook.SetText("https://example.com/hook") // without its checkbox it isn't the alert's
+	if n, _ := built(t, d)["notify"].(map[string]any); n["webhook"] != "" {
+		t.Errorf("a webhook whose checkbox is off is sent: %v", n)
+	}
+	d.hook.Value = true
 	d.plain.Value = true
+	if got := d.channelsText(); got != "App, Toasts, Webhook, Plain text" {
+		t.Errorf("the row says %q", got)
+	}
 	a = built(t, d)
 	n, _ = json.Marshal(a["notify"])
 	if string(n) != `{"app":true,"plainText":true,"sound":"","soundSecs":2,"toast":true,"webhook":"https://example.com/hook"}` {
@@ -596,13 +734,14 @@ func TestAServerRefusalShowsInTheDialog(t *testing.T) {
 	fa := &alertsFake{}
 	ts, _ := dialogShell(t, fa)
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	d.hook.Value = true
 	d.webhook.SetText("ftp://nowhere")
 	fa.fail = errors.New("Webhook must be an http(s) URL")
 	ts.submitAlertDialog()
 	ts.settleAlerts(t)
 	ts.w.Frame()
-	if !d.open || d.refusal != "Webhook must be an http(s) URL" || d.refusedAt != "webhook" || d.tabs.Selected != 1 {
-		t.Fatalf("after the refusal: open %v, %q at %q, tab %d", d.open, d.refusal, d.refusedAt, d.tabs.Selected)
+	if !d.open || d.refusal != "Webhook must be an http(s) URL" || d.refusedAt != "webhook" || d.view != alertViewNotify {
+		t.Fatalf("after the refusal: open %v, %q at %q, view %d", d.open, d.refusal, d.refusedAt, d.view)
 	}
 	labels := ts.dialogLabels()
 	at, said := slices.Index(labels, "Webhook URL"), slices.Index(labels, "Webhook must be an http(s) URL")
@@ -612,13 +751,13 @@ func TestAServerRefusalShowsInTheDialog(t *testing.T) {
 	if len(ts.alertsOf().list) != 0 {
 		t.Error("the refused alert is listed")
 	}
-	// One that names no field is said over the foot, on the tab that was open.
-	d.tabs.Selected = 0
+	// One that names no field is said over the foot, among the dialog's rows.
 	fa.fail = errors.New("Couldn't write alerts.json")
 	ts.submitAlertDialog()
 	ts.settleAlerts(t)
-	if d.refusedAt != "" || d.tabs.Selected != 0 || !slices.Contains(ts.dialogLabels(), "Couldn't write alerts.json") {
-		t.Errorf("a refusal without a field: at %q on tab %d, shown %q", d.refusedAt, d.tabs.Selected, ts.dialogLabels())
+	ts.w.Frame()
+	if d.refusedAt != "" || d.view != alertViewMain || !slices.Contains(ts.dialogLabels(), "Couldn't write alerts.json") {
+		t.Errorf("a refusal without a field: at %q in view %d, shown %q", d.refusedAt, d.view, ts.dialogLabels())
 	}
 }
 
@@ -699,7 +838,10 @@ func TestClearingAnOldWebhookStopsIt(t *testing.T) {
 	if d.webhook.Text() != "https://example.invalid/hook" {
 		t.Fatalf("the dialog shows the webhook %q", d.webhook.Text())
 	}
-	d.webhook.SetText("")
+	if !d.hook.Value {
+		t.Fatal("the webhook's checkbox is off")
+	}
+	d.hook.Value = false // the field keeps its text; the checkbox says whether the alert has it
 	ts.submitAlertDialog()
 	ts.settleAlerts(t)
 	p := patchOf(t, fa, "w1")
@@ -724,8 +866,8 @@ func TestAnOpenEndedWatchlistAlertSaves(t *testing.T) {
 	if d.refusal != "" {
 		t.Errorf("opening it says %q", d.refusal)
 	}
-	if names := d.expiryNames(); names[min(d.expiry.Value, len(names)-1)] != expiryOpen {
-		t.Errorf("its expiry shows %q of %q", names[d.expiry.Value], names)
+	if d.expKind != expiryOpen || !slices.Contains(d.expiryIDs(), expiryOpen) {
+		t.Errorf("its expiry shows %q of %q", d.expKind, d.expiryIDs())
 	}
 	d.name.SetText("renamed")
 	ts.submitAlertDialog()
@@ -739,7 +881,7 @@ func TestAnOpenEndedWatchlistAlertSaves(t *testing.T) {
 	ts.loadAlerts()
 	ts.settleAlerts(t)
 	ts.editAlert("wl2")
-	if got := ts.alertDialog().expiryNames(); !slices.Equal(got, []string{expiryDate}) {
+	if got := ts.alertDialog().expiryIDs(); slices.Contains(got, expiryOpen) || ts.alertDialog().expKind != expiryCustom {
 		t.Errorf("a dated watchlist alert's expiry offers %q", got)
 	}
 }
@@ -770,7 +912,7 @@ func TestAnUnreadableFormSavesOnlyTheChange(t *testing.T) {
 	}
 }
 
-// A price alert saved before the engine had its two triggers shows Only Once; a save sends it.
+// A price alert saved before the engine had its two triggers shows Once only; a save sends it.
 func TestAnOldPerBarPriceAlertSavesOnlyOnce(t *testing.T) {
 	fa := &alertsFake{}
 	fa.put(`{"id":"o1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerBar",
@@ -813,4 +955,92 @@ func (figuresMarket) Details(context.Context, string) (market.Details, error) {
 
 func (figuresMarket) News(context.Context, market.NewsQuery) (market.NewsPage, error) {
 	return market.NewsPage{}, errNoAnswer
+}
+
+// The Trigger row opens a menu of the triggers in tradingview.com's names, each with a line about it under
+// the name, and a pick is the row's text (49.5).
+func TestTheTriggerMenu(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	ts.clickText(t, "Once only")
+	ts.w.Frame()
+	if !d.trigger.menu.IsOpen(&ts.host) {
+		t.Fatal("the Trigger row didn't open its menu")
+	}
+	for _, c := range priceTriggers {
+		note := triggerNotes[c.Name]
+		if _, ok := ts.w.Find(note); !ok || note == "" {
+			t.Errorf("%q has no line under it (%q)", c.Name, note)
+		}
+	}
+	ts.clickText(t, "Every time")
+	ts.w.Frame()
+	if d.trigID != "oncePerMinute" || d.trigger.menu.IsOpen(&ts.host) || !slices.Contains(ts.dialogLabels(), "Every time") {
+		t.Errorf("after the pick the trigger is %q, shown %q", d.trigID, ts.dialogLabels())
+	}
+	for _, c := range intervalTriggers {
+		if triggerNotes[c.Name] == "" {
+			t.Errorf("%q has no line", c.Name)
+		}
+	}
+}
+
+// The dialog's lengths are tradingview.com's (49.10): a card 480 by 473 for a price alert, the names 20 in
+// and the controls 132 after them, the first control 86 down, "Add condition" 16 under the third, the line 16
+// under that, and the rows under it 30 apart with 22 over the first text and under the last.
+func TestTheAlertDialogsLengths(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	card := d.dialog.Rect()
+	if card.Dx() != 480 || card.Dy() != 473 {
+		t.Errorf("the card is %v, want 480 by 473", card.Size())
+	}
+	at := func(text string) image.Rectangle {
+		r, ok := ts.w.Find(text)
+		if !ok {
+			t.Fatalf("nothing says %q", text)
+		}
+		return r.Sub(card.Min)
+	}
+	mid := func(text string) int { r := at(text); return (r.Min.Y + r.Max.Y) / 2 }
+	if x := at("Condition").Min.X; x != 20 {
+		t.Errorf("the names start %d in, want 20", x)
+	}
+	if x := at("Once only").Min.X; x != 152 {
+		t.Errorf("the rows' texts start %d in, want 152", x)
+	}
+	for text, want := range map[string]int{
+		"Condition": 86 + 17, "Crossing": 128 + 17, "Value": 170 + 17, "Add condition": 220 + 9,
+		"Trigger": 277 + 9, "Expiration": 307 + 9, "Message": 337 + 9, "Notifications": 367 + 9, "Cancel": 423 + 17,
+	} {
+		if got := mid(text); got != want {
+			t.Errorf("%q has its middle %d down, want %d", text, got, want)
+		}
+	}
+	// The two views: "Edit message" is 506 high with a box of 200, and a notification is 68 under the one before.
+	d.enterView(alertViewMessage)
+	ts.w.Frame()
+	ts.w.Frame()
+	if got := d.dialog.Rect().Dy(); got != 506 {
+		t.Errorf("Edit message is %d high, want 506", got)
+	}
+	card = d.dialog.Rect()
+	if got, want := mid("Alert name"), 86+9; got != want {
+		t.Errorf("Alert name is %d down, want %d", got, want)
+	}
+	if x := at("Edit message").Min.X; x != 70 {
+		t.Errorf("a view's title starts %d in, want 70", x)
+	}
+	d.leaveView(false)
+	d.enterView(alertViewNotify)
+	ts.w.Frame()
+	ts.w.Frame()
+	card = d.dialog.Rect()
+	if a, b := mid("Notify in app"), mid("Show toast notification"); a != 94+9 || b-a != 68 {
+		t.Errorf("Notify in app is %d down and the next %d under it, want 103 and 68", a, b-a)
+	}
+	// One that is on with a control under it takes 42 more.
+	if a, b := mid("Play sound"), mid("Send plain text"); b-a != 68+42 {
+		t.Errorf("Send plain text is %d under Play sound, want %d", b-a, 68+42)
+	}
 }

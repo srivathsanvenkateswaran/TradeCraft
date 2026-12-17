@@ -147,7 +147,7 @@ func TestToastsHideByThemselvesWhenSet(t *testing.T) {
 func TestTheDialogPreviewsTheSound(t *testing.T) {
 	ts, _, n := toastShell(t, "")
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
-	d.tabs.Selected = 1
+	d.enterView(alertViewNotify)
 	ts.w.Frame()
 	ts.pick(t, "Bell", "Chime")
 	if len(n.previews) != 1 || n.previews[0].Sound != "Chime" || n.previews[0].SoundSecs != 0 || n.previews[0].Volume != DefaultAlertVolume/100.0 {

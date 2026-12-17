@@ -67,7 +67,7 @@ func TestAlertVolumeScalesTheSound(t *testing.T) {
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.settleAlerts(t)
 	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
-	d.tabs.Selected = 1
+	d.enterView(alertViewNotify)
 	ts.w.Frame()
 	ts.pick(t, "Bell", "Chime")
 	if len(n.previews) != 1 || n.previews[0].Sound != "Chime" || n.previews[0].Volume != 0.4 || n.previews[0].OS {
