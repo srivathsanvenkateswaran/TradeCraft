@@ -41,6 +41,22 @@ func init() {
 		})},
 		"alert-dialog-notify":  {config: withAlerts(), pose: open(price, func(d *alertDialog) { d.enterView(alertViewNotify) })},
 		"alert-dialog-message": {config: withAlerts(), pose: open(price, func(d *alertDialog) { d.enterView(alertViewMessage) })},
+		"alert-dialog-trigger": {config: withAlerts(), pose: func(t *testing.T, ts *testShell, s float32) {
+			open(price, nil)(t, ts, s)
+			ts.clickText(t, "Once only")
+			ts.w.Frame()
+		}},
+		"alert-dialog-expiry": {config: withAlerts(), pose: func(t *testing.T, ts *testShell, s float32) {
+			open(price, nil)(t, ts, s)
+			ts.clickText(t, ts.alertDialog().expiryText())
+			ts.w.Frame()
+		}},
+		"alert-dialog-custom-date": {config: withAlerts(), pose: func(t *testing.T, ts *testShell, s float32) {
+			open(price, nil)(t, ts, s)
+			ts.openAlertCustomDate()
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
 	}
 	three := []string{
 		`{"id":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":38500,"trigger":"once","active":true,"fired":0,"name":"Back over 38,500","createdAt":"2025-09-20T10:00:00.000Z","expires":null}`,
