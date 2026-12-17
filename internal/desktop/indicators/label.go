@@ -81,10 +81,15 @@ func labelParts(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bo
 				inputs = append(inputs, ta.Input{Key: key, Type: "word", Default: word})
 				continue
 			}
+			key, optional := strings.CutPrefix(key, "?")
 			for _, in := range d.Inputs {
-				if in.Key == key {
-					inputs = append(inputs, in)
+				if in.Key != key {
+					continue
 				}
+				if v, has := sp.Params[key]; optional && (!has || v == nil || jsValue(v) == jsValue(in.Default)) {
+					continue
+				}
+				inputs = append(inputs, in)
 			}
 		}
 	}

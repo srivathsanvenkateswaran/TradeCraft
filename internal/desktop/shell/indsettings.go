@@ -340,7 +340,7 @@ func otherOutputs(lib indicators.Lib, sp indicators.Spec, all []indicators.Spec,
 			continue
 		}
 		name := indicators.ShortName(d) + " " + indicators.ParamsLabel(lib, x, all, chartTf)
-		for _, o := range d.Outputs {
+		for _, o := range indicators.Shown(d).Outputs { // listed as the chart shows them; the values go by the keys
 			labels = append(labels, name+": "+o.Label)
 			vals = append(vals, "ind:"+x.UID+":"+o.Key)
 		}

@@ -164,7 +164,7 @@ func TestTheDialogsControlsInOrder(t *testing.T) {
 	// It starts as tradingview.com's (49.5): Crossing the price, Once only, an expiry 30 days on at the minute
 	// it is, the message the condition in words, and the app and a toast for a fire.
 	expires := testStart.In(ts.alertZone()).AddDate(0, 0, 30).Truncate(time.Minute)
-	for _, text := range []string{"BTCUSDT", "Crossing", "Value", "Once only", expires.Format("January 2, 2006 at 15:04"), "BTCUSDT Crossing " + fmtNum(101.5, ts.chart.Decimals()), "App, Toasts, Sound"} {
+	for _, text := range []string{"BTCUSDT", "Crossing", "Value", "Once only", expires.Format("January 2, 2006 at 15:04") + " " + zoneLabel(expires), "BTCUSDT Crossing " + fmtNum(101.5, ts.chart.Decimals()), "App, Toasts, Sound"} {
 		if !slices.Contains(got, text) {
 			t.Errorf("the dialog doesn't show %q: %q", text, got)
 		}
@@ -558,7 +558,7 @@ func TestTheCustomDatePopup(t *testing.T) {
 	ts.w.Frame()
 	ts.clickText(t, "Set 2030-02-03")
 	want := time.Date(2030, 2, 3, 9, 30, 0, 0, ts.alertZone())
-	if ts.host.IsOpen(&d.custom) || !d.date.Equal(want) || d.expiryText() != "February 3, 2030 at 09:30" {
+	if ts.host.IsOpen(&d.custom) || !d.date.Equal(want) || d.expiryText() != "February 3, 2030 at 09:30 "+zoneLabel(want) {
 		t.Errorf("after Set: popup open %v, the date %v, shown %q", ts.host.IsOpen(&d.custom), d.date, d.expiryText())
 	}
 	// A date that can't be read stays in the popup, marked.
@@ -1042,5 +1042,129 @@ func TestTheAlertDialogsLengths(t *testing.T) {
 	// One that is on with a control under it takes 42 more.
 	if a, b := mid("Play sound"), mid("Send plain text"); b-a != 68+42 {
 		t.Errorf("Send plain text is %d under Play sound, want %d", b-a, 68+42)
+	}
+}
+
+// A refusal that shows a view opens it as its row does: Back and Cancel there put back what was sent, not
+// nothing, and a save after them keeps the alert's channels, name and message.
+func TestBackAfterARefusalKeepsWhatWasSent(t *testing.T) {
+	fa := &alertsFake{}
+	ts, _ := dialogShell(t, fa)
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	d.name.SetText("kept")
+	d.message.SetText("{{ticker}} moved")
+	d.hook.Value = true
+	d.webhook.SetText("ftp://nowhere")
+	sent := d.channels()
+	fa.fail = errors.New("Webhook must be an http(s) URL")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	ts.w.Frame()
+	if d.view != alertViewNotify || d.refusedAt != "webhook" {
+		t.Fatalf("after the refusal: view %d, at %q", d.view, d.refusedAt)
+	}
+	d.leaveView(false) // the back button, and Cancel
+	if got := d.channels(); got != sent || !d.app.Value || !d.toast.Value || !d.sound.Value || d.webhook.Text() != "ftp://nowhere" {
+		t.Fatalf("Back put back %+v, what was sent is %+v", got, sent)
+	}
+	if d.name.Text() != "kept" || d.message.Text() != "{{ticker}} moved" {
+		t.Errorf("Back left the name %q and the message %q", d.name.Text(), d.message.Text())
+	}
+	d.webhook.SetText("https://example.com/hook")
+	fa.fail = nil
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	list := ts.alertsOf().list
+	if len(list) != 1 {
+		t.Fatalf("the save made %d alerts", len(list))
+	}
+	n := parseObj(list[0].Notify)
+	var app, toast bool
+	json.Unmarshal(n.vals["app"], &app)
+	json.Unmarshal(n.vals["toast"], &toast)
+	if !app || !toast || n.str("sound") != "Bell" || n.str("webhook") != "https://example.com/hook" || list[0].Name != "kept" || list[0].Message != "{{ticker}} moved" {
+		t.Errorf("the alert was saved as %s", list[0].Raw)
+	}
+	// The same for a refusal about the message.
+	d = ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	d.name.SetText("named")
+	d.message.SetText("too long")
+	fa.fail = errors.New("The message is too long")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	if d.view != alertViewMessage {
+		t.Fatalf("a refusal about the message shows view %d", d.view)
+	}
+	d.leaveView(false)
+	if d.name.Text() != "named" || d.message.Text() != "too long" || !d.app.Value {
+		t.Errorf("Back after it left the name %q, the message %q, app %v", d.name.Text(), d.message.Text(), d.app.Value)
+	}
+}
+
+// An expiry that is past is refused under its row. The one an alert being edited has stays as it is, so
+// that an expired alert can still be renamed.
+func TestAPastExpiryIsRefused(t *testing.T) {
+	fa := &alertsFake{}
+	fa.put(`{"id":"x1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"once","active":false,"fired":0,"expires":"2020-01-01T00:00:00Z"}`)
+	ts, _ := dialogShell(t, fa)
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	d.pickDate(testStart.Add(-time.Minute))
+	if _, ok := d.build(); ok || d.refusedAt != "expires" {
+		t.Errorf("an expiry a minute ago was sent (refusal at %q)", d.refusedAt)
+	}
+	d.pickDate(testStart.Add(time.Minute))
+	if _, ok := d.build(); !ok {
+		t.Errorf("an expiry a minute on is refused: %q", d.refusal)
+	}
+	ts.closeAlertDialog()
+	ts.editAlert("x1")
+	ts.w.Frame()
+	d = ts.alertDialog()
+	d.name.SetText("renamed")
+	ts.submitAlertDialog()
+	ts.settleAlerts(t)
+	if p := patchOf(t, fa, "x1"); len(p) != 1 || p["name"] != "renamed" {
+		t.Errorf("renaming an expired alert sent %v (refusal %q)", p, d.refusal)
+	}
+}
+
+// The menu's dates go by the clock, not by when the dialog opened, and the row it marks is the choice the
+// expiry came from. Past the exchange's tables no session end is offered.
+func TestTheExpiryMenuGoesByTheClock(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 100))
+	later := testStart.Add(3 * time.Hour)
+	d.clockNow = func() time.Time { return later }
+	for _, c := range d.expiryChoices() {
+		if c.ID == expiryWeek && !c.At.Equal(later.AddDate(0, 0, 7)) {
+			t.Errorf("three hours after opening, 1 week is %v, want %v", c.At, later.AddDate(0, 0, 7))
+		}
+	}
+	picked := func() string {
+		ts.clickText(t, d.expiryText())
+		ts.w.Frame()
+		defer func() { d.expiry.menu.Close(&ts.host); ts.w.Frame() }()
+		for _, it := range d.expiry.menu.Items {
+			if it.Picked {
+				return it.Label
+			}
+		}
+		return ""
+	}
+	if got := picked(); got != "Custom date" {
+		t.Errorf("a new alert's menu marks %q", got)
+	}
+	d.pickExpiry(expiryWeek)
+	ts.w.Frame()
+	if got := picked(); got != "1 week" {
+		t.Errorf("after 1 week the menu marks %q", got)
+	}
+	d.pickExpiry(expiryOpen)
+	ts.w.Frame()
+	if got := picked(); got != "Open-ended" {
+		t.Errorf("after Open-ended the menu marks %q", got)
+	}
+	if _, _, ok := sessionEnds("NASDAQ:AAPL", time.Date(2090, 6, 1, 12, 0, 0, 0, time.UTC)); ok {
+		t.Error("a session end is offered for a year the exchange's tables don't cover")
 	}
 }

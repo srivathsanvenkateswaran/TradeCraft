@@ -89,3 +89,26 @@ func TestWindowTitle(t *testing.T) {
 		t.Errorf("an unknown indicator's head is %q", got)
 	}
 }
+
+// An input TradingView's label leaves out shows while it isn't the indicator's own value: an RSI with
+// another smoothing, a VWAP of another source.
+func TestTheLegendShowsAChangedHiddenInput(t *testing.T) {
+	lib := Registry{}
+	for _, c := range []struct {
+		sp   Spec
+		want string
+	}{
+		{spec("r", "rsi", map[string]any{"maLength": 14.0}), "14 close"},
+		{spec("r", "rsi", map[string]any{"maLength": 21.0}), "14 close 21"},
+		{spec("r", "rsi", map[string]any{"maLength": 0.0}), "14 close 0"},
+		{spec("v", "vwap", nil), "Session"},
+		{spec("v", "vwap", map[string]any{"source": "close", "anchor": "week"}), "close Week"},
+	} {
+		if got := LegendArgs(lib, c.sp, nil, "1h"); got != c.want {
+			t.Errorf("LegendArgs(%s %v) = %q, want %q", c.sp.ID, c.sp.Params, got, c.want)
+		}
+	}
+	if got := WindowTitle(lib, spec("r", "rsi", map[string]any{"maLength": 21.0}), nil, "1h"); got != "RSI (14, close, 21)" {
+		t.Errorf("the window's head is %q", got)
+	}
+}

@@ -203,10 +203,13 @@ type picker struct {
 
 	// defs is the indicators as of version of the shell's list, in the order of their names; rows is the
 	// list for built, which says what it was made from.
-	defs    []ta.Def
-	version uint64
-	rows    []pickerRow
-	built   pickerBuilt
+	defs []ta.Def
+	// libNames is each indicator's own name in small letters, by its id: a text that fits it finds the
+	// indicator too ("rma", "%r", "zig zag"), whatever the dialog lists it as.
+	libNames map[string]string
+	version  uint64
+	rows     []pickerRow
+	built    pickerBuilt
 	// has is which chips there are: those with an indicator.
 	has [pickerKinds]bool
 
@@ -302,7 +305,9 @@ func (s *Shell) pickerDefs() {
 		// The dialog lists each by TradingView's name for it, in sentence case (measurements 49.2): the names
 		// are this copy's, and the search and the order go by them. An abbreviation the library's name ends
 		// with ("RSI") still finds its indicator by the id.
+		p.libNames = make(map[string]string, len(p.defs))
 		for i := range p.defs {
+			p.libNames[p.defs[i].ID] = strings.ToLower(p.defs[i].Name)
 			p.defs[i].Name = indicators.Title(p.defs[i])
 		}
 		slices.SortStableFunc(p.defs, func(a, b ta.Def) int {
@@ -439,7 +444,13 @@ func (p *picker) buildRows() {
 			if catOf(d) != c {
 				continue
 			}
-			if rank := pickerMatch(d, query); rank >= 0 {
+			rank := pickerMatch(d, query)
+			if old := p.libNames[d.ID]; rank < 0 && old != "" && old != strings.ToLower(d.Name) {
+				if pickerMatch(ta.Def{ID: d.ID, Name: old}, query) >= 0 {
+					rank = 3 // after the names that have the text, with those found by their id
+				}
+			}
+			if rank >= 0 {
 				from, to := matchIn(d.Name, query)
 				found = append(found, ranked{pickerRow{def: d, from: from, to: to}, rank})
 			}

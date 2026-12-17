@@ -925,3 +925,19 @@ func TestAFailedListIsAskedForOnce(t *testing.T) {
 		t.Errorf("Data.Indicators was asked %d times, want once", n)
 	}
 }
+
+// A text that fits the library's own name of an indicator still finds it, whatever the dialog lists it as:
+// the abbreviations and the names from before TradingView's.
+func TestPickerFindsTheOldNames(t *testing.T) {
+	for text, want := range map[string]string{
+		"rma": "Smoothed moving average", "%r": "Williams percent range", "ma cross": "Moving average crossover",
+		"zig zag": "Zigzag", "elder ray": "Bull bear power", "rsi": "Relative strength index", "macd": "Moving average convergence divergence",
+	} {
+		ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+		ts.w.Type(text)
+		ts.w.Frame()
+		if names, _ := ts.pickerNames(); !slices.Contains(names, want) {
+			t.Errorf("%q lists %q, want %q among them", text, names, want)
+		}
+	}
+}

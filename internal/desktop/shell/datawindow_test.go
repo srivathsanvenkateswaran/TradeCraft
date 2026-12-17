@@ -8,7 +8,9 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/ta"
 )
 
 // dataWinXShell is treeXShell with the page on its Data window tab.
@@ -298,5 +300,30 @@ func TestLastDayChangeIsTheQuotes(t *testing.T) {
 		if rows[i-1].name != "Vol" || rows[i+1].name != "Vol" || !rows[i+1].head {
 			t.Errorf("it is between %q and %q, want after Vol and last of the series' part", rows[i-1].name, rows[i+1].name)
 		}
+	}
+}
+
+// The definitions the shell keeps are the library's, in its order: a strategy's rule that names no output of
+// Bollinger Bands means the one the engine takes, the first, and an alert from the study starts on it too.
+// Only what the chart shows is in TradingView's order.
+func TestTheShellsDefinitionsKeepTheLibrarysOrder(t *testing.T) {
+	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"b1","id":"bb","params":{}}]}],"active":0}`)
+	lib, _ := ta.Get("bb")
+	def, ok := ts.indicatorDef("bb")
+	if !ok || def.Outputs[0].Key != lib.Outputs[0].Key || lib.Outputs[0].Key != "upper" {
+		t.Fatalf("the shell's Bollinger Bands start with %q, the library's with %q", def.Outputs[0].Key, lib.Outputs[0].Key)
+	}
+	inds := backtest.NewObject()
+	spec := backtest.NewObject()
+	spec.Set("id", "bb")
+	inds.Set("band", spec)
+	if o := toOperand("band", inds, ts.settingsLib().defs); o.Kind != operandIndicator || o.Output != "upper" {
+		t.Errorf("a rule on \"band\" reads the output %q, the engine's is upper", o.Output)
+	}
+	if sd := ts.seedFromStudy(ts.cur(), "b1"); !strings.Contains(string(sd.Left), "upper") {
+		t.Errorf("an alert from the study starts on %s", sd.Left)
+	}
+	if got := dataWinXNames(ts.dataWinXRows()); !inOrder(got, []string{"# BB (20, SMA, close, 2)", "Basis", "Upper", "Lower"}) {
+		t.Errorf("the window's rows are %q", got)
 	}
 }

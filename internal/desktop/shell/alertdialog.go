@@ -170,6 +170,8 @@ type condForm struct {
 type alertDialog struct {
 	open   bool
 	opened time.Time
+	// clockNow is the shell's clock, for now.
+	clockNow func() time.Time
 	// slot is the chart it was opened for, which it keeps until it closes; nil from a watchlist and from the
 	// Alerts page's rows.
 	slot      *slot
@@ -211,8 +213,13 @@ type alertDialog struct {
 	tfs                       []string // the interval menu's, as the engine has them
 	tfAt                      int
 
-	expKind string    // expiryOpen, expiryNext, or expiryCustom for a date
-	date    time.Time // the expiry's moment with a date; zero for none
+	expKind string // expiryOpen, expiryNext, or expiryCustom for a date
+	// expPick is the menu's choice the date came from, which the menu marks: expiryWeek after "1 week",
+	// expiryCustom for a date that was typed, saved, or is the one a new alert starts with.
+	expPick string
+	// wasExpires is the expiry the alert being edited has, which may be past: only another one is refused.
+	wasExpires time.Time
+	date       time.Time // the expiry's moment with a date; zero for none
 	// custom is the popup that "Custom date" opens: a date and a time to type, a calendar, and a button that
 	// sets them.
 	custom      kit.Popup
@@ -349,7 +356,8 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 		if name == "" {
 			name = indicators.ShortName(def)
 		}
-		for _, out := range def.Outputs {
+		// Listed in the order and by the names the chart shows (indicators.Shown); each side goes by its key.
+		for _, out := range indicators.Shown(def).Outputs {
 			side, inds := studyOperand(ind, out.Key)
 			n := name
 			if len(def.Outputs) > 1 {
@@ -565,6 +573,10 @@ func sessionEnds(symbol string, now time.Time) (first, second time.Time, ok bool
 	}
 	for t := now; t.Before(now.AddDate(0, 0, 21)); t = t.Add(time.Hour) {
 		day, has := ex.DayAt(t)
+		if has && !day.Known {
+			// Past the exchange's tables a holiday or an early close isn't known: no session end is offered.
+			return time.Time{}, time.Time{}, false
+		}
 		if !has || !day.Close.After(now) {
 			continue
 		}
@@ -621,10 +633,10 @@ func (d *alertDialog) pickExpiry(id string) {
 		}
 		switch {
 		case !c.At.IsZero():
-			d.expKind = expiryCustom
+			d.expKind, d.expPick = expiryCustom, id
 			d.pickDate(c.At)
 		case id == expiryCustom:
-			d.expKind = expiryCustom
+			d.expKind, d.expPick = expiryCustom, expiryCustom
 			if d.date.IsZero() {
 				d.pickDate(d.defaultExpiry())
 			}
@@ -650,11 +662,18 @@ func (d *alertDialog) expiryText() string {
 	case d.date.IsZero():
 		return "Pick a date"
 	}
-	return d.date.Format("January 2, 2006 at 15:04")
+	// The zone after it, as the bottom bar's clock names it: the date is in the chart's zone.
+	return d.date.Format("January 2, 2006 at 15:04") + " " + zoneLabel(d.date)
 }
 
-// now is the moment the dialog opened at, in the zone it shows times in.
-func (d *alertDialog) now() time.Time { return d.opened }
+// now is the moment it is, in the zone the dialog shows times in: the menu's dates and what counts as past
+// go by it, not by when the dialog opened.
+func (d *alertDialog) now() time.Time {
+	if d.clockNow == nil {
+		return d.opened
+	}
+	return d.clockNow().In(d.opened.Location())
+}
 
 // pickDate makes t the expiry.
 func (d *alertDialog) pickDate(t time.Time) {
@@ -708,7 +727,7 @@ func (s *Shell) openAlertDialog(seed alertSeed) {
 	// A new alert expires 30 days on, as tradingview.com's (49.5); an earnings alert at its next report.
 	d.expKind = expiryNext
 	if !d.earnings {
-		d.expKind = expiryCustom
+		d.expKind, d.expPick = expiryCustom, expiryCustom
 		d.pickDate(d.defaultExpiry())
 	}
 	d.app.Value, d.toast.Value = true, true
@@ -768,8 +787,9 @@ func (s *Shell) editAlert(id string) {
 	case a.NextReport:
 		d.expKind = expiryNext
 	case !a.Expires.IsZero():
-		d.expKind = expiryCustom
+		d.expKind, d.expPick = expiryCustom, expiryCustom
 		d.pickDate(a.Expires.In(s.alertZone()))
+		d.wasExpires = d.date
 	case d.watchlist != "" && !d.openWatch:
 		d.expKind = expiryCustom // an expiry that can't be read: a date is to be picked
 	default:
@@ -810,8 +830,9 @@ func (s *Shell) editAlert(id string) {
 		d.refusal, d.refusedAt = "", ""
 	}
 	if d.was.has("trigger") {
-		// The trigger as saved, which the one shown may not be (a price alert's oncePerBar from before the
-		// engine refused it): a save sends the one shown.
+		// The base has the trigger as it is saved, which the one shown may not be: a price alert saved with
+		// oncePerBar, which the engine no longer takes for one, shows Once only. So a save sends the one
+		// shown, also when nothing else was changed.
 		b := parseObj(d.base)
 		b.setRaw("trigger", d.was.vals["trigger"])
 		d.base = b.bytes()
@@ -824,7 +845,7 @@ func (s *Shell) resetAlertDialog() *alertDialog {
 	if d.open {
 		s.closeAlertDialog()
 	}
-	*d = alertDialog{dec: 2, opened: s.cfg.Now().In(s.alertZone()), seq: d.seq + 1}
+	*d = alertDialog{dec: 2, opened: s.cfg.Now().In(s.alertZone()), clockNow: s.cfg.Now, seq: d.seq + 1}
 	return d
 }
 
@@ -1152,6 +1173,10 @@ func (d *alertDialog) build() (json.RawMessage, bool) {
 		if d.date.IsZero() {
 			return d.refuse("expires", "Pick the date the alert expires on: a watchlist alert can't be open-ended.")
 		}
+		// A moment that is past would stop the alert at once. The one an alert being edited has stays as it is.
+		if !d.date.After(d.now()) && !d.date.Equal(d.wasExpires) {
+			return d.refuse("expires", "Pick a date and a time that are still to come.")
+		}
 		a.set("expires", d.date.UTC().Format(time.RFC3339))
 	}
 	n := rawObj{vals: map[string]json.RawMessage{}}
@@ -1246,15 +1271,27 @@ func (s *Shell) submitAlertDialog() {
 
 // showRefusal shows the view the refusal's row is in.
 func (d *alertDialog) showRefusal() {
-	switch d.refusedAt {
+	why, at := d.refusal, d.refusedAt
+	view := alertViewMain
+	switch at {
 	case "webhook":
-		d.view = alertViewNotify
-		d.hook.Value = true // its field shows the refusal under it
+		view = alertViewNotify
 	case "message":
-		d.view = alertViewMessage
-	default:
-		d.view = alertViewMain
+		view = alertViewMessage
 	}
+	if view != d.view {
+		if view == alertViewMain {
+			d.view = view
+		} else {
+			// As the row would open it: the view keeps what it opens with, for its Cancel and its back
+			// button to put back, which is what was sent and refused.
+			d.enterView(view)
+		}
+	}
+	if at == "webhook" {
+		d.hook.Value = true // its field shows the refusal under it
+	}
+	d.refusal, d.refusedAt = why, at
 }
 
 // alertVolume is the alert volume of Settings › Alerts as a factor.
@@ -1382,7 +1419,7 @@ func (d *alertDialog) setCustomDate() bool {
 	if err != nil || err2 != nil {
 		return false
 	}
-	d.expKind = expiryCustom
+	d.expKind, d.expPick = expiryCustom, expiryCustom
 	d.pickDate(time.Date(day.Year(), day.Month(), day.Day(), at.Hour(), at.Minute(), 0, 0, d.now().Location()))
 	return true
 }
@@ -1479,10 +1516,19 @@ func (s *Shell) alertDialogEvents(gtx layout.Context) bool {
 			s.host.Close(&d.custom)
 			continue
 		}
+		// The marked row is the choice the expiry came from; a date that was typed, saved or started with,
+		// or whose choice isn't offered any more, is the custom one.
+		choices := d.expiryChoices()
+		pick := d.expKind
+		if pick == expiryCustom {
+			pick = d.expPick
+			if !slices.ContainsFunc(choices, func(c alertExpiry) bool { return c.ID == pick }) {
+				pick = expiryCustom
+			}
+		}
 		var items []kit.MenuItem
-		for _, c := range d.expiryChoices() {
-			picked := c.ID == d.expKind // a date that is set is the custom one
-			items = append(items, kit.MenuItem{Label: c.Name, Keys: kit.Shortcut{Key: c.Note}, Picked: picked})
+		for _, c := range choices {
+			items = append(items, kit.MenuItem{Label: c.Name, Keys: kit.Shortcut{Key: c.Note}, Picked: c.ID == pick})
 		}
 		s.openAlertMenu(&d.expiry, items, 313)
 	}
@@ -1830,8 +1876,13 @@ func (s *Shell) layoutAlertSettings(f *alertForm) {
 	f.y += line + gtx.Dp(alertTextPad)
 
 	if !d.earnings {
+		// The trigger shown is the one that is sent: one the alert can't have now, after its sides changed
+		// under it (the market's figures came), becomes the first it can.
 		ts := d.triggers()
-		name := ts[max(0, slices.IndexFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID }))].Name
+		if !slices.ContainsFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID }) {
+			d.trigID = ts[0].ID
+		}
+		name := ts[slices.IndexFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID })].Name
 		f.textRow("Trigger", name, &d.trigger, icons.ChevronDown, "trigger")
 		if d.showsInterval() {
 			f.textRow("Interval", tfName(d.tfs[min(d.tfAt, len(d.tfs)-1)]), &d.interval, icons.ChevronDown, "")

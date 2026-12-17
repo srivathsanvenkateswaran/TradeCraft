@@ -58,12 +58,14 @@ var shortNames = map[string]string{"bb": "BB"}
 // legendOrder is the inputs TradingView's legend and Data Window show for an indicator, in its order, where
 // that isn't every input in the library's order: "RSI 14 close" without the smoothing's length, "MACD close
 // 12 26 9" with the source first, "BB 20 SMA close 2" with the basis' kind, which is always SMA here, and
-// "VWAP Session" with the anchor alone. A key with "=" before it is a word that is always there.
+// "VWAP Session" with the anchor alone. A key with "=" before it is a word that is always there. One with "?"
+// before it is an input TradingView's label leaves out, which is there only while it isn't the indicator's
+// own value, so that two RSIs with other smoothings, or a VWAP of another source, can be told apart.
 var legendOrder = map[string][]string{
-	"rsi":  {"length", "source"},
+	"rsi":  {"length", "source", "?maLength"},
 	"macd": {"source", "fast", "slow", "signal"},
 	"bb":   {"length", "=SMA", "source", "mult"},
-	"vwap": {"anchor"},
+	"vwap": {"?source", "anchor"},
 }
 
 // legendWords are TradingView's words for an input's values in those labels.
