@@ -1142,7 +1142,7 @@ func StatsWithOpen(bars []series.Candle, trades []Trade, open *Trade, equity []P
 	switch {
 	case grossLoss > 0:
 		st.ProfitFactor = r2(grossWin / grossLoss)
-	case len(wins) > 0:
+	case len(wins) > 0 || len(trades) == 0: // no loss to divide by, or no closed trade at all: none
 		st.ProfitFactor = jsonx.F(nan)
 	default:
 		st.ProfitFactor = 0
@@ -1174,7 +1174,17 @@ func StatsWithOpen(bars []series.Candle, trades []Trade, open *Trade, equity []P
 	return st
 }
 
-// TradesCSV is the trade list as CSV, one row per trade.
+// csvField is a CSV field as RFC 4180 writes it: in double quotes, with each of its own doubled, when it
+// has a comma, a double quote or a line break; as it is otherwise.
+func csvField(s string) string {
+	if !strings.ContainsAny(s, ",\"\r\n") {
+		return s
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// TradesCSV is the trade list as CSV, one row per trade. A field with a comma, a quote or a line break, as
+// an entry's name can have, is quoted (csvField).
 func TradesCSV(trades []Trade) string {
 	var b strings.Builder
 	b.WriteString("side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason")
@@ -1184,7 +1194,7 @@ func TradesCSV(trades []Trade) string {
 		b.WriteString(strings.Join([]string{
 			t.Side, iso(t.EntryTime), iso(t.ExitTime), NumString(t.EntryPrice), NumString(t.ExitPrice),
 			NumString(t.Qty), ToFixed(t.PnL, 2), ToFixed(t.PnLPct, 2), NumString(float64(t.Bars)),
-			t.EntryReason, t.ExitReason,
+			csvField(t.EntryReason), csvField(t.ExitReason),
 		}, ","))
 	}
 	return b.String()

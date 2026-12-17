@@ -10,7 +10,7 @@ import (
 
 // testerPane is the pane of the tester's scenes: EMA cross (9/21) as it is added from the Indicators dialog.
 var testerPane = func() string {
-	b, err := backtest.Marshal(backtest.Example("EMA cross (9/21)"))
+	b, err := backtest.Marshal(stamped(backtest.Example("EMA cross (9/21)")))
 	if err != nil {
 		panic(err)
 	}

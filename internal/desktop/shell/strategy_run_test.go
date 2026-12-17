@@ -136,7 +136,7 @@ func TestAStrategyInReplayStopsAtTheCut(t *testing.T) {
 	}
 }
 
-const magnified = `{"indicators":{"fast":{"id":"ema","params":{"length":9}},"slow":{"id":"ema","params":{"length":21}}},` +
+const magnified = `{"settingsVersion":2,"indicators":{"fast":{"id":"ema","params":{"length":9}},"slow":{"id":"ema","params":{"length":21}}},` +
 	`"entryLong":[{"left":"fast","op":"crossesAbove","right":"slow"}],"exitLong":[{"left":"fast","op":"crossesBelow","right":"slow"}],"stopLossPct":5,"intrabar":"magnifier"}`
 
 // The bar magnifier asks for the lower interval's bars over the chart's span, as today's tester does: on 300

@@ -436,7 +436,7 @@ export function stats(bars, trades, equity, s, open = null) {
       ? round((wins.length / trades.length) * 100)
       : null,
     profitFactor:
-      grossLoss > 0 ? round(grossWin / grossLoss) : wins.length ? null : 0,
+      grossLoss > 0 ? round(grossWin / grossLoss) : wins.length || !trades.length ? null : 0,
     maxDrawdownPct: round(maxDd * 100),
     avgTradePct: trades.length
       ? round(trades.reduce((a, t) => a + t.pnlPct, 0) / trades.length)
@@ -458,6 +458,15 @@ export function stats(bars, trades, equity, s, open = null) {
   };
 }
 
+// A CSV field as RFC 4180 writes it: in double quotes, with each of its own doubled, when it has a comma, a
+// double quote or a line break.
+const csvField = (v) => {
+  const s = String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+};
+
+// tradesCsv is the trade list as CSV, one row per trade; a field with a comma, a quote or a line break, as
+// an entry's name can have, is quoted.
 export function tradesCsv(trades) {
   const head =
     "side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason";
@@ -475,8 +484,8 @@ export function tradesCsv(trades) {
         t.pnl.toFixed(2),
         t.pnlPct.toFixed(2),
         t.bars,
-        t.entryReason,
-        t.exitReason,
+        csvField(t.entryReason),
+        csvField(t.exitReason),
       ].join(","),
     ),
   ].join("\n");

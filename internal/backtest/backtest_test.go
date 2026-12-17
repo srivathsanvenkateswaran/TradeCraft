@@ -444,7 +444,7 @@ func TestStatsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"netProfit":0,"netProfitPct":0,"openPnl":0,"totalPnl":0,"totalPnlPct":0,"buyHoldPct":0,"cagrPct":0,"totalTrades":0,"winRatePct":null,"profitFactor":0,"maxDrawdownPct":0,"avgTradePct":null,"avgWinPct":null,"avgLossPct":null,"largestWin":null,"largestLoss":null,"sharpe":null,"sortino":null,"exposurePct":0,"feesAndSlippage":"0% fee + 0% slippage per side","fills":"Stop first when a bar touches both","intrabarCovered":0}`
+	want := `{"netProfit":0,"netProfitPct":0,"openPnl":0,"totalPnl":0,"totalPnlPct":0,"buyHoldPct":0,"cagrPct":0,"totalTrades":0,"winRatePct":null,"profitFactor":null,"maxDrawdownPct":0,"avgTradePct":null,"avgWinPct":null,"avgLossPct":null,"largestWin":null,"largestLoss":null,"sharpe":null,"sortino":null,"exposurePct":0,"feesAndSlippage":"0% fee + 0% slippage per side","fills":"Stop first when a bar touches both","intrabarCovered":0}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}

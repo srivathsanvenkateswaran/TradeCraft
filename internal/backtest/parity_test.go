@@ -92,6 +92,8 @@ func TestParityWithJS(t *testing.T) {
 		// TradingView's RSI strategy's reversals, its order ids and a commission on both sides of a short.
 		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":"RsiLE","entryShortName":"RsiSE","feePct":0.1`,
 		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":" ","entryShortName":7,"slippagePct":0.05,"feePct":0.1`,
+		// Names the CSV has to quote.
+		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":"Rsi, \"LE\"","entryShortName":"Rsi\nSE"`,
 	} {
 		add("btc", ema[:len(ema)-1]+","+extra+"}", "", false)
 	}

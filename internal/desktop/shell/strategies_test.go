@@ -14,14 +14,14 @@ import (
 	"tradecraft/internal/state"
 )
 
-// exampleJSON is an example strategy as the state holds it in a study's params.
+// exampleJSON is an example strategy as the state holds it in a study's params once it is added, with settingsKey.
 func exampleJSON(t testing.TB, name string) string {
 	t.Helper()
 	ex := backtest.Example(name)
 	if ex == nil {
 		t.Fatalf("no example strategy %q", name)
 	}
-	b, err := backtest.Marshal(ex)
+	b, err := backtest.Marshal(stamped(ex))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestTheBrowserKeepsTheStudy(t *testing.T) {
 // strategyOf splits a study's params into the rules and the properties, and says why it can't.
 func TestStrategyOfSplitsRulesAndProperties(t *testing.T) {
 	id := "strategy:x"
-	rules, props, err := strategyOf(state.Indicator{ID: &id, Params: json.RawMessage(`{"indicators":{},"entryLong":[],"stopLossPct":3,"feePct":0.2,"intrabar":"ohlc","marks":false}`)})
+	rules, props, err := strategyOf(state.Indicator{ID: &id, Params: json.RawMessage(`{"indicators":{},"entryLong":[],"stopLossPct":3,"feePct":0.2,"intrabar":"ohlc","marks":false,"settingsVersion":2}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,5 +311,87 @@ func TestStrategyOfSplitsRulesAndProperties(t *testing.T) {
 		if _, _, err := strategyOf(state.Indicator{ID: &id, Params: json.RawMessage(bad)}); err == nil {
 			t.Errorf("params %s gave no error", bad)
 		}
+	}
+}
+
+// A study or a saved strategy stored before settingsVersion 2 runs at the costs it was stored with, which
+// were the defaults then and so weren't written: 10,000, 0.1 % and 0.05 %. One with settingsKey, or new,
+// takes TradingView's: 100,000 and none. A cost a strategy had written stays whatever its version.
+func TestStoredStrategiesKeepTheirCosts(t *testing.T) {
+	ex := func(extra string) string {
+		j := exampleJSON(t, "EMA cross (9/21)") // with settingsKey
+		j = strings.Replace(j, `,"settingsVersion":2`, "", 1)
+		return strings.TrimSuffix(j, "}") + extra + "}"
+	}
+	cost := func(o *backtest.Object) [3]float64 {
+		set := backtest.Settings(o)
+		return [3]float64{backtest.Num(backtest.Prop(set, "initialCapital")), backtest.Num(backtest.Prop(set, "feePct")), backtest.Num(backtest.Prop(set, "slippagePct"))}
+	}
+	for _, c := range []struct {
+		name, params string
+		want         [3]float64
+	}{
+		{"stored before", ex(``), [3]float64{10000, 0.1, 0.05}},
+		{"stored before with a commission of its own", ex(`,"feePct":0.3`), [3]float64{10000, 0.3, 0.05}},
+		{"stored now", ex(`,"settingsVersion":2`), [3]float64{100000, 0, 0}},
+	} {
+		id := "strategy:x"
+		o, err := strategyObject(state.Indicator{ID: &id, Params: json.RawMessage(c.params)})
+		if err != nil || cost(o) != c.want {
+			t.Errorf("%s: the run's capital, commission and slippage are %v, want %v (%v)", c.name, cost(o), c.want, err)
+		}
+	}
+	// The study on a chart: its run and its legend row.
+	ts := strategyShell(t, strategyPane("EMA cross (9/21)", ex(``)), nil)
+	if st := chartStudyOf(ts, "s1"); st == nil || st.Args != "10000 100% 0.1%" {
+		t.Errorf("an old study's legend row is %+v", st)
+	}
+	if run := ts.slot.strat.run; run == nil || run.Result == nil || run.Result.Stats.FeesAndSlippage != "0.1% fee + 0.05% slippage per side" {
+		t.Errorf("an old study's run is %+v", run)
+	}
+	// Its dialog shows those costs, Ok without a change writes nothing, and Ok after one writes every money
+	// setting and settingsKey, so that it keeps them when the defaults change again.
+	d := &ts.stratDialog
+	ts.openSettings("s1")
+	ts.w.Frame()
+	if d.capital.Text() != "10000" || d.fee.Text() != "0.1" || d.slip.Text() != "0.05" {
+		t.Errorf("the old study's dialog shows %q, %q, %q", d.capital.Text(), d.fee.Text(), d.slip.Text())
+	}
+	writes := storeWrites(t, ts)
+	press(t, ts.w, "Ok")
+	ts.w.Frame()
+	if *writes != 0 {
+		t.Errorf("an Ok without a change wrote %d times", *writes)
+	}
+	ts.openSettings("s1")
+	ts.w.Frame()
+	d.stop.SetText("4")
+	press(t, ts.w, "Ok")
+	ts.w.Frame()
+	got := mustDecode(t, strategyParams(t, ts))
+	for k, v := range map[string]any{"initialCapital": 10000.0, "positionPct": 100.0, "feePct": 0.1, "slippagePct": 0.05, "spreadPct": 0.0, "stopLossPct": 4.0, settingsKey: settingsVersion} {
+		if g, ok := got.Get(k); !ok || g != v {
+			t.Errorf("after Ok the study has %s = %v, want %v", k, g, v)
+		}
+	}
+	// A saved strategy from before keeps its costs; an example added now takes the new defaults.
+	old := strategyShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"settings":{"volume":false},"strategies":{"Old":`+ex(``)+`}}`, nil)
+	if c := cost(backtest.Prop(old.savedStrategies(), "Old").(*backtest.Object)); c != [3]float64{10000, 0.1, 0.05} {
+		t.Errorf("an old saved strategy's costs are %v", c)
+	}
+	old.addStrategy("Old", backtest.Prop(old.savedStrategies(), "Old").(*backtest.Object))
+	waitForStudies(t, old)
+	waitForStrategy(t, old)
+	if run := old.slot.strat.run; run == nil || run.Result == nil || run.Result.Stats.FeesAndSlippage != "0.1% fee + 0.05% slippage per side" {
+		t.Errorf("the old saved strategy on the chart runs as %+v", run)
+	}
+	old.addStrategy("EMA cross (9/21)", backtest.Example("EMA cross (9/21)"))
+	waitForStudies(t, old)
+	waitForStrategy(t, old)
+	if run := old.slot.strat.run; run == nil || run.Result == nil || run.Result.Stats.FeesAndSlippage != "0% fee + 0% slippage per side" {
+		t.Errorf("an example added now runs as %+v", run)
+	}
+	if p := strategyParams(t, old); !strings.Contains(p, `"settingsVersion":2`) {
+		t.Errorf("an example added now is stored as %s", p)
 	}
 }

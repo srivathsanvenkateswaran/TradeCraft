@@ -118,7 +118,7 @@ func TestAnOpenPositionAtTheEndIsNotATrade(t *testing.T) {
 	near(t, "open P&L %", o.PnLPct, 47.95/1001*100, 1e-9)
 	st := r.Stats
 	if st.TotalTrades != 0 || !math.IsNaN(float64(st.WinRatePct)) || !math.IsNaN(float64(st.AvgTradePct)) ||
-		!math.IsNaN(float64(st.LargestWin)) || st.ProfitFactor != 0 {
+		!math.IsNaN(float64(st.LargestWin)) || !math.IsNaN(float64(st.ProfitFactor)) {
 		t.Errorf("an open trade counted: %+v", st)
 	}
 	near(t, "net profit", float64(st.NetProfit), 0, 0)
@@ -199,5 +199,18 @@ func TestTheDefaultsAreTradingViews(t *testing.T) {
 	near(t, "P&L", r.Trades[0].PnL, 10000, 0)
 	if r.Stats.FeesAndSlippage != "0% fee + 0% slippage per side" {
 		t.Errorf("%q", r.Stats.FeesAndSlippage)
+	}
+}
+
+func TestTradesCSVQuotesWhatNeedsIt(t *testing.T) {
+	// RFC 4180: a field with a comma, a double quote or a line break is quoted, its quotes doubled.
+	trades := []backtest.Trade{{Side: "long", EntryPrice: 1, ExitPrice: 2, Qty: 1, PnL: 1, PnLPct: 100, Bars: 1,
+		EntryReason: `Rsi, "LE"`, ExitReason: "Rsi\nSE"}, {Side: "short", EntryReason: "Short", ExitReason: "Open"}}
+	got := backtest.TradesCSV(trades)
+	want := "side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason\n" +
+		"long,1970-01-01T00:00:00.000Z,1970-01-01T00:00:00.000Z,1,2,1,1.00,100.00,1,\"Rsi, \"\"LE\"\"\",\"Rsi\nSE\"\n" +
+		"short,1970-01-01T00:00:00.000Z,1970-01-01T00:00:00.000Z,0,0,0,0.00,0.00,0,Short,Open"
+	if got != want {
+		t.Errorf("the CSV is\n%s\nwant\n%s", got, want)
 	}
 }
