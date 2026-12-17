@@ -33,6 +33,7 @@ type MetricSeries struct {
 }
 
 // Statement is an income statement, a balance sheet or a cash flow, a column per period, the newest first.
+// The first column is "TTM", the trailing twelve months, where the source has the four quarters for it.
 type Statement struct {
 	Name    string         `json:"name"`
 	Period  string         `json:"period"`
@@ -40,10 +41,17 @@ type Statement struct {
 	Rows    []StatementRow `json:"rows"`
 }
 
-// StatementRow is a metric's value in each of the statement's columns, nil where it isn't reported.
+// TTM is the title of a statement's column of the trailing twelve months.
+const TTM = "TTM"
+
+// StatementRow is a metric's value in each of the statement's columns, nil where it isn't reported. Key is
+// one of the statement's main lines, which tradingview.com shows with each period's change under its figure
+// (revenue, gross profit, operating and pretax income, net income, EPS, EBITDA, EBIT; total assets,
+// liabilities and equity; the three cash flows and free cash flow).
 type StatementRow struct {
 	Metric Metric     `json:"metric"`
 	Values []*float64 `json:"values"`
+	Key    bool       `json:"key,omitempty"`
 }
 
 // Financials is a company's statements for a period ("FQ" or "FY") and its key stats, or a coin's stats.
@@ -54,4 +62,6 @@ type Financials struct {
 	Fresh       series.Freshness `json:"fresh,omitzero"`
 	Missing     *Missing         `json:"missing,omitempty"`
 	Attribution string           `json:"attribution,omitempty"`
+	// Note says how the figures are to be read where that isn't as usual: a source's quarters as filed.
+	Note string `json:"note,omitempty"`
 }

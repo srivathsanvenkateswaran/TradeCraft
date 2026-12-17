@@ -395,6 +395,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			return // its live bars wait for it to be laid out again: a hidden chart asks for no frames
 		}
 		s.applyLive(gtx)
+		s.histScrollBack()
 		s.applyCompares(gtx)
 		s.takeStudies()
 		s.giveHeights()

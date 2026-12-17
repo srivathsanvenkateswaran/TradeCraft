@@ -88,6 +88,15 @@ func (c *Chart) VisibleTimes() (from, to int64, ok bool) {
 	return c.disp.times[lo] - c.data.Shift, c.disp.times[hi] - c.data.Shift, true
 }
 
+// SeesFirstBar is whether the first bar is in view as of the last layout, or the view is scrolled back past it.
+func (c *Chart) SeesFirstBar() bool {
+	if !c.ready() || c.data == nil {
+		return false
+	}
+	lo, hi := c.view.Visible()
+	return lo == 0 && lo <= hi
+}
+
 // VisibleSpan is the time of the first bar in view and the time that the plot's right edge is at, in the time of
 // Data.Bars, as of the last layout. The edge can be in the space after the last bar: its time is then a bar to
 // come's. False while no bar is in view.

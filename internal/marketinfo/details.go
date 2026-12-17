@@ -76,7 +76,52 @@ func (l *Local) Details(ctx context.Context, symbol string) (market.Details, err
 	case class == providers.INStock && d.Missing == nil:
 		d.Missing = lacking("Key stats for Indian stocks", "No free official source has fundamentals for Indian stocks yet.", "")
 	}
+	d.Stats = statAmounts(d.Stats)
 	return d, nil
+}
+
+// statAmounts is stats with each amount (amountStats) of a million or more that a source wrote as a bare number ("915458629452",
+// "4,745,048,066,640") written as tradingview.com writes an amount: two decimals and its letter, "915.46 B"
+// (measurements 49.4 and 49.7). A copy: the stats may be a cache's.
+func statAmounts(stats []market.Stat) []market.Stat {
+	if len(stats) == 0 {
+		return stats
+	}
+	out := slices.Clone(stats)
+	for i, st := range out {
+		if !slices.Contains(amountStats, st.Name) || math.Abs(st.Num) < 1e6 || st.Value == "" {
+			continue
+		}
+		if n := num(st.Value); n != nil && float64(*n) == st.Num {
+			out[i].Value = amount(st.Num)
+		}
+	}
+	return out
+}
+
+// amountStats are the key stats that are amounts: a market cap, a coin's value, volume and supplies.
+var amountStats = []string{"Market cap", "Fully diluted value", "24h volume", "Circulating supply", "Total supply", "Max supply", "Average volume"}
+
+// amount is a large number in two decimals with K, M, B or T after a narrow space, as tradingview.com writes
+// a market cap or a volume: "915.46\u202fB". A number that rounds to a thousand of its unit is in the next one.
+func amount(v float64) string {
+	a := math.Abs(v)
+	units := [...]float64{1, 1e3, 1e6, 1e9, 1e12}
+	i := 0
+	for i < len(units)-1 && a >= units[i+1] {
+		i++
+	}
+	if i < len(units)-1 && math.Round(a/units[i]*100)/100 >= 1000 {
+		i++
+	}
+	s := strconv.FormatFloat(a/units[i], 'f', 2, 64)
+	if i > 0 {
+		s += "\u202f" + [...]string{"", "K", "M", "B", "T"}[i]
+	}
+	if v < 0 {
+		s = "\u2212" + s
+	}
+	return s
 }
 
 // decimalsOf is how many decimals a price of symbol has: its market's rule at that price, else what its bars show.
@@ -378,7 +423,12 @@ func coinDetails(ctx context.Context, sym providers.Symbol, d *market.Details) {
 			shown += " (" + c.ATHDate[:10] + ")"
 		}
 		add("All-time high", c.ATH, "USD", shown)
-		add("From all-time high", c.ATHChange, "%", "")
+		// A percent as the pane's others are written: two decimals and the sign, "−63.90%".
+		pct := strconv.FormatFloat(math.Abs(c.ATHChange), 'f', 2, 64) + "%"
+		if c.ATHChange < 0 {
+			pct = "\u2212" + pct
+		}
+		add("From all-time high", c.ATHChange, "%", pct)
 	}
 }
 

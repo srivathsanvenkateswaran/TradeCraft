@@ -4072,6 +4072,24 @@ The strategy is TradingView's built-in "RSI strategy" (legend "RSI str 14 30 70"
 
 TradeCraft's short trades differ because it charges a short's exit commission on `qty × (2 × entry − exit)` (`closePos` in `internal/backtest/backtest.go`), where TradingView charges it on what the exit trades, `qty × exit`. On #70 (short at 190.98, covered at 224.74) TradingView's commission is 0.19 + 0.22 = 0.42 a share and its P&L −34.18; TradeCraft's is 0.19 + 0.16 and −34.11. So the exit's commission differs by 0.1 % of twice the price move: TradeCraft charges less than TradingView on a short that loses and more on one that gains. TradingView's P&L % is the P&L over the entry's value with its commission: −34.18 / 191.17 = −17.88 %.
 
+**The history before Nasdaq's ten years, after the fix** (2026-12-17, 10:50–11:05 UTC; tradingview.com on the same profile, Basic plan, where NASDAQ:AAPL opens as BATS:AAPL; the bars read from the chart's own series after scrolling it back until no more came; TradeCraft from this branch through `tradecraft-cli` with a scratch data folder, Nasdaq and Yahoo live). A daily chart asked for more bars than Nasdaq's ten years have now takes Yahoo's days before 19 Dec 2016 (`internal/providers/nasdaq_older.go`):
+
+| AAPL 1D | tradingview.com | TradeCraft |
+|---|---|---|
+| Bars, first and last | 11,590, 12 Dec 1980 to 16 Dec 2026 | 11,596, 12 Dec 1980 to 16 Dec 2026 |
+| Days before 19 Dec 2016 | 9,078 | 9,084 (Yahoo's): TradeCraft has 10 Aug 1981, 23 Sep 1983, 17 and 27 Jan, 14 Feb and 12 Dec 1989 and 19 Oct 1990, which TradingView hasn't; TradingView has 27 Sep 1985 (Hurricane Gloria, NYSE shut), which Yahoo hasn't |
+| 12 Dec 1980, O H L C V | 0.128348 four times, 469,034,068 | 0.128348, 0.128906, 0.128348, 0.128348, 469,033,600 |
+| 19 Oct 1987 | 0.430803, 0.430803, 0.316964, 0.325893, 476,258,188 | 0.430804, 0.430804, 0.316964, 0.325893, 476,000,000 |
+| 2 Jan 1990 | 0.314732, 0.334821, 0.3125, 0.332589, 183,198,580 | 0.314732, 0.334821, 0.3125, 0.332589, 183,198,400 |
+| 3 Jan 2000 | 0.936383, 1.004463, 0.907923, 0.999441, 535,819,956 | 0.936384, 1.004464, 0.907924, 0.999442, 535,796,800 |
+| 29 Sep 2008 | 4.272139, 4.274281, 3.592496, 3.759282, 2,622,057,468 | 4.272143, 4.274286, 3.5925, 3.759286, 2,622,057,200 |
+| 16 Dec 2016, the last of Yahoo's days | 29.1175, 29.125, 28.91125, 28.9925, 177,404,536 | 29.1175, 29.125, 28.9125, 28.9925, 177,404,400 |
+| 19 Dec 2016, the first of Nasdaq's | 28.95, 29.345, 28.9375, 29.16, 111,117,692 | 28.95, 29.345, 28.9375, 29.16, 111,027,040 (Nasdaq's volume, as before) |
+| Closes more than 0.5 % apart, of the 9,078 days both have | | 9, all from 1987 to 1997 at prices under 0.41, where TradingView has six decimals: 6 Feb 1987 0.236607 against 0.241071 |
+| The RSI strategy above, 1 % of equity an order, 0.1 % commission | 74 trades, 41 of the 73 closed profitable | 74 trades from 13 Mar 1981, 41 profitable (the 74th, closed as "End of data", is the open one) |
+
+Yahoo's days and Nasdaq's are both split-adjusted and not adjusted for dividends: the five days from 19 Dec 2016 are the same opens, highs, lows and closes at both, which TradeCraft checks at each join. ADJ adjusts the older days like the newer ones. In the window and the page a daily, weekly or monthly chart asks for them when it is scrolled back to its first bar and when it has a strategy, which then runs on the whole history as TradingView's does. When they don't load or don't join, the Strategy Tester's note under the figures says "Older history didn't load, so this ran on less of it" (ours) and the range in its head shows where it started.
+
 The report's layout (CSS, px):
 
 | Part | tradingview.com | TradeCraft |
@@ -4139,25 +4157,55 @@ The rest of paper trading wasn't seen (49.1).
 
 1. **A short trade's commission** (49.3): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
 2. **A position still open at the end** (49.3): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
-3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same.
+3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same. Fixed since: a daily chart with a strategy, or scrolled back to its first bar, has Yahoo's days before Nasdaq's ten years, from 12 Dec 1980 for AAPL, and the same strategy makes the same 74 trades (49.3, "The history before Nasdaq's ten years").
 4. **The tester's defaults** (49.3): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
 5. **EBIT** (49.4): TradeCraft's "Earnings Before Interest and Tax" is Nasdaq's 159.24 B, which is pretax income; TradingView's EBIT is 158.06 B, operating income. EPS, EBITDA, free cash flow and debt aren't there.
 6. **Signals in the trade list** (49.3): "Reverse" where TradingView names the order (RsiLE, RsiSE).
-7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL. *Changed since: the dialog has TradingView's layout, start, names, six expiry choices and order (49.10); email and the schedule stay out.*
-8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names. *Changed since: all of these are TradingView's now (49.8, 49.9); VWAP has no band rows.*
+7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL. *Changed since: the dialog has TradingView's layout, start, names, six expiry choices and order (49.11); email and the schedule stay out.*
+8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names. *Changed since: all of these are TradingView's now (49.9, 49.10); VWAP has no band rows.*
 9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
 10. **The financials' layout** (49.4): years newest first in rows of 32, where TradingView has oldest first with TTM, rows of 56 and the year's change under each figure.
 11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
 
 The same on both sides: every indicator value read (49.2), every bar adjusted for dividends (49.4), the income statement's, balance sheet's and cash flow's figures where both have the row (49.4), the alert operators' order (49.5), and every trade's dates and prices in 49.3.
 
-### 49.8 The Indicators dialog's names (CSS, 2026-12-17, 10:45–10:55 UTC)
+### 49.8 The financials' table and the lines worked out (2026-12-17, 10:50–11:05 UTC, the same account, CSS)
+
+Read on `/symbols/NASDAQ-AAPL/financials-income-statement/`, `…-balance-sheet/` and `…-cash-flow/` with `?statements-period=FY` and `FQ`, at 1280 × 800, beside TradeCraft's `/api/financials/v2` on Nasdaq's figures (no keys, no SEC contact) after the change.
+
+| Part | tradingview.com |
+|---|---|
+| The table | from x 12, 910 wide; the names' column 370 (the names 20 in, at 32), then the periods' columns, 80 wide and 96 apart, the last 20 from the table's right; the oldest period at the left, scrolled to show the newest |
+| The head | 48 high over a line of 1 (#222222); "Metrics" 14px #8c8c8c over "Currency: USD" 14px #b8b8b8; each period right-aligned in its column: the year "2026" 14px/18px over its end "Sep 2026" 12px/16px, both #8c8c8c; a quarter "Q4 '26" over "Sep 2026"; "TTM" alone |
+| A main line | 56 high: the name 14px/18px #b8b8b8 and each figure 14px/18px #b8b8b8 right-aligned, both 9 from the row's top; under the figure its change 13px/18px from 27, #089981 up and #f23645 down ("+15.06%", "−2.80%"); no change under TTM |
+| Another line | 40 high, the name and the figures 9 from the top, no change |
+| The line under a row | 1px #222222 (#131313 under a row drawn on the chart above, which is filled #132042) |
+| A figure | two decimals always, a narrow space before the letter: "394.33 B", "97.00 B", "−565.00 M", "6.11", "0.00"; "—" for none |
+| The change | (now − then) / \|then\|: 15.20 B after 2.94 B is "+417.72%", −17.28 B after 15.20 B "−213.72%"; in the quarterly view from the same quarter a year before (Q4 '26 114.48 B on Q4 '25 102.47 B: "+11.72%") |
+| TTM | last, for the income statement and the cash flow; none on the balance sheet |
+| Main lines | income: Total revenue, Gross profit, Operating income, Pretax income, Net income, Basic EPS, Diluted EPS, EBITDA, EBIT; balance sheet: Total assets, Total liabilities, Total equity; cash flow: from operating, investing and financing activities, Free cash flow |
+
+TradingView's AAPL figures for the lines TradeCraft lacked, and where they come from:
+
+| Line | tradingview.com, FY2026 (FY2025) | TradeCraft now (Nasdaq's lines) |
+|---|---|---|
+| EBIT | 158.06 B (133.05 B), operating income; Q4 '26 35.63 B | 158.06 B (133.05 B): Nasdaq's "Earnings Before Interest and Tax" (159.24 B, its pretax income) takes operating income's figures |
+| EBITDA | 171.49 B (144.75 B); Q4 '26 39.08 B, Q3 39.02 B, Q2 39.32 B | operating income + Depreciation (13.42 B): 171.49 B (144.75 B); 39.08 B, 39.02 B, 39.32 B |
+| Free cash flow | 136.06 B (98.77 B), 108.81 B for 2024 | Net Cash Flow-Operating 145.10 B less Capital Expenditures 9.04 B: 136.06 B (98.77 B), 108.81 B |
+| TTM | revenue 478.83 B, EBITDA 171.49 B, free cash flow 136.06 B | the four quarters' sums: the same |
+| Basic and diluted EPS | 9.01 and 8.98 (7.49 and 7.46); diluted TTM 8.97 | not in Nasdaq's statements: left out. From SEC EDGAR (with a contact) `EarningsPerShareBasic` and `EarningsPerShareDiluted`, FMP's `eps` and `epsDiluted` |
+| Total debt | 85.76 B (112.38 B) | left out: Nasdaq's short-term debt 11.90 B and long-term debt 68.21 B make 80.11 B; TradingView's has the leases besides |
+| Net debt | 29.04 B (57.68 B): total debt less cash and short-term investments (36.31 B + 20.42 B) | left out, as total debt is |
+
+TradeCraft's details pane writes a coin's market cap, fully diluted value, volume and supplies, and a stock's market cap, as amounts ("915.96 B", "20.12 M", "4.75 T"), and the coin's distance from its all-time high as "−63.90%".
+
+### 49.9 The Indicators dialog's names (CSS, 2026-12-17, 10:45–10:55 UTC)
 
 The Technicals list, read row by row (`data-title`) while it was scrolled to its end: 127 names, in sentence case. Those TradeCraft has an indicator for, with the name it lists it by now (`internal/desktop/indicators/tvnames.go`): Accumulation/distribution, Arnaud Legoux moving average, Aroon, Average directional index, Average true range, Awesome oscillator, Balance of power, BBTrend, Bollinger Bands, Bollinger Bands %b, Bollinger BandWidth, Bull bear power, Chaikin money flow, Chaikin oscillator, Chande Kroll stop, Chande momentum oscillator, Chop zone, Choppiness index, Commodity channel index, Connors RSI, Coppock curve, Detrended price oscillator, Directional movement index, Donchian channels, Double exponential moving average, Ease of movement, Elder's force index, Envelope, Exponential moving average, Fisher transform, Historical volatility, Hull moving average, Ichimoku cloud, Keltner channels, Klinger oscillator, Know sure thing, Least squares moving average, Mass index, McGinley dynamic, Momentum, Money flow index, Moving average convergence divergence, Moving average crossover, Moving average ribbon, Net volume, On-balance volume, Parabolic SAR, Pivot points high low, Pivot points standard, Price oscillator, Price-volume trend, Rank correlation index, Rate of change, Relative strength index, Relative vigor index, Relative volatility index, Simple moving average, Smoothed moving average, Stochastic, Stochastic RSI, Supertrend, Time-weighted average price, Trend strength index, Triple exponential moving average, TRIX, True strength index, Ultimate oscillator, Volatility stop, Volume, Volume-weighted average price, Volume-weighted moving average, Vortex indicator, Weighted moving average, Williams alligator, Williams fractal, Williams percent range, Zigzag.
 
 TradingView lists "SMI ergodic indicator" and "SMI ergodic oscillator" apart; TradeCraft's one indicator is "SMI ergodic indicator/oscillator". Its own that TradingView's list has no row for keep their names in the same case (P): Anchored VWAP, Guppy multiple moving average, Standard deviation, RSI candle colours, Previous day high/low, Volume oscillator, Candlestick patterns, the Markov regime and the three volume profiles.
 
-### 49.9 The Data Window's lengths (CSS, NASDAQ:AAPL 1D with Vol, the panel at 934–1234 × 42–800)
+### 49.10 The Data Window's lengths (CSS, NASDAQ:AAPL 1D with Vol, the panel at 934–1234 × 42–800)
 
 | Part | Measure |
 |---|---|
@@ -4170,7 +4218,7 @@ TradingView lists "SMI ergodic indicator" and "SMI ergodic oscillator" apart; Tr
 
 TradeCraft's window has these lengths now, and no Hide data button. Its volumes are written with an ordinary space, as on its chart.
 
-### 49.10 The Create alert dialog's lengths (CSS, px; the dialog at 400, 164, opened from "Create manually" and cancelled)
+### 49.11 The Create alert dialog's lengths (CSS, px; the dialog at 400, 164, opened from "Create manually" and cancelled)
 
 | Part | Measure |
 |---|---|

@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"slices"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -76,9 +77,20 @@ type slot struct {
 	pressed, clicked bool
 	pressAt          f32.Point
 	moves            int // chart.ViewMoves as of the last frame (syncRangeView)
-	timeAt           *int64
-	timeKey          loadKey // what the chart asked for when timeAt came: another load drops it
-	timeLinked       bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
+	histMoves        int // chart.ViewMoves as histScrollBack last looked at them
+	// histShort is whether the latest load's source had older bars that couldn't be had then, and histRetry
+	// when they may be asked for again (hist_more.go).
+	histShort bool
+	histRetry time.Time
+	// histTries is how many loads running have come short, for the wait before the next (histRetryWait), and
+	// histLimited whether the latest one's source has older bars it doesn't join to them.
+	histTries   int
+	histLimited bool
+	histKey     loadKey // what the load that histTries count for asked
+
+	timeAt     *int64
+	timeKey    loadKey // what the chart asked for when timeAt came: another load drops it
+	timeLinked bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
 	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
 	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
 	// source has.

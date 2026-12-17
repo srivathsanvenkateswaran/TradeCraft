@@ -177,7 +177,7 @@ func (s *Shell) seedFromStudy(sl *slot, uid string) alertSeed {
 	}
 	sd.Study = uid
 	// The first plot as the chart shows them, which is tradingview.com's: an alert on Bollinger Bands starts
-	// on Basis (49.10).
+	// on Basis (49.11).
 	sd.Left, sd.Indicators = studyOperand(ind, indicators.Shown(def).Outputs[0].Key)
 	sd.Right = json.RawMessage(`"close"`)
 	return sd

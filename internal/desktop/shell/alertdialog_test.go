@@ -993,7 +993,7 @@ func TestTheTriggerMenu(t *testing.T) {
 	}
 }
 
-// The dialog's lengths are tradingview.com's (49.10): a card 480 by 473 for a price alert, the names 20 in
+// The dialog's lengths are tradingview.com's (49.11): a card 480 by 473 for a price alert, the names 20 in
 // and the controls 132 after them, the first control 86 down, "Add condition" 16 under the third, the line 16
 // under that, and the rows under it 30 apart with 22 over the first text and under the last.
 func TestTheAlertDialogsLengths(t *testing.T) {

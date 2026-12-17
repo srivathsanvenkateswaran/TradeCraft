@@ -138,3 +138,30 @@ func Money(v float64) string {
 	}
 	return s
 }
+
+// Figure is a figure of a statement as tradingview.com's financials write it (measurements 49.4): always two
+// decimals, and from a thousand up K, M, B or T after a narrow space ("394.33 B", "97.00 B", "−565.00 M",
+// "6.11", "0.00"). A number that rounds up to a thousand of its unit is written in the next one; a fall has
+// U+2212 and no value is "—".
+func Figure(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	a := math.Abs(v)
+	units := [...]float64{1, 1e3, 1e6, 1e9, 1e12}
+	i := 0
+	for i < len(units)-1 && a >= units[i+1] {
+		i++
+	}
+	if i < len(units)-1 && math.Round(a/units[i]*100)/100 >= 1000 {
+		i++
+	}
+	s := strconv.FormatFloat(a/units[i], 'f', 2, 64)
+	if i > 0 {
+		s += " " + [...]string{"", "K", "M", "B", "T"}[i]
+	}
+	if v < 0 && strings.Trim(s, "0. KMBT") != "" {
+		s = "−" + s
+	}
+	return s
+}

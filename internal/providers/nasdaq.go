@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -169,6 +170,13 @@ func yahooUS(ticker string) string {
 }
 
 func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.Candle, error) {
+	return nasdaqCandlesOlder(ctx, ticker, tf, limit, nil)
+}
+
+// nasdaqCandlesOlder is nasdaqCandles with older, when it isn't nil, asked for up to n days before the first of
+// Nasdaq's ten years when a daily, weekly or monthly chart of limit bars needs more (nasdaqOlder), and whether
+// the first of those it gave is the symbol's first.
+func nasdaqCandlesOlder(ctx context.Context, ticker, tf string, limit int, older func(daily []series.Candle, n int) ([]series.Candle, bool)) ([]series.Candle, error) {
 	if series.IsIntraday(tf) {
 		pts, _, err := nasdaqToday(ctx, ticker)
 		if err != nil {
@@ -255,6 +263,15 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 	// alone, without a row of history, says nothing: the history table may have failed or be empty.
 	if history > 0 && daily[0].Time > from.AddDate(0, 0, 60).Unix() {
 		ranOut(ctx)
+	} else if older != nil && history > 0 {
+		// The days before the ten years, when the chart wants more bars than these make. They are added before
+		// the resampling, so that the week or month of the join is a whole one.
+		if days, reached := older(daily[:history], nasdaqOlderNeed(daily, tf, limit)); len(days) > 0 {
+			daily = append(slices.Clip(days), daily...)
+			if reached {
+				ranOut(ctx)
+			}
+		}
 	}
 	if tf == "1D" {
 		return last(daily, limit), nil

@@ -7,7 +7,7 @@ import (
 )
 
 // TradingView's names for what the library has, read from tradingview.com signed in on 2026-12-17
-// (measurements 49.2 and 49.8). The library's own names stay as they are: the browser version, the command
+// (measurements 49.2 and 49.9). The library's own names stay as they are: the browser version, the command
 // line and saved state go by them and by the ids.
 
 // titles is each indicator's name in tradingview.com's Indicators dialog, which writes them in sentence

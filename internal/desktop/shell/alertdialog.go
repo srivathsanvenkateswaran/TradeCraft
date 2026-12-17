@@ -27,7 +27,7 @@ import (
 	"tradecraft/internal/state"
 )
 
-// The Create alert dialog, in tradingview.com's layout of 2026-12-17 (measurements 49.5 and 49.10, read signed
+// The Create alert dialog, in tradingview.com's layout of 2026-12-17 (measurements 49.5 and 49.11, read signed
 // in): a card 480 wide without tabs, the rows' names in a column of 132, the condition's controls, a line, and
 // under it Trigger, Expiration, Message and Notifications as texts that open a menu or a view of their own.
 // The names are TradingView's (the operators, "Once only", "Every time", the expiry's choices, "Alert name",
@@ -42,7 +42,7 @@ import (
 // so a value the form writes another way than the alert has it isn't sent back. An alert that is open-ended
 // stays so until another expiry is picked.
 
-// The dialog's sizes, in dp (49.10).
+// The dialog's sizes, in dp (49.11).
 const (
 	alertDialogWidth = 480 // the card
 	alertLabelCol    = 132 // a row's label; its controls have the rest
@@ -1402,7 +1402,7 @@ func (s *Shell) openAlertMenu(r *alertTextRow, items []kit.MenuItem, width unit.
 		r.menu.Close(&s.host)
 		return
 	}
-	// tradingview.com's card: corners of 10 on #131313, 1 under the text's box (49.10).
+	// tradingview.com's card: corners of 10 on #131313, 1 under the text's box (49.11).
 	r.menu.Items, r.menu.MinWidth, r.menu.ToolCard, r.menu.Gap = items, width, true, 1
 	r.menu.Open(&s.host, &r.area.Button)
 }
@@ -1672,7 +1672,7 @@ func (f *alertForm) iconButton(a *kit.Area, at image.Point, ic *icons.Icon) {
 }
 
 // head draws the dialog's head: the title, in the main view with what the alert is on after it, the close
-// button, and in a view the back button before the title (49.10).
+// button, and in a view the back button before the title (49.11).
 func (f *alertForm) head(title, subject string, back bool) {
 	gtx, th, d := f.gtx, f.s.th, &f.s.alertsOf().dialog
 	btn := gtx.Dp(34)
@@ -1780,7 +1780,7 @@ func sourceLabels(list []alertSource) []string {
 	return out
 }
 
-// alertLink is the colour of "Add condition": tradingview.com's #5b9cf6 in the dark theme (49.10), and the
+// alertLink is the colour of "Add condition": tradingview.com's #5b9cf6 in the dark theme (49.11), and the
 // accent in the light one (P: read in the dark theme only).
 func (s *Shell) alertLink() color.NRGBA {
 	if s.themeIndex() == 1 {
@@ -1844,7 +1844,7 @@ func (s *Shell) layoutAlertSettings(f *alertForm) {
 			th.Label(gtx, text, kit.Small, th.Muted)
 			at.Pop()
 		}
-		// The two fields are 150 wide with 8 between them (49.10), which the column's halves are.
+		// The two fields are 150 wide with 8 between them (49.11), which the column's halves are.
 		switch {
 		case channelOp(opID):
 			small("Upper bound", x)
@@ -1880,7 +1880,7 @@ func (s *Shell) layoutAlertSettings(f *alertForm) {
 	f.y += gtx.Dp(alertAddGap) - gtx.Dp(alertLineGap)
 
 	if d.canAddCondition() {
-		// "Add condition": a plus of 18 and the words 4 after it, in the link's colour (49.10).
+		// "Add condition": a plus of 18 and the words 4 after it, in the link's colour (49.11).
 		link, icon := s.alertLink(), gtx.Dp(18)
 		at := op.Offset(image.Pt(x, f.y)).Push(gtx.Ops)
 		icons.Plus.Draw(gtx, 18, link)
@@ -1935,7 +1935,7 @@ func (d *alertDialog) defaultMessage() string {
 }
 
 // layoutAlertMessage is the view the Message row opens, "Edit message": the alert's name, its message in a
-// box of 200, and the placeholders to add (49.10).
+// box of 200, and the placeholders to add (49.11).
 func (s *Shell) layoutAlertMessage(f *alertForm) {
 	d, th, gtx := &s.alertsOf().dialog, s.th, f.gtx
 	f.head("Edit message", "", true)
@@ -2017,7 +2017,7 @@ func (s *Shell) layoutAlertNotifications(f *alertForm) {
 	f.y -= gtx.Dp(alertCheckStep-44) - gtx.Dp(16)
 }
 
-// layoutAlertCustomDate is the popup "Custom date" opens (49.10): a back button and "Set custom date", the
+// layoutAlertCustomDate is the popup "Custom date" opens (49.11): a back button and "Set custom date", the
 // date and the time to type, the calendar, and a button that sets them.
 func (s *Shell) layoutAlertCustomDate(gtx layout.Context) layout.Dimensions {
 	d, th := &s.alertsOf().dialog, s.th

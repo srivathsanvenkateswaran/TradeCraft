@@ -102,12 +102,14 @@ var secTags = map[string][]string{
 	"grossProfit":       {"GrossProfit"},
 	"operatingIncome":   {"OperatingIncomeLoss"},
 	"netIncome":         {"NetIncomeLoss", "ProfitLoss"},
+	"epsBasic":          {"EarningsPerShareBasic"},
 	"epsDiluted":        {"EarningsPerShareDiluted"},
 	"assets":            {"Assets"},
 	"liabilities":       {"Liabilities"},
 	"equity":            {"StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"},
 	"operatingCashFlow": {"NetCashProvidedByUsedInOperatingActivities"},
 	"capex":             {"PaymentsToAcquirePropertyPlantAndEquipment"},
+	"depreciation":      {"DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization"},
 }
 
 // Line is a line's figures by period, the oldest first: of a period filed more than once, the last filing's.

@@ -22,7 +22,7 @@ import (
 	"tradecraft/internal/series"
 )
 
-// The data window is the page's second tab (measurements 32.3 and 49.9): the date of a bar, and under a head
+// The data window is the page's second tab (measurements 32.3 and 49.10): the date of a bar, and under a head
 // for each source what the legend shows at that bar (Chart.ValuesAt): the symbol's prices, change, volume and
 // the day's change, a compare's value, the volume's, each study's outputs, the price pane's before an
 // indicator pane's. The bar is the one under the active chart's crosshair, which a synced crosshair stands in
@@ -37,7 +37,7 @@ import (
 // dataWindowKeys opens the data window: ⌥D (measurements 12, 32.15).
 var dataWindowKeys = kit.Shortcut{Mods: key.ModAlt, Key: "D"}
 
-// The window's lengths in dp, tradingview.com's signed in (49.9): the date's row 30 high and the others 26,
+// The window's lengths in dp, tradingview.com's signed in (49.10): the date's row 30 high and the others 26,
 // with 14 sp text in their middle; 10 under the last row of a part; then a line of 1 from edge to edge and a
 // source's head, 49 with the line, whose icon (in a box of 28) and title have their middle 26 under the
 // line. The names are 16 in and the title 52, and the values end 16 before the right edge.

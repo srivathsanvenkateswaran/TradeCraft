@@ -198,7 +198,7 @@ func (s *Store) gen(p place) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	symbol := filepath.Dir(p.dir)
-	return s.gens[""] + s.gens[filepath.Dir(symbol)] + s.gens[symbol]
+	return s.gens[""] + s.gens[filepath.Dir(symbol)] + s.gens[symbol] + s.gens[p.dir]
 }
 
 // raise makes every ticket for what is in dir void, here and in other processes. The caller holds writing.
@@ -295,6 +295,16 @@ func (s *Store) ForgetSymbol(source, symbol string) error {
 		return errors.New("which bars to forget wasn't said")
 	}
 	return s.forget(filepath.Join(sourceDir(source), symbolDir(symbol)))
+}
+
+// ForgetInterval is Forget for k's bars alone: what came from k's source for its symbol in its interval. The
+// symbol's other intervals stay.
+func (s *Store) ForgetInterval(k Key) error {
+	p, err := k.place()
+	if err != nil {
+		return err
+	}
+	return s.forget(p.dir)
 }
 
 func (s *Store) forget(rel string) error {

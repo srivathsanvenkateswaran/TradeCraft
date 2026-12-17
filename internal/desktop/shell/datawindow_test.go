@@ -246,7 +246,7 @@ func TestTheDataWindowsWordsAreTradingViews(t *testing.T) {
 	}
 }
 
-// The window's lengths are tradingview.com's (49.9): the date's middle 15 under the list's top, a line 40
+// The window's lengths are tradingview.com's (49.10): the date's middle 15 under the list's top, a line 40
 // under it, a head's title 26 under its line, the first value 36 under that and the values 26 apart.
 func TestTheDataWindowsLengths(t *testing.T) {
 	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}],"active":0}`)
@@ -320,7 +320,7 @@ func TestTheShellsDefinitionsKeepTheLibrarysOrder(t *testing.T) {
 	if o := toOperand("band", inds, ts.settingsLib().defs); o.Kind != operandIndicator || o.Output != "upper" {
 		t.Errorf("a rule on \"band\" reads the output %q, the engine's is upper", o.Output)
 	}
-	// tradingview.com's alert on BB starts on Basis (49.10), the first plot as the chart shows them.
+	// tradingview.com's alert on BB starts on Basis (49.11), the first plot as the chart shows them.
 	if sd := ts.seedFromStudy(ts.cur(), "b1"); !strings.Contains(string(sd.Left), "basis") {
 		t.Errorf("an alert from the study starts on %s", sd.Left)
 	}
