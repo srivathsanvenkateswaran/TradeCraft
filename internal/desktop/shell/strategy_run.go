@@ -170,6 +170,10 @@ func (s *Shell) startStrategy(sl *slot, ind state.Indicator, has bool) {
 		st.due = false
 		return
 	}
+	if s.histForStrategy() {
+		st.due = true // it runs on the whole history, once that has come
+		return
+	}
 	key, _, ready := s.strategyKey(ind)
 	if !ready {
 		st.due = true
@@ -207,7 +211,8 @@ func (s *Shell) runStrategy(sl *slot, key string) {
 	}
 	st.want = k
 	st.starts++
-	in := strategyInput{key: k, bars: slices.Clone(bars), params: slices.Clone(ind.Params), name: strategyName(ind), web: s.cfg.Web}
+	in := strategyInput{key: k, bars: slices.Clone(bars), params: slices.Clone(ind.Params), name: strategyName(ind), web: s.cfg.Web,
+		short: (s.histShort || s.histLimited) && !s.replay.on}
 	data, gate := s.cfg.Data, strategyGate
 	st.runs.Start("strategy", func(ctx context.Context) (*strategyRun, error) {
 		if gate != nil {
@@ -228,12 +233,16 @@ type strategyInput struct {
 	params []byte
 	name   string
 	web    bool
+	short  bool // the chart's source has older bars that didn't load (hist_more.go)
 }
 
 // backtestRun is the run: the strategy decoded, the bar magnifier's lower bars loaded, and the engine's
 // result or its error. It reads nothing of the shell.
 func backtestRun(ctx context.Context, data Data, in strategyInput) (run *strategyRun) {
 	run = &strategyRun{Bars: in.bars, Symbol: in.key.symbol, Tf: in.key.tf, Name: in.name, key: in.key, marks: true}
+	if in.short {
+		run.Note = histShortNote
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			run.Result, run.Err = nil, fmt.Errorf("The strategy couldn't be run: %v", p)
@@ -273,7 +282,7 @@ func backtestRun(ctx context.Context, data Data, in strategyInput) (run *strateg
 				}
 			}
 		} else {
-			run.Note = "This chart is as fine as the bar magnifier goes, so fills follow the OHLC path."
+			run.Note = joinNote(run.Note, "This chart is as fine as the bar magnifier goes, so fills follow the OHLC path.")
 		}
 	}
 	run.Result, run.Err = backtest.Backtest(in.bars, strat, backtest.Options{SubBars: run.Sub, Symbol: in.key.symbol, Tf: in.key.tf,
@@ -340,3 +349,11 @@ func (s *Shell) StrategyReport() (took time.Duration, bars, trades int, ok bool)
 
 // StrategyBusy is whether the active chart's strategy is being run, or is about to be.
 func (s *Shell) StrategyBusy() bool { return s.cur().strat.busy() }
+
+// joinNote is the report's note a with b after it.
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + " · " + b
+}

@@ -4072,6 +4072,24 @@ The strategy is TradingView's built-in "RSI strategy" (legend "RSI str 14 30 70"
 
 TradeCraft's short trades differ because it charges a short's exit commission on `qty × (2 × entry − exit)` (`closePos` in `internal/backtest/backtest.go`), where TradingView charges it on what the exit trades, `qty × exit`. On #70 (short at 190.98, covered at 224.74) TradingView's commission is 0.19 + 0.22 = 0.42 a share and its P&L −34.18; TradeCraft's is 0.19 + 0.16 and −34.11. So the exit's commission differs by 0.1 % of twice the price move: TradeCraft charges less than TradingView on a short that loses and more on one that gains. TradingView's P&L % is the P&L over the entry's value with its commission: −34.18 / 191.17 = −17.88 %.
 
+**The history before Nasdaq's ten years, after the fix** (2026-12-17, 10:50–11:05 UTC; tradingview.com on the same profile, Basic plan, where NASDAQ:AAPL opens as BATS:AAPL; the bars read from the chart's own series after scrolling it back until no more came; TradeCraft from this branch through `tradecraft-cli` with a scratch data folder, Nasdaq and Yahoo live). A daily chart asked for more bars than Nasdaq's ten years have now takes Yahoo's days before 19 Dec 2016 (`internal/providers/nasdaq_older.go`):
+
+| AAPL 1D | tradingview.com | TradeCraft |
+|---|---|---|
+| Bars, first and last | 11,590, 12 Dec 1980 to 16 Dec 2026 | 11,596, 12 Dec 1980 to 16 Dec 2026 |
+| Days before 19 Dec 2016 | 9,078 | 9,084 (Yahoo's): TradeCraft has 10 Aug 1981, 23 Sep 1983, 17 and 27 Jan, 14 Feb and 12 Dec 1989 and 19 Oct 1990, which TradingView hasn't; TradingView has 27 Sep 1985 (Hurricane Gloria, NYSE shut), which Yahoo hasn't |
+| 12 Dec 1980, O H L C V | 0.128348 four times, 469,034,068 | 0.128348, 0.128906, 0.128348, 0.128348, 469,033,600 |
+| 19 Oct 1987 | 0.430803, 0.430803, 0.316964, 0.325893, 476,258,188 | 0.430804, 0.430804, 0.316964, 0.325893, 476,000,000 |
+| 2 Jan 1990 | 0.314732, 0.334821, 0.3125, 0.332589, 183,198,580 | 0.314732, 0.334821, 0.3125, 0.332589, 183,198,400 |
+| 3 Jan 2000 | 0.936383, 1.004463, 0.907923, 0.999441, 535,819,956 | 0.936384, 1.004464, 0.907924, 0.999442, 535,796,800 |
+| 29 Sep 2008 | 4.272139, 4.274281, 3.592496, 3.759282, 2,622,057,468 | 4.272143, 4.274286, 3.5925, 3.759286, 2,622,057,200 |
+| 16 Dec 2016, the last of Yahoo's days | 29.1175, 29.125, 28.91125, 28.9925, 177,404,536 | 29.1175, 29.125, 28.9125, 28.9925, 177,404,400 |
+| 19 Dec 2016, the first of Nasdaq's | 28.95, 29.345, 28.9375, 29.16, 111,117,692 | 28.95, 29.345, 28.9375, 29.16, 111,027,040 (Nasdaq's volume, as before) |
+| Closes more than 0.5 % apart, of the 9,078 days both have | | 9, all from 1987 to 1997 at prices under 0.41, where TradingView has six decimals: 6 Feb 1987 0.236607 against 0.241071 |
+| The RSI strategy above, 1 % of equity an order, 0.1 % commission | 74 trades, 41 of the 73 closed profitable | 74 trades from 13 Mar 1981, 41 profitable (the 74th, closed as "End of data", is the open one) |
+
+Yahoo's days and Nasdaq's are both split-adjusted and not adjusted for dividends: the five days from 19 Dec 2016 are the same opens, highs, lows and closes at both, which TradeCraft checks at each join. ADJ adjusts the older days like the newer ones. In the window and the page a daily, weekly or monthly chart asks for them when it is scrolled back to its first bar and when it has a strategy, which then runs on the whole history as TradingView's does. When they don't load or don't join, the Strategy Tester's note under the figures says "Older history didn't load, so this ran on less of it" (ours) and the range in its head shows where it started.
+
 The report's layout (CSS, px):
 
 | Part | tradingview.com | TradeCraft |
@@ -4139,7 +4157,7 @@ The rest of paper trading wasn't seen (49.1).
 
 1. **A short trade's commission** (49.3): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
 2. **A position still open at the end** (49.3): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
-3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same.
+3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same. Fixed since: a daily chart with a strategy, or scrolled back to its first bar, has Yahoo's days before Nasdaq's ten years, from 12 Dec 1980 for AAPL, and the same strategy makes the same 74 trades (49.3, "The history before Nasdaq's ten years").
 4. **The tester's defaults** (49.3): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
 5. **EBIT** (49.4): TradeCraft's "Earnings Before Interest and Tax" is Nasdaq's 159.24 B, which is pretax income; TradingView's EBIT is 158.06 B, operating income. EPS, EBITDA, free cash flow and debt aren't there.
 6. **Signals in the trade list** (49.3): "Reverse" where TradingView names the order (RsiLE, RsiSE).

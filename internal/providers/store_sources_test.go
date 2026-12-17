@@ -305,18 +305,29 @@ func TestYahoosDaysKeepTheirDates(t *testing.T) {
 	}
 }
 
-// A page of Yahoo's days before a time within a day says nothing of that day: the day's bar opens before it
-// or after it, as the market's zone has it.
+// A page of Yahoo's days before a time within a day says nothing of that day when the day's bar didn't come:
+// it opens before the time or after it, as the market's zone has it. A day's bar that came is the whole day.
 func TestYahoosWindowEndsAtMidnight(t *testing.T) {
 	resetState()
-	setHandler(fakeMarket)
+	setHandler(fakeMarket) // its days are stamped at midnight, UTC
 	end := time.Date(2024, 3, 6, 12, 0, 0, 0, time.UTC).Unix()
 	got := answersOf(t, func(ctx context.Context) error {
 		_, err := yahooCandles(ctx, "AAPL", "1D", 300, false, end)
 		return err
 	})
-	if len(got) != 1 || got[0].to != time.Date(2024, 3, 6, 0, 0, 0, 0, time.UTC).Unix() {
-		t.Fatalf("the window was told to end at %d", got[0].to)
+	if len(got) != 1 || got[0].to != time.Date(2024, 3, 7, 0, 0, 0, 0, time.UTC).Unix() {
+		t.Fatalf("with 6 Mar's bar the window was told to end at %d", got[0].to)
+	}
+	// AAPL's days as Yahoo stamps them, at the open in New York: 19 Dec 2016's bar opens after 12:00 UTC.
+	resetState()
+	setHandler(newOlderNet(t).handle(t))
+	end = time.Date(2016, 12, 19, 12, 0, 0, 0, time.UTC).Unix()
+	got = answersOf(t, func(ctx context.Context) error {
+		_, err := yahooCandles(ctx, "AAPL", "1D", 300, false, end)
+		return err
+	})
+	if len(got) != 1 || got[0].to != time.Date(2016, 12, 19, 0, 0, 0, 0, time.UTC).Unix() {
+		t.Fatalf("without 19 Dec's bar the window was told to end at %d", got[0].to)
 	}
 }
 

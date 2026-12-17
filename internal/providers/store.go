@@ -81,6 +81,7 @@ type rawAnswer struct {
 	bars             []series.Candle
 	noPrice          []int64
 	begins           int64 // when the symbol was first traded, as the source says it (see SetBegins)
+	newest           int64 // a later bar's open than the answer's, that the source was seen to have (barstore.Answer.Newest)
 	hasBegin, broken bool  // broken: the answer can't be kept (pages from two exchanges)
 }
 
@@ -145,6 +146,7 @@ type keepJob struct {
 	begins   int64
 	hasBegin bool
 	forget   bool   // forget k's symbol at k's source, before what comes after it
+	interval bool   // with forget: k's interval only
 	clear    string // clear where the symbols of this source begin
 }
 
@@ -318,7 +320,15 @@ func (k *keeper) markChanged(key barstore.Key) {
 func (k *keeper) seenChanged(key barstore.Key) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.changed[key.Source+"/"+key.Symbol]
+	return k.changed[key.Source+"/"+key.Symbol] || k.changed[key.Source+"/"+key.Symbol+"/"+key.Interval]
+}
+
+// markIntervalChanged is markChanged for k's interval alone.
+func (k *keeper) markIntervalChanged(key barstore.Key) {
+	k.mu.Lock()
+	k.changed[key.Source+"/"+key.Symbol+"/"+key.Interval] = true
+	k.mu.Unlock()
+	k.add(keepJob{k: key, forget: true, interval: true})
 }
 
 // add queues jobs, after what is queued.
@@ -371,7 +381,11 @@ func (k *keeper) do(j keepJob) bool {
 		return err == nil
 	}
 	if j.forget {
-		err := k.s.ForgetSymbol(j.k.Source, j.k.Symbol)
+		forget := func() error { return k.s.ForgetSymbol(j.k.Source, j.k.Symbol) }
+		if j.interval {
+			forget = func() error { return k.s.ForgetInterval(j.k) }
+		}
+		err := forget()
 		if err != nil && !quiet(err) {
 			log.Printf("couldn't forget %s's bars of %s: %v", j.k.Source, j.k.Symbol, err)
 		}
@@ -625,7 +639,7 @@ func (r *storeRead) keepAll(answers []rawAnswer) {
 		jobs = append(jobs, keepJob{
 			k: r.key(src),
 			a: barstore.Answer{Ticket: t, From: x.from, To: x.to, NoStart: x.noStart, NoEnd: x.noEnd, Bars: x.bars,
-				CutOld: x.cutOld, CutNew: x.cutNew, NoPrice: x.noPrice,
+				CutOld: x.cutOld, CutNew: x.cutNew, NoPrice: x.noPrice, Newest: x.newest,
 				Fresh: linkFreshness(r.l, r.a.s, r.a.class, r.a.tf)},
 			begins: x.begins, hasBegin: x.hasBegin,
 		})

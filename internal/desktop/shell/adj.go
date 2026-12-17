@@ -64,10 +64,15 @@ const (
 	// asked, and adjRetry after them: ours.
 	adjFailed = "Off: the dividends couldn't be loaded, so the prices are as they traded. Asked: "
 	adjRetry  = ". Click to ask again."
-	// adjDailyBars is how many of the symbol's days the ratios are worked out from: sixty years of them.
-	adjDailyBars = 15000
-	// adjKeep is how long a symbol's ratios are kept before its dividends and days are asked for again.
-	adjKeep = time.Hour
+	// adjDailyBars is how many of the symbol's days the ratios are worked out from: as many as a chart can
+	// have, so that a daily chart's oldest bars are adjusted for every dividend after them (KO's and IBM's
+	// days go back to 1962, more than 15,000 of them).
+	adjDailyBars = series.MaxBars
+	// adjKeep is how long a symbol's ratios are kept before its dividends and days are asked for again, and
+	// adjShortKeep how long ratios from short days are (divKept.short): no longer than the chart's first wait
+	// before it asks again.
+	adjKeep      = time.Hour
+	adjShortKeep = histRetryAfter
 )
 
 // adjButton is ADJ in the bottom bar.
@@ -363,6 +368,10 @@ func (b *divBook) forgetFailures() {
 type divKept struct {
 	f  divFactors
 	at time.Time
+	// short: worked out from days short of older ones that didn't load (series.Chart.Short). They are kept
+	// adjShortKeep only, so that the pages of a replay or a compare meanwhile don't each ask for the days
+	// again, and the chart's own retry (hist_more.go) works them out anew.
+	short bool
 }
 
 // kept is symbol's ratios, when they were worked out.
@@ -374,55 +383,66 @@ func (b *divBook) kept(symbol string) (divKept, bool) {
 }
 
 // factors is symbol's ratios, from the book or from its dividends and its days, which are asked for as they
-// traded. Two loads that ask at once may both ask the sources, which share the answer themselves.
-func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) {
+// traded, and whether those days were short of older ones that didn't load (divKept.short). Two loads that
+// ask at once may both ask the sources, which share the answer themselves.
+func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, bool, error) {
 	book := &s.barsSet.divs
 	k, ok := book.kept(symbol)
-	if ok && s.cfg.Now().Sub(k.at) < adjKeep {
-		return k.f, nil
+	keep := adjKeep
+	if k.short {
+		keep = adjShortKeep
+	}
+	if ok && s.cfg.Now().Sub(k.at) < keep {
+		return k.f, k.short, nil
 	}
 	divs, err := s.cfg.Market.Dividends(ctx, symbol)
 	if err != nil {
 		if ok && ctx.Err() == nil {
-			return k.f, nil // the ratios worked out before stay, so that a later page meets the bars beside it
+			return k.f, k.short, nil // the ratios worked out before stay, so that a later page meets the bars beside it
 		}
-		return nil, err
+		return nil, false, err
 	}
 	var f divFactors
+	short := false
 	if slices.ContainsFunc(divs, func(d market.ChartEvent) bool { return d.Kind == market.DividendEvent && d.Value > 0 }) {
 		ch, err := s.cfg.Data.Candles(ctx, symbol, "1D", adjDailyBars)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		days, _ := cleanBars(slices.Clone(ch.Candles))
 		f = factorsOf(sessions.For(symbol), days, divs)
+		short = ch.Short
 	}
 	book.mu.Lock()
 	if book.of == nil {
 		book.of = map[string]divKept{}
 	}
-	book.of[symbol] = divKept{f, s.cfg.Now()}
+	book.of[symbol] = divKept{f, s.cfg.Now(), short}
 	book.mu.Unlock()
-	return f, nil
+	return f, short, nil
 }
 
 // adjusted is bars of symbol on tf adjusted for its dividends, in a slice of its own. Without the dividends
 // they are as they traded, and the book records why, which ADJ's tooltip says: ADJ is then unlit for the
 // symbol, and its later pages aren't adjusted either, until ADJ asks again.
-func (s *Shell) adjusted(ctx context.Context, symbol, tf string, bars []series.Candle) ([]series.Candle, error) {
+//
+// short is whether the ratios came from days short of older ones that didn't load: bars before those days lack
+// the ratios of the dividends there, so the caller's chart is short too (series.Chart.Short) and is asked for
+// again (hist_more.go).
+func (s *Shell) adjusted(ctx context.Context, symbol, tf string, bars []series.Candle) (_ []series.Candle, short bool, _ error) {
 	book := &s.barsSet.divs
 	if book.failure(symbol) != "" {
-		return slices.Clone(bars), nil
+		return slices.Clone(bars), false, nil
 	}
-	f, err := s.factors(ctx, symbol)
+	f, short, err := s.factors(ctx, symbol)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, err
+			return nil, false, err
 		}
 		book.fail(symbol, plainFailure(err))
-		return slices.Clone(bars), nil
+		return slices.Clone(bars), false, nil
 	}
-	return f.apply(sessions.For(symbol), bars, !series.IsIntraday(tf)), nil
+	return f.apply(sessions.For(symbol), bars, !series.IsIntraday(tf)), short, nil
 }
 
 // plainFailure is why a symbol's dividends couldn't be loaded, in plain words: the sources asked and how each
