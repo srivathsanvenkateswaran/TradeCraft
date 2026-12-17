@@ -65,18 +65,22 @@ const ticketTries = 3
 
 // The ticket's names (ours).
 const (
-	ticketClose  = "Close order ticket"
-	modifyLabel  = "Modify order"
-	replayName   = "Replay Trading"
-	labelLimit   = "Limit price"
-	labelStop    = "Stop price"
-	labelQty     = "Units"
-	labelTP      = "Take profit"
-	labelSL      = "Stop loss"
-	labelValue   = "Order value"
-	labelFee     = "Commission"
-	labelLast    = "Market price"
-	labelBracket = "Brackets in"
+	ticketClose   = "Close order ticket"
+	modifyLabel   = "Modify order"
+	replayName    = "Replay Trading"
+	labelLimit    = "Limit price"
+	labelStop     = "Stop price"
+	labelQty      = "Units"
+	labelTP       = "Take profit"
+	labelSL       = "Stop loss"
+	labelValue    = "Order value" // the replay account's
+	pmLabelTrade  = "Trade value" // TradingView's, with the leverage: "Trade value (2x)"
+	pmLabelMargin = "Margin"
+	pmLabelFunds  = "Available funds"
+	pmLabelSpread = "Spread"
+	labelFee      = "Commission"
+	labelLast     = "Market price"
+	labelBracket  = "Brackets in"
 )
 
 // orderTicket is what a shell keeps of its ticket.
@@ -175,6 +179,28 @@ func (s *Shell) ticketLast() (float64, bool) {
 		return s.replayPrice(tk.symbol)
 	}
 	return s.tradingPrice(tk.symbol)
+}
+
+// pmTicketQuote is the ticket's symbol's price: its last, with the bid and ask where a source quotes them (a
+// replay ticket has none).
+func (s *Shell) pmTicketQuote() (paper.Price, bool) {
+	tk := &s.tradingOf().ticket
+	if tk.replay {
+		last, ok := s.replayPrice(tk.symbol)
+		return paper.Price{Last: last}, ok
+	}
+	return s.pmQuote(tk.symbol)
+}
+
+// pmTicketSidePrice is the price a market order on side fills at in the ticket: the ask for a buy and the bid
+// for a sell where there is a quote, else the last price; and its name ("ask", "bid" or "last").
+func (s *Shell) pmTicketSidePrice(side paper.Side) (float64, string, bool) {
+	px, ok := s.pmTicketQuote()
+	if !ok {
+		return 0, "", false
+	}
+	v, kind := px.For(side)
+	return v, kind, v > 0
 }
 
 // openTicket opens the ticket for symbol on side with the type's tab, at price for a type that has one
@@ -313,7 +339,8 @@ func ticketNumber(f *kit.TextField) (float64, bool) {
 func (s *Shell) ticketEntry() (float64, bool) {
 	tk := &s.tradingOf().ticket
 	if tk.orderType() == paper.Market {
-		return s.ticketLast()
+		px, _, ok := s.pmTicketSidePrice(tk.side)
+		return px, ok
 	}
 	return ticketNumber(&tk.price)
 }
@@ -371,7 +398,8 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 }
 
 // ticketInfo is what the ticket's order is worth and what it costs in commission, at the price it would
-// fill at; both 0 while the ticket has no quantity or no price.
+// fill at, in the account's currency (the symbol's for the replay account, or where there is no rate); both
+// 0 while the ticket has no quantity or no price.
 func (s *Shell) ticketInfo() (value, commission float64) {
 	tk := &s.tradingOf().ticket
 	qty, ok := ticketNumber(&tk.qty)
@@ -390,11 +418,24 @@ func (s *Shell) ticketInfo() (value, commission float64) {
 	case c.Kind == "percent":
 		commission = value * c.Value / 100
 	case c.Kind == "fixed":
-		commission = c.Value
+		return a.InAccountOr(tk.symbol, value), c.Value
 	case c.Kind == "perContract":
-		commission = qty * c.Value
+		return a.InAccountOr(tk.symbol, value), qty * c.Value
 	}
-	return value, commission
+	return a.InAccountOr(tk.symbol, value), a.InAccountOr(tk.symbol, commission)
+}
+
+// pmTicketMoney is the live ticket's order as the account sees it (measurements 50.3): the leverage of its
+// market, the margin it takes and the account's available funds, in the account's currency; false where the
+// symbol's currency has no rate yet.
+func (s *Shell) pmTicketMoney() (lev, margin, available float64, ok bool) {
+	tk := &s.tradingOf().ticket
+	a := s.account()
+	lev = a.TermsFor(tk.symbol).Leverage
+	available = sumsOf(&a, s.pmMark).Available
+	value, _ := s.ticketInfo()
+	_, ok = a.InAccount(tk.symbol, 1)
+	return lev, round8(value / lev), available, ok
 }
 
 // newCID is a client id for an order.
@@ -626,11 +667,18 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	at.Pop()
 	y += dp(ticketHead)
 
-	// Sell and Buy, each with the last price.
+	// Sell and Buy, each with its price: the bid and the ask where a source quotes them, else the last.
 	last, hasLast := s.ticketLast()
 	lastText := "—"
 	if hasLast {
 		lastText = s.priceLabel(tk.symbol, last)
+	}
+	book, _ := s.pmTicketQuote()
+	sideText := func(sd paper.Side) string {
+		if px, _, ok := s.pmTicketSidePrice(sd); ok {
+			return s.pmBookLabel(tk.symbol, px, book)
+		}
+		return lastText
 	}
 	half := (inner - dp(4)) / 2
 	for i, sd := range []paper.Side{paper.Sell, paper.Buy} {
@@ -652,16 +700,17 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 			if a.On {
 				ink = th.OnDanger
 			}
-			name, price := th.Measure(gtx, a.Label, kit.Roomy), th.Measure(gtx, lastText, kit.Tiny)
+			pt := sideText(sd)
+			name, price := th.Measure(gtx, a.Label, kit.Roomy), th.Measure(gtx, pt, kit.Tiny)
 			ty := (box.Dy() - name.Y - price.Y) / 2
 			t := op.Offset(image.Pt((half-name.X)/2, ty)).Push(gtx.Ops)
 			th.Label(gtx, a.Label, kit.Roomy, ink)
 			t.Pop()
 			t = op.Offset(image.Pt((half-price.X)/2, ty+name.Y)).Push(gtx.Ops)
 			if a.On {
-				th.Label(gtx, lastText, kit.Tiny, ink)
+				th.Label(gtx, pt, kit.Tiny, ink)
 			} else {
-				th.Label(gtx, lastText, kit.Tiny, th.Muted)
+				th.Label(gtx, pt, kit.Tiny, th.Muted)
 			}
 			t.Pop()
 			a.Layout(gtx, th, box.Size(), 6)
@@ -685,9 +734,22 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	typ := tk.orderType()
 	switch typ {
 	case paper.Market:
-		ls := th.Measure(gtx, lastText, kit.Roomy)
-		put(0, y, label(labelLast, kit.Roomy, true))
-		y += put(inner-ls.X, y, label(lastText, kit.Roomy, false)).Size.Y + dp(ticketRow)
+		// The price it fills at, named: Ask for a buy and Bid for a sell where a source quotes them, and
+		// the spread; else the last price, said so.
+		name, text := labelLast+" (last)", lastText
+		if px, kind, ok := s.pmTicketSidePrice(tk.side); ok && kind != "last" {
+			name, text = strings.ToUpper(kind[:1])+kind[1:], s.pmBookLabel(tk.symbol, px, book)
+		}
+		ls := th.Measure(gtx, text, kit.Roomy)
+		put(0, y, label(name, kit.Roomy, true))
+		y += put(inner-ls.X, y, label(text, kit.Roomy, false)).Size.Y + dp(6)
+		if q, ok := s.pmTicketQuote(); ok && q.Quoted() {
+			sp := s.pmBookLabel(tk.symbol, q.Ask-q.Bid, q)
+			ss := th.Measure(gtx, sp, kit.Roomy)
+			put(0, y, label(pmLabelSpread, kit.Roomy, true))
+			y += put(inner-ss.X, y, label(sp, kit.Roomy, false)).Size.Y + dp(6)
+		}
+		y += dp(ticketRow) - dp(6)
 	case paper.StopLimit:
 		field(labelStop, &tk.stop)
 		field(labelLimit, &tk.price)
@@ -724,9 +786,29 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		y += dp(28) + dp(ticketRow)
 	}
 
-	// What the order is worth, and its commission.
+	// What the order is worth, and its commission; for the live account, in its dollars, with the margin it
+	// takes and the funds there are for it (measurements 50.3).
 	value, fee := s.ticketInfo()
-	for _, row := range [][2]string{{labelValue, amount(value)}, {labelFee, amount(fee)}} {
+	rows := [][2]string{{labelValue, amount(value)}, {labelFee, amount(fee)}}
+	if !tk.replay {
+		a := s.account()
+		lev, margin, funds, ok := s.pmTicketMoney()
+		trade := pmLabelTrade
+		if lev != 1 {
+			trade += " (" + strconv.FormatFloat(lev, 'f', -1, 64) + "x)"
+		}
+		if ok {
+			rows = [][2]string{{trade, pmMoneyOf(&a, value)}, {pmLabelMargin, pmMoneyOf(&a, margin)}, {pmLabelFunds, pmMoneyOf(&a, funds)}, {labelFee, amount(fee)}}
+		} else {
+			c := a.TermsFor(tk.symbol).Currency
+			text := amount(value) + " " + c
+			if c == paper.Unknown {
+				text = amount(value) + " (symbol's currency)"
+			}
+			rows = [][2]string{{trade, text}, {pmLabelFunds, pmMoneyOf(&a, funds)}, {labelFee, amount(fee)}}
+		}
+	}
+	for _, row := range rows {
 		vs := th.Measure(gtx, row[1], kit.Roomy)
 		put(0, y, label(row[0], kit.Roomy, true))
 		y += put(inner-vs.X, y, label(row[1], kit.Roomy, false)).Size.Y + dp(6)

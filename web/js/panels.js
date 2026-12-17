@@ -1300,8 +1300,15 @@ export function initPanels(app) {
   const replayPane = () => (app.active?.replay ? app.active : null);
   const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
   const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
-  // Until the server has written one, the account it starts: 100,000 and no commission.
-  const livePaper = () => app.state.paper || { initial: 100000, cash: 100000, feePct: 0, positions: {}, orders: [], history: [] };
+  // Until the server has written one, the account it starts: 100,000 USD and no commission.
+  const livePaper = () => app.state.paper || { initial: 100000, currency: "USD", balance: 100000, feePct: 0, positions: {}, orders: [], history: [] };
+  // The live account is in US dollars and trades on margin, as TradingView's paper account (measurements
+  // 50.1): a position's P&L is in its symbol's currency times that currency's rate, which the account keeps
+  // (rates), and it holds its value over its market's leverage as margin. An account that the server wrote
+  // before currencies has a cash instead of a balance, and is read until the server writes it again.
+  const isMargin = (p) => p.balance !== undefined;
+  const rateOf = (p, pos) => (!pos.currency || pos.currency === (p.currency || "USD") ? 1 : p.rates?.[pos.currency]?.rate || 0);
+  const ccy = (p) => p.currency || "USD";
   // Takes the account a route answered with, as the server's: the saver doesn't send it back.
   const tookPaper = (acct) => {
     app.saver?.assume("paper", acct);
@@ -1380,6 +1387,8 @@ export function initPanels(app) {
   });
   function equity() {
     const p = paper();
+    if (isMargin(p))
+      return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((price(s) ?? pos.avg) - pos.avg) * rateOf(p, pos), p.balance);
     return (
       p.cash +
       Object.entries(p.positions).reduce(
@@ -1388,11 +1397,21 @@ export function initPanels(app) {
       )
     );
   }
+  // margin is what the live account's positions hold: their market value in dollars (what they cost and
+  // their P&L, as TradingView counts it) over their leverage.
+  const margin = (p) =>
+    Object.entries(p.positions).reduce((a, [s, pos]) => {
+      const r = rateOf(p, pos);
+      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((price(s) ?? pos.avg) - pos.avg)) * r) / (pos.leverage || 1);
+    }, 0);
   function drawPaperNumbers() {
     const p = paper();
     const eq = equity();
     const el = $("#ppEq");
-    if (el) {
+    if (el && isMargin(p)) {
+      const m = margin(p);
+      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div><div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
+    } else if (el) {
       el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${fmtPrice(p.cash)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
     }
     const pos = $("#ppPos");
@@ -1401,8 +1420,12 @@ export function initPanels(app) {
         Object.entries(p.positions)
           .map(([s, x]) => {
             const px = price(s) ?? x.avg,
-              pnl = x.qty * (px - x.avg);
-            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
+              quote = x.qty * (px - x.avg),
+              rate = isMargin(p) ? rateOf(p, x) : 1,
+              pnl = rate ? quote * rate : quote,
+              // In the account's dollars; without a rate, in the symbol's own currency, said so.
+              unit = !isMargin(p) ? "" : rate ? ` ${esc(ccy(p))}` : ` ${esc(x.currency)}`;
+            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)}${unit} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
           })
           .join("") ||
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
@@ -1422,11 +1445,11 @@ export function initPanels(app) {
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
       <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
-      <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th></tr></thead><tbody>${p.history
+      <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th><th>Rate</th></tr></thead><tbody>${p.history
         .slice(0, 100)
         .map(
           (h) =>
-            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(h.side)}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
+            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(h.side)}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) + (h.currency && !h.rate ? ` ${esc(h.currency)}` : "") : ""}</td><td class="muted">${h.currency && h.rate ? `${esc(h.currency)} at ${h.rate.toFixed(6)}` : h.currency ? `no ${esc(h.currency)} rate` : ""}${h.priceKind ? ` · ${h.priceKind === "last" ? "last price" : esc(h.priceKind)}` : ""}</td></tr>`,
         )
         .join("")}</tbody></table>
     </div></div>`;

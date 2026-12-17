@@ -35,7 +35,7 @@ func TestTradingOverHTTP(t *testing.T) {
 	ctx := context.Background()
 	px := 101.5
 	a, err := tr.Account(ctx)
-	if err != nil || a.Cash != 99000 || a.Positions["US:AAPL"].Qty != 10 {
+	if err != nil || a.Balance != 100000 || a.Positions["US:AAPL"].Qty != 10 {
 		t.Fatalf("the account is %+v, %v", a, err)
 	}
 	tp, sl := 110.0, 95.0
@@ -87,7 +87,7 @@ func TestThePaperEventUpdates(t *testing.T) {
 		ex   []paper.Execution
 	}
 	var got []told
-	stop := tr.Changed(func(a paper.Account, ex []paper.Execution) { got = append(got, told{a.Cash, ex}) })
+	stop := tr.Changed(func(a paper.Account, ex []paper.Execution) { got = append(got, told{a.Balance, ex}) })
 	c.PaperEvent([]byte(`{"time":1800000005000,"symbol":"US:AAPL","side":"buy","qty":10,"price":101.5,"fee":0,"realized":0,"note":"","delayed":true,"fresh":{"kind":"delayed","delay":900}}`))
 	c.PaperEvent([]byte(`not json`))
 	c.PaperChanged()
@@ -96,10 +96,10 @@ func TestThePaperEventUpdates(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("told %d times: %+v", len(got), got)
 	}
-	if g := got[0]; g.cash != 98985 || len(g.ex) != 1 || g.ex[0].Symbol != "US:AAPL" || g.ex[0].Price != 101.5 || !g.ex[0].Delayed() {
+	if g := got[0]; g.cash != 100000 || len(g.ex) != 1 || g.ex[0].Symbol != "US:AAPL" || g.ex[0].Price != 101.5 || !g.ex[0].Delayed() {
 		t.Errorf("the fill told %+v", g)
 	}
-	if g := got[1]; g.cash != 98985 || len(g.ex) != 0 {
+	if g := got[1]; g.cash != 100000 || len(g.ex) != 0 {
 		t.Errorf("the change told %+v", g)
 	}
 }

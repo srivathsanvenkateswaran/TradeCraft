@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 
@@ -63,12 +64,15 @@ type Order struct {
 	odd   json.RawMessage // an entry that isn't an object, kept as it was
 }
 
-// Position is what is held of a symbol: a negative Qty is short.
+// Position is what is held of a symbol: a negative Qty is short. Currency and Leverage are the terms it was
+// opened on (Terms): the currency its prices are in ("" for the account's) and its market's leverage.
 type Position struct {
-	Qty   float64                    `json:"qty"`
-	Avg   float64                    `json:"avg"`
-	Extra map[string]json.RawMessage `json:"-"`
-	nulls []string
+	Qty      float64                    `json:"qty"`
+	Avg      float64                    `json:"avg"`
+	Currency string                     `json:"currency,omitempty"`
+	Leverage float64                    `json:"leverage,omitempty"`
+	Extra    map[string]json.RawMessage `json:"-"`
+	nulls    []string
 }
 
 // Execution is one fill, the history's entry.
@@ -81,7 +85,20 @@ type Execution struct {
 	Fee      float64 `json:"fee"`
 	Realized float64 `json:"realized"` // the realized P&L less the fee, as today's browser counts it
 	Note     string  `json:"note"`
-	CID      string  `json:"cid,omitempty"`
+	// Currency is the symbol's currency when it isn't the account's, and Rate what one of it was worth in the
+	// account's at the fill (TradingView's "currency: USDT, rate: 0.998840"): Fee and Realized are in the
+	// account's currency. Without a rate (Rate 0) they are in Currency, and AccountFee is the part of the
+	// commission that is in the account's.
+	Currency   string  `json:"currency,omitempty"`
+	Rate       float64 `json:"rate,omitempty"`
+	AccountFee float64 `json:"accountFee,omitempty"`
+	// PriceKind is which price a market order filled at: "ask", "bid" or "last" (no quote was had); "" for
+	// a working order that the price reached.
+	PriceKind string `json:"priceKind,omitempty"`
+	// Avg is the position's average price before a fill that closed some of it (TradingView's "Position AVG
+	// Price was").
+	Avg float64 `json:"avg,omitempty"`
+	CID string  `json:"cid,omitempty"`
 	// Fresh is how current the price it filled at was; the history says "delayed" when it was.
 	Fresh series.Freshness `json:"-"`
 	// AfterGap: it filled on the bars that came after the stream had been down or the app stopped.
@@ -100,7 +117,13 @@ type Commission struct {
 // Account is the paper account.
 type Account struct {
 	Initial float64 `json:"initial"`
-	Cash    float64 `json:"cash"`
+	// Currency is the account's (AccountCurrency); an account written before currencies has none, and is in
+	// dollars too.
+	Currency string `json:"currency,omitempty"`
+	// Balance is the starting balance and everything realized, fees taken off, in the account's currency.
+	// An account written before it kept "cash", the balance less what its positions cost at 1:1, from which
+	// it is read (UnmarshalJSON).
+	Balance float64 `json:"balance"`
 	FeePct  float64 `json:"feePct"`
 	// Commission, when set, takes the place of FeePct; nil keeps FeePct, as today's browser does.
 	Commission *Commission         `json:"commission,omitempty"`
@@ -109,9 +132,17 @@ type Account struct {
 	History    []Execution         `json:"history"`
 	// CIDs are the client ids of the last orders placed, newest last, so that a retry is known after its
 	// order was filled, cancelled or reset away and the history no longer has it.
-	CIDs  []string                   `json:"cids,omitempty"`
-	Extra map[string]json.RawMessage `json:"-"`
-	nulls []string
+	CIDs []string `json:"cids,omitempty"`
+	// Rates is the last rate of each currency the account has met, to its own.
+	Rates map[string]Rate `json:"rates,omitempty"`
+	// Unconverted is, by currency, what was realized in a symbol's currency while there was no rate for it:
+	// kept in that currency rather than counted at a rate guessed.
+	Unconverted map[string]float64 `json:"unconverted,omitempty"`
+	// Market is how each symbol trades (TermsOf in the app). Nil keeps every symbol in the account's currency
+	// at 1x, as the replay account and the tests have it.
+	Market func(symbol string) Terms  `json:"-"`
+	Extra  map[string]json.RawMessage `json:"-"`
+	nulls  []string
 }
 
 // ErrRejected is an order the account refuses: more than its buying power.
@@ -132,14 +163,15 @@ func Fresh(initial float64) *Account {
 	if !(initial > 0) {
 		initial = DefaultInitial
 	}
-	return &Account{Initial: initial, Cash: initial, Positions: map[string]Position{}, Orders: []Order{}, History: []Execution{}}
+	return &Account{Initial: initial, Currency: AccountCurrency, Balance: initial, Positions: map[string]Position{}, Orders: []Order{}, History: []Execution{}}
 }
 
 // Reset empties the account with initial in cash, and keeps its fee and commission: an account that
-// today's browser made keeps its feePct.
+// today's browser made keeps its feePct. Its rates and markets stay.
 func (a *Account) Reset(initial float64) {
 	f := Fresh(initial)
 	f.FeePct, f.Commission, f.Extra, f.CIDs = a.FeePct, a.Commission, a.Extra, a.CIDs
+	f.Rates, f.Market = a.Rates, a.Market
 	*a = *f
 }
 
@@ -168,6 +200,8 @@ func (a *Account) Clone() *Account {
 	c.Extra = cloneExtra(a.Extra)
 	c.nulls = slices.Clone(a.nulls)
 	c.CIDs = slices.Clone(a.CIDs)
+	c.Rates = maps.Clone(a.Rates)
+	c.Unconverted = maps.Clone(a.Unconverted)
 	c.Positions = make(map[string]Position, len(a.Positions))
 	for k, p := range a.Positions {
 		p.Extra, p.nulls = cloneExtra(p.Extra), slices.Clone(p.nulls)
@@ -211,34 +245,10 @@ func cloneExtra(m map[string]json.RawMessage) map[string]json.RawMessage {
 	return out
 }
 
-// Equity is the cash and what the positions are worth at price, or at their average price for a symbol
-// that price has none of.
+// Equity is the balance and what the positions gain or lose at price, or nothing for a symbol that price has
+// none of, in the account's currency (Summary).
 func (a *Account) Equity(price func(symbol string) (float64, bool)) float64 {
-	eq := a.Cash
-	for s, p := range a.Positions {
-		px, ok := price(s)
-		if !ok {
-			px = p.Avg
-		}
-		eq += p.Qty * px
-	}
-	return eq
-}
-
-// fee is the commission of a fill.
-func (a *Account) fee(qty, px float64) float64 {
-	if c := a.Commission; c != nil {
-		switch c.Kind {
-		case "percent":
-			return math.Abs(qty*px) * c.Value / 100
-		case "fixed":
-			return c.Value
-		case "perContract":
-			return math.Abs(qty) * c.Value
-		}
-		return 0
-	}
-	return math.Abs(qty*px) * (a.FeePct / 100)
+	return a.Summary(func(s string, _ float64) (float64, bool) { return price(s) }).Equity
 }
 
 func sign(x float64) float64 {
@@ -251,9 +261,11 @@ func sign(x float64) float64 {
 	return 0
 }
 
-// fill is panels.js' fill: the position, the cash and the history entry, then the brackets kept to the
-// position's size.
-func (a *Account) fill(sym string, side Side, qty, px float64, note, cid string, at int64, f series.Freshness, afterGap bool) Execution {
+// fill is panels.js' fill: the position, the balance and the history entry, then the brackets kept to the
+// position's size. The P&L and the fee are turned into the account's currency at the rate the account has
+// for the symbol's; without one they are kept in the symbol's (Unconverted). kind is which price it filled
+// at (Execution.PriceKind).
+func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid string, at int64, f series.Freshness, afterGap bool) Execution {
 	signed := qty
 	if side == Sell {
 		signed = -qty
@@ -261,29 +273,56 @@ func (a *Account) fill(sym string, side Side, qty, px float64, note, cid string,
 	if a.Positions == nil {
 		a.Positions = map[string]Position{}
 	}
+	t := a.TermsFor(sym)
 	pos := a.Positions[sym]
-	fee := a.fee(qty, px)
+	feeQ, feeA := a.feeParts(qty, px)
 	realized := 0.0
+	e := Execution{Time: at, Symbol: sym, Side: side, Qty: qty, Price: px, PriceKind: kind, Note: note, CID: cid, Fresh: f, AfterGap: afterGap}
 	if pos.Qty != 0 && sign(pos.Qty) != sign(signed) {
 		closing := sign(signed) * math.Min(math.Abs(signed), math.Abs(pos.Qty))
 		realized = -closing * (px - pos.Avg)
+		e.Avg = pos.Avg
 	}
 	nq := pos.Qty + signed
 	if math.Abs(nq) <= 1e-12*math.Max(math.Abs(pos.Qty), math.Abs(signed)) {
 		nq = 0 // what float arithmetic leaves of a position that was closed by scaled brackets
 	}
+	held := Position{Qty: nq, Avg: pos.Avg, Currency: t.Currency, Leverage: t.Leverage, Extra: pos.Extra}
+	if held.Leverage == 1 {
+		held.Leverage = 0
+	}
 	switch {
 	case nq == 0:
 		delete(a.Positions, sym)
 	case pos.Qty == 0 || sign(nq) != sign(pos.Qty):
-		a.Positions[sym] = Position{Qty: nq, Avg: px, Extra: pos.Extra}
+		held.Avg = px
+		a.Positions[sym] = held
 	case sign(signed) == sign(pos.Qty):
-		a.Positions[sym] = Position{Qty: nq, Avg: (pos.Qty*pos.Avg + signed*px) / nq, Extra: pos.Extra}
+		held.Avg = (pos.Qty*pos.Avg + signed*px) / nq
+		a.Positions[sym] = held
 	default:
-		a.Positions[sym] = Position{Qty: nq, Avg: pos.Avg, Extra: pos.Extra}
+		a.Positions[sym] = held
 	}
-	a.Cash -= signed*px + fee
-	e := Execution{Time: at, Symbol: sym, Side: side, Qty: qty, Price: px, Fee: fee, Realized: realized - fee, Note: note, CID: cid, Fresh: f, AfterGap: afterGap}
+	e.Currency = t.Currency
+	if r, ok := a.RateOf(t.Currency); ok && t.Currency != Unknown {
+		if t.Currency != "" {
+			e.Rate = r
+		}
+		e.Fee = feeQ*r + feeA
+		e.Realized = realized*r - e.Fee
+		a.Balance += e.Realized
+	} else {
+		// No rate: what this fill realized stays in the symbol's currency, and only the part of the fee
+		// that is in the account's own comes off the balance.
+		e.Fee, e.Realized, e.AccountFee = feeQ, realized-feeQ, feeA
+		if e.Realized != 0 {
+			if a.Unconverted == nil {
+				a.Unconverted = map[string]float64{}
+			}
+			a.Unconverted[t.Currency] += e.Realized
+		}
+		a.Balance -= feeA
+	}
 	a.History = append([]Execution{e}, a.History...)
 	if len(a.History) > maxHistory {
 		a.History = a.History[:maxHistory]
@@ -385,7 +424,7 @@ type positionJSON Position
 
 func (p *Position) UnmarshalJSON(raw []byte) error {
 	*p = Position{}
-	extra, nulls, err := split(raw, (*positionJSON)(p), "qty", "avg")
+	extra, nulls, err := split(raw, (*positionJSON)(p), "qty", "avg", "currency", "leverage")
 	p.Extra, p.nulls = extra, nulls
 	return err
 }
@@ -400,7 +439,8 @@ type executionWire struct {
 	Delayed bool              `json:"delayed,omitempty"`
 }
 
-var executionKeys = []string{"time", "symbol", "side", "qty", "price", "fee", "realized", "note", "cid", "afterGap", "fresh", "delayed"}
+var executionKeys = []string{"time", "symbol", "side", "qty", "price", "fee", "realized", "note", "cid", "afterGap", "fresh", "delayed",
+	"currency", "rate", "accountFee", "priceKind", "avg"}
 
 func (e *Execution) UnmarshalJSON(raw []byte) error {
 	*e = Execution{}
@@ -433,17 +473,44 @@ func (e Execution) Delayed() bool { return e.Fresh.Kind == series.Delayed }
 
 type accountJSON Account
 
+// accountWire is an account as it is read: one written before the balance has its cash instead.
+type accountWire struct {
+	*accountJSON
+	Cash *float64 `json:"cash,omitempty"`
+}
+
+var accountKeys = []string{"initial", "currency", "balance", "cash", "feePct", "commission", "positions", "orders", "history", "cids", "rates", "unconverted"}
+
 func (a *Account) UnmarshalJSON(raw []byte) error {
 	*a = Account{}
-	extra, nulls, err := split(raw, (*accountJSON)(a), "initial", "cash", "feePct", "commission", "positions", "orders", "history", "cids")
+	w := accountWire{accountJSON: (*accountJSON)(a)}
+	extra, nulls, err := split(raw, &w, accountKeys...)
 	if err != nil {
 		return fmt.Errorf("the paper account: %w", err)
 	}
-	a.Extra, a.nulls = extra, nulls
+	a.Extra, a.nulls = extra, slices.DeleteFunc(nulls, func(k string) bool { return k == "cash" })
 	if a.Positions == nil {
 		a.Positions = map[string]Position{}
 	}
+	if w.Cash != nil && !hasKey(raw, "balance") {
+		// An account from before the balance: its cash was the balance less what each position cost at
+		// 1:1, whatever its symbol's currency, so the balance is that cash with the costs given back.
+		a.Balance = *w.Cash
+		for _, p := range a.Positions {
+			a.Balance += p.Qty * p.Avg
+		}
+	}
 	return nil
+}
+
+// hasKey is whether raw, an object, has the member key.
+func hasKey(raw []byte, key string) bool {
+	var all map[string]json.RawMessage
+	if json.Unmarshal(raw, &all) != nil {
+		return false
+	}
+	_, ok := all[key]
+	return ok
 }
 
 func (a Account) MarshalJSON() ([]byte, error) {

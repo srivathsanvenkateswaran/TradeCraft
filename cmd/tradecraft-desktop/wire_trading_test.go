@@ -70,10 +70,10 @@ func TestTheDesktopsTradingIsTheEngines(t *testing.T) {
 		t.Errorf("an order past the buying power is answered %v", err)
 	}
 	stop()
-	if a, err = tr.Reset(ctx, 5000); err != nil || a.Cash != 5000 {
+	if a, err = tr.Reset(ctx, 5000); err != nil || a.Balance != 5000 {
 		t.Errorf("the reset: %+v, %v", a, err)
 	}
-	if got, err := tr.Account(ctx); err != nil || got.Cash != 5000 {
+	if got, err := tr.Account(ctx); err != nil || got.Balance != 5000 {
 		t.Errorf("the account: %+v, %v", got, err)
 	}
 	mu.Lock()

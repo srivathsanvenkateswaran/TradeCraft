@@ -1,0 +1,234 @@
+package paper
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"testing"
+)
+
+// usdtAccount is TradingView's paper account of measurements 50.1: 100,000 USD, crypto at 2x, and USDT at
+// the rate its Balance history gave at 12:30 UTC.
+func usdtAccount() *Account {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.SetRate("USDT", Rate{Rate: 0.998840})
+	return a
+}
+
+// cents is v to the cent, as TradingView shows it.
+func cents(v float64) float64 { return math.Round(v*100) / 100 }
+
+func TestTermsOf(t *testing.T) {
+	for sym, want := range map[string]Terms{
+		"BINANCE:BTCUSDT":   {"USDT", 2},
+		"BINANCE:BTCUSDT.P": {"USDT", 2},
+		"COINBASE:BTC-USD":  {"USD", 2},
+		"KRAKEN:XBTEUR":     {"EUR", 2},
+		"BINANCE:ETHBTC":    {"BTC", 2},
+		"US:AAPL":           {"USD", StockLeverage},
+		"NASDAQ:AAPL":       {"USD", StockLeverage},
+		"NSE:RELIANCE":      {"INR", StockLeverage},
+		"FX:EURUSD":         {"USD", ForexLeverage},
+		"FX:USDJPY":         {"JPY", ForexLeverage},
+		"CME:ES1!":          {"USD", FuturesLeverage},
+		"YAHOO:SAP.DE":      {"EUR", StockLeverage},
+		"YAHOO:VOD.L":       {"GBX", StockLeverage},
+		"YAHOO:^N225":       {Unknown, 1},
+		"CSV:mine":          {Unknown, 1},
+	} {
+		if got := TermsOf(sym); got != want {
+			t.Errorf("TermsOf(%s) = %+v, want %+v", sym, got, want)
+		}
+	}
+}
+
+// TestTradingViewsFillsInDollars is measurements 50.1's four trades, at TradingView's own fills, bids and
+// asks and USDT rates: each realized P&L is the USDT figure times the rate, and the account ends at
+// TradingView's 100,014.03.
+func TestTradingViewsFillsInDollars(t *testing.T) {
+	a := usdtAccount()
+	place := func(o Order, px Price, at int64) []Execution {
+		t.Helper()
+		ex, err := a.PlaceAt(o, px, at, live)
+		if err != nil {
+			t.Fatalf("PlaceAt(%+v): %v", o, err)
+		}
+		return ex
+	}
+	// 1. Market buy 1 at the ask, 45,810.01 (the bid 45,810.00); market sell 1 at the bid, 45,791.05.
+	ex := place(market(btc, Buy, 1), Price{Last: 45810.00, Bid: 45810.00, Ask: 45810.01}, 1)
+	if ex[0].Price != 45810.01 || ex[0].PriceKind != "ask" || ex[0].Realized != 0 || ex[0].Currency != "USDT" || ex[0].Rate != 0.998840 {
+		t.Fatalf("the buy at the ask: %+v", ex[0])
+	}
+	// Just after it: the long is valued at the bid. Unrealized −0.01 USD, margin 22,878.43 and available
+	// funds 77,121.56, as TradingView's account panel had them.
+	sum := a.Summary(func(string, float64) (float64, bool) { return 45810.00, true })
+	if cents(sum.Unrealized) != -0.01 || cents(sum.Margin) != 22878.43 || cents(sum.Available) != 77121.56 || cents(sum.Equity) != 99999.99 {
+		t.Errorf("after the buy: %+v", sum)
+	}
+	ex = place(market(btc, Sell, 1), Price{Last: 45791.05, Bid: 45791.05, Ask: 45791.06}, 2)
+	if ex[0].Price != 45791.05 || ex[0].PriceKind != "bid" || cents(ex[0].Realized) != -18.94 || ex[0].Avg != 45810.01 {
+		t.Errorf("the sell: %+v, want −18.94 USD (−18.96 USDT × 0.998840)", ex[0])
+	}
+	if cents(a.Balance) != 99981.06 {
+		t.Errorf("balance %v, want 99,981.06", a.Balance)
+	}
+
+	// 2. Market buys of 0.5 and 0.3, then a reverse and a close, with USDT at 0.998830 from 12:37.
+	a.SetRate("USDT", Rate{Rate: 0.998830})
+	place(market(btc, Buy, 0.5), Price{Last: 45825.20}, 3)
+	ex = place(market(btc, Buy, 0.3), Price{Last: 45820.01}, 4)
+	if ex[0].PriceKind != "last" {
+		t.Errorf("a fill without a quote is %q, want last", ex[0].PriceKind)
+	}
+	near(t, "the average", a.Positions[btc].Avg, 45823.25375)
+	// The 0.8 long at the bid 45,839.68: +13.13 USD.
+	if v := a.ValueOf(btc, 45839.68); cents(v.PnL) != 13.13 || !v.OK || cents(v.PnLQuote) != 13.14 {
+		t.Errorf("the long's P&L: %+v", v)
+	}
+	// Its take profit at 45,963.75: "+112.27 USD" on TradingView's line.
+	if v, ok := a.InAccount(btc, 0.8*(45963.75-45823.25375)); !ok || cents(v) != 112.27 {
+		t.Errorf("the take profit's P&L: %v %v", v, ok)
+	}
+	ex, err := a.ReverseAt(btc, Price{Last: 45832.78}, 5, live)
+	if err != nil || len(ex) != 1 || ex[0].Qty != 1.6 || cents(ex[0].Realized) != 7.61 {
+		t.Fatalf("the reverse: %+v %v, want +7.61 USD", ex, err)
+	}
+	// The 0.8 short at the ask 45,809.04: +18.97 USD.
+	if v := a.ValueOf(btc, 45809.04); cents(v.PnL) != 18.97 {
+		t.Errorf("the short's P&L: %+v", v)
+	}
+	if mark, kind := (Price{Last: 45809.00, Bid: 45809.03, Ask: 45809.04}).Mark(-0.8); mark != 45809.04 || kind != "ask" {
+		t.Errorf("a short is marked at %v (%s), want the ask", mark, kind)
+	}
+	ex, err = a.CloseAt(btc, 0, Price{Last: 45800.01, Bid: 45800.00, Ask: 45800.01}, 6, live)
+	if err != nil || ex[0].Price != 45800.01 || ex[0].Side != Buy || cents(ex[0].Realized) != 26.19 {
+		t.Fatalf("closing the short at the ask: %+v %v, want +26.19 USD", ex, err)
+	}
+
+	// 4. A buy limit at 45,769.41 that the price reached through it, at 45,769.34: it fills there, 0.07
+	// better; then a sell stop at 45,766.33 that fills at 45,765.17, the price that crossed it.
+	place(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.2, Price: f64(45769.41)}, Price{Last: 45775}, 7)
+	if ex := a.OnPrice(btc, 45769.34, 8, live); len(ex) != 1 || ex[0].Price != 45769.34 {
+		t.Fatalf("the limit: %+v, want a fill at 45,769.34", ex)
+	}
+	place(Order{Symbol: btc, Side: Sell, Type: Stop, Qty: 0.2, Price: f64(45766.33)}, Price{Last: 45769}, 9)
+	ex = a.OnPrice(btc, 45765.17, 10, live)
+	if len(ex) != 1 || ex[0].Price != 45765.17 || cents(ex[0].Realized) != -0.83 {
+		t.Fatalf("the stop: %+v, want a fill at 45,765.17 and −0.83 USD", ex)
+	}
+	if cents(a.Balance) != 100014.03 || len(a.Positions) != 0 {
+		t.Errorf("the account ends at %v with %+v, want TradingView's 100,014.03 and no position", a.Balance, a.Positions)
+	}
+
+	// The re-check after the fix (measurements 50.5, 13:50–13:51 UTC), USDT at 0.998880.
+	a.SetRate("USDT", Rate{Rate: 0.998880})
+	// 5. Market buy 0.5, filled at the ask, 45,485.68; read at the bid 45,486.40: +0.36 USD, trade value
+	// 22,717.37, market value 22,717.73 and margin 11,358.86.
+	place(market(btc, Buy, 0.5), Price{Last: 45485.67, Bid: 45485.67, Ask: 45485.68}, 11)
+	if v := a.ValueOf(btc, 45486.40); cents(v.PnL) != 0.36 || cents(v.Value) != 22717.73 || cents(v.Margin) != 11358.86 {
+		t.Errorf("the 0.5 long: %+v", v)
+	}
+	if tv, _ := a.InAccount(btc, 0.5*45485.68); cents(tv) != 22717.37 {
+		t.Errorf("its trade value: %v", tv)
+	}
+	ex = place(market(btc, Sell, 0.5), Price{Last: 45484.53, Bid: 45484.53, Ask: 45484.54}, 12)
+	if cents(ex[0].Realized) != -0.57 || cents(a.Balance) != 100013.45 {
+		t.Errorf("selling it: %+v, balance %v, want −0.57 and 100,013.45", ex[0], a.Balance)
+	}
+	// 6. A buy limit 0.2 at 45,504.54, twenty over the ask: it fills at once, at the ask, 45,472.80.
+	ex = place(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.2, Price: f64(45504.54)}, Price{Last: 45472.79, Bid: 45472.79, Ask: 45472.80}, 13)
+	if len(ex) != 1 || ex[0].Price != 45472.80 || ex[0].PriceKind != "ask" {
+		t.Fatalf("the marketable limit: %+v", ex)
+	}
+	ex = place(market(btc, Sell, 0.2), Price{Last: 45472.06, Bid: 45472.06, Ask: 45472.07}, 14)
+	if cents(ex[0].Realized) != -0.15 || cents(a.Balance) != 100013.30 {
+		t.Errorf("selling it: %+v, balance %v, want −0.15 and 100,013.30", ex[0], a.Balance)
+	}
+	// 7. A short 0.3 at the bid, 45,468.00, read at the ask 45,466.87 (+0.34 USD, margin 6,812.73) and
+	// covered there.
+	place(market(btc, Sell, 0.3), Price{Last: 45468.00, Bid: 45468.00, Ask: 45468.01}, 15)
+	if v := a.ValueOf(btc, 45466.87); cents(v.PnL) != 0.34 || cents(v.Margin) != 6812.73 {
+		t.Errorf("the 0.3 short: %+v", v)
+	}
+	ex = place(market(btc, Buy, 0.3), Price{Last: 45466.86, Bid: 45466.86, Ask: 45466.87}, 16)
+	if ex[0].Price != 45466.87 || cents(ex[0].Realized) != 0.34 || cents(a.Balance) != 100013.64 {
+		t.Errorf("covering it: %+v, balance %v, want +0.34 and TradingView's 100,013.64", ex[0], a.Balance)
+	}
+}
+
+func TestCryptoTradesAt2x(t *testing.T) {
+	a := usdtAccount()
+	// 3 BTC is 137,430 USDT: 68,635.27 USD of margin at 2x, within 100,000 (TradingView takes it).
+	if _, err := a.PlaceAt(market(btc, Buy, 3), Price{Last: 45810.01}, 1, live); err != nil {
+		t.Fatalf("3 BTC at 2x: %v", err)
+	}
+	if s := a.Summary(func(string, float64) (float64, bool) { return 45810.01, true }); cents(s.Margin) != cents(3*45810.01*0.99884/2) {
+		t.Errorf("margin %v", s.Margin)
+	}
+	// 2 more would hold 114,000 USD of margin.
+	_, err := a.PlaceAt(market(btc, Buy, 2), Price{Last: 45810.01}, 2, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "at 2x") {
+		t.Errorf("a buy past the available funds: %v", err)
+	}
+	// A stock is at 1x (StockLeverage) and is in dollars.
+	if _, err := a.PlaceAt(market("US:AAPL", Buy, 50), Price{Last: 400}, 3, live); err != nil || a.History[0].Currency != "" || a.History[0].Rate != 0 {
+		t.Errorf("a stock: %v %+v", err, a.History[0])
+	}
+}
+
+func TestNoRateIsNoGuess(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	eur := "YAHOO:SAP.DE"
+	_, err := a.PlaceAt(market(eur, Buy, 10), Price{Last: 200}, 1, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "EUR to USD") {
+		t.Fatalf("an order without a EUR rate: %v", err)
+	}
+	if _, err := a.PlaceAt(market("CSV:mine", Buy, 1), Price{Last: 10}, 1, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("an order on a symbol of no known currency: %v", err)
+	}
+	a.SetRate("EUR", Rate{Rate: 1.07})
+	if _, err := a.PlaceAt(market(eur, Buy, 10), Price{Last: 200}, 2, live); err != nil {
+		t.Fatal(err)
+	}
+	// The rate is gone (a fresh start before the source answered): the close keeps the P&L in euros.
+	delete(a.Rates, "EUR")
+	ex, err := a.CloseAt(eur, 0, Price{Last: 210}, 3, live)
+	if err != nil || ex[0].Currency != "EUR" || ex[0].Rate != 0 || ex[0].Realized != 100 {
+		t.Fatalf("a close without a rate: %+v %v", ex, err)
+	}
+	if a.Balance != 100000 || a.Unconverted["EUR"] != 100 {
+		t.Errorf("balance %v, unconverted %v", a.Balance, a.Unconverted)
+	}
+	s := a.Summary(func(string, float64) (float64, bool) { return 0, false })
+	if s.Other["EUR"] != 100 || s.Equity != 100000 {
+		t.Errorf("summary %+v", s)
+	}
+	// A position held without a rate: its P&L is in euros, and not in the equity.
+	a.SetRate("EUR", Rate{Rate: 1.07})
+	a.PlaceAt(market(eur, Buy, 1), Price{Last: 200}, 4, live)
+	delete(a.Rates, "EUR")
+	if v := a.ValueOf(eur, 205); v.OK || v.PnLQuote != 5 || v.PnL != 0 {
+		t.Errorf("a position without a rate: %+v", v)
+	}
+	s = a.Summary(func(string, float64) (float64, bool) { return 205, true })
+	if s.Other["EUR"] != 105 || s.Unrealized != 0 {
+		t.Errorf("summary %+v", s)
+	}
+}
+
+func TestAPositionKeepsItsTerms(t *testing.T) {
+	a := usdtAccount()
+	a.PlaceAt(market(btc, Buy, 1), Price{Last: 100}, 1, live)
+	if p := a.Positions[btc]; p.Currency != "USDT" || p.Leverage != 2 {
+		t.Fatalf("the position: %+v", p)
+	}
+	// A copy without the markets (the page's, read from JSON) knows them from the position.
+	c := a.Clone()
+	c.Market = nil
+	if got := c.TermsFor(btc); got != (Terms{"USDT", 2}) {
+		t.Errorf("terms from the position: %+v", got)
+	}
+}

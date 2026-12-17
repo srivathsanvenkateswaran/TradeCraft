@@ -177,7 +177,7 @@ func TestExitTrading(t *testing.T) {
 	ts.tradingOf().panel.reset.amount.SetText("50000")
 	ts.confirmReset()
 	ts.settleTrading(t)
-	if a := r.e.Account(); a.Cash != 50000 || len(a.Orders) != 0 || len(a.History) != 0 {
+	if a := r.e.Account(); a.Balance != 50000 || len(a.Orders) != 0 || len(a.History) != 0 {
 		t.Fatalf("after the reset the engine's account is %+v", a)
 	}
 
@@ -218,10 +218,10 @@ func TestExitTrading(t *testing.T) {
 	ts.store.Close()
 	r2 := openExit(t, dir, 100)
 	again := r2.ts
-	if got := again.account(); got.Positions[btc].Qty != live.Positions[btc].Qty || got.Cash != live.Cash || len(got.History) != len(live.History) {
+	if got := again.account(); got.Positions[btc].Qty != live.Positions[btc].Qty || got.Balance != live.Balance || len(got.History) != len(live.History) {
 		t.Errorf("after the reload the live account is %+v, was %+v", got, live)
 	}
-	if got := again.replayAccount(); got.Positions[btc].Qty != replayed.Positions[btc].Qty || got.Cash != replayed.Cash || len(got.Orders) != 1 {
+	if got := again.replayAccount(); got.Positions[btc].Qty != replayed.Positions[btc].Qty || got.Balance != replayed.Balance || len(got.Orders) != 1 {
 		t.Errorf("after the reload the replay account is %+v, was %+v", got, replayed)
 	}
 	// The layout's replay is back, paused, as stage 3 saves it: its chart shows the replay account's

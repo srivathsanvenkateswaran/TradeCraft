@@ -4307,3 +4307,34 @@ The lines on the chart (px):
 14. Seen in passing: an alert added in another window or through the API isn't on an open page until it reloads; TradeCraft's watchlist lists BTCUSDT as "BTCUSD" beside a chart titled BTCUSDT.
 
 The same on both sides: the average price of a position built from two buys (45,823.25375), the size of the reverse order (twice the position), a stop filled at the price that crossed it, no commission by default, brackets that stay at their prices when the entry is dragged, cancelling an entry takes its brackets, a fired or paused alert's line leaving the chart, and an alert's drag sent with no confirmation.
+
+### 50.5 After the money fix: the same trades again (2026-12-17, 13:35–13:51 UTC, same account and browser)
+
+The fix of 50.4's items 1 to 4 (the paper account in dollars at each currency's rate, a limit reached through it filled at the better price, the bid and the ask, and each market's margin) was checked against TradingView's paper account in three ways: TradingView's leverage on each market, read from its order ticket and its Orders tab; TradingView's USDT rate beside the free sources' at the same seconds; and new trades on BINANCE:BTCUSDT, whose fills, bids, asks and rate were then fed to `internal/paper` (`TestTradingViewsFillsInDollars`, with 50.1's four trades before them). One limit order on NASDAQ:AAPL was placed far from the price to read its Leverage column and then cancelled; nothing else was left working, and the account ended with no position at 100,013.64 USD.
+
+Leverage (beh, the ticket's "Trade value (Nx)" and the Orders tab's Leverage and Margin):
+
+| Market | tradingview.com | TradeCraft after the fix |
+|---|---|---|
+| Crypto | BINANCE:BTCUSDT 2x; BINANCE:ETHBTC 2x, its trade value in USD (1,441.80 for 0.2 at 2x), so a BTC-priced pair is turned into dollars too | 2x; ETHBTC in dollars at Coinbase's BTC-USD |
+| Stocks | NASDAQ:AAPL 1x: the ticket says "Shares", has no Trade value box, and puts 328.15 USD beside 1 share; a buy limit of 1 at 250.00 had Leverage 1x and Margin 250.00 USD in the Orders tab. NYSE:BRK.B the same (557.99 USD for 1 share) | 1x |
+| Forex | FX:EURUSD 20x (1,000 units: Trade value 1,070.83 USD, margin 53.54 USD, pip value 0.1 USD); FX:USDJPY 20x (1,000 at 161.257: Trade value 999.31 USD, margin 49.97 USD, so JPY is turned into dollars) | 20x |
+| Futures | CME_MINI:ES1! 10x: 1 contract is Trade value 355,250.00 USD and margin 35,525.00 USD, its price times a point value of 50 | 10x, but without the point value: 1 contract counts as its price (not fixed here) |
+| NSE | NSE:RELIANCE is "Non-tradable symbol" on the paper account (delayed data only) | tradeable, in rupees at Yahoo's USDINR |
+
+The USDT rate (beh): TradingView's Balance history gave 0.998880 for each close between 13:50:49 and 13:51:10 UTC. At those seconds Kraken's USDTUSD was bid 0.99889–0.99891, ask 0.99892–0.99893, last 0.99890–0.99892, and Coinbase's USDT-USD bid 0.99889, ask 0.99890, last 0.99889–0.99890. TradingView's rate is 1 to 2 hundred-thousandths under both, so it isn't either of them (its source wasn't found). TradeCraft takes Kraken's last close (then Coinbase's): on a profit of 1,000 USDT that is about 0.02 USD more than TradingView's. Every rate TradeCraft used is in its history entry, as TradingView's is in its Balance history.
+
+The trades (beh; TradingView's fills from its Balance history and Positions tab, at the bid and ask its ticket showed):
+
+| Trade (UTC) | tradingview.com | TradeCraft on the same prices |
+|---|---|---|
+| 5. Market buy 0.5, market sell 0.5 (13:50:43, 13:50:49) | bought at 45,485.68, sold at 45,484.53: −0.57 USD (−0.575 × 0.998880), balance 100,013.45 | buys at the ask and sells at the bid it is given: −0.57, 100,013.45 |
+| The 0.5 long while open | Last price 45,486.40 (the bid), Unrealized +0.36 USD, Trade value 22,717.37, Market value 22,717.73, Leverage 2x, Margin 11,358.86 | marked at the bid: +0.36, trade value 22,717.37, market value 22,717.73, 2x, margin 11,358.86 |
+| 6. Buy limit 0.2 at 45,504.54, 20 over the ask (13:50:54) | filled at once at 45,472.80, the ask when it arrived, not at its own price; sold at 45,472.06: −0.15 USD, balance 100,013.30 | a marketable limit fills at the ask: 45,472.80, −0.15, 100,013.30 |
+| 7. Market sell 0.3, market buy 0.3 (13:51:04, 13:51:10) | shorted at 45,468.00 (the bid), covered at 45,466.87 (the ask): +0.34 USD, balance 100,013.64 | +0.34, 100,013.64 |
+| The 0.3 short while open | Last price 45,466.87 (the ask), Unrealized +0.34 USD, Trade value 13,625.12, Market value 13,625.46, Margin 6,812.73 | marked at the ask: +0.34, margin 6,812.73. TradingView's market value is the trade value and the P&L, which for a short is more than its size at the ask; TradeCraft counts it the same way |
+| 50.1's four trades, through the fixed engine | −18.94, +7.61, +26.19, −0.83 USD, balance 100,014.03 | the same: −18.94, +7.61, +26.19, −0.83 (the limit now fills at 45,769.34), 100,014.03 |
+
+Each market order filled 1 to 2 dollars away from the bid or ask the ticket showed 2.5 s before the click (45,483.50 shown, 45,485.68 filled): TradingView fills at the quote when the order arrives, and so does TradeCraft, which asks the exchange for its book when the order comes.
+
+What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); a futures contract's point value; NSE symbols, which TradingView doesn't paper trade; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
