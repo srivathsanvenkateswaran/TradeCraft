@@ -3,8 +3,12 @@ package financials
 import (
 	"context"
 	"image"
+	"image/color"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -17,17 +21,34 @@ import (
 )
 
 // The page (32.12): the symbol's name, "Fundamentals and stats", a pill for each statement the source has and
-// one for the key figures, Annual and Quarterly, and the statement as a table, a column a period, the newest
-// first. Under it the page says where the figures are from. Beside tradingview.com: no breadcrumb, no tabs
-// of the symbol's other pages, and the overview's charts (valuation, growth, segments, dividends) aren't
-// built; a figure nobody reports is a dash.
+// one for the key figures, Annual and Quarterly, and the statement as a table. Under it the page says where
+// the figures are from. Beside tradingview.com: no breadcrumb, no tabs of the symbol's other pages, the
+// overview's charts (valuation, growth, segments, dividends) aren't built, a row's figures aren't drawn on a
+// chart over the table, and a figure nobody reports is a dash.
+//
+// The statement's table is tradingview.com's (measurements 49.4): a head 48 high over a line, "Metrics" over
+// "Currency: USD" at the left and each period's title right-aligned over its column, the year 14/18 over its
+// month 12/16, both muted; then a row a line item, the oldest period at the left and the trailing twelve
+// months last. A main line (Key) is 56 high with its change from the period before under each figure, 13/18
+// in the theme's up or down colour (in the quarterly view from the same quarter a year before, and none under
+// TTM); the other lines are 40. Names and figures are 14/18 in the theme's text colour, 9 from the row's top,
+// with a line under each row. The columns are 80 wide and 96 apart, the first 366 from where the names start.
 
-// The page's lengths in dp (P: the measured page is a web page of another shape).
+// The page's lengths in dp.
 const (
-	pad      = 20
-	rowH     = 32
-	nameCol  = 280
-	valueCol = 120
+	pad     = 20
+	statRow = 32 // a row of the key figures (P)
+
+	headH     = 48
+	keyRowH   = 56
+	rowH      = 40
+	textTop   = 9  // a name's and a figure's line from the row's top
+	changeTop = 27 // the change's line
+	lineH     = 18 // the line those are in
+	firstCol  = 366
+	colW      = 80
+	colPitch  = 96
+	rightPad  = 20
 )
 
 const statistics = "Statistics"
@@ -56,7 +77,8 @@ type page struct {
 	got     map[string]*market.Financials // by period
 	tabs    pages.Pills
 	periods pages.Pills
-	list    kit.List
+	list    kit.List // the key figures
+	table   kit.ScrollArea
 	missing pages.MissingView
 }
 
@@ -65,7 +87,7 @@ func New(env pages.Env, symbol string) pages.Page {
 	p := &page{env: env, symbol: symbol, got: map[string]*market.Financials{}}
 	p.details.Wake, p.loads.Wake = env.Wake, env.Wake
 	p.periods.Labels = []string{"Annual", "Quarterly"}
-	p.list.RowHeight, p.list.Selected, p.list.Pad = rowH, -1, pad
+	p.list.RowHeight, p.list.Selected, p.list.Pad = statRow, -1, pad
 	return p
 }
 
@@ -118,14 +140,10 @@ func (p *page) ask() {
 	}
 }
 
-// label draws s at x, y and returns its size.
-func label(gtx layout.Context, th *kit.Theme, x, y int, s string, st kit.TextStyle, muted bool) image.Point {
+// label draws s at x, y in col and returns its size.
+func label(gtx layout.Context, th *kit.Theme, x, y int, s string, st kit.TextStyle, col color.NRGBA) image.Point {
 	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(0, gtx.Constraints.Max.X-x), gtx.Constraints.Max.Y)}
-	col := th.Text
-	if muted {
-		col = th.Muted
-	}
 	return th.Label(gtx, s, st, col).Size
 }
 
@@ -135,8 +153,11 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	kit.Fill(gtx, image.Rectangle{Max: size}, 0, th.Bg)
 	if p.tabs.Changed(gtx) {
 		p.list.ScrollTo(0)
+		p.table.ScrollTo(0)
 	}
-	p.periods.Changed(gtx)
+	if p.periods.Changed(gtx) {
+		p.table.ScrollTo(0)
+	}
 	p.ask()
 	f := p.got[p.wanted()]
 
@@ -148,13 +169,13 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	if name == "" {
 		name = p.ticker()
 	}
-	w := label(gtx, th, x, y, name, kit.Heavy, false).X
-	y += label(gtx, th, x+w+dp(8), y, p.symbol, kit.Roomy, true).Y + dp(4)
+	w := label(gtx, th, x, y, name, kit.Heavy, th.Text).X
+	y += label(gtx, th, x+w+dp(8), y, p.symbol, kit.Roomy, th.Muted).Y + dp(4)
 	t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 	y += th.Centred(inner, "Fundamentals and stats", 28, font.SemiBold, dp(36), th.Text).Size.Y + dp(12)
 	t.Pop()
 	if f == nil {
-		label(gtx, th, x, y, "Loading…", kit.Roomy, true)
+		label(gtx, th, x, y, "Loading…", kit.Roomy, th.Muted)
 		return layout.Dimensions{Size: size}
 	}
 	body := func(h int) layout.Context {
@@ -211,7 +232,7 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 	footH := 0
 	if foot != "" {
 		footH = dp(28)
-		label(gtx, th, x, size.Y-footH+dp(4), foot, kit.Small, true)
+		label(gtx, th, x, size.Y-footH+dp(4), foot, kit.Small, th.Muted)
 	}
 	if stats {
 		defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
@@ -221,53 +242,174 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 			if v == "" {
 				v = strconv.FormatFloat(st.Num, 'f', -1, 64) + st.Unit
 			}
-			return row(gtx, th, st.Name, []string{v}, false)
+			return statRowLayout(gtx, th, st.Name, v)
 		})
 		return layout.Dimensions{Size: size}
 	}
-	st := f.Statements[p.tabs.Selected]
-	// As many of the periods as fit beside the names, the newest first.
-	cols := min(len(st.Columns), max(1, (size.X-2*x-dp(nameCol))/dp(valueCol)))
-	hg := gtx
-	hg.Constraints = layout.Exact(image.Pt(size.X-2*x, dp(rowH)))
-	t = op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-	row(hg, th, "", st.Columns[:cols], true)
-	t.Pop()
-	y += dp(rowH)
 	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
-	vals := make([]string, cols)
-	p.list.Layout(body(size.Y-y-footH), th, len(st.Rows), func(gtx layout.Context, i int, _ kit.RowState) layout.Dimensions {
-		r := st.Rows[i]
-		for c := range vals {
-			vals[c] = "—"
-			if c < len(r.Values) && r.Values[c] != nil {
-				vals[c] = pages.Money(*r.Values[c])
-			}
-		}
-		name := r.Metric.Name
-		if name == "" {
-			name = r.Metric.ID
-		}
-		return row(gtx, th, name, vals, false)
-	})
+	p.statement(body(size.Y-y-footH), th, f.Statements[p.tabs.Selected])
 	return layout.Dimensions{Size: size}
 }
 
-// row draws a table's row in the constraints' Max: the name at the left, the values in columns after the
-// names', each right-aligned; head is the columns' titles, muted.
-func row(gtx layout.Context, th *kit.Theme, name string, vals []string, head bool) layout.Dimensions {
+// statement draws st as tradingview.com's table, in all of gtx's room: the head, and under it the rows, which
+// scroll.
+func (p *page) statement(gtx layout.Context, th *kit.Theme, st market.Statement) {
+	dp, size := gtx.Dp, gtx.Constraints.Max
+	x := dp(pad)
+	// As many of the newest periods as fit beside the names, drawn the oldest first: the columns' indexes into
+	// st.Columns (the newest first, TTM before them all) from the left.
+	fit := max(1, (size.X-x-dp(firstCol)-dp(rightPad)+dp(colPitch-colW))/dp(colPitch))
+	n := min(len(st.Columns), fit)
+	cols := make([]int, n)
+	for i := range cols {
+		cols[i] = n - 1 - i
+	}
+	colRight := func(i int) int { return x + dp(firstCol) + i*dp(colPitch) + dp(colW) }
+	right := size.X - dp(pad)
+	if n > 0 {
+		right = max(right, colRight(n-1)+dp(rightPad))
+	}
+	// text draws s with its line of lineH at top, at x, or ending at x when alignRight.
+	text := func(gtx layout.Context, s string, st kit.TextStyle, col color.NRGBA, x, top, lh int, alignRight bool) {
+		m := th.Measure(gtx, s, st)
+		if alignRight {
+			x -= m.X
+		}
+		label(gtx, th, x, top+(lh-m.Y)/2, s, st, col)
+	}
+
+	// The head.
+	text(gtx, "Metrics", kit.Roomy, th.Muted, x, dp(textTop), dp(lineH), false)
+	if unit := statementUnit(st); unit != "" {
+		text(gtx, "Currency: "+unit, kit.Roomy, th.Text, x, dp(textTop+lineH), dp(lineH), false)
+	}
+	for i, c := range cols {
+		main, sub := columnTitle(st.Columns[c], st.Period)
+		if sub == "" {
+			text(gtx, main, kit.Roomy, th.Muted, colRight(i), (dp(headH)-dp(lineH))/2, dp(lineH), true)
+			continue
+		}
+		text(gtx, main, kit.Roomy, th.Muted, colRight(i), dp(textTop), dp(lineH), true)
+		text(gtx, sub, kit.Small, th.Muted, colRight(i), dp(textTop+lineH), dp(16), true)
+	}
+	kit.Fill(gtx, image.Rect(x, dp(headH), right, dp(headH)+max(1, dp(1))), 0, th.Page)
+	top := dp(headH) + max(1, dp(1))
+
+	// The rows.
+	heights := make([]int, len(st.Rows))
+	total := 0
+	for i, r := range st.Rows {
+		heights[i] = dp(rowH)
+		if r.Key {
+			heights[i] = dp(keyRowH)
+		}
+		total += heights[i]
+	}
+	back := 1 // a quarter's change is from the same quarter a year before
+	if st.Period == "FQ" {
+		back = 4
+	}
+	rg := gtx
+	rg.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
+	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
+	p.table.Layout(rg, th, total, func(gtx layout.Context, from int) {
+		y := 0
+		for i, r := range st.Rows {
+			h := heights[i]
+			if y+h <= from || y >= from+rg.Constraints.Max.Y {
+				y += h
+				continue
+			}
+			name := r.Metric.Name
+			if name == "" {
+				name = r.Metric.ID
+			}
+			ng := gtx
+			ng.Constraints.Max.X = x + dp(firstCol) - dp(16)
+			text(ng, name, kit.Roomy, th.Text, x, y+dp(textTop), dp(lineH), false)
+			for k, c := range cols {
+				v := "—"
+				if c < len(r.Values) && r.Values[c] != nil {
+					v = pages.Figure(*r.Values[c])
+				}
+				text(gtx, v, kit.Roomy, th.Text, colRight(k), y+dp(textTop), dp(lineH), true)
+				if !r.Key {
+					continue
+				}
+				if ch, ok := change(r.Values, c, back, st.Columns); ok {
+					s, dir := pages.Percent(ch)
+					col := th.Muted
+					switch dir {
+					case 1:
+						col = th.Up
+					case -1:
+						col = th.Down
+					}
+					text(gtx, s, kit.Body, col, colRight(k), y+dp(changeTop), dp(lineH), true)
+				}
+			}
+			kit.Fill(gtx, image.Rect(x, y+h-max(1, dp(1)), right, y+h), 0, th.Page)
+			y += h
+		}
+	})
+	t.Pop()
+}
+
+// change is the change in percent of a row's figure in column c from the one back columns older, as
+// tradingview.com writes under a main line's figure: (now − then) / |then|. There is none for the trailing
+// twelve months, nor where either figure is missing or the older one is 0.
+func change(vals []*float64, c, back int, cols []string) (float64, bool) {
+	o := c + back
+	if c >= len(cols) || cols[c] == market.TTM || o >= len(vals) || c >= len(vals) || vals[c] == nil || vals[o] == nil || *vals[o] == 0 {
+		return 0, false
+	}
+	return (*vals[c] - *vals[o]) / math.Abs(*vals[o]) * 100, true
+}
+
+// statementUnit is the currency of a statement's figures, as its rows say it; "" when they don't.
+func statementUnit(st market.Statement) string {
+	for _, r := range st.Rows {
+		if r.Metric.Unit != "" {
+			return r.Metric.Unit
+		}
+	}
+	return ""
+}
+
+var (
+	fiscalYear    = regexp.MustCompile(`^FY(\d{4})$`)
+	fiscalQuarter = regexp.MustCompile(`^(Q[1-4]) (?:FY)?\d{2}(\d{2})$`)
+)
+
+// columnTitle is a period's title in the table's head and the line under it, as tradingview.com writes them:
+// "2026" over "Sep 2026" for a year, "Q4 '26" for a quarter, "TTM" alone. A source's period that ends on a
+// date (Nasdaq's "9/26/2026") is the year it ends in over its month, or in the quarterly view the month alone;
+// SEC EDGAR's and the keyed sources' fiscal labels ("FY2026", "Q4 FY2026", "Q1 2026") have no month to add.
+func columnTitle(c, period string) (main, sub string) {
+	if t, err := time.Parse("1/2/2006", c); err == nil {
+		if period == "FQ" {
+			return t.Format("Jan 2006"), ""
+		}
+		return t.Format("2006"), t.Format("Jan 2006")
+	}
+	if m := fiscalYear.FindStringSubmatch(c); m != nil {
+		return m[1], ""
+	}
+	if m := fiscalQuarter.FindStringSubmatch(c); m != nil {
+		return m[1] + " '" + m[2], ""
+	}
+	return c, ""
+}
+
+// statRowLayout draws a key figure's row in the constraints' Max: the name at the left, the value after the
+// names' column, right-aligned.
+func statRowLayout(gtx layout.Context, th *kit.Theme, name, value string) layout.Dimensions {
 	size := gtx.Constraints.Max
-	st := kit.Roomy
-	if head {
-		st = kit.Small
-	}
-	y := (size.Y - th.Measure(gtx, "", st).Y) / 2
+	y := (size.Y - th.Measure(gtx, "", kit.Roomy).Y) / 2
 	ng := gtx
-	ng.Constraints.Max.X = min(size.X, gtx.Dp(nameCol)-gtx.Dp(8))
-	label(ng, th, 0, y, name, st, false)
-	for i, v := range vals {
-		right := gtx.Dp(nameCol) + (i+1)*gtx.Dp(valueCol)
-		label(gtx, th, max(0, right-th.Measure(gtx, v, st).X), y, v, st, head)
-	}
+	ng.Constraints.Max.X = min(size.X, gtx.Dp(firstCol)-gtx.Dp(16))
+	label(ng, th, 0, y, name, kit.Roomy, th.Text)
+	right := gtx.Dp(firstCol) + gtx.Dp(colW)
+	label(gtx, th, max(0, right-th.Measure(gtx, value, kit.Roomy).X), y, value, kit.Roomy, th.Text)
 	return layout.Dimensions{Size: size}
 }

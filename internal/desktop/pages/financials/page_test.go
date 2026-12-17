@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -184,16 +185,16 @@ func openFinHeld(t *testing.T, addr string, m *finSource) *finTest {
 func TestTheFinancialsPage(t *testing.T) {
 	m := &finSource{}
 	ft := openFin(t, "/symbols/NASDAQ-AAPL/financials-overview/", m)
-	ft.has(t, "Apple Inc.", "Fundamentals and stats", "Total revenue", "FY2025", "FY2024", "416 B", "391 B", "Research and development", "34.5 B", "—", "Data from SEC EDGAR")
+	ft.has(t, "Apple Inc.", "Fundamentals and stats", "Total revenue", "2025", "2024", "416.00\u202fB", "391.00\u202fB", "Research and development", "34.50\u202fB", "—", "Data from SEC EDGAR")
 	for _, name := range []string{"Income statement", "Balance sheet", "Cash flow", "Statistics", "Annual", "Quarterly"} {
 		if _, ok := ft.FindButton(name); !ok {
 			t.Errorf("no %q", name)
 		}
 	}
 	ft.click(t, "Balance sheet")
-	ft.has(t, "Total assets", "364 B")
+	ft.has(t, "Total assets", "364.00\u202fB")
 	ft.click(t, "Quarterly")
-	ft.has(t, "Q3 FY2026", "91 B")
+	ft.has(t, "Q3 '26", "91.00\u202fB")
 	ft.click(t, "Statistics")
 	ft.has(t, "Market cap", "2.94T", "P/E", "29.41")
 	if !slices.Equal(m.periods, []string{"US:AAPL FY", "US:AAPL FQ"}) {
@@ -215,4 +216,98 @@ func TestTheFinancialsPage(t *testing.T) {
 	}}
 	ft = openFin(t, "/symbols/NSE-RELIANCE/financials-overview/", none)
 	ft.has(t, "Statements for RELIANCE", "No free source has fundamentals for Indian stocks yet.")
+}
+
+// at is where the page says s, and whether it does.
+func (ft *finTest) at(s string) (image.Rectangle, bool) {
+	for _, x := range ft.Texts() {
+		if x.Text == s {
+			return x.Bounds, true
+		}
+	}
+	return image.Rectangle{}, false
+}
+
+// The statement is tradingview.com's table (measurements 49.4): the oldest period at the left and the trailing
+// twelve months last, each period's title right-aligned over its figures, which have two decimals; a main
+// line is 56 high with each period's change from the one before under its figure (none under TTM, none for
+// the oldest), the other lines 40 without; quarters change from the same quarter a year before.
+func TestTheStatementIsTradingViewsTable(t *testing.T) {
+	years := func(_ string, period string) (market.Financials, error) {
+		cols := []string{"TTM", "9/26/2026", "9/27/2025", "9/28/2024"}
+		rows := []market.StatementRow{
+			{Metric: market.Metric{ID: "total_revenue", Name: "Total Revenue", Unit: "USD"}, Key: true,
+				Values: []*float64{num(478_834e6), num(478_834e6), num(416_161e6), num(391_035e6)}},
+			{Metric: market.Metric{ID: "cost_of_revenue", Name: "Cost of Revenue", Unit: "USD"},
+				Values: []*float64{num(245_232e6), num(245_232e6), num(220_960e6), num(210_352e6)}},
+			{Metric: market.Metric{ID: "ebitda", Name: "EBITDA", Unit: "USD"}, Key: true,
+				Values: []*float64{num(171_486e6), num(171_486e6), nil, num(134_661e6)}},
+		}
+		if period == "FQ" {
+			cols = []string{"TTM", "9/26/2026", "6/27/2026", "3/28/2026", "12/27/2025", "9/27/2025"}
+			rows = []market.StatementRow{{Metric: market.Metric{ID: "total_revenue", Name: "Total Revenue", Unit: "USD"}, Key: true,
+				Values: []*float64{num(478_834e6), num(114_477e6), num(109_417e6), num(111_184e6), num(143_756e6), num(102_466e6)}}}
+		}
+		return market.Financials{Symbol: "US:AAPL", Statements: []market.Statement{{Name: "Income statement", Period: period, Columns: cols, Rows: rows}}}, nil
+	}
+	ft := openFin(t, "/symbols/NASDAQ-AAPL/financials-overview/", &finSource{fin: years})
+	ft.has(t, "Metrics", "Currency: USD", "2024", "Sep 2024", "2026", "Sep 2026", "TTM", "478.83\u202fB", "416.16\u202fB",
+		"245.23\u202fB", "171.49\u202fB", "+6.43%", "+15.06%")
+	y24, _ := ft.at("2024")
+	y26, _ := ft.at("2026")
+	ttm, _ := ft.at("TTM")
+	if !(y24.Max.X < y26.Max.X && y26.Max.X < ttm.Max.X) || y26.Max.X-y24.Max.X != 2*96 || ttm.Max.X-y26.Max.X != 96 {
+		t.Errorf("the columns end at %d, %d and %d: the oldest first, 96 apart", y24.Max.X, y26.Max.X, ttm.Max.X)
+	}
+	// Figures right-aligned under their titles; the change under the figure.
+	rev, _ := ft.at("416.16\u202fB")
+	ch, _ := ft.at("+6.43%")
+	if y25, _ := ft.at("2025"); rev.Max.X != y25.Max.X || ch.Max.X != y25.Max.X || ch.Min.Y <= rev.Min.Y {
+		t.Errorf("2025's figure at %v and its change at %v under the title at %v", rev, ch, y25)
+	}
+	// Rows: Total Revenue 56, Cost of Revenue 40, then EBITDA.
+	r1, _ := ft.at("Total Revenue")
+	r2, _ := ft.at("Cost of Revenue")
+	r3, _ := ft.at("EBITDA")
+	if r2.Min.Y-r1.Min.Y != 56 || r3.Min.Y-r2.Min.Y != 40 {
+		t.Errorf("rows at %d, %d, %d", r1.Min.Y, r2.Min.Y, r3.Min.Y)
+	}
+	// No change under TTM, under the oldest year, under a line that isn't a main one, or beside a dash.
+	var changes []string
+	for _, x := range ft.Texts() {
+		if strings.HasSuffix(x.Text, "%") {
+			changes = append(changes, x.Text)
+		}
+	}
+	// Revenue 2025 and 2026; EBITDA none (2025 is missing, so neither 2025 nor 2026 has one).
+	if !slices.Equal(changes, []string{"+6.43%", "+15.06%"}) {
+		t.Errorf("changes %q", changes)
+	}
+	// Quarters: the month alone, and the change from the same quarter a year before (Sep 2026 on Sep 2025).
+	ft.click(t, "Quarterly")
+	ft.has(t, "Sep 2026", "Dec 2025", "114.48\u202fB", "+11.72%")
+	changes = changes[:0]
+	for _, x := range ft.Texts() {
+		if strings.HasSuffix(x.Text, "%") {
+			changes = append(changes, x.Text)
+		}
+	}
+	if !slices.Equal(changes, []string{"+11.72%"}) {
+		t.Errorf("quarterly changes %q", changes)
+	}
+}
+
+func TestColumnTitles(t *testing.T) {
+	for _, c := range []struct{ col, period, main, sub string }{
+		{"9/26/2026", "FY", "2026", "Sep 2026"},
+		{"6/27/2026", "FQ", "Jun 2026", ""},
+		{"FY2025", "FY", "2025", ""},
+		{"Q4 FY2026", "FQ", "Q4 '26", ""},
+		{"Q1 2026", "FQ", "Q1 '26", ""},
+		{"TTM", "FY", "TTM", ""},
+	} {
+		if m, s := columnTitle(c.col, c.period); m != c.main || s != c.sub {
+			t.Errorf("%q: %q over %q", c.col, m, s)
+		}
+	}
 }

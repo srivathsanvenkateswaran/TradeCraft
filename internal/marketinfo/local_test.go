@@ -407,7 +407,8 @@ func TestFundamentalsSECFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Fresh.Source != "SEC EDGAR" || len(f.Statements) != 3 || f.Statements[0].Columns[0] != "FY2025" {
+	// The trailing twelve months first, from SEC EDGAR's quarters, then the years.
+	if f.Fresh.Source != "SEC EDGAR" || len(f.Statements) != 3 || !slices.Equal(f.Statements[0].Columns[:2], []string{"TTM", "FY2025"}) {
 		t.Fatalf("%+v", f)
 	}
 	if a := net.askedOf("finnhub.io/api/v1/stock/financials-reported"); len(a) != 0 {
@@ -699,7 +700,7 @@ func TestDetailsFiguresAreTidy(t *testing.T) {
 	if d.Change != -3.14 || d.ChangePct != -0.94 || d.AvgVolume30 != math.Round((6e7+4e7+1e6)/3) {
 		t.Errorf("change %v %v, average %v", d.Change, d.ChangePct, d.AvgVolume30)
 	}
-	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3881519100000" {
+	if s, _ := statOf(d.Stats, "Market cap"); s.Num != 3_881_519_100_000 || s.Value != "3.88\u202fT" {
 		t.Errorf("%+v", s)
 	}
 }
