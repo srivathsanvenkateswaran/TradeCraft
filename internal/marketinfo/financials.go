@@ -3,6 +3,7 @@ package marketinfo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"sort"
 	"strconv"
@@ -47,6 +48,8 @@ type Financials struct {
 	Ratios       *Table `json:"ratios"`
 	Note         string `json:"note"`
 	Source       string `json:"source"`
+
+	refused bool // Nasdaq's statements failed to come, where a fund's have none
 }
 
 func statusError(status int, msg string) error { return &httpx.Error{Msg: msg, Status: status} }
@@ -279,19 +282,26 @@ func GetFinancials(ctx context.Context, symbol, frequency string) (*Financials, 
 	if frequency == "quarterly" {
 		f = 2
 	}
-	return cached("fin:"+sym.Ticker+":"+strconv.Itoa(f), 6*time.Hour, func() (*Financials, error) {
+	out, err := cached("fin:"+sym.Ticker+":"+strconv.Itoa(f), 6*time.Hour, func() (*Financials, error) {
 		urls := []string{
 			NasdaqAPI + "/api/company/" + sym.Ticker + "/financials?frequency=" + strconv.Itoa(f),
 			NasdaqAPI + "/api/quote/" + sym.Ticker + "/summary?assetclass=stocks",
 			NasdaqAPI + "/api/analyst/" + sym.Ticker + "/earnings-date",
 		}
 		got := make([]any, len(urls))
+		refused := false // the statements' ask failed: not the same as a fund that has none
 		var wg sync.WaitGroup
 		for i, u := range urls {
 			wg.Go(func() {
 				v, err := getJSON(ctx, u, providers.NQ)
 				if err != nil {
 					v = Null
+					// Nasdaq's 404 is a symbol it has nothing for; anything else (no answer, a 403, a 5xx) is a
+					// refusal that the next ask may not get.
+					var he *httpx.Error
+					if i == 0 && !(errors.As(err, &he) && he.Status == 404) {
+						refused = true
+					}
 				}
 				got[i] = v
 			})
@@ -339,9 +349,33 @@ func GetFinancials(ctx context.Context, symbol, frequency string) (*Financials, 
 			}
 			*t.dst = tbl
 		}
+		if out.Income == nil && len(stats) == 0 && refused {
+			return nil, finRefusedError(sym.Ticker)
+		}
 		if out.Income == nil && len(stats) == 0 {
 			return nil, statusError(404, "Nasdaq has no financials for "+sym.Ticker+" (ETFs and funds don't file them).")
 		}
+		if refused {
+			// Shown, but not kept: the next ask tries the statements again.
+			out.refused = true
+			return out, errFinRefused
+		}
 		return out, nil
 	})
+	if errors.Is(err, errFinRefused) {
+		if out == nil {
+			// One who joined the refused ask gets the error alone (httpx.Cached passes no value with an error).
+			return nil, finRefusedError(sym.Ticker)
+		}
+		return out, nil
+	}
+	return out, err
 }
+
+// finRefusedError is what a refusal of ticker's statements says.
+func finRefusedError(ticker string) error {
+	return statusError(502, "Nasdaq didn't send "+ticker+"'s financials.")
+}
+
+// errFinRefused marks Nasdaq's answer without the statements it failed to send, so that the cache doesn't keep it.
+var errFinRefused = errors.New("nasdaq refused the statements")

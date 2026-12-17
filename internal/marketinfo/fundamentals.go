@@ -14,6 +14,7 @@ package marketinfo
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
@@ -39,11 +41,13 @@ var metricDefs = []metricDef{
 	{market.Metric{ID: "gross_profit", Name: "Gross profit", Category: "Income statement", Unit: "USD"}, "grossProfit", false, 1},
 	{market.Metric{ID: "oper_income", Name: "Operating income", Category: "Income statement", Unit: "USD"}, "operatingIncome", false, 1},
 	{market.Metric{ID: "net_income", Name: "Net income", Category: "Income statement", Unit: "USD"}, "netIncome", false, 1},
+	{market.Metric{ID: "earnings_per_share_basic", Name: "Basic EPS", Category: "Income statement", Unit: "USD"}, "epsBasic", false, 1},
 	{market.Metric{ID: "earnings_per_share_diluted", Name: "Diluted EPS", Category: "Income statement", Unit: "USD"}, "epsDiluted", false, 1},
 	{market.Metric{ID: "total_assets", Name: "Total assets", Category: "Balance sheet", Unit: "USD"}, "assets", true, 1},
 	{market.Metric{ID: "total_liabilities", Name: "Total liabilities", Category: "Balance sheet", Unit: "USD"}, "liabilities", true, 1},
 	{market.Metric{ID: "total_equity", Name: "Total equity", Category: "Balance sheet", Unit: "USD"}, "equity", true, 1},
 	{market.Metric{ID: "cash_f_operating_activities", Name: "Cash from operating activities", Category: "Cash flow", Unit: "USD"}, "operatingCashFlow", false, 1},
+	{market.Metric{ID: "depreciation_amortization", Name: "Depreciation & amortization", Category: "Cash flow", Unit: "USD"}, "depreciation", false, 1},
 	// Filed as a payment, a positive number; TradingView shows capital expenditures as money going out.
 	{market.Metric{ID: "capital_expenditures", Name: "Capital expenditures", Category: "Cash flow", Unit: "USD"}, "capex", false, -1},
 }
@@ -377,7 +381,7 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 	case providers.KindOf(sym.ID) == "crypto":
 		var d market.Details
 		coinDetails(ctx, sym, &d)
-		out.Stats, out.Fresh, out.Attribution = d.Stats, providers.FreshnessOf("coingecko", providers.Crypto, providers.Fundamentals), d.Attribution
+		out.Stats, out.Fresh, out.Attribution = statAmounts(d.Stats), providers.FreshnessOf("coingecko", providers.Crypto, providers.Fundamentals), d.Attribution
 		out.Missing = &market.Missing{What: "Statements", Why: "Coins don't file income statements or balance sheets: these are the coin's market figures."}
 		if d.Missing != nil {
 			out.Missing = d.Missing
@@ -391,11 +395,32 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 		return out, nil
 	}
 	t := sym.Ticker
+	got := ask(ctx, chainOf(providers.USStock, providers.Fundamentals, true), statementSources(sym, period), noStatements)
+	if got.by == "" {
+		out.Missing = got.missing("Statements for "+t, "No source has statements for "+t+" (funds don't file them).", "sec")
+	} else {
+		out.Fresh = sourced(got.by, providers.Fundamentals)
+		out.Statements = finShape(ctx, got.by, period, got.value, func(ctx context.Context) ([]market.Statement, error) {
+			return statementSources(sym, "FQ")[got.by](ctx)
+		})
+		if period == "FQ" && finQuarterly[got.by] != "discrete" {
+			out.Note = finAsFiled
+		}
+	}
+	var d market.Details
+	stockDetails(ctx, sym, &d)
+	out.Stats = statAmounts(d.Stats)
+	return out, nil
+}
+
+// statementSources is the sources of a US company's statements for period ("FQ" or "FY"), by provider id.
+func statementSources(sym providers.Symbol, period string) map[string]func(context.Context) ([]market.Statement, error) {
+	t := sym.Ticker
 	freq, fmpPeriod, nasdaqFreq := "annual", "annual", "annual"
 	if period == "FQ" {
 		freq, fmpPeriod, nasdaqFreq = "quarterly", "quarter", "quarterly"
 	}
-	got := ask(ctx, chainOf(providers.USStock, providers.Fundamentals, true), map[string]func(context.Context) ([]market.Statement, error){
+	return map[string]func(context.Context) ([]market.Statement, error){
 		"sec": func(ctx context.Context) ([]market.Statement, error) {
 			c := askSEC(ctx, t)
 			if c.by == "" {
@@ -413,21 +438,21 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 		},
 		"nasdaq": func(ctx context.Context) ([]market.Statement, error) {
 			f, err := GetFinancials(ctx, sym.ID, nasdaqFreq)
+			var he *httpx.Error
+			if (f != nil && f.refused || errors.As(err, &he) && he.Status == 502) && !offline() {
+				// Nasdaq sometimes refuses the first ask after a while without one, and answers the next. A fund,
+				// whose statements come back empty, isn't asked again.
+				f, err = GetFinancials(ctx, sym.ID, nasdaqFreq)
+				if err == nil && f != nil && f.refused {
+					return nil, finRefusedError(t) // refused again: not a fund without statements
+				}
+			}
 			if err != nil || f == nil {
 				return nil, err
 			}
 			return fromNasdaq(f, period), nil
 		},
-	}, noStatements)
-	if got.by == "" {
-		out.Missing = got.missing("Statements for "+t, "No source has statements for "+t+" (funds don't file them).", "sec")
-	} else {
-		out.Statements, out.Fresh = got.value, sourced(got.by, providers.Fundamentals)
 	}
-	var d market.Details
-	stockDetails(ctx, sym, &d)
-	out.Stats = d.Stats
-	return out, nil
 }
 
 // missingError is what a chain that came to nothing says, as an error: the resting source, else what failed.
