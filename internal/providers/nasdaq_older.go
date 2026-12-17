@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"tradecraft/internal/barstore"
 	"tradecraft/internal/httpx"
@@ -52,9 +53,21 @@ func nasdaqOlderNeed(daily []series.Candle, tf string, limit int) int {
 	return min((limit-have+1)*ratioFor(tf, "1D"), series.MaxBars)
 }
 
-// olderMismatch is the US stocks whose Yahoo days didn't join Nasdaq's, as fetched afresh, in this process:
-// they aren't asked for again until it restarts, so a chart of one asks Yahoo nothing more.
-var olderMismatch sync.Map // Yahoo's symbol -> true
+// olderMismatch is the US stocks whose Yahoo days didn't join Nasdaq's, as fetched afresh, or that Yahoo
+// refused with a 4xx other than a 429 ("No data found"), and when that was: they aren't asked for again for
+// olderMismatchFor, so a chart of one asks Yahoo nothing more meanwhile. Its chart says that it is limited
+// (series.Chart.Limited).
+var olderMismatch sync.Map // Yahoo's symbol -> time.Time
+
+// olderMismatchFor is how long a symbol in olderMismatch isn't asked again.
+const olderMismatchFor = 6 * time.Hour
+
+// notJoined remembers symbol in olderMismatch, and notes on ctx's chart that it is limited.
+func notJoined(ctx context.Context, symbol string) ([]series.Candle, bool) {
+	olderMismatch.Store(symbol, time.Now())
+	markLimited(ctx)
+	return nil, false
+}
 
 // nasdaqOlder is up to n of Yahoo's daily bars of a's US stock before daily's first, the oldest first, and
 // whether the first of them is the stock's first trading day. It is nil when Yahoo has none that join daily's
@@ -66,8 +79,12 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 		return nil, false
 	}
 	symbol := yahooUS(a.s.Ticker)
-	if _, bad := olderMismatch.Load(symbol); bad {
-		return nil, false
+	if at, bad := olderMismatch.Load(symbol); bad {
+		if time.Since(at.(time.Time)) < olderMismatchFor {
+			markLimited(a.ctx)
+			return nil, false
+		}
+		olderMismatch.Delete(symbol)
 	}
 	k := min(nasdaqOlderOverlap, len(daily))
 	// Yahoo's days before end have Nasdaq's first k: its day is stamped at the open, 13:30 or 14:30 UTC, and
@@ -78,10 +95,14 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 	// entry of up to 50,000 bars an asked count would hold their memory for nothing.
 	key := "nasdaq-older:" + symbol + ":" + strconv.FormatInt(end, 10) + ":" + strconv.Itoa(n)
 	failed := func(err error) ([]series.Candle, bool) {
-		if !isCancel(err) {
-			log.Printf("%s: the days before Nasdaq's ten years didn't load from Yahoo: %v", a.s.ID, err)
-			markShort(a.ctx)
+		if isCancel(err) {
+			return nil, false
 		}
+		log.Printf("%s: the days before Nasdaq's ten years didn't load from Yahoo: %v", a.s.ID, err)
+		if st := errStatus(err); st >= 400 && st < 500 && st != 429 {
+			return notJoined(a.ctx, symbol) // Yahoo hasn't them: asking again in a minute won't bring them
+		}
+		markShort(a.ctx)
 		return nil, false
 	}
 	got, err := httpx.Joined(httpx.Shared, key, func() (olderDays, error) {
@@ -105,9 +126,8 @@ func nasdaqOlder(a barsAsk, daily []series.Candle, n int) ([]series.Candle, bool
 	}
 	before, ok := joinsAt(fresh, daily[:k])
 	if !ok {
-		olderMismatch.Store(symbol, true)
 		log.Printf("%s: Yahoo's days at the join with Nasdaq's ten years aren't Nasdaq's, so the chart starts with Nasdaq's", a.s.ID)
-		return nil, false
+		return notJoined(a.ctx, symbol)
 	}
 	if len(got.bars) > 0 {
 		forgetStoredDaily("yahoo", symbol)

@@ -80,11 +80,15 @@ type slot struct {
 	histMoves        int // chart.ViewMoves as histScrollBack last looked at them
 	// histShort is whether the latest load's source had older bars that couldn't be had then, and histRetry
 	// when they may be asked for again (hist_more.go).
-	histShort  bool
-	histRetry  time.Time
-	timeAt     *int64
-	timeKey    loadKey // what the chart asked for when timeAt came: another load drops it
-	timeLinked bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
+	histShort bool
+	histRetry time.Time
+	// histTries is how many loads running have come short, for the wait before the next (histRetryWait), and
+	// histLimited whether the latest one's source has older bars it doesn't join to them.
+	histTries   int
+	histLimited bool
+	timeAt      *int64
+	timeKey     loadKey // what the chart asked for when timeAt came: another load drops it
+	timeLinked  bool    // timeAt came from another tab (link.go): the layout's own time switch doesn't drop it
 	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
 	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
 	// source has.

@@ -191,6 +191,9 @@ func TestAShortHistoryIsAskedAgain(t *testing.T) {
 	if calls := ts.data.calls(); len(calls) != 1 || ts.loadedAll {
 		t.Fatalf("the loads were %+v and loadedAll %v, want one load that isn't all", calls, ts.loadedAll)
 	}
+	// A range tab marked meanwhile stays marked through the retry, whose load only adds older bars.
+	tab := &rangeTab{}
+	ts.ranges.active, ts.ranges.settle = tab, true // marked as a click marks it: the view it shows is noted at the next layout
 	// Yahoo is back; within the minute nothing is asked, after it the whole history.
 	ts.data.mu.Lock()
 	ts.data.short = false
@@ -208,5 +211,136 @@ func TestAShortHistoryIsAskedAgain(t *testing.T) {
 	}
 	if run := ts.slot.strat.run; run == nil || len(run.Bars) != 6000 || run.Note != "" {
 		t.Fatalf("the run is on %d bars with note %q, want all 6,000 and none", len(run.Bars), run.Note)
+	}
+	if ts.ranges.active != tab {
+		t.Error("the retry's load unmarked the range tab")
+	}
+}
+
+// ADJ's ratios worked out from days short of older ones that didn't load (series.Chart.Short) aren't kept:
+// the load that brings the older days works them out again, so the older bars are adjusted for the dividends
+// before Nasdaq's ten years too.
+func TestADJDoesNotKeepRatiosFromAShortLoad(t *testing.T) {
+	bars := dayBars(20000, 100)
+	d := &stockData{
+		bars: map[string][]series.Candle{"* 1D": bars},
+		divs: map[string][]market.ChartEvent{"US:OLD": {{Kind: market.DividendEvent, Time: bars[1000].Time + 14*3600 + 1800, Value: 2}}},
+	}
+	var short atomic.Bool
+	short.Store(true)
+	quiet(t)
+	ts := openTestShellWith(t, `{"settings":{"adjust":true,"bars":20000},"panes":[{"symbol":"US:OLD","tf":"1D"}]}`, &memPrefs{}, image.Pt(1280, 800), 1,
+		func(f *fakeData, cfg *Config) {
+			f.answer = func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
+				if short.Load() {
+					limit = min(limit, 2512) // Nasdaq's ten years alone
+				}
+				return d.candles(ctx, symbol, tf, limit)
+			}
+			f.short = true
+			cfg.Market = d
+		})
+	waitCompares(t, ts)
+	daysAsked := func() (n int) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, a := range d.asks {
+			if a.Limit == adjDailyBars {
+				n++
+			}
+		}
+		return n
+	}
+	if n := len(ts.chart.Data().Bars); n != 2512 || !ts.histShort {
+		t.Fatalf("the short chart has %d bars, short %v", n, ts.histShort)
+	}
+	asked := daysAsked()
+	// The older days come: the ratios are worked out again from them.
+	short.Store(false)
+	ts.data.mu.Lock()
+	ts.data.short = false
+	ts.data.mu.Unlock()
+	f, err := ts.factors(context.Background(), "US:OLD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if daysAsked() != asked+1 {
+		t.Fatalf("the days were asked for %d times more, want once: ratios from a short load were kept", daysAsked()-asked)
+	}
+	if k := f.before(floorDay(bars[0].Time)); !samePrice(100*k, 98) {
+		adj := []series.Candle{{Close: 100 * k}}
+		t.Errorf("a bar before the dividend closes at %v after the older days came, want 98", adj[0].Close)
+	}
+}
+
+// A source that stays short is asked again after a minute, then two, four and so on up to an hour, not every
+// minute; a load that isn't short starts the waits again.
+func TestAShortHistoryBacksOff(t *testing.T) {
+	want := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour}
+	for i, w := range want {
+		if got := histRetryWait(i); got != w {
+			t.Errorf("wait after short load %d: %v, want %v", i+1, got, w)
+		}
+	}
+	quiet(t)
+	all := wavyBars(6000, testStart.Add(-30*time.Minute))
+	for i := range all {
+		all[i].Time = day0.AddDate(0, 0, i-len(all)+1).Unix()
+	}
+	var now atomic.Int64
+	now.Store(testStart.UnixNano())
+	id, _ := json.Marshal(strategyPrefix + "EMA cross (9/21)")
+	pane := `{"panes":[{"symbol":"US:AAPL","tf":"1D","indicators":[{"uid":"s1","id":` + string(id) + `,"params":` +
+		exampleJSON(t, "EMA cross (9/21)") + `}]}],"settings":{"volume":false,"bars":3000,"utc":true}}`
+	ts := strategyShell(t, pane, func(f *fakeData, cfg *Config) {
+		cfg.Now = func() time.Time { return time.Unix(0, now.Load()) }
+		f.short = true
+		f.answer = func(_ context.Context, _, _ string, limit int) ([]series.Candle, bool, error) {
+			return all[len(all)-2512:], false, nil
+		}
+	})
+	loadsAt := func(after time.Duration) int {
+		now.Add(int64(after))
+		waitForStrategy(t, ts)
+		return len(ts.data.calls())
+	}
+	// Loads at 1, then 1+2, then 1+2+4 minutes; none between.
+	if n := loadsAt(61 * time.Second); n != 2 {
+		t.Fatalf("after a minute %d loads, want 2", n)
+	}
+	if n := loadsAt(61 * time.Second); n != 2 {
+		t.Fatalf("a minute after the second short load %d loads, want still 2", n)
+	}
+	if n := loadsAt(60 * time.Second); n != 3 {
+		t.Fatalf("two minutes after the second short load %d loads, want 3", n)
+	}
+	if n := loadsAt(3 * time.Minute); n != 3 {
+		t.Fatalf("three minutes after the third %d loads, want still 3", n)
+	}
+	if run := ts.slot.strat.run; run == nil || run.Note != histShortNote {
+		t.Fatalf("the run's note is %q, want the short history's", run.Note)
+	}
+}
+
+// Older bars the source doesn't join (series.Chart.Limited) aren't asked for again, and the report says the
+// run had less history.
+func TestALimitedHistoryIsNotAskedAgain(t *testing.T) {
+	quiet(t)
+	all := wavyBars(2512, testStart.Add(-30*time.Minute))
+	for i := range all {
+		all[i].Time = day0.AddDate(0, 0, i-len(all)+1).Unix()
+	}
+	id, _ := json.Marshal(strategyPrefix + "EMA cross (9/21)")
+	pane := `{"panes":[{"symbol":"US:AAPL","tf":"1D","indicators":[{"uid":"s1","id":` + string(id) + `,"params":` +
+		exampleJSON(t, "EMA cross (9/21)") + `}]}],"settings":{"volume":false,"bars":3000,"utc":true}}`
+	ts := strategyShell(t, pane, func(f *fakeData, cfg *Config) {
+		f.answer = func(_ context.Context, _, _ string, limit int) ([]series.Candle, bool, error) { return all, false, nil }
+		f.limited = true
+	})
+	if calls := ts.data.calls(); len(calls) != 1 || !ts.loadedAll {
+		t.Fatalf("the loads were %+v, loadedAll %v; want one load that is all there is", calls, ts.loadedAll)
+	}
+	if run := ts.slot.strat.run; run == nil || len(run.Bars) != 2512 || run.Note != histShortNote {
+		t.Fatalf("the run is %+v, want one on the 2,512 bars with the note", run)
 	}
 }

@@ -14,23 +14,58 @@ import (
 // replay and compare to their pages before a time (olderbars.go).
 //
 // A load whose source had older bars it couldn't give then (series.Chart.Short: Yahoo's days before Nasdaq's
-// ten years while Yahoo failed) isn't all the history: it is asked for again histRetryAfter later, and a
-// strategy's report says that it ran on less (histShortNote).
+// ten years while Yahoo failed) isn't all the history: it is asked for again histRetryAfter later, then after
+// twice as long each time it comes short again, up to an hour. A strategy's report says that it ran on less
+// (histShortNote), also when the source has older bars it doesn't join (series.Chart.Limited), which aren't
+// asked for again.
 
 // histStep is the least a scroll back adds to the bars a chart asks for.
 const histStep = 2000
 
-// histRetryAfter is how long after a short load the older bars are asked for again.
-const histRetryAfter = time.Minute
+// histRetryAfter is how long after a short load the older bars are asked for again, doubling with each load
+// that comes short again up to histRetryMax.
+const (
+	histRetryAfter = time.Minute
+	histRetryMax   = time.Hour
+)
+
+// histLoaded takes what a load said of the history: short (wanted, not had now) or limited (older bars that
+// aren't joined, which asking again soon won't bring). A load that isn't short starts the waits again.
+func (s *Shell) histLoaded(short, limited bool) {
+	s.histShort, s.histLimited = short, limited
+	if !short {
+		s.histTries = 0
+		return
+	}
+	s.histRetry = s.cfg.Now().Add(histRetryWait(s.histTries))
+	s.histTries++
+}
+
+// histRetryWait is the wait after the tries-th short load running (0 for the first).
+func histRetryWait(tries int) time.Duration {
+	w := histRetryAfter
+	for range tries {
+		if w >= histRetryMax/2 {
+			return histRetryMax
+		}
+		w *= 2
+	}
+	return w
+}
 
 // histShortNote is under the Strategy Tester's figures when the run had less history than the source has: ours.
 const histShortNote = "Older history didn't load, so this ran on less of it"
 
 // histDeeper loads the chart the shell works on again with n bars, in place of the bars on screen and without
-// moving the view (optsKeepView).
+// moving the view (optsKeepView). The range tab that is marked stays marked, as the view stays: the load only
+// adds older bars. The live feed starts again with the bars, as after any load.
 func (s *Shell) histDeeper(n int) {
+	active := s.ranges.active
 	s.load(s.shown.Symbol, s.shown.TF, n)
 	s.opts.keep, s.opts.keepOn = s.asked, true
+	if s.slot == s.cur() {
+		s.ranges.active = active
+	}
 }
 
 // histMayLoad is whether the chart the shell works on is a daily, weekly or monthly one whose bars came whole

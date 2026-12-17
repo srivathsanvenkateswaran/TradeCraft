@@ -47,6 +47,8 @@ type depth struct {
 	late int64
 	// short: older bars than these were wanted and exist, but couldn't be had now (series.Chart.Short).
 	short bool
+	// limited: older bars than these exist but aren't joined to them (series.Chart.Limited).
+	limited bool
 }
 
 type depthKey struct{}
@@ -68,6 +70,13 @@ func ranOut(ctx context.Context) {
 func markShort(ctx context.Context) {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
 		d.short = true
+	}
+}
+
+// markLimited notes that ctx's request has older bars at its source that aren't joined to its own.
+func markLimited(ctx context.Context) {
+	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
+		d.limited = true
 	}
 }
 
@@ -368,13 +377,18 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 		// What the cache has may be older than the caller can use. A fetch that is under way stays shared.
 		httpx.Shared.ForgetSettled(key)
 	}
-	return cached(key, ttlFor(tf), func() (series.Chart, error) {
+	ch, err := cached(key, ttlFor(tf), func() (series.Chart, error) {
 		ch, err := loadCandles(ctx, s, tf, limit, end)
 		if ch.Candles != nil {
 			ch.Candles = series.Exact(ch.Candles) // often the last few of many
 		}
 		return ch, err
 	})
+	if err == nil && ch.Short {
+		// Short of older bars that may come when asked again: the next caller asks, not the cache.
+		httpx.Shared.ForgetSettled(key)
+	}
+	return ch, err
 }
 
 // loadCandles asks s's sources in order. With end (UTC seconds, 0 for none) it asks only those that take an
@@ -409,7 +423,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	for i := range chain {
 		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
-			depth.ranOut, depth.late, depth.short = false, 0, false
+			depth.ranOut, depth.late, depth.short, depth.limited = false, 0, false, false
 			bars, err := fn()
 			if forget {
 				depth.ranOut = false
@@ -505,7 +519,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	if depth.short {
 		notes = append(notes, "Older bars than these didn't load just now; they are asked for again later.")
 	}
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late, Short: depth.short,
+	if depth.limited {
+		notes = append(notes, "Older bars than these exist, but they don't join these, so the chart starts here.")
+	}
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late, Short: depth.short, Limited: depth.limited,
 		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
 

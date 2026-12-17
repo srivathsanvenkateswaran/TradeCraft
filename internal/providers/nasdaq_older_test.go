@@ -438,3 +438,58 @@ func TestAJoinNeedsADayBothHave(t *testing.T) {
 		t.Errorf("the days with Nasdaq's first: %v, %v (cap %d)", before, ok, cap(before))
 	}
 }
+
+// Yahoo refusing the days with a 4xx other than a 429 (it hasn't them) is the mismatch's path, not a short
+// load's: the chart is limited, nothing is asked again for olderMismatchFor, and after that it is.
+func TestOlderDaysYahooHasntAreNotAskedAgainSoon(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	h := net.handle(t)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "query1.finance.yahoo.com" {
+			return status(r, 404, `{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found, symbol may be delisted"}}}`), nil
+		}
+		return h(r)
+	})
+	ch := aaplChart(t, context.Background(), "1D", 3000)
+	if len(ch.Candles) != 2512 || ch.Short || !ch.Limited {
+		t.Fatalf("after Yahoo's 404: %d bars, short %v, limited %v; want Nasdaq's 2,512, limited", len(ch.Candles), ch.Short, ch.Limited)
+	}
+	resetCalls()
+	if ch := aaplChart(t, context.Background(), "1D", 3000); !ch.Limited {
+		t.Error("the second chart doesn't say it is limited")
+	}
+	if asked := requestsTo("query1.finance.yahoo.com"); len(asked) != 0 {
+		t.Fatalf("Yahoo was asked again within the hours: %v", asked)
+	}
+	// Past olderMismatchFor it is asked again.
+	olderMismatch.Store("AAPL", time.Now().Add(-olderMismatchFor-time.Minute))
+	setHandler(h)
+	if ch := aaplChart(t, context.Background(), "1D", 3000); len(ch.Candles) != 3000 || ch.Limited {
+		t.Fatalf("past the hours: %d bars, limited %v", len(ch.Candles), ch.Limited)
+	}
+}
+
+// A chart short of older days isn't served from the request cache: the next one asks again.
+func TestAShortChartIsNotCached(t *testing.T) {
+	resetState()
+	net := newOlderNet(t)
+	var down atomic.Bool
+	down.Store(true)
+	h := net.handle(t)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if down.Load() && r.URL.Host == "query1.finance.yahoo.com" {
+			return status(r, 503, "down"), nil
+		}
+		return h(r)
+	})
+	ch, err := GetCandles(context.Background(), "US:AAPL", "1D", 3000)
+	if err != nil || !ch.Short {
+		t.Fatalf("short %v, %v", ch.Short, err)
+	}
+	down.Store(false)
+	ch, err = GetCandles(context.Background(), "US:AAPL", "1D", 3000)
+	if err != nil || ch.Short || len(ch.Candles) != 3000 {
+		t.Fatalf("the second chart: %d bars, short %v, %v; want 3,000 from Yahoo back", len(ch.Candles), ch.Short, err)
+	}
+}

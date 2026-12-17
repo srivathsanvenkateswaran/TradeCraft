@@ -391,6 +391,7 @@ func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) 
 		return nil, err
 	}
 	var f divFactors
+	short := false
 	if slices.ContainsFunc(divs, func(d market.ChartEvent) bool { return d.Kind == market.DividendEvent && d.Value > 0 }) {
 		ch, err := s.cfg.Data.Candles(ctx, symbol, "1D", adjDailyBars)
 		if err != nil {
@@ -398,6 +399,12 @@ func (s *Shell) factors(ctx context.Context, symbol string) (divFactors, error) 
 		}
 		days, _ := cleanBars(slices.Clone(ch.Candles))
 		f = factorsOf(sessions.For(symbol), days, divs)
+		short = ch.Short
+	}
+	if short {
+		// Days short of older ones that didn't load just now: the ratios of the dividends before them would be
+		// missing from bars that a later load brings, so they are worked out again then, not kept.
+		return f, nil
 	}
 	book.mu.Lock()
 	if book.of == nil {

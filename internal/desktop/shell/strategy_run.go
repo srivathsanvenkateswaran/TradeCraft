@@ -212,7 +212,7 @@ func (s *Shell) runStrategy(sl *slot, key string) {
 	st.want = k
 	st.starts++
 	in := strategyInput{key: k, bars: slices.Clone(bars), params: slices.Clone(ind.Params), name: strategyName(ind), web: s.cfg.Web,
-		short: s.histShort && !s.replay.on}
+		short: (s.histShort || s.histLimited) && !s.replay.on}
 	data, gate := s.cfg.Data, strategyGate
 	st.runs.Start("strategy", func(ctx context.Context) (*strategyRun, error) {
 		if gate != nil {
