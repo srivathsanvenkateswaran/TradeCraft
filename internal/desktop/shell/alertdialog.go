@@ -217,6 +217,8 @@ type alertDialog struct {
 	// expPick is the menu's choice the date came from, which the menu marks: expiryWeek after "1 week",
 	// expiryCustom for a date that was typed, saved, or is the one a new alert starts with.
 	expPick string
+	// expMenu is the choices the expiry's menu was opened with.
+	expMenu []alertExpiry
 	// wasExpires is the expiry the alert being edited has, which may be past: only another one is refused.
 	wasExpires time.Time
 	date       time.Time // the expiry's moment with a date; zero for none
@@ -503,10 +505,22 @@ func (d *alertDialog) sidesChanged() {
 			c.right.Value = 0
 		}
 	}
-	ts := d.triggers()
-	if !slices.ContainsFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID }) {
-		d.trigID = ts[0].ID
+	d.trigID = possibleTrigger(d.triggers(), d.trigID)
+}
+
+// possibleTrigger is id when it is one of ts, the triggers the alert can have. One that isn't becomes the
+// nearest that is: Once per bar and Once per bar close, which a price alert can't have, become its repeating
+// trigger, Every time, so that an alert that fired again and again doesn't turn into one that fires once.
+// Anything else becomes the first, Once only.
+func possibleTrigger(ts []alertChoice, id string) string {
+	has := func(id string) bool { return slices.ContainsFunc(ts, func(t alertChoice) bool { return t.ID == id }) }
+	switch {
+	case has(id):
+		return id
+	case (id == "oncePerBar" || id == "oncePerBarClose") && has("oncePerMinute"):
+		return "oncePerMinute"
 	}
+	return ts[0].ID
 }
 
 // priceAlert is whether the alert is the symbol's price against a value, which goes by no interval: the
@@ -626,23 +640,27 @@ func (d *alertDialog) expiryIDs() []string {
 // pickExpiry is a pick in the expiry's menu: a choice with a date makes it the alert's, and Custom date
 // leaves the alert's as it is for the popup to set, starting at 30 days on for an alert that had none.
 func (d *alertDialog) pickExpiry(id string) {
-	d.refusal, d.refusedAt = "", ""
 	for _, c := range d.expiryChoices() {
-		if c.ID != id {
-			continue
+		if c.ID == id {
+			d.setExpiry(c)
 		}
-		switch {
-		case !c.At.IsZero():
-			d.expKind, d.expPick = expiryCustom, id
-			d.pickDate(c.At)
-		case id == expiryCustom:
-			d.expKind, d.expPick = expiryCustom, expiryCustom
-			if d.date.IsZero() {
-				d.pickDate(d.defaultExpiry())
-			}
-		default:
-			d.expKind = id
+	}
+}
+
+// setExpiry makes the choice c the alert's expiry, with the date c has.
+func (d *alertDialog) setExpiry(c alertExpiry) {
+	d.refusal, d.refusedAt = "", ""
+	switch {
+	case !c.At.IsZero():
+		d.expKind, d.expPick = expiryCustom, c.ID
+		d.pickDate(c.At)
+	case c.ID == expiryCustom:
+		d.expKind, d.expPick = expiryCustom, expiryCustom
+		if d.date.IsZero() {
+			d.pickDate(d.defaultExpiry())
 		}
+	default:
+		d.expKind = c.ID
 	}
 }
 
@@ -831,8 +849,8 @@ func (s *Shell) editAlert(id string) {
 	}
 	if d.was.has("trigger") {
 		// The base has the trigger as it is saved, which the one shown may not be: a price alert saved with
-		// oncePerBar, which the engine no longer takes for one, shows Once only. So a save sends the one
-		// shown, also when nothing else was changed.
+		// oncePerBar, which the engine no longer takes for one, shows Every time, its repeating trigger. So
+		// a save sends the one shown, also when nothing else was changed.
 		b := parseObj(d.base)
 		b.setRaw("trigger", d.was.vals["trigger"])
 		d.base = b.bytes()
@@ -1518,7 +1536,9 @@ func (s *Shell) alertDialogEvents(gtx layout.Context) bool {
 		}
 		// The marked row is the choice the expiry came from; a date that was typed, saved or started with,
 		// or whose choice isn't offered any more, is the custom one.
-		choices := d.expiryChoices()
+		// The list is kept as it opens: a pick is one of the rows that were shown, whatever the clock says by then.
+		d.expMenu = d.expiryChoices()
+		choices := d.expMenu
 		pick := d.expKind
 		if pick == expiryCustom {
 			pick = d.expPick
@@ -1533,11 +1553,11 @@ func (s *Shell) alertDialogEvents(gtx layout.Context) bool {
 		s.openAlertMenu(&d.expiry, items, 313)
 	}
 	if at, ok := d.expiry.menu.Picked(gtx); ok {
-		if cs := d.expiryChoices(); at < len(cs) {
-			if cs[at].ID == expiryCustom {
+		if cs := d.expMenu; at < len(cs) {
+			if c := cs[at]; c.ID == expiryCustom {
 				s.openAlertCustomDate() // the alert's expiry is the popup's to set
 			} else {
-				d.pickExpiry(cs[at].ID)
+				d.setExpiry(c)
 			}
 		}
 	}
@@ -1877,11 +1897,9 @@ func (s *Shell) layoutAlertSettings(f *alertForm) {
 
 	if !d.earnings {
 		// The trigger shown is the one that is sent: one the alert can't have now, after its sides changed
-		// under it (the market's figures came), becomes the first it can.
+		// under it (the market's figures came), becomes the nearest it can (possibleTrigger).
 		ts := d.triggers()
-		if !slices.ContainsFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID }) {
-			d.trigID = ts[0].ID
-		}
+		d.trigID = possibleTrigger(ts, d.trigID)
 		name := ts[slices.IndexFunc(ts, func(t alertChoice) bool { return t.ID == d.trigID })].Name
 		f.textRow("Trigger", name, &d.trigger, icons.ChevronDown, "trigger")
 		if d.showsInterval() {

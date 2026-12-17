@@ -268,7 +268,9 @@ func (s *Shell) openSettings(uid string) {
 	}
 	st.tf.Value = slices.Index(st.tfs, sp.TF)
 	st.wait = kit.Checkbox{Label: waitLabel, Value: !sp.Live}
-	for _, o := range def.Outputs {
+	// The Style tab lists the plots in the order and by the names the chart shows (indicators.Shown): Basis,
+	// Upper, Lower. Each row's colour and style are its key's.
+	for _, o := range indicators.Shown(def).Outputs {
 		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key], sp.Styles[o.Key]))
 	}
 	st.openKey = st.result().key
@@ -586,7 +588,7 @@ func (s *Shell) resetForm() {
 	for i, in := range st.def.Inputs {
 		st.inputs[i] = s.newSettingsInput(in, none, all, lib)
 	}
-	for i, o := range st.def.Outputs {
+	for i, o := range indicators.Shown(st.def).Outputs { // in the order the rows were made in
 		st.outputs[i] = newSettingsOutput(o, "", indicators.LineStyle{})
 	}
 	st.tf.Value, st.wait.Value = 0, true

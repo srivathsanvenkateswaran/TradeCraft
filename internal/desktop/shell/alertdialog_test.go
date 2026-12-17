@@ -912,23 +912,31 @@ func TestAnUnreadableFormSavesOnlyTheChange(t *testing.T) {
 	}
 }
 
-// A price alert saved before the engine had its two triggers shows Once only; a save sends it.
-func TestAnOldPerBarPriceAlertSavesOnlyOnce(t *testing.T) {
-	fa := &alertsFake{}
-	fa.put(`{"id":"o1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"oncePerBar",
+// A price alert saved with Once per bar or Once per bar close, from before the engine had a price alert's two
+// triggers, shows its repeating trigger, Every time, and a save sends that: it doesn't become a fire-once alert
+// behind a rename. A trigger nobody knows becomes Once only.
+func TestAnOldPerBarPriceAlertSavesEveryTime(t *testing.T) {
+	for saved, want := range map[string]string{"oncePerBar": "oncePerMinute", "oncePerBarClose": "oncePerMinute", "whenever": "once"} {
+		fa := &alertsFake{}
+		fa.put(`{"id":"o1","symbol":"BINANCE:BTCUSDT","tf":"1m","left":"close","op":"crosses","right":100,"trigger":"` + saved + `",
 		"webhook":"","message":"","active":true,"fired":0}`)
-	ts, _ := dialogShell(t, fa)
-	ts.editAlert("o1")
-	ts.w.Frame()
-	d := ts.alertDialog()
-	if d.trigID != "once" {
-		t.Fatalf("it shows the trigger %q", d.trigID)
-	}
-	d.name.SetText("renamed")
-	ts.submitAlertDialog()
-	ts.settleAlerts(t)
-	if p := patchOf(t, fa, "o1"); p["trigger"] != "once" || p["name"] != "renamed" {
-		t.Errorf("the save sent %v", p)
+		ts, _ := dialogShell(t, fa)
+		ts.editAlert("o1")
+		ts.w.Frame()
+		d := ts.alertDialog()
+		shown := "Once only"
+		if want == "oncePerMinute" {
+			shown = "Every time"
+		}
+		if d.trigID != want || !slices.Contains(ts.dialogLabels(), shown) {
+			t.Fatalf("saved with %q it shows the trigger %q: %q", saved, d.trigID, ts.dialogLabels())
+		}
+		d.name.SetText("renamed")
+		ts.submitAlertDialog()
+		ts.settleAlerts(t)
+		if p := patchOf(t, fa, "o1"); p["trigger"] != want || p["name"] != "renamed" {
+			t.Errorf("saved with %q, the save sent %v", saved, p)
+		}
 	}
 }
 
@@ -1163,6 +1171,16 @@ func TestTheExpiryMenuGoesByTheClock(t *testing.T) {
 	ts.w.Frame()
 	if got := picked(); got != "Open-ended" {
 		t.Errorf("after Open-ended the menu marks %q", got)
+	}
+	// A pick is the row that was shown, with its date, though the clock has moved on since the menu opened.
+	ts.clickText(t, d.expiryText())
+	ts.w.Frame()
+	shown := later.AddDate(0, 0, 7)
+	later = later.Add(48 * time.Hour)
+	ts.clickText(t, "1 week")
+	ts.w.Frame()
+	if !d.date.Equal(shown) {
+		t.Errorf("1 week, picked two days after the menu opened, is %v, the row said %v", d.date, shown)
 	}
 	if _, _, ok := sessionEnds("NASDAQ:AAPL", time.Date(2090, 6, 1, 12, 0, 0, 0, time.UTC)); ok {
 		t.Error("a session end is offered for a year the exchange's tables don't cover")

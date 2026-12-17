@@ -5,8 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"tradecraft/internal/desktop/indicators"
 
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/state"
 )
 

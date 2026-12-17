@@ -328,3 +328,31 @@ func TestTheShellsDefinitionsKeepTheLibrarysOrder(t *testing.T) {
 		t.Errorf("the window's rows are %q", got)
 	}
 }
+
+// The settings' Style tab lists the plots as the chart shows them, Basis, Upper, Lower and MACD's "Signal
+// line", each row still its own key's.
+func TestTheStyleTabListsThePlotsAsShown(t *testing.T) {
+	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"b1","id":"bb","params":{},"colors":{"upper":"#112233"}},{"uid":"m1","id":"macd","params":{}}]}],"active":0}`)
+	rows := func(uid string) (keys, labels []string) {
+		ts.openSettings(uid)
+		ts.w.Frame()
+		for _, o := range ts.settings.outputs {
+			keys, labels = append(keys, o.out.Key), append(labels, o.out.Label)
+		}
+		return keys, labels
+	}
+	keys, labels := rows("b1")
+	if !slices.Equal(keys, []string{"basis", "upper", "lower"}) || !slices.Equal(labels, []string{"Basis", "Upper", "Lower"}) {
+		t.Errorf("Bollinger's rows are %q %q", keys, labels)
+	}
+	if o := ts.settings.outputs[1]; o.saved != "#112233" {
+		t.Errorf("Upper's row has the saved colour %q, want the one saved for upper", o.saved)
+	}
+	ts.resetForm()
+	if keys := []string{ts.settings.outputs[0].out.Key, ts.settings.outputs[1].out.Key, ts.settings.outputs[2].out.Key}; !slices.Equal(keys, []string{"basis", "upper", "lower"}) {
+		t.Errorf("after a reset the rows are %q", keys)
+	}
+	if _, labels := rows("m1"); !slices.Equal(labels, []string{"Histogram", "MACD", "Signal line"}) {
+		t.Errorf("MACD's rows are %q", labels)
+	}
+}
