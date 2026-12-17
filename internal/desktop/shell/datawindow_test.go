@@ -304,8 +304,8 @@ func TestLastDayChangeIsTheQuotes(t *testing.T) {
 }
 
 // The definitions the shell keeps are the library's, in its order: a strategy's rule that names no output of
-// Bollinger Bands means the one the engine takes, the first, and an alert from the study starts on it too.
-// Only what the chart shows is in TradingView's order.
+// Bollinger Bands means the one the engine takes, the first. What the chart shows is in TradingView's order,
+// and an alert from the study starts on the first of those, as TradingView's.
 func TestTheShellsDefinitionsKeepTheLibrarysOrder(t *testing.T) {
 	ts := dataWinXShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"b1","id":"bb","params":{}}]}],"active":0}`)
 	lib, _ := ta.Get("bb")
@@ -320,7 +320,8 @@ func TestTheShellsDefinitionsKeepTheLibrarysOrder(t *testing.T) {
 	if o := toOperand("band", inds, ts.settingsLib().defs); o.Kind != operandIndicator || o.Output != "upper" {
 		t.Errorf("a rule on \"band\" reads the output %q, the engine's is upper", o.Output)
 	}
-	if sd := ts.seedFromStudy(ts.cur(), "b1"); !strings.Contains(string(sd.Left), "upper") {
+	// tradingview.com's alert on BB starts on Basis (49.10), the first plot as the chart shows them.
+	if sd := ts.seedFromStudy(ts.cur(), "b1"); !strings.Contains(string(sd.Left), "basis") {
 		t.Errorf("an alert from the study starts on %s", sd.Left)
 	}
 	if got := dataWinXNames(ts.dataWinXRows()); !inOrder(got, []string{"# BB (20, SMA, close, 2)", "Basis", "Upper", "Lower"}) {
