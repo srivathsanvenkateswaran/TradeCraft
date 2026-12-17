@@ -62,4 +62,6 @@ type Financials struct {
 	Fresh       series.Freshness `json:"fresh,omitzero"`
 	Missing     *Missing         `json:"missing,omitempty"`
 	Attribution string           `json:"attribution,omitempty"`
+	// Note says how the figures are to be read where that isn't as usual: a source's quarters as filed.
+	Note string `json:"note,omitempty"`
 }

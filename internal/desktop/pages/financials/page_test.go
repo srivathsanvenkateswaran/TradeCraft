@@ -349,3 +349,14 @@ func TestStatementUnit(t *testing.T) {
 		}
 	}
 }
+
+// A source's note on its figures is at the page's foot, before where they are from.
+func TestTheNoteIsAtTheFoot(t *testing.T) {
+	withNote := func(symbol, period string) (market.Financials, error) {
+		f, err := apple(symbol, period)
+		f.Note, f.Attribution = "Quarters as filed: a 10-Q's cash flow is the fiscal year so far, and a 10-K's figures are the full year.", "Data from Finnhub"
+		return f, err
+	}
+	ft := openFin(t, "/symbols/NASDAQ-AAPL/financials-overview/", &finSource{fin: withNote})
+	ft.has(t, "Quarters as filed: a 10-Q's cash flow is the fiscal year so far, and a 10-K's figures are the full year. · Data from Finnhub")
+}

@@ -226,6 +226,10 @@ func (p *page) Layout(gtx layout.Context) layout.Dimensions {
 
 	// Where the figures are from, at the page's foot.
 	foot := f.Attribution
+	if f.Note != "" && !stats {
+		foot = strings.TrimPrefix(f.Note+" · "+foot, " · ")
+		foot = strings.TrimSuffix(foot, " · ")
+	}
 	if pill := pages.FreshPill(f.Fresh); pill != "" {
 		foot = strings.TrimPrefix(foot+" · "+pill, " · ")
 	}

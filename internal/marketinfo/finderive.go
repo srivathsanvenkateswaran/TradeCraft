@@ -271,6 +271,9 @@ func finMarkKeys(sts []market.Statement) []market.Statement {
 // nothing is summed or combined across its quarters.
 var finQuarterly = map[string]string{"sec": "discrete", "nasdaq": "discrete", "fmp": "discrete"}
 
+// finAsFiled is the note under a source's quarters that are as filed.
+const finAsFiled = "Quarters as filed: a 10-Q's cash flow is the fiscal year so far, and a 10-K's figures are the full year."
+
 // finFreeQuarters is the sources whose quarters cost nothing more to ask for in the annual view: SEC EDGAR's
 // come with the same filings, Nasdaq has no quota. FMP's 250 requests a day aren't spent on a TTM column there.
 var finFreeQuarters = map[string]bool{"sec": true, "nasdaq": true}
@@ -301,19 +304,32 @@ func finShape(ctx context.Context, by, period string, sts []market.Statement, qu
 // Not a count of shares, a ratio or another per-share figure, or a balance at a date such as the cash at the
 // end of the period.
 func finSummable(r market.StatementRow) bool {
-	id, name, unit := finKey(r.Metric.ID), finKey(r.Metric.Name), strings.ToLower(r.Metric.Unit)
-	eps := strings.Contains(id, "earningspershare") || strings.Contains(name, "earningspershare") || slices.Contains([]string{"eps", "epsdiluted", "epsbasic"}, id)
-	if eps {
+	words := " " + finWords(r.Metric.ID) + " " + finWords(r.Metric.Name) + " "
+	unit := strings.ToLower(r.Metric.Unit)
+	if strings.Contains(words, " earnings per share ") || slices.Contains([]string{"eps", "epsdiluted", "epsbasic"}, finKey(r.Metric.ID)) {
 		return true
 	}
 	if strings.Contains(unit, "share") || strings.Contains(unit, "/") || unit == "pure" || unit == "%" {
 		return false
 	}
-	for _, w := range []string{"shares", "sharesoutstanding", "pershare", "ratio", "margin", "endofperiod", "beginningofperiod",
-		"endofyear", "beginningofyear", "atendof", "atbeginningof"} {
-		if strings.Contains(id, w) || strings.Contains(name, w) {
+	// Whole words, so that "operations" and "separation" aren't a ratio.
+	for _, w := range []string{"shares", "outstanding", "per share", "ratio", "margin", "end of period", "beginning of period",
+		"end of year", "beginning of year"} {
+		if strings.Contains(words, " "+w+" ") {
 			return false
 		}
 	}
 	return true
+}
+
+var (
+	finCamel   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	finNonWord = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// finWords is an id or a name as lower-case words between single spaces: "Net Income-Cont. Operations" is
+// "net income cont operations", "us-gaap_CashAtEndOfPeriod" "us gaap cash at end of period".
+func finWords(s string) string {
+	s = strings.ToLower(finCamel.ReplaceAllString(s, "$1 $2"))
+	return strings.TrimSpace(finNonWord.ReplaceAllString(s, " "))
 }

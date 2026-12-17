@@ -55,6 +55,7 @@ func both(a, b testKeys) testKeys {
 type route struct {
 	host, path, query, file string
 	status                  int
+	times                   int // how many requests it answers before the routes after it do; 0: all
 }
 
 // fakeNet answers the upstream hosts of a test from its routes; whatever else it is asked answers 404. It counts
@@ -63,6 +64,7 @@ type fakeNet struct {
 	t      *testing.T
 	mu     sync.Mutex
 	routes []route
+	used   map[int]int // requests answered, by route
 	asked  []string
 	prios  []providers.Priority // each request's priority
 	next   http.RoundTripper
@@ -77,8 +79,22 @@ func (f *fakeNet) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.prios = append(f.prios, providers.PriorityOf(r.Context()))
 	routes := f.routes
 	f.mu.Unlock()
-	for _, rt := range routes {
+	for i, rt := range routes {
 		if r.URL.Host == rt.host && strings.HasPrefix(r.URL.Path, rt.path) && strings.Contains(r.URL.RawQuery, rt.query) {
+			if rt.times > 0 {
+				f.mu.Lock()
+				if f.used == nil {
+					f.used = map[int]int{}
+				}
+				spent := f.used[i] >= rt.times
+				if !spent {
+					f.used[i]++
+				}
+				f.mu.Unlock()
+				if spent {
+					continue
+				}
+			}
 			if rt.status != 0 {
 				return status(r, rt.status, `{"error":"made up"}`), nil
 			}
@@ -460,6 +476,43 @@ func TestFundamentalsSECFirst(t *testing.T) {
 	}
 }
 
+// Nasdaq sometimes refuses the statements and answers the next ask: they are asked once more, and an answer
+// without them isn't kept. A fund, whose statements come back empty, isn't asked twice.
+func TestNasdaqStatementsAskedAgain(t *testing.T) {
+	l, net := localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, times: 1}}, net.routes...)
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials.json"})
+	f, err := l.Financials(context.Background(), "US:AAPL", "FY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Fresh.Source != "Nasdaq" || len(f.Statements) == 0 || f.Statements[0].Columns[0] != "9/27/2025" {
+		t.Errorf("after a refusal: %+v", f)
+	}
+	if a := net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1"); len(a) != 2 {
+		t.Errorf("the statements asked %d times: %q", len(a), a)
+	}
+
+	// Refused twice: the summary's answer comes, and isn't kept, so the next ask tries the statements again.
+	l, net = localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", query: "frequency=1", status: 403, times: 2}}, net.routes...)
+	net.routes = append(net.routes, route{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials.json"})
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); len(f.Statements) != 0 {
+		t.Errorf("statements out of two refusals: %+v", f)
+	}
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); len(f.Statements) == 0 {
+		t.Errorf("the answer without statements was kept: %+v", f)
+	}
+
+	// A fund: the statements' answer is there and empty.
+	l, net = localWith(t, nil, "nasdaq summary")
+	net.routes = append([]route{{host: "api.nasdaq.com", path: "/api/company/AAPL/financials", file: "nasdaq_financials_fund.json"}}, net.routes...)
+	l.Financials(context.Background(), "US:AAPL", "FY")
+	if a := net.askedOf("api.nasdaq.com/api/company/AAPL/financials?frequency=1"); len(a) != 1 {
+		t.Errorf("a fund's statements asked %d times", len(a))
+	}
+}
+
 // valueOf is a statement row's value in a column.
 func valueOf(t *testing.T, f market.Financials, statement, metric, column string) *float64 {
 	t.Helper()
@@ -798,5 +851,18 @@ func TestEarningsCalendarHasTheHourAndMarketCap(t *testing.T) {
 	}
 	if r := p.Rows[0]; r.Hour != market.AfterClose {
 		t.Errorf("Finnhub's row: %+v", r)
+	}
+}
+
+// Finnhub's quarterly view says its quarters are as filed; its years and other sources' quarters don't.
+func TestFinnhubQuartersNote(t *testing.T) {
+	l, net := localWith(t, finnhubKey, "nasdaq summary", "finnhub metric", "finnhub profile")
+	net.routes = append(net.routes, route{host: "finnhub.io", path: "/api/v1/stock/financials-reported", file: "../../../providers/testdata/finnhub/reported.json"})
+	f, err := l.Financials(context.Background(), "US:AAPL", "FQ")
+	if err != nil || f.Fresh.Source != "Finnhub" || !strings.HasPrefix(f.Note, "Quarters as filed") {
+		t.Errorf("quarters: %q from %s, %v", f.Note, f.Fresh.Source, err)
+	}
+	if f, _ := l.Financials(context.Background(), "US:AAPL", "FY"); f.Note != "" {
+		t.Errorf("years: %q", f.Note)
 	}
 }

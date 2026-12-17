@@ -353,3 +353,33 @@ func TestAnnualTTMSpendsNoQuota(t *testing.T) {
 		t.Error("Nasdaq not asked for its quarters")
 	}
 }
+
+// Words are matched whole: Nasdaq's "Net Income-Cont. Operations", a discontinued operations line and
+// separation costs are flows (the "ratio" in "operations" and "separation" isn't one).
+func TestFinSummableWords(t *testing.T) {
+	row := func(id, name, unit string) market.StatementRow {
+		return market.StatementRow{Metric: market.Metric{ID: id, Name: name, Unit: unit}}
+	}
+	for _, c := range []struct {
+		r    market.StatementRow
+		want bool
+	}{
+		{row("net_income_cont_operations", "Net Income-Cont. Operations", "USD"), true},
+		{row("us-gaap_IncomeLossFromDiscontinuedOperationsNetOfTax", "Discontinued operations", "usd"), true},
+		{row("separation_costs", "Separation costs", "USD"), true},
+		{row("net_cash_flow_operating", "Net Cash Flow-Operating", "USD"), true},
+		{row("earnings_per_share_diluted", "Diluted EPS", "USD"), true},
+		{row("us-gaap_EarningsPerShareBasic", "Basic EPS", "usd/shares"), true},
+		{row("us-gaap_WeightedAverageNumberOfDilutedSharesOutstanding", "Diluted shares", "shares"), false},
+		{row("diluted_shares_outstanding", "Diluted shares outstanding", "USD"), false},
+		{row("current_ratio", "Current Ratio", ""), false},
+		{row("gross_margin", "Gross margin", "USD"), false},
+		{row("us-gaap_CashCashEquivalentsAtEndOfPeriod", "Cash", "usd"), false},
+		{row("cash_at_beginning_of_period", "Cash at beginning of period", "USD"), false},
+		{row("dividends_per_share", "Dividends per share", "USD"), false},
+	} {
+		if got := finSummable(c.r); got != c.want {
+			t.Errorf("%s (%s): %v", c.r.Metric.ID, c.r.Metric.Name, got)
+		}
+	}
+}

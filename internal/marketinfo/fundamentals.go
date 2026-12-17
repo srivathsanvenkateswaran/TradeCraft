@@ -14,6 +14,7 @@ package marketinfo
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/market"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
@@ -401,6 +403,9 @@ func (l *Local) Financials(ctx context.Context, symbol, period string) (market.F
 		out.Statements = finShape(ctx, got.by, period, got.value, func(ctx context.Context) ([]market.Statement, error) {
 			return statementSources(sym, "FQ")[got.by](ctx)
 		})
+		if period == "FQ" && finQuarterly[got.by] != "discrete" {
+			out.Note = finAsFiled
+		}
 	}
 	var d market.Details
 	stockDetails(ctx, sym, &d)
@@ -433,8 +438,10 @@ func statementSources(sym providers.Symbol, period string) map[string]func(conte
 		},
 		"nasdaq": func(ctx context.Context) ([]market.Statement, error) {
 			f, err := GetFinancials(ctx, sym.ID, nasdaqFreq)
-			if err != nil && !offline() {
-				// Nasdaq sometimes refuses the first ask after a while without one, and answers the next.
+			var he *httpx.Error
+			if (f != nil && f.refused || errors.As(err, &he) && he.Status == 502) && !offline() {
+				// Nasdaq sometimes refuses the first ask after a while without one, and answers the next. A fund,
+				// whose statements come back empty, isn't asked again.
 				f, err = GetFinancials(ctx, sym.ID, nasdaqFreq)
 			}
 			if err != nil || f == nil {
