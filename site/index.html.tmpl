@@ -135,12 +135,12 @@
       <li>
         <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
         <h3>Alerts</h3>
-        <p>Up to five conditions on a price, an indicator or a line you drew. Your own computer checks them as prices arrive and tells you with a notification and a sound. While it sleeps they wait, and are checked from the bars they missed when it wakes.</p>
+        <p>Up to five conditions on a price, an indicator or a line you drew. Your own computer checks them as prices arrive and tells you with a notification, a sound or a webhook you set up. While it sleeps they wait, and are checked from the bars they missed when it wakes.</p>
       </li>
       <li>
         <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5h17"/><path d="m4 16 5-5 3.5 3L20 6.5"/><path d="M15.5 6.5H20V11"/></svg>
         <h3>Strategy tester</h3>
-        <p>Build a strategy from rules on prices and indicators, with fees, slippage, stops and targets. Read the equity curve and the trade list, and export them as CSV. Strategies are rules here, not scripts.</p>
+        <p>Build a strategy from rules on prices and indicators, with fees, slippage, stops and targets. Read the equity curve and the trade list, and export the trades as CSV. Strategies are rules here, not scripts.</p>
       </li>
       <li>
         <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
@@ -155,7 +155,7 @@
       <li>
         <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2"/><path d="M3.5 9.5h17M8 3v3m8-3v3M7.5 13.5h4m-4 3.5h8"/></svg>
         <h3>News, calendars and financials</h3>
-        <p>Headlines for crypto and US stocks. An economic calendar, with US earnings, dividends and IPOs. Income statement, balance sheet, cash flow and ratios for US companies.</p>
+        <p>Headlines for crypto and US stocks. An economic calendar, with US earnings and dividends, and IPOs with a free key from a data provider. Income statement, balance sheet, cash flow and ratios for US companies.</p>
       </li>
       <li>
         <svg class="glyph-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M12 3.5v17M3.5 12h17"/></svg>
@@ -187,13 +187,13 @@
       <div>
         <h3 class="sub">Your own keys, if you have them</h3>
         <p>A free key from a data provider adds more, such as live US stock prices from one exchange or a broker's own forex prices, and charts use it first. A provider's paid plan can add the full market feed.</p>
-        <p>You enter a key on your own computer. It stays there, in the operating system's credential store, and is sent only to the provider it belongs to.</p>
+        <p>You enter a key on your own computer. It stays there, in the operating system's credential store or, where there is none (most servers and containers), a file only your user can read. It is sent only to the provider it belongs to.</p>
         <p><a href="{{.Repo}}#where-the-data-comes-from">Where the data comes from</a><span aria-hidden="true"> · </span><a href="{{.Repo}}#your-own-data-feed-optional">Adding a key</a></p>
       </div>
       <div>
         <h3 class="sub">What stays on your machine</h3>
         <p>Watchlists, drawings, alerts and the paper account are plain files in a folder on your computer. There is no account and no cloud sync, so nothing of yours is kept anywhere else.</p>
-        <p>The app talks to the data sources you chart from, and asks GitHub at most once a day whether a newer release is out. That check sends nothing but TradeCraft's version, and a switch in the menu turns it off.</p>
+        <p>What leaves it: requests to the data sources behind the charts and panels you open (calendars, screeners, news feeds, crypto data and background bar fills), any alert webhook you set up, which receives the alert's message, and a question to GitHub at most once a day whether a newer release is out. That check sends nothing but TradeCraft's version, and a switch in the menu turns it off.</p>
       </div>
     </div>
   </div>
@@ -267,7 +267,7 @@ cd TradeCraft
       </li>
       <li>
         <h3>In a browser, on this computer</h3>
-        <p>One program, <code>tradecraft-server</code>, with the interface inside it and no installer. <a href="#source">From source</a> it runs this way today.</p>
+        <p>One program, <code>tradecraft-server</code>, with the interface inside it and no installer. <a href="#source">From source</a> the same program is <code>bin/tradecraft</code>, and it runs this way today.</p>
       </li>
       {{end}}
     </ul>
@@ -283,7 +283,7 @@ cd TradeCraft
       {{if and .Release .HasServer -}}
       <p>To use TradeCraft only in a browser, download <a href="#downloads-server"><code>tradecraft-server</code></a> for your system, run it, and open <code>http://localhost:3777/app</code>. It prints the address when it starts.</p>
       {{- else -}}
-      <p>To use TradeCraft only in a browser, <a href="#source">build it from source</a>: the start script builds the server and opens it in your browser.</p>
+      <p>To use TradeCraft only in a browser, <a href="#source">build it from source</a>: the start script builds the server and opens the classic page in your browser, at <code>http://localhost:3777</code>. Add <code>/app</code> to the address for this one.</p>
       {{- end}}
     </div>
     <figure class="browser app-dark">
@@ -305,8 +305,8 @@ cd TradeCraft
         <p>Download <a href="#downloads-server"><code>tradecraft-server</code></a> for the machine, unpack it, and run:</p>
         <pre><code>./tradecraft-server -host 0.0.0.0</code></pre>
         {{- else -}}
-        <p><a href="#source">Build it from source</a> on the machine, then run:</p>
-        <pre><code>bin/tradecraft -host 0.0.0.0</code></pre>
+        <p>Get <a href="#source">the source</a> on the machine, then build and start it with:</p>
+        <pre><code>./start.sh -host 0.0.0.0</code></pre>
         {{- end}}
       </li>
       <li>
@@ -315,7 +315,7 @@ cd TradeCraft
       </li>
       <li>
         <h3>Keep it on a network you trust</h3>
-        <p>TradeCraft speaks plain HTTP. Use it on your home network or a VPN, or put it behind a reverse proxy that does TLS. Data keys can be entered only on the machine the server runs on.</p>
+        <p>TradeCraft speaks plain HTTP. Use it on your home network or a VPN, or put it behind a reverse proxy that does TLS. Data keys can be entered only on the machine the server runs on, or in the browser you pair with the host code.</p>
       </li>
     </ol>
     {{if and .Release .Unit}}
@@ -383,7 +383,7 @@ sudo journalctl -u tradecraft-server    # the pairing codes are here</code></pre
       </details>
       <details>
         <summary>Is my data private?</summary>
-        <p>Your watchlists, drawings, alerts and paper account are plain files on your computer, and there is no account or cloud to send them to. Data keys stay in your operating system's credential store and go only to the provider they belong to. The app contacts the data sources you chart from, and GitHub once a day at most for the update check, which you can switch off.</p>
+        <p>Your watchlists, drawings, alerts and paper account are plain files on your computer, and there is no account or cloud to send them to. Data keys stay in your operating system's credential store or, where there is none (most servers and containers), a file only your user can read, and go only to the provider they belong to. What leaves the machine: requests to the data sources behind the charts and panels you open (calendars, screeners, news feeds, crypto data and background bar fills), any alert webhook you set up, which receives the alert's message, and GitHub at most once a day for the update check, which you can switch off.</p>
       </details>
       <details id="faq-affiliation">
         <summary>Is it affiliated with TradingView?</summary>
