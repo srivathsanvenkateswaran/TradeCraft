@@ -270,12 +270,16 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 	if !v.replay {
 		// The live account is in dollars and trades on margin (measurements 50.1): what the positions hold,
 		// and what is left for new ones.
+		// What is left for new positions comes before the P&L, which the Positions tab has row by row too,
+		// so that a narrow panel cuts the realized P&L first; and what a rate is still wanting for, kept in
+		// its own currency, comes right after the balance.
 		cells[0].value = pmMoneyOf(v.acct, sum.Balance)
-		cells = append(cells, cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text})
-		// What a rate is still wanting for, kept in its own currency.
+		head := []cell{cells[0]}
 		for _, c := range slices.Sorted(maps.Keys(sum.Other)) {
-			cells = append(cells, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
+			head = append(head, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
 		}
+		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},
+			cells[3], cells[2])
 	}
 	for _, c := range cells {
 		ls, vs := th.Measure(gtx, c.label, kit.Tiny), th.Measure(gtx, c.value, kit.Roomy)
