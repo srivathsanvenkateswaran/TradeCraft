@@ -363,7 +363,7 @@ func TestPriceAlertTriggers(t *testing.T) {
 	d.setTrigger("oncePerMinute")
 	a := built(t, d)
 	if _, has := a["tf"]; has || a["trigger"] != "oncePerMinute" {
-		t.Errorf("Every Time is sent as %v", a)
+		t.Errorf("Every time is sent as %v", a)
 	}
 }
 
