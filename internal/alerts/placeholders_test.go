@@ -21,12 +21,13 @@ func TestAMessagesPlaceholdersAreFilledIn(t *testing.T) {
 	t.Cleanup(func() { store.DataDir = old })
 	m := New()
 	m.Now = func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }
+	last := 100.0 // the price is at 100 when the alerts are made, and then crosses
 	m.Candles = func(context.Context, string, string, int) ([]series.Candle, error) {
 		bars := make([]series.Candle, 60)
 		for i := range bars {
 			c := 100.0
 			if i == 59 {
-				c = 120.5
+				c = last
 			}
 			bars[i] = series.Candle{Time: int64(1767600000 + i*60), Open: c, High: c, Low: c, Close: c, Volume: 1}
 		}
@@ -39,6 +40,10 @@ func TestAMessagesPlaceholdersAreFilledIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := m.Evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	last = 120.5
 	if err := m.Evaluate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -65,12 +70,13 @@ func TestAFilledMessageIsShortenedAfter(t *testing.T) {
 	t.Cleanup(func() { store.DataDir = old })
 	m := New()
 	m.Now = func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }
+	last := 100.0 // the price is at 100 when the alerts are made, and then crosses
 	m.Candles = func(context.Context, string, string, int) ([]series.Candle, error) {
 		bars := make([]series.Candle, 60)
 		for i := range bars {
 			c := 100.0
 			if i == 59 {
-				c = 120.5
+				c = last
 			}
 			bars[i] = series.Candle{Time: int64(1767600000 + i*60), Open: c, High: c, Low: c, Close: c, Volume: 1}
 		}
@@ -82,6 +88,10 @@ func TestAFilledMessageIsShortenedAfter(t *testing.T) {
 	if _, err := m.Add(backtest.NewObject("symbol", "BINANCE:BTCUSDT", "left", "close", "op", "crosses", "right", 110.0, "trigger", "once", "message", msg)); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.Evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	last = 120.5
 	if err := m.Evaluate(context.Background()); err != nil {
 		t.Fatal(err)
 	}

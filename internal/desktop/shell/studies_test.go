@@ -126,7 +126,7 @@ const (
 
 func TestStudiesFollowTheState(t *testing.T) {
 	ts := openStudies(t, emaAndRSI, nil)
-	if got, want := studyNames(ts.chart), []string{"EMA 21 close@0", "RSI 14 close 14@1"}; !slices.Equal(got, want) {
+	if got, want := studyNames(ts.chart), []string{"EMA 21 close@0", "RSI 14 close@1"}; !slices.Equal(got, want) {
 		t.Fatalf("studies %v, want %v", got, want)
 	}
 	ema := studyByID(t, ts.chart, "e1")
@@ -1092,13 +1092,13 @@ func TestCustomIndicatorColours(t *testing.T) {
 }
 
 // The legend's inputs have the source, and an oscillator's values 2 decimals, as on TradingView (Ruling
-// 1b-AD): "EMA 21 close", "RSI 14 close 14".
+// 1b-AD): "EMA 21 close", "RSI 14 close" (49.2).
 func TestStudiesHaveTradingViewsArgsAndPrecision(t *testing.T) {
 	ts := openStudies(t, emaAndRSI, nil)
 	for uid, want := range map[string]struct {
 		args      string
 		precision int
-	}{"e1": {"21 close", 0}, "r1": {"14 close 14", 2}} {
+	}{"e1": {"21 close", 0}, "r1": {"14 close", 2}} {
 		s := studyByID(t, ts.chart, uid)
 		if s.Args != want.args || s.Precision != want.precision {
 			t.Errorf("%s: %q with precision %d, want %q and %d", s.Name, s.Args, s.Precision, want.args, want.precision)

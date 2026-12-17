@@ -463,7 +463,7 @@ func TestSourceListsOtherIndicators(t *testing.T) {
 		t.Errorf("after Ok the EMA's params are %v", p)
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "21 on RSI 14 close 14" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "21 on RSI 14 close" {
 		t.Errorf("the EMA's label is %q", got)
 	}
 	// The RSI's own dialog offers neither the EMA built on it nor the SMA built on that.

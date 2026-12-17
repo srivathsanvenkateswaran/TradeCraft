@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/desktop/indicators"
 
 	"gioui.org/io/key"
 
@@ -122,8 +123,8 @@ func TestPickerListsEveryIndicator(t *testing.T) {
 		t.Errorf("the dialog lists %d indicators of %d", len(seen), len(all))
 	}
 	for _, d := range all {
-		if seen[d.Name] != 1 {
-			t.Errorf("%s is listed %d times", d.Name, seen[d.Name])
+		if name := indicators.Title(d); seen[name] != 1 {
+			t.Errorf("%s is listed %d times", name, seen[name])
 		}
 	}
 	// With a text that all of them have, they are all in one list.
@@ -159,15 +160,15 @@ func TestPickerCategories(t *testing.T) {
 	if !slices.IsSortedFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
 		t.Errorf("the indicators aren't in the order of their names: %v", names)
 	}
-	if len(names) != len(ta.All())-4 || names[0] != "Accumulation/Distribution" {
+	if len(names) != len(ta.All())-4 || names[0] != "Accumulation/distribution" {
 		t.Errorf("Technicals, Indicators has %d rows, the first %q", len(names), names[0])
 	}
-	for _, not := range []string{"Session Volume Profile (SVP)", "Candlestick Patterns", customX.Name} {
+	for _, not := range []string{"Session volume profile (SVP)", "Candlestick patterns", customX.Name} {
 		if slices.Contains(names, not) {
 			t.Errorf("%s is under Indicators", not)
 		}
 	}
-	if !slices.Contains(names, "Williams Fractals") || !slices.Contains(names, "Markov Regime (bull, bear, sideways)") {
+	if !slices.Contains(names, "Williams fractal") || !slices.Contains(names, "Markov regime (bull, bear, sideways)") {
 		t.Error("Williams Fractals and the Markov regime aren't under Indicators")
 	}
 	if _, ok := ts.w.Find("SCRIPT NAME"); !ok {
@@ -177,13 +178,13 @@ func TestPickerCategories(t *testing.T) {
 	press(t, ts.w, "Profiles")
 	ts.w.Frame()
 	names, _ = ts.pickerNames()
-	if want := []string{"Session Volume Profile (SVP)", "Volume Profile, fixed range / anchored (FRVP)", "Volume Profile, visible range (VPVR)"}; !slices.Equal(names, want) {
+	if want := []string{"Session volume profile (SVP)", "Volume profile, fixed range / anchored (FRVP)", "Volume profile, visible range (VPVR)"}; !slices.Equal(names, want) {
 		t.Errorf("Profiles has %v", names)
 	}
 	press(t, ts.w, "Patterns")
 	ts.w.Frame()
 	names, heads = ts.pickerNames()
-	if !slices.Equal(names, []string{"Candlestick Patterns"}) || !slices.Equal(heads, []string{"CANDLESTICK PATTERNS"}) {
+	if !slices.Equal(names, []string{"Candlestick patterns"}) || !slices.Equal(heads, []string{"CANDLESTICK PATTERNS"}) {
 		t.Errorf("Patterns has %v under %v", names, heads)
 	}
 	press(t, ts.w, "My scripts")
@@ -231,7 +232,7 @@ func TestPickerMatch(t *testing.T) {
 		want               int
 	}{
 		{"MACD", "macd", "Momentum", "ma", 0},
-		{"Moving Average Ribbon", "ribbon", "Moving averages", "ma", 0},
+		{"Moving average ribbon", "ribbon", "Moving averages", "ma", 0},
 		{"Hull Moving Average (HMA)", "hma", "Moving averages", "ma", 1},
 		{"Chande Momentum Oscillator", "cmo", "Momentum", "mo", 1},
 		{"Ultimate Oscillator", "uo", "Momentum", "ma", 2},
@@ -262,7 +263,7 @@ func TestPickerFilter(t *testing.T) {
 	names = names[:len(names)-1]
 	byName := map[string]ta.Def{}
 	for _, d := range ta.All() {
-		byName[d.Name] = d
+		byName[indicators.Title(d)] = d
 	}
 	for _, n := range names {
 		d := byName[n]
@@ -272,7 +273,7 @@ func TestPickerFilter(t *testing.T) {
 	}
 	// The names that start with the text, by their letters or by their words' first letters, come before
 	// those that have it later.
-	if !slices.Equal(names[:3], []string{"Relative Strength Index (RSI)", "RSI Candle Colours", "Connors RSI"}) {
+	if !slices.Equal(names[:3], []string{"Relative strength index", "RSI candle colours", "Connors RSI"}) {
 		t.Errorf("the first rows are %v", names[:3])
 	}
 	// The chips are gone, and no collection is the one on screen.
@@ -292,7 +293,7 @@ func TestPickerFilter(t *testing.T) {
 	ts.w.Type("vol")
 	ts.w.Frame()
 	names, _ = ts.pickerNames()
-	if !slices.Contains(names, "Net Volume") || !slices.Contains(names, "Volatility Stop") {
+	if !slices.Contains(names, "Net volume") || !slices.Contains(names, "Volatility stop") {
 		t.Errorf("\"vol\" lists %v", names)
 	}
 	for _, n := range names {
@@ -317,7 +318,7 @@ func TestPickerAdds(t *testing.T) {
 	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
 	ts.w.Type("relative s")
 	ts.w.Frame()
-	ts.clickText(t, "Relative Strength Index (RSI)")
+	ts.clickText(t, "Relative strength index")
 	if got := stateIDs(t, ts); !slices.Equal(got, []string{"rsi"}) {
 		t.Fatalf("after a click on the RSI's row the state has %v", got)
 	}
@@ -336,7 +337,7 @@ func TestPickerAdds(t *testing.T) {
 	if !ts.typing() {
 		t.Error("after the click the field doesn't have the keyboard")
 	}
-	ts.clickText(t, "Relative Strength Index (RSI)")
+	ts.clickText(t, "Relative strength index")
 	if got := stateIDs(t, ts); !slices.Equal(got, []string{"rsi", "rsi"}) {
 		t.Errorf("after a second click the state has %v", got)
 	}
@@ -369,7 +370,7 @@ func TestPickerKeys(t *testing.T) {
 	}
 	ts.w.Press(key.NameReturn, 0)
 	got := stateIDs(t, ts)
-	if len(got) != 1 || ts.studies.defs[got[0]].Name != names[2] {
+	if len(got) != 1 || indicators.Title(ts.studies.defs[got[0]]) != names[2] {
 		t.Errorf("Enter on %q added %v", names[2], got)
 	}
 	if !ts.pickerOpen() {
@@ -535,7 +536,7 @@ func TestPickerSizes(t *testing.T) {
 		}
 		near("PERSONAL", title("PERSONAL").Min, image.Pt(252, 204))
 		near("SCRIPT NAME", title("SCRIPT NAME").Min, image.Pt(490, 249))
-		first := title("Accumulation/Distribution")
+		first := title("Accumulation/distribution")
 		near("the first row's name", image.Pt(first.Min.X, (first.Min.Y+first.Max.Y)/2), image.Pt(490, 273+16))
 		second := title("Anchored VWAP")
 		if second.Min.Y-first.Min.Y != 32*scale {
@@ -545,7 +546,8 @@ func TestPickerSizes(t *testing.T) {
 		ts.w.Type("ma")
 		ts.w.Frame()
 		near("TECHNICALS", title("TECHNICALS").Min, image.Pt(490, 205))
-		near("the first match", image.Pt(title("MA Cross").Min.X, (title("MA Cross").Min.Y+title("MA Cross").Max.Y)/2), image.Pt(490, 229+16))
+		match := title("Markov regime (bull, bear, sideways)")
+		near("the first match", image.Pt(match.Min.X, (match.Min.Y+match.Max.Y)/2), image.Pt(490, 229+16))
 
 		// 600 × 800: the card is 10 from the window's sides, and the column has only its icons.
 		small := openPicker(t, image.Pt(600, 800), float32(scale), func() []ta.Def { return all })
@@ -557,7 +559,7 @@ func TestPickerSizes(t *testing.T) {
 			t.Errorf("%d×: the narrow column has its titles", scale)
 		}
 		near("SCRIPT NAME at 600", title("SCRIPT NAME").Min, image.Pt(130, 249))
-		near("the first row's name at 600", image.Pt(title("Accumulation/Distribution").Min.X, 0), image.Pt(128, 0))
+		near("the first row's name at 600", image.Pt(title("Accumulation/distribution").Min.X, 0), image.Pt(128, 0))
 		if r := button(t, ts.w, "Profiles"); r.Min.Y != 205*scale {
 			t.Errorf("%d×: the Profiles chip at 600 is at %v", scale, r)
 		}
@@ -921,5 +923,21 @@ func TestAFailedListIsAskedForOnce(t *testing.T) {
 	<-done
 	if n := g.calls.Load(); n != 1 {
 		t.Errorf("Data.Indicators was asked %d times, want once", n)
+	}
+}
+
+// A text that fits the library's own name of an indicator still finds it, whatever the dialog lists it as:
+// the abbreviations and the names from before TradingView's.
+func TestPickerFindsTheOldNames(t *testing.T) {
+	for text, want := range map[string]string{
+		"rma": "Smoothed moving average", "%r": "Williams percent range", "ma cross": "Moving average crossover",
+		"zig zag": "Zigzag", "elder ray": "Bull bear power", "rsi": "Relative strength index", "macd": "Moving average convergence divergence",
+	} {
+		ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+		ts.w.Type(text)
+		ts.w.Frame()
+		if names, _ := ts.pickerNames(); !slices.Contains(names, want) {
+			t.Errorf("%q lists %q, want %q among them", text, names, want)
+		}
 	}
 }

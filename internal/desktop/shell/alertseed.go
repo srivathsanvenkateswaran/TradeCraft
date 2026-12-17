@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/state"
 )
 
@@ -175,7 +176,9 @@ func (s *Shell) seedFromStudy(sl *slot, uid string) alertSeed {
 		return sd
 	}
 	sd.Study = uid
-	sd.Left, sd.Indicators = studyOperand(ind, def.Outputs[0].Key)
+	// The first plot as the chart shows them, which is tradingview.com's: an alert on Bollinger Bands starts
+	// on Basis (49.11).
+	sd.Left, sd.Indicators = studyOperand(ind, indicators.Shown(def).Outputs[0].Key)
 	sd.Right = json.RawMessage(`"close"`)
 	return sd
 }
