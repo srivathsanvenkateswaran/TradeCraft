@@ -4007,3 +4007,146 @@ TradeCraft ran on a scratch folder with no key (Yahoo, Nasdaq, Binance) and was 
 Changed to the measured values: the bottom bar's dividends and session buttons and their menus, and the two shades (48.2); Sell and Buy under the pointer, an event's card, the flags' colours and order as a row of discs, the row "Flag/Unflag X" (48.3); the screener's amounts, the dark heatmap's colours, the line under News Flow's and the economic calendar's rows, and the economic row's figures (48.4). Changed because the number was wrong: 48.5's five fixes.
 
 Still different, with the reason: the row menu has no icons before its labels and no Add note; the Dividends menu's title is the kit's header (small capitals) and its second lines are one line each; the event card has no icon before its title, no Earnings call, no Standardized EPS, no Payment date and no "See all" button (TradingView's art, and figures no keyless source has); the Calendars panel's content starts 20 after the panel's edge, not 36, and has a Filters button with words where tradingview.com has a mark with a count; the legend's volume, the screener's and the cards' amounts have a plain space before the letter where tradingview.com has U+202F (the details' volume has it; the legend's is in every chart's golden image, so it is a change of its own); the Session menu has no 23 or 24 hours; everything in 48.1.
+
+## 49. Beside TradingView, signed in (2026-12-17, 10:15–10:45 UTC, tradingview.com, Basic plan, dark theme)
+
+Chrome through Playwright's library, headless, 1280 × 800, pixel ratio 1, on the profile kept for these passes, now signed in (`is-authenticated is-not-pro`). The account's own chart page was opened with `?symbol=…&interval=1D`; everything added to it was taken off again and nothing was saved. Every request to TradingView other than GET was stopped in the browser except the screener's reads (`scanner…/scan`) and `check_language`, so `savesettings`, layout saves, alert writes and the alerts' `get_offline_fires` never reached the account. US markets were shut (AAPL in pre-market), so AAPL's last bar, 16 Dec, was finished. TradeCraft ran from `main` (bd8ed8b7) as `tradecraft-server` on port 3949 with a scratch HOME, XDG folders, TMPDIR, `TC_KEY_STORE=file` and no keys (Nasdaq, Yahoo, Binance), and was read through its API, through `internal/ta`, `internal/backtest` and the shell's `adjust` on those bars, and in its page at `/app`. **CSS** is `getBoundingClientRect` and `getComputedStyle`; **px** a screenshot's pixel; **beh** a click.
+
+### 49.1 What could and couldn't be looked at
+
+Looked at: the Data Window with RSI, MACD, Bollinger, EMA, SMA and VWAP on NASDAQ:AAPL and BINANCE:BTCUSDT, 1D (the Basic plan holds two indicators on a chart, Volume counted, so they went on two at a time); a built-in strategy and the Strategy Tester; Adjusted for dividends; the financials pages; the Create alert dialog with its menus and its Message and Notifications views, opened and cancelled; the Alerts panel; the Trade button's broker picker and the Paper Trading card.
+
+Not seen, and why: an alert's row in the Alerts panel, the log's rows, an alert line on the chart and a toast. The account has no alerts, and making one would change it. The order ticket, the Positions, Orders and History panels, and order and position lines: the account isn't connected to Paper Trading, and the card's **Connect** button would open a paper account on it. A custom testing period in the Strategy Tester: "Deep Backtesting" is a paid plan's. So sections 39 and 41 keep their proposals (P) for those parts.
+
+### 49.2 Indicator values in the Data Window (CSS)
+
+Read in the Data Window bar by bar. TradeCraft's are `internal/ta` on its own bars, the same code its chart runs. Its page's Data Window showed the same figures for BTCUSDT on 16 Dec (px). Inputs: RSI 14 with its RSI-based MA (SMA 14), MACD 12/26/9, Bollinger 20/2, EMA 20, SMA 50 and VWAP anchored to the session. TradingView's EMA and SMA open at 9 and were set to 20 and 50.
+
+| NASDAQ:AAPL 1D | tradingview.com | TradeCraft |
+|---|---|---|
+| 16 Dec: RSI, RSI-based MA | 32.41, 47.09 | 32.4088, 47.0912 |
+| 16 Dec: MACD, Signal line, Histogram | −3.86, −0.7145, −3.15 | −3.8640, −0.7145, −3.1495 |
+| 16 Dec: Bollinger Basis, Upper, Lower | 346.66, 364.41, 328.90 | 346.6565, 364.4147, 328.8983 |
+| 16 Dec: EMA 20, SMA 50, VWAP | 343.34, 345.70, 326.09 | 343.3405, 345.7043, 326.0900 |
+| 15 Dec: RSI, MA; MACD, signal, hist; BB; EMA, SMA, VWAP | 33.09, 48.91; −2.78, 0.0729, −2.85; 347.92, 363.21, 332.63; 345.11, 345.85, 329.56 | the same to the last digit shown |
+| 14, 11 and 10 Dec, every value above | e.g. 10 Dec: 42.82, 52.18; 0.6454, 1.75, −1.11; 351.17, 359.79, 342.55; 349.47, 345.80, 344.69 | the same to the last digit shown |
+
+| BINANCE:BTCUSDT 1D | tradingview.com | TradeCraft |
+|---|---|---|
+| 16 Dec: RSI, MA | 27.17, 25.58 | 27.1728, 25.5761 |
+| 16 Dec: MACD, Signal line, Histogram | −5,027.63, −5,203.64, 176.01 | −5027.6348, −5203.6399, 176.0050 |
+| 16 Dec: Basis, Upper, Lower | 50,689.87, 63,039.17, 38,340.58 | 50689.8745, 63039.1667, 38340.5823 |
+| 16 Dec: EMA 20, SMA 50, VWAP | 50,510.56, 62,275.58, 43,928.34 | 50510.5627, 62275.5788, 43928.3400 |
+| 15, 14, 13 and 12 Dec, every value | e.g. 12 Dec: 32.06, 25.29; −5,347.77, −5,403.09, 55.32; 53,712.49, 66,746.89, 40,678.09; 53,089.52, 65,083.91, 47,618.39 | the same to the last digit shown |
+
+On daily bars VWAP anchored to the session is each bar's (high + low + close) / 3 on both sides. The bars under all of these agree: AAPL's 16 Dec is 326.58, 328.50, 323.20, 326.57 and 55.22 M on both.
+
+How the Data Window writes them (CSS and px, TradingView first):
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| The symbol's head | "AAPL · 1D · NASDAQ"; under its rows Open … Change, then **Vol** and **Last day change** | "BTCUSDT · D · BINANCE"; no Vol or Last day change row under Change (Volume is the Vol study's) |
+| A study's head | the short name and its inputs in brackets: "RSI (14, close)", "MACD (close, 12, 26, 9)", "BB (20, SMA, close, 2)", "EMA (20, close)", "SMA (50, close)", "VWAP (Session)" | the legend's words: "RSI 14 close 14", "MACD 12 26 9 close", "Bollinger Bands 20 close 2" |
+| Bollinger's rows | Basis, Upper, Lower | Upper, Basis, Lower |
+| MACD's rows | Histogram, MACD, Signal line | Histogram, MACD, Signal |
+| SMA's row | MA | not looked at on the page |
+| VWAP's rows | VWAP, Upper Band #1, Lower Band #1 (the bands on, at 1 × stdev, equal to VWAP on a daily bar) | VWAP only |
+| The legend | "BB 20 SMA close 2", "RSI 14 close", "MACD close 12 26 9", "Vol" | "Bollinger Bands 20 close 2", "RSI 14 close 14", "MACD 12 26 9 close", "Vol · BTC" |
+| The Indicators dialog's names | sentence case: "Relative strength index", "Moving average convergence divergence", "Exponential moving average", "Simple moving average", "Volume-weighted average price", "Bollinger Bands" | "Relative Strength Index (RSI)", "MACD", … |
+
+### 49.3 The Strategy Tester (CSS, px, beh)
+
+The strategy is TradingView's built-in "RSI strategy" (legend "RSI str 14 30 70"): a long entry `RsiLE` when RSI 14 crosses up through 30 and a short entry `RsiSE` when it crosses down through 70, each reversing the other, as market orders at the next bar's open. TradeCraft ran the same rules through `internal/backtest` (`entryLong` RSI `crossesAbove` 30, `entryShort` `crossesBelow` 70), with no slippage and no spread, on its 2,513 daily bars from 16 Dec 2016.
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| Properties' defaults | Initial capital 100,000 USD; Default order size 100 % of equity (also Quantity, USD); Pyramiding 1; Bar detalization "Default (4 ticks per bar)"; Script execution "On bar close"; Commission 0 Percent; Long and Short leverage 1x; Slippage 0 ticks; Limit order execution "Requested price"; Order execution delay "One tick" | 10,000; 100 %; fee 0.1 % a side; slippage 0.05 % a side; spread 0 |
+| The settings dialog | 469.5 × 760 at 406, 20: the title, a pin ("Dock to right"), ×; tabs Inputs, Properties, Style, Visibility; Inputs here Length, Oversold, Overbought; Style: Trades on chart, Signal labels, Quantity, "INPUT VALUES", Inputs in status line; the foot Defaults, Cancel, Ok | 840 wide, tabs Inputs, Properties, Style (38) |
+| History tested | the whole chart, "Dec 12, 1980 — Dec 16, 2026"; "Custom date range" opens the Deep Backtesting upgrade card | the bars the chart has: Nasdaq's ten years |
+| The default run on AAPL 1D | Total PnL −99,969.95 USD (−99.97 %), Max drawdown 203,024.63 USD (99.99 %), Profitable trades 10.28 % (22/214), Profit factor 0.62, Margin calls 174; equity 30.05 | not comparable: other capital, costs and history |
+| The same run with 10,000 USD, 1 share an order, 0.1 % commission | Total PnL −98.18 USD (−0.98 %); Max drawdown 155.15 USD (1.55 %); 41/73 profitable (56.16 %); Profit factor 0.635; 74 trades, the last still open | trades from 13 Jan 2017 only (history), each on the same dates at the same prices as TradingView's 54 to 74 |
+| A closed long's P&L % | #73 Jan 14 → Jun 2: +18.25 %; #71 +1.25 %; #69 +3.63 %; #67 +4.79 %; #65 +3.66 %; #63 +11.50 % | +18.25, +1.25, +3.63, +4.79, +3.66, +11.50: the same |
+| A closed short's P&L % | #72 −14.01 %, #70 −17.88 %, #66 −20.27 %, #62 −49.20 %, #60 −24.27 %, #56 +3.14 %, #54 −37.10 % | −13.98, −17.84, −20.23, −49.10, −24.22, +3.15, −37.05: **differs** (below) |
+| The open position at the end | #74 short from 2 Jun at 307.46, status **OPEN**, −19.74 USD (−6.42 %), not in Total trades or Profitable trades; Total PnL is net profit plus the open P&L | closed at the last close as a trade "End of data", counted in Total trades, Percent profitable and the averages |
+| A trade's signal names | the order ids, RsiLE and RsiSE | "Long entry" or "Short entry" for the first, then "Reverse" for every entry and exit after it |
+
+TradeCraft's short trades differ because it charges a short's exit commission on `qty × (2 × entry − exit)` (`closePos` in `internal/backtest/backtest.go`), where TradingView charges it on what the exit trades, `qty × exit`. On #70 (short at 190.98, covered at 224.74) TradingView's commission is 0.19 + 0.22 = 0.42 a share and its P&L −34.18; TradeCraft's is 0.19 + 0.16 and −34.11. So the exit's commission differs by 0.1 % of twice the price move: TradeCraft charges less than TradingView on a short that loses and more on one that gains. TradingView's P&L % is the P&L over the entry's value with its commission: −34.18 / 191.17 = −17.88 %.
+
+The report's layout (CSS, px):
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| Its head | a two-icon switch (report / list of trades), the testing period "Dec 12, 1980 — Dec 16, 2026" ▾, the capital "10 K USD" ▾, "Default detalization" ▾, the settings' button and an Add alert button; no tabs | the strategy's menu, a gear, the range, Buy & hold, Export, Check with PTQ; tabs Metrics, Performance analysis, Trades analysis, List of trades, Quant checks (38) |
+| The chart | Equity, Cumulative PnL and Drawdown as pills (14px/18px 500), "$" and "%", a full-screen button; the legend's rows "Equity 9,901.19" and "Margin calls" 13px/18px #b8b8b8; trade-count discs under the curve | the equity as an area with buy & hold as a grey line |
+| The cards | 200 × 90 with 12 between, radius 8: **Total PnL** "−98.18 USD −0.98 %", **Max drawdown** "155.15 USD 1.55 %", **Profitable trades** "56.16 % 41/73", **Profit factor** "0.635", and a › for more; the name 14px/18px #b8b8b8, the figure 16px/24px 500, a loss #f7525f | tiles 148 × 62: Net profit, Max drawdown, Total trades, Percent profitable, Profit factor, Sharpe ratio, Sortino ratio, Buy & hold return, CAGR, Avg trade, Time in market |
+| All metrics | a table All, Long, Short: Total PnL, Net profit, Max drawdown, Win rate, Profit factor, Total trades, Commission, Annualized return (CAGR), Average holding time ("226D 6h"), Average win, Average loss; "Add metric" | the Performance analysis tab's table |
+| Below it, on one page | Performance analysis (Breakdown, Periodical, Benchmarking, Margin usage, Growth and decline, More: Gross profit, Gross loss, Profit factor, Commission load, Profits and losses by signals and by side); Trades analysis (Distribution, Streaks, Time patterns, Excursions, More: Expectancy, Outliers PnL, Largest profit and loss, Returns distribution All/Long/Short, Win rate with Winning, Losing and Breakevens, Avg profit, Avg loss) | separate tabs |
+| The list of trades | columns Trade number (with ↗ for a long and ↘ for a short), Status (a WIN, LOSS or OPEN badge), Entry date, Exit date ("Jun 2" for this year, "Aug 12, 2025" before), Size (the quantity over the entry's value, "1 / 307.46 USD"), Total PnL, Total PnL, % and a column picker; rows 62 high; newest first; a row's › opens its orders: Side, Date, Signal, Quantity | Trade #, Type, Date and time, Signal, Price, Qty, Net P&L, Bars; two lines of 28 for each trade |
+
+### 49.4 Adjusted for dividends and the financials (CSS)
+
+ADJ on: the bottom bar's TRD opens the Dividends menu, and "Adjusted for dividends" turns it to ADJ for a signed-in account (a visitor gets the upgrade card, 48.1). TradeCraft's figures are the shell's `adjust` on its bars and `/api/chart-dividends`.
+
+| AAPL 1D, ADJ on | tradingview.com | TradeCraft |
+|---|---|---|
+| 16 Dec 2026 | 326.58, 328.50, 323.20, 326.57 | the same (no dividend after it) |
+| 12 Nov 2026, the last ex-date | 357.81, 359.37, 354.41, 354.88 | 357.8100, 359.3684, 354.4100, 354.8800 |
+| 11 Nov 2026 | 349.28, 355.64, 349.06, 355.36 | 349.2796, 355.6398, 349.0598, 355.3600 |
+| 10 and 7 Aug 2026 | 306.60, 308.03, 304.38, 308.03; 310.95, 314.30, 310.24, 312.82 | 306.5970, 308.0260, 304.3787, 308.0260; 310.9454, 314.2999, 310.2365, 312.8223 |
+| 2 Jan 2024 | 184.76, 186.03, 181.53, 183.26 | 184.7554, 186.0289, 181.5322, 183.2648 |
+| 28 and 31 Aug 2020 | 122.03, 122.45, 120.64, 120.86; 123.55, 126.86, 122.02, 124.96 | 122.0308, 122.4472, 120.6411, 120.8638; 123.5487, 126.8607, 122.0187, 124.9626 |
+| 16 Dec 2016 | 26.75, 26.76, 26.56, 26.64 | 26.7514, 26.7583, 26.5619, 26.6366 |
+
+The financials (`/symbols/NASDAQ-AAPL/financials-…/?statements-period=FY`; TradeCraft's `/api/financials/v2?period=annual`, Nasdaq's):
+
+| AAPL, fiscal years to Sep 2026, 2025, 2024, 2023 | tradingview.com | TradeCraft |
+|---|---|---|
+| Total revenue | 478.83 B, 416.16 B, 391.04 B, 383.29 B | 478,834, 416,161, 391,035, 383,285 M |
+| Cost of goods sold, Gross profit, Operating income | −245.23 B, 233.60 B, 158.06 B (2026) | 245,232, 233,602, 158,063 M |
+| Non-operating income, Pretax income, Taxes, Net income | 1.17 B, 159.24 B, −27.06 B, 132.18 B (2026); net income 112.01 B, 93.74 B, 97.00 B before | the same ("Add'l income/expense items", "Earnings Before Tax", "Income Tax", "Net Income") |
+| EBIT | 158.06 B (operating income) | "Earnings Before Interest and Tax" 159,237 M: Nasdaq's figure, which is pretax income |
+| EPS, shares, EBITDA | basic EPS 9.01, diluted 8.98 (TTM 8.97); diluted shares 14.72 B; EBITDA 171.49 B | no rows |
+| Total assets, liabilities, equity | 404.55 B, 292.45 B, 112.09 B (2026), and the years before | the same |
+| Cash from operating, investing, financing | 145.10 B, −17.28 B, −127.45 B (2026), and the years before | the same |
+| Free cash flow, Total debt, Net debt | 136.06 B; 85.76 B; 29.04 B | no rows (capex −9,041 M is there) |
+| Layout | years oldest to newest from left to right with TTM last, 96 apart; 2007 to 2021 behind "Locked" on Basic; rows 56 high with the change in % under the figure (13px, #089981 up); names and figures 14px/18px #b8b8b8; amounts "478.83 B" | newest first, four years, rows of 32 (45) |
+
+### 49.5 Alerts (CSS, px, beh)
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| The header's Alert | opens a popover 328 wide under the button: "AI alerts" with a BETA tag, "Create manually ›", three suggestions ("RSI crosses 30", "Price crosses SMA", "Price drops 3% in a day") and a field "Alert me when…"; "Create manually" opens the dialog | opens the dialog |
+| The dialog | 480 wide at 400 (content from 420 to 860, 20 in), 472 high for a price alert, no scrim; the title "Create alert on" 20px/28px 600 with the symbol's logo, "AAPL" 16px/24px 600 and a ▾; a button for watchlist alerts and ×; no tabs | 460 wide; tabs Settings and Notifications |
+| Its rows | the names in a column of 132, 14px; Condition: the left side (Price, Vol, the chart's studies), the operator with its icon, then "Value" and a number field, each 34 high with 8 between; "+ Add condition" (#5b9cf6) with a help mark; a line; then rows of 30: Trigger "Once only ▾", Expiration "January 16, 2027 at 16:07 ▾", Message "AAPL Crossing 326.57 ›", Notifications "App, Toasts ›" | label column 112; rows Condition, Trigger, Expiration, Alert name, Message |
+| What it starts with | the last price (326.57), Crossing, Once only, an expiry 30 days on at the current minute | Crossing, the price, Only Once, Open-ended alert |
+| The operators | Crossing, Crossing Up, Crossing Down, then "Show more": Greater Than, Less Than, Entering Channel, Exiting Channel, Inside Channel, Outside Channel, Moving Up, Moving Down, Moving Up %, Moving Down % | the same order, all shown |
+| Trigger | "Once only" (Triggers once when condition is met) and "Every time" (Triggers once per minute while condition remains met), each with that second line | "Only Once", "Every Time" for a price; Once Per Bar and Once Per Bar Close for an interval's alert |
+| Expiration | Open-ended ("Won't expire"), End of trading session, End of next trading session, 1 week, 1 month, Custom date, each with its date at the right | Open-ended alert, On a date |
+| Message | a view of its own, "Edit message" with ‹: Alert name (a field), Message (a box 200 high), "Add placeholder", Cancel and Apply | Alert name and Message rows in Settings |
+| Notifications | a view of its own: Notify in app, Show toast notification, Send email, Webhook URL, Play sound, Send plain text, each a checkbox with a grey line under it; Notification schedule "24/7"; app and toast on at first | Notify in app, Show toast notification, Play sound, Webhook URL, Send plain text; no email, no schedule |
+| The Alerts panel, empty | Alerts and Log as a segmented control; +, search, sort, ⋯; a picture, "Alerts notify you instantly when your conditions are met. Create one to get started." 16px/24px #b8b8b8 centred in 260, and a white button "Create alert" | "Alerts tell you the moment a price, an indicator or a drawing does what you are waiting for." |
+
+### 49.6 Paper trading (CSS, px)
+
+| Part | tradingview.com | TradeCraft |
+|---|---|---|
+| The Trade button | a dialog 996 wide: "Practice risk-free" with two cards (Paper Trading, "Brokerage simulator by TradingView"; Replay Trading, "Simulator on historical data"), then "Trade with your broker" with a search and cards of brokers with their ratings, "Show all brokers", "Need a broker?" | opens the Trading panel on Paper Trading (41) |
+| Paper Trading's card | a dialog 480 wide: the logo, "Paper Trading", a white Connect button 48 high, two paragraphs, "Cannot connect to broker? Let us know." | none |
+
+The rest of paper trading wasn't seen (49.1).
+
+### 49.7 What differs, the money first
+
+1. **A short trade's commission** (49.3): TradeCraft's backtest charges the exit's commission on `qty × (2 × entry − exit)` and TradingView on `qty × exit`. Each short's P&L is off by 0.1 % of twice the move; on #62 it is −49.10 % against −49.20 %. Paper trading's engine wasn't compared.
+2. **A position still open at the end** (49.3): TradeCraft closes it as a trade at the last close, which counts in Total trades, Percent profitable, the averages and the trade list. TradingView keeps it OPEN, leaves it out of those, and adds its open P&L to Total PnL only.
+3. **The history a strategy runs on** (49.3): on AAPL 1D TradingView tests from 1980 and TradeCraft from Dec 2016, Nasdaq's ten years. The same strategy reads −0.98 % with 73 closed trades there and starts with a 2017 trade here. Every trade both have is the same.
+4. **The tester's defaults** (49.3): 100,000 USD, no commission and no slippage there; 10,000, 0.1 % and 0.05 % here. A strategy left on its defaults shows other money on each side.
+5. **EBIT** (49.4): TradeCraft's "Earnings Before Interest and Tax" is Nasdaq's 159.24 B, which is pretax income; TradingView's EBIT is 158.06 B, operating income. EPS, EBITDA, free cash flow and debt aren't there.
+6. **Signals in the trade list** (49.3): "Reverse" where TradingView names the order (RsiLE, RsiSE).
+7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL.
+8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names.
+9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
+10. **The financials' layout** (49.4): years newest first in rows of 32, where TradingView has oldest first with TTM, rows of 56 and the year's change under each figure.
+11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
+
+The same on both sides: every indicator value read (49.2), every bar adjusted for dividends (49.4), the income statement's, balance sheet's and cash flow's figures where both have the row (49.4), the alert operators' order (49.5), and every trade's dates and prices in 49.3.
