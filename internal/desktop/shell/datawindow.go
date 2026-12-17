@@ -1,8 +1,12 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"image/color"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,33 +15,43 @@ import (
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/series"
 )
 
-// The data window is the page's second tab (measurements 32.3): the date of a bar, and under a head for
-// each source what the legend shows at that bar (Chart.ValuesAt): the symbol's prices, change and volume, a
-// compare's value, the volume's, each study's outputs, the price pane's before an indicator pane's. The bar
-// is the one under the active chart's crosshair, which a synced crosshair stands in for while the pointer is
-// on another chart of the layout, and the last bar when there is neither, in a replay the bar at the cut.
+// The data window is the page's second tab (measurements 32.3 and 49.10): the date of a bar, and under a head
+// for each source what the legend shows at that bar (Chart.ValuesAt): the symbol's prices, change, volume and
+// the day's change, a compare's value, the volume's, each study's outputs, the price pane's before an
+// indicator pane's. The bar is the one under the active chart's crosshair, which a synced crosshair stands in
+// for while the pointer is on another chart of the layout, and the last bar when there is neither, in a
+// replay the bar at the cut.
 //
-// Reading the values builds nothing of the chart: they are the legend's own texts.
+// Reading the values builds nothing of the chart: they are the legend's own texts, the bar's volume and the
+// quote the title has.
 //
-// What TradingView has and this doesn't: "Last day change", which needs the day's bars beside the chart's,
-// and a head's Hide data button.
+// What TradingView has and this doesn't: a head's Hide data button.
 
 // dataWindowKeys opens the data window: ⌥D (measurements 12, 32.15).
 var dataWindowKeys = kit.Shortcut{Mods: key.ModAlt, Key: "D"}
 
-// The window's lengths in dp (32.3): rows 26 apart with 14 sp text, a source's head 38 high, the names 16
-// in and the values ending 16 before the right edge. The head's icon and its gap are the tree's.
+// The window's lengths in dp, tradingview.com's signed in (49.10): the date's row 30 high and the others 26,
+// with 14 sp text in their middle; 10 under the last row of a part; then a line of 1 from edge to edge and a
+// source's head, 49 with the line, whose icon (in a box of 28) and title have their middle 26 under the
+// line. The names are 16 in and the title 52, and the values end 16 before the right edge.
 const (
-	dataWinXRow  = 26
-	dataWinXHead = 38
-	dataWinXPad  = 16
-	dataWinXIcon = 18
-	dataWinXGap  = 8 // between a head's icon and its title, and between a name and its value (P)
+	dataWinXRow     = 26
+	dataWinXDate    = 30
+	dataWinXEnd     = 10 // under a part's last row
+	dataWinXHead    = 49
+	dataWinXHeadMid = 26 // from the line to the middle of the title
+	dataWinXPad     = 16
+	dataWinXIconBox = 28
+	dataWinXIcon    = 18
+	dataWinXTitle   = 52
+	dataWinXGap     = 8 // between a name and its value (P)
 )
 
 // windowRow is a row of the window: a source's head, or a name and its value.
@@ -46,6 +60,8 @@ type windowRow struct {
 	name, value string
 	col         color.NRGBA // the value's
 	icon        *icons.Icon // a head's
+	// date is the window's first row, which is higher, and last a row that ends a part, with room under it.
+	date, last bool
 }
 
 // dataWindow is the data window's state.
@@ -90,14 +106,64 @@ func dataBar(c *chart.Chart) (int64, bool) {
 	return c.LastBarTime()
 }
 
-// dataTitle is the series' head: the symbol, the interval and the exchange, as the legend has them (32.3:
-// "AAPL · 1D · NASDAQ").
+// dataTitle is the series' head: the symbol, the interval and the exchange (32.3 and 49.2: "AAPL · 1D ·
+// NASDAQ"). The interval has its number, "1D" where the legend has "D".
 func dataTitle(sym, tf string) string {
-	title := ticker(sym) + " · " + tfLabel(tf)
+	if t, err := series.ParseTf(tf); err == nil {
+		tf = strconv.FormatInt(t.N, 10) + t.Unit
+	}
+	title := ticker(sym) + " · " + tf
 	if exch, _, ok := strings.Cut(sym, ":"); ok && !strings.HasPrefix(sym, "SPREAD:") {
 		title += " · " + exch
 	}
 	return title
+}
+
+// awdBarAt is the chart's bar that opened at t, and its place among the bars.
+func awdBarAt(d *chart.Data, t int64) (int, bool) {
+	i, ok := slices.BinarySearchFunc(d.Bars, t, func(b series.Candle, t int64) int { return cmp.Compare(b.Time, t) })
+	return i, ok
+}
+
+// awdDayChange is the symbol's change on its last trading day, as tradingview.com's "Last day change"
+// (49.2), whatever bar the window shows: the quote's that the title and the watchlist have, and without one
+// on a daily chart the last bar's from the close before it, which is all a replay has. ok is false when
+// neither says.
+func (s *Shell) awdDayChange() (text string, col color.NRGBA, ok bool) {
+	c, th := s.chart, s.th
+	conv := scale.Conv{Fixed: true, Decimals: c.Decimals()}
+	prev, cur := math.NaN(), math.NaN()
+	if !s.replaying(s.slot) {
+		// The quote the title has (quoteForTitle): the watchlist's while the panel has a row of the symbol,
+		// and otherwise the one that is asked for the title.
+		sym := s.shown.Symbol
+		q := s.titleQuote.quotes[sym]
+		if s.watchShown() && slices.Contains(s.watchlist.syms, sym) {
+			q = s.watchlist.quotes[sym]
+		}
+		if q != nil && !math.IsNaN(q.change) && q.price != 0 {
+			prev, cur = q.price-q.change, q.price
+		}
+	}
+	if t, err := series.ParseTf(s.shown.TF); math.IsNaN(prev) && err == nil && t.N == 1 && t.Unit == "D" {
+		d := c.Data()
+		if last, has := c.LastBarTime(); has {
+			if i, found := awdBarAt(d, last); found && i > 0 {
+				prev, cur = d.Bars[i-1].Close, d.Bars[i].Close
+			}
+		}
+	}
+	if text = conv.FormatChange(prev, cur); text == "" {
+		return "", col, false
+	}
+	col = th.Text
+	switch {
+	case cur > prev:
+		col = th.Up
+	case cur < prev:
+		col = th.Down
+	}
+	return text, col, true
 }
 
 // dataRows is the window's rows for the chart the shell works on, at its bar.
@@ -109,14 +175,33 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 	}
 	d := c.Data()
 	shown := time.Unix(at+d.Shift, 0).UTC()
-	rows = append(rows, windowRow{name: "Date", value: shown.Format("Mon 02 Jan '06"), col: s.th.Text})
+	rows = append(rows, windowRow{name: "Date", value: shown.Format("Mon 02 Jan '06"), col: s.th.Text, date: true})
 	if series.IsIntraday(s.shown.TF) {
 		rows = append(rows, windowRow{name: "Time", value: shown.Format("15:04"), col: s.th.Text})
 	}
 	source, first, short := "", true, ""
 	values := c.ValuesAt(at)
+	lib, specs := s.settingsLib(), indicators.SpecsOf(s.shown.Indicators)
+	// The series' part ends with the bar's volume and the day's change, as tradingview.com's (49.2).
+	var barCol color.NRGBA
+	hasVol, ownDone := false, false
+	endOwn := func() {
+		if ownDone {
+			return
+		}
+		ownDone = true
+		if i, found := awdBarAt(d, at); found && !hasVol && d.Bars[i].Volume > 0 {
+			rows = append(rows, windowRow{name: "Vol", value: scale.FormatVolume(d.Bars[i].Volume), col: barCol})
+		}
+		if text, col, ok := s.awdDayChange(); ok {
+			rows = append(rows, windowRow{name: "Last day change", value: text, col: col})
+		}
+	}
 	for i, v := range values {
 		if first || v.Source != source {
+			if !first && source == "" {
+				endOwn()
+			}
 			source, first, short = v.Source, false, ""
 			head := windowRow{head: true}
 			switch {
@@ -129,6 +214,12 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 				for _, st := range c.Studies() {
 					if st.ID == v.Source {
 						head.name, head.icon = strings.TrimSpace(st.Name+" "+st.Args), icons.Indicators
+						// TradingView's form, "RSI (14, close)", for a study of the library.
+						if k := slices.IndexFunc(specs, func(sp indicators.Spec) bool { return sp.UID == st.ID }); k >= 0 {
+							if title := indicators.WindowTitle(lib, specs[k], specs, s.shown.TF); title != "" {
+								head.name = title
+							}
+						}
 						// A study of one plot is named by itself, "EMA", as the export's column is: the plot's own
 						// name is the study's long one. One of several plots that alone has a value here keeps
 						// its own name ("Basis").
@@ -138,6 +229,7 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 					}
 				}
 			}
+			rows[len(rows)-1].last = true
 			rows = append(rows, head)
 		}
 		name := v.Name
@@ -149,8 +241,18 @@ func (s *Shell) dataRows(rows []windowRow) ([]windowRow, int64, bool) {
 		case short != "":
 			name = short
 		}
+		if v.Source == "" {
+			hasVol = hasVol || name == "Vol"
+			if name == "Close" {
+				barCol = v.Color
+			}
+		}
 		rows = append(rows, windowRow{name: name, value: v.Value, col: v.Color})
 	}
+	if source == "" && !first {
+		endOwn()
+	}
+	rows[len(rows)-1].last = true
 	return rows, at, true
 }
 
@@ -186,25 +288,34 @@ func (s *Shell) layoutDataWindow(gtx layout.Context) {
 		r := &dw.rows[i]
 		pad := dp(dataWinXPad)
 		if r.head {
-			h := dp(dataWinXHead)
-			x := pad
+			h, mid := dp(dataWinXHead), dp(dataWinXHeadMid)
+			line := max(1, dp(1))
+			kit.Fill(gtx, image.Rect(0, 0, size.X, line), 0, th.Hover)
 			if r.icon != nil {
-				at := op.Offset(image.Pt(x, (h-dp(dataWinXIcon))/2)).Push(gtx.Ops)
+				in := (dp(dataWinXIconBox) - dp(dataWinXIcon)) / 2
+				at := op.Offset(image.Pt(pad+in, mid-dp(dataWinXIcon)/2)).Push(gtx.Ops)
 				r.icon.Draw(gtx, dataWinXIcon, th.Text)
 				at.Pop()
-				x += dp(dataWinXIcon) + dp(dataWinXGap)
 			}
+			x := dp(dataWinXTitle)
 			lineH := th.Measure(gtx, "", kit.Heavy).Y
-			at := op.Offset(image.Pt(x, (h-lineH)/2)).Push(gtx.Ops)
+			at := op.Offset(image.Pt(x, mid-lineH/2)).Push(gtx.Ops)
 			lgtx := gtx
 			lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-x-pad), lineH)}
 			th.Label(lgtx, r.name, kit.Heavy, th.Text)
 			at.Pop()
 			return layout.Dimensions{Size: image.Pt(size.X, h)}
 		}
-		h := dp(dataWinXRow)
+		row := dp(dataWinXRow)
+		if r.date {
+			row = dp(dataWinXDate)
+		}
+		h := row
+		if r.last {
+			h += dp(dataWinXEnd)
+		}
 		lineH := th.Measure(gtx, "", kit.Roomy).Y
-		y := (h - lineH) / 2
+		y := (row - lineH) / 2
 		valueW := min(th.MeasureFigures(gtx, r.value, kit.Roomy), max(0, size.X-2*pad))
 		at := op.Offset(image.Pt(size.X-pad-valueW, y)).Push(gtx.Ops)
 		th.Figures(gtx, r.value, kit.Roomy, r.col, -1, r.col)

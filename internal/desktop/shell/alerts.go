@@ -24,7 +24,7 @@ import (
 // alertView is an alert as the shell shows it.
 type alertView struct {
 	ID, Symbol, Watchlist, TF, Name, Message, Trigger string
-	// Status is "active", or why it isn't: "stopped" by the user, "triggered" (an Only Once alert that
+	// Status is "active", or why it isn't: "stopped" by the user, "triggered" (a Once only alert that
 	// fired), "expired" or "stale" (the engine's stopReason).
 	Status     string
 	Active     bool
