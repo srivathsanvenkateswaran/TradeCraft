@@ -33,8 +33,8 @@ func TestLimitAndStopTrigger(t *testing.T) {
 			t.Errorf("at %v: %+v, want one %s at %v", px, ex, side, at)
 		}
 	}
-	check(94, Buy, 95)    // a limit at its price
-	check(106, Sell, 105) // a limit at its price
+	check(94, Buy, 94)    // a live price through a limit fills it there, the better price (measurements 50.1)
+	check(106, Sell, 106) // the same for a sell
 	check(111, Buy, 111)  // a stop at the price that reached it
 	check(89, Sell, 89)
 	if len(a.Orders) != 1 || a.Orders[0].ID != "x" {
@@ -67,7 +67,7 @@ func TestStopLimitBecomesALimit(t *testing.T) {
 	if o.Type != Limit || *o.Price != 111 || o.StopPrice != nil {
 		t.Fatalf("the triggered stop limit is %+v", o)
 	}
-	if ex := a.OnPrice(btc, 110.9, 3, live); len(ex) != 1 || ex[0].Price != 111 {
+	if ex := a.OnPrice(btc, 110.9, 3, live); len(ex) != 1 || ex[0].Price != 110.9 {
 		t.Errorf("110.9: %+v", ex)
 	}
 	if _, err := a.Place(Order{Symbol: btc, Side: Buy, Type: StopLimit, Qty: 1, Price: f64(111)}, 100, 4, live); err == nil {
@@ -115,5 +115,32 @@ func TestModifyCancelAndReverse(t *testing.T) {
 	ex, err := a.Reverse(btc, 101, 3, live)
 	if err != nil || len(ex) != 1 || ex[0].Qty != 6 || a.Positions[btc].Qty != -3 || len(a.Orders) != 0 {
 		t.Errorf("reverse: %+v %v %+v %+v", ex, err, a.Positions, a.Orders)
+	}
+}
+
+// A live price that reaches a limit through it fills it at that better price; a wick between two updates,
+// which the market went through, fills it at its own (measurements 50.1, item 2 of 50.4).
+func TestALiveLimitFillsAtTheBetterPrice(t *testing.T) {
+	a := Fresh(1000000)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.2, Price: f64(45769.41)}, 45775, 1)
+	prev := series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45770, Close: 45772}
+	// The next update's price is 45,769.34, the bar's new low: TradingView's fill, 0.07 better.
+	ex := a.OnForming(btc, prev, series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45769.34, Close: 45769.34}, 61000, live)
+	if len(ex) != 1 || ex[0].Price != 45769.34 {
+		t.Fatalf("the limit reached through it: %+v", ex)
+	}
+	// A wick to 45,760 that came back to 45,765: the market went through 45,764 on the way, which fills there.
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.2, Price: f64(45764)}, 45769.34, 2)
+	prev = series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45769.34, Close: 45769.34}
+	ex = a.OnForming(btc, prev, series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45760, Close: 45765}, 62000, live)
+	if len(ex) != 1 || ex[0].Price != 45764 {
+		t.Fatalf("a wick through the limit: %+v", ex)
+	}
+	// A sell limit that the close passed without a new high fills at the close.
+	mustPlace(t, a, Order{Symbol: btc, Side: Sell, Type: Limit, Qty: 0.2, Price: f64(45770)}, 45765, 3)
+	prev = series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45760, Close: 45765}
+	ex = a.OnForming(btc, prev, series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45760, Close: 45771.5}, 63000, live)
+	if len(ex) != 1 || ex[0].Price != 45771.5 {
+		t.Fatalf("a close through a sell limit: %+v", ex)
 	}
 }

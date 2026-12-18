@@ -37,7 +37,7 @@ func TestARetriedPlaceIsOneOrderThroughTheRoute(t *testing.T) {
 
 func TestPaperRoutes(t *testing.T) {
 	_, do := testServer(t)
-	if st, b := do("GET", "/api/paper", ""); st != 200 || !strings.Contains(string(b), `"cash":100000`) {
+	if st, b := do("GET", "/api/paper", ""); st != 200 || !strings.Contains(string(b), `"balance":100000`) {
 		t.Fatalf("%d %s", st, b)
 	}
 	st, b := do("POST", "/api/paper/orders", `{"symbol":"US:AAPL","side":"buy","type":"limit","price":1,"qty":1}`)
@@ -74,7 +74,7 @@ func TestPaperRoutes(t *testing.T) {
 	if st, b := do("POST", "/api/paper/positions/US:AAPL/close", `{}`); st != 200 || strings.Contains(string(b), `"US:AAPL":{`) {
 		t.Errorf("close all: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/reset", `{"initial":5000}`); st != 200 || !strings.Contains(string(b), `"cash":5000`) || strings.Contains(string(b), `"history":[{`) {
+	if st, b := do("POST", "/api/paper/reset", `{"initial":5000}`); st != 200 || !strings.Contains(string(b), `"balance":5000`) || strings.Contains(string(b), `"history":[{`) {
 		t.Errorf("reset: %d %s", st, b)
 	}
 	if p := statePaper(t, do); !strings.Contains(p, `"initial":5000`) {

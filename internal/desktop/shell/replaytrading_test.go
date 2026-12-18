@@ -269,7 +269,7 @@ func TestTheLiveAccountIsUntouchedDuringReplay(t *testing.T) {
 	if calls := ft.said(); len(calls) != 0 {
 		t.Errorf("the live account was asked %q", calls)
 	}
-	if now := ts.account(); len(now.Orders) != len(live.Orders) || now.Cash != live.Cash || len(now.History) != len(live.History) {
+	if now := ts.account(); len(now.Orders) != len(live.Orders) || now.Balance != live.Balance || len(now.History) != len(live.History) {
 		t.Errorf("the live account went from %+v to %+v", live, now)
 	}
 	var stored paper.Account
@@ -333,11 +333,11 @@ func TestTodaysReplayPaperReads(t *testing.T) {
 	waitForAll(t, ts)
 	ts.settleTrading(t)
 	a := ts.replayAccount()
-	if a.Cash != 98999.5 || a.FeePct != 0.05 || len(a.History) != 1 || a.Positions[btc].Avg != 46416.87 {
+	if p := a.Positions[btc]; a.Balance != 98999.5+p.Qty*p.Avg || a.FeePct != 0.05 || len(a.History) != 1 || a.Positions[btc].Avg != 46416.87 {
 		t.Fatalf("the browser's replayPaper reads as %+v", a)
 	}
 	before := storedReplayPaper(t, ts)
-	if before.Cash != a.Cash {
+	if before.Balance != a.Balance {
 		t.Errorf("reading it changed the store: %+v", before)
 	}
 }

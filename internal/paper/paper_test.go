@@ -51,6 +51,9 @@ func TestTheBrowsersAccountRoundTrips(t *testing.T) {
 	if o := a.Orders[1]; o.Type != Stop || !o.IsBracket || o.OCO == "" || o.Note != "stop loss" || o.Price == nil || *o.Price != 91200 {
 		t.Errorf("the stop loss read as %+v", o)
 	}
+	// It was written before the balance: its cash was the balance less what its positions cost at 1:1
+	// (0.0125 × 96,000 long, 4 × 230.5 short), which it is written as from now on.
+	near(t, "the balance read from the cash", a.Balance, 98493.75+0.0125*96000-4*230.5)
 	out, err := json.Marshal(&a)
 	if err != nil {
 		t.Fatal(err)
@@ -58,8 +61,16 @@ func TestTheBrowsersAccountRoundTrips(t *testing.T) {
 	var want, got any
 	json.Unmarshal(raw, &want)
 	json.Unmarshal(out, &got)
+	w := want.(map[string]any)
+	delete(w, "cash")
+	w["balance"] = 98771.75
 	if !reflect.DeepEqual(want, got) {
 		t.Errorf("written back as\n%s\nwant\n%s", out, raw)
+	}
+	// Read again, the balance is kept as it is.
+	var again Account
+	if err := json.Unmarshal(out, &again); err != nil || again.Balance != a.Balance {
+		t.Errorf("read again: balance %v, %v", again.Balance, err)
 	}
 	// A clone writes the same, and shares nothing.
 	c := a.Clone()
@@ -75,24 +86,25 @@ func TestFillIsTodaysFill(t *testing.T) {
 	a := Fresh(100000)
 	a.FeePct = 0.1
 	steps := []struct {
-		side           Side
-		qty, px        float64
-		qtyAfter, avg  float64
-		cash, realized float64
-		fee            float64
+		side          Side
+		qty, px       float64
+		qtyAfter, avg float64
+		bal, realized float64
+		fee           float64
 	}{
-		{Buy, 10, 100, 10, 100, 98999, -1, 1},           // opening
-		{Buy, 10, 110, 20, 105, 97897.9, -1.1, 1.1},     // adding
-		{Sell, 5, 120, 15, 105, 98497.3, 74.4, 0.6},     // reducing
-		{Sell, 25, 100, -10, 100, 100994.8, -77.5, 2.5}, // flipping
-		{Buy, 10, 90, 0, 0, 100093.9, 99.1, 0.9},        // closing
+		// The balance moves by what is realized less the fee: opening moves no money but the fee.
+		{Buy, 10, 100, 10, 100, 99999, -1, 1},          // opening
+		{Buy, 10, 110, 20, 105, 99997.9, -1.1, 1.1},    // adding
+		{Sell, 5, 120, 15, 105, 100072.3, 74.4, 0.6},   // reducing
+		{Sell, 25, 100, -10, 100, 99994.8, -77.5, 2.5}, // flipping
+		{Buy, 10, 90, 0, 0, 100093.9, 99.1, 0.9},       // closing
 	}
 	for i, s := range steps {
 		mustPlace(t, a, market(btc, s.side, s.qty), s.px, int64(1000+i))
 		pos := a.Positions[btc]
 		near(t, "qty", pos.Qty, s.qtyAfter)
 		near(t, "avg", pos.Avg, s.avg)
-		near(t, "cash", a.Cash, s.cash)
+		near(t, "balance", a.Balance, s.bal)
 		h := a.History[0]
 		near(t, "realized", h.Realized, s.realized)
 		near(t, "fee", h.Fee, s.fee)
@@ -136,7 +148,7 @@ func TestCommissionKinds(t *testing.T) {
 		a.Commission = c.com
 		ex := mustPlace(t, a, market(btc, Buy, 10), 100, 1)
 		near(t, c.name+" fee", ex[0].Fee, c.fee)
-		near(t, c.name+" cash", a.Cash, 100000-1000-c.fee)
+		near(t, c.name+" balance", a.Balance, 100000-c.fee)
 	}
 }
 
@@ -145,7 +157,7 @@ func TestRejectedWithoutEnoughCash(t *testing.T) {
 	if _, err := a.Place(market(btc, Buy, 20), 100, 1, series.Freshness{}); !errors.Is(err, ErrRejected) {
 		t.Fatalf("buying 2000 with 1000: %v", err)
 	}
-	if a.Cash != 1000 || len(a.History) != 0 || len(a.Positions) != 0 {
+	if a.Balance != 1000 || len(a.History) != 0 || len(a.Positions) != 0 {
 		t.Fatalf("a rejected order changed the account: %+v", a)
 	}
 	if _, err := a.Place(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 20, Price: f64(90)}, 100, 1, series.Freshness{}); !errors.Is(err, ErrRejected) {
@@ -203,7 +215,7 @@ func TestResetKeepsTheFeePctOfAnOldAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Reset(50000)
-	if a.Initial != 50000 || a.Cash != 50000 || a.FeePct != 0.05 || len(a.Orders)+len(a.History)+len(a.Positions) != 0 {
+	if a.Initial != 50000 || a.Balance != 50000 || a.FeePct != 0.05 || len(a.Orders)+len(a.History)+len(a.Positions) != 0 {
 		t.Errorf("reset to %+v", a)
 	}
 	b, _ := json.Marshal(&a)
@@ -211,7 +223,7 @@ func TestResetKeepsTheFeePctOfAnOldAccount(t *testing.T) {
 		t.Errorf("a reset account is written as %s", b)
 	}
 	f := Fresh(0)
-	if f.Initial != 100000 || f.Cash != 100000 || f.FeePct != 0 || f.Commission != nil {
+	if f.Initial != 100000 || f.Balance != 100000 || f.Currency != "USD" || f.FeePct != 0 || f.Commission != nil {
 		t.Errorf("Fresh(0) is %+v", f)
 	}
 }

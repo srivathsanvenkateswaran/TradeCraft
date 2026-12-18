@@ -29,7 +29,7 @@ func TestAnEntryAndItsStopInOneBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex := a.OnBar("X", series.Candle{Time: 60, Open: 100, High: 101, Low: 89, Close: 92}, series.Freshness{})
-	t.Logf("fills %+v orders %+v cash %v pos %+v", ex, a.Orders, a.Cash, a.Positions)
+	t.Logf("fills %+v orders %+v balance %v pos %+v", ex, a.Orders, a.Balance, a.Positions)
 	if len(ex) != 2 || len(a.Orders) != 0 || a.Positions["X"].Qty != 0 {
 		t.Errorf("entry then stop in one bar")
 	}
@@ -42,7 +42,7 @@ func TestFixedCommissionNumbers(t *testing.T) {
 	a.Place(Order{Symbol: "X", Side: Buy, Type: Market, Qty: 10}, 100, 1, series.Freshness{})
 	a.Place(Order{Symbol: "X", Side: Sell, Type: Market, Qty: 4}, 110, 2, series.Freshness{})
 	eq := a.Equity(func(string) (float64, bool) { return 120, true })
-	t.Logf("cash %v pos %+v equity %v hist %+v", a.Cash, a.Positions, eq, a.History)
+	t.Logf("balance %v pos %+v equity %v hist %+v", a.Balance, a.Positions, eq, a.History)
 	if eq != 100000-2+40+6*20 {
 		t.Errorf("equity %v", eq)
 	}

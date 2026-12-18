@@ -204,8 +204,8 @@ func TestAFailedWriteDoesntFill(t *testing.T) {
 		t.Errorf("%d executions announced while the write failed", n)
 	}
 	after := r.e.Account()
-	if len(after.Orders) != 1 || len(after.History) != 0 || after.Cash != before.Cash {
-		t.Errorf("the account in memory changed: %d orders, %d fills, cash %v", len(after.Orders), len(after.History), after.Cash)
+	if len(after.Orders) != 1 || len(after.History) != 0 || after.Balance != before.Balance {
+		t.Errorf("the account in memory changed: %d orders, %d fills, balance %v", len(after.Orders), len(after.History), after.Balance)
 	}
 	if _, err := r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Limit, Price: ptr(90), Qty: 1}); err == nil {
 		t.Error("a place whose write failed answered no error")
@@ -294,8 +294,10 @@ func TestALimitFillsWithEveryWindowClosed(t *testing.T) {
 	}
 	r.feed.send("X", hub.Update{Bars: []series.Candle{flat(t0, 100)}})
 	r.feed.send("X", hub.Update{Bars: []series.Candle{bar(t0, 100, 100, 94.5, 94.5)}})
+	// The price was seen next at 94.5, through the limit: it fills there, the better price, as TradingView's
+	// paper account fills a limit that the price reaches through it (measurements 50.1).
 	s := r.saved(t)
-	if len(s.History) != 1 || s.History[0].Price != 95 || s.Positions["X"].Qty != 2 {
+	if len(s.History) != 1 || s.History[0].Price != 94.5 || s.Positions["X"].Qty != 2 {
 		t.Errorf("state.json's paper: %+v", s)
 	}
 }

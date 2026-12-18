@@ -24,13 +24,13 @@ func TestBracketsComeWithTheParentsFill(t *testing.T) {
 	if ex := a.OnPrice(btc, 106, 2, live); len(ex) != 0 {
 		t.Fatalf("a take profit filled before its parent: %+v", ex)
 	}
-	if ex := a.OnPrice(btc, 94, 3, live); len(ex) != 1 || ex[0].Price != 95 {
+	if ex := a.OnPrice(btc, 94, 3, live); len(ex) != 1 || ex[0].Price != 94 {
 		t.Fatalf("the entry: %+v", ex)
 	}
 	if len(a.Orders) != 2 {
 		t.Fatalf("after the entry: %+v", a.Orders)
 	}
-	if ex := a.OnPrice(btc, 106, 4, live); len(ex) != 1 || ex[0].Price != 105 || ex[0].Note != "take profit" {
+	if ex := a.OnPrice(btc, 106, 4, live); len(ex) != 1 || ex[0].Price != 106 || ex[0].Note != "take profit" {
 		t.Errorf("the take profit: %+v", ex)
 	}
 	if len(a.Orders) != 0 || len(a.Positions) != 0 {
