@@ -350,7 +350,7 @@ func (s *Shell) pmQuote(symbol string) (paper.Price, bool) {
 	// A book is used while it is fresh, and while it is near the last price: one from before a fast move,
 	// or of another market than the chart's, would value the position at a price that is gone.
 	st := s.tradingOf()
-	if b, has := st.books[symbol]; has && b.Quoted() && time.Since(st.booksGot) < pmBooksLast &&
+	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.booksGot) < pmBooksLast &&
 		(!ok || math.Abs((b.Bid+b.Ask)/2-last) <= pmBookNear*last) {
 		px.Bid, px.Ask = b.Bid, b.Ask
 		if !ok {
@@ -757,7 +757,7 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 		return func(s *Shell) {
 			st := s.tradingOf()
 			st.booking = false
-			st.books, st.booksGot = got, time.Now()
+			st.books, st.booksGot = got, s.cfg.Now()
 		}
 	})
 }

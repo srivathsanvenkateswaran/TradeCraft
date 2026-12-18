@@ -211,6 +211,17 @@ func (a *Account) TermsFor(symbol string) Terms {
 	return a.MarketTerms(symbol)
 }
 
+// OldTerms is whether symbol's open position was opened on other terms than a new one has: before
+// leverage or point values applied. Such a position can be closed or reversed, not added to.
+func (a *Account) OldTerms(symbol string) bool {
+	p, ok := a.Positions[symbol]
+	if !ok || p.Qty == 0 {
+		return false
+	}
+	held, now := a.TermsFor(symbol), a.MarketTerms(symbol)
+	return held.Leverage != now.Leverage || held.pointValue() != now.pointValue()
+}
+
 // MarketTerms is how a new position in symbol trades: by the account's Market, or in its currency at 1x.
 func (a *Account) MarketTerms(symbol string) Terms {
 	var t Terms
@@ -405,7 +416,7 @@ func (a *Account) Available() float64 {
 // marginOf is the margin that q of symbol at px takes, and the fee of its fill, in the account's currency;
 // false when the symbol's currency has no rate.
 func (a *Account) marginOf(symbol string, q, px float64) (margin, fee float64, ok bool) {
-	t := a.TermsFor(symbol)
+	t := a.MarketTerms(symbol) // what is opened is on today's terms
 	r, ok := a.RateOf(t.Currency)
 	if !ok || t.Currency == Unknown {
 		return 0, 0, false

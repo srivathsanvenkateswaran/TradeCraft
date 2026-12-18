@@ -684,7 +684,7 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 		}
 	}
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
-		if err := a.Modify(id, o); err != nil {
+		if err := a.ModifyAt(id, o, at); err != nil {
 			return nil, err
 		}
 		return a.MarketableAt(id, px, at, f), nil

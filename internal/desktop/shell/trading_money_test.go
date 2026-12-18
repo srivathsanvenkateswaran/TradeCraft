@@ -135,8 +135,30 @@ func TestPmAnOldOrFarBookIsntUsed(t *testing.T) {
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("an old book is used: %+v", q)
 	}
-	st.books[btc], st.booksGot = paper.Price{Bid: 48100, Ask: 48100.5}, time.Now()
+	st.books[btc], st.booksGot = paper.Price{Bid: 48100, Ask: 48100.5}, ts.cfg.Now()
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("a book 5%% from the last price is used: %+v", q)
+	}
+}
+
+// The desktop's Replay Trading counts as the page's replay (web/test/paper-terms.test.mjs has the same
+// numbers): an old 2 MES isn't added to, and a sell of 4 at 7,010 closes it and opens 2 short at 5.
+func TestPmReplayCountsAsThePage(t *testing.T) {
+	a := paper.Fresh(100000)
+	a.FeePct, a.Market = 0.05, pmReplayTerms
+	a.Positions["CME:MES1!"] = paper.Position{Qty: 2, Avg: 7000}
+	if _, err := a.Place(paper.Order{Symbol: "CME:MES1!", Side: paper.Buy, Type: paper.Market, Qty: 1}, 7010, 1, paper.Execution{}.Fresh); err == nil {
+		t.Error("the old 2 MES were added to")
+	}
+	ex, err := a.Place(paper.Order{Symbol: "CME:MES1!", Side: paper.Sell, Type: paper.Market, Qty: 4}, 7010, 2, paper.Execution{}.Fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fee := (2*7010 + 2*7010*5) * 0.0005
+	if math.Abs(ex[0].Fee-fee) > 1e-9 || math.Abs(ex[0].Realized-(20-fee)) > 1e-9 || ex[0].PointValue != 5 {
+		t.Errorf("the crossing fill: %+v", ex[0])
+	}
+	if p := a.Positions["CME:MES1!"]; p.Qty != -2 || p.Avg != 7010 || p.PointValue != 5 || math.Abs(a.Balance-(100000+20-fee)) > 1e-9 {
+		t.Errorf("the short %+v, balance %v", p, a.Balance)
 	}
 }

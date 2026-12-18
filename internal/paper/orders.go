@@ -246,7 +246,7 @@ func (a *Account) afford(symbol string, q, px float64, at int64, more string) er
 		return nil
 	}
 	margin, fee, ok := a.marginOf(symbol, q, px)
-	t := a.TermsFor(symbol)
+	t := a.MarketTerms(symbol)
 	switch {
 	case t.PointValue == UnknownPointValue:
 		return fmt.Errorf("%w: TradeCraft doesn't know the contract multiplier (point value) of %s, so it can't count the money of a position in it", ErrRejected, symbol)
@@ -265,6 +265,25 @@ func (a *Account) afford(symbol string, q, px float64, at int64, more string) er
 		return fmt.Errorf("%w: %s needs %.2f %s of margin%s and the account's buying power (its available funds) is %.2f %s", ErrRejected, more, margin+fee, a.currency(), lev, bp, a.currency())
 	}
 	return nil
+}
+
+// affordOrder refuses an order on side of qty at entry that adds to a position opened on old terms (close it
+// first), or whose opening part's margin, on today's terms, is more than the buying power that closing the
+// position it crosses leaves (TM2).
+func (a *Account) affordOrder(symbol string, side Side, qty, entry float64, kind string, at int64, f series.Freshness, more string) error {
+	pos := a.Positions[symbol].Qty
+	adds := pos != 0 && (pos > 0) == (side == Buy)
+	if adds && a.OldTerms(symbol) {
+		return fmt.Errorf("%w: the position in %s was opened before leverage and point values applied to it, so it can't be added to: close it first, then open a new one", ErrRejected, symbol)
+	}
+	q := a.opening(symbol, side, qty)
+	if q <= 0 || pos == 0 || adds {
+		return a.afford(symbol, q, entry, at, more)
+	}
+	// It crosses the position: the margin of the part it opens must fit in what closing the rest leaves.
+	closed := a.Clone()
+	closed.fill(symbol, side, math.Abs(pos), entry, kind, "", "", at, f, false)
+	return closed.afford(symbol, q, entry, at, more)
 }
 
 // opening is how much of an order on side of qty opens or adds to the symbol's position.
@@ -379,7 +398,7 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 		return nil, err
 	}
 	if !o.IsBracket {
-		if err := a.afford(o.Symbol, a.opening(o.Symbol, o.Side, o.Qty), entry, at, "it"); err != nil {
+		if err := a.affordOrder(o.Symbol, o.Side, o.Qty, entry, kind, at, f, "it"); err != nil {
 			return nil, err
 		}
 	}
@@ -417,9 +436,12 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	return a.move(o.Symbol, last, last, atStart, kind, at, f, false, func(x *Order) bool { return x.ID == id || x.Parent == id }), nil
 }
 
-// Modify changes the price, stop price, quantity and note of a working order to those o has (a field o
-// leaves empty stays). A new quantity of an entry is its brackets' too.
-func (a *Account) Modify(id string, o Order) error {
+// Modify is ModifyAt at no known time: the age of the rate isn't checked.
+func (a *Account) Modify(id string, o Order) error { return a.ModifyAt(id, o, 0) }
+
+// ModifyAt changes the price, stop price, quantity and note of a working order to those o has (a field o
+// leaves empty stays), at time at (Unix ms). A new quantity of an entry is its brackets' too.
+func (a *Account) ModifyAt(id string, o Order, at int64) error {
 	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id && known(&x) })
 	if i < 0 {
 		return invalid("there is no working order %q", id)
@@ -446,8 +468,11 @@ func (a *Account) Modify(id string, o Order) error {
 	}
 	if old := a.Orders[i]; m.Qty > old.Qty && !m.IsBracket {
 		if px, ok := level(&m); ok {
+			if pos := a.Positions[m.Symbol].Qty; pos != 0 && (pos > 0) == (m.Side == Buy) && a.OldTerms(m.Symbol) {
+				return fmt.Errorf("%w: the position in %s was opened before leverage and point values applied to it, so it can't be added to: close it first, then open a new one", ErrRejected, m.Symbol)
+			}
 			q := a.opening(m.Symbol, m.Side, m.Qty) - a.opening(m.Symbol, m.Side, old.Qty)
-			if err := a.afford(m.Symbol, q, px, 0, "the new quantity"); err != nil {
+			if err := a.afford(m.Symbol, q, px, at, "the new quantity"); err != nil {
 				return err
 			}
 		}

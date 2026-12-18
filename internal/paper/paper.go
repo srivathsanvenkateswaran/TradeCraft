@@ -283,13 +283,31 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	pos := a.Positions[sym]
 	t := a.TermsFor(sym) // the position's own, while it is open
 	pv := t.pointValue()
-	feeQ, feeA := a.feeParts(qty, px*pv)
-	realized := 0.0
+	realized, closeQty := 0.0, 0.0
 	e := Execution{Time: at, Symbol: sym, Side: side, Qty: qty, Price: px, PriceKind: kind, Note: note, CID: cid, Fresh: f, AfterGap: afterGap}
 	if pos.Qty != 0 && sign(pos.Qty) != sign(signed) {
 		closing := sign(signed) * math.Min(math.Abs(signed), math.Abs(pos.Qty))
 		realized = -closing * (px - pos.Avg) * pv
+		closeQty = math.Abs(closing)
 		e.Avg = pos.Avg
+	}
+	// The commission: on the part that closes at the position's terms, and on the part that opens a new one
+	// at today's; a fixed one is an order's, once.
+	nt := a.MarketTerms(sym)
+	openQty := qty - closeQty
+	if pos.Qty == 0 || closeQty == 0 {
+		openQty = 0 // adds to the position, or opens one: all of it on the position's terms, below
+	}
+	feeQ, feeA := a.feeParts(qty-openQty, px*pv)
+	if openQty > 0 {
+		oq, oa := a.feeParts(openQty, px*nt.pointValue())
+		feeQ += oq
+		if c := a.Commission; c != nil && c.Kind == "perContract" {
+			feeA += oa
+		}
+	}
+	if pos.Qty == 0 {
+		feeQ, feeA = a.feeParts(qty, px*nt.pointValue())
 	}
 	nq := pos.Qty + signed
 	if math.Abs(nq) <= 1e-12*math.Max(math.Abs(pos.Qty), math.Abs(signed)) {
@@ -298,7 +316,6 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	held := Position{Qty: nq, Avg: pos.Avg, Currency: pos.Currency, Leverage: pos.Leverage, PointValue: pos.PointValue, Extra: pos.Extra}
 	if pos.Qty == 0 || nq != 0 && sign(nq) != sign(pos.Qty) {
 		// A new position, or the other side of one this fill closed: today's terms.
-		nt := a.MarketTerms(sym)
 		held.Currency, held.Leverage, held.PointValue = nt.Currency, nt.Leverage, nt.PointValue
 	}
 	if held.Leverage == 1 {
@@ -317,8 +334,13 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 		a.Positions[sym] = held
 	}
 	e.Currency = t.Currency
-	if t.PointValue > 0 && t.PointValue != 1 {
-		e.PointValue = t.PointValue
+	// The point value of what the fill leaves open: the new position's, or the one it changed.
+	if ev := t; pos.Qty == 0 || openQty > 0 {
+		if nt.PointValue > 0 && nt.PointValue != 1 {
+			e.PointValue = nt.PointValue
+		}
+	} else if ev.PointValue > 0 && ev.PointValue != 1 {
+		e.PointValue = ev.PointValue
 	}
 	if r, ok := a.RateOf(t.Currency); ok && t.Currency != Unknown {
 		if t.Currency != "" {

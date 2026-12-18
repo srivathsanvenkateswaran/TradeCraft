@@ -103,3 +103,40 @@ export function toBalance(acct) {
   const { cash, ...rest } = acct;
   return { ...rest, balance: cash + Object.values(acct.positions || {}).reduce((a, p) => a + p.qty * p.avg, 0) };
 }
+
+// addsToOld is whether an order on side would add to acct's position in sym that was opened before point
+// values counted (its point value isn't its contract's): such a position can be closed or reversed, not
+// added to, as internal/paper refuses it.
+export function addsToOld(acct, sym, side) {
+  const pos = acct.positions[sym];
+  return !!pos && pos.qty !== 0 && (pos.qty > 0) === (side === "buy") && pointValue(pos) !== pointValue(termsOf(sym));
+}
+
+// applyFill is a replay fill of qty of sym on side at px in acct, as internal/paper's fill counts it: the
+// position, and the balance moved by what is realized less the fee. An open position keeps the point value
+// it was opened with and a new one has its contract's; a fill that crosses the position closes it at its
+// own and opens the rest at today's, and its fee is the two parts'. It returns the history entry's fee,
+// realized P&L less the fee, and the point value of what it leaves open.
+export function applyFill(acct, sym, side, qty, px) {
+  const signed = side === "buy" ? qty : -qty;
+  const pos = acct.positions[sym] || { qty: 0, avg: 0 };
+  const today = pointValue(termsOf(sym));
+  const held = pos.qty !== 0 ? pointValue(pos) : today;
+  let realized = 0, closeQty = 0;
+  if (pos.qty !== 0 && Math.sign(pos.qty) !== Math.sign(signed)) {
+    const closing = Math.sign(signed) * Math.min(Math.abs(signed), Math.abs(pos.qty));
+    realized = -closing * (px - pos.avg) * held;
+    closeQty = Math.abs(closing);
+  }
+  const openQty = pos.qty !== 0 && closeQty > 0 ? qty - closeQty : 0;
+  const fee = (Math.abs((qty - openQty) * px * held) + Math.abs(openQty * px * today)) * ((acct.feePct || 0) / 100);
+  const nq = pos.qty + signed;
+  const opened = (avg) => (today !== 1 ? { qty: nq, avg, pointValue: today } : { qty: nq, avg });
+  const kept = (avg) => (pos.pointValue ? { qty: nq, avg, pointValue: pos.pointValue } : { qty: nq, avg });
+  if (Math.abs(nq) <= 1e-12 * Math.max(Math.abs(pos.qty), Math.abs(signed))) delete acct.positions[sym];
+  else if (pos.qty === 0 || Math.sign(nq) !== Math.sign(pos.qty)) acct.positions[sym] = opened(px);
+  else if (Math.sign(signed) === Math.sign(pos.qty)) acct.positions[sym] = kept((pos.qty * pos.avg + signed * px) / nq);
+  else acct.positions[sym] = kept(pos.avg);
+  acct.balance += realized - fee;
+  return { fee, realized: realized - fee, pointValue: pos.qty === 0 || openQty > 0 ? today : held };
+}

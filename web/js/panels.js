@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { dropOrders, knownOrders, pointValue, syncBrackets, termsOf, toBalance } from "./paper.js";
+import { addsToOld, applyFill, dropOrders, knownOrders, pointValue, syncBrackets, termsOf, toBalance } from "./paper.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
 import {
@@ -1377,28 +1377,7 @@ export function initPanels(app) {
   function fill(sym, side, qty, px, note = "", acct = null) {
     const p = acct || paper();
     const rp = acct ? null : replayPane();
-    const signed = side === "buy" ? qty : -qty;
-    const pos = p.positions[sym] || { qty: 0, avg: 0 };
-    // An open position keeps the point value it was opened with; a new one has its contract's.
-    const held = pos.qty !== 0 ? pointValue(pos) : pointValue(termsOf(sym));
-    const fee = Math.abs(qty * px * held) * (p.feePct / 100);
-    let realized = 0;
-    if (pos.qty !== 0 && Math.sign(pos.qty) !== Math.sign(signed)) {
-      const closing =
-        Math.sign(signed) * Math.min(Math.abs(signed), Math.abs(pos.qty));
-      realized = -closing * (px - pos.avg) * held;
-    }
-    const nq = pos.qty + signed;
-    const opened = (avg) => {
-      const tv = termsOf(sym).pointValue;
-      return tv > 0 && tv !== 1 ? { qty: nq, avg, pointValue: tv } : { qty: nq, avg };
-    };
-    const kept = (avg) => (pos.pointValue ? { qty: nq, avg, pointValue: pos.pointValue } : { qty: nq, avg });
-    if (nq === 0) delete p.positions[sym];
-    else if (pos.qty === 0 || Math.sign(nq) !== Math.sign(pos.qty)) p.positions[sym] = opened(px);
-    else if (Math.sign(signed) === Math.sign(pos.qty)) p.positions[sym] = kept((pos.qty * pos.avg + signed * px) / nq);
-    else p.positions[sym] = kept(pos.avg);
-    p.balance += realized - fee;
+    const { fee, realized, pointValue: leaves } = applyFill(p, sym, side, qty, px);
     p.history.unshift({
       time: rp ? rp.bars[rp.replay.index].time * 1000 : Date.now(),
       symbol: sym,
@@ -1406,8 +1385,9 @@ export function initPanels(app) {
       qty,
       price: px,
       fee,
-      realized: realized - fee,
+      realized,
       note,
+      ...(leaves !== 1 ? { pointValue: leaves } : {}),
     });
     p.history = p.history.slice(0, 500);
     syncBrackets(p, sym);
@@ -1442,10 +1422,12 @@ export function initPanels(app) {
     askBooks();
     if (el && isMargin(p)) {
       const m = margin(p);
+      // The replay account counts at 1x, with no margin to show, as the desktop's Replay Trading.
+      const funds = replayPane() ? "" : `<div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div>`;
       // What was realized in a currency without a rate, kept in it until one comes.
       const other = Object.entries(p.unconverted || {}).filter(([, v]) => Math.abs(v) >= 0.005)
         .map(([c, v]) => `<div class="stat"><div class="k">Not in ${esc(ccy(p))} (no rate)</div><div class="v ${v >= 0 ? "up" : "down"}">${fmtPrice(v)} ${esc(c)}</div></div>`).join("");
-      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div>${other}<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
+      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div>${other}<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div>${funds}<div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
 
     }
     const pos = $("#ppPos");
@@ -1526,6 +1508,10 @@ export function initPanels(app) {
         if ((await paperRoute(() => placeOrder(api.post, order))) && type !== "market") app.toast(`${type} ${side} order placed.`);
         return;
       }
+      // A position opened before point values counted can be closed or reversed, not added to, as on the
+      // desktop.
+      if (addsToOld(paper(), sym, side))
+        return app.toast(`The position in ${ticker(sym)} was opened before point values counted, so it can't be added to: close it first.`, "err");
       const addBracket = (parent = null) => {
         const oco = sl > 0 && tp > 0 ? `oco${Date.now()}` : null;
         if (sl > 0)

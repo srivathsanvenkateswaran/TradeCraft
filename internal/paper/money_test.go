@@ -307,3 +307,67 @@ func TestRateAgeMarksAndReverse(t *testing.T) {
 		t.Errorf("a reverse past what closing leaves: %v", err)
 	}
 }
+
+// A position opened before point values and leverage can be closed or reversed, not added to (the owner's
+// rule): an old 2 ES at 1x and a point value of 1 takes no third contract. A reverse closes the 2 at their
+// old terms and opens 2 at today's, with today's margin; its commission is the two parts', and its history
+// entry has the new position's point value.
+func TestAnOldPositionIsntAddedTo(t *testing.T) {
+	es := "CME:ES1!"
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.Positions[es] = Position{Qty: 2, Avg: 7000} // as the migration leaves one: 1x, a point value of 1
+	if !a.OldTerms(es) {
+		t.Fatal("an ES position at a point value of 1 isn't old")
+	}
+	_, err := a.PlaceAt(market(es, Buy, 1), Price{Last: 7010}, 1, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "close it first") {
+		t.Fatalf("adding to it: %v", err)
+	}
+	if _, err := a.PlaceAt(Order{Symbol: es, Side: Buy, Type: Limit, Qty: 1, Price: f64(6900)}, Price{Last: 7010}, 1, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("a limit that would add to it: %v", err)
+	}
+	// A sell of 4 crosses it: 2 close at a point value of 1 (+20 at 7,010), 2 open short at 50, whose
+	// margin, 70,100 at 10x, fits. A 0.01 % commission is 2 × 7,010 × 0.0001 + 2 × 7,010 × 50 × 0.0001.
+	a.Commission = &Commission{Kind: "percent", Value: 0.01}
+	ex, err := a.PlaceAt(market(es, Sell, 4), Price{Last: 7010}, 2, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fee := 2*7010*0.0001 + 2*7010*50*0.0001
+	near(t, "the fee of both parts", ex[0].Fee, fee)
+	near(t, "the realized", ex[0].Realized, 20-fee)
+	if p := a.Positions[es]; p.Qty != -2 || p.PointValue != 50 || p.Leverage != 10 || ex[0].PointValue != 50 {
+		t.Errorf("the new short %+v, the fill %+v", p, ex[0])
+	}
+	if a.OldTerms(es) {
+		t.Error("the new short is old")
+	}
+	// Its margin is today's: 2 more would hold 4 × 7,010 × 50 / 10 = 140,200.
+	if _, err := a.PlaceAt(market(es, Sell, 2), Price{Last: 7010}, 3, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("past the funds at today's terms: %v", err)
+	}
+	// A crossing order whose new part doesn't fit is refused: 2 old ES long, then a sell of 6 opens 4 at
+	// 50 (140,200 of margin).
+	b := Fresh(100000)
+	b.Market = TermsOf
+	b.Positions[es] = Position{Qty: 2, Avg: 7000}
+	if _, err := b.PlaceAt(market(es, Sell, 6), Price{Last: 7010}, 1, live); !errors.Is(err, ErrRejected) || len(b.History) != 0 {
+		t.Errorf("a cross past the funds: %v", err)
+	}
+}
+
+// Raising an order's quantity on an old rate is refused, as placing it would be.
+func TestModifyChecksTheRatesAge(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.SetRate("USDT", Rate{Rate: 1, Time: 1_000})
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(90)}, 100, 2_000)
+	id := a.Orders[0].ID
+	if err := a.ModifyAt(id, Order{Qty: 2}, 1_000+MaxRateAge+1); !errors.Is(err, ErrRejected) {
+		t.Errorf("raising it on a rate past MaxRateAge: %v", err)
+	}
+	if err := a.ModifyAt(id, Order{Qty: 2}, 2_000); err != nil {
+		t.Errorf("raising it on a fresh rate: %v", err)
+	}
+}

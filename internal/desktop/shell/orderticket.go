@@ -803,7 +803,7 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 			if c := a.TermsFor(tk.symbol).Currency; c != "" {
 				r, _ := a.RateOf(c)
 				text := strconv.FormatFloat(r, 'f', 6, 64)
-				if age := a.RateAge(c, time.Now().UnixMilli()); age >= 0 {
+				if age := a.RateAge(c, s.cfg.Now().UnixMilli()); age >= 0 {
 					text += " · " + paper.Age(age) + " ago"
 				}
 				rows = append(rows, [2]string{c + " rate", text})
