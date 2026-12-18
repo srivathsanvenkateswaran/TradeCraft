@@ -371,3 +371,36 @@ func TestModifyChecksTheRatesAge(t *testing.T) {
 		t.Errorf("raising it on a fresh rate: %v", err)
 	}
 }
+
+// A working order placed before the upgrade that would add to an old position, when the price reaches it,
+// is cancelled rather than filled (it would join at a point value of 1 with no margin checked), with the
+// brackets that wait for it, and the history says why. One that crosses the position still fills, split.
+func TestAnOldPositionsWorkingOrderIsCancelledWhenReached(t *testing.T) {
+	es := "CME:ES1!"
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.Positions[es] = Position{Qty: 2, Avg: 7000}
+	a.Orders = []Order{
+		{ID: "b1", Symbol: es, Side: Buy, Type: Limit, Price: f64(6900), Qty: 1, Placed: 1},
+		{ID: "b1s", Symbol: es, Side: Sell, Type: Stop, Price: f64(6800), Qty: 1, IsBracket: true, Parent: "b1", Placed: 1},
+		{ID: "s1", Symbol: es, Side: Sell, Type: Limit, Price: f64(7100), Qty: 3, Placed: 1},
+	}
+	before := a.Changes()
+	if ex := a.OnPrice(es, 6895, 10, live); len(ex) != 0 {
+		t.Fatalf("the buy limit filled: %+v", ex)
+	}
+	if len(a.Orders) != 1 || a.Orders[0].ID != "s1" || a.Positions[es].Qty != 2 || a.Changes() == before {
+		t.Fatalf("after the price reached it: orders %+v, position %+v", a.Orders, a.Positions[es])
+	}
+	if h := a.History[0]; !h.Cancelled || h.Qty != 1 || !strings.Contains(h.Note, "close it first") || h.Realized != 0 {
+		t.Errorf("the history says %+v", h)
+	}
+	// The sell limit crosses the old 2: they close at a point value of 1 (+200), and 1 opens short at 50.
+	ex := a.OnPrice(es, 7100, 11, live)
+	if len(ex) != 1 || ex[0].Realized != 200 || ex[0].PointValue != 50 {
+		t.Fatalf("the crossing sell: %+v", ex)
+	}
+	if p := a.Positions[es]; p.Qty != -1 || p.PointValue != 50 {
+		t.Errorf("the new short: %+v", p)
+	}
+}

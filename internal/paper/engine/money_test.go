@@ -226,3 +226,17 @@ func TestAnOldFuturesPositionKeepsItsTerms(t *testing.T) {
 		t.Errorf("the new ES a point up: %+v", v)
 	}
 }
+
+// The engine saves an order it cancelled when the price reached it, as it saves a fill.
+func TestTheEngineSavesAnOrderCancelledWhenReached(t *testing.T) {
+	es := "CME:ES1!"
+	r := newMoneyRig(t, `{"initial":100000,"cash":86000,"feePct":0,"positions":{"CME:ES1!":{"qty":2,"avg":7000}},`+
+		`"orders":[{"id":"b1","symbol":"CME:ES1!","side":"buy","type":"limit","price":6900,"qty":1,"placed":1}],"history":[]}`)
+	r.src.set(es, flat(t0, 6950))
+	r.feed.send(es, hub.Update{Bars: []series.Candle{flat(t0, 6950)}})
+	r.feed.send(es, hub.Update{Bars: []series.Candle{bar(t0, 6950, 6950, 6895, 6895)}})
+	s := r.saved(t)
+	if len(s.Orders) != 0 || len(s.History) != 1 || !s.History[0].Cancelled || s.Positions[es].Qty != 2 || len(r.executions()) != 0 {
+		t.Errorf("state.json: %+v; fills told %+v", s, r.executions())
+	}
+}

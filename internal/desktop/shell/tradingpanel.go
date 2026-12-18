@@ -536,6 +536,9 @@ func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accou
 		case 3:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 4:
+			if r.Cancelled { // no fill: the note says why
+				return cellText(gtx, th, "—", th.Muted)
+			}
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Price), th.Text)
 		case 5:
 			return cellText(gtx, th, amount(r.Fee), th.Text)

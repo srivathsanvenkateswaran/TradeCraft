@@ -40,3 +40,19 @@ test("the replay account's crossing fill is the desktop's", async () => {
   assert.ok(Math.abs(a.balance - (100000 + 20 - fee)) < 1e-9);
   assert.equal(addsToOld(a, "CME:MES1!", "sell"), false);
 });
+
+// The page's replay cancels a working order that would add to an old position when it is reached, as
+// internal/paper does, and lets one that crosses it be.
+test("a replay order that adds to an old position is cancelled when reached", async () => {
+  const { cancelIfAddsToOld } = await import("../js/paper.js");
+  const buy = { id: "b1", symbol: "CME:MES1!", side: "buy", type: "limit", price: 6900, qty: 1 };
+  const stop = { id: "b1s", symbol: "CME:MES1!", side: "sell", type: "stop", price: 6800, qty: 1, bracket: true, parent: "b1" };
+  const sell = { id: "s1", symbol: "CME:MES1!", side: "sell", type: "limit", price: 7100, qty: 3 };
+  const a = { balance: 100000, feePct: 0, positions: { "CME:MES1!": { qty: 2, avg: 7000 } }, orders: [buy, stop, sell], history: [] };
+  assert.equal(cancelIfAddsToOld(a, sell, 1, 7100), false);
+  assert.equal(cancelIfAddsToOld(a, buy, 1000, 6895), true);
+  assert.deepEqual(a.orders.map((o) => o.id), ["s1"]);
+  assert.equal(a.history[0].cancelled, true);
+  assert.match(a.history[0].note, /close it first/);
+  assert.equal(a.positions["CME:MES1!"].qty, 2);
+});

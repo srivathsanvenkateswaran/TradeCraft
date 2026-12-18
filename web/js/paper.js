@@ -140,3 +140,15 @@ export function applyFill(acct, sym, side, qty, px) {
   acct.balance += realized - fee;
   return { fee, realized: realized - fee, pointValue: pos.qty === 0 || openQty > 0 ? today : held };
 }
+
+// cancelIfAddsToOld cancels the working order o of acct, reached at time at (Unix ms) by price px, when its
+// fill would add to a position opened before point values counted, as internal/paper does: the order and
+// the brackets that wait for it go, and the history says why. It says whether it did.
+export function cancelIfAddsToOld(acct, o, at, px) {
+  if (o.bracket || !addsToOld(acct, o.symbol, o.side)) return false;
+  dropOrders(acct, (x) => x === o || x.parent === o.id);
+  acct.history.unshift({ time: at, symbol: o.symbol, side: o.side, qty: o.qty, price: px, fee: 0, realized: 0, cancelled: true,
+    note: `${o.side} ${o.type} cancelled: it can't add to a position opened before leverage and point values applied: close it first` });
+  acct.history = acct.history.slice(0, 500);
+  return true;
+}

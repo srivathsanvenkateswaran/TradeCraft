@@ -102,7 +102,10 @@ type Execution struct {
 	// PointValue is a futures contract's multiplier, by which its price moves were counted (TradingView's
 	// "point value: 50.000000"); none is 1.
 	PointValue float64 `json:"pointValue,omitempty"`
-	CID        string  `json:"cid,omitempty"`
+	// Cancelled marks an entry that isn't a fill: a working order the account cancelled when it was reached
+	// (Note says why), at the price that reached it.
+	Cancelled bool   `json:"cancelled,omitempty"`
+	CID       string `json:"cid,omitempty"`
 	// Fresh is how current the price it filled at was; the history says "delayed" when it was.
 	Fresh series.Freshness `json:"-"`
 	// AfterGap: it filled on the bars that came after the stream had been down or the app stopped.
@@ -150,7 +153,13 @@ type Account struct {
 	Marks func(symbol string, qty float64) (float64, bool) `json:"-"`
 	Extra map[string]json.RawMessage                       `json:"-"`
 	nulls []string
+	// changes counts the changes the account made of itself that are no fill (an order cancelled when it was
+	// reached), so that the engine writes them: Changes.
+	changes int
 }
+
+// Changes is how many changes the account made of itself that are no fill. A copy has its original's count.
+func (a *Account) Changes() int { return a.changes }
 
 // ErrRejected is an order the account refuses: more than its buying power.
 var ErrRejected = errors.New("order rejected")
@@ -478,7 +487,7 @@ type executionWire struct {
 }
 
 var executionKeys = []string{"time", "symbol", "side", "qty", "price", "fee", "realized", "note", "cid", "afterGap", "fresh", "delayed",
-	"currency", "rate", "accountFee", "priceKind", "avg", "pointValue"}
+	"currency", "rate", "accountFee", "priceKind", "avg", "pointValue", "cancelled"}
 
 func (e *Execution) UnmarshalJSON(raw []byte) error {
 	*e = Execution{}

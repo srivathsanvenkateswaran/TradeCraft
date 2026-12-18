@@ -101,6 +101,18 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			stopped = o.ID
 			continue
 		}
+		if pos := a.Positions[sym].Qty; pos != 0 && (pos > 0) == (o.Side == Buy) && !o.IsBracket && a.OldTerms(sym) {
+			// It would add to a position opened on old terms, which can only be closed or reversed: placed
+			// before the upgrade, it is cancelled rather than filled, with the brackets that wait for it.
+			a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
+			a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID,
+				Note: fmt.Sprintf("%s %s cancelled: it can't add to a position opened before leverage and point values applied: close it first", o.Side, o.Type)}}, a.History...)
+			if len(a.History) > maxHistory {
+				a.History = a.History[:maxHistory]
+			}
+			a.changes++
+			continue
+		}
 		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool {
 			return x.odd == nil && (x.ID == o.ID || o.OCO != "" && x.OCO == o.OCO && known(&x))
 		})

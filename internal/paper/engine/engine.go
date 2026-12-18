@@ -406,7 +406,13 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 			ex = work.OnForming(symbol, s.last, missed[0], missed[0].Time*1000, u.Fresh)
 			for i := range ex {
 				ex[i].AfterGap = true
-				work.History[len(ex)-1-i].AfterGap = true
+			}
+			// The history's newest entries are those fills, and the orders cancelled among them.
+			for i, n := 0, 0; i < len(work.History) && n < len(ex); i++ {
+				if !work.History[i].Cancelled {
+					work.History[i].AfterGap = true
+					n++
+				}
 			}
 			missed = missed[1:]
 		}
@@ -424,7 +430,9 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 			}
 		}
 	}
-	if len(ex) > 0 {
+	// An order cancelled when it was reached (paper.Account.Changes) is a change to save too.
+	cancelled := work.Changes() != e.acct.Changes()
+	if len(ex) > 0 || cancelled {
 		if err := e.write(work); err != nil {
 			log.Printf("paper trading couldn't save a fill of %s, so it isn't made: %v", symbol, err)
 			return // the same path is tried again with the next update
@@ -437,7 +445,7 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	}
 	s.price, s.fresh = now.Close, u.Fresh
 	e.seen = true
-	if len(ex) > 0 {
+	if len(ex) > 0 || cancelled {
 		e.announce(ex)
 		e.resync(nil)
 	}
