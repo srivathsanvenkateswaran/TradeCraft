@@ -122,7 +122,7 @@ func TestTradingViewsFillsInDollars(t *testing.T) {
 		t.Errorf("the account ends at %v with %+v, want TradingView's 100,014.03 and no position", a.Balance, a.Positions)
 	}
 
-	// The re-check after the fix (measurements 50.5, 13:50–13:51 UTC), USDT at 0.998880.
+	// The re-check after the fix (measurements 50.6, 13:50–13:51 UTC), USDT at 0.998880.
 	a.SetRate("USDT", Rate{Rate: 0.998880})
 	// 5. Market buy 0.5, filled at the ask, 45,485.68; read at the bid 45,486.40: +0.36 USD, trade value
 	// 22,717.37, market value 22,717.73 and margin 11,358.86.
@@ -234,7 +234,7 @@ func TestAPositionKeepsItsTerms(t *testing.T) {
 	}
 }
 
-// A futures contract counts at its multiplier, as TradingView's ticket does (measurements 50.6): one ES at
+// A futures contract counts at its multiplier, as TradingView's ticket does (measurements 50.7): one ES at
 // 7,105 is a trade value of 355,250 USD and 35,525 of margin at 10x, and a point is 50 USD.
 func TestFuturesCountAtTheirPointValue(t *testing.T) {
 	a := Fresh(100000)

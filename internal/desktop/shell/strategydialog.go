@@ -145,6 +145,11 @@ func (s *Shell) openStrategyDialog(sl *slot, key string) {
 	d.tabs.Labels = []string{"Inputs", "Properties", "Style"}
 	d.tabs.Selected = min(d.tab, 2)
 	d.load(s, strat)
+	// What Ok compares with is the form as it opened, so that an Ok without a change writes nothing even where
+	// the form writes settings the study didn't have.
+	if b, err := backtest.Marshal(d.result()); err == nil {
+		d.orig = *ind.ID + "\x00" + string(b)
+	}
 	d.cancel.Label, d.ok.Label, d.ok.Kind = "Cancel", "Ok", kit.Primary
 	d.dialog = kit.Dialog{Title: d.name, Width: stratDialogW, Body: s.layoutStrategyDialog, Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok, KeepTop: true,
 		OnClose: func() { d.open = false; d.json.dialog.Close(&s.host) }}
@@ -186,8 +191,9 @@ func number(f *kit.TextField) float64 {
 }
 
 // result is the strategy as the form has it: the one it was made of, with the rules compiled from the
-// form once a condition was touched, each setting that isn't what the strategy has or would default to,
-// and the marks' switch. Keys the form doesn't know stay where they are.
+// form once a condition was touched, each rule setting that isn't what the strategy has or would default
+// to, every money setting (Properties' numbers) whatever it is, settingsKey, and the marks' switch. Keys
+// the form doesn't know stay where they are.
 func (d *strategyDialog) result() *backtest.Object {
 	out := d.base.Clone()
 	if d.rules.dirty {
@@ -206,9 +212,11 @@ func (d *strategyDialog) result() *backtest.Object {
 		put(f.key, number(f.field))
 	}
 	put("exitMatch", exitMatchValues[min(max(d.exitMatch.Value, 0), 1)])
-	for _, f := range d.fields()[3:] {
-		put(f.key, number(f.field))
+	put("maxBarsInTrade", number(&d.maxBars))
+	for _, f := range d.fields()[4:] {
+		out.Set(f.key, number(f.field)) // the money, kept as it is when the defaults change
 	}
+	out.Set(settingsKey, settingsVersion)
 	put("intrabar", fillValues[min(max(d.fills.Value, 0), len(fillValues)-1)])
 	if d.marks.Value {
 		out.Delete(marksKey)

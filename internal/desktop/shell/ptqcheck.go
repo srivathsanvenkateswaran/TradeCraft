@@ -106,7 +106,7 @@ func (s *Shell) checkWithPTQ(key string) {
 	strat, err := strategyObject(kindIndicator(strategyPrefix+ind.name, nil))
 	if v, derr := backtest.Decode(ind.params); derr == nil {
 		if o, ok := v.(*backtest.Object); ok {
-			strat, err = o.Clone(), nil
+			strat, err = keepOldCosts(o.Clone()), nil
 		}
 	}
 	if err != nil {

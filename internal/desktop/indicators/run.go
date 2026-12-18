@@ -353,12 +353,12 @@ func withSource(params map[string]any, src string) map[string]any {
 	return out
 }
 
-// lines are the outputs res has, in the definition's order, each padded with NaN to the longest so
+// lines are the outputs res has, in the order the chart shows them (Shown), each padded with NaN to the longest so
 // that every line has n values and extend more.
 func lines(d ta.Def, sp Spec, res *ta.Result, n int) ([]Line, int) {
 	var out []Line
 	longest := n
-	for _, o := range d.Outputs {
+	for _, o := range Shown(d).Outputs {
 		vals, ok := res.Series[o.Key]
 		if !ok {
 			continue

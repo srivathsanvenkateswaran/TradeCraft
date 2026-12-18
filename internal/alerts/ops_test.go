@@ -41,6 +41,30 @@ func fires(t *testing.T, bars []series.Candle, body string) bool {
 	return len(firedFor(m, a)) > 0
 }
 
+// crossFires is whether the price alert in body, which goes from one price to the next, fires on the last of
+// bars: it is checked first with the bar before as the forming one, as a price alert sees the price before.
+func crossFires(t *testing.T, bars []series.Candle, body string) bool {
+	t.Helper()
+	for range 3 { // a check needs three bars
+		b := bars[0]
+		b.Time -= 86400
+		bars = append([]series.Candle{b}, bars...)
+	}
+	m := setup(t)
+	on(m, bars[:len(bars)-1])
+	a := add(t, m, body)
+	evaluate(t, m)
+	if len(firedFor(m, a)) > 0 {
+		t.Fatalf("%s: fired on its first price", body)
+	}
+	on(m, bars)
+	evaluate(t, m)
+	if e := backtest.Prop(m.List()[0], "error"); e != backtest.Undefined {
+		t.Errorf("%s: error %v", body, e)
+	}
+	return len(firedFor(m, a)) > 0
+}
+
 func TestOldAlertsReadAsBefore(t *testing.T) {
 	m := setup(t)
 	a, _ := os.ReadFile("testdata/alerts-today.json")
@@ -60,29 +84,29 @@ func TestOldAlertsReadAsBefore(t *testing.T) {
 
 func TestEnteringChannel(t *testing.T) {
 	ch := `"left":"close","op":"enteringChannel","right":100,"right2":110`
-	if !fires(t, daily(120, 115, 105), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if !crossFires(t, daily(120, 115, 105), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("from above 110 into 100 to 110: no fire")
 	}
-	if !fires(t, daily(90, 95, 101), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if !crossFires(t, daily(90, 95, 101), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("from below 100 into it: no fire")
 	}
-	if fires(t, daily(100, 105, 106), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if crossFires(t, daily(100, 105, 106), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("inside to inside fired")
 	}
-	if !fires(t, daily(90, 120, 105), `{"symbol":"X","tf":"1D","left":"close","op":"enteringChannel","right":110,"right2":100}`) {
+	if !crossFires(t, daily(90, 120, 105), `{"symbol":"X","tf":"1D","left":"close","op":"enteringChannel","right":110,"right2":100}`) {
 		t.Error("the bounds in either order")
 	}
 }
 
 func TestExitingChannel(t *testing.T) {
 	ch := `"left":"close","op":"exitingChannel","right":100,"right2":110`
-	if !fires(t, daily(105, 105, 111), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if !crossFires(t, daily(105, 105, 111), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("inside to above: no fire")
 	}
-	if !fires(t, daily(105, 105, 99), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if !crossFires(t, daily(105, 105, 99), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("inside to below: no fire")
 	}
-	if fires(t, daily(120, 121, 122), `{"symbol":"X","tf":"1D",`+ch+`}`) {
+	if crossFires(t, daily(120, 121, 122), `{"symbol":"X","tf":"1D",`+ch+`}`) {
 		t.Error("outside to outside fired")
 	}
 }

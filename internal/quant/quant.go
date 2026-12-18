@@ -4,7 +4,7 @@
 //   - walk-forward: pick the best settings on the past only, then score them on the next stretch
 //   - probability of backtest overfitting (PBO) by combinatorially symmetric cross-validation
 //   - probabilistic and deflated Sharpe ratio (Bailey & Lopez de Prado)
-//   - cost stress: double the fees, triple the slippage (at least 0.05% a side)
+//   - cost stress: double the commission (at least 0.1%) and triple the slippage (at least 0.05% a side)
 //   - Monte Carlo: reshuffle the trades thousands of times (seeded, same PRNG as the JS)
 //   - parameter robustness: do nearby settings hold up, or is it one lucky number?
 //
@@ -727,12 +727,15 @@ func QuantChecks(bars []series.Candle, strategy any, opt Options) (*Checks, erro
 		}
 		return backtest.Num(v)
 	}
-	stressSlip := math.Max(orDefault("slippagePct", 0.05)*3, 0.05)
+	// Double the commission and triple the slippage, each at least a floor, so that a strategy without costs
+	// (TradingView's defaults) is still stressed.
+	stressFee := math.Max(orDefault("feePct", 0)*2, 0.1)
+	stressSlip := math.Max(orDefault("slippagePct", 0)*3, 0.05)
 	stressedStrategy := backtest.ToObject(strategy)
 	if stressedStrategy == nil {
 		stressedStrategy = &backtest.Object{}
 	}
-	stressedStrategy.Set("feePct", orDefault("feePct", 0.1)*2)
+	stressedStrategy.Set("feePct", stressFee)
 	stressedStrategy.Set("slippagePct", stressSlip)
 	stressedStrategy.Set("spreadPct", orDefault("spreadPct", 0)*2)
 	stressed, err := backtest.Backtest(bars, stressedStrategy, bo)
@@ -753,8 +756,8 @@ func QuantChecks(bars []series.Candle, strategy any, opt Options) (*Checks, erro
 		spreadText = " and double the spread"
 	}
 	gates = append(gates, Gate{Key: "cost", Label: "Cost stress",
-		Value: sign + netText + "% with double fees and " + backtest.NumString(backtest.StrNum(backtest.ToFixed(stressSlip, 3))) +
-			"% slippage a side" + spreadText + " (needs above 0)",
+		Value: sign + netText + "% with " + backtest.NumString(backtest.StrNum(backtest.ToFixed(stressFee, 3))) + "% commission and " +
+			backtest.NumString(backtest.StrNum(backtest.ToFixed(stressSlip, 3))) + "% slippage a side" + spreadText + " (needs above 0)",
 		Pass: net > 0})
 
 	// robustness: share of neighbouring settings that keep at least half the base Sharpe

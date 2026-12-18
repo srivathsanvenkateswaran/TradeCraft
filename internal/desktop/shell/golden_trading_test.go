@@ -14,7 +14,7 @@ import (
 
 func init() {
 	// The account trades on the app's terms, BTCUSDT in USDT at 2x, with USDT at the rate TradingView gave
-	// on 2026-12-17 (measurements 50.5), so that the scenes show its dollars and margin.
+	// on 2026-12-17 (measurements 50.6), so that the scenes show its dollars and margin.
 	withTrading := func(cfg *Config) {
 		ft := newTradingFake()
 		ft.acct.Market = paper.TermsOf

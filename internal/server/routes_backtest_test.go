@@ -111,8 +111,9 @@ func TestBacktestRoute(t *testing.T) {
 	direct, _ := backtest.Backtest(chart.Candles, backtest.Example("EMA cross (9/21)"), backtest.Options{})
 	stats, _ := jsonx.Marshal(direct.Stats)
 	trades, _ := jsonx.Marshal(direct.Trades)
-	want := fmt.Sprintf(`{"symbol":"%s","tf":"1D","provider":"fixture","bars":300,"from":%d,"to":%d,"stats":%s,"trades":%s}`,
-		chart.Symbol, chart.Candles[0].Time, chart.Candles[len(chart.Candles)-1].Time, stats, trades)
+	open, _ := jsonx.Marshal(direct.Open)
+	want := fmt.Sprintf(`{"symbol":"%s","tf":"1D","provider":"fixture","bars":300,"from":%d,"to":%d,"stats":%s,"trades":%s,"openTrade":%s}`,
+		chart.Symbol, chart.Candles[0].Time, chart.Candles[len(chart.Candles)-1].Time, stats, trades, open)
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", clip(b), clip([]byte(want)))
 	}

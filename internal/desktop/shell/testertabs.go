@@ -19,7 +19,8 @@ import (
 //
 // Which rows TradingView's tabs have wasn't measured (measurements 34.4 names the tabs and their parts);
 // these are (P). A row TradingView has and the engine has no number for isn't shown: margin calls, the
-// run-up, the contracts held, the open P&L.
+// run-up, the contracts held. A position still open at the end isn't one of the trades, as TradingView's
+// open trade: it is in Open P&L and Total P&L alone.
 
 // noValue stands for a number there isn't.
 const noValue = "—"
@@ -140,7 +141,7 @@ func metricTiles(run *strategyRun) []metricTile {
 		return nil
 	}
 	st := run.Result.Stats
-	return []metricTile{
+	tiles := []metricTile{
 		{Label: "Net profit", Value: signedPct(st.NetProfitPct), Sub: signedMoney(float64(st.NetProfit)), Tone: toneOf(st.NetProfitPct)},
 		{Label: "Max drawdown", Value: drawdownPct(st.MaxDrawdownPct), Tone: toneDown},
 		{Label: "Total trades", Value: strconv.Itoa(st.TotalTrades)},
@@ -153,6 +154,12 @@ func metricTiles(run *strategyRun) []metricTile {
 		{Label: "Avg trade", Value: signedPct(st.AvgTradePct), Tone: toneOf(st.AvgTradePct)},
 		{Label: "Time in market", Value: plainPct(st.ExposurePct)},
 	}
+	if run.Result.Open != nil {
+		// After Net profit, as TradingView's Total PnL is net profit and the open P&L.
+		open := metricTile{Label: "Open P&L", Value: signedMoney(float64(st.OpenPnL)), Sub: "Total " + signedPct(st.TotalPnLPct), Tone: toneOf(st.OpenPnL)}
+		tiles = append(tiles[:1], append([]metricTile{open}, tiles[1:]...)...)
+	}
+	return tiles
 }
 
 // sideOf is the run's trades of a side, "" for all.
@@ -208,11 +215,14 @@ func performanceRows(run *strategyRun) []reportRow {
 	rows := []reportRow{
 		row("Net profit", func(trades []backtest.Trade, st *backtest.Stats, all bool) string {
 			if all {
-				return signedMoney(float64(st.NetProfit)) // the equity's, with an open trade's part
+				return signedMoney(float64(st.NetProfit)) // the closed trades', as made of the equity
 			}
 			won, lost := gross(trades)
 			return signedMoney(backtest.Round(won-lost, 2))
 		}),
+		openRow(run, "Open P&L", func(o *backtest.Trade) string { return signedMoney(backtest.Round(o.PnL, 2)) },
+			signedMoney(float64(st.OpenPnL))),
+		openRow(run, "Total P&L", func(o *backtest.Trade) string { return "" }, signedMoney(float64(st.TotalPnL))),
 		row("Gross profit", func(trades []backtest.Trade, _ *backtest.Stats, _ bool) string {
 			won, _ := gross(trades)
 			return money(backtest.Round(won, 2))
@@ -237,6 +247,25 @@ func performanceRows(run *strategyRun) []reportRow {
 		{Label: "Time in market", All: plainPct(st.ExposurePct)},
 	}
 	return rows
+}
+
+// openRow is a row of the open trade's: all on the All column, and of on the side's column of the open trade,
+// a dash on the other side's; a dash everywhere without an open trade.
+func openRow(run *strategyRun, label string, of func(o *backtest.Trade) string, all string) reportRow {
+	o := run.Result.Open
+	if o == nil {
+		return reportRow{Label: label, All: noValue, Long: noValue, Short: noValue}
+	}
+	r := reportRow{Label: label, All: all, Long: noValue, Short: noValue}
+	v := of(o)
+	if v == "" {
+		r.Long, r.Short = "", ""
+	} else if o.Side == "long" {
+		r.Long = v
+	} else {
+		r.Short = v
+	}
+	return r
 }
 
 // streak is the longest run of trades in a row that won, or that didn't.

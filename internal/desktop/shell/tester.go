@@ -338,7 +338,7 @@ func (s *Shell) testerEvents(gtx layout.Context, uid *string) {
 	}
 	if i, ok := t.trades.Clicked(gtx); ok {
 		if run := s.slot.strat.run; run != nil && run.Result != nil {
-			s.showTrade(len(run.Result.Trades) - 1 - i)
+			s.showTrade(len(listedTrades(run.Result)) - 1 - i)
 		}
 	}
 }
@@ -352,12 +352,30 @@ func (s *Shell) testerRows(run *strategyRun) {
 	t.rowsFor = run
 	t.tiles, t.perfRows, t.analysisRows = metricTiles(run), performanceRows(run), tradesAnalysisRows(run)
 	t.bins = pnlBins(run.Result.Trades)
-	n := len(run.Result.Trades)
+	list := listedTrades(run.Result)
+	n := len(list)
 	t.cells = make([][2][]string, n)
 	for i := range t.cells { // newest first
 		k := n - 1 - i
-		t.cells[i] = tradeCells(run.Result.Trades[k], k+1, run.Tf, s.shown.UTC)
+		t.cells[i] = tradeCells(list[k], k+1, run.Tf, s.shown.UTC)
 	}
+}
+
+// openSignal is the signal of an open trade's exit line, as TradingView's list has it.
+const openSignal = "Open"
+
+// listedTrades is the List of trades' trades, oldest first: the closed ones, then the open one, if there is
+// one, with its exit line's signal saying it is open.
+func listedTrades(r *backtest.Result) []backtest.Trade {
+	if r == nil {
+		return nil
+	}
+	if r.Open == nil {
+		return r.Trades
+	}
+	o := *r.Open
+	o.ExitReason = openSignal
+	return append(slices.Clip(r.Trades), o)
 }
 
 // testerMessage writes one sentence in the body's middle.
@@ -561,10 +579,14 @@ func (s *Shell) layoutTrades(gtx layout.Context) {
 // showTrade shows trade i's entry bar on the chart the shell works on.
 func (s *Shell) showTrade(i int) {
 	run := s.slot.strat.run
-	if run == nil || run.Result == nil || i < 0 || i >= len(run.Result.Trades) {
+	if run == nil || run.Result == nil {
 		return
 	}
-	s.chart.GoToNearest(run.Result.Trades[i].EntryTime)
+	list := listedTrades(run.Result)
+	if i < 0 || i >= len(list) {
+		return
+	}
+	s.chart.GoToNearest(list[i].EntryTime)
 	s.cfg.Wake()
 }
 
@@ -576,7 +598,7 @@ func (s *Shell) exportTrades() {
 		return
 	}
 	name := ticker(run.Symbol) + "-" + run.Tf + "-trades.csv"
-	data := []byte(backtest.TradesCSV(run.Result.Trades))
+	data := []byte(backtest.TradesCSV(listedTrades(run.Result)))
 	files := s.cfg.Files
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)

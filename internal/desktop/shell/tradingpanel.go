@@ -286,7 +286,7 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},
 			cells[3], cells[2])
 	}
-	// Every figure shows (measurements 50.6): the cells share the room beside the name, closer together when
+	// Every figure shows (measurements 50.7): the cells share the room beside the name, closer together when
 	// it is short, and go to a row of their own under it when even that is too little.
 	widths, total := make([]int, len(cells)), 0
 	for i, c := range cells {

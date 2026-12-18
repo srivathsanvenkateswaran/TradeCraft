@@ -17,6 +17,9 @@ var lastBrackets = regexp.MustCompile(`\(([^)]+)\)$`)
 // ShortName is the name the legend shows: the text in the brackets that end the name, up to " / "
 // ("Exponential Moving Average (EMA)" is "EMA"), else the whole name.
 func ShortName(d ta.Def) string {
+	if s, ok := shortNames[d.ID]; ok {
+		return s
+	}
 	if m := lastBrackets.FindStringSubmatch(d.Name); m != nil {
 		if s, _, _ := strings.Cut(m[1], " / "); s != "" {
 			return s
@@ -45,14 +48,58 @@ func LegendArgs(lib Lib, sp Spec, all []Spec, chartTf string) string {
 }
 
 func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bool, sources bool) string {
-	d, ok := lib.Get(sp.ID)
+	nums, on, tf, ok := labelParts(lib, sp, all, chartTf, seen, sources)
 	if !ok {
 		return ""
 	}
-	var nums []string
-	for _, in := range d.Inputs {
+	label := strings.Join(nums, " ")
+	if on != "" {
+		label += " " + on
+	}
+	if tf != "" {
+		label += " (" + tf + ")"
+	}
+	return label
+}
+
+// labelParts is what paramsLabel joins: the inputs' values, "on" and what the indicator is built on, and
+// its timeframe when it isn't the chart's. ok is false for an indicator lib doesn't have.
+func labelParts(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bool, sources bool) (nums []string, on, tf string, ok bool) {
+	d, ok := lib.Get(sp.ID)
+	if !ok {
+		return nil, "", "", false
+	}
+	inputs := d.Inputs
+	var order []string
+	if sources {
+		order = legendOrder[sp.ID]
+	}
+	if order != nil {
+		inputs = inputs[:0:0]
+		for _, key := range order {
+			if word, fixed := strings.CutPrefix(key, "="); fixed {
+				inputs = append(inputs, ta.Input{Key: key, Type: "word", Default: word})
+				continue
+			}
+			key, optional := strings.CutPrefix(key, "?")
+			for _, in := range d.Inputs {
+				if in.Key != key {
+					continue
+				}
+				if v, has := sp.Params[key]; optional && (!has || v == nil || jsValue(v) == jsValue(in.Default)) {
+					continue
+				}
+				inputs = append(inputs, in)
+			}
+		}
+	}
+	for _, in := range inputs {
 		if sp.ID == "hv" && in.Key == "weekly" {
 			continue // what 365 becomes on weekly charts is in the settings only
+		}
+		if in.Type == "word" {
+			nums = append(nums, jsValue(in.Default))
+			continue
 		}
 		if in.Type == "source" {
 			if src := sourceOf(sp, in); sources && !strings.HasPrefix(src, "ind:") {
@@ -65,7 +112,11 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 			v = in.Default
 		}
 		if in.Type != "time" {
-			nums = append(nums, jsValue(v))
+			text := jsValue(v)
+			if word, ok := legendWords[sp.ID][text]; ok && order != nil {
+				text = word
+			}
+			nums = append(nums, text)
 			continue
 		}
 		switch t, ok := number(v); {
@@ -77,7 +128,6 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 			nums = append(nums, "pick a bar")
 		}
 	}
-	label := strings.Join(nums, " ")
 	if uid, _, ok := sp.parentRef(); ok {
 		var pd ta.Def
 		var found bool
@@ -91,20 +141,20 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 		}
 		switch {
 		case !found:
-			label += " on (missing)"
+			on = "on (missing)"
 		case seen[parent.UID]:
 			// Indicators built on each other read one round: the browser would recurse until its
 			// stack ran out.
-			label += " on " + ShortName(pd)
+			on = "on " + ShortName(pd)
 		default:
 			seen[parent.UID] = true
-			label += " on " + ShortName(pd) + " " + paramsLabel(lib, parent, all, chartTf, seen, sources)
+			on = "on " + ShortName(pd) + " " + paramsLabel(lib, parent, all, chartTf, seen, sources)
 		}
 	}
 	if sp.TF != "" && sp.TF != chartTf {
-		label += " (" + sp.TF + ")"
+		tf = sp.TF
 	}
-	return label
+	return nums, on, tf, true
 }
 
 // jsValue is String(v) for what a param can hold.

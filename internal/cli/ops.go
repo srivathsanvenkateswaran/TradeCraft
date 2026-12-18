@@ -323,6 +323,7 @@ type backtestReply struct {
 	To          int64             `json:"to"`
 	Stats       json.RawMessage   `json:"stats"`
 	Trades      []json.RawMessage `json:"trades"`
+	OpenTrade   json.RawMessage   `json:"openTrade"`
 	QuantChecks json.RawMessage   `json:"quantChecks,omitempty"`
 }
 
@@ -351,8 +352,11 @@ type BacktestSummary struct {
 	QuantChecks json.RawMessage `json:"quantChecks,omitempty"`
 	TotalTrades int             `json:"totalTrades"`
 	Trades      []tradeOut      `json:"trades"`
-	Truncated   bool            `json:"truncated,omitempty"` // older trades left out
-	Note        string          `json:"note,omitempty"`
+	// OpenTrade is the position still open after the last bar, valued at its close; it isn't one of the
+	// trades or counted in TotalTrades, as TradingView's open trade.
+	OpenTrade *tradeOut `json:"openTrade,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"` // older trades left out
+	Note      string    `json:"note,omitempty"`
 }
 
 type tradeOut struct {
@@ -391,6 +395,13 @@ func SummarizeBacktest(raw json.RawMessage, maxTrades int) (*BacktestSummary, er
 		}
 		s.Trades = append(s.Trades, tradeOut{tr.Side, fmtTime(tr.EntryTime, tf), fmtTime(tr.ExitTime, tf),
 			tr.EntryPrice, tr.ExitPrice, tr.PnLPct, tr.Bars, tr.EntryReason, tr.ExitReason})
+	}
+	if len(r.OpenTrade) > 0 && string(r.OpenTrade) != "null" {
+		var tr tradeRow
+		if json.Unmarshal(r.OpenTrade, &tr) == nil {
+			s.OpenTrade = &tradeOut{tr.Side, fmtTime(tr.EntryTime, tf), fmtTime(tr.ExitTime, tf),
+				tr.EntryPrice, tr.ExitPrice, tr.PnLPct, tr.Bars, tr.EntryReason, "Open"}
+		}
 	}
 	if from > 0 {
 		s.Truncated = true

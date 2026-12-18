@@ -35,7 +35,7 @@ type Terms struct {
 const UnknownPointValue = -1
 
 // pointValues are the futures contracts' multipliers by root: what a move of 1 in the price is worth for one
-// contract, in the contract's currency, as TradingView's paper ticket counts them (measurements 50.6).
+// contract, in the contract's currency, as TradingView's paper ticket counts them (measurements 50.7).
 var pointValues = map[string]float64{
 	"ES": 50, "MES": 5, "NQ": 20, "MNQ": 2, "YM": 5, "MYM": 0.5, "RTY": 50, "M2K": 5,
 	"CL": 1000, "MCL": 100, "QM": 500, "NG": 10000, "QG": 2500, "RB": 42000, "HO": 42000,
@@ -109,7 +109,7 @@ func (p Price) Mark(qty float64) (float64, string) {
 }
 
 // The leverage of each market on TradingView's paper account, as its order ticket says it ("Trade value
-// (2x)") and its Orders tab's Leverage column (measurements 50.1 and 50.5): crypto 2x (BINANCE:BTCUSDT,
+// (2x)") and its Orders tab's Leverage column (measurements 50.1 and 50.6): crypto 2x (BINANCE:BTCUSDT,
 // BINANCE:ETHBTC), stocks 1x (NASDAQ:AAPL, NYSE:BRK.B), forex 20x (FX:EURUSD, FX:USDJPY), futures 10x
 // (CME_MINI:ES1!).
 const (
@@ -354,7 +354,7 @@ func (a *Account) ValueOf(symbol string, mark float64) PositionValue {
 		v.Rate, v.OK = r, true
 		v.PnL = v.PnLQuote * r
 		// TradingView's Market value: the trade value (what it cost) and its P&L, which for a long is its
-		// size at the mark and for a short as much more as it gained (measurements 50.5).
+		// size at the mark and for a short as much more as it gained (measurements 50.6).
 		v.Value = math.Abs(p.Qty)*p.Avg*pv*r + v.PnL
 		v.Margin = v.Value / t.Leverage
 	}

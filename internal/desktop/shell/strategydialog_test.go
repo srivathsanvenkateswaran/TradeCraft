@@ -137,7 +137,12 @@ func TestEditAsJSONRoundTrips(t *testing.T) {
 	if !d.json.dialog.IsOpen(&ts.host) {
 		t.Fatal("the JSON dialog didn't open")
 	}
-	want, _ := backtest.MarshalIndent(backtest.Example("EMA cross (9/21)"))
+	// The example as added, with settingsKey, and the money settings the form always writes.
+	ex := stamped(backtest.Example("EMA cross (9/21)"))
+	for _, k := range []string{"initialCapital", "positionPct", "feePct", "slippagePct", "spreadPct"} {
+		ex.Set(k, backtest.Prop(backtest.Settings(backtest.NewObject()), k))
+	}
+	want, _ := backtest.MarshalIndent(ex)
 	if d.json.field.Text() != string(want) {
 		t.Errorf("the JSON is\n%s\nwant today's\n%s", d.json.field.Text(), want)
 	}
@@ -152,8 +157,10 @@ func TestEditAsJSONRoundTrips(t *testing.T) {
 	if d.json.dialog.IsOpen(&ts.host) || d.json.err != "" {
 		t.Fatalf("Apply left the JSON dialog open with %q", d.json.err)
 	}
-	if got, _ := backtest.Marshal(d.result()); string(got) != browser {
-		t.Errorf("the form's strategy is\n%s\nwant the JSON as it was written\n%s", got, browser)
+	// As it was written, and marked as written now: a setting it lacked would be the new default.
+	written := strings.TrimSuffix(browser, "}") + `,"settingsVersion":2}`
+	if got, _ := backtest.Marshal(d.result()); string(got) != written {
+		t.Errorf("the form's strategy is\n%s\nwant the JSON as it was written\n%s", got, written)
 	}
 	if d.capital.Text() != "25000" || d.stop.Text() != "3" || d.exitMatch.Value != 1 || d.fills.Value != fillOf("ohlc") || len(d.rules.rows[1]) != 1 {
 		t.Errorf("the form doesn't show the JSON's settings: capital %q, stop %q", d.capital.Text(), d.stop.Text())
@@ -161,7 +168,7 @@ func TestEditAsJSONRoundTrips(t *testing.T) {
 	writes := storeWrites(t, ts)
 	press(t, ts.w, "Ok")
 	ts.w.Frame()
-	if *writes != 1 || strategyParams(t, ts) != browser {
+	if *writes != 1 || strategyParams(t, ts) != written {
 		t.Errorf("Ok wrote %d times, and the study has %s", *writes, strategyParams(t, ts))
 	}
 	// No JSON.
@@ -199,7 +206,7 @@ func TestPropertiesMapToSettings(t *testing.T) {
 			t.Errorf("Properties has no %q", label)
 		}
 	}
-	if d.capital.Text() != "10000" || d.size.Text() != "100" || d.fee.Text() != "0.1" || d.slip.Text() != "0.05" || d.spread.Text() != "0" || d.fills.Value != fillOf("worst") {
+	if d.capital.Text() != "100000" || d.size.Text() != "100" || d.fee.Text() != "0" || d.slip.Text() != "0" || d.spread.Text() != "0" || d.fills.Value != fillOf("worst") {
 		t.Errorf("the fields start with %q, %q, %q, %q, %q and fills %d", d.capital.Text(), d.size.Text(), d.fee.Text(), d.slip.Text(), d.spread.Text(), d.fills.Value)
 	}
 	if !slices.Equal(d.fills.Options, []string{"Stop first when a bar touches both", "Standard OHLC", "Using bar magnifier"}) {
@@ -256,7 +263,7 @@ func TestOKIsOneUpdate(t *testing.T) {
 	}
 	ts.openSettings("s1")
 	ts.w.Frame()
-	if d.fee.Text() != "0.1" {
+	if d.fee.Text() != "0" {
 		t.Errorf("opened again after Cancel the commission is %q", d.fee.Text())
 	}
 	d.rules.setNumber(0, 0, true, 12)
@@ -377,13 +384,15 @@ func TestImportSignalLoadsRules(t *testing.T) {
 	if imp.name != "mine.csv" || imp.csv != "time,position\n1,1\n" || d.name != "Signal mine" {
 		t.Fatalf("the import got %q and %q; the form is %q", imp.name, imp.csv, d.name)
 	}
-	if got, _ := backtest.Marshal(d.result()); string(got) != rules {
-		t.Errorf("the form has\n%s\nwant the import's rules\n%s", got, rules)
+	// The import's rules, with the money the form always writes, at TradingView's defaults, and settingsKey.
+	want := strings.TrimSuffix(rules, "}") + `,"initialCapital":100000,"positionPct":100,"feePct":0,"slippagePct":0,"spreadPct":0,"settingsVersion":2}`
+	if got, _ := backtest.Marshal(d.result()); string(got) != want {
+		t.Errorf("the form has\n%s\nwant the import's rules\n%s", got, want)
 	}
 	press(t, ts.w, "Ok")
 	ts.w.Frame()
 	got := strategyStudies(ts)
-	if len(got) != 1 || *got[0].ID != "strategy:Signal mine" || string(got[0].Params) != rules {
+	if len(got) != 1 || *got[0].ID != "strategy:Signal mine" || string(got[0].Params) != want {
 		t.Errorf("after Ok the pane's strategy is %+v", got)
 	}
 	// Without Files or Imports there is no button.

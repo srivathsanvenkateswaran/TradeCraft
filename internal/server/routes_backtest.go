@@ -282,6 +282,7 @@ type backtestReply struct {
 	To          int64            `json:"to"`
 	Stats       *backtest.Stats  `json:"stats"`
 	Trades      []backtest.Trade `json:"trades"`
+	OpenTrade   *backtest.Trade  `json:"openTrade"` // the position still open after the last bar, or null
 	Equity      []backtest.Point `json:"equity,omitempty"`
 	QuantChecks *quantReply      `json:"quantChecks,omitempty"`
 }
@@ -355,6 +356,7 @@ func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 	reply := backtestReply{
 		Symbol: chart.Symbol, Tf: rawJSON{tfV}, Provider: chart.Provider, Bars: len(candles),
 		From: candles[0].Time, To: candles[len(candles)-1].Time, Stats: res.Stats, Trades: res.Trades,
+		OpenTrade: res.Open,
 	}
 	if backtest.Truthy(backtest.Prop(body, "equity")) {
 		reply.Equity = res.Equity

@@ -12,7 +12,7 @@ import (
 
 // A currency's rate to the account's dollars comes from the free sources TradeCraft charts from: a stable
 // coin's from its own dollar pair on Kraken or Coinbase (TradingView's 0.998840 for USDT at 12:30 UTC on
-// 2026-12-17 sat between their two; measurements 50.5), another coin's from Coinbase's dollar pair, and a
+// 2026-12-17 sat between their two; measurements 50.6), another coin's from Coinbase's dollar pair, and a
 // country's currency from its forex pair on Yahoo. A pair quoted the other way (USDJPY) is turned over.
 
 // rateSymbols is where each currency's rate is read, in turn: the symbol and whether its price is dollars

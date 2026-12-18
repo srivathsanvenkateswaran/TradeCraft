@@ -615,14 +615,21 @@ export function initPanels(app) {
       trailingStopPct: 0,
       exitMatch: "all",
       maxBarsInTrade: 0,
-      initialCapital: 10000,
+      initialCapital: 100000,
       positionPct: 100,
-      feePct: 0.1,
-      slippagePct: 0.05,
+      feePct: 0,
+      slippagePct: 0,
       spreadPct: 0,
       intrabar: "worst",
     },
   };
+  // A strategy saved before settingsVersion 2 ran at 10,000 of capital, 0.1 % commission and 0.05 % slippage
+  // where it had none of its own (the defaults then, which the desktop app didn't write); it keeps them. A
+  // strategy saved from now on carries settingsVersion and its money settings.
+  const keepOldCosts = (s) =>
+    s.settingsVersion != null
+      ? s
+      : { initialCapital: 10000, feePct: 0.1, slippagePct: 0.05, ...s, settingsVersion: 2 };
   // Imported strategies are text from anywhere: settings come back as plain numbers or a known option.
   const cleanSetting = (k, v) =>
     k === "intrabar" ? (["worst", "ohlc", "magnifier"].includes(v) ? v : "worst") : Number(v) || 0;
@@ -655,7 +662,7 @@ export function initPanels(app) {
       tState.settings[el.dataset.s] =
         el.type === "number" ? Number(el.value) : el.value;
     });
-    return { ...compileRules(groups), ...tState.settings };
+    return { ...compileRules(groups), ...tState.settings, settingsVersion: 2 };
   }
 
   function renderTester() {
@@ -702,7 +709,7 @@ export function initPanels(app) {
       if (!v) return;
       const s = v.startsWith("ex:")
         ? EXAMPLE_STRATEGIES[v.slice(3)]
-        : app.state.strategies[v.slice(3)];
+        : keepOldCosts(app.state.strategies[v.slice(3)]);
       strategyToUi(s);
       tState.name = v.slice(3);
       for (const k of [
@@ -834,14 +841,15 @@ export function initPanels(app) {
       const step = parseTf(p.cfg.tf).seconds;
       const r = backtest(bars, strat, { subBars, step, days: p.days });
       lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days };
+      const entryMark = (t) => ({
+        time: t.entryTime,
+        position: t.side === "long" ? "belowBar" : "aboveBar",
+        shape: t.side === "long" ? "arrowUp" : "arrowDown",
+        color: t.side === "long" ? "#2962ff" : "#ff6d00",
+        text: t.entryReason || (t.side === "long" ? "Buy" : "Short"),
+      });
       p.extraMarkers = r.trades.flatMap((t) => [
-        {
-          time: t.entryTime,
-          position: t.side === "long" ? "belowBar" : "aboveBar",
-          shape: t.side === "long" ? "arrowUp" : "arrowDown",
-          color: t.side === "long" ? "#2962ff" : "#ff6d00",
-          text: t.side === "long" ? "Buy" : "Short",
-        },
+        entryMark(t),
         {
           time: t.exitTime,
           position: t.side === "long" ? "aboveBar" : "belowBar",
@@ -850,6 +858,7 @@ export function initPanels(app) {
           text: `${t.pnlPct >= 0 ? "+" : ""}${t.pnlPct.toFixed(1)}%`,
         },
       ]);
+      if (r.openTrade) p.extraMarkers.push(entryMark(r.openTrade));
       p.render(false);
       showResult(lastResult);
     } catch (e) {
@@ -864,12 +873,15 @@ export function initPanels(app) {
     const stat = (k, v, cls = "") =>
       `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v ?? "—"}</div></div>`;
     const pc = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v}%`);
+    // An amount of the account's currency with its sign, two decimals and thousands' commas.
+    const money = (v) =>
+      v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     out.innerHTML = `<div class="row-flex"><b>${esc(ticker(r.symbol))} ${esc(r.tf)}</b><span class="hint-text">${r.bars.length} bars · ${new Date(r.bars[0].time * 1000).toLocaleDateString()} to ${new Date(r.bars.at(-1).time * 1000).toLocaleDateString()} · ${esc(s.feesAndSlippage)} · ${esc(s.fills)}</span><span class="spacer"></span><button class="btn small" id="tCsv">Export trades (CSV)</button><button class="btn small" id="tClear">Clear chart marks</button></div>
-      <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
+      <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${r.openTrade ? stat("Open P&L", money(s.openPnl), s.openPnl >= 0 ? "up" : "down") + stat("Total P&L", `${money(s.totalPnl)} (${pc(s.totalPnlPct)})`, s.totalPnl >= 0 ? "up" : "down") : ""}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>
       <div id="tPtq"></div>
-      <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th><th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${r.trades
+      <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th><th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${(r.openTrade ? [...r.trades, { ...r.openTrade, exitReason: "Open" }] : r.trades)
         .slice()
         .reverse()
         .slice(0, 300)
@@ -879,7 +891,7 @@ export function initPanels(app) {
         )
         .join("")}</tbody></table>`;
     $("#tCsv").onclick = () =>
-      download(`${ticker(r.symbol)}-${r.tf}-trades.csv`, tradesCsv(r.trades));
+      download(`${ticker(r.symbol)}-${r.tf}-trades.csv`, tradesCsv(r.openTrade ? [...r.trades, { ...r.openTrade, exitReason: "Open" }] : r.trades));
     $("#tClear").onclick = () => {
       app.active.extraMarkers = [];
       app.active.render(false);

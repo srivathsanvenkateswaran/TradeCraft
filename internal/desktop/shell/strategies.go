@@ -36,6 +36,49 @@ var strategyPropKeys = []string{"initialCapital", "positionPct", "feePct", "slip
 
 const marksKey = "marks"
 
+// A strategy stored from now on has settingsKey at settingsVersion, and its settings dialog writes its money
+// settings whatever they are. One stored before has no settingsKey: it was saved when the engine's defaults
+// were 10,000 of capital, 0.1 % of commission and 0.05 % of slippage, and the dialog left out a setting that
+// had its default, so those it lacks are read as they were then (oldCosts). A new strategy, an example or
+// JSON typed in, gets TradingView's defaults.
+const (
+	settingsKey     = "settingsVersion"
+	settingsVersion = 2.0
+)
+
+// oldCosts is what the engine took for a missing setting before settingsVersion 2.
+var oldCosts = []struct {
+	key string
+	val float64
+}{{"initialCapital", 10000}, {"feePct", 0.1}, {"slippagePct", 0.05}}
+
+// keepOldCosts is a stored strategy as it ran when it was stored: one without settingsKey gets the costs it
+// lacks as they were then, and settingsKey; one with it is as it is.
+func keepOldCosts(o *backtest.Object) *backtest.Object {
+	if o == nil || o.Has(settingsKey) {
+		return o
+	}
+	c := o.Clone()
+	for _, d := range oldCosts {
+		if !c.Has(d.key) {
+			c.Set(d.key, d.val)
+		}
+	}
+	c.Set(settingsKey, settingsVersion)
+	return c
+}
+
+// stamped is a strategy that is new to the store with settingsKey, so that a setting it lacks is the
+// engine's default from now on.
+func stamped(o *backtest.Object) *backtest.Object {
+	if o == nil || o.Has(settingsKey) {
+		return o
+	}
+	c := o.Clone()
+	c.Set(settingsKey, settingsVersion)
+	return c
+}
+
 // The picker's ids of an example and of a saved strategy, before its name.
 const (
 	exampleItem = "ex:"
@@ -79,10 +122,11 @@ func (s *Shell) strategyStudy() (state.Indicator, bool) {
 // strategyName is the study's strategy's name.
 func strategyName(in state.Indicator) string { return strings.TrimPrefix(*in.ID, strategyPrefix) }
 
-// strategyObject is the study's params as the engine takes a strategy, in their order.
+// strategyObject is the study's params as the engine takes a strategy, in their order; a study stored
+// before settingsVersion 2 with the costs it ran with then (keepOldCosts).
 func strategyObject(ind state.Indicator) (*backtest.Object, error) {
 	if len(ind.Params) == 0 {
-		return backtest.NewObject(), nil
+		return stamped(backtest.NewObject()), nil
 	}
 	v, err := backtest.Decode(ind.Params)
 	if err != nil {
@@ -92,7 +136,7 @@ func strategyObject(ind state.Indicator) (*backtest.Object, error) {
 	if !ok {
 		return nil, errors.New("The strategy's rules aren't a JSON object")
 	}
-	return o, nil
+	return keepOldCosts(o), nil
 }
 
 // strategyOf is the study's strategy in two parts, each with its keys in their order: the rules, which
@@ -106,7 +150,7 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 	for _, k := range o.Keys() {
 		v, _ := o.Get(k)
 		switch {
-		case k == marksKey:
+		case k == marksKey, k == settingsKey:
 		case slices.Contains(strategyPropKeys, k):
 			props.Set(k, v)
 		default:
@@ -117,7 +161,8 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 }
 
 // savedStrategies is the state's saved strategies by name, in their order, as today's browser version
-// writes them. A key that isn't an object is passed by.
+// writes them, each one saved before settingsVersion 2 with the costs it had then. A key that isn't an
+// object is passed by.
 func (s *Shell) savedStrategies() *backtest.Object {
 	var raw []byte
 	s.cfg.State.View(func(st *state.State) { raw = slices.Clone(st.Strategies) })
@@ -132,7 +177,7 @@ func (s *Shell) savedStrategies() *backtest.Object {
 	all, _ := v.(*backtest.Object)
 	for _, k := range all.Keys() {
 		if o, ok := backtest.Prop(all, k).(*backtest.Object); ok {
-			out.Set(k, o)
+			out.Set(k, keepOldCosts(o))
 		}
 	}
 	return out
@@ -169,7 +214,7 @@ func (s *Shell) addStrategyItem(it pickerItem) {
 // addStrategy puts the strategy on the chart the shell works on, in one update, in place of the one it
 // has, and opens the Strategy Tester. It returns the new study's uid.
 func (s *Shell) addStrategy(name string, strat *backtest.Object) (uid string) {
-	params, err := backtest.Marshal(strat)
+	params, err := backtest.Marshal(stamped(strat))
 	if err != nil {
 		s.host.Toast("Couldn't add "+name+": "+err.Error(), kit.Failure)
 		return ""
