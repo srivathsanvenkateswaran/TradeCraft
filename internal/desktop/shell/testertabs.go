@@ -12,15 +12,14 @@ import (
 	"tradecraft/internal/series"
 )
 
-// What the Strategy Tester's tabs say, as rows of text made of a run's result. The numbers are the
+// What the Strategy Tester's report says, as rows of text made of a run's result. The numbers are the
 // engine's (backtest.Stats), written as today's browser tester writes them: a return with its sign and a
 // per cent, a number that isn't there as a dash. A column for long or for short trades is the engine's own
 // summary (backtest.StatsOf) of that side's trades, so its numbers are made as the first column's are.
 //
-// Which rows TradingView's tabs have wasn't measured (measurements 34.4 names the tabs and their parts);
-// these are (P). A row TradingView has and the engine has no number for isn't shown: margin calls, the
-// run-up, the contracts held. A position still open at the end isn't one of the trades, as TradingView's
-// open trade: it is in Open P&L and Total P&L alone.
+// The rows and their names are TradeCraft's own. A number the engine hasn't isn't shown: margin calls, the
+// run-up, the contracts held. A position still open at the end isn't one of the trades: it is in Open P&L and
+// Total P&L alone.
 
 // noValue stands for a number there isn't.
 const noValue = "—"
@@ -34,8 +33,8 @@ const (
 	toneDown
 )
 
-// metricTile is one of the Metrics tab's key numbers: Value under Label, and Sub under it when it has one.
-type metricTile struct {
+// summaryCard is one of the report's four cards: Value under Label, with Sub after it when it has one.
+type summaryCard struct {
 	Label, Value, Sub string
 	Tone              tone
 }
@@ -135,31 +134,29 @@ func textTone(s string) tone {
 	return toneNone
 }
 
-// metricTiles is the Metrics tab's key numbers (P: 34.4 names the tab, not what it holds).
-func metricTiles(run *strategyRun) []metricTile {
+// summaryCards is the report's cards: the total P&L (net profit and the open trade's), the deepest drawdown,
+// the share of the closed trades that won, and the profit factor.
+func summaryCards(run *strategyRun) []summaryCard {
 	if run == nil || run.Result == nil || run.Result.Stats == nil {
 		return nil
 	}
 	st := run.Result.Stats
-	tiles := []metricTile{
-		{Label: "Net profit", Value: signedPct(st.NetProfitPct), Sub: signedMoney(float64(st.NetProfit)), Tone: toneOf(st.NetProfitPct)},
+	won := 0
+	for _, t := range run.Result.Trades {
+		if t.PnL > 0 {
+			won++
+		}
+	}
+	rate := summaryCard{Label: "Win rate", Value: plainPct(st.WinRatePct)}
+	if st.TotalTrades > 0 {
+		rate.Sub = strconv.Itoa(won) + " of " + strconv.Itoa(st.TotalTrades)
+	}
+	return []summaryCard{
+		{Label: "Total P&L", Value: signedMoney(float64(st.TotalPnL)), Sub: signedPct(st.TotalPnLPct), Tone: toneOf(st.TotalPnL)},
 		{Label: "Max drawdown", Value: drawdownPct(st.MaxDrawdownPct), Tone: toneDown},
-		{Label: "Total trades", Value: strconv.Itoa(st.TotalTrades)},
-		{Label: "Percent profitable", Value: plainPct(st.WinRatePct)},
+		rate,
 		{Label: "Profit factor", Value: num(st.ProfitFactor)},
-		{Label: "Sharpe ratio", Value: num(st.Sharpe)},
-		{Label: "Sortino ratio", Value: num(st.Sortino)},
-		{Label: "Buy & hold return", Value: signedPct(st.BuyHoldPct), Tone: toneOf(st.BuyHoldPct)},
-		{Label: "CAGR", Value: signedPct(st.CagrPct), Tone: toneOf(st.CagrPct)},
-		{Label: "Avg trade", Value: signedPct(st.AvgTradePct), Tone: toneOf(st.AvgTradePct)},
-		{Label: "Time in market", Value: plainPct(st.ExposurePct)},
 	}
-	if run.Result.Open != nil {
-		// After Net profit, as TradingView's Total PnL is net profit and the open P&L.
-		open := metricTile{Label: "Open P&L", Value: signedMoney(float64(st.OpenPnL)), Sub: "Total " + signedPct(st.TotalPnLPct), Tone: toneOf(st.OpenPnL)}
-		tiles = append(tiles[:1], append([]metricTile{open}, tiles[1:]...)...)
-	}
-	return tiles
 }
 
 // sideOf is the run's trades of a side, "" for all.
@@ -202,8 +199,9 @@ func gross(trades []backtest.Trade) (won, lost float64) {
 	return won, lost
 }
 
-// performanceRows is the Performance analysis tab's rows (P).
-func performanceRows(run *strategyRun) []reportRow {
+// metricRows is the rows of All metrics. A position still open at the end isn't one of the trades: it is in
+// Open P&L and Total P&L alone.
+func metricRows(run *strategyRun) []reportRow {
 	if run == nil || run.Result == nil || run.Result.Stats == nil {
 		return nil
 	}
@@ -212,7 +210,9 @@ func performanceRows(run *strategyRun) []reportRow {
 		return reportRow{label, v[0], v[1], v[2]}
 	}
 	st := run.Result.Stats
-	rows := []reportRow{
+	total := reportRow{Label: "Total P&L", All: signedMoney(float64(st.TotalPnL))}
+	return []reportRow{
+		total,
 		row("Net profit", func(trades []backtest.Trade, st *backtest.Stats, all bool) string {
 			if all {
 				return signedMoney(float64(st.NetProfit)) // the closed trades', as made of the equity
@@ -222,7 +222,29 @@ func performanceRows(run *strategyRun) []reportRow {
 		}),
 		openRow(run, "Open P&L", func(o *backtest.Trade) string { return signedMoney(backtest.Round(o.PnL, 2)) },
 			signedMoney(float64(st.OpenPnL))),
-		openRow(run, "Total P&L", func(o *backtest.Trade) string { return "" }, signedMoney(float64(st.TotalPnL))),
+		{Label: "Max drawdown", All: drawdownPct(st.MaxDrawdownPct)},
+		row("Win rate", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return plainPct(st.WinRatePct) }),
+		row("Profit factor", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return num(st.ProfitFactor) }),
+		row("Total trades", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return strconv.Itoa(st.TotalTrades) }),
+		{Label: "CAGR", All: signedPct(st.CagrPct)},
+		row("Avg bars in trades", func(trades []backtest.Trade, _ *backtest.Stats, _ bool) string { return avgBars(trades, 0) }),
+		row("Avg winning trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgWinPct) }),
+		row("Avg losing trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgLossPct) }),
+	}
+}
+
+// performanceRows is the rows of the Performance section: what the trades made and lost, and the numbers
+// made of the equity.
+func performanceRows(run *strategyRun) []reportRow {
+	if run == nil || run.Result == nil || run.Result.Stats == nil {
+		return nil
+	}
+	row := func(label string, of func(trades []backtest.Trade, st *backtest.Stats, all bool) string) reportRow {
+		v := sides(run, of)
+		return reportRow{label, v[0], v[1], v[2]}
+	}
+	st := run.Result.Stats
+	return []reportRow{
 		row("Gross profit", func(trades []backtest.Trade, _ *backtest.Stats, _ bool) string {
 			won, _ := gross(trades)
 			return money(backtest.Round(won, 2))
@@ -231,22 +253,14 @@ func performanceRows(run *strategyRun) []reportRow {
 			_, lost := gross(trades)
 			return money(backtest.Round(lost, 2))
 		}),
-		row("Profit factor", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return num(st.ProfitFactor) }),
-		row("Total trades", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return strconv.Itoa(st.TotalTrades) }),
-		row("Percent profitable", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return plainPct(st.WinRatePct) }),
 		row("Avg trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgTradePct) }),
-		row("Avg winning trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgWinPct) }),
-		row("Avg losing trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgLossPct) }),
 		row("Largest winning trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return money(float64(st.LargestWin)) }),
 		row("Largest losing trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return money(float64(st.LargestLoss)) }),
 		{Label: "Buy & hold return", All: signedPct(st.BuyHoldPct)},
-		{Label: "CAGR", All: signedPct(st.CagrPct)},
-		{Label: "Max drawdown", All: drawdownPct(st.MaxDrawdownPct)},
 		{Label: "Sharpe ratio", All: num(st.Sharpe)},
 		{Label: "Sortino ratio", All: num(st.Sortino)},
 		{Label: "Time in market", All: plainPct(st.ExposurePct)},
 	}
-	return rows
 }
 
 // openRow is a row of the open trade's: all on the All column, and of on the side's column of the open trade,
@@ -298,7 +312,7 @@ func avgBars(trades []backtest.Trade, which int) string {
 	return backtest.NumString(backtest.Round(float64(sum)/float64(n), 2))
 }
 
-// tradesAnalysisRows is the Trades analysis tab's rows (P): the counts, the streaks and the time held.
+// tradesAnalysisRows is the rows of the Trades analysis section: the counts, the streaks and the time held.
 func tradesAnalysisRows(run *strategyRun) []reportRow {
 	if run == nil || run.Result == nil || run.Result.Stats == nil {
 		return nil
@@ -319,12 +333,10 @@ func tradesAnalysisRows(run *strategyRun) []reportRow {
 		}
 	}
 	return []reportRow{
-		row("Total trades", func(trades []backtest.Trade) string { return strconv.Itoa(len(trades)) }),
 		row("Winning trades", count(true)),
 		row("Losing trades", count(false)),
 		row("Max consecutive wins", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, true)) }),
 		row("Max consecutive losses", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, false)) }),
-		row("Avg bars in trades", func(trades []backtest.Trade) string { return avgBars(trades, 0) }),
 		row("Avg bars in winning trades", func(trades []backtest.Trade) string { return avgBars(trades, 1) }),
 		row("Avg bars in losing trades", func(trades []backtest.Trade) string { return avgBars(trades, -1) }),
 	}
@@ -366,15 +378,38 @@ func pnlBins(trades []backtest.Trade) []pnlBin {
 	return bins
 }
 
-// tradeColumns is the List of trades' columns: TradingView's, less the run-up, the drawdown and the
-// cumulative P&L, which today's tester doesn't show, and with the bars the trade was held (P).
-var tradeColumns = []string{"Trade #", "Type", "Date and time", "Signal", "Price", "Qty", "Net P&L", "Bars"}
+// tradeColumns is the list of trades' columns.
+var tradeColumns = []string{"Trade #", "Status", "Entry", "Exit", "Size", "P&L", "P&L %"}
 
-// tradeCells is trade number n's two lines, as TradingView has them: the exit over the entry, each with a
-// cell for each of tradeColumns. The number and the bars are on the exit's line alone, and are drawn across
-// both; the P&L is in money on the exit's line and in per cent on the entry's. Its times are in UTC or in
-// local time, as the chart's are, with the time of day on an intraday interval tf.
-func tradeCells(t backtest.Trade, n int, tf string, utc bool) [2][]string {
+// The words of a trade's status.
+const (
+	statusWin  = "Win"
+	statusLoss = "Loss"
+	statusOpen = "Open"
+)
+
+// tradeOrder is one of a trade's two orders, a row under the trade's while it is open in the list: what it
+// did ("Buy", "Sell"), when, the signal that sent it and what it traded ("2.5 @ 101.20").
+type tradeOrder struct {
+	Time                    int64
+	Side, When, Signal, Qty string
+}
+
+// tradeLine is a trade's row of the list: a cell for each of tradeColumns, the entry's value under the size,
+// and its orders. A position still open at the end has Open for its status, a dash for its exit and its
+// entry alone as an order.
+type tradeLine struct {
+	Trade  backtest.Trade
+	N      int // its number, from 1 for the oldest
+	Open   bool
+	Cells  [7]string
+	Value  string // the entry's value, under the size
+	Orders []tradeOrder
+}
+
+// tradeRow is trade number n's row. Its times are in UTC or in local time, as the chart's are, with the time
+// of day on an intraday interval tf.
+func tradeRow(t backtest.Trade, n int, open bool, tf string, utc bool) tradeLine {
 	layout := "2006-01-02"
 	if series.IsIntraday(tf) {
 		layout = "2006-01-02 15:04"
@@ -386,13 +421,35 @@ func tradeCells(t backtest.Trade, n int, tf string, utc bool) [2][]string {
 		}
 		return when.Format(layout)
 	}
-	side := "short"
-	if t.Side == "long" {
-		side = "long"
+	long := t.Side == "long"
+	side, in, out := "Short", "Sell", "Buy"
+	if long {
+		side, in, out = "Long", "Buy", "Sell"
 	}
 	qty := backtest.NumString(backtest.Round(t.Qty, 6))
-	return [2][]string{
-		{strconv.Itoa(n), "Exit " + side, at(t.ExitTime), t.ExitReason, scale.FormatPrice(t.ExitPrice), qty, signedMoney(t.PnL), strconv.Itoa(t.Bars)},
-		{"", "Entry " + side, at(t.EntryTime), t.EntryReason, scale.FormatPrice(t.EntryPrice), qty, backtest.ToFixed(t.PnLPct, 2) + "%", ""},
+	status := statusLoss
+	switch {
+	case open:
+		status = statusOpen
+	case t.PnL > 0:
+		status = statusWin
 	}
+	l := tradeLine{Trade: t, N: n, Open: open, Value: money(t.Qty * t.EntryPrice),
+		Cells:  [7]string{strconv.Itoa(n) + " " + side, status, at(t.EntryTime), at(t.ExitTime), qty, signedMoney(t.PnL), signedFixed(t.PnLPct) + "%"},
+		Orders: []tradeOrder{{Time: t.EntryTime, Side: in, When: at(t.EntryTime), Signal: t.EntryReason, Qty: qty + " @ " + scale.FormatPrice(t.EntryPrice)}}}
+	if open {
+		l.Cells[3] = noValue
+	} else {
+		l.Orders = append(l.Orders, tradeOrder{Time: t.ExitTime, Side: out, When: at(t.ExitTime), Signal: t.ExitReason, Qty: qty + " @ " + scale.FormatPrice(t.ExitPrice)})
+	}
+	return l
+}
+
+// signedFixed is v with two decimals and a plus before a gain.
+func signedFixed(v float64) string {
+	s := backtest.ToFixed(v, 2)
+	if v >= 0 && !strings.HasPrefix(s, "-") {
+		return "+" + s
+	}
+	return s
 }
