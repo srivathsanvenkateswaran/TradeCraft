@@ -224,6 +224,7 @@ func TestAChangedTicketIsAnotherOrder(t *testing.T) {
 
 	// The same order again after "may have been placed" is a retry: the engine knows the id and makes no
 	// second order of it.
+	tk.touched() // past "Start creating order"
 	la.mu.Lock()
 	la.slow = ticketTries
 	la.mu.Unlock()
@@ -379,7 +380,7 @@ func TestAResentBracketedMarketOrderIsOneOrder(t *testing.T) {
 	ts.setPrice(btc, 100)
 	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
 	tk.unit.Value = unitTicks
-	tk.tpOn.Value = true
+	tk.tpOn.On = true
 	tk.tp.SetText("100")
 	ts.w.Frame()
 	ts.submitTicket()

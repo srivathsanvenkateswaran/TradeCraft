@@ -42,10 +42,38 @@ func init() {
 		ts.w.Advance(alOrderTime + time.Second) // the fills' toasts have gone
 		ts.w.Frame()
 	}
+	// roundTrip is account with its long closed 1% over the last price and its short covered under its entry.
+	roundTrip := func(t *testing.T, ts *testShell) {
+		account(t, ts)
+		ft := ts.Shell.cfg.Trading.(*tradingFake)
+		ctx := context.Background()
+		ft.price(goldenSymbol, math.Round(ts.lastClose()*1.03/50)*50)
+		must(t)(ft.Close(ctx, goldenSymbol, 0))
+		ft.price("NASDAQ:MSFT", 402.5)
+		must(t)(ft.Close(ctx, "NASDAQ:MSFT", 0))
+		ts.settleTrading(t)
+		ts.w.Advance(10 * time.Second)
+		ts.w.Frame()
+	}
 	maps := map[string]goldenScene{
 		"trading-panel": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
 			account(t, ts)
 			ts.openBottom(tradingTab)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		// The same account after a round trip: the long closed above its entry, in USDT at the day's rate.
+		"trading-trade-history": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			roundTrip(t, ts)
+			ts.openBottom(tradingTab)
+			ts.showTradingTab(tkTabTrades)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"trading-balance-history": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			roundTrip(t, ts)
+			ts.openBottom(tradingTab)
+			ts.showTradingTab(tkTabBalance)
 			ts.w.Frame()
 			ts.w.Frame()
 		}},
@@ -54,10 +82,9 @@ func init() {
 			ts.openTicket(goldenSymbol, paper.Buy, paper.Limit, math.Round(ts.lastClose()*0.98/50)*50, "")
 			tk := &ts.tradingOf().ticket
 			tk.qty.SetText("0.5")
-			tk.tpOn.Value, tk.slOn.Value = true, true
-			tk.unit.Value = unitPercent
-			tk.tp.SetText("5")
-			tk.sl.SetText("2")
+			tk.tpOn.On, tk.slOn.On = true, true
+			ts.tkExitDefault(true)
+			ts.tkExitDefault(false)
 			ts.w.Frame()
 			ts.w.Frame()
 		}},

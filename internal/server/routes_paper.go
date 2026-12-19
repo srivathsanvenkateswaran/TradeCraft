@@ -14,8 +14,10 @@ import (
 //
 //	GET    /api/paper                           the account
 //	POST   /api/paper/orders                    places { symbol, side, type, qty, price, stopPrice,
-//	                                            takeProfit, stopLoss, note, cid }. A second one with the
-//	                                            same cid is the first: the account as it is, nothing placed
+//	                                            takeProfit, stopLoss, expiry, note, cid }. A second one with
+//	                                            the same cid is the first: the account as it is, nothing
+//	                                            placed. expiry (Unix ms) is when an order that waits is
+//	                                            cancelled unfilled
 //	PATCH  /api/paper/orders/{id}               { price, stopPrice, qty, note } of a working order
 //	DELETE /api/paper/orders/{id}               cancels it, and the brackets that wait for it
 //	POST   /api/paper/positions/{symbol}/close  { qty }: that much of the position, all of it for 0

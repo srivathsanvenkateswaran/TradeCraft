@@ -75,8 +75,8 @@ func TestPmTheAccountIsInDollarsOnMargin(t *testing.T) {
 	}
 }
 
-// The ticket buys at the ask and sells at the bid, shows the spread, and counts the order's trade value,
-// margin and the available funds in dollars.
+// The ticket buys at the ask and sells at the bid, shows the spread between them, the margin the units take
+// beside them, and the order's trade value and the available margin in dollars in its grey box.
 func TestPmTheTicketHasTheBidAndAsk(t *testing.T) {
 	ts, _ := pmMoneyShell(t)
 	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
@@ -84,15 +84,22 @@ func TestPmTheTicketHasTheBidAndAsk(t *testing.T) {
 	ts.settleTrading(t)
 	ts.w.Frame()
 	tk := &ts.tradingOf().ticket
-	for _, want := range []string{"45,810.01", "45,810.00", "Ask", "Spread", "0.01", "Trade value (2x)", "45,756.87 USD", "Margin", "22,878.44 USD"} {
+	for _, want := range []string{"Sell", "45,810.00", "Buy", "45,810.01", "0.01", "Trade value (2x)", "45,756.87", "USD", "22,878.44 USD", "Available margin"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
 			t.Errorf("the ticket doesn't show %q", want)
 		}
 	}
-	tk.side = paper.Sell
+	// A limit says how far it is from the price its side trades at, in ticks: the ask for a buy, the bid for
+	// a sell. The test's chart writes its prices without decimals, so a tick is 1.
+	ts.openTicket(btc, paper.Buy, paper.Limit, 45800.01, "")
 	ts.w.Frame()
-	if got, ok := ts.w.Find("Bid"); !ok || !got.In(tk.rect) {
-		t.Error("a sell's ticket doesn't name the bid")
+	if got, ok := ts.w.Find("Ask − 10"); !ok || !got.In(tk.rect) {
+		t.Errorf("a buy limit 10.00 under the ask doesn't say Ask − 10 (the ticket says %q)", ts.tkOffset(&tk.price))
+	}
+	ts.openTicket(btc, paper.Sell, paper.Limit, 45811, "")
+	ts.w.Frame()
+	if got, ok := ts.w.Find("Bid + 1"); !ok || !got.In(tk.rect) {
+		t.Errorf("a sell limit 1.00 over the bid doesn't say Bid + 1 (the ticket says %q)", ts.tkOffset(&tk.price))
 	}
 }
 
@@ -117,7 +124,7 @@ func TestPmEveryHeadFigureShowsAt1280(t *testing.T) {
 	ts.w.Frame()
 	chart := ts.regions.chart
 	panel := image.Rect(chart.Min.X, chart.Max.Y, chart.Max.X, 800) // under the chart, as wide, to the window's foot
-	for _, want := range []string{"Account balance", "Equity", "Account margin", "Available funds", "Unrealized P&L", "Realized P&L", "Positions"} {
+	for _, want := range []string{paperName, "100,000.00 USD", "Unrealized PnL", "Realized PnL", "Equity", "Account margin", "Available funds", "Margin buffer", "Positions", "Trade history"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(panel) {
 			t.Errorf("the panel doesn't show %q in %v (at %v)", want, panel, got)
 		}

@@ -55,6 +55,9 @@ type Order struct {
 	OCO       string `json:"oco,omitempty"` // the orders that share it cancel each other: one fills, the rest go
 	Note      string `json:"note,omitempty"`
 	Placed    int64  `json:"placed,omitempty"`
+	// Expiry is when the order stops waiting (Unix ms), TradingView's time in force: at the first price of
+	// its symbol at or after it the order is cancelled, not filled. 0 is good till cancelled.
+	Expiry int64 `json:"expiry,omitempty"`
 	// CID is the client's id for this order: a second Place with the same CID is the first order.
 	CID string `json:"cid,omitempty"`
 	// Extra is the fields that this model doesn't know, written back as they were.
@@ -106,6 +109,21 @@ type Execution struct {
 	// (Note says why), at the price that reached it.
 	Cancelled bool   `json:"cancelled,omitempty"`
 	CID       string `json:"cid,omitempty"`
+	// OrderID is the order that filled, or that was cancelled.
+	OrderID string `json:"orderId,omitempty"`
+	// Closed is how much of the fill closed the position there was; the rest opened one.
+	Closed float64 `json:"closed,omitempty"`
+	// CloseFee is, of a fill that closed a position and opened one on the other side, the part of Fee that is
+	// the closing part's: the rest is the commission of the position it opened. A fill that only closes or
+	// only opens has none, and its Fee is all of the one or the other.
+	CloseFee float64 `json:"closeFee,omitempty"`
+	// Conversion is, in an entry that is no fill (Qty 0), what the account had realized in Currency while it
+	// had no rate, turned into the account's currency at Rate when one came: Realized is what went into the
+	// balance.
+	Conversion float64 `json:"conversion,omitempty"`
+	// Balance is the account's balance after the fill (the Balance history's "Balance after"); nil in an
+	// entry written before it was kept.
+	Balance *float64 `json:"balance,omitempty"`
 	// Fresh is how current the price it filled at was; the history says "delayed" when it was.
 	Fresh series.Freshness `json:"-"`
 	// AfterGap: it filled on the bars that came after the stream had been down or the app stopped.
@@ -229,7 +247,7 @@ func (a *Account) Clone() *Account {
 	}
 	c.History = make([]Execution, len(a.History))
 	for i, e := range a.History {
-		e.Extra, e.nulls = cloneExtra(e.Extra), slices.Clone(e.nulls)
+		e.Extra, e.nulls, e.Balance = cloneExtra(e.Extra), slices.Clone(e.nulls), clonePtr(e.Balance)
 		c.History[i] = e
 	}
 	return &c
@@ -298,7 +316,7 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 		closing := sign(signed) * math.Min(math.Abs(signed), math.Abs(pos.Qty))
 		realized = -closing * (px - pos.Avg) * pv
 		closeQty = math.Abs(closing)
-		e.Avg = pos.Avg
+		e.Avg, e.Closed = pos.Avg, closeQty
 	}
 	// The commission: on the part that closes at the position's terms, and on the part that opens a new one
 	// at today's; a fixed one is an order's, once.
@@ -308,6 +326,7 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 		openQty = 0 // adds to the position, or opens one: all of it on the position's terms, below
 	}
 	feeQ, feeA := a.feeParts(qty-openQty, px*pv)
+	closeQ, closeA := feeQ, feeA // the closing part's, of a fill that crosses the position
 	if openQty > 0 {
 		oq, oa := a.feeParts(openQty, px*nt.pointValue())
 		feeQ += oq
@@ -356,12 +375,18 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 			e.Rate = r
 		}
 		e.Fee = feeQ*r + feeA
+		if openQty > 0 {
+			e.CloseFee = closeQ*r + closeA
+		}
 		e.Realized = realized*r - e.Fee
 		a.Balance += e.Realized
 	} else {
 		// No rate: what this fill realized stays in the symbol's currency, and only the part of the fee
 		// that is in the account's own comes off the balance.
 		e.Fee, e.Realized, e.AccountFee = feeQ, realized-feeQ, feeA
+		if openQty > 0 {
+			e.CloseFee = closeQ
+		}
 		if e.Realized != 0 {
 			if a.Unconverted == nil {
 				a.Unconverted = map[string]float64{}
@@ -370,6 +395,8 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 		}
 		a.Balance -= feeA
 	}
+	after := a.Balance
+	e.Balance = &after
 	a.History = append([]Execution{e}, a.History...)
 	if len(a.History) > maxHistory {
 		a.History = a.History[:maxHistory]
@@ -438,7 +465,7 @@ type orderWire struct {
 	StopLoss   *float64 `json:"stopLoss,omitempty"`
 }
 
-var orderKeys = []string{"id", "symbol", "side", "type", "price", "stopPrice", "qty", "bracket", "parent", "oco", "note", "placed", "cid", "takeProfit", "stopLoss"}
+var orderKeys = []string{"id", "symbol", "side", "type", "price", "stopPrice", "qty", "bracket", "parent", "oco", "note", "placed", "expiry", "cid", "takeProfit", "stopLoss"}
 
 func (o *Order) UnmarshalJSON(raw []byte) error {
 	var probe any
@@ -487,7 +514,7 @@ type executionWire struct {
 }
 
 var executionKeys = []string{"time", "symbol", "side", "qty", "price", "fee", "realized", "note", "cid", "afterGap", "fresh", "delayed",
-	"currency", "rate", "accountFee", "priceKind", "avg", "pointValue", "cancelled"}
+	"currency", "rate", "accountFee", "priceKind", "avg", "pointValue", "cancelled", "orderId", "closed", "balance", "closeFee", "conversion"}
 
 func (e *Execution) UnmarshalJSON(raw []byte) error {
 	*e = Execution{}
