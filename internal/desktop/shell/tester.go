@@ -261,16 +261,6 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 			x -= dp(testerPad)
 		}
 	}
-	if span := runSpan(run, s.shown.UTC); span != "" {
-		put(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, span, kit.Body, th.Muted) })
-	}
-	put(func(gtx layout.Context) layout.Dimensions { return t.hold.Layout(gtx, th) })
-	t.recalculating = run != nil && !run.key.sameReport(st.want)
-	if t.recalculating {
-		put(func(gtx layout.Context) layout.Dimensions {
-			return th.Label(gtx, testerRecalculating, kit.Body, th.Muted)
-		})
-	}
 	// At the right: the export, and the PTQ check when the binary has PTQ.
 	right := size.X - dp(testerPad)
 	putRight := func(w layout.Widget) {
@@ -294,6 +284,48 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 		t.ptq.Label, t.ptq.Size = ptqCheckName, kit.Compact
 		t.ptq.Disabled = run == nil || run.Result == nil
 		putRight(func(gtx layout.Context) layout.Dimensions { return t.ptq.Layout(gtx, th) })
+	}
+	// Between them, in the room that is left: the run's range, Buy & hold and the cue of a run in flight.
+	// Where not all fit the range goes first, then the cue; each keeps its place.
+	t.recalculating = run != nil && !run.key.sameReport(st.want)
+	type part struct {
+		call  op.CallOp
+		dims  layout.Dimensions
+		there bool
+	}
+	measure := func(on bool, w layout.Widget) part {
+		if !on {
+			return part{}
+		}
+		m := op.Record(gtx.Ops)
+		d := w(hgtx)
+		return part{m.Stop(), d, true}
+	}
+	span := runSpan(run, s.shown.UTC)
+	parts := [...]part{
+		measure(span != "", func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, span, kit.Body, th.Muted) }),
+		measure(true, func(gtx layout.Context) layout.Dimensions { return t.hold.Layout(gtx, th) }),
+		measure(t.recalculating, func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, testerRecalculating, kit.Body, th.Muted)
+		}),
+	}
+	room := right - x
+	for _, k := range [...]int{1, 2, 0} { // by what matters most
+		if p := &parts[k]; p.there {
+			if w := p.dims.Size.X + dp(testerPad); w <= room {
+				room -= w
+			} else {
+				p.there = false
+			}
+		}
+	}
+	for _, p := range parts {
+		if p.there {
+			at := op.Offset(image.Pt(x, (head-p.dims.Size.Y)/2)).Push(gtx.Ops)
+			p.call.Add(gtx.Ops)
+			at.Pop()
+			x += p.dims.Size.X + dp(testerPad)
+		}
 	}
 
 	// The body.
@@ -644,9 +676,9 @@ func (s *Shell) layoutTrades(gtx layout.Context) {
 		l := &t.lines[at.line]
 		gtx.Constraints.Min = image.Point{}
 		if at.order >= 0 {
-			// An order: what it did, when, its signal and what it traded, in the muted colour.
+			// An order: what it did, when, its signal, how much it traded and its price, in the muted colour.
 			o := l.Orders[at.order]
-			text := [...]string{"", o.Side, o.When, o.Signal, o.Qty, "", ""}[col]
+			text := [...]string{"", o.Side, o.When, o.Signal, o.Qty, o.Price, ""}[col]
 			if col == 0 || text == "" {
 				return layout.Dimensions{}
 			}

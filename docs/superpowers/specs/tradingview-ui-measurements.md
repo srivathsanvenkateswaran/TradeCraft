@@ -4163,7 +4163,7 @@ The rest of paper trading wasn't seen (49.1).
 6. **Signals in the trade list** (49.3, fixed in 49.12): "Reverse" where TradingView names the order (RsiLE, RsiSE).
 7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL. *Changed since: the dialog has TradingView's layout, start, names, six expiry choices and order (49.11); email and the schedule stay out.*
 8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names. *Changed since: all of these are TradingView's now (49.9, 49.10); VWAP has no band rows.*
-9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
+9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade). *Changed since: one page with cards, All metrics and a list whose rows open to their orders (49.13), in TradeCraft's own lengths and names; TradingView's lengths aren't matched.*
 10. **The financials' layout** (49.4): years newest first in rows of 32, where TradingView has oldest first with TTM, rows of 56 and the year's change under each figure.
 11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
 
@@ -4284,6 +4284,31 @@ Every trade from the 2020 split on agrees to the cent, shorts and the open one i
 Paper trading (`internal/paper`, and `web/js/panels.js` in the browser version) was read for the same mistake and hasn't it: each fill pays its commission on its own quantity × price, a short's cover included.
 
 Still open from 49.7: the report's layout (item 9), which is a later change. The history (item 3) was fixed beside this one, after the rerun: TradeCraft's sources gave 2007 on for it.
+
+### 49.13 The Strategy Tester as one page: TradeCraft's own lengths (2026-12-19)
+
+Item 9 of 49.7 asked for the report's layout. The desktop tester now has the structure 49.3 describes, one page with cards, a table of all metrics and the analysis after it, and a list of trades whose rows open to their orders. Nothing in this subsection is a measurement of TradingView: its tester wasn't opened again, and the lengths, names, colours and wording below are TradeCraft's own, in the widget kit's sizes. The rows of 49.3 that give TradingView's lengths (cards of 200 × 90, list rows of 62) are therefore not matched, and a pixel comparison with it wasn't made.
+
+| Part | TradeCraft (dp) |
+|---|---|
+| The head | 44 high: the strategy's menu, the gear, a switch of three segments (Report, List of trades, Quant checks), the run's range, Buy & hold, "Recalculating…", and at the right "Check with PTQ" and "Export". Where the panel is narrow the range goes first, then the cue; the buttons stay |
+| The page | scrolls as a whole; 8 above the cards, 12 at the sides and under the last part |
+| A card | 196 × 68 at most, 8 between, a 1 px line in the border colour with corners of 6; the name 12 sp muted at 12, 10; the figure 16 sp 6 under it; the second figure 12 sp, 8 after the first. Four in a row, two where a card would be under 120 |
+| The cards | Total P&L (money, then per cent, in the gain's or loss's colour), Max drawdown (per cent, the loss's colour), Win rate (per cent, then "18 of 68"), Profit factor |
+| The note | 28 high, 12 sp muted: the bars, the costs and the fills, and the run's note |
+| The equity chart | 200 high, the panel's width; the equity as an area with buy & hold as a grey line |
+| A table | its title 40 high, 13 sp semi-bold; the titles All, Long and Short 28 high, 12 sp muted, each over a column of 104 at the right; rows of 30 with a 1 px line above each and under the last, 13 sp, a gain or loss in its colour |
+| All metrics | Total P&L, Net profit, Open P&L, Max drawdown, Win rate, Profit factor, Total trades, CAGR, Avg bars in trades, Avg winning trade, Avg losing trade |
+| Performance | Gross profit, Gross loss, Avg trade, Largest winning trade, Largest losing trade, Buy & hold return, Sharpe ratio, Sortino ratio, Time in market |
+| Trades analysis | Winning trades, Losing trades, Max consecutive wins, Max consecutive losses, Avg bars in winning trades, Avg bars in losing trades; then "P&L distribution, % per trade" as columns 120 high, at most 28 wide |
+| The list of trades | the kit's table with rows of 44; columns Trade # 124, Status 84, Entry and Exit sharing the rest, Size 132, P&L 124, P&L % 96, the last three at the right; newest first |
+| A trade's row | a 16 chevron (right, or down while its orders show), 6, then "68 Long"; the status in 12 sp on a tint of its colour (alpha 0x2e) with corners of 4 and 6 at its sides; the quantity over the entry's value in 12 sp muted; the P&L and its per cent in the gain's or loss's colour |
+| A trade's orders | rows of the same height under it, 12 sp muted: Buy or Sell under Status, the time under Entry, the signal under Exit, the quantity under Size and the price under P&L |
+| The open trade | the newest row: status Open in the muted colour, "—" for its exit, its entry as its one order; its P&L is the open P&L |
+| A click | on a trade: its entry's bar in the chart's middle, and its orders shown or hidden; on an order: that order's bar |
+| Empty | "This run made no trades" in the list's place; the cards and tables keep their rows with dashes |
+
+Money, as 49.12 has it: the Total P&L card and row are `stats.totalPnl` (net profit and the open P&L), Net profit and every count and average are of the closed trades, and the open trade is in the list and the export alone. `internal/backtest` wasn't changed.
 
 ## 50. Beside TradingView: alerts and paper trading (2026-12-17, 12:22–12:43 UTC, tradingview.com, Basic plan, dark theme)
 

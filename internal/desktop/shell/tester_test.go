@@ -300,7 +300,7 @@ func TestAnOpenTradeInTheReport(t *testing.T) {
 	if want := [7]string{"5 Short", "Open", "1970-01-01 04:26", "—", "10", "-20.20", "-1.98%"}; l.Cells != want || l.Value != "1,020.00" {
 		t.Errorf("the open trade's row is %q with %q, want %q", l.Cells, l.Value, want)
 	}
-	if len(l.Orders) != 1 || l.Orders[0] != (tradeOrder{Time: 16000, Side: "Sell", When: "1970-01-01 04:26", Signal: "Short", Qty: "10 @ 102.00"}) {
+	if len(l.Orders) != 1 || l.Orders[0] != (tradeOrder{Time: 16000, Side: "Sell", When: "1970-01-01 04:26", Signal: "Short", Qty: "10", Price: "102.00"}) {
 		t.Errorf("the open trade's orders are %+v", l.Orders)
 	}
 	// A closed one: its status by its P&L, and both orders.
@@ -450,9 +450,9 @@ func TestTheListOfTrades(t *testing.T) {
 	}
 	moved, _ := find(lines[1].Cells[0])
 	entry := lines[0].Orders[0]
-	at, ok := find(entry.Qty)
+	at, ok := find(entry.Price)
 	if moved.Min.Y-second.Min.Y != testerTradeRow || !ok || at.Min.Y < first.Max.Y || at.Max.Y > moved.Min.Y {
-		t.Errorf("the second trade moved from %v to %v, and the entry order %q is at %v (found %v)", second, moved, entry.Qty, at, ok)
+		t.Errorf("the second trade moved from %v to %v, and the entry order's price %q is at %v (found %v)", second, moved, entry.Price, at, ok)
 	}
 	if from, to, ok := ts.chart.VisibleTimes(); !ok || lines[0].Trade.EntryTime < from || lines[0].Trade.EntryTime > to {
 		t.Errorf("after the click the chart shows %d to %d, without the trade's entry at %d", from, to, lines[0].Trade.EntryTime)

@@ -39,7 +39,7 @@ type summaryCard struct {
 	Tone              tone
 }
 
-// reportRow is a row of Performance analysis or Trades analysis: a number for all trades, for the long
+// reportRow is a row of one of the report's tables: a number for all trades, for the long
 // ones and for the short ones. Long and Short are "" where the number is made of the equity, which has no
 // sides.
 type reportRow struct {
@@ -389,10 +389,10 @@ const (
 )
 
 // tradeOrder is one of a trade's two orders, a row under the trade's while it is open in the list: what it
-// did ("Buy", "Sell"), when, the signal that sent it and what it traded ("2.5 @ 101.20").
+// did ("Buy", "Sell"), when, the signal that sent it, how much it traded and at what price.
 type tradeOrder struct {
-	Time                    int64
-	Side, When, Signal, Qty string
+	Time                           int64
+	Side, When, Signal, Qty, Price string
 }
 
 // tradeLine is a trade's row of the list: a cell for each of tradeColumns, the entry's value under the size,
@@ -436,11 +436,11 @@ func tradeRow(t backtest.Trade, n int, open bool, tf string, utc bool) tradeLine
 	}
 	l := tradeLine{Trade: t, N: n, Open: open, Value: money(t.Qty * t.EntryPrice),
 		Cells:  [7]string{strconv.Itoa(n) + " " + side, status, at(t.EntryTime), at(t.ExitTime), qty, signedMoney(t.PnL), signedFixed(t.PnLPct) + "%"},
-		Orders: []tradeOrder{{Time: t.EntryTime, Side: in, When: at(t.EntryTime), Signal: t.EntryReason, Qty: qty + " @ " + scale.FormatPrice(t.EntryPrice)}}}
+		Orders: []tradeOrder{{Time: t.EntryTime, Side: in, When: at(t.EntryTime), Signal: t.EntryReason, Qty: qty, Price: scale.FormatPrice(t.EntryPrice)}}}
 	if open {
 		l.Cells[3] = noValue
 	} else {
-		l.Orders = append(l.Orders, tradeOrder{Time: t.ExitTime, Side: out, When: at(t.ExitTime), Signal: t.ExitReason, Qty: qty + " @ " + scale.FormatPrice(t.ExitPrice)})
+		l.Orders = append(l.Orders, tradeOrder{Time: t.ExitTime, Side: out, When: at(t.ExitTime), Signal: t.ExitReason, Qty: qty, Price: scale.FormatPrice(t.ExitPrice)})
 	}
 	return l
 }
