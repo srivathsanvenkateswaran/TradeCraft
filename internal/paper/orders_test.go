@@ -1,6 +1,8 @@
 package paper
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -142,5 +144,128 @@ func TestALiveLimitFillsAtTheBetterPrice(t *testing.T) {
 	ex = a.OnForming(btc, prev, series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45760, Close: 45771.5}, 63000, live)
 	if len(ex) != 1 || ex[0].Price != 45771.5 {
 		t.Fatalf("a close through a sell limit: %+v", ex)
+	}
+}
+
+// liveNSE is an account as the live one is set up: it refuses what TradingView's paper account doesn't trade.
+func liveNSE() *Account {
+	a := Fresh(100000)
+	a.Market, a.Tradable = TermsOf, Tradable
+	a.SetRate("INR", Rate{Rate: 0.012, Time: 1_000})
+	return a
+}
+
+func limitAt(sym string, side Side, qty, px float64) Order {
+	return Order{Symbol: sym, Side: side, Type: Limit, Qty: qty, Price: &px}
+}
+
+// TradingView's paper account refuses NSE symbols ("Non-tradable symbol"): an order that opens one is refused,
+// one that only closes a position already held is not.
+func TestNSEIsNonTradable(t *testing.T) {
+	a := liveNSE()
+	_, err := a.PlaceAt(market("NSE:RELIANCE", Buy, 1), Price{Last: 1400}, 1_000, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), NonTradable) {
+		t.Fatalf("a buy of NSE:RELIANCE: %v, want %q", err, NonTradable)
+	}
+	if len(a.Positions) != 0 {
+		t.Errorf("positions after the refusal: %v", a.Positions)
+	}
+	for sym, want := range map[string]bool{"NSE:RELIANCE": false, "YAHOO:RELIANCE.NS": false, "yahoo:tcs.ns": false, "NASDAQ:AAPL": true, "BSE:RELIANCE": true, "YAHOO:AAPL": true, "YAHOO:^NSEI": true} {
+		if Tradable(sym) != want {
+			t.Errorf("Tradable(%q) = %v", sym, !want)
+		}
+	}
+	if _, err := a.PlaceAt(market("YAHOO:TCS.NS", Buy, 1), Price{Last: 3000}, 1_000, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("a buy of YAHOO:TCS.NS: %v", err)
+	}
+	// A position held from before is still closed, and a close past it by rounding closes it and no more.
+	a.Positions["NSE:TCS"] = Position{Qty: 2, Avg: 3000, Currency: "INR", Leverage: 1}
+	ex, err := a.PlaceAt(market("NSE:TCS", Sell, 2*(1+1e-10)), Price{Last: 3100}, 2_000, live)
+	if err != nil || len(ex) != 1 || ex[0].Qty != 2 || a.Positions["NSE:TCS"].Qty != 0 {
+		t.Errorf("closing a held NSE position by 2.0000000002: %+v %v, held %v", ex, err, a.Positions["NSE:TCS"].Qty)
+	}
+	// More than rounding is a position the other way, refused.
+	a.Positions["NSE:TCS"] = Position{Qty: 2, Avg: 3000, Currency: "INR", Leverage: 1}
+	if _, err := a.PlaceAt(market("NSE:TCS", Sell, 2.5), Price{Last: 3100}, 3_000, live); !errors.Is(err, ErrRejected) {
+		t.Errorf("selling 2.5 of 2 held: %v", err)
+	}
+}
+
+// Replay Trading counts on the same Account without the live account's Tradable: any symbol trades there.
+func TestReplayTradesNSE(t *testing.T) {
+	a := Fresh(100000)
+	if _, err := a.PlaceAt(market("NSE:RELIANCE", Buy, 1), Price{Last: 1400}, 1_000, live); err != nil {
+		t.Fatalf("a replay buy of NSE:RELIANCE: %v", err)
+	}
+	if _, err := a.PlaceAt(market("NSE:RELIANCE", Sell, 3), Price{Last: 1400}, 2_000, live); err != nil {
+		t.Fatalf("a replay reverse of it by a sell: %v", err)
+	}
+	if _, err := a.ReverseAt("NSE:RELIANCE", Price{Last: 1400}, 3_000, live); err != nil {
+		t.Errorf("a replay reverse: %v", err)
+	}
+	// The live account's copy keeps the rule.
+	l := liveNSE()
+	if c := l.Clone(); c.Tradable == nil {
+		t.Error("a clone loses Tradable")
+	}
+	l.Reset(1000)
+	if l.Tradable == nil {
+		t.Error("a reset loses Tradable")
+	}
+}
+
+// A reverse and a raised quantity would open the position the account refuses, and closing orders that add up
+// to more than is held are filled for what is held.
+func TestNSEIsOnlyClosed(t *testing.T) {
+	a := liveNSE()
+	a.Positions["NSE:TCS"] = Position{Qty: 2, Avg: 3000, Currency: "INR", Leverage: 1}
+	if _, err := a.ReverseAt("NSE:TCS", Price{Last: 3100}, 1_000, live); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), NonTradable) {
+		t.Errorf("a reverse of a held NSE position: %v", err)
+	}
+	if a.Positions["NSE:TCS"].Qty != 2 {
+		t.Errorf("the refused reverse moved the position to %v", a.Positions["NSE:TCS"].Qty)
+	}
+	// A closing limit of 1, raised to 3 over the 2 held, would open a short of 1.
+	if _, err := a.PlaceAt(limitAt("NSE:TCS", Sell, 1, 3500), Price{Last: 3100}, 2_000, live); err != nil {
+		t.Fatal(err)
+	}
+	id := a.Orders[0].ID
+	three := 3.0
+	if err := a.ModifyAt(id, Order{Qty: three}, 3_000); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), NonTradable) {
+		t.Errorf("a closing order raised past the position: %v", err)
+	}
+	two := 2.0
+	if err := a.ModifyAt(id, Order{Qty: two}, 3_000); err != nil {
+		t.Errorf("a closing order raised to the position: %v", err)
+	}
+	// Two sell limits of 2 on 2 held: the first closes the position, the second finds nothing to close.
+	if _, err := a.PlaceAt(limitAt("NSE:TCS", Sell, 2, 3600), Price{Last: 3100}, 4_000, live); err != nil {
+		t.Fatal(err)
+	}
+	ex := a.OnPrice("NSE:TCS", 3700, 5_000, live)
+	if got := a.Positions["NSE:TCS"].Qty; got != 0 {
+		t.Errorf("two closing orders of 2 on 2 held leave %v", got)
+	}
+	var filled float64
+	for _, e := range ex {
+		filled += e.Qty
+	}
+	if filled != 2 {
+		t.Errorf("filled %v, want 2 in all", filled)
+	}
+	if len(a.Orders) != 0 {
+		t.Errorf("orders left: %+v", a.Orders)
+	}
+	// A limit of 3 on 2 held is cut to 2.
+	a.Positions["NSE:TCS"] = Position{Qty: 2, Avg: 3000, Currency: "INR", Leverage: 1}
+	a.Orders = nil
+	two = 2.0
+	if _, err := a.PlaceAt(limitAt("NSE:TCS", Sell, 2, 3600), Price{Last: 3100}, 6_000, live); err != nil {
+		t.Fatal(err)
+	}
+	a.Orders[0].Qty = 3 // as a position that shrank since it was placed
+	a.OnPrice("NSE:TCS", 3700, 7_000, live)
+	if got := a.Positions["NSE:TCS"].Qty; got != 0 {
+		t.Errorf("a closing order of 3 on 2 held leaves %v", got)
 	}
 }

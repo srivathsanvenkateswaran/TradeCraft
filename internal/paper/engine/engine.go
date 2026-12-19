@@ -152,6 +152,7 @@ func NewWith(st *state.Store, o Options) *Engine {
 		}
 	}
 	e.acct.Market = o.Terms
+	e.acct.Tradable = paper.Tradable // the live account: TradingView's paper account refuses what it doesn't trade
 	e.acct.Marks = e.marks
 	e.mu.Lock()
 	defer e.mu.Unlock()

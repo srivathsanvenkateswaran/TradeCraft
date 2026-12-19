@@ -131,6 +131,34 @@ var yahooSuffixes = map[string]string{
 	".TW": "TWD",
 }
 
+// NonTradable is what TradingView's paper account says of a symbol it doesn't trade (NSE:RELIANCE: measurements
+// 50.1).
+const NonTradable = "Non-tradable symbol"
+
+// Tradable is whether TradingView's paper account trades symbol: NSE's symbols it shows only with delayed data,
+// and Yahoo's .NS tickers are the same shares.
+func Tradable(symbol string) bool {
+	ex, ticker, _ := strings.Cut(symbol, ":")
+	return ex != "NSE" && !(strings.EqualFold(ex, "YAHOO") && strings.HasSuffix(strings.ToUpper(ticker), ".NS"))
+}
+
+// openTol is how much of an order past the position it closes is rounding, as a fraction of the position:
+// 1.0000001 of 1 held closes it.
+const openTol = 1e-9
+
+// untradable is whether the account refuses to open symbol: it has a Tradable and symbol isn't.
+func (a *Account) untradable(symbol string) bool { return a.Tradable != nil && !a.Tradable(symbol) }
+
+// refuseOpening is the refusal of an order on side of qty that would open or add to a position in a symbol the
+// account doesn't trade, or nil: an order that only closes what is held goes through, past it by no more than
+// rounding.
+func (a *Account) refuseOpening(symbol string, side Side, qty float64) error {
+	if a.untradable(symbol) && a.opening(symbol, side, qty) > openTol*math.Abs(a.Positions[symbol].Qty) {
+		return fmt.Errorf("%w: %s: %s", ErrRejected, NonTradable, symbol)
+	}
+	return nil
+}
+
 // TermsOf is symbol's terms on TradingView's paper account, from its id alone: the currency its prices are in
 // (Unknown when the id doesn't say) and its market's leverage.
 func TermsOf(symbol string) Terms {
