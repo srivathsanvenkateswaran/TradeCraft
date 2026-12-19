@@ -40,6 +40,18 @@ type PriceLine struct {
 	// a label is never short.
 	Short bool
 	Align LineAlign // where across the plot the label's box is
+	// Head makes the box TradingView's order and position box (measurements 50.3): Head, the quantity, in a
+	// cell filled in the line's colour, then Label on the chart's background inside an outline of that colour,
+	// 19 high with corners of 4. "" is the one-cell box.
+	Head string
+	// LabelColor is Label's colour in that box, a gain's green or a loss's red; the zero colour is the line's.
+	LabelColor color.NRGBA
+	// Buttons are circles in the line's colour at the box's left, the first nearest to it: TradingView's close
+	// and reverse on a position's line, and confirm and discard on an order's that was dragged.
+	Buttons []LineButton
+	// TagOutline draws the price scale's tag as an outline in the line's colour on the chart's background, as
+	// TradingView's working orders have it.
+	TagOutline bool
 }
 
 // LineAlign is where a price line's box is across the plot: TradingView's "Order and position alignment".
@@ -52,7 +64,8 @@ const (
 )
 
 // PriceLineEvent is what the pointer did to a price line: "drag" at each move that changes the price under it,
-// "drop" when it is let go after a drag, "close" for its ×, and "click" for a click on it or its box. Price is the
+// "drop" when it is let go after a drag, "close" for its ×, "click" for a click on it or its box, and a
+// button's own Kind for a click on one of its Buttons. Price is the
 // price under the pointer, snapped to the scale's tick, for "drag" and "drop", and the line's for the others.
 type PriceLineEvent struct {
 	Owner, ID string
@@ -95,6 +108,7 @@ type lineGrab struct {
 	pane      int
 	draggable bool
 	start     f32.Point
+	button    string  // the Kind of the button that was pressed, for partButton
 	moved     bool    // further than clickSlop: a drag
 	price     float64 // the line's price, and while it is dragged the one under the pointer
 	line      float64 // the line's own price, which "close" and "click" report
@@ -107,6 +121,7 @@ const (
 	partLine linePart = iota
 	partBox
 	partClose
+	partButton
 )
 
 // drawnPriceLine is a price line as a frame drew it, in device pixels at the chart's origin.
@@ -121,6 +136,8 @@ type drawnPriceLine struct {
 	hit             image.Rectangle // where the pointer takes it
 	box, close, tag image.Rectangle // its label's box, the × in it, and its tag on the axis; empty without
 	label, tagText  string
+	buttons         [maxLineButtons]drawnLineButton // its Buttons that show, nbuttons of them
+	nbuttons        int
 }
 
 // SetPriceLines replaces the price lines of owner ("alerts", "orders") and leaves the other owners'. The owners'
@@ -248,13 +265,19 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			if l.Label != "" {
 				m := op.Record(ops)
 				shown := *l
+				// On the line's row: within the box's height of it, anywhere across the plot.
+				half := f.tagRows(0) / 2
+				hy := int(c.hover.Y)
+				onRow := c.hovering && c.linesTakePointer() && hy >= y-half && hy <= y+half && int(c.hover.X) >= plot.Min.X && int(c.hover.X) < plot.Max.X
 				if l.Close && l.CloseOnHover {
-					// On the line's row: within the box's height of it, anywhere across the plot.
-					half := f.tagRows(0) / 2
-					hy := int(c.hover.Y)
-					shown.Close = c.hovering && c.linesTakePointer() && hy >= y-half && hy <= y+half && int(c.hover.X) >= plot.Min.X && int(c.hover.X) < plot.Max.X
+					shown.Close = onRow
 				}
-				d.box, d.close = c.priceLineBox(gtx, f, plot, y, &shown, col)
+				if l.Head != "" {
+					d.box, d.close = c.tradeLineBox(gtx, f, plot, y, &shown, col)
+					c.lineButtons(gtx, f, plot, y, l, col, onRow, &d)
+				} else {
+					d.box, d.close = c.priceLineBox(gtx, f, plot, y, &shown, col)
+				}
 				boxCall = m.Stop()
 				if l.Short {
 					from = max(plot.Min.X, d.box.Min.X)
@@ -341,15 +364,22 @@ func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
 			continue
 		}
 		_, plot, _, _ := lineScale(f, pane)
-		col := c.Theme.Accent
+		col, outline := c.Theme.Accent, false
 		for _, l := range s.lines[d.owner] {
-			if l.ID == d.id && l.Color.A != 0 {
-				col = l.Color
+			if l.ID == d.id {
+				outline = l.TagOutline
+				if l.Color.A != 0 {
+					col = l.Color
+				}
 			}
 		}
 		yDp := float64(d.y-plot.Min.Y) / f.ratio
 		t := op.Offset(image.Pt(0, plot.Min.Y)).Push(gtx.Ops)
-		c.priceTag(gtx, f, yDp, 0, d.tagText, "", col)
+		if outline {
+			c.outlinedPriceTag(gtx, f, yDp, d.tagText, col)
+		} else {
+			c.priceTag(gtx, f, yDp, 0, d.tagText, "", col)
+		}
 		t.Pop()
 		d.tag = f.priceTagBox(yDp, 0, math.Ceil(c.tagTextWidth(gtx, f, d.tagText))).Add(image.Pt(0, plot.Min.Y))
 	}
@@ -381,6 +411,8 @@ func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
 	for i := len(s.drawn) - 1; i >= 0; i-- {
 		d := &s.drawn[i]
 		switch {
+		case d.buttonAt(pt) != "":
+			return d, partButton, true
 		case pt.In(d.close):
 			return d, partClose, true
 		case pt.In(d.box):
@@ -408,6 +440,9 @@ func (c *Chart) priceLinePress(pos f32.Point) bool {
 	}
 	c.plines.grab = lineGrab{on: true, owner: d.owner, id: d.id, part: part, pane: d.pane, draggable: d.draggable,
 		start: pos, price: d.price, line: d.price}
+	if part == partButton {
+		c.plines.grab.button = d.buttonAt(image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y)))))
+	}
 	return true
 }
 
@@ -419,7 +454,7 @@ func (c *Chart) priceLineDrag(pos f32.Point) bool {
 	if !g.on {
 		return false
 	}
-	if g.part == partClose || !g.draggable {
+	if g.part == partClose || g.part == partButton || !g.draggable {
 		return true
 	}
 	r := c.ratio
@@ -458,12 +493,17 @@ func (c *Chart) priceLineRelease(pos f32.Point) bool {
 		return true
 	}
 	d, part, ok := c.priceLineAt(pos)
-	if !ok || d.owner != g.owner || d.id != g.id || (part == partClose) != (g.part == partClose) {
+	if !ok || d.owner != g.owner || d.id != g.id || (part == partClose) != (g.part == partClose) || (part == partButton) != (g.part == partButton) {
 		return true
 	}
 	kind := "click"
-	if part == partClose {
+	switch part {
+	case partClose:
 		kind = "close"
+	case partButton:
+		if kind = d.buttonAt(image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))); kind != g.button {
+			return true
+		}
 	}
 	s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: kind, Price: g.line})
 	return true
@@ -495,5 +535,8 @@ func (c *Chart) addPriceLineInput(gtx layout.Context) {
 			area(d.box, pointer.CursorPointer)
 		}
 		area(d.close, pointer.CursorPointer)
+		for i := 0; i < d.nbuttons; i++ {
+			area(d.buttons[i].rect, pointer.CursorPointer)
+		}
 	}
 }
