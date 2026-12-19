@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
+import { activityLog, addsToOld, analytics, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
 import { drawTradeLines } from "./tradelines.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
@@ -1483,6 +1483,25 @@ export function initPanels(app) {
       `<tr><td>${when(b.time)}</td><td>${money(b.before)}</td><td>${money(b.after)}</td><td class="${tone(b.realized)}">${signed(b.realized)}</td><td class="l muted">${esc(b.action)}</td></tr>`,
     ).join("") || '<tr><td colspan="5" class="l muted">Nothing has moved the balance yet.</td></tr>';
   };
+  // The Activity log, TradingView's sentences for each call of the account and what came of it, and
+  // Analytics, what the Trade history's round trips add up to with the Cumulative PnL after each. Both are
+  // paper.js's reading, as the app's own (internal/paper).
+  const activityRows = (acct) =>
+    activityLog(acct).slice(0, 100).map((l) => `<tr><td>${when(l.time)}</td><td class="l">${esc(l.text)}</td></tr>`).join("") ||
+    '<tr><td colspan="2" class="l muted">Nothing to show yet. Your account activity will appear here.</td></tr>';
+  const analyticsHTML = (acct) => {
+    const p = toBalance(acct);
+    if (p.balance === undefined) return "";
+    const a = analytics(p), unit = replayPane() ? "" : ` ${esc(ccy(p))}`;
+    const stat = (name, value) => `<div class="stat"><div class="k">${name}</div><div class="v">${value}</div></div>`;
+    let curve = "";
+    if (a.curve.length > 1) {
+      const lo = Math.min(0, ...a.curve.map((c) => c.sum)), hi = Math.max(0, ...a.curve.map((c) => c.sum)), span = hi - lo || 1;
+      const x = (i) => 6 + (i * 288) / (a.curve.length - 1), y = (v) => 54 - ((v - lo) / span) * 48;
+      curve = `<svg viewBox="0 0 300 60" style="width:300px;height:60px;display:block;margin-top:6px" role="img" aria-label="Cumulative PnL"><line x1="0" x2="300" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" stroke-opacity=".3"/><polyline fill="none" stroke="#2962ff" stroke-width="1.5" points="${a.curve.map((c, i) => `${x(i).toFixed(1)},${y(c.sum).toFixed(1)}`).join(" ")}"/></svg>`;
+    }
+    return `<div class="stats">${stat("Profitable trades", `${a.profitablePct.toFixed(2)}% ${a.profitable}/${a.trades}`)}${stat("Profit factor", a.hasProfitFactor ? a.profitFactor.toFixed(3) : "—")}${stat("Expectancy", a.trades ? money(a.expectancy) + unit : "—")}${stat("Average R:R", a.hasRR ? a.averageRR.toFixed(2) : "—")}${stat("Cumulative PnL", a.trades ? `<span class="${tone(a.net)}">${signed(a.net)}${unit}</span>` : "—")}</div>${curve}${a.waiting ? `<p class="hint-text">${a.waiting} closed trade${a.waiting === 1 ? " waits" : "s wait"} for a rate and ${a.waiting === 1 ? "isn't" : "aren't"} counted.</p>` : ""}`;
+  };
   function renderPaper() {
     const p = paper();
     const sym = app.active?.cfg.symbol || "";
@@ -1499,6 +1518,8 @@ export function initPanels(app) {
       <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
       <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
+      <h4>Analytics</h4>${analyticsHTML(p)}
+      <h4>Activity log</h4><table class="t"><thead><tr><th>Time</th><th class="l">Text</th></tr></thead><tbody>${activityRows(p)}</tbody></table>
       <h4>Order history</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th><th>Rate</th></tr></thead><tbody>${p.history
         .filter((h) => !h.conversion) // a conversion is no order: the Balance history has it
         .slice(0, 100)

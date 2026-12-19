@@ -22,7 +22,9 @@ import (
 //
 // The lines are a chart's (slot): two charts of one symbol both draw them. A chart that replays draws the
 // replay account's and not the live account's. A dropped line stays where it was dropped with a ✓ and a ↶
-// beside its box, and nothing is sent until the ✓: then one Modify of the order's price. With One-click
+// beside its box, and nothing is sent until the ✓: then one Modify of the order's price. Meanwhile the
+// ticket is the order's form, and a position's line has the ghost tabs its exits are dragged out of
+// (trexits.go). With One-click
 // trading the drop sends it. A drag is no undo entry: an order isn't the chart's (P until TradingView's
 // undo is checked against it).
 

@@ -371,6 +371,61 @@ export function trades(acct) {
   return out.reverse();
 }
 
+// activityLog is acct's Activity log, newest first, as internal/paper's ActivityLog: the lines the app's engine
+// keeps under "activity" ({ time, text }, TradingView's sentences), and, from before the log was kept or for
+// an account that keeps none (this page's replay account), a line for each fill and each order the account
+// cancelled, read from the history.
+export function activityLog(acct) {
+  const kept = acct.activity || [];
+  const out = kept.map((l) => ({ time: l.time, text: l.text }));
+  const oldest = kept.length ? kept[kept.length - 1].time : 0;
+  for (const e of acct.history || []) {
+    if (e.conversion || (kept.length && e.time >= oldest)) continue;
+    if (e.cancelled && e.orderId) out.push({ time: e.time, text: `Order ${e.orderId} successfully cancelled` });
+    else if (!e.cancelled && e.qty > 0)
+      out.push({
+        time: e.time,
+        text: e.orderId
+          ? `Order ${e.orderId} for symbol ${e.symbol} has been executed at price ${plain(e.price)} for ${plain(e.qty)} units`
+          : `Market order to ${e.side} for symbol ${e.symbol} has been executed at price ${plain(e.price)} for ${plain(e.qty)} units`,
+      });
+  }
+  return out;
+}
+
+// analytics is acct's Analytics tab, as internal/paper's Analytics: what the Trade history's round trips add
+// up to. Only trades counted in the account's currency are in it; waiting is how many are left out for want
+// of a rate. profitFactor is what the winning trades made over what the losing ones lost (hasProfitFactor is
+// false while none has lost), expectancy what a trade made on average, averageRR the average win over the
+// average loss, and curve the sum after each trade, oldest first: the Cumulative PnL.
+export function analytics(acct) {
+  const out = { trades: 0, profitable: 0, profitablePct: 0, profitFactor: 0, hasProfitFactor: false, expectancy: 0, averageRR: 0, hasRR: false, net: 0, curve: [], waiting: 0 };
+  let won = 0, lost = 0, wins = 0, losses = 0;
+  const rows = trades(acct);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const t = rows[i];
+    if (!t.converted) {
+      out.waiting++;
+      continue;
+    }
+    out.trades++;
+    out.net += t.net;
+    if (t.net > 0) [wins, won] = [wins + 1, won + t.net];
+    else if (t.net < 0) [losses, lost] = [losses + 1, lost - t.net];
+    out.curve.push({ time: t.exitTime, net: t.net, sum: out.net });
+  }
+  out.profitable = wins;
+  if (out.trades > 0) {
+    out.profitablePct = (wins / out.trades) * 100;
+    out.expectancy = out.net / out.trades;
+  }
+  if (lost > 0) {
+    [out.profitFactor, out.hasProfitFactor] = [won / lost, true];
+    if (wins > 0) [out.averageRR, out.hasRR] = [won / wins / (lost / losses), true];
+  }
+  return out;
+}
+
 // feeParts is a fill's commission: the part in the symbol's currency and the part in the account's.
 function feeParts(acct, qty, px) {
   const c = acct.commission;

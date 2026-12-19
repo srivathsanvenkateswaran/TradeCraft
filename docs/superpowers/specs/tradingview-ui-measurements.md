@@ -4656,3 +4656,90 @@ Still different: the instruments' logos (a disc in one of eight colours with the
 The engine gained what these needed: an order's expiry, cancelled unfilled at the first price at or after it; on each fill the order's id, how much of it closed a position and the balance after it; the margin buffer; a position's trade value and P&L percent. After review (2026-12-19): the slider and the ticket's percent count the margin and the commission together, the figure an order is checked against, so the slider's end is an order the account takes with any commission. A trade's Net PnL has its exit's commission and its share of the entry's; a fill that reverses a position keeps the closing part of its commission (`closeFee`), the rest being the new position's, so the trades add up to Realized PnL (0.1 %, USDT 0.99884: buy 1 at 40,000, sell 2 at 41,000, buy 1 at 40,500 is 917.93 and 418.01 USD). A profit realized without a rate gets a Balance history row when the rate comes ("Conversion of 100.000000 USDT realized without a rate, rate: 0.999000") and its trade is then in dollars. Time in force: Day ends at the regular session's close where the hours are known, Month is a calendar month; an order past its time reads Expired in the Orders tab until its symbol's next price cancels it; TradingView's own Day and Month weren't measured.
 
 `TestTheBalanceHistoryIsTradingViews` and `TestTheTradeHistoryIsTradingViews` run 50.1's trades through it: the four closes read −18.94, +7.61, +26.19 and −0.83 USD with balances 99,981.06, 99,988.67, 100,014.86 and 100,014.03, and the first sentence is TradingView's to the letter.
+
+## 51. Paper trading: a position's exits, the forms, the Activity log and Analytics (2026-12-19, 16:07–16:14 UTC, tradingview.com, Basic plan, dark theme)
+
+The same browser profile and account as section 50, at 1600 × 1000, BINANCE:BTCUSDT at 1 minute near 47,200 USDT. Paper Trading was connected, and paper orders were placed, changed and cancelled; nothing else of the account was touched. What was done: a market buy of 0.01 (filled at 47,183.01), a take profit dragged out of the position's line, the position's form used to set a take profit at 47,300.00 and a stop loss at 47,168.52 (`modify_position`), a limit buy of 0.01 at 47,160.00 with a take profit at 47,240.00 and a stop loss at 47,120.00, its line dragged and the drag discarded, the order cancelled, and the position closed (47,234.68). The account was left with no position and no working order, balance 100,014.16 USD. Non-GET requests to tradingview.com other than those of `papertrading*.tradingview.com/trading/` were blocked. **CSS** is `getBoundingClientRect` and `getComputedStyle`; **px** a screenshot's pixel; **beh** a click, a drag or a typed value; **api** the body of a request or an answer of `papertrading-free.tradingview.com/trading/`.
+
+### 51.1 The ghost tabs of a position's line (px, beh)
+
+| Part | tradingview.com |
+|---|---|
+| When they show | while the pointer is on the position's line or its box: a tab "TP" over the box and "SL" under it, with the × and ⇅ circles at the box's left. A position that has a take profit has no TP tab, and one with a stop loss no SL tab |
+| A tab | about 42 × 19, its left at the box's left, 6 from the box; a 1 px grey outline (the muted text colour) on the chart's background, its right end a point; inside it a grip of two columns of three dots and the name in the same grey, in the axis' font |
+| The same tabs | also at the box of the market order that the open ticket projects ("0.2 \| Market") |
+| Dragging one | the tab goes and a line follows the pointer at an unrounded price (47,246.00 here): green, dash and dot, with a box "0.01 \| +0.63 USD" in a green outline with a grip and a pointed right end, an outlined tag on the scale, and a band tinted green between the entry and the line. The ticket doesn't change while the pointer holds it |
+| Dropped | the line stays; a "−" circle at its box's left takes it away again; the position's line has ↶ (outlined) and ✓ (filled) at its box's left in place of × and ⇅; the SL tab stays under the box; the ticket is the position's form (51.2). Nothing is sent |
+| After Confirm | one `modify_position` (api): `{"symbol":"BINANCE:BTCUSDT","sl":47168.52,"tp":47300}`, both levels in one request, answered with the two orders' ids. The toasts "Take Profit order placed on …" and "Stop Loss order placed on …"; the lines keep their dash and dot, in green and in orange, each with a "−" circle and a grip on its row; the ticket is the new-order ticket again |
+
+### 51.2 The position's form in the ticket (CSS, beh)
+
+| Part | tradingview.com |
+|---|---|
+| Head | the logo and "BTCUSDT", ⋯, ×; under it "Long 0.01 @ 47,183.01" (13 px, muted); a line across |
+| Exits | "Exits" (14/600); "Take profit price ▾" with its switch on, the field "47246.00", ⇄, and "6299 ticks" (from the entry: (47,246.00 − 47,183.01) / 0.01); "Stop loss price ▾" off, greyed, "47182.76" and "25 ticks" (25 ticks under the entry, whatever the price is) |
+| Under them | a grey box "Trade value (2x)  471.45 USD"; with both exits on, "+ Add level" |
+| The buttons | Confirm 282 × 40, #2962ff, radius 8, 16 px white; 8 under it Discard, the same size, a 1 px #303030 outline. They are under the fields, not at the ticket's bottom |
+| A take profit under the price | 47,100 typed with the bid at 47,182: the field is outlined in red, a tooltip over it says **"Take profit must be above current bid."**, the ticks read "−8301 ticks", Confirm and the line's ✓ are grey |
+| A stop loss over the price | 47,300 typed with the bid at 47,194: **"Stop loss must be below current bid."**; its line has a red "!" circle; the box reads "+1.17 USD", what it would make from the entry |
+| A stop loss over the entry | 47,194.12 with the entry at 47,183.01 and the bid at 47,194.13: taken, no message. The check is against the bid and not the entry |
+| At the bid exactly | not settled: the bid moved between the typing and the reading. The check runs when the field changes, not when the price does |
+
+A short wasn't opened: its messages weren't read. TradeCraft takes them as the same with "below" and "above" exchanged, against the ask (P).
+
+### 51.3 An order's form while its line is dragged (CSS, px, beh)
+
+| Part | tradingview.com |
+|---|---|
+| The order's box | "0.01 \| Buy limit" in a blue outline with a pointed right end; under the pointer a grip (two columns of three dots, white on a blue cell) at its left and a "−" circle left of it that cancels |
+| While it is dragged | the ticket turns into the order's form at once: head "BTCUSDT, order 3962690…" (cut with an ellipsis), under it "Buy Limit 0.01 @ 47,162.27" (the price the line had when the form opened; it didn't follow the pointer), then Price with "Ask − 5762", Units with the margin, the slider, the grey box, Exits with both switches on (47240.00 "6721 ticks", 47120.00 "5279 ticks"), Risk/Reward "1.27", "+ Add level", Confirm and Discard as in 51.2. The other lines of the chart are dimmed |
+| Dropped | the line has ↶ and ✓ at its box's left; the take profit and stop loss stay at their prices |
+| The hint | a blue (#2962ff) box at the chart's bottom middle, white 14 px: "Hold the Shift key to drag the entire group", with a ×. It was there after the drop and stayed until it was closed |
+| Discard | the line is back at 47,160.00 and the ticket is the new-order ticket. Nothing was sent |
+| Cancel | the "−" circle: `cancel` with the order's id; the log has "successfully cancelled" for the entry and for each of its two brackets |
+
+### 51.4 The Activity log's sentences (api: `get_journal`)
+
+Each entry is `{ msg, id, time }`, the time in seconds; the tab shows Time ("2026-12-17 19:21:10", the chart's zone) and Text in rows of 48, a long text on two lines. In the tab: Time 403 wide, Text 680, the head 36 high, 14 px.
+
+| What was done | The log, oldest first |
+|---|---|
+| A market order | "Call to place market order to buy 0.01 units of symbol BINANCE:BTCUSDT " (with a space at its end), then "Order 3962686230 for symbol BINANCE:BTCUSDT has been executed at price 47183.01 for 0.01 units". A market order has no "successfully placed" line |
+| A limit order with exits | "Call to place limit order to buy 0.01 units of symbol BINANCE:BTCUSDT at price 47160.00 with SL 47120.00 and TP 47240.00", then "Order 3962690900 successfully placed" and the same for each bracket (…901, …902) |
+| A stop order | "Call to place stop order to sell 0.2 units of symbol BINANCE:BTCUSDT at price 45766.33 " |
+| An order moved | "Modified order 3953381161 for symbol BINANCE:BTCUSDT with price 45791.65 for 1 units with SL 45780.00 and TP 45900.00", then "Order 3953381161 modification confirmed" |
+| A position's exits | "Modify position for symbol BINANCE:BTCUSDT with SL 47168.52 and TP 47300.00" (with one level only: "… with TP 45963.75"), then "Order … successfully placed" for each |
+| A cancel | "Order 3962690900 successfully cancelled", and one line for each of its brackets |
+| A position closed | "Call to place market order to sell 0.01 units of symbol BINANCE:BTCUSDT ", "Order … successfully cancelled" for its stop loss and for its take profit, then the market order's "has been executed" line. A close is a market order with an id |
+
+Prices are written with the symbol's decimals ("47160.00").
+
+### 51.5 Analytics (CSS, px; the figures checked against the account's seven trades)
+
+| Part | tradingview.com |
+|---|---|
+| The four figures | on one row, a quarter of the width each (x 76, 389, 673, 954 in a body 1,180 wide): the name 14/18 400 and 23 under its top the figure 16/24 500. "Profitable trades" 42.86% and, 8 on, 3/7; "Profit factor" 1.666; "Expectancy" 1.95 with a small "USD"; "Average R:R" 2.22 |
+| What they are | the account's seven round trips made −18.94, +7.61, +26.19, −0.83, −0.57, −0.15 and +0.34 USD. Profitable trades is the wins over all (3/7). Profit factor is what the wins made over what the losses lost: 34.14 / 20.49 = 1.666. Expectancy is the mean: 13.65 / 7 = 1.95. Average R:R is the average win over the average loss: 11.38 / 5.12 = 2.22 |
+| Performance | "Performance" 16/24 600, 67 under the names' top; 36 under it a legend, a blue dot, "Cumulative PnL" 13/18 and "+13.64" in blue |
+| The curve | a smooth blue line through a dot for each trade, 60 px from one trade to the next whatever the time between them (trades of 12:30 to 13:51 are evenly spaced), the first 29 from the plot's left; the area under it filled blue, fading downwards, to the plot's bottom; dotted lines across at each value of the axis and a whole one at 0; the values at the right, every 2.50 here, and the last sum as a blue tag "13.64" |
+
+### 51.6 What TradeCraft builds from this (2026-12-19)
+
+In the shell (`internal/desktop/shell/trexits.go`, `trpanel.go`; the chart's part in `internal/desktop/chart/tradelines.go`), which is also the page at `/app`. The money and the checks are `internal/paper`'s (`SetExitsAt`, `CheckExits`, `CheckModify`, `MoveGroupAt`, `ActivityLog`, `Analytics`); `web/js/paper.js` has `activityLog` and `analytics` with the same answers (`internal/paper/testdata/ledger.json`).
+
+| Part | TradeCraft now | Still differs |
+|---|---|---|
+| The ghost tabs | TP over the box and SL under it for the exit the position lacks, the box's height, 6 from it, their left at the box's left, a grey outline with a pointed right end, a grip and the name; they show while the pointer is on the line's row, or between the two tabs at the box | not at the projected market order's box |
+| Dragging one | a dotted line in the exit's colour follows the pointer, with the quantity and what it would make from the entry; dropped, it stays, with a grip and an × that takes it away; the position's line has ✓ and ↶; the ticket is the position's form | no tinted band between the entry and the line; the line is dotted as a working exit's, not dash and dot; the box isn't an outline with a point; the ↶ isn't outlined |
+| The position's form | the symbol over "Long 0.01 @ 47,183.01", Exits with a switch, the price and the ticks from the entry for each ("6299 ticks", "−8301 ticks" on the wrong side), a switched-on exit starting 75 and 25 ticks from the entry, the grey box "Trade value (2x)", Confirm and Discard 282 × 40 under the fields. A pencil in the position's row opens it too | no logo, ⋯ or ⇄; the exits are prices only; no "+ Add level" |
+| The check | the engine's, in TradingView's words without the full stop, as a line in red over the buttons with Confirm grey: "Take profit must be above current bid", "Stop loss must be below current bid", for a short "… below current ask" and "… above current ask", and "the last price" where no source quotes. A level equal to the price is refused. The same check refuses a drag of a working exit to such a level, which used to fill it at once | the field isn't outlined in red and the line has no "!" |
+| What Confirm sends | one `POST /api/paper/positions/{symbol}/exits` with both levels: a new level is an order for the whole position, one that is there is moved, one left out is cancelled, and the two cancel each other. Nothing fills | — |
+| An order's form | "BTCUSDT, order o1" over the order as it works now ("Buy Limit 1 @ 45,791.65"), Price, Units, the slider and the grey box, Confirm and Discard. An open ticket turns into it when the line first moves, a closed one opens on the drop. Its Confirm and the line's ✓ are one confirmation: one `PATCH`, with the quantity when that was changed too. A price typed in it moves the line. Discard, Esc and the ↶ give the ticket back as it was | the form has no Exits (the order's take profit and stop loss are moved by their lines); its buttons are at the ticket's bottom; the other lines aren't dimmed; the line under the head is the order's working price, not the price the line had when the form opened |
+| The order's box | a grip of two columns of three dots in a cell at the box's left, shown as the × is | the box is still a filled quantity cell and a square end, not an outline with a point; the × is in the box, not a "−" circle at its left |
+| Shift | an entry's take profit and stop loss move with it by as much, while it is dragged and in one change (`POST /api/paper/orders/{id}/group`) | TradingView's own group drag wasn't tried |
+| The hint | "Hold the Shift key to drag the entire group", once, as a toast after an entry with brackets was dropped without Shift | a toast at the window's corner, not a blue box at the chart's bottom |
+| The Activity log | Time and Text, rows of 48, newest first, in TradingView's sentences; the engine keeps the last 500 lines, and reads the fills from before it kept them from the history | prices are written with the decimals they have ("47160", not "47160.00"); a market order's line has no space at its end; an expiry reads "Order o1 expired: its time in force ended" (TradingView's wasn't seen) |
+| Analytics | the four figures with TradingView's decimals, "Performance", the legend, and the Cumulative PnL as a smooth line through a dot for each trade, 60 apart and 29 from the left (closer when they don't fit), the area under it, the dotted lines, the whole line at 0 and the last sum's tag. A ratio with nothing to divide by is "—". A trade that waits for a rate is left out and counted in a line under the legend | no settings or full-screen buttons on the chart; the tab scrolls when the panel is lower than 360 |
+| Shares | the ticket's quantity is "Shares" for a stock (a US, Indian or Yahoo share) and "Units" otherwise | no ▾ beside it |
+
+Not built: "+ Add level" (several take profits and stop losses for parts of one order), in the ticket and in the position's form.

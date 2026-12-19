@@ -36,8 +36,9 @@ import (
 // that turns a field into ticks, and "+ Add level". Every figure of money in it is the engine's
 // (paper.Account.CostOf, QtyFor).
 //
-// The ticket never fills anything: its button is one Place, or one Modify for a ticket opened on a working
-// order. Each new order gets a client id once; a Place that times out is sent again with the same id, so
+// The ticket never fills anything: its button is one Place. Opened on a working order it is that order's
+// form, with Confirm and Discard in the button's place, and Confirm is one Modify; trexits.go has the forms,
+// the order's and a position's (measurements 51). Each new order gets a client id once; a Place that times out is sent again with the same id, so
 // the engine makes one order of it, and the button is off until the answer.
 
 // The ticket's lengths in dp (measurements 50.3; the heights of its rows are ours).
