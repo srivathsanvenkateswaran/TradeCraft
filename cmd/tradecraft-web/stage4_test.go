@@ -218,7 +218,7 @@ func TestPageAddressesAndBack(t *testing.T) {
 		t.Errorf("Back made %d pages; shown %p, the first %p closed %v with filters %q", len(made), pv.pg, screen, screen.closed, screen.filters)
 	}
 
-	// Forward to the chart, and then another page: the one left behind goes.
+	// Forward to the chart, and then another page: the one left behind is shelved, not closed.
 	pv.popped("/app/")
 	w.Frame()
 	if screen.closed {
@@ -226,11 +226,38 @@ func TestPageAddressesAndBack(t *testing.T) {
 	}
 	pv.goTo("/tcpage/other/")
 	w.Frame()
-	if len(made) != 2 || pv.pg != made[1] || !screen.closed {
+	if len(made) != 2 || pv.pg != made[1] || screen.closed {
 		t.Errorf("another page: %d made, the first closed %v", len(made), screen.closed)
 	}
 	if h, at := history(); !chartEntry.MatchString(strings.TrimSuffix(h, " /app/tcpage/other/")) || !strings.HasSuffix(h, " /app/tcpage/other/") || at != 2 {
 		t.Errorf("the history is %q at %d", h, at)
+	}
+	other := made[1]
+
+	// Back from the other page: the screen as it was left, and the other page shelved in its turn.
+	pv.popped("/app/tcpage/screen/")
+	w.Frame()
+	if len(made) != 2 || pv.pg != screen || screen.closed || other.closed || screen.filters != "RSI below 30, Market cap above 10B" {
+		t.Errorf("Back to the screen: %d made, shown %p, screen closed %v with filters %q, other closed %v", len(made), pv.pg, screen.closed, screen.filters, other.closed)
+	}
+
+	// The shelf is bounded: pages beyond its four are closed, the oldest first, so that nothing leaks.
+	for _, n := range []string{"p1", "p2", "p3"} {
+		pv.goTo("/tcpage/" + n + "/")
+		w.Frame()
+	}
+	if other.closed || screen.closed {
+		t.Errorf("four pages are on the shelf: other closed %v, screen closed %v", other.closed, screen.closed)
+	}
+	pv.goTo("/tcpage/p4/")
+	w.Frame()
+	if !other.closed || screen.closed {
+		t.Errorf("a fifth page on the shelf: the oldest closed %v, the next closed %v", other.closed, screen.closed)
+	}
+	pv.goTo("/tcpage/p5/")
+	w.Frame()
+	if !screen.closed {
+		t.Error("a sixth page: the next oldest stays open")
 	}
 }
 
