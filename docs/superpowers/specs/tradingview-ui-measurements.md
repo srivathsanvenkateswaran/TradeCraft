@@ -4432,3 +4432,53 @@ Later in the same run the price fell fast: the fourth row's alert fired again at
 The third TradeCraft row is the one that differs from TradingView. TradeCraft's last price was the level itself, and the next price under it counted as crossing down; TradingView, starting from the minute's open (under the level), would have waited for the price to go over it at 13:26:27.78. It is the case of 50.2's first fire on both sides, an alert made at the last price, where the toast came within a second on TradingView too. After review the engine counts a price at the level exactly as on neither side, so this alert would now wait for the price to go over the level (13:26:27.78), as TradingView's would from the open; a touch of the level and back fires nothing.
 
 What TradeCraft does now (`internal/alerts/ticks.go`): a price alert (one condition of the price against a value) that crosses, crosses up or down, or enters or exits a channel, firing Only once or Every time, compares each update's price with the price before it, fires on the first that is on the other side, and quotes it; the bar is not judged again when it closes. A new or edited one on a 1-minute stream starts from the minute's open, as TradingView's does; on a longer interval, whose minute open the stream doesn't give, from the first price it sees. After a restart it starts from the close of the last bar it was checked on, so the bars that closed while the app was down are prices in turn, and after a dropped stream from the last price it saw; the crossing it fired on before a restart doesn't fire again. Every time fires once in a clock minute at most; Once per minute on the other alerts keeps 60 s from the last fire, as TradingView's isn't measured. A price at the level exactly is on neither side. A manual check (`POST /api/alerts/check`) leaves a streamed price alert to its stream; after a gap longer than the bars kept, or a restart after more downtime than they reach, the alert starts from the oldest bar; bars from another source start it again from its checked bar; renaming it or changing its message doesn't. Greater than, less than, inside and outside a channel and moving up or down still hold or not on the forming bar's price at each update, as before; alerts on an indicator, a drawing, another symbol or a figure are judged on the forming bar against the bar before, as Pine's crossing does, and Once per bar fires on the first update that holds. An update checks the alerts of its own symbol and interval only, and a price alert's check works out no indicator: one update of a symbol that 500 price alerts watch takes about 1 ms on an M4 (`BenchmarkAnUpdateOfManyPriceAlerts`).
+
+### 50.6 After the money fix: the same trades again (2026-12-17, 13:35–13:51 UTC, same account and browser)
+
+The fix of 50.4's items 1 to 4 (the paper account in dollars at each currency's rate, a limit reached through it filled at the better price, the bid and the ask, and each market's margin) was checked against TradingView's paper account in three ways: TradingView's leverage on each market, read from its order ticket and its Orders tab; TradingView's USDT rate beside the free sources' at the same seconds; and new trades on BINANCE:BTCUSDT, whose fills, bids, asks and rate were then fed to `internal/paper` (`TestTradingViewsFillsInDollars`, with 50.1's four trades before them). One limit order on NASDAQ:AAPL was placed far from the price to read its Leverage column and then cancelled; nothing else was left working, and the account ended with no position at 100,013.64 USD.
+
+Leverage (beh, the ticket's "Trade value (Nx)" and the Orders tab's Leverage and Margin):
+
+| Market | tradingview.com | TradeCraft after the fix |
+|---|---|---|
+| Crypto | BINANCE:BTCUSDT 2x; BINANCE:ETHBTC 2x, its trade value in USD (1,441.80 for 0.2 at 2x), so a BTC-priced pair is turned into dollars too | 2x; ETHBTC in dollars at Coinbase's BTC-USD |
+| Stocks | NASDAQ:AAPL 1x: the ticket says "Shares", has no Trade value box, and puts 328.15 USD beside 1 share; a buy limit of 1 at 250.00 had Leverage 1x and Margin 250.00 USD in the Orders tab. NYSE:BRK.B the same (557.99 USD for 1 share) | 1x |
+| Forex | FX:EURUSD 20x (1,000 units: Trade value 1,070.83 USD, margin 53.54 USD, pip value 0.1 USD); FX:USDJPY 20x (1,000 at 161.257: Trade value 999.31 USD, margin 49.97 USD, so JPY is turned into dollars) | 20x |
+| Futures | CME_MINI:ES1! 10x: 1 contract is Trade value 355,250.00 USD and margin 35,525.00 USD, its price times a point value of 50 | 10x, at the contract's point value (50.7) |
+| NSE | NSE:RELIANCE is "Non-tradable symbol" on the paper account (delayed data only) | tradeable, in rupees at Yahoo's USDINR |
+
+The USDT rate (beh): TradingView's Balance history gave 0.998880 for each close between 13:50:49 and 13:51:10 UTC. At those seconds Kraken's USDTUSD was bid 0.99889–0.99891, ask 0.99892–0.99893, last 0.99890–0.99892, and Coinbase's USDT-USD bid 0.99889, ask 0.99890, last 0.99889–0.99890. TradingView's rate is 1 to 2 hundred-thousandths under both, so it isn't either of them (its source wasn't found). TradeCraft takes Kraken's last close (then Coinbase's): on a profit of 1,000 USDT that is about 0.02 USD more than TradingView's. Every rate TradeCraft used is in its history entry, as TradingView's is in its Balance history.
+
+The trades (beh; TradingView's fills from its Balance history and Positions tab, at the bid and ask its ticket showed):
+
+| Trade (UTC) | tradingview.com | TradeCraft on the same prices |
+|---|---|---|
+| 5. Market buy 0.5, market sell 0.5 (13:50:43, 13:50:49) | bought at 45,485.68, sold at 45,484.53: −0.57 USD (−0.575 × 0.998880), balance 100,013.45 | buys at the ask and sells at the bid it is given: −0.57, 100,013.45 |
+| The 0.5 long while open | Last price 45,486.40 (the bid), Unrealized +0.36 USD, Trade value 22,717.37, Market value 22,717.73, Leverage 2x, Margin 11,358.86 | marked at the bid: +0.36, trade value 22,717.37, market value 22,717.73, 2x, margin 11,358.86 |
+| 6. Buy limit 0.2 at 45,504.54, 20 over the ask (13:50:54) | filled at once at 45,472.80, the ask when it arrived, not at its own price; sold at 45,472.06: −0.15 USD, balance 100,013.30 | a marketable limit fills at the ask: 45,472.80, −0.15, 100,013.30 |
+| 7. Market sell 0.3, market buy 0.3 (13:51:04, 13:51:10) | shorted at 45,468.00 (the bid), covered at 45,466.87 (the ask): +0.34 USD, balance 100,013.64 | +0.34, 100,013.64 |
+| The 0.3 short while open | Last price 45,466.87 (the ask), Unrealized +0.34 USD, Trade value 13,625.12, Market value 13,625.46, Margin 6,812.73 | marked at the ask: +0.34, margin 6,812.73. TradingView's market value is the trade value and the P&L, which for a short is more than its size at the ask; TradeCraft counts it the same way |
+| 50.1's four trades, through the fixed engine | −18.94, +7.61, +26.19, −0.83 USD, balance 100,014.03 | the same: −18.94, +7.61, +26.19, −0.83 (the limit now fills at 45,769.34), 100,014.03 |
+
+Each market order filled 1 to 2 dollars away from the bid or ask the ticket showed 2.5 s before the click (45,483.50 shown, 45,485.68 filled): TradingView fills at the quote when the order arrives, and so does TradeCraft, which asks the exchange for its book when the order comes.
+
+What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); NSE symbols, which TradingView doesn't paper trade; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
+
+### 50.7 Futures point values and the account panel's head (2026-12-17, 14:55–15:05 UTC, same account and browser)
+
+TradingView's paper ticket counts a futures contract at its multiplier: its "Tick value" is the price's tick times the point value, and "Trade value (10x)" is the price times the point value for one contract. Read on the ticket's Market tab, one contract each, nothing placed (beh):
+
+| Symbol | Tick value (tick) | Trade value (10x) | Point value | TradeCraft |
+|---|---|---|---|---|
+| CME_MINI:ES1! | 12.50 USD (0.25) | 355,250.00 USD | 50 | 50 |
+| CME_MINI:NQ1! | 5.00 USD (0.25) | 541,895.00 USD | 20 | 20 |
+| CME_MINI:MES1! | 1.25 USD (0.25) | 35,680.00 USD | 5 | 5 |
+| CME_MINI:MNQ1! | 0.5 USD (0.25) | 54,170.50 USD | 2 | 2 |
+| NYMEX:CL1! | 10.00 USD (0.01) | 80,510.00 USD | 1,000 | 1,000 |
+| COMEX:GC1! | 10.00 USD (0.1) | 368,930.00 USD | 100 | 100 |
+| COMEX:SI1! | 25.00 USD (0.005) | 217,700.00 USD | 5,000 | 5,000 |
+| CBOT_MINI:YM1! | 5.00 USD (1) | 243,460.00 USD | 5 | 5 |
+
+TradeCraft now counts a futures contract's P&L, trade value, margin and percent commission at its point value, from a table of the CME, CBOT, NYMEX and COMEX roots (`internal/paper/money.go`), for its own `CME:ES1!` style ids, Yahoo's `ES=F` and TradingView's `CME_MINI:ES1!`. A contract whose root isn't in the table is refused, not counted as its price. Replay Trading counts its contracts at their point value too.
+
+The Trading panel's head at 1280 × 800 (px): with Account margin and Available funds added, its six figures (about 520 px) don't fit between "Paper Trading" and Commission… and Reset account… in the panel's 875 px. TradingView's head is one line that scrolls sideways (50.3). TradeCraft's now puts them closer together when the room is short, and on a row of their own under the name when even that isn't enough, so that none is cut: at 1280 they take the second row.

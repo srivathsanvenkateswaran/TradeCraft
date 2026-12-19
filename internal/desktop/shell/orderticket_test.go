@@ -42,7 +42,7 @@ func TestTheTicketsTabs(t *testing.T) {
 	if got := ts.regions.chart; got.Max.X != tk.rect.Min.X-int(ticketGap) || got.Min != plain.Min {
 		t.Errorf("beside the ticket the chart is at %v", got)
 	}
-	for _, want := range []string{"Market", "Limit", "Stop", "Stop Limit", "Units", "Take profit", "Stop loss", "Order value", ticker(btc)} {
+	for _, want := range []string{"Market", "Limit", "Stop", "Stop Limit", "Units", "Take profit", "Stop loss", "Trade value", "Margin", "Available funds", ticker(btc)} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
 			t.Errorf("the ticket doesn't show %q (at %v)", want, got)
 		}
@@ -173,7 +173,7 @@ func TestTheOrderInfoLines(t *testing.T) {
 		t.Fatalf("25 at 100 with 0.1%%: a value of %v and a commission of %v", value, fee)
 	}
 	ts.w.Frame()
-	for _, want := range []string{"Order value", "2,500.00", "Commission", "2.50"} {
+	for _, want := range []string{"Trade value", "2,500.00 USD", "Margin", "Commission", "2.50"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
 			t.Errorf("the ticket doesn't show %q", want)
 		}

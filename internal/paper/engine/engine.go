@@ -44,7 +44,26 @@ type Options struct {
 	// in a gap or while the app was stopped. providers.LoadCandles in the app.
 	Candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
 	Now     func() time.Time // time.Now when nil
+	// Terms is how each symbol trades on the account (paper.TermsOf in the app): its currency and its
+	// market's leverage. Nil keeps every symbol in the account's currency at 1x.
+	Terms func(symbol string) paper.Terms
+	// Rate asks for what one of a currency is worth in dollars (LoadRate in the app). Nil asks for none.
+	Rate func(ctx context.Context, currency string) (paper.Rate, error)
+	// Quote asks for a symbol's bid and ask (providers.GetSpread in the app); an error is no quote, and
+	// the order fills at the last price. Nil asks for none.
+	Quote func(ctx context.Context, symbol string) (bid, ask float64, err error)
 }
+
+// rateEvery is how old a currency's rate may be before it is asked for again: while the account holds or
+// waits in that currency (rateIdle), and before an order on it (rateOrder).
+const (
+	rateIdle  = 5 * time.Minute
+	rateOrder = time.Minute
+	// rateRetryFirst is how long after a failed rate it is asked for again, doubling each time; rateLogEvery
+	// how often a currency's failures are logged at most.
+	rateRetryFirst = 30 * time.Second
+	rateLogEvery   = 10 * time.Minute
+)
 
 // TF is the interval the engine follows a symbol on: its bars are the path that the price took.
 const TF = "1m"
@@ -80,7 +99,13 @@ type Engine struct {
 	watchers  map[int]func(paper.Account, []paper.Execution)
 	watchSeq  int
 	stopped   bool
-	seen      bool // an update came since the account was last written
+	seen      bool            // an update came since the account was last written
+	rating    map[string]bool // the currencies whose rate is being asked for
+	// rateFails is, by currency, how often in a row its rate couldn't be had, rateRetry when it is asked for
+	// again (Unix ms), and rateLogged when a failure was last logged.
+	rateFails  map[string]int
+	rateRetry  map[string]int64
+	rateLogged map[string]int64
 }
 
 // sub is one symbol's subscription.
@@ -96,16 +121,26 @@ type sub struct {
 	retryAt int64            // when they are asked for again (Unix ms)
 }
 
-// New is the engine of the app: st's account, on h, asking providers.LoadCandles for prices it lacks.
+// New is the engine of the app: st's account, on h, asking providers.LoadCandles for prices it lacks, the
+// exchanges for bids and asks, and LoadRate for the currencies' rates.
 func New(st *state.Store, h *hub.Hub, now func() time.Time) *Engine {
-	return NewWith(st, Options{Feed: HubFeed(h), Candles: providers.LoadCandles, Now: now})
+	return NewWith(st, Options{Feed: HubFeed(h), Candles: providers.LoadCandles, Now: now,
+		Terms: paper.TermsOf, Rate: LoadRate, Quote: spreadQuote})
+}
+
+// spreadQuote is providers.GetSpread's bid and ask.
+func spreadQuote(ctx context.Context, symbol string) (float64, float64, error) {
+	sp, err := providers.GetSpread(ctx, symbol)
+	return sp.Bid, sp.Ask, err
 }
 
 // NewWith reads st's account and subscribes its symbols. The first update of each counts as a gap: the
 // bars since the account was last written are filled by their path.
 func NewWith(st *state.Store, o Options) *Engine {
-	e := &Engine{st: st, opts: o, subs: map[string]*sub{}}
+	e := &Engine{st: st, opts: o, subs: map[string]*sub{}, rating: map[string]bool{},
+		rateFails: map[string]int{}, rateRetry: map[string]int64{}, rateLogged: map[string]int64{}}
 	e.acct = paper.Fresh(0)
+	migrated := false
 	if raw := st.Get("paper"); len(raw) > 0 && string(raw) != "null" {
 		var a paper.Account
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -113,15 +148,64 @@ func NewWith(st *state.Store, o Options) *Engine {
 			log.Print(e.bad)
 		} else {
 			e.acct = &a
+			migrated = migrate(&a, raw, o.Terms)
 		}
 	}
+	e.acct.Market = o.Terms
+	e.acct.Marks = e.marks
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.bad == nil {
 		since := checkedTo(e.acct)
 		e.resync(func(s *sub) { s.missed = since })
+		if migrated {
+			// An account from before currencies: written at once in its new form, its money unchanged. It is
+			// written after the subscriptions are made, so that its checkedTo stays the time since which the
+			// bars are still to be checked, and a stop the price went through while the app was closed fills.
+			if work := e.acct.Clone(); e.write(work) == nil {
+				e.acct = work
+			} else {
+				log.Print("paper trading couldn't write the account in its new form; it is read again at the next start")
+			}
+		}
+		e.refreshRates()
 	}
 	return e
+}
+
+// migrate brings an account written before currencies to this version's form: in dollars, its balance
+// read from its cash (paper.Account.UnmarshalJSON), and each position with the terms of its symbol. It says
+// whether anything changed.
+func migrate(a *paper.Account, raw []byte, terms func(string) paper.Terms) bool {
+	var keys map[string]json.RawMessage
+	json.Unmarshal(raw, &keys)
+	if _, hasBalance := keys["balance"]; hasBalance {
+		return false // in this form already: "" is the account's currency, and its positions have their terms
+	}
+	if a.Currency == "" {
+		a.Currency = paper.AccountCurrency
+	}
+	// A position opened before keeps the terms it was opened on until it is closed: 1x and a point value of
+	// 1. Only the currency its prices are in, a fact of its symbol, is written to it.
+	for sym, p := range a.Positions {
+		if terms == nil || p.Currency != "" || p.Qty == 0 {
+			continue
+		}
+		if c := terms(sym).Currency; c != "" && c != paper.AccountCurrency {
+			p.Currency = c
+			a.Positions[sym] = p
+		}
+	}
+	return true
+}
+
+// marks is what the account values a position at for its buying power: the stream's last price of its
+// symbol, its average price without one. It is called with mu held, from a change of the account.
+func (e *Engine) marks(symbol string, _ float64) (float64, bool) {
+	if s := e.subs[symbol]; s != nil && s.price > 0 {
+		return s.price, true
+	}
+	return 0, false
 }
 
 func (e *Engine) now() time.Time {
@@ -170,7 +254,7 @@ func (e *Engine) OnChange(fn func(paper.Account, []paper.Execution)) (stop func(
 func (e *Engine) Account() paper.Account {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return *e.acct.Clone()
+	return e.copyOut()
 }
 
 // symbols is what the engine follows: the symbols of the working orders that it fills, and of the positions.
@@ -322,7 +406,13 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 			ex = work.OnForming(symbol, s.last, missed[0], missed[0].Time*1000, u.Fresh)
 			for i := range ex {
 				ex[i].AfterGap = true
-				work.History[len(ex)-1-i].AfterGap = true
+			}
+			// The history's newest entries are those fills, and the orders cancelled among them.
+			for i, n := 0, 0; i < len(work.History) && n < len(ex); i++ {
+				if !work.History[i].Cancelled {
+					work.History[i].AfterGap = true
+					n++
+				}
 			}
 			missed = missed[1:]
 		}
@@ -340,7 +430,9 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 			}
 		}
 	}
-	if len(ex) > 0 {
+	// An order cancelled when it was reached (paper.Account.Changes) is a change to save too.
+	cancelled := work.Changes() != e.acct.Changes()
+	if len(ex) > 0 || cancelled {
 		if err := e.write(work); err != nil {
 			log.Printf("paper trading couldn't save a fill of %s, so it isn't made: %v", symbol, err)
 			return // the same path is tried again with the next update
@@ -353,10 +445,96 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	}
 	s.price, s.fresh = now.Close, u.Fresh
 	e.seen = true
-	if len(ex) > 0 {
+	if len(ex) > 0 || cancelled {
 		e.announce(ex)
 		e.resync(nil)
 	}
+	e.refreshRates()
+}
+
+// refreshRates asks again for the rates of the currencies the account holds or waits in that are older than
+// rateIdle, each on a goroutine of its own, and keeps each as it comes. The caller holds mu.
+func (e *Engine) refreshRates() {
+	if e.opts.Rate == nil || e.stopped || e.bad != nil {
+		return
+	}
+	now := e.now().UnixMilli()
+	for _, c := range e.acct.Currencies() {
+		if r, ok := e.acct.Rates[c]; e.rating[c] || now < e.rateRetry[c] || ok && now-r.Time < rateIdle.Milliseconds() {
+			continue
+		}
+		e.rating[c] = true
+		go func() {
+			r, err := e.loadRate(c)
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			delete(e.rating, c)
+			if err != nil {
+				// Asked again after rateRetryFirst, then twice as long each time, at most rateIdle.
+				e.rateFails[c]++
+				wait := min(rateRetryFirst<<min(e.rateFails[c]-1, 10), rateIdle)
+				e.rateRetry[c] = e.now().UnixMilli() + wait.Milliseconds()
+				return
+			}
+			delete(e.rateFails, c)
+			delete(e.rateRetry, c)
+			if e.stopped || e.bad != nil {
+				return
+			}
+			work := e.acct.Clone()
+			work.SetRate(c, r)
+			if e.write(work) == nil {
+				e.acct = work
+				e.announce(nil)
+			}
+		}()
+	}
+}
+
+// loadRate asks for currency's rate, stamped with the time now. It is called without mu.
+func (e *Engine) loadRate(currency string) (paper.Rate, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	r, err := e.opts.Rate(providers.WithPriority(ctx, providers.PriorityLive), currency)
+	if err != nil {
+		e.mu.Lock()
+		now := e.now().UnixMilli()
+		say := now-e.rateLogged[currency] >= rateLogEvery.Milliseconds()
+		if say {
+			e.rateLogged[currency] = now
+		}
+		e.mu.Unlock()
+		if say {
+			log.Printf("paper trading couldn't get a rate for %s (said at most once in %v): %v", currency, rateLogEvery, err)
+		}
+		return r, err
+	}
+	if !(r.Rate > 0) {
+		return r, fmt.Errorf("no rate for %s", currency)
+	}
+	r.Time = e.now().UnixMilli()
+	return r, nil
+}
+
+// rateFor is the rate an order on symbol needs, asked for when the account's is older than rateOrder: the
+// currency and its new rate, or "" when the account's will do or none could be had. It is called without mu.
+func (e *Engine) rateFor(symbol string) (string, paper.Rate) {
+	if e.opts.Rate == nil {
+		return "", paper.Rate{}
+	}
+	e.mu.Lock()
+	c := e.acct.TermsFor(symbol).Currency
+	r, ok := e.acct.Rates[c]
+	fresh := ok && e.now().UnixMilli()-r.Time < rateOrder.Milliseconds()
+	e.mu.Unlock()
+	if c == "" || c == paper.Unknown || fresh {
+		return "", paper.Rate{}
+	}
+	r, err := e.loadRate(c)
+	if err != nil {
+		return "", paper.Rate{}
+	}
+	return c, r
 }
 
 // write saves work as the account: the file has it when write returns nil. The caller holds mu.
@@ -396,7 +574,7 @@ func (e *Engine) announce(ex []paper.Execution) {
 		}
 	}
 	for _, fn := range e.watchers {
-		fn(*e.acct.Clone(), slices.Clone(ex))
+		fn(e.copyOut(), slices.Clone(ex))
 	}
 }
 
@@ -427,32 +605,63 @@ func (e *Engine) last(symbol string) (float64, series.Freshness, error) {
 	return c.Candles[len(c.Candles)-1].Close, c.Freshness, nil
 }
 
+// priceOf is symbol's last price with its bid and ask when a source has a quote, and the freshness of the
+// last price. It is called without mu.
+func (e *Engine) priceOf(symbol string) (paper.Price, series.Freshness, error) {
+	last, f, err := e.last(symbol)
+	px := paper.Price{Last: last}
+	if e.opts.Quote != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		bid, ask, qerr := e.opts.Quote(providers.WithPriority(ctx, providers.PriorityLive), symbol)
+		cancel()
+		if q := (paper.Price{Bid: bid, Ask: ask}); qerr == nil && q.Quoted() {
+			px.Bid, px.Ask = bid, ask
+			if err != nil { // a quote without a last trade: its middle
+				px.Last, err = (bid+ask)/2, nil
+			}
+		}
+	}
+	return px, f, err
+}
+
+// changeAt is change for an order on symbol: the account's rate for symbol's currency is renewed first
+// when it is old.
+func (e *Engine) changeAt(symbol string, fn func(a *paper.Account, at int64) ([]paper.Execution, error)) (paper.Account, error) {
+	c, r := e.rateFor(symbol)
+	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		if c != "" {
+			a.SetRate(c, r)
+		}
+		return fn(a, at)
+	})
+}
+
 // change makes fn's change on a copy of the account, writes it, and then takes it and announces its fills.
 func (e *Engine) change(fn func(a *paper.Account, at int64) ([]paper.Execution, error)) (paper.Account, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped {
-		return *e.acct.Clone(), ErrStopped
+		return e.copyOut(), ErrStopped
 	}
 	if e.bad != nil {
-		return *e.acct.Clone(), e.bad
+		return e.copyOut(), e.bad
 	}
 	work := e.acct.Clone()
 	before, _ := json.Marshal(work)
 	ex, err := fn(work, e.now().UnixMilli())
 	if err != nil {
-		return *e.acct.Clone(), err
+		return e.copyOut(), err
 	}
 	if after, _ := json.Marshal(work); string(after) == string(before) {
-		return *e.acct.Clone(), nil // a retry, or nothing to do: nothing to write
+		return e.copyOut(), nil // a retry, or nothing to do: nothing to write
 	}
 	if err := e.write(work); err != nil {
-		return *e.acct.Clone(), fmt.Errorf("couldn't save the paper account, so nothing changed: %w", err)
+		return e.copyOut(), fmt.Errorf("couldn't save the paper account, so nothing changed: %w", err)
 	}
 	e.acct = work
 	e.announce(ex)
 	e.resync(nil)
-	return *e.acct.Clone(), nil
+	return e.copyOut(), nil
 }
 
 // Place places an order: a market order at the last price, the others to wait for theirs.
@@ -463,28 +672,30 @@ func (e *Engine) Place(o paper.Order) (paper.Account, error) {
 	if full != nil {
 		return e.Account(), full // refused before a source is asked for its price
 	}
-	px, f, err := e.last(o.Symbol)
+	px, f, err := e.priceOf(o.Symbol)
 	if err != nil && o.Type == paper.Market {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
 	}
-	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.Place(o, px, at, f) })
+	return e.changeAt(o.Symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.PlaceAt(o, px, at, f) })
 }
 
 // Modify changes a working order's prices, quantity or note.
 func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 	// A limit moved through the price fills at the price, as Place fills a marketable order.
-	var px float64
+	var px paper.Price
 	var f series.Freshness
+	symbol := ""
 	for _, w := range e.Account().Orders {
 		if w.ID == id {
-			px, f, _ = e.last(w.Symbol)
+			symbol = w.Symbol
+			px, f, _ = e.priceOf(w.Symbol)
 		}
 	}
-	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) {
-		if err := a.Modify(id, o); err != nil {
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		if err := a.ModifyAt(id, o, at); err != nil {
 			return nil, err
 		}
-		return a.Marketable(id, px, at, f), nil
+		return a.MarketableAt(id, px, at, f), nil
 	})
 }
 
@@ -495,22 +706,22 @@ func (e *Engine) Cancel(id string) (paper.Account, error) {
 
 // Close closes qty of symbol's position at the last price, all of it for 0.
 func (e *Engine) Close(symbol string, qty float64) (paper.Account, error) {
-	px, f, err := e.last(symbol)
+	px, f, err := e.priceOf(symbol)
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
 	}
-	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) {
-		return a.ClosePosition(symbol, qty, px, at, f)
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		return a.CloseAt(symbol, qty, px, at, f)
 	})
 }
 
 // Reverse turns symbol's position the other way at the last price.
 func (e *Engine) Reverse(symbol string) (paper.Account, error) {
-	px, f, err := e.last(symbol)
+	px, f, err := e.priceOf(symbol)
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
 	}
-	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.Reverse(symbol, px, at, f) })
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.ReverseAt(symbol, px, at, f) })
 }
 
 // Reset empties the account with initial in cash (paper.DefaultInitial for 0), keeping its commission.
@@ -553,4 +764,12 @@ func (e *Engine) Stop() {
 		s.cancel()
 		delete(e.subs, sym)
 	}
+}
+
+// copyOut is a copy of the account to hand out: without the engine's marks, which read its subscriptions
+// under mu.
+func (e *Engine) copyOut() paper.Account {
+	c := e.acct.Clone()
+	c.Marks = nil
+	return *c
 }

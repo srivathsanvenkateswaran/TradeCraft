@@ -55,6 +55,7 @@ type lineKey struct {
 	replay         bool
 	symbol, theme  string
 	last           float64
+	book           paper.Price // the symbol's bid and ask, which value the position
 	set            tradingValues
 	// The open ticket, whose market order is projected.
 	ticket, ticketReplay bool
@@ -85,8 +86,9 @@ func pct(ratio float64) string {
 	return "−" + strings.TrimPrefix(text, "-") + "%"
 }
 
-// pnlText is a gain of qty units from entry to px in unit: "money", "ticks" of tick, or "percent".
-func pnlText(unit string, entry, px, signedQty, tick float64) string {
+// pnlText is a gain of qty units from entry to px in unit: "money" as money writes it, "ticks" of tick, or
+// "percent".
+func pnlText(unit string, entry, px, signedQty, tick float64, money func(float64) string) string {
 	dir := 1.0
 	if signedQty < 0 {
 		dir = -1
@@ -107,7 +109,7 @@ func pnlText(unit string, entry, px, signedQty, tick float64) string {
 		}
 		return pct(dir * (px/entry - 1))
 	}
-	return gain(round8(signedQty * (px - entry)))
+	return money(signedQty * (px - entry))
 }
 
 // orderLines is the lines sl's chart draws: its symbol's position and working orders in the account it
@@ -128,6 +130,18 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		last, hasLast = s.replayPrice(sym)
 	}
 	tick := math.Pow(10, -float64(s.symbolDecimals(sym, last)))
+	// Money on the live account is in its dollars, at the rate of the symbol's currency, as TradingView
+	// writes it on the line ("0.8 | +112.27 USD"); without a rate, in the symbol's currency, said so. The
+	// replay account's is the symbol's own.
+	money := func(v float64) string { return gain(round8(a.InAccountOr(sym, v))) } // the replay's: at its point value
+	if !replay {
+		money = func(v float64) string {
+			if conv, ok := a.InAccount(sym, v); ok {
+				return pmGainOf(a, round8(conv))
+			}
+			return pmInCurrency(round8(v), a.TermsFor(sym).Currency)
+		}
+	}
 	line := func(id string, price float64, col color.NRGBA, label string) chart.PriceLine {
 		return chart.PriceLine{ID: id, Price: price, Color: col, Label: label, Close: true, CloseOnHover: set.controls != "always",
 			Short: !set.extended, Align: set.lineAlign()}
@@ -140,8 +154,12 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 			side, col = "Short", th.Down
 		}
 		label := side + " " + qtyText(math.Abs(pos.Qty))
+		mark := last
+		if m, ok := s.pmMark(sym, pos.Qty); ok && !replay {
+			mark = m // a long at the bid, a short at the ask
+		}
 		if set.pnl && set.pnlPositionsOn && hasLast {
-			label += "  " + pnlText(set.pnlPositions, pos.Avg, last, pos.Qty, tick)
+			label += "  " + pnlText(set.pnlPositions, pos.Avg, mark, pos.Qty, tick, money)
 		}
 		lines = append(lines, line(positionLineID, pos.Avg, col, label))
 	}
@@ -181,7 +199,7 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 				}
 			}
 			if set.pnl && set.pnlBracketsOn && ok {
-				l.Label += "  " + pnlText(set.pnlBrackets, entry, price, signed, tick)
+				l.Label += "  " + pnlText(set.pnlBrackets, entry, price, signed, tick, money)
 			}
 		}
 		lines = append(lines, l)
@@ -221,7 +239,7 @@ func (s *Shell) orderLinesFrame() {
 			last, _ = s.replayPrice(sl.shown.Symbol)
 		}
 		of := lineKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, symbol: sl.shown.Symbol, theme: s.th.Name, last: last,
-			set: s.tradingSettings(), ticket: tk.open}
+			book: st.books[sl.shown.Symbol], set: s.tradingSettings(), ticket: tk.open}
 		if tk.open {
 			of.ticketReplay, of.ticketSymbol, of.modify = tk.replay, tk.symbol, tk.modify
 			of.ticketSide, of.ticketTab, of.ticketQty = tk.side, tk.tabs.Selected, tk.qty.Text()

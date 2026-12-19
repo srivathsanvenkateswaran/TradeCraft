@@ -4,6 +4,8 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,8 @@ import (
 // The panel's lengths in dp (P).
 const (
 	tradingHead     unit.Dp = 52 // the row with the summary
+	pmHeadRow       unit.Dp = 44 // the summary's own row, when it doesn't fit beside the name
+	pmCellGapMin    unit.Dp = 16 // the least room between two of the summary's cells
 	tradingPad      unit.Dp = 12 // at the panel's sides, and between two cells of the summary
 	tradingCellGap  unit.Dp = 28
 	tradingTabsGap  unit.Dp = 4
@@ -52,13 +56,22 @@ const (
 type accountView struct {
 	acct   *paper.Account
 	price  func(string) (float64, bool)
-	replay bool   // the replay account: no Commission and Reset dialogs of the engine's, and its own actions
-	notice string // a line under the tabs, "" for none
+	mark   pmMarkFunc // what a position is valued at: price's for the replay account
+	replay bool       // the replay account: no Commission and Reset dialogs of the engine's, and its own actions
+	notice string     // a line under the tabs, "" for none
 	// What a row's buttons do.
 	close   func(symbol string)
 	reverse func(symbol string)
 	cancel  func(id string)
 	modify  func(o paper.Order)
+}
+
+// markOrPrice is v's mark, or its price for every position.
+func (v accountView) markOrPrice() pmMarkFunc {
+	if v.mark != nil {
+		return v.mark
+	}
+	return pmLastMark(v.price)
 }
 
 // accountTables is a panel's tabs and tables, kept between frames.
@@ -111,7 +124,8 @@ func (t *accountTables) init() {
 	t.tabs.Labels = []string{"Positions", "Orders", "History"}
 	t.positions = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
 		{Title: "Symbol"}, {Title: "Side", Width: 80}, {Title: "Qty", Width: 100, Right: true}, {Title: "Avg Fill Price", Width: 130, Right: true},
-		{Title: "Last Price", Width: 120, Right: true}, {Title: "Unrealized P&L", Width: 140, Right: true}, {Title: "", Width: tradingRowActs, Right: true}}}
+		{Title: "Last Price", Width: 120, Right: true}, {Title: "Unrealized P&L", Width: 150, Right: true},
+		{Title: "Leverage", Width: 80, Right: true}, {Title: "Margin", Width: 120, Right: true}, {Title: "", Width: tradingRowActs, Right: true}}}
 	t.orders = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
 		{Title: "Symbol"}, {Title: "Side", Width: 80}, {Title: "Type", Width: 110}, {Title: "Qty", Width: 100, Right: true},
 		{Title: "Limit Price", Width: 120, Right: true}, {Title: "Stop Price", Width: 120, Right: true}, {Title: "Placed", Width: 170},
@@ -182,7 +196,7 @@ func (s *Shell) tradeTime(ms int64) string {
 func (s *Shell) liveAccountView() accountView {
 	st := s.tradingOf()
 	return accountView{
-		acct: &st.acct, price: s.tradingPrice,
+		acct: &st.acct, price: s.tradingPrice, mark: s.pmMark,
 		close:   func(sym string) { s.closePosition(sym, 0) },
 		reverse: s.reversePosition,
 		cancel:  s.cancelOrder,
@@ -244,23 +258,62 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		at.Pop()
 		right -= dp(8)
 	}
-	sum := sumsOf(v.acct, v.price)
-	cells := []struct {
+	sum := sumsOf(v.acct, v.markOrPrice())
+	type cell struct {
 		label, value string
 		col          color.NRGBA
-	}{
+	}
+	cells := []cell{
 		{"Account balance", amount(sum.Balance), th.Text},
 		{"Equity", amount(sum.Equity), th.Text},
 		{"Realized P&L", gain(sum.Realized), gainColour(th, sum.Realized)},
 		{"Unrealized P&L", gain(sum.Unrealized), gainColour(th, sum.Unrealized)},
 	}
-	for _, c := range cells {
+	if !v.replay {
+		// The live account is in dollars and trades on margin (measurements 50.1): what the positions hold,
+		// and what is left for new ones.
+		// What is left for new positions comes before the P&L, which the Positions tab has row by row too,
+		// so that a narrow panel cuts the realized P&L first; and what a rate is still wanting for, kept in
+		// its own currency, comes right after the balance.
+		cells[0].value = pmMoneyOf(v.acct, sum.Balance)
+		head := []cell{cells[0]}
+		for _, c := range slices.Sorted(maps.Keys(sum.Other)) {
+			if round8(sum.Other[c]) == 0 {
+				continue
+			}
+			head = append(head, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
+		}
+		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},
+			cells[3], cells[2])
+	}
+	// Every figure shows (measurements 50.7): the cells share the room beside the name, closer together when
+	// it is short, and go to a row of their own under it when even that is too little.
+	widths, total := make([]int, len(cells)), 0
+	for i, c := range cells {
+		widths[i] = max(th.Measure(gtx, c.label, kit.Tiny).X, th.Measure(gtx, c.value, kit.Roomy).X)
+		total += widths[i]
+	}
+	gap, row := dp(tradingCellGap), 0
+	if n := len(cells) - 1; n > 0 && x+total+n*gap > right {
+		gap = max(dp(pmCellGapMin), (right-x-total)/n)
+		if x+total+n*gap > right {
+			// A row of their own, under the name and the buttons.
+			x, row, gap = pad, dp(pmHeadRow), dp(tradingCellGap)
+			if total+n*gap > size.X-2*pad {
+				gap = max(dp(pmCellGapMin), (size.X-2*pad-total)/n)
+			}
+		}
+	}
+	for i, c := range cells {
 		ls, vs := th.Measure(gtx, c.label, kit.Tiny), th.Measure(gtx, c.value, kit.Roomy)
-		w := max(ls.X, vs.X)
-		if x+w > right {
+		w := widths[i]
+		if x+w > size.X-pad {
 			break
 		}
-		top := (head - ls.Y - vs.Y - dp(2)) / 2
+		top := row + (head-ls.Y-vs.Y-dp(2))/2
+		if row > 0 {
+			top = head - dp(6) + (row-ls.Y-vs.Y-dp(2))/2
+		}
 		at := op.Offset(image.Pt(x, top)).Push(gtx.Ops)
 		cg := gtx
 		cg.Constraints = layout.Constraints{Max: ls}
@@ -270,11 +323,14 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		cg.Constraints = layout.Constraints{Max: vs}
 		th.Label(cg, c.value, kit.Roomy, c.col)
 		at.Pop()
-		x += w + dp(tradingCellGap)
+		x += w + gap
 	}
 
 	// The tabs.
 	y := head
+	if row > 0 {
+		y += row - dp(6)
+	}
 	tg := gtx
 	tg.Constraints = layout.Exact(image.Pt(max(0, size.X-2*pad), 0))
 	tg.Constraints.Min.Y = 0
@@ -359,7 +415,7 @@ func rowActs(gtx layout.Context, th *kit.Theme, buttons []*kit.Button, acts []fu
 
 func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v accountView) {
 	th := s.th
-	rows := positionRowsOf(v.acct, s.cur().shown.Symbol, v.price)
+	rows := positionRowsOf(v.acct, s.cur().shown.Symbol, v.markOrPrice())
 	t.positions.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, _ kit.RowState) layout.Dimensions {
 		r := rows[i]
 		switch c {
@@ -384,7 +440,20 @@ func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v acc
 			if !r.HasLast {
 				return cellText(gtx, th, "—", th.Muted)
 			}
-			return cellText(gtx, th, gain(r.PnL), gainColour(th, r.PnL))
+			if v.replay {
+				return cellText(gtx, th, gain(r.PnL), gainColour(th, r.PnL))
+			}
+			if !r.Converted {
+				return cellText(gtx, th, pmInCurrency(r.PnL, r.Currency), gainColour(th, r.PnL))
+			}
+			return cellText(gtx, th, pmGainOf(v.acct, r.PnL), gainColour(th, r.PnL))
+		case 6:
+			return cellText(gtx, th, strconv.FormatFloat(r.Leverage, 'f', -1, 64)+"x", th.Text)
+		case 7:
+			if !r.Converted {
+				return cellText(gtx, th, "—", th.Muted)
+			}
+			return cellText(gtx, th, amount(r.Margin), th.Text)
 		}
 		sym := r.Symbol
 		buttons := []*kit.Button{t.rowButton("Close position "+ticker(sym), icons.Close)}
@@ -467,10 +536,16 @@ func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accou
 		case 3:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 4:
+			if r.Cancelled { // no fill: the note says why
+				return cellText(gtx, th, "—", th.Muted)
+			}
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Price), th.Text)
 		case 5:
 			return cellText(gtx, th, amount(r.Fee), th.Text)
 		case 6:
+			if r.Currency != "" && r.Rate == 0 { // no rate: in the symbol's currency
+				return cellText(gtx, th, pmInCurrency(r.Realized, r.Currency), gainColour(th, r.Realized))
+			}
 			return cellText(gtx, th, gain(r.Realized), gainColour(th, r.Realized))
 		}
 		return cellText(gtx, th, r.Note, th.Muted)

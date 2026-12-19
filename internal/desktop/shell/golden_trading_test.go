@@ -13,7 +13,14 @@ import (
 )
 
 func init() {
-	withTrading := func(cfg *Config) { cfg.Trading, cfg.Notifier = newTradingFake(), &fakeNotifier{} }
+	// The account trades on the app's terms, BTCUSDT in USDT at 2x, with USDT at the rate TradingView gave
+	// on 2026-12-17 (measurements 50.6), so that the scenes show its dollars and margin.
+	withTrading := func(cfg *Config) {
+		ft := newTradingFake()
+		ft.acct.Market = paper.TermsOf
+		ft.acct.SetRate("USDT", paper.Rate{Rate: 0.998880, Source: "KRAKEN:USDTUSD"})
+		cfg.Trading, cfg.Notifier = ft, &fakeNotifier{}
+	}
 	// account is the scene's account: long 0.5 of the chart's symbol from a market order 2% over the last
 	// price, with a take profit 6% over the last price and a stop loss just under it, a working limit to buy
 	// 0.25 more 1% under it, and a short of 40 of a symbol that no chart shows. Every line is on the scale.
