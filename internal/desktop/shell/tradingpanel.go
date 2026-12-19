@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
@@ -19,37 +21,48 @@ import (
 	"tradecraft/internal/paper"
 )
 
-// The Trading panel: a tab of the bottom panel (measurements 37, decision 3) with the paper account in it.
-// TradingView's panel needs an account and wasn't measured, so what is here is a proposal (P) in the kit's
-// own sizes: a head with the broker's name, the account summary and the account's two dialogs, then the
-// tabs Positions, Orders and History over a table. Replay Trading's tab draws the replay account with the
-// same code (replaytrading.go).
+// The Trading panel: a tab of the bottom panel (measurements 37, decision 3) with the paper account in it,
+// as TradingView's account panel (measurements 50.3): a head with the account as a pill, its six figures on
+// one line and an eye that hides them; the tabs as pills with counts; and the open tab's table, with
+// TradingView's columns, which moves sideways when the panel is narrower than its columns. Of TradingView's
+// seven tabs five are here: Positions, Orders, Order history, Balance history and Trade history; the
+// Activity log and Analytics aren't built. Every figure of money is the engine's (paper.Account.Summary,
+// ValueOf, CostOf, BalanceHistory, Trades). Replay Trading's tab draws the replay account with the same code
+// (replaytrading.go).
 
-// The panel's lengths in dp (P).
+// The panel's lengths in dp. The rows' 48 is TradingView's; the rest is ours.
 const (
-	tradingHead     unit.Dp = 52 // the row with the summary
-	pmHeadRow       unit.Dp = 44 // the summary's own row, when it doesn't fit beside the name
-	pmCellGapMin    unit.Dp = 16 // the least room between two of the summary's cells
-	tradingPad      unit.Dp = 12 // at the panel's sides, and between two cells of the summary
-	tradingCellGap  unit.Dp = 28
-	tradingTabsGap  unit.Dp = 4
-	tradingRowActs  unit.Dp = 96 // the column of a row's buttons
+	tradingHead     unit.Dp = 44 // the row with the account and its figures
+	pmHeadRow       unit.Dp = 30 // a row of the figures that don't fit beside the account
+	tradingPad      unit.Dp = 12 // at the panel's sides
+	tradingCellGap  unit.Dp = 20
+	tradingTabsGap  unit.Dp = 6
+	tradingRowActs  unit.Dp = 64 // the column of a row's buttons
 	tradingEmptyTop unit.Dp = 24
+	tkRowHeight     unit.Dp = 48
+	tkFlexCol       unit.Dp = 100 // the least width of a table's column that takes what is left
 )
 
 // The panel's tabs.
 const (
 	tabPositions = iota
 	tabOrders
-	tabHistory
+	tabHistory // TradingView's Order history: every fill and every cancelled order
+	tkTabBalance
+	tkTabTrades
 )
 
-// The names of the panel's buttons and dialogs (ours; TradingView's weren't seen).
+// The names of the panel's buttons and dialogs. Close all positions and Cancel all orders are TradingView's.
 const (
 	resetLabel      = "Reset account…"
 	commissionLabel = "Commission…"
 	resetTitle      = "Reset the paper account"
 	commissionTitle = "Commission settings"
+	tkCloseAll      = "Close all positions"
+	tkCancelAll     = "Cancel all orders"
+	tkHideValues    = "Hide values"
+	tkShowValues    = "Show values"
+	tkHidden        = "•••••"
 )
 
 // accountView is what a panel draws an account from: the live account's, or the replay account's.
@@ -76,9 +89,48 @@ func (v accountView) markOrPrice() pmMarkFunc {
 
 // accountTables is a panel's tabs and tables, kept between frames.
 type accountTables struct {
-	tabs                       kit.Tabs
-	positions, orders, history kit.Table
-	rowButtons                 map[string]*kit.Button
+	tabs                                        tkPills
+	positions, orders, history, balance, trades kit.Table
+	side                                        [5]tkSideways // each tab's table, moved sideways
+	rowButtons                                  map[string]*kit.Button
+	eye                                         kit.Button
+	hidden                                      bool // the eye is shut: the head's figures don't show
+	all                                         kit.Button
+	confirm                                     tkConfirm
+}
+
+// tkConfirm asks before something that can't be taken back: Discard or Confirm, as TradingView's dialogs.
+type tkConfirm struct {
+	dialog      kit.Dialog
+	text        string
+	discard, ok kit.Button
+	act         func()
+}
+
+// tkAsk opens c with the question, and runs act on Confirm. Enter is Discard.
+func (s *Shell) tkAsk(c *tkConfirm, from kit.Anchor, title, text string, act func()) {
+	if c.dialog.Body == nil {
+		c.discard = kit.Button{Label: "Discard"}
+		c.ok = kit.Button{Kind: kit.Primary, Label: "Confirm"}
+		c.dialog = kit.Dialog{Foot: []*kit.Button{&c.discard, &c.ok}, Default: &c.discard}
+		c.dialog.Body = func(gtx layout.Context) layout.Dimensions {
+			switch {
+			case c.discard.Clicked(gtx):
+				c.dialog.Close(&s.host)
+			case c.ok.Clicked(gtx):
+				c.dialog.Close(&s.host)
+				if c.act != nil {
+					c.act()
+				}
+			}
+			if !c.dialog.IsOpen(&s.host) {
+				return layout.Dimensions{}
+			}
+			return s.th.Wrapped(gtx, c.text, kit.Roomy, s.th.Text)
+		}
+	}
+	c.dialog.Title, c.text, c.act = title, text, act
+	c.dialog.Open(&s.host, from)
 }
 
 // tradingPanel is what a shell keeps of its Trading panel.
@@ -116,28 +168,61 @@ var commissionKinds = []struct{ label, kind, unit string }{
 	{"Per contract", "perContract", ""},
 }
 
-// init sets the tables' columns.
+// tkTabNames is the panel's tabs, TradingView's names.
+var tkTabNames = []string{"Positions", "Orders", "Order history", "Balance history", "Trade history"}
+
+// init sets the tables' columns: TradingView's (measurements 50.3), less those this account has nothing
+// for (Expiration date, Instruction, Level ID).
 func (t *accountTables) init() {
 	if t.tabs.Labels != nil {
 		return
 	}
-	t.tabs.Labels = []string{"Positions", "Orders", "History"}
+	t.tabs.Labels = tkTabNames
 	t.positions = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
-		{Title: "Symbol"}, {Title: "Side", Width: 80}, {Title: "Qty", Width: 100, Right: true}, {Title: "Avg Fill Price", Width: 130, Right: true},
-		{Title: "Last Price", Width: 120, Right: true}, {Title: "Unrealized P&L", Width: 150, Right: true},
+		{Title: "Symbol"}, {Title: "Side", Width: 60}, {Title: "Quantity", Width: 80, Right: true}, {Title: "Avg fill price", Width: 110, Right: true},
+		{Title: "Take profit", Width: 100, Right: true}, {Title: "Stop loss", Width: 100, Right: true},
+		{Title: "Last price", Width: 100, Right: true}, {Title: "Unrealized PnL", Width: 130, Right: true}, {Title: "Unrealized PnL %", Width: 130, Right: true},
+		{Title: "Trade value", Width: 130, Right: true}, {Title: "Market value", Width: 130, Right: true},
 		{Title: "Leverage", Width: 80, Right: true}, {Title: "Margin", Width: 120, Right: true}, {Title: "", Width: tradingRowActs, Right: true}}}
 	t.orders = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
-		{Title: "Symbol"}, {Title: "Side", Width: 80}, {Title: "Type", Width: 110}, {Title: "Qty", Width: 100, Right: true},
-		{Title: "Limit Price", Width: 120, Right: true}, {Title: "Stop Price", Width: 120, Right: true}, {Title: "Placed", Width: 170},
+		{Title: "Symbol"}, {Title: "Side", Width: 70}, {Title: "Type", Width: 110}, {Title: "Quantity", Width: 90, Right: true},
+		{Title: "Limit price", Width: 110, Right: true}, {Title: "Stop price", Width: 110, Right: true},
+		{Title: "Take profit", Width: 110, Right: true}, {Title: "Stop loss", Width: 110, Right: true}, {Title: "Status", Width: 90},
+		{Title: "Placing time", Width: 170}, {Title: "Order ID", Width: 110}, {Title: "Expiry", Width: 170},
+		{Title: "Leverage", Width: 80, Right: true}, {Title: "Margin", Width: 120, Right: true},
 		{Title: "", Width: tradingRowActs, Right: true}}}
 	t.history = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
-		{Title: "Time", Width: 170}, {Title: "Symbol"}, {Title: "Side", Width: 70}, {Title: "Qty", Width: 100, Right: true},
-		{Title: "Fill Price", Width: 120, Right: true}, {Title: "Commission", Width: 110, Right: true}, {Title: "Realized P&L", Width: 130, Right: true},
-		{Title: "Note", Width: 220}}}
-	for _, tb := range []*kit.Table{&t.positions, &t.orders, &t.history} {
-		tb.Selected = -1
+		{Title: "Symbol", Width: 130}, {Title: "Side", Width: 70}, {Title: "Type", Width: 110}, {Title: "Quantity", Width: 90, Right: true},
+		{Title: "Fill price", Width: 110, Right: true}, {Title: "Status", Width: 90}, {Title: "Commission", Width: 110, Right: true},
+		{Title: "Realized PnL", Width: 130, Right: true}, {Title: "Closing time", Width: 170}, {Title: "Order ID", Width: 110},
+		{Title: "Note"}}}
+	t.balance = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
+		{Title: "Time", Width: 158}, {Title: "Balance before", Width: 120, Right: true}, {Title: "Balance after", Width: 120, Right: true},
+		{Title: "Realized PnL", Width: 120, Right: true}, {Title: "Action"}}}
+	t.trades = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
+		{Title: "Symbol"}, {Title: "Side", Width: 66}, {Title: "", Width: 46}, {Title: "Time", Width: 158}, {Title: "Order ID", Width: 90},
+		{Title: "Price", Width: 100, Right: true}, {Title: "Size", Width: 110, Right: true}, {Title: "Net PnL", Width: 120, Right: true},
+		{Title: "Return", Width: 80, Right: true}}}
+	for _, tb := range []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.trades} {
+		tb.Selected, tb.RowHeight = -1, tkRowHeight
 	}
 	t.rowButtons = map[string]*kit.Button{}
+	t.eye = kit.Button{Kind: kit.Ghost, Icon: icons.Eye, Tip: kit.Tip{Name: tkHideValues}}
+	t.all = kit.Button{Size: kit.Compact}
+}
+
+// tkTableWidth is the least width of a table in dp: its columns', the one that takes what is left at its
+// least. A panel narrower than that moves the table sideways.
+func tkTableWidth(t *kit.Table) unit.Dp {
+	var w unit.Dp
+	for _, c := range t.Cols {
+		if c.Width > 0 {
+			w += c.Width
+		} else {
+			w += tkFlexCol
+		}
+	}
+	return w
 }
 
 // rowButton is the button of a row with the tooltip name, which is also its name for a screen reader.
@@ -226,27 +311,52 @@ func (s *Shell) layoutTradingPanel(gtx layout.Context) layout.Dimensions {
 	return s.layoutAccount(gtx, &p.accountTables, s.liveAccountView(), paperName, buttons)
 }
 
-// layoutAccount draws an account: the head with name, the summary and buttons, the tabs and the open tab's
+// layoutAccount draws an account: the head with name, the figures and buttons, the tabs and the open tab's
 // table.
 func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountView, name string, buttons []*kit.Button) layout.Dimensions {
 	th, dp := s.th, gtx.Dp
 	size := gtx.Constraints.Max
 	pad := dp(tradingPad)
 	t.tabs.Changed(gtx)
+	for t.eye.Clicked(gtx) {
+		t.hidden = !t.hidden
+	}
+	t.eye.Icon, t.eye.Tip.Name = icons.Eye, tkHideValues
+	if t.hidden {
+		t.eye.Icon, t.eye.Tip.Name = icons.EyeOff, tkShowValues
+	}
+	sum := sumsOf(v.acct, v.markOrPrice())
+	// shown is a figure of the head, or dots while the eye is shut.
+	shown := func(text string) string {
+		if t.hidden {
+			return tkHidden
+		}
+		return text
+	}
 
-	// The head: the broker's name, then the summary's cells, and the buttons at the right.
+	// The head: the account, a pill with its name and, for the live account, its balance; then the figures;
+	// and the eye and the buttons at the right.
 	head := dp(tradingHead)
 	x := pad
-	nameSize := th.Measure(gtx, name, kit.Roomy)
-	at := op.Offset(image.Pt(x, (head-nameSize.Y)/2)).Push(gtx.Ops)
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: nameSize}
-	th.Label(lgtx, name, kit.Roomy, th.Text)
-	at.Pop()
-	x += nameSize.X + dp(tradingCellGap)
+	nameSize := th.Measure(gtx, name, kit.Heavy)
+	if v.replay {
+		tkText(gtx, th, x, (head-nameSize.Y)/2, name, kit.Heavy, th.Text)
+		x += nameSize.X + dp(tradingCellGap)
+	} else {
+		bal := shown(pmMoneyOf(v.acct, sum.Balance))
+		bs := th.Measure(gtx, bal, kit.Body)
+		pill := image.Rect(x, (head-dp(28))/2, x+nameSize.X+bs.X+dp(8)+2*dp(12), (head+dp(28))/2)
+		kit.Border(gtx, pill, dp(14), th.Border)
+		tkText(gtx, th, pill.Min.X+dp(12), (head-nameSize.Y)/2, name, kit.Heavy, th.Text)
+		tkText(gtx, th, pill.Min.X+dp(12)+nameSize.X+dp(8), (head-bs.Y)/2, bal, kit.Body, th.Muted)
+		x = pill.Max.X + dp(tradingCellGap)
+	}
 	right := size.X - pad
-	for i := len(buttons) - 1; i >= 0; i-- {
-		b := buttons[i]
+	for i := len(buttons) - 1; i >= -1; i-- {
+		b := &t.eye // the eye is left of the buttons, after the figures
+		if i >= 0 {
+			b = buttons[i]
+		}
 		m := op.Record(gtx.Ops)
 		bgtx := gtx
 		bgtx.Constraints.Min = image.Point{}
@@ -258,84 +368,110 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		at.Pop()
 		right -= dp(8)
 	}
-	sum := sumsOf(v.acct, v.markOrPrice())
 	type cell struct {
 		label, value string
 		col          color.NRGBA
 	}
-	cells := []cell{
-		{"Account balance", amount(sum.Balance), th.Text},
-		{"Equity", amount(sum.Equity), th.Text},
-		{"Realized P&L", gain(sum.Realized), gainColour(th, sum.Realized)},
-		{"Unrealized P&L", gain(sum.Unrealized), gainColour(th, sum.Unrealized)},
-	}
-	if !v.replay {
-		// The live account is in dollars and trades on margin (measurements 50.1): what the positions hold,
-		// and what is left for new ones.
-		// What is left for new positions comes before the P&L, which the Positions tab has row by row too,
-		// so that a narrow panel cuts the realized P&L first; and what a rate is still wanting for, kept in
-		// its own currency, comes right after the balance.
-		cells[0].value = pmMoneyOf(v.acct, sum.Balance)
-		head := []cell{cells[0]}
+	var cells []cell
+	if v.replay {
+		// The replay account counts every symbol in its own money at 1x: a balance and no margin.
+		cells = []cell{
+			{"Account balance", amount(sum.Balance), th.Text},
+			{"Equity", amount(sum.Equity), th.Text},
+			{"Realized PnL", gain(sum.Realized), gainColour(th, sum.Realized)},
+			{"Unrealized PnL", gain(sum.Unrealized), gainColour(th, sum.Unrealized)},
+		}
+	} else {
+		// What a rate is still wanting for, kept in its own currency, comes first: it isn't in the figures.
 		for _, c := range slices.Sorted(maps.Keys(sum.Other)) {
 			if round8(sum.Other[c]) == 0 {
 				continue
 			}
-			head = append(head, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
+			cells = append(cells, cell{"Not in " + sum.Currency + " (no rate)", pmInCurrency(round8(sum.Other[c]), c), gainColour(th, sum.Other[c])})
 		}
-		cells = append(head, cells[1], cell{"Account margin", amount(sum.Margin), th.Text}, cell{"Available funds", amount(sum.Available), th.Text},
-			cells[3], cells[2])
+		// TradingView's six, in its order (measurements 50.3).
+		cells = append(cells,
+			cell{"Unrealized PnL", gain(sum.Unrealized), gainColour(th, sum.Unrealized)},
+			cell{"Realized PnL", gain(sum.Realized), gainColour(th, sum.Realized)},
+			cell{"Equity", amount(sum.Equity), th.Text},
+			cell{"Account margin", amount(sum.Margin), th.Text},
+			cell{"Available funds", amount(sum.Available), th.Text},
+			cell{"Margin buffer", strconv.FormatFloat(sum.Buffer, 'f', 2, 64) + "%", th.Text})
 	}
-	// Every figure shows (measurements 50.7): the cells share the room beside the name, closer together when
-	// it is short, and go to a row of their own under it when even that is too little.
-	widths, total := make([]int, len(cells)), 0
-	for i, c := range cells {
-		widths[i] = max(th.Measure(gtx, c.label, kit.Tiny).X, th.Measure(gtx, c.value, kit.Roomy).X)
-		total += widths[i]
-	}
-	gap, row := dp(tradingCellGap), 0
-	if n := len(cells) - 1; n > 0 && x+total+n*gap > right {
-		gap = max(dp(pmCellGapMin), (right-x-total)/n)
-		if x+total+n*gap > right {
-			// A row of their own, under the name and the buttons.
-			x, row, gap = pad, dp(pmHeadRow), dp(tradingCellGap)
-			if total+n*gap > size.X-2*pad {
-				gap = max(dp(pmCellGapMin), (size.X-2*pad-total)/n)
-			}
+	for i := range cells {
+		if t.hidden {
+			cells[i].value, cells[i].col = tkHidden, th.Text
 		}
 	}
-	for i, c := range cells {
-		ls, vs := th.Measure(gtx, c.label, kit.Tiny), th.Measure(gtx, c.value, kit.Roomy)
-		w := widths[i]
-		if x+w > size.X-pad {
-			break
+	// Every figure shows (measurements 50.7): a name and its figure side by side, the cells on one line beside
+	// the account while they fit there, and those that don't on rows of their own under it.
+	inCell, gap := dp(6), dp(tradingCellGap)
+	rows, end := 0, right
+	for _, c := range cells {
+		ls, vs := th.Measure(gtx, c.label, kit.Body), th.Measure(gtx, c.value, kit.Emphasis)
+		w := ls.X + inCell + vs.X
+		if x+w > end && x > pad {
+			rows++
+			x, end = pad, size.X-pad
 		}
-		top := row + (head-ls.Y-vs.Y-dp(2))/2
-		if row > 0 {
-			top = head - dp(6) + (row-ls.Y-vs.Y-dp(2))/2
+		top := (head - ls.Y) / 2
+		if rows > 0 {
+			top = head - dp(4) + (rows-1)*dp(pmHeadRow) + (dp(pmHeadRow)-ls.Y)/2
 		}
-		at := op.Offset(image.Pt(x, top)).Push(gtx.Ops)
-		cg := gtx
-		cg.Constraints = layout.Constraints{Max: ls}
-		th.Label(cg, c.label, kit.Tiny, th.Muted)
-		at.Pop()
-		at = op.Offset(image.Pt(x, top+ls.Y+dp(2))).Push(gtx.Ops)
-		cg.Constraints = layout.Constraints{Max: vs}
-		th.Label(cg, c.value, kit.Roomy, c.col)
-		at.Pop()
+		tkText(gtx, th, x, top, c.label, kit.Body, th.Muted)
+		tkText(gtx, th, x+ls.X+inCell, top, c.value, kit.Emphasis, c.col)
 		x += w + gap
 	}
 
-	// The tabs.
-	y := head
-	if row > 0 {
-		y += row - dp(6)
+	// The tabs, with how many positions and orders there are, and what acts on all of the open tab's rows.
+	y := head + rows*dp(pmHeadRow)
+	positions, orders := positionRowsOf(v.acct, s.cur().shown.Symbol, v.markOrPrice()), orderRowsOf(v.acct)
+	t.tabs.Counts = []int{len(positions), len(orders), -1, -1, -1}
+	for i, n := range t.tabs.Counts {
+		if n == 0 {
+			t.tabs.Counts[i] = -1 // a tab without rows has no count
+		}
+	}
+	allW := 0
+	t.all.Label = ""
+	switch {
+	case t.tabs.Selected == tabPositions && len(positions) > 0:
+		t.all.Label = tkCloseAll
+	case t.tabs.Selected == tabOrders && len(orders) > 0:
+		t.all.Label = tkCancelAll
+	}
+	if t.all.Label != "" {
+		for t.all.Clicked(gtx) {
+			if t.tabs.Selected == tabPositions {
+				s.tkAsk(&t.confirm, &t.all, tkCloseAll, "Close all "+strconv.Itoa(len(positions))+" open positions at the market?", func() {
+					for _, r := range positions {
+						v.close(r.Symbol)
+					}
+				})
+			} else {
+				s.tkAsk(&t.confirm, &t.all, tkCancelAll, "Cancel all "+strconv.Itoa(len(orders))+" working orders?", func() {
+					for _, o := range orders {
+						// A bracket that waits for an entry goes with it.
+						if o.Parent == "" || !slices.ContainsFunc(orders, func(x paper.Order) bool { return x.ID == o.Parent }) {
+							v.cancel(o.ID)
+						}
+					}
+				})
+			}
+		}
+		m := op.Record(gtx.Ops)
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		d := t.all.Layout(bgtx, th)
+		drawn := m.Stop()
+		allW = d.Size.X + dp(8)
+		at := op.Offset(image.Pt(size.X-pad-d.Size.X, y+(dp(tkPillHeight)-d.Size.Y)/2)).Push(gtx.Ops)
+		drawn.Add(gtx.Ops)
+		at.Pop()
 	}
 	tg := gtx
-	tg.Constraints = layout.Exact(image.Pt(max(0, size.X-2*pad), 0))
-	tg.Constraints.Min.Y = 0
-	tg.Constraints.Max.Y = size.Y
-	at = op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
+	tg.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*pad-allW), size.Y)}
+	at := op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
 	y += t.tabs.Layout(tg, th).Size.Y + dp(tradingTabsGap)
 	at.Pop()
 
@@ -349,22 +485,29 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		y += ns.Y + dp(10)
 	}
 
-	// The table.
+	// The table, as wide as its columns need: a narrower panel moves it sideways.
 	if size.Y <= y {
 		return layout.Dimensions{Size: size}
 	}
+	tab := min(max(t.tabs.Selected, 0), len(t.side)-1)
+	table := []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.trades}[tab]
 	bg := gtx
-	bg.Constraints = layout.Exact(image.Pt(size.X, size.Y-y))
-	bg.Constraints.Min = image.Point{}
+	bg.Constraints = layout.Constraints{Max: image.Pt(size.X, size.Y-y)}
 	at = op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-	switch t.tabs.Selected {
-	case tabOrders:
-		s.layoutOrdersTable(bg, t, v)
-	case tabHistory:
-		s.layoutHistoryTable(bg, t, v)
-	default:
-		s.layoutPositionsTable(bg, t, v)
-	}
+	t.side[tab].Layout(bg, dp(tkTableWidth(table)), func(gtx layout.Context) {
+		switch tab {
+		case tabOrders:
+			s.layoutOrdersTable(gtx, t, v, orders)
+		case tabHistory:
+			s.layoutHistoryTable(gtx, t, v)
+		case tkTabBalance:
+			s.layoutBalanceTable(gtx, t, v)
+		case tkTabTrades:
+			s.layoutTradesTable(gtx, t, v)
+		default:
+			s.layoutPositionsTable(gtx, t, v, positions)
+		}
+	})
 	at.Pop()
 	return layout.Dimensions{Size: size}
 }
@@ -383,6 +526,43 @@ func gainColour(th *kit.Theme, v float64) color.NRGBA {
 // cellText draws a cell's text.
 func cellText(gtx layout.Context, th *kit.Theme, text string, col color.NRGBA) layout.Dimensions {
 	return th.Label(gtx, text, kit.Roomy, col)
+}
+
+// tkDash is a cell that has nothing to say.
+func tkDash(gtx layout.Context, th *kit.Theme) layout.Dimensions {
+	return cellText(gtx, th, "—", th.Muted)
+}
+
+// tkTwoLines draws a cell of a row of two lines, one over the other, at the cell's right for a column of
+// numbers.
+func tkTwoLines(gtx layout.Context, th *kit.Theme, right bool, top, bottom string, topCol, bottomCol color.NRGBA) layout.Dimensions {
+	ts, bs := th.Measure(gtx, top, kit.Roomy), th.Measure(gtx, bottom, kit.Roomy)
+	w := min(max(ts.X, bs.X), gtx.Constraints.Max.X)
+	for i, l := range []struct {
+		text string
+		size image.Point
+		col  color.NRGBA
+	}{{top, ts, topCol}, {bottom, bs, bottomCol}} {
+		x := 0
+		if right {
+			x = max(0, w-l.size.X)
+		}
+		at := op.Offset(image.Pt(x, i*ts.Y)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(w, l.size.Y)}
+		th.Label(g, l.text, kit.Roomy, l.col)
+		at.Pop()
+	}
+	return layout.Dimensions{Size: image.Pt(w, ts.Y+bs.Y)}
+}
+
+// tkSideColour is the colour of a side as TradingView's panel writes it: a buy and a long blue, a sell and a
+// short red.
+func tkSideColour(sell bool) color.NRGBA {
+	if sell {
+		return buySellSell
+	}
+	return buySellBuy
 }
 
 // emptyRow says what a tab without rows has to say, under the titles.
@@ -413,47 +593,97 @@ func rowActs(gtx layout.Context, th *kit.Theme, buttons []*kit.Button, acts []fu
 	return layout.Dimensions{Size: image.Pt(max(0, x-gtx.Dp(6)), h)}
 }
 
-func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v accountView) {
+// tkPinned draws a row's buttons, the last column's, where they can be reached whatever the table is moved
+// to: hidden px left of their place, which is the right edge of what shows, over the cells that are there.
+func tkPinned(gtx layout.Context, th *kit.Theme, hidden int, st kit.RowState, buttons layout.Widget) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	d := buttons(gtx)
+	drawn := m.Stop()
+	defer op.Offset(image.Pt(-hidden, 0)).Push(gtx.Ops).Pop()
+	if hidden > 0 {
+		pad := gtx.Dp(8)
+		under := image.Rect(-pad, -pad, d.Size.X+pad, d.Size.Y+pad)
+		kit.Fill(gtx, under, 0, th.Bg)
+		if st.Hovered || st.Selected {
+			kit.Fill(gtx, under, 0, th.Hover)
+		}
+	}
+	drawn.Add(gtx.Ops)
+	return d
+}
+
+// tkMoney is an amount of v's account in a table: with the currency's code for the live account, bare for
+// the replay's, which counts in each symbol's own money.
+func tkMoney(v accountView, x float64, signed bool) string {
+	text := amount(x)
+	if signed {
+		text = gain(x)
+	}
+	if v.replay {
+		return text
+	}
+	return text + " " + pmCurrencyOf(v.acct)
+}
+
+func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v accountView, rows []positionRow) {
 	th := s.th
-	rows := positionRowsOf(v.acct, s.cur().shown.Symbol, v.markOrPrice())
-	t.positions.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, _ kit.RowState) layout.Dimensions {
+	pin := t.side[tabPositions].Hidden()
+	t.positions.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, st kit.RowState) layout.Dimensions {
 		r := rows[i]
+		price := func(p *float64) layout.Dimensions {
+			if p == nil {
+				return tkDash(gtx, th)
+			}
+			return cellText(gtx, th, s.priceLabel(r.Symbol, *p), th.Text)
+		}
+		// counted is a figure in the account's currency, which a position without a rate doesn't have.
+		counted := func(x float64) layout.Dimensions {
+			if !r.Converted {
+				return tkDash(gtx, th)
+			}
+			return cellText(gtx, th, tkMoney(v, x, false), th.Text)
+		}
 		switch c {
 		case 0:
 			return cellText(gtx, th, ticker(r.Symbol), th.Text)
 		case 1:
-			col := th.Up
-			if r.Side == "Short" {
-				col = th.Down
-			}
-			return cellText(gtx, th, r.Side, col)
+			return cellText(gtx, th, r.Side, tkSideColour(r.Side == "Short"))
 		case 2:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 3:
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Avg), th.Text)
 		case 4:
+			return price(r.TakeProfit)
+		case 5:
+			return price(r.StopLoss)
+		case 6:
 			if !r.HasLast {
-				return cellText(gtx, th, "—", th.Muted)
+				return tkDash(gtx, th)
 			}
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Last), th.Text)
-		case 5:
-			if !r.HasLast {
-				return cellText(gtx, th, "—", th.Muted)
-			}
-			if v.replay {
+		case 7:
+			switch {
+			case !r.HasLast:
+				return tkDash(gtx, th)
+			case v.replay:
 				return cellText(gtx, th, gain(r.PnL), gainColour(th, r.PnL))
-			}
-			if !r.Converted {
+			case !r.Converted:
 				return cellText(gtx, th, pmInCurrency(r.PnL, r.Currency), gainColour(th, r.PnL))
 			}
 			return cellText(gtx, th, pmGainOf(v.acct, r.PnL), gainColour(th, r.PnL))
-		case 6:
-			return cellText(gtx, th, strconv.FormatFloat(r.Leverage, 'f', -1, 64)+"x", th.Text)
-		case 7:
-			if !r.Converted {
-				return cellText(gtx, th, "—", th.Muted)
+		case 8:
+			if !r.HasLast {
+				return tkDash(gtx, th)
 			}
-			return cellText(gtx, th, amount(r.Margin), th.Text)
+			return cellText(gtx, th, tkPercent(r.PnLPct), gainColour(th, r.PnL))
+		case 9:
+			return counted(r.Trade)
+		case 10:
+			return counted(r.Value)
+		case 11:
+			return cellText(gtx, th, strconv.FormatFloat(r.Leverage, 'f', -1, 64)+"x", th.Text)
+		case 12:
+			return counted(r.Margin)
 		}
 		sym := r.Symbol
 		buttons := []*kit.Button{t.rowButton("Close position "+ticker(sym), icons.Close)}
@@ -462,17 +692,41 @@ func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v acc
 			buttons = append([]*kit.Button{t.rowButton("Reverse position "+ticker(sym), icons.Undo)}, buttons...)
 			acts = append([]func(){func() { v.reverse(sym) }}, acts...)
 		}
-		return rowActs(gtx, th, buttons, acts)
+		return tkPinned(gtx, th, pin, st, func(gtx layout.Context) layout.Dimensions { return rowActs(gtx, th, buttons, acts) })
 	})
 	if len(rows) == 0 {
 		s.emptyRow(gtx, "No open positions")
 	}
 }
 
-func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accountView) {
+// tkPercent is a percent with its sign and two decimals: "−0.04%".
+func tkPercent(v float64) string {
+	text := strconv.FormatFloat(math.Abs(v), 'f', 2, 64)
+	switch {
+	case text == "0.00":
+		return "0.00%"
+	case v < 0:
+		return "−" + text + "%"
+	}
+	return "+" + text + "%"
+}
+
+// tkOrderType is a working order's type as TradingView's Orders tab names it: Limit, Stop, Stop Loss, Take
+// Profit.
+func tkOrderType(o paper.Order) string {
+	switch o.Note {
+	case "stop loss":
+		return "Stop Loss"
+	case "take profit":
+		return "Take Profit"
+	}
+	return orderTypeName(o.Type)
+}
+
+func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accountView, rows []paper.Order) {
 	th := s.th
-	rows := orderRowsOf(v.acct)
-	t.orders.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, _ kit.RowState) layout.Dimensions {
+	pin := t.side[tabOrders].Hidden()
+	t.orders.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, st kit.RowState) layout.Dimensions {
 		o := rows[i]
 		limit, stop := o.Price, o.StopPrice
 		if o.Type == paper.Stop {
@@ -480,7 +734,7 @@ func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accoun
 		}
 		price := func(p *float64) layout.Dimensions {
 			if p == nil {
-				return cellText(gtx, th, "—", th.Muted)
+				return tkDash(gtx, th)
 			}
 			return cellText(gtx, th, s.priceLabel(o.Symbol, *p), th.Text)
 		}
@@ -488,33 +742,78 @@ func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accoun
 		case 0:
 			return cellText(gtx, th, ticker(o.Symbol), th.Text)
 		case 1:
-			col := th.Up
-			if o.Side == paper.Sell {
-				col = th.Down
-			}
-			return cellText(gtx, th, orderSide(o.Side), col)
+			return cellText(gtx, th, orderSide(o.Side), tkSideColour(o.Side == paper.Sell))
 		case 2:
-			name := orderTypeName(o.Type)
-			if o.Note == "stop loss" || o.Note == "take profit" {
-				name = strings.ToUpper(o.Note[:1]) + o.Note[1:]
-			}
-			return cellText(gtx, th, name, th.Text)
+			return cellText(gtx, th, tkOrderType(o), th.Text)
 		case 3:
 			return cellText(gtx, th, qtyText(o.Qty), th.Text)
 		case 4:
 			return price(limit)
 		case 5:
 			return price(stop)
-		case 6:
-			return cellText(gtx, th, s.tradeTime(o.Placed), th.Muted)
+		case 6, 7:
+			tp, sl := v.acct.BracketsOf(o.ID)
+			if c == 6 {
+				return price(tp)
+			}
+			return price(sl)
+		case 8:
+			// A take profit or a stop loss whose entry hasn't filled waits for it.
+			if v.acct.Waiting(o.ID) {
+				return cellText(gtx, th, "Inactive", th.Muted)
+			}
+			return cellText(gtx, th, "Working", th.Text)
+		case 9:
+			return cellText(gtx, th, s.tradeTime(o.Placed), th.Text)
+		case 10:
+			return cellText(gtx, th, o.ID, th.Text)
+		case 11:
+			if o.Expiry == 0 {
+				return tkDash(gtx, th)
+			}
+			return cellText(gtx, th, s.tradeTime(o.Expiry), th.Text)
+		case 12, 13:
+			// What it would take when it fills, as the engine counts a new position; an exit takes none.
+			if o.IsBracket || o.Price == nil {
+				return tkDash(gtx, th)
+			}
+			cost := v.acct.CostOf(o.Symbol, o.Qty, *o.Price, v.markOrPrice())
+			if c == 12 {
+				return cellText(gtx, th, strconv.FormatFloat(cost.Leverage, 'f', -1, 64)+"x", th.Text)
+			}
+			if !cost.OK {
+				return tkDash(gtx, th)
+			}
+			return cellText(gtx, th, tkMoney(v, round8(cost.Margin), false), th.Text)
 		}
-		return rowActs(gtx, th,
-			[]*kit.Button{t.rowButton("Modify order "+o.ID, icons.Edit), t.rowButton("Cancel order "+o.ID, icons.Close)},
-			[]func(){func() { v.modify(o) }, func() { v.cancel(o.ID) }})
+		return tkPinned(gtx, th, pin, st, func(gtx layout.Context) layout.Dimensions {
+			return rowActs(gtx, th,
+				[]*kit.Button{t.rowButton("Modify order "+o.ID, icons.Edit), t.rowButton("Cancel order "+o.ID, icons.Close)},
+				[]func(){func() { v.modify(o) }, func() { v.cancel(o.ID) }})
+		})
 	})
 	if len(rows) == 0 {
 		s.emptyRow(gtx, "No working orders")
 	}
+}
+
+// tkFillType is what a history entry was, as the Order history's Type: the engine's note says which order
+// filled, and a fill without one was a market order.
+func tkFillType(note string) string {
+	n := strings.ToLower(note)
+	switch {
+	case strings.Contains(n, "stop loss"):
+		return "Stop Loss"
+	case strings.Contains(n, "take profit"):
+		return "Take Profit"
+	case strings.Contains(n, "stop limit"):
+		return "Stop Limit"
+	case strings.Contains(n, "limit"):
+		return "Limit"
+	case strings.Contains(n, "stop"):
+		return "Stop"
+	}
+	return "Market"
 }
 
 func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accountView) {
@@ -524,34 +823,144 @@ func (s *Shell) layoutHistoryTable(gtx layout.Context, t *accountTables, v accou
 		r := rows[i]
 		switch c {
 		case 0:
-			return cellText(gtx, th, s.tradeTime(r.Time), th.Muted)
-		case 1:
 			return cellText(gtx, th, ticker(r.Symbol), th.Text)
+		case 1:
+			return cellText(gtx, th, orderSide(r.Side), tkSideColour(r.Side == paper.Sell))
 		case 2:
-			col := th.Up
-			if r.Side == paper.Sell {
-				col = th.Down
-			}
-			return cellText(gtx, th, orderSide(r.Side), col)
+			return cellText(gtx, th, tkFillType(r.Execution.Note), th.Text)
 		case 3:
 			return cellText(gtx, th, qtyText(r.Qty), th.Text)
 		case 4:
 			if r.Cancelled { // no fill: the note says why
-				return cellText(gtx, th, "—", th.Muted)
+				return tkDash(gtx, th)
 			}
 			return cellText(gtx, th, s.priceLabel(r.Symbol, r.Price), th.Text)
 		case 5:
-			return cellText(gtx, th, amount(r.Fee), th.Text)
+			if r.Cancelled {
+				return cellText(gtx, th, "Cancelled", th.Muted)
+			}
+			return cellText(gtx, th, "Filled", th.Text)
 		case 6:
+			return cellText(gtx, th, amount(r.Fee), th.Text)
+		case 7:
 			if r.Currency != "" && r.Rate == 0 { // no rate: in the symbol's currency
 				return cellText(gtx, th, pmInCurrency(r.Realized, r.Currency), gainColour(th, r.Realized))
 			}
 			return cellText(gtx, th, gain(r.Realized), gainColour(th, r.Realized))
+		case 8:
+			return cellText(gtx, th, s.tradeTime(r.Time), th.Text)
+		case 9:
+			if r.OrderID == "" {
+				return tkDash(gtx, th)
+			}
+			return cellText(gtx, th, r.OrderID, th.Text)
 		}
 		return cellText(gtx, th, r.Note, th.Muted)
 	})
 	if len(rows) == 0 {
 		s.emptyRow(gtx, "No fills yet")
+	}
+}
+
+// layoutBalanceTable is the Balance history: each move of the balance, with TradingView's sentence that
+// says what moved it and the rate it was counted at.
+func (s *Shell) layoutBalanceTable(gtx layout.Context, t *accountTables, v accountView) {
+	th := s.th
+	rows := v.acct.BalanceHistory()
+	t.balance.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, _ kit.RowState) layout.Dimensions {
+		r := rows[i]
+		switch c {
+		case 0:
+			return cellText(gtx, th, s.tradeTime(r.Time), th.Text)
+		case 1:
+			return cellText(gtx, th, amount(round8(r.Before)), th.Text)
+		case 2:
+			return cellText(gtx, th, amount(round8(r.After)), th.Text)
+		case 3:
+			return cellText(gtx, th, tkMoney(v, round8(r.Realized), true), gainColour(th, r.Realized))
+		}
+		// The sentence on as many lines as the row has room for.
+		g := gtx
+		g.Constraints.Max.Y = gtx.Dp(tkRowHeight) - gtx.Dp(2)
+		defer clip.Rect{Max: g.Constraints.Max}.Push(gtx.Ops).Pop()
+		return th.Wrapped(g, r.Action, kit.Tiny, th.Text)
+	})
+	if len(rows) == 0 {
+		s.emptyRow(gtx, "Nothing has moved the balance yet")
+	}
+}
+
+// tkCompact is a value as the Trade history's Size writes it under the quantity: "45.76 K", "1.20 M".
+func tkCompact(v float64) string {
+	switch a := math.Abs(v); {
+	case a >= 1e9:
+		return strconv.FormatFloat(v/1e9, 'f', 2, 64) + " B"
+	case a >= 1e6:
+		return strconv.FormatFloat(v/1e6, 'f', 2, 64) + " M"
+	case a >= 1e3:
+		return strconv.FormatFloat(v/1e3, 'f', 2, 64) + " K"
+	}
+	return strconv.FormatFloat(v, 'f', 2, 64)
+}
+
+// layoutTradesTable is the Trade history: each round trip on two lines, the exit over the entry.
+func (s *Shell) layoutTradesTable(gtx layout.Context, t *accountTables, v accountView) {
+	th := s.th
+	rows := v.acct.Trades()
+	or := func(text string) string {
+		if text == "" {
+			return "—"
+		}
+		return text
+	}
+	t.trades.Layout(gtx, th, len(rows), func(gtx layout.Context, i, c int, _ kit.RowState) layout.Dimensions {
+		r := rows[i]
+		// in is the currency the trade's money is in: the account's, or the symbol's where there was no rate.
+		in := ""
+		switch {
+		case !r.Converted && r.Currency == paper.Unknown:
+			in = " (symbol's currency)"
+		case !r.Converted:
+			in = " " + r.Currency
+		case !v.replay:
+			in = " " + pmCurrencyOf(v.acct)
+		}
+		switch c {
+		case 0:
+			return cellText(gtx, th, ticker(r.Symbol), th.Text)
+		case 1:
+			if r.Long {
+				return cellText(gtx, th, "LONG", tkSideColour(false))
+			}
+			return cellText(gtx, th, "SHORT", tkSideColour(true))
+		case 2:
+			return tkTwoLines(gtx, th, false, "Exit", "Entry", th.Muted, th.Muted)
+		case 3:
+			return tkTwoLines(gtx, th, false, s.tradeTime(r.ExitTime), or(s.tradeTime(r.EntryTime)), th.Text, th.Text)
+		case 4:
+			return tkTwoLines(gtx, th, false, or(r.ExitOrder), or(r.EntryOrder), th.Text, th.Text)
+		case 5:
+			entry := "—"
+			if r.EntryPrice > 0 {
+				entry = s.priceLabel(r.Symbol, r.EntryPrice)
+			}
+			return tkTwoLines(gtx, th, true, s.priceLabel(r.Symbol, r.ExitPrice), entry, th.Text, th.Text)
+		case 6:
+			value := "—"
+			if r.Value > 0 {
+				value = tkCompact(r.Value) + in
+			}
+			return tkTwoLines(gtx, th, true, qtyText(r.Qty), value, th.Text, th.Muted)
+		case 7:
+			return cellText(gtx, th, gain(round8(r.Net))+in, gainColour(th, r.Net))
+		}
+		if !(r.Value > 0) {
+			return tkDash(gtx, th)
+		}
+		return cellText(gtx, th, tkPercent(r.Return), gainColour(th, r.Net))
+	})
+	if len(rows) == 0 {
+		s.emptyRow(gtx, "No closed trades yet")
 	}
 }
 

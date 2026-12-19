@@ -116,7 +116,8 @@ export function addsToOld(acct, sym, side) {
 // position, and the balance moved by what is realized less the fee. An open position keeps the point value
 // it was opened with and a new one has its contract's; a fill that crosses the position closes it at its
 // own and opens the rest at today's, and its fee is the two parts'. It returns the history entry's fee,
-// realized P&L less the fee, and the point value of what it leaves open.
+// realized P&L less the fee, the point value of what it leaves open, how much of the fill closed the
+// position there was, and that position's average price.
 export function applyFill(acct, sym, side, qty, px) {
   const signed = side === "buy" ? qty : -qty;
   const pos = acct.positions[sym] || { qty: 0, avg: 0 };
@@ -138,7 +139,8 @@ export function applyFill(acct, sym, side, qty, px) {
   else if (Math.sign(signed) === Math.sign(pos.qty)) acct.positions[sym] = kept((pos.qty * pos.avg + signed * px) / nq);
   else acct.positions[sym] = kept(pos.avg);
   acct.balance += realized - fee;
-  return { fee, realized: realized - fee, pointValue: pos.qty === 0 || openQty > 0 ? today : held };
+  // closed and avg are what the history keeps of the position the fill met, as internal/paper's do.
+  return { fee, realized: realized - fee, pointValue: pos.qty === 0 || openQty > 0 ? today : held, closed: closeQty, avg: closeQty > 0 ? pos.avg : 0 };
 }
 
 // cancelIfAddsToOld cancels the working order o of acct, reached at time at (Unix ms) by price px, when its
@@ -147,8 +149,218 @@ export function applyFill(acct, sym, side, qty, px) {
 export function cancelIfAddsToOld(acct, o, at, px) {
   if (o.bracket || !addsToOld(acct, o.symbol, o.side)) return false;
   dropOrders(acct, (x) => x === o || x.parent === o.id);
-  acct.history.unshift({ time: at, symbol: o.symbol, side: o.side, qty: o.qty, price: px, fee: 0, realized: 0, cancelled: true,
+  acct.history.unshift({ time: at, symbol: o.symbol, side: o.side, qty: o.qty, price: px, fee: 0, realized: 0, cancelled: true, orderId: o.id,
     note: `${o.side} ${o.type} cancelled: it can't add to a position opened before leverage and point values applied: close it first` });
   acct.history = acct.history.slice(0, 500);
   return true;
+}
+
+// ---------- the account's books: internal/paper/ledger.go and Summary, kept the same ----------
+// web/test/paper-ledger.test.mjs checks them against internal/paper/testdata/ledger.json, which the engine
+// writes: the head's figures, the Balance history with TradingView's sentence and the rate, the Trade
+// history, and what an order would take. The page shows these and counts no money of its own.
+
+const UNKNOWN = "?";
+const ccyOf = (acct) => acct.currency || "USD";
+const sign = (v) => (v > 0 ? 1 : v < 0 ? -1 : 0);
+const num6 = (v) => (v || 0).toFixed(6);
+// plain is a price or a quantity with no more decimals than it has, and no exponent.
+const plain = (v) => {
+  const s = String(v);
+  return s.includes("e") ? v.toFixed(20).replace(/\.?0+$/, "") : s;
+};
+
+// liveTerms is how a symbol trades in the live account, and replayTerms in the replay's, which counts every
+// symbol in its own money at 1x and a futures contract at its point value.
+export const liveTerms = termsOf;
+export const replayTerms = (sym) => ({ currency: "", leverage: 1, pointValue: termsOf(sym).pointValue });
+
+// normal is terms as acct counts them: its own currency is "", and no leverage is 1x.
+const normal = (acct, t) => ({
+  currency: !t.currency || t.currency === ccyOf(acct) ? "" : t.currency,
+  leverage: t.leverage > 0 ? t.leverage : 1,
+  pointValue: t.pointValue,
+});
+
+// rateOf is what one of currency is worth in acct's: 1 for its own, its last rate for another, 0 for none.
+const rateOf = (acct, currency) => {
+  if (!currency || currency === ccyOf(acct)) return 1;
+  const r = acct.rates?.[currency]?.rate;
+  return r > 0 && Number.isFinite(r) ? r : 0;
+};
+
+// valueOf is acct's position in sym valued at mark, as internal/paper's ValueOf: a position keeps the terms it
+// was opened on.
+export function valueOf(acct, sym, mark) {
+  const p = acct.positions[sym] || { qty: 0, avg: 0 };
+  const t = normal(acct, { currency: p.currency, leverage: p.leverage, pointValue: p.pointValue });
+  const pv = pointValue(t);
+  const v = { currency: t.currency, leverage: t.leverage, pointValue: pv, pnlQuote: p.qty * (mark - p.avg) * pv, rate: 0, ok: false, pnl: 0, trade: 0, value: 0, margin: 0, pnlPct: 0 };
+  const r = rateOf(acct, t.currency);
+  if (r && t.currency !== UNKNOWN) {
+    v.rate = r;
+    v.ok = true;
+    v.pnl = v.pnlQuote * r;
+    v.trade = Math.abs(p.qty) * p.avg * pv * r;
+    v.value = v.trade + v.pnl;
+    v.margin = v.value / t.leverage;
+  }
+  const cost = Math.abs(p.qty) * p.avg * pv;
+  if (cost > 0) v.pnlPct = (v.pnlQuote / cost) * 100;
+  return v;
+}
+
+// summary is acct's head with each position at mark(sym, qty) (its average price where mark has none):
+// TradingView's six figures, and what can't be counted in the account's currency for want of a rate.
+export function summary(acct, mark) {
+  const s = { currency: ccyOf(acct), balance: acct.balance, realized: acct.balance - acct.initial, unrealized: 0, equity: 0, margin: 0, available: 0, buffer: 0, other: {} };
+  for (const [c, v] of Object.entries(acct.unconverted || {})) if (v) s.other[c] = (s.other[c] || 0) + v;
+  for (const [sym, p] of Object.entries(acct.positions || {})) {
+    if (!p.qty) continue;
+    let px = mark(sym, p.qty);
+    if (!(px > 0)) px = p.avg;
+    const v = valueOf(acct, sym, px);
+    if (!v.ok) {
+      s.other[v.currency] = (s.other[v.currency] || 0) + v.pnlQuote;
+      continue;
+    }
+    s.unrealized += v.pnl;
+    s.margin += v.margin;
+  }
+  s.equity = s.balance + s.unrealized;
+  s.available = s.equity - s.margin;
+  if (s.equity > 0) s.buffer = Math.max(0, (s.available / s.equity) * 100);
+  return s;
+}
+
+// moved is what a fill changed the balance by: nothing of a P&L that had no rate to be counted at.
+const moved = (e) => (e.cancelled ? 0 : e.currency && !e.rate ? -(e.accountFee || 0) : e.realized || 0);
+
+// actionOf is the Balance history's sentence for a fill, TradingView's: "Close long position for symbol
+// BINANCE:BTCUSDT at price 45791.05 for 1 units. Position AVG Price was 45810.010000, currency: USDT, rate:
+// 0.998840, point value: 1.000000". closed is how much of it closed a position (0: it only opened one, and
+// the sentence is for its commission).
+export function actionOf(e, closed, account) {
+  const pv = e.pointValue > 0 ? e.pointValue : 1;
+  let cur = e.currency || "", rate = `rate: ${num6(e.rate)}`;
+  if (cur === "") [cur, rate] = [account, `rate: ${num6(1)}`];
+  else if (cur === UNKNOWN) [cur, rate] = ["the symbol's", "no rate"];
+  else if (!e.rate) rate = `no rate: kept in ${cur}`;
+  const terms = `currency: ${cur}, ${rate}, point value: ${num6(pv)}`;
+  if (!(closed > 0))
+    return `Commission for: Enter ${e.side === "sell" ? "short" : "long"} position for symbol ${e.symbol} at price ${plain(e.price)} for ${plain(e.qty)} units, ${terms}`;
+  // A sell closes a long.
+  return `Close ${e.side === "buy" ? "short" : "long"} position for symbol ${e.symbol} at price ${plain(e.price)} for ${plain(closed)} units. Position AVG Price was ${num6(e.avg)}, ${terms}`;
+}
+
+// walk is the history's fills, oldest first, each with the position it met. An entry written before closed
+// and avg were kept has them from the fills before it; the history keeps its last entries, so the oldest
+// position can have begun before it.
+function walk(acct) {
+  const pos = {}, out = [];
+  for (let i = acct.history.length - 1; i >= 0; i--) {
+    const e = acct.history[i];
+    if (e.cancelled || !(e.qty > 0)) continue;
+    const signed = e.side === "sell" ? -e.qty : e.qty;
+    let p = pos[e.symbol] || { qty: 0, avg: 0, at: 0, order: "" };
+    const w = { e, closed: 0, entryAvg: 0, entryTime: 0, entryOrder: "" };
+    const opposite = p.qty !== 0 && sign(p.qty) !== sign(signed);
+    if (e.closed > 0) w.closed = e.closed;
+    else if (opposite) w.closed = Math.min(e.qty, Math.abs(p.qty));
+    else if ((e.avg || 0) !== 0 || (p.qty === 0 && (e.realized || 0) + (e.fee || 0) !== 0)) w.closed = e.qty; // it began before the history does
+    if (w.closed > 0) {
+      w.entryAvg = e.avg || 0;
+      if (opposite) {
+        w.entryTime = p.at;
+        w.entryOrder = p.order;
+        if (w.entryAvg === 0) w.entryAvg = p.avg;
+      }
+    }
+    // The position after it.
+    const rest = e.qty - w.closed;
+    if (w.closed > 0 && rest > 0) p = { qty: sign(signed) * rest, avg: e.price, at: e.time, order: e.orderId || "" }; // it crossed
+    else if (w.closed > 0) {
+      p = { ...p, qty: p.qty - sign(p.qty) * Math.min(w.closed, Math.abs(p.qty)) };
+      if (Math.abs(p.qty) <= 1e-12 * e.qty) p = { qty: 0, avg: 0, at: 0, order: "" };
+    } else if (p.qty === 0) p = { qty: signed, avg: e.price, at: e.time, order: e.orderId || "" };
+    else p = { ...p, avg: (p.qty * p.avg + signed * e.price) / (p.qty + signed), qty: p.qty + signed };
+    pos[e.symbol] = p;
+    out.push(w);
+  }
+  return out;
+}
+
+// balanceHistory is acct's Balance history, newest first: each fill that moved the balance or closed some of
+// a position, with the balance before and after it. An entry from before the balance was kept has it from
+// the entries after it, back from today's.
+export function balanceHistory(acct) {
+  const ws = walk(acct), out = [];
+  let after = acct.balance;
+  for (let i = ws.length - 1; i >= 0; i--) {
+    const w = ws[i];
+    if (typeof w.e.balance === "number") after = w.e.balance;
+    const m = moved(w.e);
+    if (w.closed > 0 || m !== 0)
+      out.push({ time: w.e.time, before: after - m, after, realized: m, action: actionOf(w.e, w.closed, ccyOf(acct)), symbol: w.e.symbol });
+    after -= m;
+  }
+  return out;
+}
+
+// trades is acct's Trade history, newest first: a part of a position from its entry to the fill that closed
+// it. value is its trade value at the entry, net what closing it moved the balance by and ret net as a
+// percent of value: in the account's currency when converted, else, for want of a rate, in currency.
+export function trades(acct) {
+  const ws = walk(acct), out = [];
+  for (let i = ws.length - 1; i >= 0; i--) {
+    const w = ws[i], e = w.e;
+    if (!(w.closed > 0)) continue;
+    const pv = e.pointValue > 0 ? e.pointValue : 1, rate = e.rate > 0 ? e.rate : 1;
+    const value = w.closed * w.entryAvg * pv * rate;
+    out.push({
+      symbol: e.symbol, long: e.side === "sell", qty: w.closed, entryTime: w.entryTime, exitTime: e.time,
+      entryPrice: w.entryAvg, exitPrice: e.price, entryOrder: w.entryOrder, exitOrder: e.orderId || "",
+      value, net: e.realized || 0, ret: value > 0 ? ((e.realized || 0) / value) * 100 : 0,
+      currency: e.currency || "", converted: !e.currency || e.rate > 0,
+    });
+  }
+  return out;
+}
+
+// feeParts is a fill's commission: the part in the symbol's currency and the part in the account's.
+function feeParts(acct, qty, px) {
+  const c = acct.commission;
+  if (c) {
+    if (c.kind === "percent") return [(Math.abs(qty * px) * c.value) / 100, 0];
+    if (c.kind === "fixed") return [0, c.value];
+    if (c.kind === "perContract") return [0, Math.abs(qty) * c.value];
+    return [0, 0];
+  }
+  return [Math.abs(qty * px) * ((acct.feePct || 0) / 100), 0];
+}
+
+// costOf is what qty of sym at px would take as a new position on today's terms (terms(sym)), beside the
+// funds acct has with its positions at mark: the trade value, the margin, the commission, and the margin as
+// a share of the available funds. Without a rate ok is false and the amounts are in the symbol's currency.
+export function costOf(acct, sym, qty, px, mark, terms = liveTerms) {
+  const t = normal(acct, terms(sym)), pv = pointValue(t);
+  const c = { currency: t.currency, rate: 0, leverage: t.leverage, pointValue: pv, value: 0, margin: 0, fee: 0, available: summary(acct, mark).available, share: 0, ok: false };
+  let r = rateOf(acct, t.currency);
+  if (!r || t.currency === UNKNOWN) r = 1;
+  else [c.rate, c.ok] = [r, true];
+  if (!(qty > 0) || !(px > 0)) return c;
+  const [feeQ, feeA] = feeParts(acct, qty, px * pv);
+  c.value = qty * px * pv * r;
+  c.margin = c.value / t.leverage;
+  c.fee = feeQ * r + feeA;
+  if (c.ok && c.available > 0) c.share = c.margin / c.available;
+  return c;
+}
+
+// qtyFor is the quantity of sym at px whose margin is share (0 to 1) of acct's available funds at mark; 0
+// without a rate or a price.
+export function qtyFor(acct, sym, px, share, mark, terms = liveTerms) {
+  const one = costOf(acct, sym, 1, px, mark, terms);
+  if (!one.ok || !(one.margin > 0) || !(one.available > 0) || !(share > 0)) return 0;
+  return (Math.min(share, 1) * one.available) / one.margin;
 }

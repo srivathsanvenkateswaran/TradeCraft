@@ -312,6 +312,7 @@ func (s *Shell) tradingPrice(symbol string) (float64, bool) {
 // account's currency, US dollars; Other is what can't be, for want of a rate, by currency.
 type accountSums struct {
 	Balance, Equity, Realized, Unrealized, Margin, Available float64
+	Buffer                                                   float64 // TradingView's Margin buffer, in percent
 	Currency                                                 string
 	Other                                                    map[string]float64
 }
@@ -328,7 +329,7 @@ func pmLastMark(price func(string) (float64, bool)) pmMarkFunc {
 func sumsOf(a *paper.Account, mark pmMarkFunc) accountSums {
 	sm := a.Summary(mark)
 	sum := accountSums{Balance: sm.Balance, Equity: sm.Equity, Realized: sm.Realized, Unrealized: sm.Unrealized,
-		Margin: sm.Margin, Available: sm.Available, Currency: sm.Currency, Other: sm.Other}
+		Margin: sm.Margin, Available: sm.Available, Buffer: sm.Buffer, Currency: sm.Currency, Other: sm.Other}
 	// What float arithmetic leaves of a round number.
 	for _, v := range []*float64{&sum.Balance, &sum.Equity, &sum.Realized, &sum.Unrealized, &sum.Margin, &sum.Available} {
 		*v = round8(*v)
@@ -381,6 +382,11 @@ type positionRow struct {
 	Currency         string
 	Converted        bool
 	Leverage, Margin float64
+	// Trade is what it cost at its average price and Value that with its P&L (TradingView's Trade value and
+	// Market value), in the account's currency when Converted; PnLPct its P&L as a percent of the first.
+	Trade, Value, PnLPct float64
+	// TakeProfit and StopLoss are the prices of the exits that work for it, nil for none.
+	TakeProfit, StopLoss *float64
 }
 
 // positionRowsOf is a's positions in the order of their symbols, the chart's symbol first, each at its mark.
@@ -400,6 +406,8 @@ func positionRowsOf(a *paper.Account, first string, mark pmMarkFunc) []positionR
 		}
 		v := a.ValueOf(sym, px)
 		r.Currency, r.Converted, r.Leverage, r.Margin = v.Currency, v.OK, v.Leverage, round8(v.Margin)
+		r.Trade, r.Value, r.PnLPct = round8(v.Trade), round8(v.Value), v.PnLPct
+		r.TakeProfit, r.StopLoss = a.Exits(sym)
 		if ok {
 			r.Last, r.HasLast = px, true
 			r.PnL = round8(v.PnLQuote)

@@ -71,7 +71,7 @@ func TestTheReplayTradingTabShowsDuringReplay(t *testing.T) {
 	if ts.bottomOpen() != replayTab {
 		t.Fatalf("in a replay the panel shows %q", ts.bottomOpen())
 	}
-	for _, want := range []string{"Replay Trading", "Positions", "Orders", "History", "Account balance", "100,000.00"} {
+	for _, want := range []string{"Replay Trading", "Positions", "Orders", "Order history", "Balance history", "Trade history", "Account balance", "100,000.00"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(ts.regions.panel) {
 			t.Errorf("the tab doesn't show %q", want)
 		}

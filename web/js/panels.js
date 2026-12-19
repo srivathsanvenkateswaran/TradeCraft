@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { addsToOld, applyFill, cancelIfAddsToOld, dropOrders, knownOrders, pointValue, syncBrackets, termsOf, toBalance } from "./paper.js";
+import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, knownOrders, pointValue, summary, syncBrackets, termsOf, toBalance, trades } from "./paper.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
 import {
@@ -1386,10 +1386,12 @@ export function initPanels(app) {
       : [];
   }
   // fill is a fill in the replay account, at the replayed bar's time.
-  function fill(sym, side, qty, px, note = "", acct = null) {
+  function fill(sym, side, qty, px, note = "", acct = null, orderId = "") {
     const p = acct || paper();
     const rp = acct ? null : replayPane();
-    const { fee, realized, pointValue: leaves } = applyFill(p, sym, side, qty, px);
+    const { fee, realized, pointValue: leaves, closed, avg } = applyFill(p, sym, side, qty, px);
+    // What the Balance history and the Trade history read, as the app's fills keep it: how much of the fill
+    // closed the position and at what average, the order that made it, and the balance after it.
     p.history.unshift({
       time: rp ? rp.bars[rp.replay.index].time * 1000 : Date.now(),
       symbol: sym,
@@ -1400,6 +1402,9 @@ export function initPanels(app) {
       realized,
       note,
       ...(leaves !== 1 ? { pointValue: leaves } : {}),
+      ...(closed > 0 ? { closed, avg } : {}),
+      ...(orderId ? { orderId } : {}),
+      balance: p.balance,
     });
     p.history = p.history.slice(0, 500);
     syncBrackets(p, sym);
@@ -1416,31 +1421,29 @@ export function initPanels(app) {
     )
       drawPaperNumbers();
   });
-  function equity() {
-    const p = toBalance(paper());
-    return Object.entries(p.positions).reduce((a, [s, pos]) => a + pos.qty * ((mark(s, pos.qty) ?? pos.avg) - pos.avg) * pv(pos) * rateOf(p, pos), p.balance);
-  }
-  // margin is what the live account's positions hold: their market value in dollars (what they cost and
-  // their P&L, as TradingView counts it) over their leverage.
-  const margin = (p) =>
-    Object.entries(p.positions).reduce((a, [s, pos]) => {
-      const r = rateOf(p, pos);
-      return a + ((Math.abs(pos.qty) * pos.avg + pos.qty * ((mark(s, pos.qty) ?? pos.avg) - pos.avg)) * pv(pos) * r) / (pos.leverage || 1);
-    }, 0);
+  // The head's figures are the account's own count (paper.js's summary, which is internal/paper's): the
+  // live account's are TradingView's six, in its order (measurements 50.3); the replay account, which counts
+  // every symbol in its own money at 1x, has its balance, equity and P&L, as the desktop's Replay Trading.
+  const stat = (k, v, cls = "") => `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`;
+  const tone = (v) => (v > 0.004 ? "up" : v < -0.004 ? "down" : "");
+  // money is an amount of the account with two decimals, whatever its size: fmtPrice writes a price.
+  const money = (v) => (Math.abs(v) < 0.005 ? 0 : v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const signed = (v) => `${v > 0.004 ? "+" : ""}${money(v)}`;
   function drawPaperNumbers() {
     const p = toBalance(paper());
-    const eq = equity();
     const el = $("#ppEq");
     askBooks();
     if (el && isMargin(p)) {
-      const m = margin(p);
-      // The replay account counts at 1x, with no margin to show, as the desktop's Replay Trading.
-      const funds = replayPane() ? "" : `<div class="stat"><div class="k">Account margin</div><div class="v">${fmtPrice(m)}</div></div><div class="stat"><div class="k">Available funds</div><div class="v">${fmtPrice(eq - m)}</div></div>`;
-      // What was realized in a currency without a rate, kept in it until one comes.
-      const other = Object.entries(p.unconverted || {}).filter(([, v]) => Math.abs(v) >= 0.005)
-        .map(([c, v]) => `<div class="stat"><div class="k">Not in ${esc(ccy(p))} (no rate)</div><div class="v ${v >= 0 ? "up" : "down"}">${fmtPrice(v)} ${esc(c)}</div></div>`).join("");
-      el.innerHTML = `<div class="stat"><div class="k">Account balance</div><div class="v">${fmtPrice(p.balance)} ${esc(ccy(p))}</div></div>${other}<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div>${funds}<div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
-
+      const sm = summary(p, (s, qty) => mark(s, qty));
+      // What was realized or is open in a currency without a rate, kept in it until one comes.
+      const other = Object.entries(sm.other).filter(([, v]) => Math.abs(v) >= 0.005)
+        .map(([c, v]) => stat(`Not in ${esc(ccy(p))} (no rate)`, `${money(v)} ${esc(c)}`, tone(v))).join("");
+      el.innerHTML = replayPane()
+        ? stat("Account balance", money(sm.balance)) + stat("Equity", money(sm.equity)) + stat("Realized PnL", signed(sm.realized), tone(sm.realized)) +
+          stat("Unrealized PnL", signed(sm.unrealized), tone(sm.unrealized))
+        : stat("Account balance", `${money(sm.balance)} ${esc(ccy(p))}`) + other + stat("Unrealized PnL", signed(sm.unrealized), tone(sm.unrealized)) +
+          stat("Realized PnL", signed(sm.realized), tone(sm.realized)) + stat("Equity", money(sm.equity)) + stat("Account margin", money(sm.margin)) +
+          stat("Available funds", money(sm.available)) + stat("Margin buffer", `${sm.buffer.toFixed(2)}%`);
     }
     const pos = $("#ppPos");
     if (pos) {
@@ -1459,6 +1462,25 @@ export function initPanels(app) {
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
     }
   }
+  // The Trade history: each round trip, the exit over the entry, with what it made in the account's money
+  // (in the symbol's where there was no rate) and its return. The Balance history: each move of the balance
+  // with TradingView's sentence and the rate it was counted at. Both are paper.js's reading of the fills.
+  const when = (ms) => (ms ? new Date(ms).toLocaleString() : "—");
+  const tradeRows = (acct) => {
+    const p = toBalance(acct);
+    if (p.balance === undefined) return "";
+    return trades(p).slice(0, 100).map((t) => {
+      const unit = !t.converted ? ` ${esc(t.currency)}` : replayPane() ? "" : ` ${esc(ccy(p))}`;
+      return `<tr><td><b>${esc(ticker(t.symbol))}</b></td><td>${t.long ? "LONG" : "SHORT"}</td><td class="muted">Exit<br>Entry</td><td>${when(t.exitTime)}<br>${when(t.entryTime)}</td><td>${fmtPrice(t.exitPrice)}<br>${t.entryPrice ? fmtPrice(t.entryPrice) : "—"}</td><td>${fmtNum(t.qty, 4)}<br><span class="muted">${t.value ? money(t.value) + unit : "—"}</span></td><td class="${tone(t.net)}">${signed(t.net)}${unit}</td><td class="${tone(t.net)}">${t.value ? fmtPct(t.ret) : "—"}</td></tr>`;
+    }).join("") || '<tr><td colspan="8" class="l muted">No closed trades yet.</td></tr>';
+  };
+  const balanceRows = (acct) => {
+    const p = toBalance(acct);
+    if (p.balance === undefined) return "";
+    return balanceHistory(p).slice(0, 100).map((b) =>
+      `<tr><td>${when(b.time)}</td><td>${money(b.before)}</td><td>${money(b.after)}</td><td class="${tone(b.realized)}">${signed(b.realized)}</td><td class="l muted">${esc(b.action)}</td></tr>`,
+    ).join("") || '<tr><td colspan="5" class="l muted">Nothing has moved the balance yet.</td></tr>';
+  };
   function renderPaper() {
     const p = paper();
     const sym = app.active?.cfg.symbol || "";
@@ -1473,7 +1495,9 @@ export function initPanels(app) {
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
       <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
-      <h4>History</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th><th>Rate</th></tr></thead><tbody>${p.history
+      <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
+      <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
+      <h4>Order history</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th><th>Rate</th></tr></thead><tbody>${p.history
         .slice(0, 100)
         .map(
           (h) =>
@@ -1749,7 +1773,7 @@ export function initPanels(app) {
         continue;
       }
       dropOrders(p, (x) => x === o || (o.oco && x.oco === o.oco));
-      fill(o.symbol, o.side, o.qty, px, o.note || `${o.type} order`);
+      fill(o.symbol, o.side, o.qty, px, o.note || `${o.type} order`, null, o.id);
     }
   }
   let paperRenderAt = 0;

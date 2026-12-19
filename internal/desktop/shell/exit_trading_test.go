@@ -124,7 +124,7 @@ func TestExitTrading(t *testing.T) {
 	}
 	tk.qty.SetText("2")
 	tk.unit.Value = unitPrice
-	tk.tpOn.Value, tk.slOn.Value = true, true
+	tk.tpOn.On, tk.slOn.On = true, true
 	tk.tp.SetText("110")
 	tk.sl.SetText("130")
 	ts.submitTicket()
@@ -194,7 +194,7 @@ func TestExitTrading(t *testing.T) {
 		t.Fatal("in the replay the ticket isn't the replay account's")
 	}
 	tk.qty.SetText("5")
-	tk.tpOn.Value, tk.slOn.Value = false, false
+	tk.tpOn.On, tk.slOn.On = false, false
 	ts.submitTicket()
 	ts.settleTrading(t)
 	low := min(bars[301].Low, bars[302].Low, bars[303].Low) - 10
