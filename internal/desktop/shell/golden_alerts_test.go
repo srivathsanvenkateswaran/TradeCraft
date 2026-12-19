@@ -104,16 +104,17 @@ func init() {
 		ts.settleAlerts(t)
 		ts.settleAlerts(t)
 	}}
-	fire := func(ts *testShell, id, alert, text string, at time.Time) {
-		ts.Shell.cfg.Alerts.(*alertsFake).fire(fmt.Sprintf(`{"id":%q,"alertId":%q,"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: %s","price":38512.4,"at":%q}`,
-			id, alert, text, at.UTC().Format("2006-01-02T15:04:05.000Z")))
+	// fire is a fire as the engine tells it: what the alert says, with the price it fired at after it.
+	fire := func(ts *testShell, id, alert, said string, price float64, at time.Time) {
+		ts.Shell.cfg.Alerts.(*alertsFake).fire(fmt.Sprintf(`{"id":%q,"alertId":%q,"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: %s (price %s)","price":%s,"at":%q}`,
+			id, alert, said, plainNum(price), plainNum(price), at.UTC().Format("2006-01-02T15:04:05.000Z")))
 	}
 	maps["alert-toast-pile"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.settleAlerts(t)
 		now := ts.Shell.cfg.Now()
-		fire(ts, "e7", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250 (price 37249.1)", now.Add(time.Second))
-		fire(ts, "e8", "a1", "Back over 38,500 (price 38512.4)", now.Add(2*time.Second))
-		fire(ts, "e9", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250 (price 37240)", now.Add(3*time.Second))
+		fire(ts, "e7", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250", 37249.1, now.Add(time.Second))
+		fire(ts, "e8", "a1", "Back over 38,500", 38512.4, now.Add(2*time.Second))
+		fire(ts, "e9", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250", 37240, now.Add(3*time.Second))
 		ts.settleAlerts(t)
 		ts.settleAlerts(t)
 	}}
@@ -145,7 +146,7 @@ func init() {
 	}}
 	maps["alerts-log-unread"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
 		page(1)(t, ts, s)
-		fire(ts, "e9", "a1", "Back over 38,500 (price 38512.4)", ts.Shell.cfg.Now().Add(time.Second))
+		fire(ts, "e9", "a1", "Back over 38,500", 38512.4, ts.Shell.cfg.Now().Add(time.Second))
 		ts.settleAlerts(t)
 		ts.settleAlerts(t)
 		ts.w.Move(ts.inSlot(0, 0.5, 0.3)) // off the entry, whose fill the pointer would replace
