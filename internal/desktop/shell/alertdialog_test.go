@@ -164,7 +164,7 @@ func TestTheDialogsControlsInOrder(t *testing.T) {
 	// It starts as tradingview.com's (49.5): Crossing the price, Once only, an expiry 30 days on at the minute
 	// it is, the message the condition in words, and the app and a toast for a fire.
 	expires := testStart.In(ts.alertZone()).AddDate(0, 0, 30).Truncate(time.Minute)
-	for _, text := range []string{"BTCUSDT", "Crossing", "Value", "Once only", expires.Format("January 2, 2006 at 15:04") + " " + zoneLabel(expires), "BTCUSDT Crossing " + fmtNum(101.5, ts.chart.Decimals()), "App, Toasts, Sound"} {
+	for _, text := range []string{"BTCUSDT", "Crossing", "Value", "Once only", expires.Format("January 2, 2006 at 15:04") + " " + zoneLabel(expires), "BTCUSDT Crossing " + alGroupedText(fmtNum(101.5, ts.chart.Decimals())), "App, Toasts, Sound"} {
 		if !slices.Contains(got, text) {
 			t.Errorf("the dialog doesn't show %q: %q", text, got)
 		}
@@ -407,7 +407,7 @@ func TestAddConditionUpToFive(t *testing.T) {
 	if n := len(slices.DeleteFunc(slices.Clone(labels), func(s string) bool { return !strings.HasPrefix(s, "BTCUSDT Crossing") || strings.Contains(s, " and ") })); n != 5 {
 		t.Fatalf("%d conditions are shown by their preview: %q", n, labels)
 	}
-	r, ok := ts.w.Find("BTCUSDT Crossing " + fmtNum(100, ts.chart.Decimals()))
+	r, ok := ts.w.Find("BTCUSDT Crossing " + alGroupedText(fmtNum(100, ts.chart.Decimals())))
 	if !ok {
 		t.Fatalf("the first condition's button isn't shown: %q", labels)
 	}
