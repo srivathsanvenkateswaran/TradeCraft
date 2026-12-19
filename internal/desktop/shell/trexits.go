@@ -353,9 +353,22 @@ func (s *Shell) trFormDirty() bool {
 	if err != nil {
 		return true
 	}
-	tp, sl := s.olAccount(f.replay).Exits(f.symbol)
+	a := s.olAccount(f.replay)
+	tp, sl := a.Exits(f.symbol)
 	same := func(a, b *float64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-	return !same(x.TakeProfit, tp) || !same(x.StopLoss, sl)
+	if !same(x.TakeProfit, tp) || !same(x.StopLoss, sl) {
+		return true
+	}
+	// A position with several exits of a kind, or one that isn't its size, gets one for all of it on Confirm.
+	held, kinds := math.Abs(a.Positions[f.symbol].Qty), map[paper.OrderType]int{}
+	for _, o := range a.Orders {
+		if o.Symbol == f.symbol && o.Price != nil && (o.IsBracket || o.Note == "take profit" || o.Note == "stop loss") && !a.Waiting(o.ID) {
+			if kinds[o.Type]++; kinds[o.Type] > 1 || o.Qty != held {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // trConfirmPosition is the form's Confirm and the position's line's ✓: one SetExits with both levels.

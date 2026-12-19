@@ -388,7 +388,17 @@ func (a *Account) opening(sym string, side Side, qty float64) float64 {
 func (a *Account) newID(at int64) string {
 	base := fmt.Sprintf("o%d", at)
 	id := base
-	for n := 2; a.working(id) || a.working(id+"s") || a.working(id+"t"); n++ {
+	// Neither a working order's id nor one the history has: a market order and a close in the same
+	// millisecond are two orders.
+	taken := func(id string) bool {
+		for _, x := range []string{id, id + "s", id + "t"} {
+			if a.working(x) || slices.ContainsFunc(a.History, func(e Execution) bool { return e.OrderID == x }) {
+				return true
+			}
+		}
+		return false
+	}
+	for n := 2; taken(id); n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	return id
@@ -618,6 +628,11 @@ func (a *Account) MoveGroupAt(id string, price float64, at int64) error {
 	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id && known(&x) })
 	if i < 0 {
 		return invalid("there is no working order %q", id)
+	}
+	// Only an entry with brackets that wait for it is a group: a position's own exit is moved by Modify, with
+	// its check against the price.
+	if tp, sl := a.BracketsOf(id); isExit(&a.Orders[i]) || tp == nil && sl == nil {
+		return invalid("the order %q has no take profit or stop loss that waits for it to move with it", id)
 	}
 	cur, ok := level(&a.Orders[i])
 	if !ok || !(price > 0) || math.IsInf(price, 0) {

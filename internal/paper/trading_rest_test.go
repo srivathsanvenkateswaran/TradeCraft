@@ -424,3 +424,160 @@ func TestStock(t *testing.T) {
 		}
 	}
 }
+
+// A position that grew past its bracket gets exits for all of it: the stop that came with the first unit is
+// made the position's size when a take profit is set, so that the stop's fill leaves nothing without an exit.
+func TestSetExitsCoversAPositionThatGrewPastItsBracket(t *testing.T) {
+	a := usdtAccount()
+	px := Price{Last: 45800, Bid: 45800, Ask: 45800.01}
+	o := market(btc, Buy, 1)
+	o.Bracket = Bracket{StopLoss: f64(45600)}
+	if _, err := a.PlaceAt(o, px, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PlaceAt(market(btc, Buy, 1), px, 2000, live); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetExitsAt(btc, Bracket{TakeProfit: f64(46000), StopLoss: f64(45600)}, px, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Orders) != 2 {
+		t.Fatalf("the exits are %+v", a.Orders)
+	}
+	for _, x := range a.Orders {
+		if x.Qty != 2 || x.OCO == "" || x.OCO != a.Orders[0].OCO {
+			t.Errorf("an exit of the position of 2 is %+v", x)
+		}
+	}
+	ex := a.OnPrice(btc, 45590, 4000, live)
+	if len(ex) != 1 || ex[0].Qty != 2 || len(a.Positions) != 0 || len(a.Orders) != 0 {
+		t.Errorf("the stop filled %+v and left %d positions and %d orders", ex, len(a.Positions), len(a.Orders))
+	}
+}
+
+// A position built by two bracketed orders has two take profits and two stop losses. SetExitsAt leaves one of
+// each for the whole position and cancels the others, in the log too; taking the exits off takes all off.
+func TestSetExitsCollapsesSeveralBrackets(t *testing.T) {
+	build := func() *Account {
+		a := usdtAccount()
+		px := Price{Last: 45800, Bid: 45800, Ask: 45800.01}
+		for i, b := range []Bracket{{TakeProfit: f64(46000), StopLoss: f64(45600)}, {TakeProfit: f64(46200), StopLoss: f64(45400)}} {
+			o := market(btc, Buy, 1)
+			o.Bracket = b
+			if _, err := a.PlaceAt(o, px, int64(i+1)*1000, live); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(a.Orders) != 4 {
+			t.Fatalf("two bracketed buys left %+v", a.Orders)
+		}
+		return a
+	}
+	px := Price{Last: 45800, Bid: 45800, Ask: 45800.01}
+	a := build()
+	lines := len(a.Activity)
+	if err := a.SetExitsAt(btc, Bracket{TakeProfit: f64(46100), StopLoss: f64(45700)}, px, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Orders) != 2 {
+		t.Fatalf("after the exits were set: %+v", a.Orders)
+	}
+	for _, x := range a.Orders {
+		want := 45700.0
+		if x.Type == Limit {
+			want = 46100
+		}
+		if x.Qty != 2 || *x.Price != want || x.OCO != a.Orders[0].OCO || x.OCO == "" {
+			t.Errorf("an exit is %+v, want 2 at %v", x, want)
+		}
+	}
+	cancelled := 0
+	for _, l := range a.Activity[:len(a.Activity)-lines] {
+		if strings.HasSuffix(l.Text, "successfully cancelled") {
+			cancelled++
+		}
+	}
+	if cancelled != 2 {
+		t.Errorf("the log has %d cancellations, want the two exits that went", cancelled)
+	}
+	// No stop is left at 45,400: the price there has closed everything at 45,700's fill.
+	a.OnPrice(btc, 45690, 4000, live)
+	if len(a.Positions) != 0 || len(a.Orders) != 0 {
+		t.Errorf("after the stop: %d positions, %+v", len(a.Positions), a.Orders)
+	}
+	// The same prices as the first pair still collapse the second.
+	b := build()
+	if err := b.SetExitsAt(btc, Bracket{TakeProfit: f64(46000), StopLoss: f64(45600)}, px, 3000); err != nil || len(b.Orders) != 2 || b.Orders[0].Qty != 2 {
+		t.Errorf("the first pair's own prices: %v, %+v", err, b.Orders)
+	}
+	// Taken off: all four go.
+	c := build()
+	if err := c.SetExitsAt(btc, Bracket{}, Price{}, 3000); err != nil || len(c.Orders) != 0 {
+		t.Errorf("the exits taken off: %v, %+v", err, c.Orders)
+	}
+}
+
+// A group is an entry with brackets that wait for it: a position's own exit, or an order without brackets,
+// isn't moved as one.
+func TestMoveGroupIsForAnEntryWithBrackets(t *testing.T) {
+	a := longOf(t)
+	px := Price{Last: 45820, Bid: 45820, Ask: 45820.01}
+	if err := a.SetExitsAt(btc, Bracket{StopLoss: f64(45700)}, px, 2000); err != nil {
+		t.Fatal(err)
+	}
+	sl := a.Orders[0].ID
+	if err := a.MoveGroupAt(sl, 45900, 3000); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a position's stop moved as a group: %v", err)
+	}
+	if _, err := a.PlaceAt(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(45000)}, px, 4000, live); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.MoveGroupAt(a.Orders[1].ID, 44000, 5000); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an order without brackets moved as a group: %v", err)
+	}
+	if *a.Orders[0].Price != 45700 || *a.Orders[1].Price != 45000 || len(a.History) != 1 {
+		t.Errorf("a refused move changed %+v", a.Orders)
+	}
+}
+
+// A stop's trigger sent as stopPrice is what Modify takes, so it is what is checked, whatever price comes
+// with it.
+func TestCheckModifyReadsAStopsStopPrice(t *testing.T) {
+	a := longOf(t)
+	px := Price{Last: 45800, Bid: 45800, Ask: 45800.01}
+	if err := a.SetExitsAt(btc, Bracket{StopLoss: f64(45700)}, px, 2000); err != nil {
+		t.Fatal(err)
+	}
+	sl := a.Orders[0].ID
+	if err := a.CheckModify(sl, Order{Price: f64(45500), StopPrice: f64(45900)}, px); err == nil || !strings.Contains(err.Error(), "stop loss must be below current bid") {
+		t.Errorf("a stop price over the bid beside a price under it: %v", err)
+	}
+	if err := a.CheckModify(sl, Order{StopPrice: f64(45750)}, px); err != nil {
+		t.Errorf("a stop price under the bid: %v", err)
+	}
+}
+
+// Two orders of one millisecond have two ids: a market order and the close after it.
+func TestOrderIDsAreNotReused(t *testing.T) {
+	a := usdtAccount()
+	px := Price{Last: 45800}
+	if _, err := a.PlaceAt(market(btc, Buy, 1), px, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CloseAt(btc, 0, px, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PlaceAt(market(btc, Sell, 1), px, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, h := range a.History {
+		if h.OrderID == "" || ids[h.OrderID] {
+			t.Errorf("the order id %q is used twice or missing: %+v", h.OrderID, a.History)
+		}
+		ids[h.OrderID] = true
+	}
+	if tr := a.Trades(); len(tr) != 1 || tr[0].EntryOrder == tr[0].ExitOrder {
+		t.Errorf("the trade's orders are %+v", tr)
+	}
+}

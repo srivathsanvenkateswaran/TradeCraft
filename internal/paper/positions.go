@@ -80,7 +80,8 @@ func (a *Account) CheckExits(symbol string, x Bracket, px Price) error {
 
 // SetExitsAt gives symbol's position the take profit and the stop loss x at time at (Unix ms) while the price
 // is px: a level that x has and the position doesn't is a new order for the whole position, one that both
-// have is moved, and one that x leaves nil is cancelled. Nothing fills: a level the price has reached is
+// have is moved, and one that x leaves nil is cancelled. The position ends with at most one of each, for all
+// of it: other working exits of the kind are cancelled. Nothing fills: a level the price has reached is
 // refused (CheckExits).
 func (a *Account) SetExitsAt(symbol string, x Bracket, px Price, at int64) error {
 	if err := a.CheckExits(symbol, x, px); err != nil {
@@ -98,13 +99,16 @@ func (a *Account) SetExitsAt(symbol string, x Bracket, px Price, at int64) error
 	}{{x.StopLoss, Stop, "stop loss", "s"}, {x.TakeProfit, Limit, "take profit", "t"}}
 	add, changed := 0, false
 	for _, l := range levels {
-		i := a.exitIndex(symbol, l.typ)
+		ids := a.exitIDs(symbol, l.typ)
 		switch {
-		case l.want != nil && i < 0:
+		case l.want != nil && len(ids) == 0:
 			add++
 			changed = true
-		case l.want == nil && i >= 0, l.want != nil && (a.Orders[i].Price == nil || *a.Orders[i].Price != *l.want):
-			changed = true
+		case l.want == nil:
+			changed = changed || len(ids) > 0
+		default:
+			o := &a.Orders[a.exitIndex(symbol, l.typ)]
+			changed = changed || len(ids) > 1 || o.Price == nil || *o.Price != *l.want || o.Qty != held
 		}
 	}
 	if !changed {
@@ -123,36 +127,57 @@ func (a *Account) SetExitsAt(symbol string, x Bracket, px Price, at int64) error
 	}
 	a.now = at
 	a.log(at, "Modify position for symbol %s%s", symbol, exitsText(x.TakeProfit, x.StopLoss))
+	// One take profit and one stop loss for the whole position: the first of each kind is kept, moved and
+	// made the position's size, and every other working exit of the kind is cancelled. A position built by
+	// several bracketed orders, or grown past its brackets, would otherwise keep an exit that x doesn't name,
+	// or be left partly without one when the pair's smaller side fills.
 	base := ""
-	for _, l := range levels {
-		i := a.exitIndex(symbol, l.typ)
+	var pair [2]string
+	for k, l := range levels {
+		ids := a.exitIDs(symbol, l.typ)
+		keep := ""
+		if l.want != nil && len(ids) > 0 {
+			keep = ids[0]
+		}
+		a.drop(at, func(o *Order) bool { return o.ID != keep && slices.Contains(ids, o.ID) })
 		switch {
-		case l.want == nil && i >= 0:
-			id := a.Orders[i].ID
-			a.drop(at, func(o *Order) bool { return o.ID == id })
-		case l.want != nil && i >= 0:
-			a.Orders[i].Price = clonePtr(l.want)
+		case keep != "":
+			o := &a.Orders[a.exitIndex(symbol, l.typ)]
+			o.Price, o.Qty = clonePtr(l.want), held
 		case l.want != nil:
 			if base == "" {
 				base = a.newID(at)
 			}
-			a.Orders = append(a.Orders, Order{ID: base + l.suffix, Symbol: symbol, Side: side, Type: l.typ, Price: clonePtr(l.want),
+			keep = base + l.suffix
+			a.Orders = append(a.Orders, Order{ID: keep, Symbol: symbol, Side: side, Type: l.typ, Price: clonePtr(l.want),
 				Qty: held, IsBracket: true, Note: l.note, Placed: at})
-			a.log(at, "Order %s successfully placed", base+l.suffix)
+			a.log(at, "Order %s successfully placed", keep)
 		}
+		pair[k] = keep
 	}
-	// The two cancel each other, as an order's brackets do.
-	if t, s := a.exitIndex(symbol, Limit), a.exitIndex(symbol, Stop); t >= 0 && s >= 0 {
-		oco := a.Orders[t].OCO
-		if oco == "" {
-			oco = a.Orders[s].OCO
+	// The two cancel each other, as an order's brackets do; one alone has nothing to cancel.
+	oco := ""
+	if pair[0] != "" && pair[1] != "" {
+		oco = "oco" + pair[1]
+	}
+	for i := range a.Orders {
+		if o := &a.Orders[i]; o.odd == nil && (o.ID == pair[0] || o.ID == pair[1]) && o.ID != "" {
+			o.OCO = oco
 		}
-		if oco == "" {
-			oco = "oco" + a.Orders[t].ID
-		}
-		a.Orders[t].OCO, a.Orders[s].OCO = oco, oco
 	}
 	return nil
+}
+
+// exitIDs is the ids of symbol's position's working exits of a kind, take profits (Limit) or stop losses
+// (Stop), in the orders' order.
+func (a *Account) exitIDs(symbol string, typ OrderType) []string {
+	var ids []string
+	for i := range a.Orders {
+		if o := &a.Orders[i]; o.Symbol == symbol && known(o) && isExit(o) && a.active(o) && o.Type == typ {
+			ids = append(ids, o.ID)
+		}
+	}
+	return ids
 }
 
 // CheckModify says why the working order id can't be changed to what o sets while the price is px, nil when
@@ -169,8 +194,9 @@ func (a *Account) CheckModify(id string, o Order, px Price) error {
 	if !isExit(x) || !a.active(x) || x.Type == StopLimit || pos == 0 || (x.Side == Sell) != (pos > 0) {
 		return nil
 	}
+	// A stop's trigger sent as stopPrice is the one ModifyAt takes, over a price sent with it.
 	p := o.Price
-	if x.Type == Stop && p == nil {
+	if x.Type == Stop && o.StopPrice != nil {
 		p = o.StopPrice
 	}
 	if p == nil || x.Price != nil && *p == *x.Price {

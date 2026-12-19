@@ -78,3 +78,21 @@ func TestMoveGroup(t *testing.T) {
 		t.Errorf("a move of no order: %v", err)
 	}
 }
+
+// A position's own stop isn't moved through the group's route, which has no check against the price: it would
+// have filled at once.
+func TestMoveGroupRefusesAPositionsExit(t *testing.T) {
+	r := newRig(t)
+	r.src.set("X", flat(t0, 100))
+	if _, err := r.e.Place(paper.Order{Symbol: "X", Side: paper.Buy, Type: paper.Market, Qty: 1}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.e.SetExits("X", paper.Bracket{StopLoss: ptr(95)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.e.MoveGroup(a.Orders[0].ID, 105)
+	if !errors.Is(err, paper.ErrInvalid) || b.Positions["X"].Qty != 1 || len(b.History) != 1 {
+		t.Errorf("the stop moved as a group: %v, a position of %v, %d fills", err, b.Positions["X"].Qty, len(b.History))
+	}
+}

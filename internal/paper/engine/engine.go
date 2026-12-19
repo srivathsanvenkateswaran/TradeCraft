@@ -726,10 +726,9 @@ func (e *Engine) MoveGroup(id string, price float64) (paper.Account, error) {
 // SetExits gives symbol's position the take profit and the stop loss x has, and cancels the one x leaves
 // nil: TradingView's modify_position. A level the price has reached already is refused.
 func (e *Engine) SetExits(symbol string, x paper.Bracket) (paper.Account, error) {
-	px, _, err := e.priceOf(symbol)
-	if err != nil {
-		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
-	}
+	// Without a price a level can still be taken off: only one that is added or moved needs a price to be
+	// checked against, and SetExitsAt refuses that one itself.
+	px, _, _ := e.priceOf(symbol)
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
 		return nil, a.SetExitsAt(symbol, x, px, at)
 	})
