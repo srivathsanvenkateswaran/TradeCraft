@@ -339,6 +339,11 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 	case "drag":
 		// The brackets' boxes follow the entry while it moves.
 		st.ol.drag = olDrag{on: true, live: true, id: id, replay: replay, price: e.Price}
+	case "cancel":
+		// The pointer was taken away mid-drag: the line is back at the order's price, and so are the boxes.
+		if d := &st.ol.drag; d.live && d.id == id && d.replay == replay {
+			*d = olDrag{}
+		}
 	case "drop":
 		if s.tradingSettings().oneClick {
 			st.ol.drag = olDrag{on: true, sent: true, id: id, replay: replay, price: e.Price}

@@ -359,3 +359,69 @@ func TestTheReplayAccountAsksToo(t *testing.T) {
 		t.Errorf("the live account was asked %q", calls)
 	}
 }
+
+// A position that grew while its dialog was open isn't closed by the Confirm of the old one: the dialog
+// named another quantity.
+func TestAConfirmationOfAPositionThatGrew(t *testing.T) {
+	ft := bracketed(t)
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.orderLineEvent(closeEvent(positionLineID))
+	d := ts.olOpen(t)
+	a, err := ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Market, Qty: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft.said()
+	ts.setAccount(a)
+	ts.olConfirmed()
+	ts.settleTrading(t)
+	if calls := ft.said(); len(calls) != 0 || d.dialog.IsOpen(&ts.host) || ts.account().Positions[btc].Qty != 3 {
+		t.Fatalf("the old dialog's Confirm asked %q; the position is %v", calls, ts.account().Positions[btc].Qty)
+	}
+	if !ts.sawToast("changed: nothing was sent") {
+		t.Error("nothing said that the position changed")
+	}
+	// The same when the frame sees it first: the dialog closes and says so.
+	ts.orderLineEvent(closeEvent(positionLineID))
+	d = ts.olOpen(t)
+	a, err = ft.Close(context.Background(), btc, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft.said()
+	ts.setAccount(a)
+	ts.w.Frame()
+	ts.w.Frame()
+	if d.dialog.IsOpen(&ts.host) || len(ft.said()) != 0 {
+		t.Fatal("the dialog of a position that shrank stayed open")
+	}
+}
+
+// A drag that the chart cancels (the pointer was taken away) leaves nothing behind: the line and its
+// brackets' boxes are back, and a drag that was already dropped stays.
+func TestACancelledDragIsForgotten(t *testing.T) {
+	ft := newTradingFake()
+	ft.price(btc, 100)
+	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Limit, Price: fp(80), Qty: 2,
+		Bracket: paper.Bracket{TakeProfit: fp(95), StopLoss: fp(70)}}))
+	ft.said()
+	ts := tradeShell(t, btcChart+`}`, ft)
+	id, tp := ft.orderID(""), ft.orderID("take profit")
+	event := func(kind string, price float64) {
+		ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: kind, Price: price})
+	}
+	event("drag", 84)
+	event("cancel", 80)
+	lines := ts.orderLines(ts.cur())
+	if e, gain := lineByID(t, lines, orderLineID(id)), lineByID(t, lines, orderLineID(tp)).Label; e.Price != 80 || gain != "+30.00 USD" || ts.tradingOf().ol.drag.on {
+		t.Fatalf("after the cancel the entry is at %v and its take profit reads %q", e.Price, gain)
+	}
+	event("drop", 85)
+	event("cancel", 80)
+	if e := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); e.Price != 85 || len(e.Buttons) != 2 {
+		t.Fatalf("a cancel after the drop took the dropped line: %+v", e)
+	}
+	if calls := ft.said(); len(calls) != 0 {
+		t.Fatalf("the account was asked %q", calls)
+	}
+}

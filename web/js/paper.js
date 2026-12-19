@@ -183,9 +183,10 @@ export function moneyText(v, unit) {
  * currency to the account's (1 for its own, 0 for none yet), opts.currency the account's. opts.drag is an
  * order's line that was dragged, { id, price, live, sent }: the line is at that price, with confirm and
  * discard once it was dropped, and its brackets' amounts count from it. opts.reverse is whether a position
- * can be reversed here.
+ * can be reversed here, and opts.always whether the close, reverse and cancel buttons show always and not
+ * only under the pointer (Settings › Trading's Trading controls).
  */
-export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = "USD", drag = null, reverse = false } = {}) {
+export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = "USD", drag = null, reverse = false, always = false } = {}) {
   const lines = [];
   const pos = acct.positions?.[sym];
   const terms = termsOf(sym);
@@ -198,7 +199,7 @@ export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = 
     const long = pos.qty > 0;
     const l = { id: POSITION_LINE, kind: "position", price: pos.avg, color: long ? TRADE_COLORS.buy : TRADE_COLORS.sell, dash: null,
       head: (long ? "" : "−") + qtyText(pos.qty), label: long ? "Long" : "Short", gain: null, draggable: false, close: false, outline: false,
-      buttons: reverse ? ["close", "reverse"] : ["close"], hover: true };
+      buttons: reverse ? ["close", "reverse"] : ["close"], hover: !always };
     if (mark != null && Number.isFinite(mark)) {
       const a = amount(pos.qty * (mark - pos.avg) * pointValue(pos), pos.currency);
       l.label = moneyText(a.v, a.unit);
@@ -211,7 +212,7 @@ export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = 
     const dragged = drag && drag.id === o.id;
     const l = { id: orderLineId(o.id), order: o.id, kind: "order", price: dragged ? drag.price : o.price,
       color: o.side === "sell" ? TRADE_COLORS.sell : TRADE_COLORS.buy, dash: ORDER_DASH, head: qtyText(o.qty),
-      label: `${o.side === "sell" ? "Sell" : "Buy"} ${o.type}`, gain: null, draggable: true, close: true, outline: true, buttons: [], hover: false };
+      label: `${o.side === "sell" ? "Sell" : "Buy"} ${o.type}`, gain: null, draggable: true, close: true, outline: true, buttons: [], hover: !always };
     if (isExit(o)) {
       const stop = o.note === "stop loss" || (o.note !== "take profit" && o.type === "stop");
       Object.assign(l, { kind: stop ? "stopLoss" : "takeProfit", color: stop ? TRADE_COLORS.stopLoss : TRADE_COLORS.takeProfit,
@@ -235,23 +236,36 @@ export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = 
     if (dragged && !drag.live && !drag.sent) {
       l.close = false;
       l.buttons = ["confirm", "discard"];
+      l.hover = false; // they wait for an answer: always there
     }
     lines.push(l);
   }
   return lines;
 }
 
+// exactQty is a quantity with every decimal it has, for a field: qtyText rounds to 4, which can be more
+// than is held or leave dust behind.
+export const exactQty = (q) => {
+  const s = String(Math.abs(q));
+  return s.includes("e") ? Math.abs(q).toFixed(12).replace(/\.?0+$/, "") : s;
+};
+
 // partialQty is how much of a position of held a Partial close closes: what its field has, which must be
-// above 0 and no more than the position.
+// above 0 and no more than the position. all says that it is the whole position: the quantity held, or held
+// as the dialog writes it, rounded.
 export function partialQty(text, held) {
-  const q = Number(String(text).trim());
-  if (String(text).trim() === "" || !(q > 0) || q > held) return { qty: 0, error: `Enter a quantity above 0 and up to ${qtyText(held)}` };
-  return { qty: q, error: "" };
+  const t = String(text).trim(), q = Number(t);
+  const all = q === held || (t !== "" && t === qtyText(held));
+  if (t === "" || !(q > 0) || (q > held && !all)) return { qty: 0, all: false, error: `Enter a quantity above 0 and up to ${exactQty(held)}` };
+  return { qty: all ? held : q, all, error: "" };
 }
 
-// dropPrice is the price a dragged line is dropped at: the pointer's, in the decimals the page writes a
-// price of its size in (fmtPrice's).
-export function dropPrice(px) {
-  const a = Math.abs(px);
-  return Number(px.toFixed(a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 6 : 8));
+// priceDecimals is how many decimals the page's chart of a symbol whose last price is last has on its
+// scale (chart.js's precision), which is the symbol's tick here.
+export const priceDecimals = (last) => (last >= 100 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8);
+
+// dropPrice is the price a dragged line is dropped at: the pointer's, on the tick of the chart it was
+// dragged on, whose last price is last.
+export function dropPrice(px, last) {
+  return Number(px.toFixed(priceDecimals(Number.isFinite(last) ? last : Math.abs(px))));
 }

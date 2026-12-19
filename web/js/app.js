@@ -455,6 +455,8 @@ class App {
   }
   closeModal() {
     $("#modal").classList.add("hidden");
+    // The card is every dialog's: what one put on it must not answer keys in the next.
+    $("#modalCard").onkeydown = null;
     $("#modalCard").innerHTML = "";
   }
 

@@ -120,7 +120,7 @@ type olConfirm struct {
 	qty              kit.TextField
 	kind, symbol, id string
 	replay           bool
-	long             bool // the position's side when it was asked about
+	held             float64 // the position, signed, when it was asked about
 	focusQty         bool
 	refused          string
 }
@@ -154,7 +154,7 @@ func (s *Shell) olAsk(kind, symbol, id string, replay bool) {
 		if pos.Qty == 0 {
 			return
 		}
-		d.long = pos.Qty > 0
+		d.held = pos.Qty
 		d.qty.SetText(qtyText(math.Abs(pos.Qty)))
 		d.dialog.Title = olCloseTitle
 		if kind == olReverse {
@@ -183,11 +183,19 @@ func (s *Shell) olDo(kind, symbol, id string, replay bool, qty float64) {
 	}
 }
 
-// olPosition is the position the open dialog asks about, while it is still there on the side it had.
+// olPosition is the position the open dialog asks about, while it is still what it was when it was asked
+// about: a fill that added to it, closed a part of it or turned it makes the dialog's lines untrue.
 func (s *Shell) olPosition() (paper.Position, bool) {
 	d := &s.tradingOf().ol.confirm
 	pos := s.olAccount(d.replay).Positions[d.symbol]
-	return pos, pos.Qty != 0 && (pos.Qty > 0) == d.long
+	return pos, pos.Qty != 0 && pos.Qty == d.held
+}
+
+// olChanged closes the dialog of a position that changed under it, and says so.
+func (s *Shell) olChanged() {
+	d := &s.tradingOf().ol.confirm
+	d.dialog.Close(&s.host)
+	s.host.Toast("The position in "+ticker(d.symbol)+" changed: nothing was sent", kit.Failure)
 }
 
 // olPartialQty is how much of a position of held the dialog's Partial close closes: what its field has,
@@ -200,16 +208,15 @@ func olPartialQty(text string, held float64) (float64, string) {
 	return q, ""
 }
 
-// olConfirmed is the dialog's Confirm. A position that filled, closed or turned while the dialog was open
-// isn't touched: what was asked about is no longer what is there.
+// olConfirmed is the dialog's Confirm. A position that grew, shrank, closed or turned while the dialog was
+// open isn't touched: what was asked about is no longer what is there.
 func (s *Shell) olConfirmed() {
 	d := &s.tradingOf().ol.confirm
 	qty := 0.0
 	if d.kind != olCancel {
 		pos, ok := s.olPosition()
 		if !ok {
-			d.dialog.Close(&s.host)
-			s.host.Toast("The position in "+ticker(d.symbol)+" changed: nothing was sent", kit.Failure)
+			s.olChanged()
 			return
 		}
 		if d.kind == olClose && d.partial.Value {
@@ -285,9 +292,13 @@ func (s *Shell) olLayoutConfirm(gtx layout.Context) layout.Dimensions {
 		s.olConfirmed()
 	}
 	lines, ok := s.olLines()
-	if !ok {
-		// What it asked about is gone: there is nothing left to confirm.
-		d.dialog.Close(&s.host)
+	if !ok && d.dialog.IsOpen(&s.host) {
+		// What it asked about is gone or no longer the same: there is nothing left to confirm.
+		if d.kind == olCancel {
+			d.dialog.Close(&s.host)
+		} else {
+			s.olChanged()
+		}
 	}
 	if !d.dialog.IsOpen(&s.host) {
 		return layout.Dimensions{}

@@ -30,7 +30,7 @@ function rowHtml(l) {
   const buttons = l.buttons
     .map((b) => `<button class="tl-btn${l.hover ? " hover" : ""}" data-act="${b}" title="${TITLES[b]}">${GLYPHS[b]}</button>`)
     .join("");
-  const x = l.close ? `<button class="tl-x" data-act="close" title="Cancel order">×</button>` : "";
+  const x = l.close ? `<button class="tl-x${l.hover ? " hover" : ""}" data-act="close" title="Cancel order">×</button>` : "";
   const takes = l.draggable || l.hover ? " takes" : "";
   return `<div class="tl-row${l.draggable ? " drag" : ""}" data-id="${esc(l.id)}" style="--c:${l.color}">
     <div class="tl-rule${takes}" style="background-image:${ruleCss(l.color, l.dash)}"></div>
@@ -68,15 +68,19 @@ function layerOf(pane) {
       price = p;
       L.on.drag?.(id, price);
     };
-    const up = () => {
+    // A gesture that the browser cancels is no drop: the line goes back and nothing is sent.
+    const end = (dropped) => () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
-      document.removeEventListener("pointercancel", up);
-      if (moved) L.on.drop?.(id, price);
+      document.removeEventListener("pointercancel", cancel);
+      if (!moved) return;
+      if (dropped) L.on.drop?.(id, price);
+      else L.on.cancel?.(id);
     };
+    const up = end(true), cancel = end(false);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
-    document.addEventListener("pointercancel", up);
+    document.addEventListener("pointercancel", cancel);
   });
   return L;
 }
@@ -84,7 +88,7 @@ function layerOf(pane) {
 /**
  * Draws lines (paper.js's tradeLines) over pane's chart and puts each at its price. on.act(id, act) is a
  * click on a button of the line id ("close", "reverse", "confirm", "discard"), on.drag(id, price) each move
- * of a dragged order's line and on.drop(id, price) its end. It is called at every frame: the DOM is built
+ * of a dragged order's line, on.drop(id, price) its end and on.cancel(id) a drag that the browser took away. It is called at every frame: the DOM is built
  * again only when the lines change, and otherwise the rows are moved.
  */
 export function drawTradeLines(pane, lines, on) {

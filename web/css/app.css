@@ -1240,6 +1240,12 @@ body.has-ribbon .main { height: calc(100% - 90px); }
 .tl-row:hover .tl-btn.hover {
   visibility: visible;
 }
+.tl-x.hover {
+  display: none;
+}
+.tl-row:hover .tl-x.hover {
+  display: block;
+}
 .tl-tag {
   position: absolute;
   right: 0;

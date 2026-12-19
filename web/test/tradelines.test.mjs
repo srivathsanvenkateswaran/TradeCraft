@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BRACKET_DASH, ORDER_DASH, dropPrice, moneyText, orderLineId, partialQty, tradeLines } from "../js/paper.js";
+import { BRACKET_DASH, ORDER_DASH, dropPrice, exactQty, moneyText, orderLineId, partialQty, tradeLines } from "../js/paper.js";
 
 const BTC = "BINANCE:BTCUSDT";
 const byId = (lines, id) => lines.find((l) => l.id === id);
@@ -67,8 +67,33 @@ test("amounts and a partial close's quantity", () => {
   assert.equal(moneyText(1234.567, "USD"), "+1,234.57 USD");
   assert.equal(moneyText(-0.004, "USD"), "+0.00 USD");
   assert.equal(moneyText(-20.87, "USD"), "−20.87 USD");
-  assert.deepEqual([dropPrice(45626.83277793), dropPrice(1.0845678), dropPrice(0.123456789)], [45626.83, 1.0846, 0.123457]);
-  assert.deepEqual(partialQty("0.5", 2), { qty: 0.5, error: "" });
-  assert.deepEqual(partialQty(" 2 ", 2), { qty: 2, error: "" });
+  // A dropped price is on the tick of the chart it was dragged on, which goes by the chart's last price:
+  // a line dragged far under a chart at 120 keeps 2 decimals, as the scale writes it.
+  assert.deepEqual([dropPrice(45626.83277793, 45700), dropPrice(1.0845678, 1.09), dropPrice(0.123456789, 0.12)], [45626.83, 1.0846, 0.123457]);
+  assert.deepEqual([dropPrice(98.76543, 120), dropPrice(101.23456, 99.5), dropPrice(45626.83277793, undefined)], [98.77, 101.2346, 45626.83]);
+  assert.deepEqual(partialQty("0.5", 2), { qty: 0.5, all: false, error: "" });
+  assert.deepEqual(partialQty(" 2 ", 2), { qty: 2, all: true, error: "" });
   for (const bad of ["0", "-1", "2.5", "abc", ""]) assert.equal(partialQty(bad, 2).error, "Enter a quantity above 0 and up to 2", bad);
+  // A position of 0.02666…: the field has every decimal, and what the dialog names, rounded up, is all of it.
+  const held = 0.08 / 3;
+  assert.equal(exactQty(held), String(held));
+  assert.equal(exactQty(-1e-7), "0.0000001");
+  assert.deepEqual(partialQty(exactQty(held), held), { qty: held, all: true, error: "" });
+  assert.deepEqual(partialQty("0.0267", held), { qty: held, all: true, error: "" });
+  assert.equal(partialQty("0.0268", held).error, `Enter a quantity above 0 and up to ${held}`);
+  // Rounded down: what the dialog names closes all of it and leaves no dust.
+  assert.deepEqual(partialQty("0.0266", 0.0266319), { qty: 0.0266319, all: true, error: "" });
+});
+
+// Settings › Trading: without "Reverse position button" a position has no ⇅, and with Trading controls
+// always visible the buttons and an order's × don't wait for the pointer.
+test("the buttons go by Settings › Trading", () => {
+  const acct = { positions: { [BTC]: { qty: 1, avg: 100 } }, orders: [{ id: "e", symbol: BTC, side: "buy", type: "limit", price: 80, qty: 1 }] };
+  let [pos, order] = tradeLines(acct, BTC, { reverse: true });
+  assert.deepEqual([pos.buttons, pos.hover, order.hover], [["close", "reverse"], true, true]);
+  [pos, order] = tradeLines(acct, BTC, { reverse: false, always: true });
+  assert.deepEqual([pos.buttons, pos.hover, order.hover], [["close"], false, false]);
+  // A dropped line's confirm and discard are always there.
+  [, order] = tradeLines(acct, BTC, { drag: { id: "e", price: 85 } });
+  assert.deepEqual([order.buttons, order.hover], [["confirm", "discard"], false]);
 });

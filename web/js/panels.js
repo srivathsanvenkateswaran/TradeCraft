@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { addsToOld, applyFill, cancelIfAddsToOld, dropOrders, dropPrice, knownOrders, partialQty, pointValue, POSITION_LINE, qtyText, syncBrackets, termsOf, toBalance, tradeLines } from "./paper.js";
+import { addsToOld, applyFill, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, partialQty, pointValue, POSITION_LINE, qtyText, syncBrackets, termsOf, toBalance, tradeLines } from "./paper.js";
 import { drawTradeLines } from "./tradelines.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
@@ -1454,7 +1454,7 @@ export function initPanels(app) {
               pnl = rate ? quote * rate : quote,
               // In the account's dollars; without a rate, in the symbol's own currency, said so.
               unit = !isMargin(p) ? "" : rate ? ` ${esc(ccy(p))}` : ` ${esc(x.currency)}`;
-            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)}${unit} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td>${replayPane() ? "" : `<button class="btn small" data-reverse="${esc(s)}" title="Reverse position">Reverse</button> `}<button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
+            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)}${unit} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td>${replayPane() || app.state.settings?.trading?.reverse === false ? "" : `<button class="btn small" data-reverse="${esc(s)}" title="Reverse position">Reverse</button> `}<button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
           })
           .join("") ||
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
@@ -1657,9 +1657,9 @@ export function initPanels(app) {
     if (kind !== "cancel" && !pos?.qty) return;
     if (kind === "reverse" && replay) return;
     if (oneClick()) return doTrade(kind, sym, id, replay, 0);
-    const long = pos?.qty > 0;
+    const long = pos?.qty > 0, asked = pos?.qty; // the dialog names this quantity: another at Confirm is refused
     const held = pos ? `${long ? "Long" : "Short"} ${qtyText(pos.qty)} @ ${fmtPrice(pos.avg)}` : "";
-    let title = "Close position", body = `<p><b>${esc(sym)}</b></p><p>${esc(held)}</p><label><input type="checkbox" id="taPartial"> Partial close</label><label class="field hidden" id="taQtyRow">Quantity<input id="taQty" type="number" step="any" value="${qtyText(pos?.qty || 0)}"></label>`;
+    let title = "Close position", body = `<p><b>${esc(sym)}</b></p><p>${esc(held)}</p><label><input type="checkbox" id="taPartial"> Partial close</label><label class="field hidden" id="taQtyRow">Quantity<input id="taQty" type="number" step="any" value="${exactQty(pos?.qty || 0)}"></label>`;
     if (kind === "reverse") {
       title = "Reverse position";
       const exits = knownOrders(p).some((o) => o.symbol === sym && !o.parent && (o.bracket || o.note === "take profit" || o.note === "stop loss"));
@@ -1680,13 +1680,20 @@ export function initPanels(app) {
         q("#taErr").classList.add("hidden");
         if (e.target.checked) q("#taQty").select();
       };
-    q("#taDiscard").onclick = () => app.closeModal();
+    // The dialog answers once: after Discard or Confirm nothing of it sends anything.
+    let answered = false;
+    q("#taDiscard").onclick = () => {
+      answered = true;
+      app.closeModal();
+    };
     const confirmed = () => {
+      if (answered) return;
       let qty = 0;
       if (kind !== "cancel") {
-        // A position that closed or turned while the dialog was open isn't touched.
+        // A position that grew, shrank, closed or turned while the dialog was open isn't touched.
         const now = accountOf(replay).positions[sym];
-        if (!now?.qty || now.qty > 0 !== long) {
+        if (!now?.qty || now.qty !== asked) {
+          answered = true;
           app.closeModal();
           return app.toast(`The position in ${ticker(sym)} changed: nothing was sent.`, "err");
         }
@@ -1696,16 +1703,23 @@ export function initPanels(app) {
             q("#taErr").textContent = part.error;
             return q("#taErr").classList.remove("hidden");
           }
-          qty = part.qty;
+          qty = part.all ? 0 : part.qty;
         }
       }
+      answered = true;
       app.closeModal();
       doTrade(kind, sym, id, replay, qty);
     };
     q("#taConfirm").onclick = confirmed;
-    card.onkeydown = (e) => {
-      if (e.key === "Enter") confirmed();
-    };
+    // Enter in the quantity confirms; on a button it is the button's own click. Nothing listens on the
+    // card, which the next dialog shares.
+    if (kind === "close")
+      q("#taQty").onkeydown = (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          confirmed();
+        }
+      };
     q("#taConfirm").focus();
   }
 
@@ -1722,7 +1736,10 @@ export function initPanels(app) {
     const b = !replay && books[sym];
     const quote = pos && b && Date.now() - b.at < 10000 ? (pos.qty > 0 ? b.bid : b.ask) : null; // a long at the bid, a short at the ask
     const last = replay ? pane.bars[pane.replay.index]?.close : (quote ?? app.prices[sym] ?? pane.bars.at(-1)?.close);
-    return tradeLines(p, sym, { mark: last ?? null, rate: (c) => ccyRate(p, c), currency: ccy(p), reverse: !replay,
+    // Settings › Trading's "Reverse position button" and "Trading controls", as the desktop app reads them.
+    const set = app.state.settings?.trading;
+    return tradeLines(p, sym, { mark: last ?? null, rate: (c) => ccyRate(p, c), currency: ccy(p), reverse: !replay && set?.reverse !== false,
+      always: set?.controls === "always",
       drag: lineDrag && lineDrag.replay === replay ? lineDrag : null });
   };
   const sendDrag = async () => {
@@ -1750,12 +1767,16 @@ export function initPanels(app) {
       },
       drag: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price), live: true };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close), live: true };
       },
       drop: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price) };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close) };
         if (oneClick()) sendDrag();
+      },
+      // The browser took the gesture away: the line is back at the order's price and nothing is sent.
+      cancel: (id) => {
+        if (lineDrag?.live && lineDrag.id === orderOf(id)) lineDrag = null;
       },
     };
   };

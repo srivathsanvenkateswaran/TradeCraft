@@ -64,8 +64,9 @@ const (
 )
 
 // PriceLineEvent is what the pointer did to a price line: "drag" at each move that changes the price under it,
-// "drop" when it is let go after a drag, "close" for its ×, "click" for a click on it or its box, and a
-// button's own Kind for a click on one of its Buttons. Price is the
+// "drop" when it is let go after a drag, "cancel" when a drag ends without a drop (the pointer was taken away),
+// "close" for its ×, "click" for a click on it or its box, and a button's own Kind for a click on one of its
+// Buttons. Price is the
 // price under the pointer, snapped to the scale's tick, for "drag" and "drop", and the line's for the others.
 type PriceLineEvent struct {
 	Owner, ID string
@@ -509,8 +510,15 @@ func (c *Chart) priceLineRelease(pos f32.Point) bool {
 	return true
 }
 
-// priceLineCancel forgets a press on a line, which then goes back to its price.
-func (c *Chart) priceLineCancel() { c.plines.grab = lineGrab{} }
+// priceLineCancel forgets a press on a line, which then goes back to its price. A drag that was under way
+// reports "cancel", so that what followed its "drag" events can forget it too.
+func (c *Chart) priceLineCancel() {
+	s := &c.plines
+	if g := s.grab; g.on && g.moved {
+		s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: "cancel", Price: g.line})
+	}
+	s.grab = lineGrab{}
+}
 
 // addPriceLineInput gives the lines their cursors over the plots' own: a line that can be dragged, and its box,
 // the up and down arrows; a box that only takes a click, and the ×, the hand.
