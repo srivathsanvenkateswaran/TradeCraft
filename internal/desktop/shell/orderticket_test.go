@@ -486,3 +486,28 @@ func TestTkTheTimesInForce(t *testing.T) {
 		t.Errorf("good till cancelled expires at %v", got)
 	}
 }
+
+// The live ticket of a symbol the paper account doesn't trade says so and has its button disabled, as
+// TradingView's does; the BTC ticket does not.
+func TestFuTheTicketOfANonTradableSymbolSaysSo(t *testing.T) {
+	ts, _ := ticketShell(t, paper.Market, 0)
+	tk := &ts.tradingOf().ticket
+	if ts.fuTicketNonTradable() {
+		t.Error("the BTC ticket is non-tradable")
+	}
+	tk.symbol = "NSE:RELIANCE"
+	ts.w.Frame()
+	if !ts.fuTicketNonTradable() {
+		t.Fatal("the NSE ticket with nothing held can be placed")
+	}
+	if got, ok := ts.w.Find(paper.NonTradable); !ok || !got.In(tk.rect) {
+		t.Errorf("the ticket doesn't say %q", paper.NonTradable)
+	}
+	if !tk.submit.Disabled {
+		t.Error("the button is enabled")
+	}
+	tk.replay = true
+	if ts.fuTicketNonTradable() {
+		t.Error("a replay ticket is non-tradable")
+	}
+}

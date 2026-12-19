@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, NON_TRADABLE, tradable, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
+import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, refusesOpening, tradable, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
 import { drawTradeLines } from "./tradelines.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
@@ -1525,7 +1525,6 @@ export function initPanels(app) {
       // Amount is in the account's dollars: a contract's point value and its currency's rate count. The
       // replay account counts in the symbol's own money.
       const t = termsOf(sym);
-      if (!replayPane() && !tradable(sym) && !livePaper().positions?.[sym]?.qty) return app.toast(`${NON_TRADABLE}: ${ticker(sym)}`, "err");
       if (t.pointValue === -1) return app.toast(`The contract multiplier of ${ticker(sym)} isn't known, so it can't be traded.`, "err");
       const rate = replayPane() ? 1 : ccyRate(livePaper(), t.currency === "?" ? "" : t.currency);
       if (!rate) return app.toast(`There is no ${t.currency} to USD rate yet: try again in a moment.`, "err");
@@ -1539,6 +1538,8 @@ export function initPanels(app) {
       if (!replayPane()) {
         // The live account: the server places it, and fills it as prices arrive.
         const order = { symbol: sym, side, type, qty: type === "market" ? qty : amt / (entry * per) };
+        const refused = refusesOpening(livePaper(), sym, side, order.qty);
+        if (refused) return app.toast(refused, "err");
         if (type !== "market") {
           if (!(entry > 0)) return app.toast("Set a price for the order.", "err");
           order.price = entry;
@@ -1765,7 +1766,7 @@ export function initPanels(app) {
     const last = replay ? pane.bars[pane.replay.index]?.close : (quote ?? app.prices[sym] ?? pane.bars.at(-1)?.close);
     // Settings › Trading's "Reverse position button" and "Trading controls", as the desktop app reads them.
     const set = app.state.settings?.trading;
-    return tradeLines(p, sym, { mark: last ?? null, rate: (c) => ccyRate(p, c), currency: ccy(p), reverse: !replay && set?.reverse !== false,
+    return tradeLines(p, sym, { mark: last ?? null, rate: (c) => ccyRate(p, c), currency: ccy(p), reverse: !replay && set?.reverse !== false && tradable(sym),
       always: set?.controls === "always",
       drag: lineDrag && lineDrag.replay === replay ? lineDrag : null });
   };

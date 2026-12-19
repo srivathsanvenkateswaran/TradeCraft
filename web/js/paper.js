@@ -93,9 +93,24 @@ export function termsOf(symbol) {
 }
 
 // NON_TRADABLE is what TradingView's paper account says of a symbol it doesn't trade; tradable is
-// internal/paper's Tradable: NSE's symbols have delayed data only there.
+// internal/paper's Tradable: NSE's symbols have delayed data only there, and Yahoo's .NS tickers are the same
+// shares. Only the live account refuses them: Replay Trading works on any symbol.
 export const NON_TRADABLE = "Non-tradable symbol";
-export const tradable = (symbol) => symbol.split(":")[0] !== "NSE";
+export function tradable(symbol) {
+  const i = symbol.indexOf(":");
+  const ex = i < 0 ? symbol : symbol.slice(0, i), t = i < 0 ? "" : symbol.slice(i + 1).toUpperCase();
+  return ex !== "NSE" && !(ex.toUpperCase() === "YAHOO" && t.endsWith(".NS"));
+}
+
+// refusesOpening is internal/paper's refuseOpening: the refusal ("Non-tradable symbol: NSE:RELIANCE") of an
+// order on side of qty that would open or add to a position in a symbol the live account doesn't trade, or "".
+// An order that only closes what is held goes through, past it by no more than rounding.
+export function refusesOpening(acct, sym, side, qty) {
+  if (tradable(sym)) return "";
+  const pos = acct?.positions?.[sym]?.qty || 0;
+  const opening = pos === 0 || pos > 0 === (side === "buy") ? qty : Math.max(0, qty - Math.abs(pos));
+  return opening > 1e-9 * Math.abs(pos) ? `${NON_TRADABLE}: ${sym}` : "";
+}
 
 // pointValue is a position's or terms' multiplier: 1 where it has none.
 export const pointValue = (x) => (x?.pointValue > 0 ? x.pointValue : 1);

@@ -83,6 +83,7 @@ func (t *Trading) ask(ctx context.Context, method, path string, body any) (paper
 	// The server's engine trades each symbol on its terms (paper.TermsOf): its currency and leverage, which
 	// the JSON keeps only for a position's symbol. The page counts an order's figures with the same.
 	a.Market = paper.TermsOf
+	a.Tradable = paper.Tradable
 	return a, err
 }
 
