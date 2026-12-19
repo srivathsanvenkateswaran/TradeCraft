@@ -117,7 +117,7 @@ const (
 )
 
 // executionsMade shows the toasts of fills that the engine told of, unless the tab was hidden when they
-// came or only rejections are shown. A toast is tradingview.com's (50.3, in the alert toast's frame of 50.8):
+// came or only rejections are shown. A toast is tradingview.com's (50.3, in the alert toast's frame of 50.9):
 // a check, "Market order executed on" with the symbol as a chip, then the side and the quantity as a tag in
 // the side's colour and "at" the price.
 func (s *Shell) executionsMade(ex []paper.Execution, hidden bool) {

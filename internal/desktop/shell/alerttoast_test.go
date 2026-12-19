@@ -29,7 +29,7 @@ func toastShell(t *testing.T, stateJSON string, more ...func(*Config)) (*testShe
 	return ts, fa, n
 }
 
-// The toast is tradingview.com's (measurements 50.2 and 50.8): a card of 400 by 109 at the chart's bottom
+// The toast is tradingview.com's (measurements 50.2 and 50.9): a card of 400 by 109 at the chart's bottom
 // left, 8 in and 12 up, that says "Alert on" with the symbol as a chip, what fired in the list's words, an
 // "Edit alert" link and the time. A press on the link opens the alert and the toast stays; a press on the
 // card shows the log.
@@ -212,7 +212,7 @@ func TestTheShellNeverNotifiesTheOS(t *testing.T) {
 	}
 }
 
-// Fifty alerts at once are a pile (50.8): the newest in front, three more showing under it, and over them a
+// Fifty alerts at once are a pile (50.9): the newest in front, three more showing under it, and over them a
 // button that counts them all and one that closes them all. The count's button spreads them into a column.
 func TestABurstIsSummed(t *testing.T) {
 	ts, fa, n := toastShell(t, "")

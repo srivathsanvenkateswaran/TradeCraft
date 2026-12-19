@@ -13,6 +13,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/paper"
 	"tradecraft/internal/series"
 )
@@ -54,16 +55,21 @@ func (f *tradingFake) orderID(note string) string {
 	return ""
 }
 
-// A position is a solid line at its entry price in its side's colour, labelled with its side, its quantity
-// and its P&L in money (Settings › Trading's default), with an × that closes it.
+// A position is a solid line at its entry price in TradingView's blue for a long and red for a short, with
+// its quantity in the box's filled cell and its P&L in money (Settings › Trading's default) beside it, and
+// round buttons that close and reverse it (measurements 50.3).
 func TestAPositionLine(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
 	last := ts.lastClose()
 	l := lineByID(t, ts.orderLines(ts.cur()), positionLineID)
-	want := "Long 2  " + gain(2*(last-100)) + " USD" // the live account's dollars
-	if l.Price != 100 || l.Color != ts.th.Up || len(l.Dash) != 0 || !l.Close || l.Draggable || l.Label != want {
-		t.Errorf("the position's line is %+v, want a solid one at 100 labelled %q", l, want)
+	want := gain(2*(last-100)) + " USD" // the live account's dollars
+	if l.Price != 100 || l.Color != olBuy || len(l.Dash) != 0 || l.Close || l.Draggable || l.Head != "2" || l.Label != want ||
+		l.LabelColor != gainColour(ts.th, 2*(last-100)) {
+		t.Errorf("the position's line is %+v, want a solid blue one at 100 with 2 | %q", l, want)
+	}
+	if len(l.Buttons) != 2 || l.Buttons[0].Kind != "close" || l.Buttons[1].Kind != "reverse" || !l.Buttons[0].OnHover {
+		t.Errorf("the position's buttons are %+v, want close and reverse under the pointer", l.Buttons)
 	}
 	if box, ok := ts.chart.PriceLineBox(orderLinesOwner, positionLineID); !ok || box.Empty() {
 		// 100 is on the chart's scale: the test bars run about there.
@@ -74,23 +80,25 @@ func TestAPositionLine(t *testing.T) {
 	ft2.price(btc, 100)
 	must(t)(ft2.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Sell, Type: paper.Market, Qty: 3}))
 	ts2 := tradeShell(t, btcChart+`}`, ft2)
-	if l := lineByID(t, ts2.orderLines(ts2.cur()), positionLineID); l.Color != ts2.th.Down || !strings.HasPrefix(l.Label, "Short 3  ") {
+	if l := lineByID(t, ts2.orderLines(ts2.cur()), positionLineID); l.Color != olSell || l.Head != "−3" || !strings.HasSuffix(l.Label, " USD") {
 		t.Errorf("the short's line is %+v", l)
 	}
 }
 
-// A working order is a line at its price with its side, quantity and type, which can be dragged and has an ×.
+// A working order is a line at its price dashed 8, 3, 1, 3 in its side's colour, with its quantity and then
+// its side and type in the box, an outlined tag on the scale and an ×, and it can be dragged.
 func TestAnOrderLine(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
 	l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(ft.orderID("")))
-	if l.Price != 80 || l.Color != ts.th.Up || !l.Close || !l.Draggable || l.Label != "Buy 1 Limit" || len(l.Dash) != 0 {
+	if l.Price != 80 || l.Color != olBuy || !l.Close || !l.Draggable || l.Head != "1" || l.Label != "Buy limit" ||
+		!slices.Equal(l.Dash, []float32{8, 3, 1, 3}) || !l.TagOutline {
 		t.Errorf("the order's line is %+v", l)
 	}
 }
 
-// A position's take profit and stop loss are dashed lines over and under it (P), each with what it would
-// gain or lose.
+// A position's take profit is a green line and its stop loss an orange one, both dotted 1 on and 3 off,
+// each with what it would gain or lose in the account's currency.
 func TestBracketLines(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
@@ -99,8 +107,12 @@ func TestBracketLines(t *testing.T) {
 	if tp.Price != 120 || sl.Price != 90 || len(tp.Dash) == 0 || len(sl.Dash) == 0 || !tp.Draggable || !sl.Draggable || !tp.Close || !sl.Close {
 		t.Fatalf("the brackets' lines are %+v and %+v", tp, sl)
 	}
-	if tp.Label != "TP 2  +40.00 USD" || sl.Label != "SL 2  −20.00 USD" || tp.Color != ts.th.Up || sl.Color != ts.th.Down {
+	if tp.Head != "2" || sl.Head != "2" || tp.Label != "+40.00 USD" || sl.Label != "−20.00 USD" ||
+		tp.Color != theme.Hex("#089981") || sl.Color != theme.Hex("#ff9800") {
 		t.Errorf("their labels are %q and %q in %v and %v", tp.Label, sl.Label, tp.Color, sl.Color)
+	}
+	if !slices.Equal(tp.Dash, []float32{1, 3}) || !slices.Equal(sl.Dash, []float32{1, 3}) || tp.LabelColor != ts.th.Up || sl.LabelColor != ts.th.Down {
+		t.Errorf("their dashes are %v and %v, their amounts in %v and %v", tp.Dash, sl.Dash, tp.LabelColor, sl.LabelColor)
 	}
 	// The brackets of an entry that still waits count from its price; once it has filled, from the position.
 	ft2 := newTradingFake()
@@ -113,7 +125,7 @@ func TestBracketLines(t *testing.T) {
 		lines := ts2.orderLines(ts2.cur())
 		return lineByID(t, lines, orderLineID(ft2.orderID("take profit"))).Label, lineByID(t, lines, orderLineID(ft2.orderID("stop loss"))).Label
 	}
-	if tp, sl := labels(); tp != "TP 3  +18.00 USD" || sl != "SL 3  −6.00 USD" {
+	if tp, sl := labels(); tp != "+18.00 USD" || sl != "−6.00 USD" {
 		t.Errorf("the waiting entry's brackets are labelled %q and %q", tp, sl)
 	}
 	ft2.mu.Lock()
@@ -126,12 +138,13 @@ func TestBracketLines(t *testing.T) {
 	ts2.setAccount(a)
 	// The price reached the sell limit at 110 through it, at 111, which fills it there (measurements 50.1):
 	// the brackets count from that entry now.
-	if tp, sl := labels(); tp != "TP 3  +21.00 USD" || sl != "SL 3  −3.00 USD" {
+	if tp, sl := labels(); tp != "+21.00 USD" || sl != "−3.00 USD" {
 		t.Errorf("after the entry filled its brackets are labelled %q and %q", tp, sl)
 	}
 }
 
-// A drop of an order's line is one Modify of its price, and nothing else of the order.
+// A dropped line sends nothing: it stays where it was dropped with a ✓ and a ↶, and the ✓ is one Modify of
+// the order's price, and nothing else of the order (measurements 50.3, "Dragging an order").
 func TestDraggingAnOrderModifiesIt(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
@@ -143,11 +156,19 @@ func TestDraggingAnOrderModifiesIt(t *testing.T) {
 	}
 	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "drop", Price: 85})
 	ts.settleTrading(t)
-	if calls := ft.said(); len(calls) != 1 || calls[0] != "modify "+id+" 0 @85" {
-		t.Fatalf("the drop asked %q", calls)
+	if calls := ft.said(); len(calls) != 0 {
+		t.Fatalf("the drop asked %q before its ✓", calls)
 	}
-	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 85 {
-		t.Errorf("after the answer the line is at %v", l.Price)
+	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 85 || len(l.Buttons) != 2 || l.Buttons[0].Kind != "confirm" || l.Buttons[1].Kind != "discard" {
+		t.Fatalf("the dropped line is %+v, want it at 85 with ✓ and ↶", l)
+	}
+	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "confirm"})
+	ts.settleTrading(t)
+	if calls := ft.said(); len(calls) != 1 || calls[0] != "modify "+id+" 0 @85" {
+		t.Fatalf("the ✓ asked %q", calls)
+	}
+	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 85 || len(l.Buttons) != 0 || !l.Close {
+		t.Errorf("after the answer the line is %+v", l)
 	}
 }
 
@@ -155,12 +176,11 @@ func TestDraggingABracketModifiesIt(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
 	id := ft.orderID("stop loss")
-	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "drop", Price: 92})
-	ts.settleTrading(t)
+	ts.olDropConfirm(t, id, 92)
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "modify "+id+" 0 @92" {
 		t.Fatalf("the drop asked %q", calls)
 	}
-	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 92 || l.Label != "SL 2  −16.00 USD" {
+	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 92 || l.Label != "−16.00 USD" {
 		t.Errorf("after the answer the stop loss's line is %+v", l)
 	}
 }
@@ -173,8 +193,7 @@ func TestALimitDraggedThroughTheMarket(t *testing.T) {
 	ts := tradeShell(t, btcChart+`}`, ft)
 	last := ts.lastClose()
 	id := ft.orderID("")
-	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "drop", Price: last + 5})
-	ts.settleTrading(t)
+	ts.olDropConfirm(t, id, last+5)
 	if calls := ft.said(); len(calls) != 1 || !strings.HasPrefix(calls[0], "modify "+id) {
 		t.Fatalf("the drop asked %q", calls)
 	}
@@ -194,8 +213,7 @@ func TestALimitDraggedThroughTheMarket(t *testing.T) {
 	sl := ft.orderID("stop loss")
 	sets := ts.tradingOf().lines.sets
 	ft.fail = fmt.Errorf("%w: a stop order needs a price above 0", paper.ErrInvalid)
-	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(sl), Kind: "drop", Price: 95})
-	ts.settleTrading(t)
+	ts.olDropConfirm(t, sl, 95)
 	if !ts.saw("A stop order needs a price above 0") {
 		t.Error("the engine's refusal wasn't said")
 	}
@@ -204,18 +222,19 @@ func TestALimitDraggedThroughTheMarket(t *testing.T) {
 	}
 }
 
-// The × of a position's line closes the position, and the × of an order's cancels the order.
+// The × of a position's line closes the position, and the × of an order's cancels the order, each once its
+// dialog is confirmed.
 func TestTheCloseXClosesOrCancels(t *testing.T) {
 	ft := bracketed(t)
 	ts := tradeShell(t, btcChart+`}`, ft)
 	id := ft.orderID("")
 	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "close"})
-	ts.settleTrading(t)
+	ts.olPress(t, olConfirmLabel)
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "cancel "+id {
 		t.Fatalf("the order's × asked %q", calls)
 	}
 	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: positionLineID, Kind: "close"})
-	ts.settleTrading(t)
+	ts.olPress(t, olConfirmLabel)
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "close "+btc+" 0" {
 		t.Fatalf("the position's × asked %q", calls)
 	}
@@ -240,8 +259,7 @@ func TestAnOrderDragIsNotAnUndoEntry(t *testing.T) {
 	if before == "" {
 		t.Fatal("the scale change left nothing to undo")
 	}
-	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(ft.orderID("")), Kind: "drop", Price: 82})
-	ts.settleTrading(t)
+	ts.olDropConfirm(t, ft.orderID(""), 82)
 	if got := ts.undoLabel(); got != before {
 		t.Errorf("after the drag undo is %q, want still %q", got, before)
 	}

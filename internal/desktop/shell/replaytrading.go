@@ -340,9 +340,9 @@ func (s *Shell) layoutReplayTrading(gtx layout.Context) layout.Dimensions {
 	}
 	v := accountView{
 		acct: s.replayAccount(), price: s.replayPrice, replay: true,
-		close:   func(sym string) { s.replayClose(sym, 0) },
-		reverse: s.replayReverse,
-		cancel:  s.replayCancel,
+		close:   func(sym string) { s.olAsk(olClose, sym, "", true) },
+		reverse: func(sym string) { s.olAsk(olReverse, sym, "", true) },
+		cancel:  func(id string) { s.olAsk(olCancel, "", id, true) },
 		modify:  func(o paper.Order) { s.openTicketOn(o, true) },
 	}
 	if !s.rp.has {

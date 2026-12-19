@@ -20,7 +20,7 @@ import (
 	"tradecraft/internal/desktop/icons"
 )
 
-// An event's toast in tradingview.com's frame (measurements 50.8): a card of 400 by 109 at the bottom left of
+// An event's toast in tradingview.com's frame (measurements 50.9): a card of 400 by 109 at the bottom left of
 // the chart, with a tinted strip and an icon at its left, a title with the symbol as a chip, a line of text, a
 // link and the time. The toasts of a group lie on each other, the newest in front and three more showing
 // under it; a button over them counts them and spreads them into a column, and another closes them all.
@@ -40,7 +40,7 @@ type ToastCard struct {
 	Link string
 }
 
-// The card's sizes, in dp at 1× (measurements 50.8).
+// The card's sizes, in dp at 1× (measurements 50.9).
 const (
 	cardW        unit.Dp = 400
 	cardH        unit.Dp = 109

@@ -197,9 +197,9 @@ func (s *Shell) liveAccountView() accountView {
 	st := s.tradingOf()
 	return accountView{
 		acct: &st.acct, price: s.tradingPrice, mark: s.pmMark,
-		close:   func(sym string) { s.closePosition(sym, 0) },
-		reverse: s.reversePosition,
-		cancel:  s.cancelOrder,
+		close:   func(sym string) { s.olAsk(olClose, sym, "", false) },
+		reverse: func(sym string) { s.olAsk(olReverse, sym, "", false) },
+		cancel:  func(id string) { s.olAsk(olCancel, "", id, false) },
 		modify:  func(o paper.Order) { s.openTicketOn(o, false) },
 	}
 }

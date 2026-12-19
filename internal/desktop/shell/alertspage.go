@@ -26,7 +26,7 @@ import (
 	"tradecraft/internal/state"
 )
 
-// The Alerts page of the side panel, the rail's second button (measurements 6.3, 32.2, 50.2 and 50.8). Its
+// The Alerts page of the side panel, the rail's second button (measurements 6.3, 32.2, 50.2 and 50.9). Its
 // head is a segmented control with the tabs Alerts and Log, the Log with a red count of the fires not yet
 // read, and under it a row of buttons: Create Alert, Search, the sort button and Options over the alerts;
 // Clear log, Mark all as read and Options over the log.
@@ -38,7 +38,7 @@ import (
 // The page is each tab's own. A click on a row selects it and shows its symbol on the active chart, a double
 // click opens the alert to edit (32.15), and a right click opens the row's menu.
 
-// The page's sizes, in dp, as measured (32.2, 50.2, 50.8).
+// The page's sizes, in dp, as measured (32.2, 50.2, 50.9).
 const (
 	alertsHeadW   = 268 // the segmented control
 	alertsHeadH   = 34
@@ -635,7 +635,7 @@ func (s *Shell) layoutAlertsHead(gtx layout.Context) layout.Dimensions {
 		text.Add(gtx.Ops)
 		t.Pop()
 		if n := s.alUnread(); i == 1 && n > 0 {
-			// The count of unread fires, 4 after the word (50.8).
+			// The count of unread fires, 4 after the word (50.9).
 			alBadgeAt(gtx, th, image.Pt((r.Dx()+d.Size.X)/2+dp(4), (r.Dy()-dp(alBadge))/2), alBadge, 10, n)
 		}
 		p.tabs[i].Layout(gtx, th, r.Size(), alertsTabR)
@@ -681,7 +681,7 @@ func (s *Shell) layoutAlertsHead(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(width, h)}
 }
 
-// alLayoutSearch draws the search row at y (50.8): a field 34 high, 2 in from the panel's sides, with a
+// alLayoutSearch draws the search row at y (50.9): a field 34 high, 2 in from the panel's sides, with a
 // loupe, the text and an × that empties it; the focus has a ring of 2 in the accent colour around it. Under
 // it is the row's line.
 func (s *Shell) alLayoutSearch(gtx layout.Context, y, width int) {
@@ -723,7 +723,7 @@ func (s *Shell) alLayoutSearch(gtx layout.Context, y, width int) {
 }
 
 // alBadgeAt draws a count in a red disc of size dp at at, its figures in white at sp: the fires not yet
-// read, on the Log tab and on the rail's button (50.8).
+// read, on the Log tab and on the rail's button (50.9).
 func alBadgeAt(gtx layout.Context, th *kit.Theme, at image.Point, size unit.Dp, sp unit.Sp, n int) {
 	text := strconv.Itoa(n)
 	if n > 99 {
@@ -745,7 +745,7 @@ func alBadgeAt(gtx layout.Context, th *kit.Theme, at image.Point, size unit.Dp, 
 	t.Pop()
 }
 
-// alRailBadge draws the unread count on the rail's Alerts button, whose box is at the origin (50.8).
+// alRailBadge draws the unread count on the rail's Alerts button, whose box is at the origin (50.9).
 func (s *Shell) alRailBadge(gtx layout.Context) {
 	if n := s.alUnread(); n > 0 {
 		alBadgeAt(gtx, s.th, image.Pt(gtx.Dp(24), gtx.Dp(3)), alRailBadge, 12, n)
@@ -888,7 +888,7 @@ func (s *Shell) alLogSections() []kit.Section {
 }
 
 // alLayoutLogHead draws a day's heading: its name in capitals, 11 sp in a line of 16, 16 in and 16 down
-// (50.2, 50.8).
+// (50.2, 50.9).
 func (s *Shell) alLayoutLogHead(gtx layout.Context, name string) layout.Dimensions {
 	th, dp := s.th, gtx.Dp
 	size := image.Pt(gtx.Constraints.Max.X, dp(alLogHead))
@@ -1072,7 +1072,7 @@ func (s *Shell) alLayoutRow(gtx layout.Context, r *alRow, rs kit.RowState, b *al
 	})
 	for _, part := range r.parts {
 		// The dot: 3 across in a space of 6, with 6 at its sides, which is what tradingview.com's "•" takes
-		// (5.67 and 6, 50.8).
+		// (5.67 and 6, 50.9).
 		x += dp(6)
 		dot := dp(3)
 		at := image.Pt(x+(dp(6)-dot)/2, y2+(h2-dot)/2)

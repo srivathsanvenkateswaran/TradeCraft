@@ -16,7 +16,7 @@ import (
 // notification aren't the shell's: the desktop process plays and sends them once for a fire, whatever
 // windows are open, and a page does only when its host doesn't (overview, decision 9).
 //
-// The toast is tradingview.com's (measurements 50.2 and 50.8): a card at the chart's bottom left that says
+// The toast is tradingview.com's (measurements 50.2 and 50.9): a card at the chart's bottom left that says
 // "Alert on" with the symbol as a chip, the alert's message, an "Edit alert" link and the time of the fire in
 // the chart's zone. It stays until it is closed, unless Settings › Alerts hides toasts by themselves. Several
 // lie on each other under a button that counts them (the kit's toastcard.go). A press on the card shows the

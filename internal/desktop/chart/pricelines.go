@@ -40,11 +40,23 @@ type PriceLine struct {
 	// a label is never short.
 	Short bool
 	Align LineAlign // where across the plot the label's box is
-	// Alert draws the line as tradingview.com draws an alert's (measurements 50.8): across the whole plot with a
+	// Alert draws the line as tradingview.com draws an alert's (measurements 50.9): across the whole plot with a
 	// small arrow on the price axis' left edge and no tag there, and its label only while the pointer is on the
 	// line's row or the line is dragged: a box in the middle of the plot, outlined in the line's colour, with a
 	// bin that reports "close", a ring near the plot's right end, and the price as a tag on the axis.
 	Alert bool
+	// Head makes the box TradingView's order and position box (measurements 50.3): Head, the quantity, in a
+	// cell filled in the line's colour, then Label on the chart's background inside an outline of that colour,
+	// 19 high with corners of 4. "" is the one-cell box.
+	Head string
+	// LabelColor is Label's colour in that box, a gain's green or a loss's red; the zero colour is the line's.
+	LabelColor color.NRGBA
+	// Buttons are circles in the line's colour at the box's left, the first nearest to it: TradingView's close
+	// and reverse on a position's line, and confirm and discard on an order's that was dragged.
+	Buttons []LineButton
+	// TagOutline draws the price scale's tag as an outline in the line's colour on the chart's background, as
+	// TradingView's working orders have it.
+	TagOutline bool
 }
 
 // LineAlign is where a price line's box is across the plot: TradingView's "Order and position alignment".
@@ -57,7 +69,9 @@ const (
 )
 
 // PriceLineEvent is what the pointer did to a price line: "drag" at each move that changes the price under it,
-// "drop" when it is let go after a drag, "close" for its ×, and "click" for a click on it or its box. Price is the
+// "drop" when it is let go after a drag, "cancel" when a drag ends without a drop (the pointer was taken away),
+// "close" for its ×, "click" for a click on it or its box, and a button's own Kind for a click on one of its
+// Buttons. Price is the
 // price under the pointer, snapped to the scale's tick, for "drag" and "drop", and the line's for the others.
 type PriceLineEvent struct {
 	Owner, ID string
@@ -78,7 +92,7 @@ const (
 	// for a drawing's line (measurements 30.2, "half the width plus 3 px").
 	priceLineHit = 3.0
 
-	// An alert's line, as tradingview.com's at 1× (measurements 50.8).
+	// An alert's line, as tradingview.com's at 1× (measurements 50.9).
 	alertBoxH      = 20.0 // the label's box, with its 1 px outline
 	alertBoxPad    = 8.0  // between the outline and the text, and between the text and the divider
 	alertBoxBin    = 25.0 // the bin's part, right of the divider
@@ -116,6 +130,7 @@ type lineGrab struct {
 	pane      int
 	draggable bool
 	start     f32.Point
+	button    string  // the Kind of the button that was pressed, for partButton
 	moved     bool    // further than clickSlop: a drag
 	price     float64 // the line's price, and while it is dragged the one under the pointer
 	line      float64 // the line's own price, which "close" and "click" report
@@ -128,6 +143,7 @@ const (
 	partLine linePart = iota
 	partBox
 	partClose
+	partButton
 )
 
 // drawnPriceLine is a price line as a frame drew it, in device pixels at the chart's origin.
@@ -142,7 +158,9 @@ type drawnPriceLine struct {
 	hit             image.Rectangle // where the pointer takes it
 	box, close, tag image.Rectangle // its label's box, the × in it, and its tag on the axis; empty without
 	label, tagText  string
-	alert, hovered  bool // an alert's line, and whether the pointer is on its row or drags it
+	alert, hovered  bool                            // an alert's line, and whether the pointer is on its row or drags it
+	buttons         [maxLineButtons]drawnLineButton // its Buttons that show, nbuttons of them
+	nbuttons        int
 }
 
 // SetPriceLines replaces the price lines of owner ("alerts", "orders") and leaves the other owners'. The owners'
@@ -303,13 +321,19 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			} else if l.Label != "" {
 				m := op.Record(ops)
 				shown := *l
+				// On the line's row: within the box's height of it, anywhere across the plot.
+				half := f.tagRows(0) / 2
+				hy := int(c.hover.Y)
+				onRow := c.hovering && c.linesTakePointer() && hy >= y-half && hy <= y+half && int(c.hover.X) >= plot.Min.X && int(c.hover.X) < plot.Max.X
 				if l.Close && l.CloseOnHover {
-					// On the line's row: within the box's height of it, anywhere across the plot.
-					half := f.tagRows(0) / 2
-					hy := int(c.hover.Y)
-					shown.Close = c.hovering && c.linesTakePointer() && hy >= y-half && hy <= y+half && int(c.hover.X) >= plot.Min.X && int(c.hover.X) < plot.Max.X
+					shown.Close = onRow
 				}
-				d.box, d.close = c.priceLineBox(gtx, f, plot, y, &shown, col)
+				if l.Head != "" {
+					d.box, d.close = c.tradeLineBox(gtx, f, plot, y, &shown, col)
+					c.lineButtons(gtx, f, plot, y, l, col, onRow, &d)
+				} else {
+					d.box, d.close = c.priceLineBox(gtx, f, plot, y, &shown, col)
+				}
 				boxCall = m.Stop()
 				if l.Short {
 					from = max(plot.Min.X, d.box.Min.X)
@@ -389,7 +413,7 @@ func (c *Chart) priceLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	return box, cl
 }
 
-// alertLineBox draws the label of an alert's line l on row y in the middle of plot (measurements 50.8): the plot's
+// alertLineBox draws the label of an alert's line l on row y in the middle of plot (measurements 50.9): the plot's
 // background in a 1 px outline of the line's colour, the label in that colour, a divider and a bin. It returns
 // where the box and the bin's part are.
 func (c *Chart) alertLineBox(gtx layout.Context, f *frame, plot image.Rectangle, y int, l *PriceLine, col color.NRGBA) (box, bin image.Rectangle) {
@@ -479,10 +503,13 @@ func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
 			continue
 		}
 		_, plot, _, _ := lineScale(f, pane)
-		col := c.Theme.Accent
+		col, outline := c.Theme.Accent, false
 		for _, l := range s.lines[d.owner] {
-			if l.ID == d.id && l.Color.A != 0 {
-				col = l.Color
+			if l.ID == d.id {
+				outline = l.TagOutline
+				if l.Color.A != 0 {
+					col = l.Color
+				}
 			}
 		}
 		if d.alert && !d.hovered {
@@ -492,7 +519,11 @@ func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
 		}
 		yDp := float64(d.y-plot.Min.Y) / f.ratio
 		t := op.Offset(image.Pt(0, plot.Min.Y)).Push(gtx.Ops)
-		c.priceTag(gtx, f, yDp, 0, d.tagText, "", col)
+		if outline {
+			c.outlinedPriceTag(gtx, f, yDp, d.tagText, col)
+		} else {
+			c.priceTag(gtx, f, yDp, 0, d.tagText, "", col)
+		}
 		t.Pop()
 		d.tag = f.priceTagBox(yDp, 0, math.Ceil(c.tagTextWidth(gtx, f, d.tagText))).Add(image.Pt(0, plot.Min.Y))
 	}
@@ -517,14 +548,19 @@ func (c *Chart) drawPriceLineTags(gtx layout.Context, f *frame) {
 }
 
 // priceLineAt is the price line under pos, in the chart's local device pixels, as the last frame drew it, and what
-// of it: a ×, then a box, then a line's band, and of each kind the last one drawn there, which is on top.
+// of it: a button or a ×, then a box, then a line's band, and of each kind the last one drawn there, which is on
+// top.
 func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
 	pt := image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))
 	s := &c.plines
-	// Every line's × and box come before any line's band: a box that shows is over the lines near it, and a
-	// press on an alert's bin mustn't take the order's line 3 px under it.
+	// Every line's buttons, × and box come before any line's band: a box that shows is over the lines near it,
+	// and a press on an alert's bin mustn't take the order's line 3 px under it.
 	for i := len(s.drawn) - 1; i >= 0; i-- {
-		if d := &s.drawn[i]; pt.In(d.close) {
+		d := &s.drawn[i]
+		switch {
+		case d.buttonAt(pt) != "":
+			return d, partButton, true
+		case pt.In(d.close):
 			return d, partClose, true
 		}
 	}
@@ -557,6 +593,9 @@ func (c *Chart) priceLinePress(pos f32.Point) bool {
 	}
 	c.plines.grab = lineGrab{on: true, owner: d.owner, id: d.id, part: part, pane: d.pane, draggable: d.draggable,
 		start: pos, price: d.price, line: d.price}
+	if part == partButton {
+		c.plines.grab.button = d.buttonAt(image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y)))))
+	}
 	return true
 }
 
@@ -568,7 +607,7 @@ func (c *Chart) priceLineDrag(pos f32.Point) bool {
 	if !g.on {
 		return false
 	}
-	if g.part == partClose || !g.draggable {
+	if g.part == partClose || g.part == partButton || !g.draggable {
 		return true
 	}
 	r := c.ratio
@@ -607,19 +646,31 @@ func (c *Chart) priceLineRelease(pos f32.Point) bool {
 		return true
 	}
 	d, part, ok := c.priceLineAt(pos)
-	if !ok || d.owner != g.owner || d.id != g.id || (part == partClose) != (g.part == partClose) {
+	if !ok || d.owner != g.owner || d.id != g.id || (part == partClose) != (g.part == partClose) || (part == partButton) != (g.part == partButton) {
 		return true
 	}
 	kind := "click"
-	if part == partClose {
+	switch part {
+	case partClose:
 		kind = "close"
+	case partButton:
+		if kind = d.buttonAt(image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))); kind != g.button {
+			return true
+		}
 	}
 	s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: kind, Price: g.line})
 	return true
 }
 
-// priceLineCancel forgets a press on a line, which then goes back to its price.
-func (c *Chart) priceLineCancel() { c.plines.grab = lineGrab{} }
+// priceLineCancel forgets a press on a line, which then goes back to its price. A drag that was under way
+// reports "cancel", so that what followed its "drag" events can forget it too.
+func (c *Chart) priceLineCancel() {
+	s := &c.plines
+	if g := s.grab; g.on && g.moved {
+		s.events = append(s.events, PriceLineEvent{Owner: g.owner, ID: g.id, Kind: "cancel", Price: g.line})
+	}
+	s.grab = lineGrab{}
+}
 
 // addPriceLineInput gives the lines their cursors over the plots' own: a line that can be dragged, and its box,
 // the up and down arrows; a box that only takes a click, and the ×, the hand.
@@ -644,5 +695,8 @@ func (c *Chart) addPriceLineInput(gtx layout.Context) {
 			area(d.box, pointer.CursorPointer)
 		}
 		area(d.close, pointer.CursorPointer)
+		for i := 0; i < d.nbuttons; i++ {
+			area(d.buttons[i].rect, pointer.CursorPointer)
+		}
 	}
 }

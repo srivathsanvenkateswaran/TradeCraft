@@ -19,7 +19,7 @@ import (
 // a figure or a watchlist has no price of the chart's own and draws none. Settings › Alerts says whether
 // lines show, in which colour, and whether only active alerts have one.
 //
-// A line is tradingview.com's (measurements 50.2 and 50.8): #dbdbdb, dashed 5 on and 6 off, across the plot
+// A line is tradingview.com's (measurements 50.2 and 50.9): #dbdbdb, dashed 5 on and 6 off, across the plot
 // to a small arrow on the price axis, with no tag there. Its label, what the alert says, shows only while the
 // pointer is on the line, in the middle of the plot, with a bin that asks before it deletes the alert.
 //
