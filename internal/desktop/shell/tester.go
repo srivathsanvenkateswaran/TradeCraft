@@ -4,14 +4,15 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/unit"
 
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/desktop/icons"
@@ -22,41 +23,31 @@ import (
 // opened when one is added (overview, decision 3). It shows that chart's report (strategy_run.go); another
 // chart made active shows its own, and each desktop tab has its own panel.
 //
-// Its tabs are TradingView's Strategy Report's (measurements 34.4, from its help page): Metrics, Performance
-// analysis, Trades analysis and List of trades, and after them one of ours, Quant checks. Its head has what
-// that page names: the strategy's menu, its settings button, the range the run covers, Buy & hold and the
-// export. The look, the rows and the head's order weren't measured, as the report needs an account, so every
-// length here is a proposal (P) in the bottom panel's and the dialogs' own sizes.
+// The overview is one page that scrolls, as TradingView's is: the chart in a card with a switch between the
+// equity, the cumulative PnL and the drawdown, four cards with the key numbers, All metrics, which opens a
+// table with a column for all trades, for the long ones and for the short ones, then Performance analysis
+// and Trades analysis. The head's switch shows the list of trades in its place. The head has that switch,
+// the range the run covers, the capital, the settings button and, TradeCraft's own, the strategy's menu,
+// the quant checks, the PTQ check and the export. The page and the list are in testerpage.go.
 
 // testerTabID is the Strategy Tester's tab of the bottom panel.
 const testerTabID = "tester"
 
-// testerTabs is the report's tabs.
-var testerTabs = []string{"Metrics", "Performance analysis", "Trades analysis", "List of trades", "Quant checks"}
+// testerViews is what the head shows: the overview's page, the list of trades and the quant checks.
+var testerViews = []string{"Overview", "List of trades", "Quant checks"}
 
 const (
-	tabMetrics = iota
-	tabPerformance
-	tabTradesAnalysis
-	tabTrades
-	tabQuant
+	viewReport = iota
+	viewTrades
+	viewQuant
 )
 
-// The report's lengths in dp (P).
+// The head's lengths in dp: TradingView's toolbar (measurements 49.13).
 const (
-	testerPad       = 12  // at the body's sides, and between the head's controls
-	testerHeadH     = 44  // the head's row
-	testerTile      = 148 // a metric's tile: its width, and testerTileH high
-	testerTileH     = 62
-	testerNote      = 24  // the line under the tiles that says the costs and the fills
-	testerTradeLine = 28  // (P) a line of the List of trades: a trade's row is its exit's and its entry's
-	testerEquity    = 120 // the equity chart's least height
-	testerValues    = 104 // a column of numbers in the analysis tabs
-	testerBinsW     = 300 // the distribution of returns beside the rows, at most
-	testerBinsFrom  = 640 // the body's least width for it
-	testerBinsLeast = 120 // and its least height
-	testerBinsMax   = 28  // how wide one of its columns is at most
-	testerGear      = 28  // the settings button
+	testerPad   = 12 // (P) between TradeCraft's own controls of the head
+	testerHeadH = 52 // the head's row, with its controls' middle 25 from its top
+	tlHeadMid   = 25
+	tlButton    = 38 // one of its buttons, with corners of 10
 )
 
 // The head's own words.
@@ -65,7 +56,7 @@ const (
 	testerExportName   = "Export"
 	exportTradesRow    = "Export trades (CSV)"
 	buyHoldName        = "Buy & hold"
-	binsTitle          = "P&L distribution, % per trade"
+	tlCapitalName      = "Initial capital"
 	testerRunning      = "Running the strategy…"
 	// (P) TradingView dims its report while it recalculates; its words weren't seen.
 	testerRecalculating = "Recalculating…"
@@ -83,24 +74,42 @@ func init() {
 
 // testerTab is what a shell keeps of its Strategy Tester.
 type testerTab struct {
-	tabs     kit.Tabs
+	view     int // one of testerViews
+	views    [2]kit.Area
+	quant    kit.Button
+	capital  kit.Area
 	strategy kit.Select // the head's menu: the chart's strategy, then the others there are
 	menu     []testerChoice
 	menuFor  string // the strategy the menu was made for, and the saved ones' count
-	settings kit.Button
+	settings kit.Area
 	hold     kit.Checkbox
 	holdSet  bool
 	export   kit.Select
 	ptq      kit.Button
 
-	perf, analysis kit.Table
-	trades         kit.Table
-	rowsFor        *strategyRun // the run the rows below were made of
-	perfRows       []reportRow
-	analysisRows   []reportRow
-	bins           []pnlBin
-	tiles          []metricTile
-	cells          [][2][]string // the list of trades, newest first: each one's exit and entry lines
+	page        kit.ScrollArea // the overview's page
+	curve       int            // which of tlCurves the chart shows
+	curves      tlSegments
+	more        kit.Area // the All metrics button
+	metricsOpen bool
+	perfTab     tlSegments
+	perfBy      tlSegments
+	bySide      bool // Profits and losses by side, not by signal
+	distTab     tlSegments
+	distSides   tlSegments
+	distSide    int // the distribution of all trades, of the long ones or of the short ones
+
+	rowsFor    *strategyRun // the run the rows below were made of
+	cards      []summaryCard
+	metricRows []reportRow
+	bars       [2][]tlBar     // Profits and losses by signal and by side
+	dist       [3]tlDist      // the returns of all trades, of the long ones and of the short ones
+	lines      []tradeLine    // the list of trades, newest first
+	expanded   map[int64]bool // the trades whose orders show, by their entry's time
+	flat       []tradeAt      // the list's rows: a trade's, then its orders while it is expanded
+	list       kit.ScrollArea
+	rowAreas   map[tradeAt]*kit.Area
+	cols       tlListCols // the list's columns as of the last frame
 
 	equity equityChart
 
@@ -111,6 +120,9 @@ type testerTab struct {
 	// a moved replay cut, as of the last frame.
 	recalculating bool
 }
+
+// tradeAt is a row of the list of trades: line's own with order -1, or one of its orders.
+type tradeAt struct{ line, order int }
 
 // testerChoice is a row of the head's menu.
 type testerChoice struct {
@@ -186,7 +198,8 @@ func (s *Shell) toneColor(t tone) color.NRGBA {
 	return s.th.Text
 }
 
-// layoutTester draws the tab's body: the head, the tabs and the selected tab's part of the report.
+// layoutTester draws the tab's body: the head, and under it the report's page, the list of trades or the
+// quant checks, as the head's switch says.
 func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 	t, th := &s.tester, s.th
 	size := gtx.Constraints.Max
@@ -215,46 +228,23 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 		t.strategy.Value = 0
 	}
 	head := dp(testerHeadH)
+	p := tlPen{s, gtx}
+	c := s.tlColors()
+	mid := dp(tlHeadMid)
 	hgtx := gtx
 	hgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, head)}
-	x := dp(testerPad)
-	put := func(w layout.Widget) int {
-		m := op.Record(gtx.Ops)
-		d := w(hgtx)
-		c := m.Stop()
-		at := op.Offset(image.Pt(x, (head-d.Size.Y)/2)).Push(gtx.Ops)
-		c.Add(gtx.Ops)
-		at.Pop()
-		x += d.Size.X + dp(testerPad)
-		return d.Size.X
-	}
-	t.strategy.Size, t.strategy.Tip = kit.Compact, kit.Tip{Name: "Strategy", Side: kit.Above}
-	put(func(gtx layout.Context) layout.Dimensions { return t.strategy.Layout(gtx, th) })
-	t.settings.Kind, t.settings.Icon, t.settings.Size = kit.Ghost, icons.Settings, kit.Compact
-	t.settings.Tip = kit.Tip{Name: testerSettingsName, Side: kit.Above}
-	put(func(gtx layout.Context) layout.Dimensions { return t.settings.Layout(gtx, th) })
-	if span := runSpan(run, s.shown.UTC); span != "" {
-		put(func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, span, kit.Body, th.Muted) })
-	}
-	put(func(gtx layout.Context) layout.Dimensions { return t.hold.Layout(gtx, th) })
 	t.recalculating = run != nil && !run.key.sameReport(st.want)
-	if t.recalculating {
-		put(func(gtx layout.Context) layout.Dimensions {
-			return th.Label(gtx, testerRecalculating, kit.Body, th.Muted)
-		})
-	}
-	// At the right: the export, and the PTQ check when the binary has PTQ.
-	right := size.X - dp(testerPad)
+
+	// At the right, TradeCraft's own: the export, the PTQ check when the binary has PTQ, and the quant checks.
+	right := size.X - dp(tlSide)
 	putRight := func(w layout.Widget) {
 		m := op.Record(gtx.Ops)
 		d := w(hgtx)
-		c := m.Stop()
+		call := m.Stop()
 		right -= d.Size.X
-		if right >= x {
-			at := op.Offset(image.Pt(right, (head-d.Size.Y)/2)).Push(gtx.Ops)
-			c.Add(gtx.Ops)
-			at.Pop()
-		}
+		at := op.Offset(image.Pt(right, mid-d.Size.Y/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		at.Pop()
 		right -= dp(testerPad)
 	}
 	if s.hasFiles() {
@@ -267,18 +257,93 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 		t.ptq.Disabled = run == nil || run.Result == nil
 		putRight(func(gtx layout.Context) layout.Dimensions { return t.ptq.Layout(gtx, th) })
 	}
+	t.quant.Kind, t.quant.Label, t.quant.On = kit.Segment, testerViews[viewQuant], t.view == viewQuant
+	putRight(func(gtx layout.Context) layout.Dimensions { return t.quant.Layout(gtx, th) })
 
-	// The tabs.
-	t.tabs.Labels = testerTabs
-	tgtx := gtx
-	tgtx.Constraints = layout.Exact(image.Pt(max(0, size.X-2*dp(testerPad)), size.Y))
-	at := op.Offset(image.Pt(dp(testerPad), head)).Push(gtx.Ops)
-	tabsH := t.tabs.Layout(tgtx, th).Size.Y
+	// At the left, as TradingView's toolbar has them: the switch between the overview and the list of trades,
+	// two tabs of 28 with an icon each on a track of 65 by 34.
+	x := dp(tlSide)
+	track := image.Rect(x, mid-dp(tlSegH)/2, x+dp(65), mid+dp(tlSegH)/2)
+	kit.Fill(gtx, track, dp(8), c.track)
+	for i, ic := range [...]*icons.Icon{icons.TypeLine, icons.Watchlist} {
+		a := &t.views[i]
+		a.Label, a.On = testerViews[i], t.view == i
+		a.Tip = kit.Tip{Name: testerViews[i], Side: kit.Above}
+		r := image.Rect(0, 0, dp(tlSegTab), dp(tlSegTab)).Add(image.Pt(track.Min.X+dp(tlSegPad)+i*dp(tlSegTab+tlSegPad), track.Min.Y+dp(tlSegPad)))
+		col := th.Text
+		if a.On {
+			kit.Fill(gtx, r, dp(5), th.Bg)
+			col = th.Strong
+		} else if a.Hovered() {
+			col = th.Strong
+		}
+		p.icon(ic, r.Min.X+dp(5), r.Min.Y+dp(5), 18, col)
+		p.area(a, r, 5)
+	}
+	x = track.Max.X + dp(6)
+	// The range the run covers, after a calendar, and the capital it started with, which opens the settings.
+	// Where the head is too narrow for them they are left out, the range first.
+	span := runSpan(run, s.shown.UTC)
+	capital := ""
+	if run != nil {
+		capital = tlCompact(backtest.Num(backtest.Prop(backtest.Settings(run.Strategy), "initialCapital")))
+	}
+	t.strategy.Size, t.strategy.Tip = kit.Compact, kit.Tip{Name: "Strategy", Side: kit.Above}
+	m := op.Record(gtx.Ops)
+	sd := t.strategy.Layout(hgtx, th)
+	menu := m.Stop()
+	rest := dp(6) + 1 + dp(6) + dp(tlButton) + dp(6) + sd.Size.X + dp(testerPad)
+	spanW, capitalW := 0, 0
+	if capital != "" {
+		capitalW = dp(10) + p.width(capital, 14, font.Normal) + dp(10)
+		if x+dp(4)+capitalW+rest > right {
+			capitalW = 0
+		}
+	}
+	if span != "" {
+		spanW = dp(42) + p.width(span, 14, font.Normal) + dp(10)
+		if x+spanW+dp(4)+capitalW+rest > right {
+			spanW = 0
+		}
+	}
+	if spanW > 0 {
+		p.icon(icons.Calendar, x+dp(10)+dp(4), mid-dp(10), 20, th.Text)
+		p.text(x+dp(42), mid-dp(9), span, 14, font.Normal, 18, th.Text, false)
+		x += spanW + dp(4)
+	}
+	if capitalW > 0 {
+		r := image.Rect(x, mid-dp(tlButton)/2, x+capitalW, mid+dp(tlButton)/2)
+		t.capital.Label, t.capital.Tip = tlCapitalName, kit.Tip{Name: tlCapitalName, Side: kit.Above}
+		if t.capital.Hovered() {
+			kit.Fill(gtx, r, dp(10), th.Hover)
+		}
+		p.text(x+dp(10), mid-dp(9), capital, 14, font.Normal, 18, th.Text, false)
+		p.area(&t.capital, r, 10)
+		x += capitalW
+	}
+	// A line, then the settings.
+	x += dp(6)
+	kit.Fill(gtx, image.Rect(x, mid-dp(14), x+max(1, dp(1)), mid+dp(14)), 0, th.Border)
+	x += max(1, dp(1)) + dp(6)
+	gear := image.Rect(x, mid-dp(tlButton)/2, x+dp(tlButton), mid+dp(tlButton)/2)
+	t.settings.Label, t.settings.Tip = testerSettingsName, kit.Tip{Name: testerSettingsName, Side: kit.Above}
+	if t.settings.Hovered() {
+		kit.Fill(gtx, gear, dp(10), th.Hover)
+	}
+	p.icon(icons.Settings, gear.Min.X+dp(9), gear.Min.Y+dp(9), 20, th.Text)
+	p.area(&t.settings, gear, 10)
+	x = gear.Max.X + dp(6)
+	// TradeCraft's own: the strategy's menu, and the cue of a run in flight where there is room for it.
+	at := op.Offset(image.Pt(x, mid-sd.Size.Y/2)).Push(gtx.Ops)
+	menu.Add(gtx.Ops)
 	at.Pop()
+	x += sd.Size.X + dp(testerPad)
+	if t.recalculating && x+p.width(testerRecalculating, 14, font.Normal)+dp(testerPad) <= right {
+		p.text(x, mid-dp(9), testerRecalculating, 14, font.Normal, 18, th.Muted, false)
+	}
 
 	// The body.
-	top := head + tabsH
-	body := image.Rect(0, top, size.X, size.Y)
+	body := image.Rect(0, head, size.X, size.Y)
 	if body.Dy() <= 0 {
 		return layout.Dimensions{Size: size}
 	}
@@ -287,7 +352,7 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 	bgtx := gtx
 	bgtx.Constraints = layout.Exact(body.Size())
 	switch {
-	case t.tabs.Selected == tabQuant:
+	case t.view == viewQuant:
 		s.layoutQuantTab(bgtx, run)
 	case run == nil:
 		s.testerMessage(bgtx, testerRunning, th.Muted)
@@ -295,15 +360,10 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 		s.testerMessage(bgtx, run.Err.Error(), th.Down)
 	default:
 		s.testerRows(run)
-		switch t.tabs.Selected {
-		case tabMetrics:
-			s.layoutMetrics(bgtx, run)
-		case tabPerformance:
-			s.layoutReportRows(bgtx, &t.perf, t.perfRows, 0)
-		case tabTradesAnalysis:
-			s.layoutTradesAnalysis(bgtx)
-		case tabTrades:
+		if t.view == viewTrades {
 			s.layoutTrades(bgtx)
+		} else {
+			s.layoutReport(bgtx, run)
 		}
 		// The old report dimmed while it waits for other settings or another strategy; not for a replay's
 		// step, which would have it blink at each one.
@@ -317,13 +377,25 @@ func (s *Shell) layoutTester(gtx layout.Context) layout.Dimensions {
 // testerEvents does what the head's controls were asked since the last frame.
 func (s *Shell) testerEvents(gtx layout.Context, uid *string) {
 	t := &s.tester
+	for i := range t.views {
+		if t.views[i].Clicked(gtx) {
+			t.view = i
+		}
+	}
+	if t.quant.Clicked(gtx) {
+		if t.view == viewQuant {
+			t.view = viewReport
+		} else {
+			t.view = viewQuant
+		}
+	}
 	if t.strategy.Changed(gtx) {
 		if k := t.strategy.Value; k > 0 && k < len(t.menu) && t.menu[k].strat != nil {
 			s.addStrategy(t.menu[k].name, t.menu[k].strat)
 		}
 		t.strategy.Value = 0
 	}
-	if t.settings.Clicked(gtx) && uid != nil {
+	if (t.settings.Clicked(gtx) || t.capital.Clicked(gtx)) && uid != nil {
 		s.openStrategyDialog(s.slot, *uid)
 	}
 	if t.hold.Changed(gtx) {
@@ -336,36 +408,86 @@ func (s *Shell) testerEvents(gtx layout.Context, uid *string) {
 	if t.ptq.Clicked(gtx) && uid != nil {
 		s.checkWithPTQ(*uid)
 	}
-	if i, ok := t.trades.Clicked(gtx); ok {
-		if run := s.slot.strat.run; run != nil && run.Result != nil {
-			s.showTrade(len(listedTrades(run.Result)) - 1 - i)
+}
+
+// tlCompact is an amount as TradingView's toolbar writes the capital: "100 K", "1.5 M", "950".
+func tlCompact(v float64) string {
+	switch a := math.Abs(v); {
+	case a >= 1e6:
+		return backtest.NumString(backtest.Round(v/1e6, 2)) + " M"
+	case a >= 1e3:
+		return backtest.NumString(backtest.Round(v/1e3, 2)) + " K"
+	}
+	return backtest.NumString(backtest.Round(v, 2))
+}
+
+// tradeClicked does what a click on row i of the list of trades asks: a trade's row shows or hides its orders
+// and shows its entry's bar on the chart, an order's row shows that order's bar.
+func (s *Shell) tradeClicked(i int) {
+	t := &s.tester
+	if i < 0 || i >= len(t.flat) {
+		return
+	}
+	at := t.flat[i]
+	l := &t.lines[at.line]
+	if at.order >= 0 {
+		s.chart.GoToNearest(l.Orders[at.order].Time)
+		s.cfg.Wake()
+		return
+	}
+	if t.expanded == nil {
+		t.expanded = map[int64]bool{}
+	}
+	if key := l.Trade.EntryTime; t.expanded[key] {
+		delete(t.expanded, key)
+	} else {
+		t.expanded[key] = true
+	}
+	t.flatten()
+	s.showTrade(l.N - 1)
+}
+
+// flatten makes the list's rows of its trades and of the orders of those that are expanded.
+func (t *testerTab) flatten() {
+	t.flat = t.flat[:0]
+	for i := range t.lines {
+		t.flat = append(t.flat, tradeAt{i, -1})
+		if t.expanded[t.lines[i].Trade.EntryTime] {
+			for k := range t.lines[i].Orders {
+				t.flat = append(t.flat, tradeAt{i, k})
+			}
 		}
 	}
 }
 
-// testerRows makes the tabs' rows of run, once for each run.
+// testerRows makes the report's rows of run, once for each run.
 func (s *Shell) testerRows(run *strategyRun) {
 	t := &s.tester
 	if t.rowsFor == run {
 		return
 	}
 	t.rowsFor = run
-	t.tiles, t.perfRows, t.analysisRows = metricTiles(run), performanceRows(run), tradesAnalysisRows(run)
-	t.bins = pnlBins(run.Result.Trades)
+	t.cards, t.metricRows = summaryCards(run), metricRows(run)
+	t.bars = [2][]tlBar{tlBreakdown(run.Result, false), tlBreakdown(run.Result, true)}
+	for i, side := range [...]string{"", "long", "short"} {
+		t.dist[i] = tlDistribution(sideOf(run.Result.Trades, side))
+	}
+	t.rowAreas = nil
 	list := listedTrades(run.Result)
 	n := len(list)
-	t.cells = make([][2][]string, n)
-	for i := range t.cells { // newest first
+	t.lines = make([]tradeLine, n)
+	for i := range t.lines { // newest first
 		k := n - 1 - i
-		t.cells[i] = tradeCells(list[k], k+1, run.Tf, s.shown.UTC)
+		t.lines[i] = tradeRow(list[k], k+1, run.Result.Open != nil && k == n-1, run.Tf, s.shown.UTC)
 	}
+	t.flatten()
 }
 
-// openSignal is the signal of an open trade's exit line, as TradingView's list has it.
+// openSignal is an open trade's exit signal in the export.
 const openSignal = "Open"
 
-// listedTrades is the List of trades' trades, oldest first: the closed ones, then the open one, if there is
-// one, with its exit line's signal saying it is open.
+// listedTrades is the list's trades, oldest first: the closed ones, then the open one, if there is one, with
+// its exit's signal saying it is open.
 func listedTrades(r *backtest.Result) []backtest.Trade {
 	if r == nil {
 		return nil
@@ -390,190 +512,20 @@ func (s *Shell) testerMessage(gtx layout.Context, text string, col color.NRGBA) 
 	c.Add(gtx.Ops)
 }
 
-// layoutMetrics draws the Metrics tab: the key numbers in tiles, the line that says the run's costs and
-// fills, and the equity chart in what is left.
-func (s *Shell) layoutMetrics(gtx layout.Context, run *strategyRun) {
-	t, th := &s.tester, s.th
-	size := gtx.Constraints.Max
-	dp := gtx.Dp
-	pad, tile, tileH := dp(testerPad), dp(testerTile), dp(testerTileH)
-	// As many tiles in a row as fit; with room for one row only when the panel is low.
-	perRow := max(1, (size.X-2*pad)/tile)
-	rows := (len(t.tiles) + perRow - 1) / perRow
-	if rows*tileH+dp(testerNote)+dp(testerEquity) > size.Y {
-		rows = min(rows, max(1, (size.Y-dp(testerNote)-dp(testerEquity))/tileH))
-	}
-	for i, m := range t.tiles {
-		if i/perRow >= rows {
-			break
-		}
-		at := op.Offset(image.Pt(pad+(i%perRow)*tile, 6+(i/perRow)*tileH)).Push(gtx.Ops)
-		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: image.Pt(tile-pad, tileH)}
-		y := th.Label(lgtx, m.Label, kit.Small, th.Muted).Size.Y + dp(2)
-		v := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		y += th.Label(lgtx, m.Value, kit.Large, s.toneColor(m.Tone)).Size.Y
-		v.Pop()
-		if m.Sub != "" {
-			sub := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-			th.Label(lgtx, m.Sub, kit.Small, th.Muted)
-			sub.Pop()
-		}
-		at.Pop()
-	}
-	y := 6 + rows*tileH
-	note := run.Result.Stats.FeesAndSlippage
-	if f := run.Result.Stats.Fills; f != "" {
-		note += " · " + f
-	}
-	note = strconv.Itoa(len(run.Bars)) + " bars · " + note
-	if run.Note != "" {
-		note += " · " + run.Note
-	}
-	ngtx := gtx
-	ngtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*pad), dp(testerNote))}
-	nat := op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
-	th.Label(ngtx, note, kit.Small, th.Muted)
-	nat.Pop()
-	y += dp(testerNote)
-	if size.Y-y < dp(40) {
-		return
-	}
-	t.equity.show(s, run, t.hold.Value)
-	egtx := gtx
-	egtx.Constraints = layout.Exact(image.Pt(size.X, size.Y-y))
-	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
-	defer clip.Rect{Max: egtx.Constraints.Max}.Push(gtx.Ops).Pop()
-	t.equity.Layout(egtx)
-}
-
-// layoutReportRows draws rows as a table from y down: a name and a number for all trades, for the long ones
-// and for the short ones.
-func (s *Shell) layoutReportRows(gtx layout.Context, tb *kit.Table, rows []reportRow, y int) {
-	th := s.th
-	if len(tb.Cols) == 0 {
-		tb.Cols = []kit.Col{{Title: ""}, {Title: "All", Width: testerValues, Right: true}, {Title: "Long", Width: testerValues, Right: true}, {Title: "Short", Width: testerValues, Right: true}}
-		tb.Header, tb.SortBy = true, -1
-	}
-	tb.Selected = -1
-	size := gtx.Constraints.Max
-	if size.Y <= y {
-		return
-	}
-	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Exact(image.Pt(size.X, size.Y-y))
-	tb.Layout(gtx, th, len(rows), func(gtx layout.Context, row, col int, _ kit.RowState) layout.Dimensions {
-		r := rows[row]
-		if col == 0 {
-			return th.Label(gtx, r.Label, kit.Body, th.Text)
-		}
-		v := [...]string{r.All, r.Long, r.Short}[col-1]
-		return th.Label(gtx, v, kit.Body, s.toneColor(textTone(v)))
-	})
-}
-
-// layoutTradesAnalysis draws the Trades analysis tab: the rows, and at their right, where the panel is wide
-// enough for both, the distribution of the trades' returns as columns, losses in the down colour and gains
-// in the up colour.
-func (s *Shell) layoutTradesAnalysis(gtx layout.Context) {
-	t, th := &s.tester, s.th
-	dp := gtx.Dp
-	size := gtx.Constraints.Max
-	pad := dp(testerPad)
-	wide := 0
-	if len(t.bins) > 0 && size.X >= dp(testerBinsFrom) && size.Y >= dp(testerBinsLeast) {
-		wide = min(dp(testerBinsW), size.X*2/5)
-	}
-	tgtx := gtx
-	tgtx.Constraints = layout.Exact(image.Pt(size.X-wide, size.Y))
-	s.layoutReportRows(tgtx, &t.analysis, t.analysisRows, 0)
-	if wide == 0 {
-		return
-	}
-	defer op.Offset(image.Pt(size.X-wide, 0)).Push(gtx.Ops).Pop()
+// textAt writes text in the middle of a row h high at y: from x on, or up to x when right is set.
+func (s *Shell) textAt(gtx layout.Context, x, y, h int, text string, st kit.TextStyle, col color.NRGBA, right bool) layout.Dimensions {
 	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(wide-2*pad, size.Y)}
-	at := op.Offset(image.Pt(pad, dp(6))).Push(gtx.Ops)
-	title := th.Label(lgtx, binsTitle, kit.Small, th.Muted).Size.Y
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, h)}
+	m := op.Record(gtx.Ops)
+	d := s.th.Label(lgtx, text, st, col)
+	c := m.Stop()
+	if right {
+		x -= d.Size.X
+	}
+	at := op.Offset(image.Pt(x, y+(h-d.Size.Y)/2)).Push(gtx.Ops)
+	c.Add(gtx.Ops)
 	at.Pop()
-	top := dp(6) + title + dp(6)
-	height := size.Y - top - dp(24)
-	if height < dp(20) {
-		return
-	}
-	most := 0
-	for _, b := range t.bins {
-		most = max(most, b.Count)
-	}
-	w := min(dp(testerBinsMax), max(2, (wide-2*pad)/len(t.bins)))
-	every := max(1, (dp(40)+w-1)/w) // a label under every column that has the room
-	for i, b := range t.bins {
-		col := th.Up
-		if b.To <= 0 {
-			col = th.Down
-		}
-		if b.Count > 0 {
-			h := max(1, height*b.Count/max(most, 1))
-			kit.Fill(gtx, image.Rect(pad+i*w+1, top+height-h, pad+(i+1)*w-1, top+height), 0, col)
-		}
-		if i%every == 0 {
-			lat := op.Offset(image.Pt(pad+i*w, top+height+dp(4))).Push(gtx.Ops)
-			th.Label(lgtx, backtest.NumString(b.From), kit.Tiny, th.Muted)
-			lat.Pop()
-		}
-	}
-	kit.Fill(gtx, image.Rect(pad, top+height, pad+len(t.bins)*w, top+height+1), 0, th.Border)
-}
-
-// layoutTrades draws the List of trades: a row for each trade, the newest first, with its exit on a line over
-// its entry, as TradingView's.
-func (s *Shell) layoutTrades(gtx layout.Context) {
-	t, th := &s.tester, s.th
-	if len(t.trades.Cols) == 0 {
-		widths := []int{76, 96, 144, 0, 100, 96, 108, 56}
-		for i, title := range tradeColumns {
-			t.trades.Cols = append(t.trades.Cols, kit.Col{Title: title, Width: unit.Dp(widths[i]), Right: i >= 4})
-		}
-		t.trades.Header, t.trades.SortBy, t.trades.RowHeight = true, -1, 2*testerTradeLine+1
-	}
-	t.trades.Selected = -1
-	t.trades.Layout(gtx, th, len(t.cells), func(gtx layout.Context, row, col int, _ kit.RowState) layout.Dimensions {
-		lines := &t.cells[row]
-		c := th.Text
-		if col == 6 {
-			c = s.toneColor(textTone(lines[0][6]))
-		}
-		height := gtx.Constraints.Max.Y
-		// Each line in the middle of its half of the row, or a value for the whole trade in the middle of both,
-		// and in a column of numbers each line at the right.
-		var calls [2]op.CallOp
-		var dims [2]layout.Dimensions
-		width := 0
-		for k := range lines {
-			rec := op.Record(gtx.Ops)
-			dims[k] = th.Label(gtx, lines[k][col], kit.Body, c)
-			calls[k] = rec.Stop()
-			width = max(width, dims[k].Size.X)
-		}
-		right := t.trades.Cols[col].Right
-		for k := range lines {
-			y := k*height/2 + (height/2-dims[k].Size.Y)/2
-			if lines[1][col] == "" {
-				if k == 1 {
-					break
-				}
-				y = (height - dims[k].Size.Y) / 2
-			}
-			x := 0
-			if right {
-				x = width - dims[k].Size.X
-			}
-			at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-			calls[k].Add(gtx.Ops)
-			at.Pop()
-		}
-		return layout.Dimensions{Size: image.Pt(width, height)}
-	})
+	return d
 }
 
 // showTrade shows trade i's entry bar on the chart the shell works on.

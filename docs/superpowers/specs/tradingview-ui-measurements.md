@@ -4163,7 +4163,7 @@ The rest of paper trading wasn't seen (49.1).
 6. **Signals in the trade list** (49.3, fixed in 49.12): "Reverse" where TradingView names the order (RsiLE, RsiSE).
 7. **The alert dialog's starting expiry and names** (49.5): Open-ended where TradingView starts 30 days on; "Only Once" and "Every Time" where it has "Once only" and "Every time" with a line each; two expiry choices where it has six; no email or schedule among the notifications, and Play sound before Webhook URL. *Changed since: the dialog has TradingView's layout, start, names, six expiry choices and order (49.11); email and the schedule stay out.*
 8. **The Data Window's words and order** (49.2): the study heads, Bollinger's Upper first, "Signal" for "Signal line", no Vol and Last day change rows, "D" for "1D"; the legends and the Indicators dialog's names. *Changed since: all of these are TradingView's now (49.9, 49.10); VWAP has no band rows.*
-9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade).
+9. **The Strategy Tester's layout** (49.3): tabs where TradingView has one page with four cards and All metrics; other card sizes, metric names (Total PnL, Win rate, Average holding time) and list columns (Status, Size, the open trade). *Changed since: the overview and the list were read again and the desktop has their lengths, names and order (49.13); the analyses the engine doesn't compute are left out.*
 10. **The financials' layout** (49.4): years newest first in rows of 32, where TradingView has oldest first with TTM, rows of 56 and the year's change under each figure.
 11. Seen in passing: the details pane's key stats for BTCUSDT write Market cap "915458629452", Fully diluted value and 24h volume as whole numbers, where amounts elsewhere are "11.49 K".
 
@@ -4284,6 +4284,79 @@ Every trade from the 2020 split on agrees to the cent, shorts and the open one i
 Paper trading (`internal/paper`, and `web/js/panels.js` in the browser version) was read for the same mistake and hasn't it: each fill pays its commission on its own quantity × price, a short's cover included.
 
 Still open from 49.7: the report's layout (item 9), which is a later change. The history (item 3) was fixed beside this one, after the rerun: TradeCraft's sources gave 2007 on for it.
+
+### 49.13 The Strategy Tester's overview and list of trades (2026-12-19, 12:05–12:45 UTC, tradingview.com, Basic plan, dark theme)
+
+Item 9 of 49.7. The same Chrome profile as 49, headless at 1440 × 900 and, for the long page, up to 1440 × 3600; every request to TradingView other than GET was stopped and nothing was saved. The chart was NASDAQ:AAPL 1D with the built-in "RSI strategy", first on its defaults (100,000 USD, 100 % of equity: 214 trades and 174 margin calls), then with Quantity 1 (73 closed trades and an open short), then with an order size of 0 for the empty state. The panel was maximized: it is at 56–1090 × 38–, 1,034 wide. **CSS** is `getBoundingClientRect` and `getComputedStyle`; **px** a screenshot's pixel. Lengths are from the panel's left edge and, down the page, from the top of the part named. The light theme wasn't read.
+
+TradingView's tester has no tabs. Its toolbar has a switch of two icons between the overview and the list of trades; the strategy's name is in the panel's own tab ("RSI str" with a menu).
+
+**The toolbar** (CSS)
+
+| Part | tradingview.com |
+|---|---|
+| The row | 52 high under the panel's top line; its controls' middle 25 from its top; the page scrolls under it |
+| The switch | at 20: a track 65 × 34, #222222, corners 8, 3 inside and 3 between; two tabs 28 × 28, corners 5, an icon of 18 each; the picked one #000000 with a white icon, the other's icon #b8b8b8 |
+| The range | 6 after it: 38 high, corners 10, an icon in a box of 28 at 10, "Dec 12, 1980 — Dec 18, 2026" 14/18 #b8b8b8 at 42, a chevron of 18 4 after it, 10 at the right. It opens a menu; "Custom date range" is an upgrade (49.3) |
+| The capital | 4 after it, the same: an icon, "100 K" 14/18 and "USD" 11/14, a chevron. It opens the Properties |
+| Detalization | 4 after it: "Default detalization" |
+| The line and the buttons | 6, a line 1 × 28 #303030, 6, then two buttons 38 × 38 with corners of 10 and icons in boxes of 28: the settings, and an alert on the strategy |
+
+**The overview** (CSS; the page has 20 at its sides and 14 above its first card)
+
+| Part | tradingview.com |
+|---|---|
+| A card, everywhere on the page | a line of 1 in #222222, corners 12, no fill |
+| The chart's card | 994 × 557. At 19, 13: a switch Equity, Cumulative PnL, Drawdown; at the right "$" and "%" and a button of 34 for an advanced mode. The chart at 21, 59: 862 × 436 with a scale of 90 at its right and a time scale of 46 under it. Its legend is "Equity 99,896.68" and "Margin calls 174" at 13/18. The equity is green above the initial capital and red under it |
+| A switch of words | the track 34 high, #222222, corners 8, 3 inside and 3 between; a tab 28 high, corners 5, its word 14/18 in weight 500 with 12 at its sides; the picked one #464646 with white text (px), the others #b8b8b8. The switches at a card's right have tabs of one width, the widest's |
+| The four cards | 12 under the chart's card, 12 apart, each a quarter of the room (239.5 × 90 here). The name at 17, 25: 14/18 #b8b8b8. The figures at 17, 45: 16/24 in weight 500, the second 8 after the first; "USD" 11/16 after an amount |
+| Their contents | Total PnL "−103.32 USD −0.10%" in #f7525f (a gain in #22ab94); Max drawdown "150.24 USD 0.15%"; Profitable trades "56.16% 41/73"; Profit factor "0.659"; the last three in #b8b8b8 |
+| All metrics | 8 under the cards: a button as wide as the page, 34 high, corners 8; "All metrics" 14/18 and a chevron of 18, 4 after it, in the middle. Open, its fill is #222222 and its text white, the chevron up |
+| The metrics | 8 under the button, a card: "Metrics" 16/24 in weight 600 at 21, 22 and "Add metric" at the right; the titles All, Long, Short 13/16 #8c8c8c in a row 41 high from 59; rows of 42, each with a line of 1 in #222222 under it, the name 14/18 at 21 and the figures 14/18 at the right of columns 214 wide (23.3 % of the table less 32, the room of a menu at each row's end), 12 from each column's edge; 21 under the last row |
+| Its rows | Total PnL, Net profit, Max drawdown, Win rate, Profit factor, Total trades, Commission, Annualized return (CAGR), Average holding time ("494D 19h"), Average win, Average loss. Total PnL, Net profit and Max drawdown are per cents here; Long and Short are empty for Total PnL, Max drawdown and CAGR |
+| A section | 32 under what is before it: a heading 20/24 in weight 600, a line of words 16/24 #8c8c8c 28 under the heading's top, the card 64 under it |
+| Performance analysis | The card's switches at 19, 17: Breakdown, Periodical, Benchmarking, Margin usage, Growth and decline, and at the right By signals, By side. Breakdown: "Profits and losses" 16/24 in weight 600 at 21, 68; rows of 36 from 109, the first ("All signals" or "Both sides", 14 in weight 500) with 9 and a line after it, then one for each signal (RsiLE, RsiSE) or side (Longs, Shorts) at 13. The bars start at 201 and end 12 before the widest amount, which ends at the card's right less 21; 8 high, corners 4 at their outer ends |
+| A bar | the losses to the left of zero in #991f29 and the gains to the right in #004d40, 2 apart, on one scale on which the first row's fills the room; the part next to zero as long as the net result is brighter, #f23645 or #089981. The amount at the right has its sign and is 13/18, in weight 600 on the first row. The first row's amount is Total PnL: the open trade is in its signal's row |
+| Trades analysis | 416 high. Switches: Distribution, Streaks, Time patterns, Excursions, and at the right All, Long, Short. Distribution: "Returns distribution" at 21, 68; the columns at 21, 109 in a box of 592 × 260; at the right a block 296 wide, 64 after the columns |
+| The columns | 28 of them, 16 wide and 20 apart from 2, corners 2 at the top, fourteen each side of zero: losses #cc2f3c, gains #06806b, the outermost loss #f7525f. One is 10 % wide for returns within ±140 % and 200 % for returns to −2,500 %. They are 216 high at most, from a line 228 down the box; dotted lines (1 on, 3 off) at each count, with the count 11/14 at the box's right: 0 to 20 in fives, 0 to 150 in fifties. The returns 11/14 under every fifth column's edge, at 236. Dashed lines (6 on, 4 off, 2 wide) at the average loss (#f77c80) and the average profit (#42bda8). The legend at 269, in the middle: Loss, Profit, Average loss, Average profit at 12/16 #8c8c8c, the two averages after them in weight 600 |
+| The ring | 180 across and 18 wide, 121 down the card, in the block's middle: winners #06806b from the top clockwise, then breakevens #fb8c00, then losers #cc2f3c. In it "Win rate" 14/18 in weight 500 at 69 and the rate 18/24 in weight 600 #22ab94 at 87. Under it from 325, 26 apart: a dot of 8, Winning, Losing, Breakevens 14/18 at 16, "41 trades" ending at 220 and "56.16%" at the block's right |
+| No trades | in place of the page and of the list: an icon, a line 18/24 in weight 600 and, 12 under it, two lines 16/24 at most 600 wide, all in the panel's middle |
+
+**The list of trades** (CSS, px)
+
+| Part | tradingview.com |
+|---|---|
+| The titles | a row 49 high from 28 to 28 before the panel's right edge, with a line under it: Trade number, Status, Entry date, Exit date, Size, Total PnL, "Total PnL, %", 14/16 #707070; the column the list is sorted by in #b8b8b8, weight 500, with an arrow. They start at 0, 134, 220 and 334 from the row's left; the last three end 284, 160 and 36 before its right, where a button picks the columns |
+| A trade | 62 high with a line of 1 under it. A chevron of 18 in a button of 28 at 1, 6; the number 14/20 at 30, 10; 5 after it an arrow of 18, up and #1e53e5 for a long, down and #f77c80 for a short. The dates 14/20 at 10. The size 14/20 ending at the column's right at 10 with the entry's value at 32. The PnL 14/20 in weight 600 and its per cent in 400, #22ab94 or #f7525f. "USD" 10 after amounts |
+| The status | at 10, 20 high, corners 4, 6 at its sides: WIN, LOSS or OPEN, 11 in weight 600, capitals 0.55 apart. Win #22ab94 on rgba(34, 171, 103, 0.2); Loss #f7525f on rgba(242, 54, 69, 0.2); Open #b8b8b8 on rgba(184, 184, 184, 0.2) |
+| The open trade | the newest row: OPEN, "—" for its exit in #707070, its PnL as of the last close; one order |
+| Under the pointer | the row on #222222 (px), 8 wider at each side, with round corners |
+| A click on the chevron | the trade's orders in a box under its row, and #131313 (px) behind both. The box: the row's width, a line of 1 in #303030, corners 12, #000000 inside. Titles 48 high, 14/16 #707070: Side at 20, Date at 220, Signal at 396, Quantity at 540, and ending at 860, 988 and 1,132 Price, Size and Realized PnL: the table is 1,152 wide whatever the box and scrolls sideways. Orders 36 high, 14/20, the newest first, a line between them from 20 to 20; a button that shows the order on the chart beside Side. 12 under the last order, and 8 under the box: 204 for a trade with two orders, 168 with one |
+| An order | "Sell, Jun 2, RsiSE, −1, 307.46, 307.46 USD": the quantity is under zero for a sale. The order that closes the trade has its PnL in the last column |
+
+**What TradeCraft does** (`internal/desktop/shell/testerpage.go`, golden scenes `shell-tester-report*` and `shell-tester-trades`). The lengths, sizes, weights, colours, names and orders above, in the dark theme. Where it differs, and why:
+
+| Part | TradeCraft |
+|---|---|
+| The toolbar | the switch, the range (words, not a menu: the run covers the bars the chart has), the capital ("100 K", which opens the settings), the line and the settings. No detalization, no alert on a strategy. After them, its own: the strategy's menu (the bottom panel's tab is "Strategy Tester"), "Recalculating…", and at the right Quant checks, Check with PTQ and Export. In a narrow panel the range goes first, then the capital. The icons are TradeCraft's, drawn 20 large |
+| The chart's card | the three curves. Buy & hold, a checkbox, where "$ %" are; no per cent mode and no advanced mode. The chart is TradeCraft's area chart with its own scale, 482 high in all, in the accent colour and not green over red; its legend has the curve's value alone, as TradingView's, without the chart's change from the bar before; no margin calls |
+| The cards | no currency after an amount: a strategy has no account currency. Profit factor has two decimals, and is a dash for a run, or a side, without a losing trade: there is nothing to divide by. Under 160 a card, two in a row (P) |
+| Max drawdown | the card's amount is the deepest fall of the equity from a peak before it, and its per cent is that fall over the peak it fell from, so the two are of one fall; the metrics' row is the same per cent. Whether TradingView's two figures are of one fall wasn't settled: 150.24 USD and 0.15 % agree with one fall from near 100,000, and so do 203,024.63 USD and 99.99 %, but neither run had a larger relative fall from a lower peak to tell them apart. Its signs are kept: the card writes the per cent without one ("0.15%") and the metrics with a minus, in red ("−100.0%"). The engine's `maxDrawdownPct`, the largest fall in per cent, is the row "Largest relative drawdown" |
+| Per cents | two decimals everywhere ("56.16%", "-0.10%", "75.00%"), as TradingView's cards, rows and ring; its Max drawdown and CAGR rows alone have one ("−100.0%", "−16.1%"), which TradeCraft doesn't copy |
+| Breakevens | a trade with a PnL of zero is neither a winner nor a loser, as in TradingView's ring ("Breakevens 3 trades"): Losing trades, Average loss, the losing streak and the bars in losing trades are of PnL under zero, worked out from the trades because the engine's `avgLossPct` has the breakevens among the losers; "Breakeven trades" is a row. In the columns they are at the foot of the first one right of zero in the ring's orange (P: a TradingView column with one wasn't seen) |
+| Amounts | a minus sign is "-", as everywhere in TradeCraft, not "−" |
+| The metrics | TradingView's rows without Commission, which the engine doesn't sum; Open PnL after Net profit; then the engine's other numbers (gross profit and loss, average and largest trades, the largest relative drawdown, buy & hold, Sharpe, Sortino, time in market, the counts of winners, losers and breakevens, the streaks, the bars held). No "Add metric" and no menu on a row. A side without trades has a dash for Net profit |
+| Performance analysis | Breakdown only, by signals or by side: periodical results, benchmarking, margin and run-ups aren't computed. No arrows before Longs and Shorts. A row that traded nothing reads "0.00". An entry without a name is "Unnamed" |
+| Trades analysis | Distribution only. A column is the smallest of 1, 2, 5 and their tens that puts the furthest return within fourteen; the counts go up in the smallest such step that needs at most four |
+| The words under a heading | TradeCraft's own |
+| Under the page | a line with the run's bars, costs and fills, 12 under the last card; 20 under it (P) |
+| No trades | two lines of TradeCraft's own words, no icon |
+| The list | no sorting and no choice of columns, so "Total PnL, %" ends at the row's right in a panel under 1,016 wide, where the last three columns are also 104 and 110 apart (P). On an intraday interval the dates have the time of day ("Sep 23, 2025 18:00") and Exit date is 150 after Entry date (P); the year is always written. The whole row is the button, not the chevron alone: a click also shows the trade on the chart. A click on an order shows its bar; it has no button of its own |
+| The orders | in a box under 1,152 wide the columns are fitted to it instead of scrolling: Date under Entry date, the last three 104 apart at the right (P) |
+| Under the pointer | a tab's word turns white, All metrics gets its open fill, an order's row #222222 (P: not read) |
+| The light theme | the theme's own colours (P) |
+
+Money, as 49.12 has it: Total PnL is `stats.totalPnl` (net profit and the open PnL), Net profit and every count and average are of the closed trades, the open trade is in the list, in the breakdown and in the export. `internal/backtest` wasn't changed.
 
 ## 50. Beside TradingView: alerts and paper trading (2026-12-17, 12:22–12:43 UTC, tradingview.com, Basic plan, dark theme)
 

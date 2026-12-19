@@ -28,7 +28,7 @@ Check each row on macOS and on Windows. Where a row says "macOS only" or "Window
 | `⌥⇧B` and `⌥⇧S` (Alt+Shift+B, Alt+Shift+S) place limit orders at the last price; `⇧T` opens the ticket | [ ] | [ ] |
 | Two tabs on two layouts: one in bar replay with a practice trade in Replay Trading, the other live with its orders' lines on the chart. Switching between them keeps each account to its tab | [ ] | [ ] |
 | **Strategies** | | |
-| A strategy from the Indicators dialog's Strategies runs on the chart; the Strategy Tester shows Metrics, the trade analyses, the list of trades and Quant checks; Export as CSV saves a file that opens in a spreadsheet | [ ] | [ ] |
+| A strategy from the Indicators dialog's Strategies runs on the chart; the Strategy Tester shows its overview (the chart, the four cards, All metrics, Performance analysis and Trades analysis), the list of trades with each trade's orders, and Quant checks; Export as CSV saves a file that opens in a spreadsheet | [ ] | [ ] |
 | **Pages and panels** | | |
 | Each page in a tab of its own: the stock screener, the ETF screener, the crypto pairs screener, the stock and crypto heatmaps, News Flow and a symbol's financials. Quit and start again: the tabs come back as they were | [ ] | [ ] |
 | The rail's Screeners and Calendars open over the right half of the window; Split puts them beside the chart; Collapse and Close do what they say | [ ] | [ ] |
