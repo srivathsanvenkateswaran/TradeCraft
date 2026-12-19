@@ -326,7 +326,7 @@ func TestTheAccountSummary(t *testing.T) {
 	}
 	ts.openBottom(tradingTab)
 	ts.w.Frame()
-	if _, ok := ts.w.Find("100,050.00"); !ok {
+	if _, ok := ts.w.Find("100,050.00 USD"); !ok {
 		t.Error("the panel doesn't show the balance 100,050.00")
 	}
 }
@@ -339,7 +339,7 @@ func TestThePositionsTab(t *testing.T) {
 	ts.openBottom(tradingTab)
 	ts.w.Frame()
 	p := &ts.tradingOf().panel
-	if got := colTitles(p.positions.Cols); !slices.Equal(got, []string{"Symbol", "Side", "Qty", "Avg Fill Price", "Last Price", "Unrealized P&L", ""}) {
+	if got := colTitles(p.positions.Cols); !slices.Equal(got, []string{"Symbol", "Side", "Qty", "Avg Fill Price", "Last Price", "Unrealized P&L", "Leverage", "Margin", ""}) {
 		t.Fatalf("the columns are %q", got)
 	}
 	rows := ts.positionRows()
@@ -461,8 +461,8 @@ func TestResetAsksFirst(t *testing.T) {
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "reset 25000" {
 		t.Fatalf("the dialog's button asked %q", calls)
 	}
-	if a := ts.account(); a.Cash != 25000 || len(a.Positions) != 0 || d.dialog.IsOpen(&ts.host) {
-		t.Errorf("after the reset the account has %v in cash and %d positions; the dialog open %v", a.Cash, len(a.Positions), d.dialog.IsOpen(&ts.host))
+	if a := ts.account(); a.Balance != 25000 || len(a.Positions) != 0 || d.dialog.IsOpen(&ts.host) {
+		t.Errorf("after the reset the account has %v in its balance and %d positions; the dialog open %v", a.Balance, len(a.Positions), d.dialog.IsOpen(&ts.host))
 	}
 	// A refusal (a paired browser's reset) is said, and the dialog stays.
 	ts.openResetDialog()

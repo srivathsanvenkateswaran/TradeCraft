@@ -308,14 +308,14 @@ func TestAnOlderAccountDoesntReplaceANewer(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
 	newer, older := *paper.Fresh(0), *paper.Fresh(0)
-	newer.Cash, older.Cash = 90_000, 95_000
+	newer.Balance, older.Balance = 90_000, 95_000
 	ts.setAccount(withRev(newer, 7))
 	ts.setAccount(withRev(older, 6))
-	if c := ts.account().Cash; c != 90_000 {
+	if c := ts.account().Balance; c != 90_000 {
 		t.Errorf("the account of revision 6 replaced that of 7: cash %v", c)
 	}
 	ts.setAccount(withRev(older, 8))
-	if c := ts.account().Cash; c != 95_000 {
+	if c := ts.account().Balance; c != 95_000 {
 		t.Errorf("the account of revision 8 didn't replace that of 7: cash %v", c)
 	}
 }
@@ -413,12 +413,12 @@ func TestAnAccountWithoutARevisionDoesntReplaceOneWith(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
 	newer := *paper.Fresh(0)
-	newer.Cash = 90_000
+	newer.Balance = 90_000
 	ts.setAccount(withRev(newer, 3))
 	plain := *paper.Fresh(0)
-	plain.Cash = 80_000
+	plain.Balance = 80_000
 	ts.setAccount(plain)
-	if c := ts.account().Cash; c != 90_000 {
+	if c := ts.account().Balance; c != 90_000 {
 		t.Errorf("an account without a revision replaced one of revision 3: cash %v", c)
 	}
 }

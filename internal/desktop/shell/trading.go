@@ -46,6 +46,13 @@ const (
 	tradeSide    = 8
 )
 
+// pmBooksLast is how long a bid and ask are used after they came, two of their refreshes; pmBookNear how far
+// their middle may be from the last price, as a part of it.
+const (
+	pmBooksLast = 2 * tradingQuoteEvery
+	pmBookNear  = 0.01
+)
+
 // tradingQuoteEvery is how often the panel asks for the prices of the positions that no chart shows (P: the
 // watchlist's own pace).
 const tradingQuoteEvery = 5 * time.Second
@@ -79,6 +86,12 @@ type tradingState struct {
 	quotes   map[string]float64
 	quotesAt time.Time
 	quoting  bool
+	// books is the bid and ask of the positions' and the ticket's symbols where a source quotes them,
+	// asked for as quotes is; booksAt and booking as quotesAt and quoting.
+	books    map[string]paper.Price
+	booksAt  time.Time
+	booking  bool
+	booksGot time.Time // when the last answer came: books older than pmBooksLast are left unused
 
 	panel  tradingPanel
 	ticket orderTicket
@@ -293,23 +306,31 @@ func (s *Shell) tradingPrice(symbol string) (float64, bool) {
 	return p, ok && p > 0
 }
 
-// accountSums is the account's summary (decision 12): the balance is the starting balance and everything
-// realized, fees taken off; the equity adds what the open positions gain or lose at their last prices.
-type accountSums struct{ Balance, Equity, Realized, Unrealized float64 }
+// accountSums is the account's summary (decision 12, measurements 50.3): the balance is the starting balance
+// and everything realized, fees taken off; the equity adds what the open positions gain or lose at their
+// marks; the account margin is what they hold and the available funds the equity less it. All are in the
+// account's currency, US dollars; Other is what can't be, for want of a rate, by currency.
+type accountSums struct {
+	Balance, Equity, Realized, Unrealized, Margin, Available float64
+	Currency                                                 string
+	Other                                                    map[string]float64
+}
 
-// sumsOf is a's summary at the prices price gives; a position without one counts at its average price.
-func sumsOf(a *paper.Account, price func(string) (float64, bool)) accountSums {
-	var sum accountSums
-	sum.Equity = a.Equity(price)
-	for sym, p := range a.Positions {
-		if px, ok := price(sym); ok {
-			sum.Unrealized += round8(p.Qty * (px - p.Avg))
-		}
-	}
-	sum.Balance = sum.Equity - sum.Unrealized
-	sum.Realized = sum.Balance - a.Initial
+// pmMarkFunc is the price a position of qty in a symbol is valued at, and whether there is one.
+type pmMarkFunc func(symbol string, qty float64) (float64, bool)
+
+// pmLastMark is price as a pmMarkFunc: every position at the last price.
+func pmLastMark(price func(string) (float64, bool)) pmMarkFunc {
+	return func(sym string, _ float64) (float64, bool) { return price(sym) }
+}
+
+// sumsOf is a's summary at the marks mark gives; a position without one counts at its average price.
+func sumsOf(a *paper.Account, mark pmMarkFunc) accountSums {
+	sm := a.Summary(mark)
+	sum := accountSums{Balance: sm.Balance, Equity: sm.Equity, Realized: sm.Realized, Unrealized: sm.Unrealized,
+		Margin: sm.Margin, Available: sm.Available, Currency: sm.Currency, Other: sm.Other}
 	// What float arithmetic leaves of a round number.
-	for _, v := range []*float64{&sum.Balance, &sum.Equity, &sum.Realized, &sum.Unrealized} {
+	for _, v := range []*float64{&sum.Balance, &sum.Equity, &sum.Realized, &sum.Unrealized, &sum.Margin, &sum.Available} {
 		*v = round8(*v)
 	}
 	return sum
@@ -318,19 +339,52 @@ func sumsOf(a *paper.Account, price func(string) (float64, bool)) accountSums {
 // accountSummary is the live account's summary.
 func (s *Shell) accountSummary() accountSums {
 	a := s.account()
-	return sumsOf(&a, s.tradingPrice)
+	return sumsOf(&a, s.pmMark)
 }
 
-// positionRow is a row of the Positions tab.
+// pmQuote is symbol's price as the shell knows it: its last price, with the bid and ask that a source
+// quoted last.
+func (s *Shell) pmQuote(symbol string) (paper.Price, bool) {
+	last, ok := s.tradingPrice(symbol)
+	px := paper.Price{Last: last}
+	// A book is used while it is fresh, and while it is near the last price: one from before a fast move,
+	// or of another market than the chart's, would value the position at a price that is gone.
+	st := s.tradingOf()
+	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.booksGot) < pmBooksLast &&
+		(!ok || math.Abs((b.Bid+b.Ask)/2-last) <= pmBookNear*last) {
+		px.Bid, px.Ask = b.Bid, b.Ask
+		if !ok {
+			px.Last, ok = (b.Bid+b.Ask)/2, true
+		}
+	}
+	return px, ok
+}
+
+// pmMark is what the live account values a position of qty in symbol at: a long at the bid and a short
+// at the ask where a source quotes them, else the last price, as TradingView values them.
+func (s *Shell) pmMark(symbol string, qty float64) (float64, bool) {
+	px, ok := s.pmQuote(symbol)
+	if !ok {
+		return 0, false
+	}
+	m, _ := px.Mark(qty)
+	return m, m > 0
+}
+
+// positionRow is a row of the Positions tab. PnL is in the account's currency when Converted, else in
+// Currency, the symbol's.
 type positionRow struct {
-	Symbol, Side string // "Long" or "Short"
-	Qty, Avg     float64
-	Last, PnL    float64
-	HasLast      bool
+	Symbol, Side     string // "Long" or "Short"
+	Qty, Avg         float64
+	Last, PnL        float64
+	HasLast          bool
+	Currency         string
+	Converted        bool
+	Leverage, Margin float64
 }
 
-// positionRowsOf is a's positions in the order of their symbols, the chart's symbol first.
-func positionRowsOf(a *paper.Account, first string, price func(string) (float64, bool)) []positionRow {
+// positionRowsOf is a's positions in the order of their symbols, the chart's symbol first, each at its mark.
+func positionRowsOf(a *paper.Account, first string, mark pmMarkFunc) []positionRow {
 	var rows []positionRow
 	for sym, p := range a.Positions {
 		if p.Qty == 0 {
@@ -340,8 +394,18 @@ func positionRowsOf(a *paper.Account, first string, price func(string) (float64,
 		if p.Qty < 0 {
 			r.Side = "Short"
 		}
-		if px, ok := price(sym); ok {
-			r.Last, r.HasLast, r.PnL = px, true, round8(p.Qty*(px-p.Avg))
+		px, ok := mark(sym, p.Qty)
+		if !ok {
+			px = p.Avg
+		}
+		v := a.ValueOf(sym, px)
+		r.Currency, r.Converted, r.Leverage, r.Margin = v.Currency, v.OK, v.Leverage, round8(v.Margin)
+		if ok {
+			r.Last, r.HasLast = px, true
+			r.PnL = round8(v.PnLQuote)
+			if v.OK {
+				r.PnL = round8(v.PnL)
+			}
 		}
 		rows = append(rows, r)
 	}
@@ -360,7 +424,7 @@ func positionRowsOf(a *paper.Account, first string, price func(string) (float64,
 // positionRows is the Positions tab's rows.
 func (s *Shell) positionRows() []positionRow {
 	a := s.account()
-	return positionRowsOf(&a, s.cur().shown.Symbol, s.tradingPrice)
+	return positionRowsOf(&a, s.cur().shown.Symbol, s.pmMark)
 }
 
 // orderRowsOf is a's working orders, newest first.
@@ -394,6 +458,20 @@ func historyRowsOf(a *paper.Account) []historyRow {
 		notes := []string{}
 		if x.Note != "" {
 			notes = append(notes, x.Note)
+		}
+		switch x.PriceKind {
+		case "ask", "bid":
+			notes = append(notes, "at the "+x.PriceKind)
+		case "last":
+			notes = append(notes, "at the last price")
+		}
+		switch {
+		case x.Currency != "" && x.Currency != paper.Unknown && x.Rate > 0:
+			notes = append(notes, x.Currency+" at "+strconv.FormatFloat(x.Rate, 'f', 6, 64))
+		case x.Currency == paper.Unknown:
+			notes = append(notes, "in the symbol's currency")
+		case x.Currency != "":
+			notes = append(notes, "no "+x.Currency+" rate: in "+x.Currency)
 		}
 		if x.Delayed() {
 			notes = append(notes, "delayed")
@@ -436,6 +514,29 @@ func amount(v float64) string {
 	return out
 }
 
+// pmInCurrency is an amount with its currency's code after it: "−18.94 USD". An unknown currency is said in
+// words.
+func pmInCurrency(v float64, currency string) string {
+	if currency == paper.Unknown {
+		return gain(v) + " (symbol's currency)"
+	}
+	return gain(v) + " " + currency
+}
+
+// pmCurrencyOf is a's currency; an account without one is in dollars.
+func pmCurrencyOf(a *paper.Account) string {
+	if a.Currency == "" {
+		return paper.AccountCurrency
+	}
+	return a.Currency
+}
+
+// pmMoneyOf is an amount of a's with its currency's code: "100,000.00 USD".
+func pmMoneyOf(a *paper.Account, v float64) string { return amount(v) + " " + pmCurrencyOf(a) }
+
+// pmGainOf is a gain or loss of a's with its currency's code: "−18.94 USD".
+func pmGainOf(a *paper.Account, v float64) string { return pmInCurrency(v, pmCurrencyOf(a)) }
+
 // gain is money with a plus before a gain.
 func gain(v float64) string {
 	if v > 0 && amount(v) != "0.00" {
@@ -473,6 +574,18 @@ func (s *Shell) priceText(symbol string, px float64) string {
 // and not edited.
 func (s *Shell) priceLabel(symbol string, px float64) string {
 	return grouped(s.priceText(symbol, px))
+}
+
+// pmBookLabel is a price of symbol beside its bid and ask in q, as priceLabel writes it but in as many
+// decimals as the quote has, so that a spread finer than the chart's steps doesn't read as 0.
+func (s *Shell) pmBookLabel(symbol string, px float64, q paper.Price) string {
+	n := s.symbolDecimals(symbol, px)
+	for _, v := range []float64{q.Bid, q.Ask} {
+		if _, frac, ok := strings.Cut(strconv.FormatFloat(v, 'f', -1, 64), "."); ok {
+			n = max(n, min(len(frac), 8))
+		}
+	}
+	return grouped(fmtNum(px, n))
 }
 
 // grouped is a number's text with its thousands apart.
@@ -546,6 +659,7 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 	st.shows.Store(st.ticket.open || s.bottomOpen() == tradingTab || s.bottomOpen() == replayTab)
 	s.replayTradingFrame()
 	s.tradingQuotes(gtx)
+	s.pmBooks(gtx)
 	s.orderLinesFrame()
 	s.buySellFrame()
 	s.executionMarksFrame()
@@ -594,6 +708,56 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 					st.quotes[sym] = v.Price
 				}
 			}
+		}
+	})
+}
+
+// pmBooks asks for the bid and ask of the live positions' symbols and of the open ticket's, where the
+// binary's Data quotes spreads (Spreads), while the Trading panel or the ticket shows and the tab isn't
+// hidden: TradingView fills a buy at the ask and a sell at the bid, and values a long at the bid and a short
+// at the ask (measurements 50.1). A symbol that no source quotes has none, and its last price is used.
+func (s *Shell) pmBooks(gtx layout.Context) {
+	st := s.tradingOf()
+	sp, ok := s.cfg.Data.(Spreads)
+	if !ok || s.Hidden() || !(s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay) {
+		return
+	}
+	var syms []string
+	for sym, p := range st.acct.Positions {
+		if p.Qty != 0 {
+			syms = append(syms, sym)
+		}
+	}
+	if st.ticket.open && !st.ticket.replay && st.ticket.symbol != "" {
+		syms = append(syms, st.ticket.symbol)
+	}
+	if len(syms) == 0 {
+		return
+	}
+	slices.Sort(syms)
+	syms = slices.Compact(syms)
+	due := st.booksAt.Add(tradingQuoteEvery)
+	if st.booking || (!st.booksAt.IsZero() && gtx.Now.Before(due)) {
+		if !st.booking {
+			gtx.Execute(op.InvalidateCmd{At: due})
+		}
+		return
+	}
+	st.booking, st.booksAt = true, gtx.Now
+	s.askTrading(func(ctx context.Context) func(*Shell) {
+		got := map[string]paper.Price{}
+		for _, sym := range syms {
+			c, cancel := context.WithTimeout(ctx, loadTimeout)
+			r, err := sp.Spread(c, sym)
+			cancel()
+			if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && q.Quoted() {
+				got[sym] = q
+			}
+		}
+		return func(s *Shell) {
+			st := s.tradingOf()
+			st.booking = false
+			st.books, st.booksGot = got, s.cfg.Now()
 		}
 	})
 }

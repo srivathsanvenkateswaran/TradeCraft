@@ -109,8 +109,16 @@ func (s *Shell) replayAccount() *paper.Account {
 			rt.acct = &a
 		}
 	}
+	// The practice account counts each symbol in its own currency at 1x, but a futures contract at its
+	// multiplier, as the live account does: one ES contract isn't its price.
+	rt.acct.Market = pmReplayTerms
 	rt.rev++
 	return rt.acct
+}
+
+// pmReplayTerms is the replay account's terms: the symbol's point value, in the account's own money at 1x.
+func pmReplayTerms(symbol string) paper.Terms {
+	return paper.Terms{PointValue: paper.TermsOf(symbol).PointValue}
 }
 
 // replayBarOf is the last bar sl's chart shows in the replay, with its values so far while it forms.

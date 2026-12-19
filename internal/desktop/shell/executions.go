@@ -115,7 +115,7 @@ func (s *Shell) executionMarks(sl *slot) []chart.TradeMark {
 	sym := sl.shown.Symbol
 	var marks []chart.TradeMark
 	for _, x := range a.History {
-		if x.Symbol != sym || x.Time <= 0 || math.IsNaN(x.Price) {
+		if x.Symbol != sym || x.Time <= 0 || math.IsNaN(x.Price) || x.Cancelled { // a cancelled order isn't a fill
 			continue
 		}
 		m := chart.TradeMark{Time: x.Time / 1000, Price: x.Price, Up: x.Side == paper.Buy, Color: s.th.Down}

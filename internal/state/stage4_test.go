@@ -107,7 +107,7 @@ func TestPaperOf(t *testing.T) {
 	if err != nil || a == nil {
 		t.Fatalf("%v, %v", a, err)
 	}
-	if a.Cash != 98000.5 || a.Positions["NASDAQ:AAPL"].Qty != 10 || a.Extra["x-unknown"] == nil {
+	if p := a.Positions["NASDAQ:AAPL"]; a.Balance != 98000.5+p.Qty*p.Avg || a.Positions["NASDAQ:AAPL"].Qty != 10 || a.Extra["x-unknown"] == nil {
 		t.Errorf("%+v", a)
 	}
 	if _, err := PaperOf(parse(t, `{"paper":{"cash":"x"}}`)); err == nil {

@@ -80,6 +80,9 @@ func (t *Trading) ask(ctx context.Context, method, path string, body any) (paper
 		r.Body = b
 	}
 	err := t.c.do(ctx, r, &a)
+	// The server's engine trades each symbol on its terms (paper.TermsOf): its currency and leverage, which
+	// the JSON keeps only for a position's symbol. The page counts an order's figures with the same.
+	a.Market = paper.TermsOf
 	return a, err
 }
 

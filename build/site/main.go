@@ -9,9 +9,10 @@
 // TradeCraft from source. Run it from the repository's root.
 //
 // The page offers only what the release has: a system whose package isn't among the release's files gets
-// no button and no rows. It says how to run the Docker image and the systemd unit only when the
-// repository has build/release/docker/compose.yaml and build/release/server/tradecraft-server.service,
-// and shows that compose file as it is.
+// no button and no rows. It says how to run the Docker image and the systemd unit only when there is a
+// release, whose archives and image they come from, and the repository has
+// build/release/docker/compose.yaml and build/release/server/tradecraft-server.service, and shows that
+// compose file as it is.
 package main
 
 import (
@@ -187,6 +188,7 @@ type Link struct{ Label, Name, URL, Size string }
 // Choice is the download the hero offers a system's visitor, with the others of that system beside it.
 type Choice struct {
 	OS, Arch string
+	Words    string // the architecture in words: Apple silicon and Intel
 	Button   string // Download for macOS
 	File     Link
 	Meta     string // Version 0.1.0 · Apple silicon and Intel · .dmg · 42.1 MB
@@ -199,6 +201,14 @@ type Choice struct {
 // them to the server when the release has one for their system.
 type Missing struct {
 	OS, System string
+	Server     bool // the release has a server archive for the system
+}
+
+// Platform is a system's card among the ways to install: its packages by architecture, or none when the
+// release has no desktop package for it.
+type Platform struct {
+	OS, System string
+	Choices    []Choice
 	Server     bool // the release has a server archive for the system
 }
 
@@ -220,7 +230,8 @@ type View struct {
 	ReleaseURL  string
 	Choices     []Choice
 	Missing     []Missing
-	Systems     string // "macOS, Windows and Linux": the systems with a desktop package
+	Platforms   []Platform // macOS, Windows and Linux, in that order; empty without a release
+	Systems     string     // "macOS, Windows and Linux": the systems with a desktop package
 	Groups      []Group
 	HasServer   bool
 	Sums        *Link
@@ -270,7 +281,7 @@ func (r *Release) choices() []Choice {
 		if !ok {
 			return
 		}
-		c := Choice{OS: os, Arch: arch, Button: "Download for " + systems[os], File: r.link(a, ""), Note: note, Needs: needs,
+		c := Choice{OS: os, Arch: arch, Words: archWords[arch], Button: "Download for " + systems[os], File: r.link(a, ""), Note: note, Needs: needs,
 			Meta: "Version " + r.Version + " · " + archWords[arch] + " · ." + first + " · " + human(a.Size)}
 		for _, kind := range others {
 			if b, ok := r.find("tradecraft", os, arch, kind); ok {
@@ -370,16 +381,19 @@ func view(r *Release, x Extras) View {
 	v.Choices, v.Groups = r.choices(), r.groups()
 	var have []string
 	for _, os := range []string{"macos", "windows", "linux"} {
-		offered := false
+		p := Platform{OS: os, System: systems[os]}
 		for _, c := range v.Choices {
-			offered = offered || c.OS == os
+			if c.OS == os {
+				p.Choices = append(p.Choices, c)
+			}
 		}
-		if offered {
+		p.Server = slices.ContainsFunc(r.Assets, func(a SiteAsset) bool { return a.App == "tradecraft-server" && a.OS == os })
+		if len(p.Choices) > 0 {
 			have = append(have, systems[os])
 		} else {
-			server := slices.ContainsFunc(r.Assets, func(a SiteAsset) bool { return a.App == "tradecraft-server" && a.OS == os })
-			v.Missing = append(v.Missing, Missing{OS: os, System: systems[os], Server: server})
+			v.Missing = append(v.Missing, Missing{OS: os, System: systems[os], Server: p.Server})
 		}
+		v.Platforms = append(v.Platforms, p)
 	}
 	v.Systems = list(have)
 	for _, c := range v.Choices {

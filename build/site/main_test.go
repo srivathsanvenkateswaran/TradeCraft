@@ -74,6 +74,8 @@ var (
 	openTag  = regexp.MustCompile(`<([a-z][a-z0-9]*)\b([^>]*)>`)
 	attrRE   = regexp.MustCompile(`\b(src|href|srcset|action|poster|data)="([^"]*)"`)
 	noticeRE = regexp.MustCompile(`(?s)<p id="notice">(.*?)</p>`)
+	// The one question that names it, and its answer.
+	affiliationRE = regexp.MustCompile(`(?s)<details id="faq-affiliation">\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>`)
 )
 
 const downloads = "https://github.com/srivathsanvenkateswaran/TradeCraft/releases/download/"
@@ -94,6 +96,9 @@ func downloadLinks(page string) []string {
 func section(t *testing.T, page, id string) string {
 	t.Helper()
 	_, rest, ok := strings.Cut(page, `<section id="`+id+`"`)
+	if !ok {
+		_, rest, ok = strings.Cut(page, `<section class="hero" id="`+id+`"`)
+	}
 	if !ok {
 		t.Fatalf("the page has no section %q", id)
 	}
@@ -360,15 +365,27 @@ func built(t *testing.T) map[string][]byte {
 	return files
 }
 
-// The name is in NOTICE's sentences in the footer and nowhere else, in what is written and in what is
-// deployed, and the only pictures are the app's own, which MANIFEST lists, and the logo.
+// The name is in NOTICE's sentences in the footer, and in the one question that asks whether TradeCraft is
+// affiliated with it, whose answer is "No." and the same sentences, whole. It is nowhere else, in what is
+// written and in what is deployed, and the only pictures are the app's own, which MANIFEST lists, and the logo.
 func TestNoTradingViewBranding(t *testing.T) {
 	name := regexp.MustCompile(`(?i)trading\s*view`)
 	for variant, page := range pages(t) {
-		rest := noticeRE.ReplaceAllString(page, "")
-		if rest == page {
+		notice := noticeRE.FindStringSubmatch(page)
+		if notice == nil {
 			t.Fatalf("%s: no notice to leave out", variant)
 		}
+		asked := affiliationRE.FindStringSubmatch(page)
+		if asked == nil {
+			t.Fatalf("%s: no question about the affiliation", variant)
+		}
+		if got, want := text(asked[2]), "No. "+text(notice[1]); got != want {
+			t.Errorf("%s: the answer is %q, want %q", variant, got, want)
+		}
+		if got := text(asked[1]); !strings.HasPrefix(got, "Is it affiliated with ") {
+			t.Errorf("%s: the question is %q", variant, got)
+		}
+		rest := affiliationRE.ReplaceAllString(noticeRE.ReplaceAllString(page, ""), "")
 		if at := name.FindStringIndex(rest); at != nil {
 			t.Errorf("%s: the page names it outside the footer's notice: …%s…", variant, rest[max(0, at[0]-60):min(len(rest), at[1]+60)])
 		}
@@ -384,7 +401,7 @@ func TestNoTradingViewBranding(t *testing.T) {
 		}
 	}
 	if len(want) != 5+5 {
-		t.Errorf("the page names %d of MANIFEST's pictures, want the four it shows and the one a link's preview shows", len(want)-5)
+		t.Errorf("the page names %d of MANIFEST's pictures, want the four it shows (the app in both themes, the four charts, the browser's) and the one a link's preview shows", len(want)-5)
 	}
 	for path, raw := range files {
 		if !slices.Contains(want, path) {
@@ -415,7 +432,7 @@ func TestNoTradingViewBranding(t *testing.T) {
 			return err
 		}
 		if strings.HasSuffix(path, ".tmpl") {
-			raw = []byte(noticeRE.ReplaceAllString(string(raw), ""))
+			raw = []byte(affiliationRE.ReplaceAllString(noticeRE.ReplaceAllString(string(raw), ""), ""))
 		}
 		if name.Match(raw) {
 			t.Errorf("%s names it", path)
@@ -635,6 +652,8 @@ func writeRelease(t *testing.T, js string) string {
 // A picture below the first screen is fetched when the visitor gets near it. Until it has arrived its frame
 // has the picture's size, from the width and height in the page, and the app's dark backdrop, so the visitor
 // sees a window that is filling in and never an empty box that jumps open. The first picture isn't put off.
+// The page shows the app in both of its themes: the light one is the second picture of the first frame, which
+// a switch without a script shows, and its backdrop is the light app's.
 func TestAPictureThatLoadsLateHasItsSizeAndBackdrop(t *testing.T) {
 	css, err := os.ReadFile(filepath.Join(siteDir, "style.css"))
 	if err != nil {
@@ -645,6 +664,14 @@ func TestAPictureThatLoadsLateHasItsSizeAndBackdrop(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?s)(\.shot img,\s*\.browser img|\.browser img,\s*\.shot img)\s*\{[^}]*height:\s*auto;`).Match(css) {
 		t.Error("style.css doesn't keep a picture's proportions")
+	}
+	if !regexp.MustCompile(`(?s)\.app-light\s*\{[^}]*background:\s*#fff;`).Match(css) {
+		t.Error("style.css gives .app-light no light backdrop")
+	}
+	for _, want := range []string{"#theme-light:checked ~ .dark", "#theme-light:checked ~ .light", ".themes input:focus-visible + label"} {
+		if !bytes.Contains(css, []byte(want)) {
+			t.Errorf("style.css lacks the theme switch's rule %q", want)
+		}
 	}
 	figure := regexp.MustCompile(`(?s)<figure class="([^"]*)">(.*?)</figure>`)
 	img := regexp.MustCompile(`<img\b([^>]*)>`)
@@ -662,65 +689,185 @@ func TestAPictureThatLoadsLateHasItsSizeAndBackdrop(t *testing.T) {
 					continue
 				}
 				late++
-				if !slices.Contains(strings.Fields(f[1]), "app-dark") {
-					t.Errorf("%s: the frame %q of a picture that loads late has no backdrop", name, f[1])
+				light := strings.Contains(m[1], "-light.png")
+				if !light && !strings.Contains(m[1], "-dark.png") && !strings.Contains(m[1], `src="img/web.png"`) {
+					t.Errorf("%s: <img%s> is neither a dark picture nor a light one", name, m[1])
 				}
-				if !strings.Contains(m[1], "-dark.png") && !strings.Contains(m[1], `src="img/web.png"`) {
-					t.Errorf("%s: <img%s> has the dark backdrop and isn't a dark picture", name, m[1])
+				if backdrop := map[bool]string{false: "app-dark", true: "app-light"}[light]; !slices.Contains(strings.Fields(f[1]), backdrop) {
+					t.Errorf("%s: the frame %q of a picture that loads late has no backdrop %s", name, f[1], backdrop)
 				}
 			}
 		}
-		if n := len(img.FindAllString(page, -1)); first != 1 || late != 2 || n != 3 {
-			t.Errorf("%s: %d pictures, %d at once and %d late in their frames; want 3, 1 and 2", name, n, first, late)
+		if n := len(img.FindAllString(page, -1)); first != 1 || late != 3 || n != 4 {
+			t.Errorf("%s: %d pictures, %d at once and %d late in their frames; want 4, 1 and 3", name, n, first, late)
+		}
+		for _, want := range []string{`src="img/app-dark.png"`, `src="img/app-light.png"`, `<input type="radio" name="theme" id="theme-dark" checked><label for="theme-dark">`,
+			`<input type="radio" name="theme" id="theme-light"><label for="theme-light">`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: the page lacks %s", name, want)
+			}
 		}
 	}
 }
 
-// What the page says is in the download is in the desktop window today. The README's Limits list what the
-// window lacks next to the browser version it serves: alerts, the strategy tester, the screener, the heatmap
-// and paper trading. Those cards say where they are, each in one line of the class "where", which is the
-// line to take out when the window gets the feature. The title and the headline promise none of them.
-func TestTheCopyClaimsWhatTheDownloadDoes(t *testing.T) {
-	later := regexp.MustCompile(`(?i)alerts?|paper trad|strategy tester|screener|heatmap`)
+// What the page says the app does is what the README says works: the window has had alerts, the strategy
+// tester, the screener, the heatmaps and paper trading since stage 4, so no card sends the reader to the
+// browser version for them any more. The page still says that the desktop app is a preview and links the
+// README's limits, says that alerts wait while the computer sleeps and that no real order is placed, and
+// promises no live stock prices.
+func TestTheCopyClaimsWhatTheAppDoes(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join(repoRoot, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The README's own figures and section names, which the cards repeat.
+	for _, want := range []string{"| 15 chart types |", "| 89 built-in indicators, no cap per chart |", "| Drawing toolbar, 17 tools", "| Up to 16 charts at once |",
+		"### Alerts", "### Paper trading", "### Strategies and the Strategy Tester", "### Screener and heatmaps", "### News, calendars, events and financials",
+		"## Limits", "- No broker connection. Paper trading only, on purpose.", "**Check for updates**"} {
+		if !bytes.Contains(readme, []byte(want)) {
+			t.Errorf("the README no longer has %q, which the page's copy rests on", want)
+		}
+	}
 	card := regexp.MustCompile(`(?s)<li>(.*?)</li>`)
 	for name, page := range pages(t) {
-		for _, head := range []string{"title", "h1"} {
-			m := regexp.MustCompile(`(?s)<` + head + `>(.*?)</` + head + `>`).FindStringSubmatch(page)
-			if m == nil || later.MatchString(m[1]) {
-				t.Errorf("%s: the <%s> is %q, which promises what the desktop window hasn't got", name, head, m)
+		features := section(t, page, "features")
+		if strings.Contains(features, `class="where"`) {
+			t.Errorf("%s: a card still says its feature is only in the browser version", name)
+		}
+		cards := card.FindAllStringSubmatch(features, -1)
+		if len(cards) != 9 {
+			t.Errorf("%s: %d cards, want 9", name, len(cards))
+		}
+		said := text(features)
+		for _, want := range []string{"15 chart types", "89 built in", "17 tools", "Up to 16 charts", "Alerts", "Strategy tester", "paper trading", "Screener", "News, calendars and financials",
+			"The desktop app is a preview", "While it sleeps they wait", "no real order is ever placed"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("%s: the features lack %q", name, want)
 			}
 		}
-		for _, meta := range regexp.MustCompile(`<meta (?:name|property)="(?:description|og:description|og:title)" content="([^"]*)"`).FindAllStringSubmatch(page, -1) {
-			if later.MatchString(meta[1]) {
-				t.Errorf("%s: a description says %q", name, meta[1])
-			}
-		}
-		var told int
-		for _, c := range card.FindAllStringSubmatch(section(t, page, "features"), -1) {
-			where := regexp.MustCompile(`(?s)<p class="where">(.*?)</p>`).FindStringSubmatch(c[1])
-			if !later.MatchString(text(c[1])) {
-				if where != nil {
-					t.Errorf("%s: a card of what the window has says %q", name, text(where[1]))
-				}
-				continue
-			}
-			told++
-			if where == nil || !strings.Contains(where[1], "browser version") || !strings.Contains(where[1], "http://localhost:3777") ||
-				!strings.Contains(where[1], "desktop window") {
-				t.Errorf("%s: the card %q doesn't say where it is today", name, text(c[1]))
-			}
-		}
-		if told != 3 {
-			t.Errorf("%s: %d cards say where their feature is, want 3", name, told)
+		if !strings.Contains(features, `href="https://github.com/srivathsanvenkateswaran/TradeCraft#limits"`) {
+			t.Errorf("%s: the features don't link the README's limits", name)
 		}
 		data := text(section(t, page, "data"))
-		for _, gone := range []string{"names its source", "says when its prices are delayed", "says how fresh"} {
+		for _, gone := range []string{"names its source", "says when its prices are delayed", "says how fresh", "real-time", "Real-time"} {
 			if strings.Contains(data, gone) {
-				t.Errorf("%s: the page says a chart %q, and no chart shows that yet", name, gone)
+				t.Errorf("%s: the data section says %q", name, gone)
 			}
 		}
-		if !strings.Contains(data, "The README lists which source is delayed by how much.") || !strings.Contains(data, "from one exchange") {
-			t.Errorf("%s: the data section doesn't send the reader to the README's list, or calls one exchange's prices the market's", name)
+		for _, want := range []string{"The README lists which source is delayed by how much.", "from one exchange", "About 10 minutes delayed.", "daily-first",
+			"Intraday history can be today's session only", "not rate limiting your connection", "at most once a day", "credential store"} {
+			if !strings.Contains(data, want) {
+				t.Errorf("%s: the data section lacks %q", name, want)
+			}
+		}
+		// Nothing on the page gives advice or promises a result, and the footer's sentence stays.
+		if n := strings.Count(text(page), "financial advice"); n != 1 {
+			t.Errorf("%s: the page says \"financial advice\" %d times, want once, in the footer", name, n)
+		}
+	}
+}
+
+// The questions a trader asks before installing are answered on the page, each one opened by a click or a
+// key without a script: whether it is free, where the data comes from, whether one's data is private, whether
+// it is affiliated, and whether it can place real trades.
+func TestTheQuestions(t *testing.T) {
+	for name, page := range pages(t) {
+		faq := section(t, page, "faq")
+		asked := regexp.MustCompile(`(?s)<details[^>]*>\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>`).FindAllStringSubmatch(faq, -1)
+		answers := map[string]string{}
+		for _, q := range asked {
+			answers[text(q[1])] = text(q[2])
+		}
+		for q, want := range map[string]string{
+			"Is it free?":                    "Yes.",
+			"Where does the data come from?": "free public sources",
+			"Is my data private?":            "plain files on your computer",
+			"Can it place real trades?":      "No.",
+		} {
+			if !strings.Contains(answers[q], want) {
+				t.Errorf("%s: %q is answered %q, want %q in it", name, q, answers[q], want)
+			}
+		}
+		if len(asked) != strings.Count(faq, "<details") {
+			t.Errorf("%s: a question isn't a <details> with a <summary> and one paragraph", name)
+		}
+	}
+}
+
+// Every way to install has a card in both states. With a release a system's card links its packages and
+// nothing the release lacks; without one the cards say what the first release brings, and the page has the
+// steps from source, a link to the releases on GitHub and no command for an image or an archive that
+// doesn't exist yet.
+func TestTheWaysToInstall(t *testing.T) {
+	card := regexp.MustCompile(`(?s)<li>\s*<h3>(.*?)</h3>(.*?)</li>`)
+	titles := func(page string) (out []string, by map[string]string) {
+		by = map[string]string{}
+		for _, c := range card.FindAllStringSubmatch(section(t, page, "install"), -1) {
+			out = append(out, text(c[1]))
+			by[text(c[1])] = c[2]
+		}
+		return out, by
+	}
+	want := []string{"macOS", "Windows", "Linux", "Docker", "In a browser, on this computer"}
+	for name, page := range pages(t) {
+		if got, _ := titles(page); !slices.Equal(got, want) {
+			t.Errorf("%s: the ways to install are %q, want %q", name, got, want)
+		}
+	}
+
+	r := load(t, fullRelease, unsigned)
+	_, by := titles(render(t, r, withDocker(t)))
+	for system, files := range map[string][]string{
+		"macOS":   {"tradecraft-0.1.0-macos-universal.dmg"},
+		"Windows": {"tradecraft-0.1.0-windows-x64.msi", "tradecraft-0.1.0-windows-arm64.msi", "tradecraft-0.1.0-windows-x64-portable.zip"},
+		"Linux":   {"tradecraft-0.1.0-linux-x86_64.AppImage", "tradecraft-0.1.0-linux-aarch64.AppImage", "tradecraft-0.1.0-linux-aarch64.deb"},
+	} {
+		for _, f := range files {
+			if !strings.Contains(by[system], `href="`+downloads+"v0.1.0/"+f+`"`) {
+				t.Errorf("the card of %s doesn't link %s", system, f)
+			}
+		}
+	}
+	if !strings.Contains(by["Docker"], `href="#docker"`) || !strings.Contains(by["In a browser, on this computer"], `href="#downloads-server"`) {
+		t.Error("the Docker card doesn't lead to the compose file, or the browser's to the server's downloads")
+	}
+	_, mac := titles(render(t, load(t, macRelease, unsigned), Extras{}))
+	if got := text(mac["Windows"]); !strings.Contains(got, "no desktop app for Windows yet") || strings.Contains(mac["Windows"], "/releases/download/") {
+		t.Errorf("the Mac-only release's Windows card says %q", got)
+	}
+	if strings.Contains(mac["Docker"], `href="#docker"`) {
+		t.Error("without the compose file the Docker card links it")
+	}
+
+	for _, x := range []Extras{{}, withDocker(t)} {
+		page := render(t, nil, x)
+		install := text(section(t, page, "install"))
+		if !strings.Contains(install, "What the first release brings") {
+			t.Errorf("without a release the install section says %q", install)
+		}
+		for _, gone := range []string{"docker compose", "ghcr.io", "systemctl", "./tradecraft-server", `href="#downloads`, `href="#docker"`, "Version "} {
+			if strings.Contains(page, gone) {
+				t.Errorf("the page without a release has %q, which only a release makes true", gone)
+			}
+		}
+		hero := section(t, page, "top")
+		for _, want := range []string{`href="#source"`, `href="https://github.com/srivathsanvenkateswaran/TradeCraft/releases"`, "Nothing to download yet."} {
+			if !strings.Contains(hero, want) {
+				t.Errorf("the hero without a release lacks %q", want)
+			}
+		}
+		// Every link inside the page leads somewhere on it.
+		for _, m := range regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			if !strings.Contains(page, `id="`+m[1]+`"`) {
+				t.Errorf("the page without a release links #%s, which it doesn't have", m[1])
+			}
+		}
+	}
+	for name, page := range pages(t) {
+		for _, m := range regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			if !strings.Contains(page, `id="`+m[1]+`"`) {
+				t.Errorf("%s: the page links #%s, which it doesn't have", name, m[1])
+			}
 		}
 	}
 }

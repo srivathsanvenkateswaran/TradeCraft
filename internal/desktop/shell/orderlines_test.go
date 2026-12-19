@@ -61,7 +61,7 @@ func TestAPositionLine(t *testing.T) {
 	ts := tradeShell(t, btcChart+`}`, ft)
 	last := ts.lastClose()
 	l := lineByID(t, ts.orderLines(ts.cur()), positionLineID)
-	want := "Long 2  " + gain(2*(last-100))
+	want := "Long 2  " + gain(2*(last-100)) + " USD" // the live account's dollars
 	if l.Price != 100 || l.Color != ts.th.Up || len(l.Dash) != 0 || !l.Close || l.Draggable || l.Label != want {
 		t.Errorf("the position's line is %+v, want a solid one at 100 labelled %q", l, want)
 	}
@@ -99,7 +99,7 @@ func TestBracketLines(t *testing.T) {
 	if tp.Price != 120 || sl.Price != 90 || len(tp.Dash) == 0 || len(sl.Dash) == 0 || !tp.Draggable || !sl.Draggable || !tp.Close || !sl.Close {
 		t.Fatalf("the brackets' lines are %+v and %+v", tp, sl)
 	}
-	if tp.Label != "TP 2  +40.00" || sl.Label != "SL 2  −20.00" || tp.Color != ts.th.Up || sl.Color != ts.th.Down {
+	if tp.Label != "TP 2  +40.00 USD" || sl.Label != "SL 2  −20.00 USD" || tp.Color != ts.th.Up || sl.Color != ts.th.Down {
 		t.Errorf("their labels are %q and %q in %v and %v", tp.Label, sl.Label, tp.Color, sl.Color)
 	}
 	// The brackets of an entry that still waits count from its price; once it has filled, from the position.
@@ -113,7 +113,7 @@ func TestBracketLines(t *testing.T) {
 		lines := ts2.orderLines(ts2.cur())
 		return lineByID(t, lines, orderLineID(ft2.orderID("take profit"))).Label, lineByID(t, lines, orderLineID(ft2.orderID("stop loss"))).Label
 	}
-	if tp, sl := labels(); tp != "TP 3  +18.00" || sl != "SL 3  −6.00" {
+	if tp, sl := labels(); tp != "TP 3  +18.00 USD" || sl != "SL 3  −6.00 USD" {
 		t.Errorf("the waiting entry's brackets are labelled %q and %q", tp, sl)
 	}
 	ft2.mu.Lock()
@@ -124,7 +124,9 @@ func TestBracketLines(t *testing.T) {
 		t.Fatalf("the entry didn't fill: %+v", ex)
 	}
 	ts2.setAccount(a)
-	if tp, sl := labels(); tp != "TP 3  +18.00" || sl != "SL 3  −6.00" {
+	// The price reached the sell limit at 110 through it, at 111, which fills it there (measurements 50.1):
+	// the brackets count from that entry now.
+	if tp, sl := labels(); tp != "TP 3  +21.00 USD" || sl != "SL 3  −3.00 USD" {
 		t.Errorf("after the entry filled its brackets are labelled %q and %q", tp, sl)
 	}
 }
@@ -158,7 +160,7 @@ func TestDraggingABracketModifiesIt(t *testing.T) {
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "modify "+id+" 0 @92" {
 		t.Fatalf("the drop asked %q", calls)
 	}
-	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 92 || l.Label != "SL 2  −16.00" {
+	if l := lineByID(t, ts.orderLines(ts.cur()), orderLineID(id)); l.Price != 92 || l.Label != "SL 2  −16.00 USD" {
 		t.Errorf("after the answer the stop loss's line is %+v", l)
 	}
 }
