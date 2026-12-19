@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -19,29 +20,45 @@ import (
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/paper"
+	"tradecraft/internal/sessions"
 )
 
 // The order ticket: a panel at the chart's right (measurements 37, decision 3), which gives it the room. It
 // is the shell's own and for a symbol: it stays when the chart it was opened from changes symbol. One
 // opened for a chart that replays is the replay account's and goes with that chart (replaytrading.go).
 //
-// TradingView's ticket needs an account and wasn't measured, so its look is a proposal (P) in the kit's
-// sizes: 320 wide, which the four order types' tabs need; the symbol and the account's name; Sell and Buy with the last price; a tab for each
-// order type; the prices and the quantity in units; take profit and stop loss in price, ticks, money or
-// percent; what the order is worth and its commission; and the button that sends it.
+// Its look is TradingView's paper ticket (measurements 50.3): 316 wide with 282 of content; the symbol; Sell
+// and Buy as one block with the bid, the ask and the spread between them; the tabs Market, Limit and Stop;
+// the price with how far it is from the ask or the bid in ticks; the units with the margin they take; a
+// slider over the available funds; the grey box with the trade value and the available margin; the exits
+// with their switches and tick distances; the time in force; and the button in the side's colour, two lines
+// high. What TradingView has and this doesn't: the symbol's logo, the layout and ⋯ buttons, the DOM, the ⇄
+// that turns a field into ticks, and "+ Add level". Every figure of money in it is the engine's
+// (paper.Account.CostOf, QtyFor).
 //
 // The ticket never fills anything: its button is one Place, or one Modify for a ticket opened on a working
 // order. Each new order gets a client id once; a Place that times out is sent again with the same id, so
 // the engine makes one order of it, and the button is off until the answer.
 
-// The ticket's lengths in dp (P).
+// The ticket's lengths in dp (measurements 50.3; the heights of its rows are ours).
 const (
-	ticketWidth unit.Dp = 320
-	ticketGap   unit.Dp = 4 // the page colour between the chart and the ticket, as between every two regions
-	ticketPad   unit.Dp = 12
+	ticketWidth unit.Dp = 316
+	ticketGap   unit.Dp = 4  // the page colour between the chart and the ticket, as between every two regions
+	ticketPad   unit.Dp = 17 // the content is 282 wide
 	ticketHead  unit.Dp = 48
-	ticketSide  unit.Dp = 44
-	ticketRow   unit.Dp = 10 // between two rows
+	ticketSide  unit.Dp = 52
+	ticketRow   unit.Dp = 12 // between two rows
+	tkButtonH   unit.Dp = 56 // the button: 282 × 56
+	tkFoot      unit.Dp = 16 // under the button
+	tkLabelGap  unit.Dp = 4  // between a field's name and the field
+	tkSwitchW   unit.Dp = 50 // an exit's switch and the room after it
+	tkBoxPad    unit.Dp = 12
+)
+
+// The exits' first distances from the entry in ticks, as TradingView's (measurements 50.3).
+const (
+	tkTakeProfitTicks = 75
+	tkStopLossTicks   = 25
 )
 
 // The units a bracket is entered in, as the ticket's select lists them.
@@ -54,8 +71,41 @@ const (
 
 var bracketUnits = []string{"Price", "Ticks", "Money", "%"}
 
-// ticketTypes is the ticket's tabs, in order.
-var ticketTypes = []paper.OrderType{paper.Market, paper.Limit, paper.Stop, paper.StopLimit}
+// ticketTypes is the ticket's tabs, in order. TradingView's paper account has no Stop Limit tab; a stop
+// limit order that the account holds still opens in the ticket, under Stop, with both of its prices.
+var ticketTypes = []paper.OrderType{paper.Market, paper.Limit, paper.Stop}
+
+// tkForces is the ticket's times in force. Week is TradingView's for a new limit or stop order.
+var tkForces = []string{"Day", "Week", "Month", "Good till cancelled"}
+
+const (
+	tkForceDay = iota
+	tkForceWeek
+	tkForceMonth
+	tkForceGTC
+)
+
+// tkExpiry is when an order for symbol placed at now with the time in force stops waiting; the zero time is
+// never. Day is until the regular session that is open, or the next one, closes, where the exchange's
+// hours are known (crypto's day ends at midnight UTC); for an exchange without hours, or past its tables,
+// it is 24 hours. Week is seven days and Month the same day of the next month.
+func tkExpiry(symbol string, force int, now time.Time) time.Time {
+	switch force {
+	case tkForceDay:
+		ex := sessions.For(symbol)
+		for at := now; at.Before(now.Add(10 * 24 * time.Hour)); at = at.Add(6 * time.Hour) {
+			if d, ok := ex.DayAt(at); ok && d.Known && d.Close.After(now) {
+				return d.Close
+			}
+		}
+		return now.Add(24 * time.Hour)
+	case tkForceWeek:
+		return now.AddDate(0, 0, 7)
+	case tkForceMonth:
+		return now.AddDate(0, 1, 0)
+	}
+	return time.Time{}
+}
 
 // ticketTimeout is how long a Place or a Modify may take before the ticket sends it again, and ticketTries
 // how often it is sent at most.
@@ -63,24 +113,26 @@ var ticketTimeout = 10 * time.Second
 
 const ticketTries = 3
 
-// The ticket's names (ours).
+// The ticket's names. Those of the fields and the button are TradingView's.
 const (
-	ticketClose   = "Close order ticket"
-	modifyLabel   = "Modify order"
-	replayName    = "Replay Trading"
-	labelLimit    = "Limit price"
-	labelStop     = "Stop price"
-	labelQty      = "Units"
-	labelTP       = "Take profit"
-	labelSL       = "Stop loss"
-	labelValue    = "Order value" // the replay account's
-	pmLabelTrade  = "Trade value" // TradingView's, with the leverage: "Trade value (2x)"
-	pmLabelMargin = "Margin"
-	pmLabelFunds  = "Available funds"
-	pmLabelSpread = "Spread"
-	labelFee      = "Commission"
-	labelLast     = "Market price"
-	labelBracket  = "Brackets in"
+	ticketClose    = "Close order ticket"
+	modifyLabel    = "Modify order"
+	replayName     = "Replay Trading"
+	labelPrice     = "Price"
+	labelLimit     = "Limit price" // a stop limit's two
+	labelStop      = "Stop price"
+	labelQty       = "Units"
+	labelTP        = "Take profit"
+	labelSL        = "Stop loss"
+	labelValue     = "Order value" // the replay account's
+	pmLabelTrade   = "Trade value" // TradingView's, with the leverage: "Trade value (2x)"
+	pmLabelFunds   = "Available margin"
+	labelFee       = "Commission"
+	tkLabelExits   = "Exits"
+	tkLabelForce   = "Time in force"
+	tkLabelRisk    = "Risk/Reward"
+	tkLabelStart   = "Start creating order"
+	tkLabelNoQuote = "last" // between Sell and Buy where no source quotes a bid and an ask
 )
 
 // orderTicket is what a shell keeps of its ticket.
@@ -92,19 +144,28 @@ type orderTicket struct {
 	was    paper.Order
 	replay bool   // the replay account's
 	slotID uint64 // the chart a replay ticket was opened for
+	// stopLimit is a ticket on a stop limit order, which has no tab of its own: it shows under Stop.
+	stopLimit bool
 
-	tabs             kit.Tabs
+	tabs             tkTabs
 	qty, price, stop kit.TextField
-	tpOn, slOn       kit.Checkbox
+	tpOn, slOn       kit.Switch
 	tp, sl           kit.TextField
-	unit             kit.Select
+	unit, force      kit.Select
+	slider           kit.Slider
+	body             kit.ScrollArea
+	bodyH            int // the fields' height as drawn last, in px
 	sellBtn, buyBtn  kit.Area
-	submit, closeBtn kit.Button
+	submit           kit.Area
+	closeBtn         kit.Button
 
 	cid     string // the client id of the order being entered, made at its first send
 	cidOf   string // the order the client id was made for, as JSON: a changed order gets another id
 	seq     uint64 // counts the ticket's openings: an answer for an earlier one leaves this one alone
 	sending bool
+	// placed is an order that went through with nothing changed in the ticket since: the button is grey,
+	// reads "Start creating order" and sends nothing until a field changes or it is pressed.
+	placed  bool
 	refused string
 	rect    image.Rectangle // where the ticket was drawn last, in px of the window; empty while closed
 }
@@ -132,24 +193,37 @@ func (tk *orderTicket) init() {
 	for _, f := range []*kit.TextField{&tk.qty, &tk.price, &tk.stop, &tk.tp, &tk.sl} {
 		f.Numeric = true
 	}
-	tk.tpOn, tk.slOn = kit.Checkbox{Label: labelTP}, kit.Checkbox{Label: labelSL}
-	tk.unit = kit.Select{Options: bracketUnits, Kind: kit.Plain, Size: kit.Compact}
-	tk.submit = kit.Button{Kind: kit.Primary}
+	tk.tpOn, tk.slOn = kit.Switch{Label: labelTP}, kit.Switch{Label: labelSL}
+	tk.unit = kit.Select{Options: bracketUnits, Kind: kit.Plain, Size: kit.Compact, Tip: kit.Tip{Name: "Exits in"}}
+	tk.force = kit.Select{Kind: kit.Plain, Size: kit.Compact, Value: tkForceWeek}
+	tk.force.Options = tkForces
+	tk.slider.Label = "Share of the available funds"
 	tk.closeBtn = kit.Button{Kind: kit.Ghost, Icon: icons.Close, Tip: kit.Tip{Name: ticketClose}}
 }
 
-// orderType is the type of the tab that shows.
+// orderType is the type of the tab that shows; a ticket on a stop limit order is that, under Stop.
 func (tk *orderTicket) orderType() paper.OrderType {
-	return ticketTypes[min(max(tk.tabs.Selected, 0), len(ticketTypes)-1)]
+	t := ticketTypes[min(max(tk.tabs.Selected, 0), len(ticketTypes)-1)]
+	if t == paper.Stop && tk.stopLimit {
+		return paper.StopLimit
+	}
+	return t
 }
 
 func (tk *orderTicket) setType(t paper.OrderType) {
+	tk.stopLimit = t == paper.StopLimit
+	if tk.stopLimit {
+		t = paper.Stop
+	}
 	for i, x := range ticketTypes {
 		if x == t {
 			tk.tabs.Selected = i
 		}
 	}
 }
+
+// touched is a change in the ticket: what it says of the last order goes.
+func (tk *orderTicket) touched() { tk.placed, tk.refused = false, "" }
 
 // replaySlot is the chart a new ticket or a direct entry for symbol trades the replay account on. The
 // chart the action came from (the one the shell works on) decides when it shows the symbol: itself when it
@@ -204,7 +278,7 @@ func (s *Shell) pmTicketSidePrice(side paper.Side) (float64, string, bool) {
 }
 
 // openTicket opens the ticket for symbol on side with the type's tab, at price for a type that has one
-// (0 is the last price). modify is the id of the working order it changes, "" for a new order.
+// (0 is the price the side trades at). modify is the id of the working order it changes, "" for a new order.
 func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, price float64, modify string) {
 	if !s.hasTrading() || symbol == "" {
 		return
@@ -212,7 +286,7 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	tk := &s.tradingOf().ticket
 	tk.init()
 	tk.open, tk.symbol, tk.side, tk.modify, tk.was = true, symbol, side, modify, paper.Order{}
-	tk.cid, tk.cidOf, tk.sending, tk.refused = "", "", false, ""
+	tk.cid, tk.cidOf, tk.sending, tk.refused, tk.placed = "", "", false, "", false
 	tk.seq++
 	tk.replay, tk.slotID = false, 0
 	if sl := s.replaySlot(symbol); sl != nil {
@@ -220,7 +294,12 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	}
 	tk.setType(typ)
 	if !(price > 0) {
-		price, _ = s.ticketLast()
+		// TradingView's: the ask for a buy and the bid for a sell, where a quote is at hand; else the last.
+		if px, _, ok := s.pmTicketSidePrice(side); ok {
+			price = px
+		} else {
+			price, _ = s.ticketLast()
+		}
 	}
 	text := ""
 	if price > 0 {
@@ -231,7 +310,9 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	if strings.TrimSpace(tk.qty.Text()) == "" {
 		tk.qty.SetText("1")
 	}
-	tk.tpOn.Value, tk.slOn.Value = false, false
+	tk.tpOn.On, tk.slOn.On = false, false
+	tk.force.Value = tkForceWeek
+	tk.body.ScrollTo(0)
 	tk.tp.SetText("")
 	tk.sl.SetText("")
 	s.cfg.Wake()
@@ -279,7 +360,7 @@ func (s *Shell) openTicketWith(symbol string, side paper.Side, entry, target, st
 		return
 	}
 	tk.unit.Value = unitPrice
-	tk.tpOn.Value, tk.slOn.Value = true, true
+	tk.tpOn.On, tk.slOn.On = true, true
 	tk.tp.SetText(s.priceText(symbol, target))
 	tk.sl.SetText(s.priceText(symbol, stop))
 }
@@ -371,15 +452,21 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 	if tk.modify != "" {
 		return o, nil
 	}
+	// The time in force: only an order that waits has one, and the replay's clock isn't the wall's.
+	if o.Type != paper.Market && !tk.replay {
+		if at := tkExpiry(tk.symbol, tk.force.Value, s.cfg.Now()); !at.IsZero() {
+			o.Expiry = at.UnixMilli()
+		}
+	}
 	entry, hasEntry := s.ticketEntry()
 	tick := math.Pow(10, -float64(s.symbolDecimals(tk.symbol, entry)))
-	bracket := func(on *kit.Checkbox, f *kit.TextField, takeProfit bool, name string) (*float64, error) {
-		if !on.Value {
+	bracket := func(on *kit.Switch, f *kit.TextField, takeProfit bool, name string) (*float64, error) {
+		if !on.On {
 			return nil, nil
 		}
 		v, ok := ticketNumber(f)
 		if !ok || !(v > 0) {
-			return nil, errors.New("Enter the " + name + ", or untick it")
+			return nil, errors.New("Enter the " + name + ", or switch it off")
 		}
 		if tk.unit.Value != unitPrice && !hasEntry {
 			return nil, errors.New("There is no price for " + ticker(tk.symbol) + " to count the " + name + " from")
@@ -397,45 +484,154 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 	return o, nil
 }
 
-// ticketInfo is what the ticket's order is worth and what it costs in commission, at the price it would
-// fill at, in the account's currency (the symbol's for the replay account, or where there is no rate); both
-// 0 while the ticket has no quantity or no price.
-func (s *Shell) ticketInfo() (value, commission float64) {
-	tk := &s.tradingOf().ticket
-	qty, ok := ticketNumber(&tk.qty)
-	entry, has := s.ticketEntry()
-	if !ok || !has || !(qty > 0) || !(entry > 0) {
-		return 0, 0
+// tkAccount is the account the ticket trades and what it values its positions at: the replay's at the
+// replayed prices for a replay ticket.
+func (s *Shell) tkAccount() (paper.Account, pmMarkFunc) {
+	if s.tradingOf().ticket.replay {
+		return *s.replayAccount(), pmLastMark(s.replayPrice)
 	}
-	value = qty * entry
-	a := s.account()
-	if tk.replay {
-		a = *s.replayAccount()
-	}
-	switch c := a.Commission; {
-	case c == nil:
-		commission = value * a.FeePct / 100
-	case c.Kind == "percent":
-		commission = value * c.Value / 100
-	case c.Kind == "fixed":
-		return a.InAccountOr(tk.symbol, value), c.Value
-	case c.Kind == "perContract":
-		return a.InAccountOr(tk.symbol, value), qty * c.Value
-	}
-	return a.InAccountOr(tk.symbol, value), a.InAccountOr(tk.symbol, commission)
+	return s.account(), s.pmMark
 }
 
-// pmTicketMoney is the live ticket's order as the account sees it (measurements 50.3): the leverage of its
-// market, the margin it takes and the account's available funds, in the account's currency; false where the
-// symbol's currency has no rate yet.
-func (s *Shell) pmTicketMoney() (lev, margin, available float64, ok bool) {
+// tkCost is what the ticket's order would take as the engine counts it (paper.Account.CostOf): its trade
+// value, its margin, its commission, the account's available funds and the order's share of them. Without a
+// quantity or a price the order's own figures are 0.
+func (s *Shell) tkCost() paper.Cost {
 	tk := &s.tradingOf().ticket
-	a := s.account()
-	lev = a.TermsFor(tk.symbol).Leverage
-	available = sumsOf(&a, s.pmMark).Available
-	value, _ := s.ticketInfo()
-	_, ok = a.InAccount(tk.symbol, 1)
-	return lev, round8(value / lev), available, ok
+	a, mark := s.tkAccount()
+	qty, ok := ticketNumber(&tk.qty)
+	entry, has := s.ticketEntry()
+	if !ok || !has {
+		qty, entry = 0, 0
+	}
+	c := a.CostOf(tk.symbol, qty, entry, mark)
+	c.Value, c.Margin, c.Fee, c.Available = round8(c.Value), round8(c.Margin), round8(c.Fee), round8(c.Available)
+	return c
+}
+
+// ticketInfo is what the ticket's order is worth and what it costs in commission, at the price it would
+// fill at, in the account's currency (the symbol's where there is no rate); both 0 while the ticket has no
+// quantity or no price.
+func (s *Shell) ticketInfo() (value, commission float64) {
+	c := s.tkCost()
+	return c.Value, c.Fee
+}
+
+// tkQty is a quantity that the slider gave, cut to what a hand would enter: whole units of thousands,
+// hundredths from ten up, else four decimals. It is cut down, never up, so that it stays within the funds.
+func tkQty(q float64) float64 {
+	step := 1e-4
+	switch {
+	case q >= 1000:
+		step = 1
+	case q >= 10:
+		step = 0.01
+	}
+	return math.Round(math.Floor(q/step+1e-9)*step*1e8) / 1e8
+}
+
+// tkSlide sets the ticket's quantity to the share of the available funds that the slider is at.
+func (s *Shell) tkSlide() {
+	tk := &s.tradingOf().ticket
+	entry, ok := s.ticketEntry()
+	if !ok {
+		return
+	}
+	a, mark := s.tkAccount()
+	if q := tkQty(a.QtyFor(tk.symbol, entry, float64(tk.slider.Value), mark)); q > 0 {
+		tk.qty.SetText(qtyText(q))
+	}
+}
+
+// tkTick is the least step of the ticket's symbol's prices: the last decimal the chart writes them with.
+func (s *Shell) tkTick(entry float64) float64 {
+	return math.Pow(10, -float64(s.symbolDecimals(s.tradingOf().ticket.symbol, entry)))
+}
+
+// tkExitDefault fills in an exit that was just switched on and has no value: TradingView's 75 ticks from
+// the entry for a take profit and 25 for a stop loss, in the unit the exits are entered in.
+func (s *Shell) tkExitDefault(takeProfit bool) {
+	tk := &s.tradingOf().ticket
+	f, ticks := &tk.sl, float64(tkStopLossTicks)
+	if takeProfit {
+		f, ticks = &tk.tp, tkTakeProfitTicks
+	}
+	entry, ok := s.ticketEntry()
+	if strings.TrimSpace(f.Text()) != "" || !ok || !(entry > 0) {
+		return
+	}
+	tick := s.tkTick(entry)
+	qty, _ := ticketNumber(&tk.qty)
+	switch tk.unit.Value {
+	case unitTicks:
+		f.SetText(qtyText(ticks))
+	case unitMoney:
+		f.SetText(strconv.FormatFloat(ticks*tick*qty, 'f', 2, 64))
+	case unitPercent:
+		f.SetText(strconv.FormatFloat(math.Round(ticks*tick/entry*100*1e4)/1e4, 'f', -1, 64))
+	default:
+		f.SetText(s.priceText(tk.symbol, bracketPrice(entry, tk.side, takeProfit, ticks, unitTicks, tick, qty)))
+	}
+}
+
+// tkExit is the price of the ticket's take profit or stop loss as it is entered, and whether there is one.
+func (s *Shell) tkExit(takeProfit bool) (float64, bool) {
+	tk := &s.tradingOf().ticket
+	on, f := &tk.slOn, &tk.sl
+	if takeProfit {
+		on, f = &tk.tpOn, &tk.tp
+	}
+	v, ok := ticketNumber(f)
+	entry, has := s.ticketEntry()
+	if !on.On || !ok || !(v > 0) || !has {
+		return 0, false
+	}
+	qty, _ := ticketNumber(&tk.qty)
+	p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, s.tkTick(entry), qty)
+	return p, !math.IsNaN(p) && p > 0
+}
+
+// tkOffset is how far a limit's or a stop's price is from the price its side trades at, in ticks, as
+// TradingView writes it beside the field: "Ask", "Ask − 1153", "Bid + 1"; "Last" where no source quotes.
+func (s *Shell) tkOffset(f *kit.TextField) string {
+	tk := &s.tradingOf().ticket
+	p, ok := ticketNumber(f)
+	ref, kind, has := s.pmTicketSidePrice(tk.side)
+	if !ok || !has || kind == "" {
+		return ""
+	}
+	name := strings.ToUpper(kind[:1]) + kind[1:]
+	n := int(math.Round((p - ref) / s.tkTick(ref)))
+	switch {
+	case n > 0:
+		return name + " + " + strconv.Itoa(n)
+	case n < 0:
+		return name + " − " + strconv.Itoa(-n)
+	}
+	return name
+}
+
+// tkStopReached is a new stop order whose stop the price is at or past already, a sell stop at or above the
+// bid or a buy stop at or under the ask: TradingView greys the button for it.
+func (s *Shell) tkStopReached() bool {
+	tk := &s.tradingOf().ticket
+	typ := tk.orderType()
+	if tk.modify != "" || (typ != paper.Stop && typ != paper.StopLimit) {
+		return false
+	}
+	f := &tk.price
+	if typ == paper.StopLimit {
+		f = &tk.stop
+	}
+	p, ok := ticketNumber(f)
+	ref, _, has := s.pmTicketSidePrice(tk.side)
+	if !ok || !has {
+		return false
+	}
+	if tk.side == paper.Sell {
+		return p >= ref
+	}
+	return p <= ref
 }
 
 // newCID is a client id for an order.
@@ -476,7 +672,7 @@ func retried(ctx context.Context, call func(ctx context.Context) (paper.Account,
 // one. While an order is out it does nothing.
 func (s *Shell) submitTicket() {
 	tk := &s.tradingOf().ticket
-	if !tk.open || tk.sending {
+	if !tk.open || tk.sending || tk.placed || s.tkStopReached() {
 		return
 	}
 	o, err := s.ticketOrder()
@@ -499,6 +695,7 @@ func (s *Shell) submitTicket() {
 				return
 			}
 			tk.cid, tk.cidOf = "", "" // the next order is another one
+			tk.placed = keep
 			if !keep {
 				s.closeTicket()
 			}
@@ -529,14 +726,15 @@ func (s *Shell) submitTicket() {
 	// order, with an id of its own.
 	// The brackets count as entered: in ticks, money or percent their prices follow the last price, which
 	// moves between a send and its retry.
+	// The expiry counts as its time in force, for the same reason.
 	keyed := o
-	keyed.Bracket = paper.Bracket{}
+	keyed.Bracket, keyed.Expiry = paper.Bracket{}, 0
 	if key, _ := json.Marshal(struct {
-		O          paper.Order
-		Unit       int
-		TPOn, SLOn bool
-		TP, SL     string
-	}{keyed, tk.unit.Value, tk.tpOn.Value, tk.slOn.Value, strings.TrimSpace(tk.tp.Text()), strings.TrimSpace(tk.sl.Text())}); tk.cid == "" || tk.cidOf != string(key) {
+		O           paper.Order
+		Unit, Force int
+		TPOn, SLOn  bool
+		TP, SL      string
+	}{keyed, tk.unit.Value, tk.force.Value, tk.tpOn.On, tk.slOn.On, strings.TrimSpace(tk.tp.Text()), strings.TrimSpace(tk.sl.Text())}); tk.cid == "" || tk.cidOf != string(key) {
 		tk.cid, tk.cidOf = newCID(), string(key)
 	}
 	o.CID = tk.cid
@@ -547,22 +745,39 @@ func (s *Shell) submitTicket() {
 	s.placeOrder(o, done(true))
 }
 
-// submitLabel is the button's words: what it sends.
-func (s *Shell) submitLabel() string {
+// submitWords is the button's two lines as TradingView writes them: the side over what it sends, "1 BTCUSDT
+// @ 45,802.15 LIMIT" or "1 BTCUSDT MARKET". A ticket on a working order says "Modify order" over the order.
+func (s *Shell) submitWords() (first, second string) {
 	tk := &s.tradingOf().ticket
-	if tk.modify != "" {
-		return modifyLabel
-	}
-	label := orderSide(tk.side) + " " + strings.TrimSpace(tk.qty.Text()) + " " + ticker(tk.symbol)
+	what := strings.TrimSpace(tk.qty.Text()) + " " + ticker(tk.symbol)
+	price := grouped(strings.TrimSpace(tk.price.Text()))
 	switch tk.orderType() {
 	case paper.Market:
-		return label + " MKT"
+		what += " MARKET"
 	case paper.Limit:
-		return label + " @ " + strings.TrimSpace(tk.price.Text()) + " LMT"
+		what += " @ " + price + " LIMIT"
 	case paper.Stop:
-		return label + " @ " + strings.TrimSpace(tk.price.Text()) + " STP"
+		what += " @ " + price + " STOP"
+	default:
+		what += " @ " + grouped(strings.TrimSpace(tk.stop.Text())) + " STOP LIMIT"
 	}
-	return label + " @ " + strings.TrimSpace(tk.stop.Text()) + " STP LMT"
+	if tk.modify != "" {
+		return modifyLabel, orderSide(tk.side) + " " + what
+	}
+	return orderSide(tk.side), what
+}
+
+// submitLabel is the button's name: what it sends, on one line.
+func (s *Shell) submitLabel() string {
+	tk := &s.tradingOf().ticket
+	switch first, second := s.submitWords(); {
+	case tk.placed:
+		return tkLabelStart
+	case tk.modify != "":
+		return first
+	default:
+		return first + " " + second
+	}
 }
 
 // layoutTicket takes the ticket's room from the chart's right and draws the ticket in it. It runs before
@@ -593,35 +808,67 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	left, right := roundedCorners(r, gtx.Constraints.Max.X)
 	roundTopCorners(gtx.Ops, r, dp(chartRadius), th.Page, left, right)
 
-	// What the widgets were used for.
-	tk.tabs.Changed(gtx)
-	tk.tpOn.Changed(gtx)
-	tk.slOn.Changed(gtx)
-	tk.unit.Changed(gtx)
+	// What the widgets were used for. A change of any of them ends "Start creating order".
+	touched := false
+	if tk.tabs.Changed(gtx) {
+		tk.stopLimit, touched = false, true
+	}
+	if tk.tpOn.Changed(gtx) {
+		touched = true
+		if tk.tpOn.On {
+			s.tkExitDefault(true)
+		}
+	}
+	if tk.slOn.Changed(gtx) {
+		touched = true
+		if tk.slOn.On {
+			s.tkExitDefault(false)
+		}
+	}
+	if tk.unit.Changed(gtx) {
+		touched = true
+	}
+	if tk.force.Changed(gtx) {
+		touched = true
+	}
 	for tk.closeBtn.Clicked(gtx) {
 		s.closeTicket()
 	}
 	if tk.modify == "" {
 		for tk.sellBtn.Clicked(gtx) {
-			tk.side = paper.Sell
+			tk.side, touched = paper.Sell, true
 		}
 		for tk.buyBtn.Clicked(gtx) {
-			tk.side = paper.Buy
+			tk.side, touched = paper.Buy, true
 		}
 	}
+	if tk.slider.Changed(gtx) {
+		s.tkSlide()
+		touched = true
+	}
+	submit := false
 	for tk.submit.Clicked(gtx) {
-		s.submitTicket()
+		submit = true
 	}
 	for _, f := range []*kit.TextField{&tk.qty, &tk.price, &tk.stop, &tk.tp, &tk.sl} {
 		if f.Changed(gtx) {
-			tk.refused = ""
+			touched = true
 		}
 		if _, ok := f.Submitted(gtx); ok {
-			s.submitTicket()
+			submit = true
 		}
 		if f.Escaped(gtx) {
 			s.closeTicket()
 		}
+	}
+	if touched {
+		tk.touched()
+	}
+	switch {
+	case submit && tk.placed:
+		tk.touched() // "Start creating order": the ticket is for the next one
+	case submit:
+		s.submitTicket()
 	}
 	if !tk.open {
 		return
@@ -631,207 +878,375 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	defer area.Pop()
 	pad := dp(ticketPad)
 	inner := r.Dx() - 2*pad
-	gtx.Constraints = layout.Constraints{Max: image.Pt(inner, r.Dy())}
-	y := 0
-	put := func(x, yy int, w layout.Widget) layout.Dimensions {
-		at := op.Offset(image.Pt(pad+x, yy)).Push(gtx.Ops)
-		d := w(gtx)
-		at.Pop()
-		return d
-	}
-	label := func(text string, st kit.TextStyle, muted bool) layout.Widget {
-		return func(gtx layout.Context) layout.Dimensions {
-			col := th.Text
-			if muted {
-				col = th.Muted
-			}
-			return th.Label(gtx, text, st, col)
-		}
-	}
+	gtx.Constraints = layout.Constraints{Max: r.Size()}
 
-	// The head: the symbol over the account's name, and the close button.
-	name := paperName
-	if tk.replay {
-		name = replayName
+	// The head: the symbol, what the ticket is for when it isn't a new order of the live account, and the
+	// close button.
+	head := dp(ticketHead)
+	sym := th.Measure(gtx, ticker(tk.symbol), kit.Heavy)
+	tkText(gtx, th, pad, (head-sym.Y)/2, ticker(tk.symbol), kit.Heavy, th.Text)
+	sub := ""
+	switch {
+	case tk.modify != "":
+		sub = "order " + tk.modify
+	case tk.replay:
+		sub = replayName
 	}
-	sym := th.Measure(gtx, ticker(tk.symbol), kit.Roomy)
-	sub := th.Measure(gtx, name, kit.Tiny)
-	top := (dp(ticketHead) - sym.Y - sub.Y) / 2
-	put(0, top, label(ticker(tk.symbol), kit.Roomy, false))
-	put(0, top+sym.Y, label(name, kit.Tiny, true))
 	m := op.Record(gtx.Ops)
 	cd := tk.closeBtn.Layout(gtx, th)
 	closeDrawn := m.Stop()
-	at := op.Offset(image.Pt(pad+inner-cd.Size.X, (dp(ticketHead)-cd.Size.Y)/2)).Push(gtx.Ops)
+	at := op.Offset(image.Pt(pad+inner-cd.Size.X, (head-cd.Size.Y)/2)).Push(gtx.Ops)
 	closeDrawn.Add(gtx.Ops)
 	at.Pop()
-	y += dp(ticketHead)
+	if sub != "" {
+		sg := gtx
+		sg.Constraints = layout.Constraints{Max: image.Pt(max(0, inner-sym.X-dp(8)-cd.Size.X-dp(8)), head)}
+		ss := th.Measure(gtx, sub, kit.Body)
+		at := op.Offset(image.Pt(pad+sym.X+dp(8), (head-ss.Y)/2)).Push(gtx.Ops)
+		th.Label(sg, sub, kit.Body, th.Muted)
+		at.Pop()
+	}
 
-	// Sell and Buy, each with its price: the bid and the ask where a source quotes them, else the last.
-	last, hasLast := s.ticketLast()
-	lastText := "—"
-	if hasLast {
-		lastText = s.priceLabel(tk.symbol, last)
+	// The foot stays at the ticket's bottom: the engine's refusal, and the button.
+	bottom := r.Dy() - dp(tkFoot)
+	btn := image.Rect(pad, bottom-dp(tkButtonH), pad+inner, bottom)
+	bottom = btn.Min.Y - dp(ticketRow)
+	if tk.refused != "" {
+		m := op.Record(gtx.Ops)
+		rg := gtx
+		rg.Constraints = layout.Constraints{Max: image.Pt(inner, r.Dy())}
+		rd := th.Wrapped(rg, tk.refused, kit.Small, th.Down)
+		refused := m.Stop()
+		bottom -= rd.Size.Y
+		at := op.Offset(image.Pt(pad, bottom)).Push(gtx.Ops)
+		refused.Add(gtx.Ops)
+		at.Pop()
+		bottom -= dp(8)
 	}
-	book, _ := s.pmTicketQuote()
-	sideText := func(sd paper.Side) string {
-		if px, _, ok := s.pmTicketSidePrice(sd); ok {
-			return s.pmBookLabel(tk.symbol, px, book)
-		}
-		return lastText
-	}
-	half := (inner - dp(4)) / 2
-	for i, sd := range []paper.Side{paper.Sell, paper.Buy} {
-		a, col := &tk.sellBtn, th.Down
-		if sd == paper.Buy {
-			a, col = &tk.buyBtn, th.Up
-		}
-		a.Label, a.On, a.Disabled = orderSide(sd), tk.side == sd, tk.modify != ""
-		box := image.Rect(0, 0, half, dp(ticketSide))
-		put(i*(half+dp(4)), y, func(gtx layout.Context) layout.Dimensions {
-			switch {
-			case a.On:
-				kit.Fill(gtx, box, dp(6), col)
-			case a.Hovered():
-				kit.Fill(gtx, box, dp(6), th.Hover)
+	s.layoutTicketButton(gtx, btn)
+
+	// The fields scroll between the two when the window is too low for them.
+	if bottom > head {
+		bg := gtx
+		bg.Constraints = layout.Exact(image.Pt(r.Dx(), bottom-head))
+		at := op.Offset(image.Pt(0, head)).Push(gtx.Ops)
+		tk.body.Layout(bg, th, tk.bodyH, func(gtx layout.Context, _ int) {
+			if h := s.layoutTicketFields(gtx, pad, inner); h != tk.bodyH {
+				tk.bodyH = h
+				gtx.Execute(op.InvalidateCmd{})
 			}
-			kit.Border(gtx, box, dp(6), col)
-			ink := col
-			if a.On {
-				ink = th.OnDanger
-			}
-			pt := sideText(sd)
-			name, price := th.Measure(gtx, a.Label, kit.Roomy), th.Measure(gtx, pt, kit.Tiny)
-			ty := (box.Dy() - name.Y - price.Y) / 2
-			t := op.Offset(image.Pt((half-name.X)/2, ty)).Push(gtx.Ops)
-			th.Label(gtx, a.Label, kit.Roomy, ink)
-			t.Pop()
-			t = op.Offset(image.Pt((half-price.X)/2, ty+name.Y)).Push(gtx.Ops)
-			if a.On {
-				th.Label(gtx, pt, kit.Tiny, ink)
-			} else {
-				th.Label(gtx, pt, kit.Tiny, th.Muted)
-			}
-			t.Pop()
-			a.Layout(gtx, th, box.Size(), 6)
-			return layout.Dimensions{Size: box.Size()}
 		})
+		at.Pop()
 	}
-	y += dp(ticketSide) + dp(ticketRow)
+}
+
+// layoutTicketButton draws the ticket's button in btn: the side's colour, #2962ff for Buy and #f23645 for
+// Sell, with "Buy" over what it sends; grey with "Start creating order" after an order went through, and
+// grey while an order is out or a stop is reached already.
+func (s *Shell) layoutTicketButton(gtx layout.Context, btn image.Rectangle) {
+	tk, th, dp := &s.tradingOf().ticket, s.th, gtx.Dp
+	first, second := s.submitWords()
+	a := &tk.submit
+	a.Label, a.Disabled = s.submitLabel(), tk.sending || s.tkStopReached()
+	fill, ink := buySellBuy, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	if tk.side == paper.Sell {
+		fill = buySellSell
+	}
+	switch {
+	case a.Disabled, tk.placed:
+		fill, ink = th.DisabledBg, th.DisabledText
+	case a.Pressed():
+		fill = tkTint(fill, color.NRGBA{A: 255}, 0.8)
+	case a.Hovered():
+		fill = tkTint(fill, color.NRGBA{A: 255}, 0.9)
+	}
+	defer op.Offset(btn.Min).Push(gtx.Ops).Pop()
+	size := btn.Size()
+	kit.Fill(gtx, image.Rectangle{Max: size}, dp(8), fill)
+	g := gtx
+	g.Constraints = layout.Constraints{Max: size}
+	if tk.placed {
+		fs := th.Measure(gtx, tkLabelStart, kit.Large)
+		tkText(g, th, (size.X-fs.X)/2, (size.Y-fs.Y)/2, tkLabelStart, kit.Large, ink)
+	} else {
+		fs, ss := th.Measure(gtx, first, kit.Large), th.Measure(gtx, second, kit.Body)
+		top := (size.Y - fs.Y - ss.Y) / 2
+		tkText(g, th, (size.X-fs.X)/2, top, first, kit.Large, ink)
+		sg := g
+		sg.Constraints = layout.Constraints{Max: image.Pt(size.X-dp(16), ss.Y)}
+		at := op.Offset(image.Pt(max(dp(8), (size.X-ss.X)/2), top+fs.Y)).Push(gtx.Ops)
+		th.Label(sg, second, kit.Body, ink)
+		at.Pop()
+	}
+	a.Layout(gtx, th, size, 8)
+}
+
+// layoutTicketFields draws what is between the ticket's head and its foot, from the origin down, and
+// returns its height in px.
+func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
+	tk, th, dp := &s.tradingOf().ticket, s.th, gtx.Dp
+	const tall = 1 << 20
+	line := th.Measure(gtx, "0", kit.Body).Y
+	y := 0
+	put := func(x, yy, width int, w layout.Widget) layout.Dimensions {
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(width, tall)}
+		at := op.Offset(image.Pt(pad+x, yy)).Push(gtx.Ops)
+		d := w(g)
+		at.Pop()
+		return d
+	}
+	a, _ := s.tkAccount()
+	cost := s.tkCost()
+	// money is an amount in the account's currency as the ticket writes it: with the code for the live
+	// account, which is in dollars whatever the symbol's currency, and bare for the replay's, which counts
+	// in the symbol's.
+	money := func(v float64) string {
+		if tk.replay {
+			return amount(v)
+		}
+		return pmMoneyOf(&a, v)
+	}
+
+	// Sell and Buy as one block, each with the price it fills at: the bid and the ask where a source quotes
+	// them, with the spread between; else the last price, said so.
+	book, _ := s.pmTicketQuote()
+	box := image.Rect(0, 0, inner, dp(ticketSide))
+	radius := dp(6)
+	half := inner / 2
+	put(0, y, inner, func(gtx layout.Context) layout.Dimensions {
+		for i, sd := range []paper.Side{paper.Sell, paper.Buy} {
+			ar, col := &tk.sellBtn, buySellSell
+			hr := image.Rect(0, 0, half, box.Max.Y)
+			if sd == paper.Buy {
+				ar, col = &tk.buyBtn, buySellBuy
+				hr = image.Rect(half, 0, inner, box.Max.Y)
+			}
+			ar.Label, ar.On, ar.Disabled = orderSide(sd), tk.side == sd, tk.modify != ""
+			ink := th.Text
+			switch {
+			case ar.On:
+				tkFillIn(gtx, box, radius, hr, tkTint(col, th.Bg, 0.16))
+				ink = col
+			case ar.Hovered():
+				tkFillIn(gtx, box, radius, hr, th.Hover)
+			}
+			price := "—"
+			if px, _, ok := s.pmTicketSidePrice(sd); ok {
+				price = s.pmBookLabel(tk.symbol, px, book)
+			}
+			ns, ps := th.Measure(gtx, ar.Label, kit.Body), th.Measure(gtx, price, kit.Heavy)
+			top := (box.Dy() - ns.Y - ps.Y) / 2
+			if i == 0 {
+				tkText(gtx, th, dp(12), top, ar.Label, kit.Body, ink)
+				tkText(gtx, th, dp(12), top+ns.Y, price, kit.Heavy, ink)
+			} else {
+				tkTextRight(gtx, th, inner-dp(12), top, ar.Label, kit.Body, ink)
+				tkTextRight(gtx, th, inner-dp(12), top+ns.Y, price, kit.Heavy, ink)
+			}
+			at := op.Offset(hr.Min).Push(gtx.Ops)
+			ar.Layout(gtx, th, hr.Size(), 6)
+			at.Pop()
+		}
+		kit.Border(gtx, box, radius, th.Border)
+		// The spread, on the line between the two.
+		between := tkLabelNoQuote
+		if book.Quoted() {
+			between = s.pmBookLabel(tk.symbol, book.Ask-book.Bid, book)
+		}
+		if _, ok := s.ticketLast(); ok || book.Quoted() {
+			bs := th.Measure(gtx, between, kit.Tiny)
+			pill := image.Rect(0, 0, bs.X+dp(8), bs.Y+dp(2)).Add(image.Pt(half-(bs.X+dp(8))/2, (box.Dy()-bs.Y-dp(2))/2))
+			kit.Fill(gtx, pill, dp(4), th.Bg)
+			kit.Border(gtx, pill, dp(4), th.Border)
+			tkText(gtx, th, pill.Min.X+dp(4), pill.Min.Y+dp(1), between, kit.Tiny, th.Text)
+		}
+		return layout.Dimensions{Size: box.Size()}
+	})
+	y += box.Dy() + dp(ticketRow)
 
 	// The order type's tabs: fixed on a working order.
-	tabs := gtx
-	if tk.modify != "" {
-		tabs = gtx.Disabled()
-	}
-	y += put(0, y, func(layout.Context) layout.Dimensions { return tk.tabs.Layout(tabs, th) }).Size.Y + dp(ticketRow)
+	y += put(0, y, inner, func(gtx layout.Context) layout.Dimensions {
+		if tk.modify != "" {
+			gtx = gtx.Disabled()
+		}
+		return tk.tabs.Layout(gtx, th)
+	}).Size.Y + dp(ticketRow)
 
-	field := func(name string, f *kit.TextField) {
-		y += put(0, y, func(gtx layout.Context) layout.Dimensions {
-			return kit.Field(gtx, th, name, func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &s.focus) })
-		}).Size.Y + dp(ticketRow)
+	// A field under its name, with what there is to say of it at the name's right.
+	field := func(name, beside string, f *kit.TextField) {
+		tkText(gtx, th, pad, y, name, kit.Body, th.Text)
+		if beside != "" {
+			tkTextRight(gtx, th, pad+inner, y, beside, kit.Body, th.Muted)
+		}
+		y += line + dp(tkLabelGap)
+		y += put(0, y, inner, func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &s.focus) }).Size.Y + dp(ticketRow)
 	}
-	typ := tk.orderType()
-	switch typ {
-	case paper.Market:
-		// The price it fills at, named: Ask for a buy and Bid for a sell where a source quotes them, and
-		// the spread; else the last price, said so.
-		name, text := labelLast+" (last)", lastText
-		if px, kind, ok := s.pmTicketSidePrice(tk.side); ok && kind != "last" {
-			name, text = strings.ToUpper(kind[:1])+kind[1:], s.pmBookLabel(tk.symbol, px, book)
-		}
-		ls := th.Measure(gtx, text, kit.Roomy)
-		put(0, y, label(name, kit.Roomy, true))
-		y += put(inner-ls.X, y, label(text, kit.Roomy, false)).Size.Y + dp(6)
-		if q, ok := s.pmTicketQuote(); ok && q.Quoted() {
-			sp := s.pmBookLabel(tk.symbol, q.Ask-q.Bid, q)
-			ss := th.Measure(gtx, sp, kit.Roomy)
-			put(0, y, label(pmLabelSpread, kit.Roomy, true))
-			y += put(inner-ss.X, y, label(sp, kit.Roomy, false)).Size.Y + dp(6)
-		}
-		y += dp(ticketRow) - dp(6)
+	switch tk.orderType() {
 	case paper.StopLimit:
-		field(labelStop, &tk.stop)
-		field(labelLimit, &tk.price)
-	case paper.Stop:
-		field(labelStop, &tk.price)
-	default:
-		field(labelLimit, &tk.price)
+		field(labelStop, s.tkOffset(&tk.stop), &tk.stop)
+		field(labelLimit, s.tkOffset(&tk.price), &tk.price)
+	case paper.Limit, paper.Stop:
+		field(labelPrice, s.tkOffset(&tk.price), &tk.price)
 	}
-	field(labelQty, &tk.qty)
 
-	// The brackets, for a new order.
-	if tk.modify == "" {
-		fw := inner / 2
-		for _, b := range []struct {
-			on *kit.Checkbox
-			f  *kit.TextField
-		}{{&tk.tpOn, &tk.tp}, {&tk.slOn, &tk.sl}} {
-			h := dp(34)
-			put(0, y+(h-dp(18))/2, func(gtx layout.Context) layout.Dimensions { return b.on.Layout(gtx, th) })
-			fg := gtx
-			if !b.on.Value {
-				fg = gtx.Disabled()
-			}
-			fg.Constraints = layout.Constraints{Max: image.Pt(fw, r.Dy())}
-			put(inner-fw, y, func(layout.Context) layout.Dimensions { return b.f.Layout(fg, th, &s.focus) })
-			y += h + dp(ticketRow)
+	// Units, with the margin they take.
+	beside := ""
+	switch cur := cost.Currency; {
+	case !cost.OK && cur == paper.Unknown:
+		beside = "no rate for its currency"
+	case !cost.OK:
+		beside = "no " + cur + " rate"
+	case cost.Value > 0:
+		beside = money(cost.Margin)
+	}
+	field(labelQty, beside, &tk.qty)
+	y -= dp(ticketRow) - dp(8)
+
+	// The slider: the order's margin as a part of the available funds, with a stop at each quarter.
+	if cost.OK {
+		if !tk.slider.Dragging() {
+			tk.slider.Value = float32(min(max(cost.Share, 0), 1))
 		}
-		us := th.Measure(gtx, labelBracket, kit.Roomy)
-		put(0, y+(dp(28)-us.Y)/2, label(labelBracket, kit.Roomy, true))
-		ug := gtx
-		ug.Constraints = layout.Constraints{Max: image.Pt(fw, r.Dy())}
-		tk.unit.Width = unit.Dp(float32(fw) / gtx.Metric.PxPerDp)
-		put(inner-fw, y, func(layout.Context) layout.Dimensions { return tk.unit.Layout(ug, th) })
-		y += dp(28) + dp(ticketRow)
+		pct := strconv.Itoa(int(math.Round(min(max(cost.Share, 0), 9.99)*100))) + "%"
+		room := inner - dp(48)
+		d := put(0, y, room, func(gtx layout.Context) layout.Dimensions {
+			return tk.slider.Layout(gtx, th, unit.Dp(float32(room)/gtx.Metric.PxPerDp))
+		})
+		for i := range 5 {
+			x := pad + dp(6) + (room-dp(12))*i/4
+			kit.Fill(gtx, image.Rect(x-dp(1), y+d.Size.Y+dp(2), x+dp(1), y+d.Size.Y+dp(5)), 0, th.Muted)
+		}
+		tkTextRight(gtx, th, pad+inner, y+(d.Size.Y-line)/2, pct, kit.Body, th.Text)
+		y += d.Size.Y + dp(5) + dp(ticketRow)
 	}
 
-	// What the order is worth, and its commission; for the live account, in its dollars, with the margin it
-	// takes and the funds there are for it (measurements 50.3).
-	value, fee := s.ticketInfo()
-	rows := [][2]string{{labelValue, amount(value)}, {labelFee, amount(fee)}}
+	// The grey box: the trade value with its market's leverage and the margin there is for it. TradingView has
+	// none for a market at 1x, where the value is the margin beside Units. The replay account, which counts
+	// in the symbol's money at 1x, has its order's value and commission in it.
+	type boxRow struct{ name, amount, code string }
+	var rows []boxRow
+	code := pmCurrencyOf(&a)
+	switch {
+	case tk.replay:
+		rows = []boxRow{{labelValue, amount(cost.Value), ""}, {labelFee, amount(cost.Fee), ""}}
+	case !cost.OK:
+		in := cost.Currency
+		if in == paper.Unknown {
+			in = "(symbol's currency)"
+		}
+		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), in}, {pmLabelFunds, amount(cost.Available), code}}
+	case cost.Leverage != 1:
+		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), code}, {pmLabelFunds, amount(cost.Available), code}}
+	}
+	if len(rows) > 0 {
+		bp := dp(tkBoxPad)
+		h := 2*bp + len(rows)*line + (len(rows)-1)*dp(6)
+		kit.Fill(gtx, image.Rect(pad, y, pad+inner, y+h), dp(6), th.Panel2)
+		ry := y + bp
+		for _, row := range rows {
+			tkText(gtx, th, pad+bp, ry, row.name, kit.Body, th.Muted)
+			x := pad + inner - bp
+			if row.code != "" {
+				cs := th.Measure(gtx, row.code, kit.Tiny)
+				tkText(gtx, th, x-cs.X, ry+line-cs.Y-dp(1), row.code, kit.Tiny, th.Muted)
+				x -= cs.X + dp(4)
+			}
+			tkTextRight(gtx, th, x, ry, row.amount, kit.Body, th.Text)
+			ry += line + dp(6)
+		}
+		y += h + dp(ticketRow)
+	}
+	// What TradingView's ticket doesn't say and a trader of this account has to know: a commission that was
+	// set, and the rate the symbol's currency is turned into the account's at, with its age.
+	var notes [][2]string
 	if !tk.replay {
-		a := s.account()
-		lev, margin, funds, ok := s.pmTicketMoney()
-		trade := pmLabelTrade
-		if lev != 1 {
-			trade += " (" + strconv.FormatFloat(lev, 'f', -1, 64) + "x)"
+		if cost.Fee != 0 {
+			notes = append(notes, [2]string{labelFee, money(cost.Fee)})
 		}
-		if ok {
-			rows = [][2]string{{trade, pmMoneyOf(&a, value)}, {pmLabelMargin, pmMoneyOf(&a, margin)}, {pmLabelFunds, pmMoneyOf(&a, funds)}, {labelFee, amount(fee)}}
-			// The rate its dollars are counted at, and how old it is.
-			if c := a.TermsFor(tk.symbol).Currency; c != "" {
-				r, _ := a.RateOf(c)
-				text := strconv.FormatFloat(r, 'f', 6, 64)
-				if age := a.RateAge(c, s.cfg.Now().UnixMilli()); age >= 0 {
-					text += " · " + paper.Age(age) + " ago"
-				}
-				rows = append(rows, [2]string{c + " rate", text})
+		if cur := cost.Currency; cost.OK && cur != "" && cur != code {
+			text := strconv.FormatFloat(cost.Rate, 'f', 6, 64)
+			if age := a.RateAge(cur, s.cfg.Now().UnixMilli()); age >= 0 {
+				text += " · " + paper.Age(age) + " ago"
 			}
-		} else {
-			c := a.TermsFor(tk.symbol).Currency
-			text := amount(value) + " " + c
-			if c == paper.Unknown {
-				text = amount(value) + " (symbol's currency)"
-			}
-			rows = [][2]string{{trade, text}, {pmLabelFunds, pmMoneyOf(&a, funds)}, {labelFee, amount(fee)}}
+			notes = append(notes, [2]string{cur + " rate", text})
 		}
 	}
-	for _, row := range rows {
-		vs := th.Measure(gtx, row[1], kit.Roomy)
-		put(0, y, label(row[0], kit.Roomy, true))
-		y += put(inner-vs.X, y, label(row[1], kit.Roomy, false)).Size.Y + dp(6)
+	for _, n := range notes {
+		tkText(gtx, th, pad, y, n[0], kit.Body, th.Muted)
+		tkTextRight(gtx, th, pad+inner, y, n[1], kit.Body, th.Text)
+		y += line + dp(6)
 	}
-	y += dp(ticketRow)
-
-	if tk.refused != "" {
-		y += put(0, y, func(gtx layout.Context) layout.Dimensions { return th.Wrapped(gtx, tk.refused, kit.Small, th.Down) }).Size.Y + dp(ticketRow)
+	if len(notes) > 0 {
+		y += dp(ticketRow) - dp(6)
 	}
 
-	// The button.
-	tk.submit.Label, tk.submit.Disabled = s.submitLabel(), tk.sending
-	bg := gtx
-	bg.Constraints = layout.Exact(image.Pt(inner, 0))
-	bg.Constraints.Min.Y, bg.Constraints.Max.Y = 0, r.Dy()
-	put(0, y, func(layout.Context) layout.Dimensions { return tk.submit.Layout(bg, th) })
+	if tk.modify != "" {
+		return y
+	}
+
+	// The exits of a new order: a switch, the value and how far it is from the entry in ticks.
+	entry, hasEntry := s.ticketEntry()
+	tick := 0.0
+	if hasEntry {
+		tick = s.tkTick(entry)
+	}
+	us := th.Measure(gtx, tkLabelExits, kit.Heavy)
+	rowH := dp(28)
+	tkText(gtx, th, pad, y+(rowH-us.Y)/2, tkLabelExits, kit.Heavy, th.Text)
+	uw := dp(96)
+	tk.unit.Width = unit.Dp(float32(uw) / gtx.Metric.PxPerDp)
+	put(inner-uw, y, uw, func(gtx layout.Context) layout.Dimensions { return tk.unit.Layout(gtx, th) })
+	y += rowH + dp(8)
+	for _, b := range []struct {
+		name       string
+		on         *kit.Switch
+		f          *kit.TextField
+		takeProfit bool
+	}{{labelTP, &tk.tpOn, &tk.tp, true}, {labelSL, &tk.slOn, &tk.sl, false}} {
+		tkText(gtx, th, pad, y, b.name, kit.Body, th.Text)
+		if p, ok := s.tkExit(b.takeProfit); ok && tick > 0 {
+			n := int(math.Round(math.Abs(p-entry) / tick))
+			tkTextRight(gtx, th, pad+inner, y, strconv.Itoa(n)+" ticks", kit.Body, th.Muted)
+		}
+		y += line + dp(tkLabelGap)
+		sw := dp(tkSwitchW)
+		d := put(sw, y, inner-sw, func(gtx layout.Context) layout.Dimensions {
+			if !b.on.On {
+				gtx = gtx.Disabled()
+			}
+			return b.f.Layout(gtx, th, &s.focus)
+		})
+		put(0, y+(d.Size.Y-dp(20))/2, sw, func(gtx layout.Context) layout.Dimensions { return b.on.Layout(gtx, th) })
+		y += d.Size.Y + dp(ticketRow)
+	}
+
+	// The time in force of an order that waits. The replay account's orders wait until they are cancelled.
+	if tk.orderType() != paper.Market && !tk.replay {
+		fs := th.Measure(gtx, tkLabelForce, kit.Body)
+		tkText(gtx, th, pad, y+(rowH-fs.Y)/2, tkLabelForce, kit.Body, th.Text)
+		fw := dp(150)
+		tk.force.Width = unit.Dp(float32(fw) / gtx.Metric.PxPerDp)
+		put(inner-fw, y, fw, func(gtx layout.Context) layout.Dimensions { return tk.force.Layout(gtx, th) })
+		y += rowH + dp(ticketRow)
+	}
+
+	// With both exits, what the order risks for what it would gain.
+	if tp, ok := s.tkExit(true); ok && hasEntry {
+		if sl, ok := s.tkExit(false); ok && sl != entry {
+			ratio := math.Abs(tp-entry) / math.Abs(entry-sl)
+			tkText(gtx, th, pad, y, tkLabelRisk, kit.Body, th.Muted)
+			tkTextRight(gtx, th, pad+inner, y, "1 : "+strconv.FormatFloat(math.Round(ratio*100)/100, 'f', -1, 64), kit.Body, th.Text)
+			y += line + dp(ticketRow)
+		}
+	}
+	return y
+}
+
+// tkTradeLabel is the grey box's first name: "Trade value (2x)", or without the leverage at 1x.
+func tkTradeLabel(leverage float64) string {
+	if leverage == 1 || !(leverage > 0) {
+		return pmLabelTrade
+	}
+	return pmLabelTrade + " (" + strconv.FormatFloat(leverage, 'f', -1, 64) + "x)"
 }

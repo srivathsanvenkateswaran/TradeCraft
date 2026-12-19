@@ -23,8 +23,8 @@ func ticketShell(t *testing.T, typ paper.OrderType, price float64) (*testShell, 
 	return ts, ft
 }
 
-// The ticket (P: TradingView's wasn't measured, measurements 37 and 40) is a panel 320 wide at the chart's
-// right, which gives it the room, with a tab for each order type, none of them cut off.
+// The ticket is TradingView's (measurements 50.3): a panel 316 wide at the chart's right, which gives it the
+// room, with the tabs Market, Limit and Stop, and no Stop Limit.
 func TestTheTicketsTabs(t *testing.T) {
 	ft := newTradingFake()
 	ts := tradeShell(t, btcChart+`}`, ft)
@@ -33,16 +33,16 @@ func TestTheTicketsTabs(t *testing.T) {
 	ts.w.Frame()
 	ts.w.Frame()
 	tk := &ts.tradingOf().ticket
-	if !slices.Equal(tk.tabs.Labels, []string{"Market", "Limit", "Stop", "Stop Limit"}) {
+	if !slices.Equal(tk.tabs.Labels, []string{"Market", "Limit", "Stop"}) {
 		t.Fatalf("the tabs are %q", tk.tabs.Labels)
 	}
-	if tk.rect.Dx() != 320 || tk.rect.Max.X != plain.Max.X || tk.rect.Min.Y != plain.Min.Y || tk.rect.Max.Y != plain.Max.Y {
-		t.Errorf("the ticket is at %v, want 320 wide at the right of the chart's %v", tk.rect, plain)
+	if tk.rect.Dx() != 316 || tk.rect.Max.X != plain.Max.X || tk.rect.Min.Y != plain.Min.Y || tk.rect.Max.Y != plain.Max.Y {
+		t.Errorf("the ticket is at %v, want 316 wide at the right of the chart's %v", tk.rect, plain)
 	}
 	if got := ts.regions.chart; got.Max.X != tk.rect.Min.X-int(ticketGap) || got.Min != plain.Min {
 		t.Errorf("beside the ticket the chart is at %v", got)
 	}
-	for _, want := range []string{"Market", "Limit", "Stop", "Stop Limit", "Units", "Take profit", "Stop loss", "Trade value", "Margin", "Available funds", ticker(btc)} {
+	for _, want := range []string{"Sell", "Buy", "Market", "Limit", "Stop", "Units", "Exits", "Take profit", "Stop loss", ticker(btc)} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
 			t.Errorf("the ticket doesn't show %q (at %v)", want, got)
 		}
@@ -61,7 +61,8 @@ func TestTheTicketsTabs(t *testing.T) {
 	}
 }
 
-// A market order has no price field: it shows the last price it would fill at.
+// A market order has no price field: Sell and Buy show the price it would fill at, the last one where no
+// source quotes a bid and an ask, which the ticket says between them.
 func TestMarketShowsTheLastPrice(t *testing.T) {
 	ts, _ := ticketShell(t, paper.Market, 0)
 	tk := &ts.tradingOf().ticket
@@ -69,8 +70,11 @@ func TestMarketShowsTheLastPrice(t *testing.T) {
 	if got, ok := ts.w.Find(last); !ok || !got.In(tk.rect) {
 		t.Errorf("the ticket doesn't show the last price %s", last)
 	}
-	if _, ok := ts.w.Find("Limit price"); ok {
-		t.Error("a market order has a price field")
+	if got, ok := ts.w.Find("last"); !ok || !got.In(tk.rect) {
+		t.Error("without a bid and an ask the ticket doesn't say that its price is the last")
+	}
+	if _, ok := ts.w.Find("Time in force"); ok {
+		t.Error("a market order has a time in force")
 	}
 	o, err := ts.ticketOrder()
 	if err != nil || o.Type != paper.Market || o.Price != nil || o.StopPrice != nil || o.Qty != 1 || o.Symbol != btc || o.Side != paper.Buy {
@@ -84,14 +88,24 @@ func TestLimitTakesItsPrice(t *testing.T) {
 	if tk.price.Text() != ts.priceText(btc, 95) {
 		t.Fatalf("the price field has %q", tk.price.Text())
 	}
-	if _, ok := ts.w.Find("Limit price"); !ok {
-		t.Error("the limit's field has no label")
+	for _, want := range []string{"Price", "Time in force", "Week"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
+			t.Errorf("a limit's ticket doesn't show %q", want)
+		}
 	}
 	tk.price.SetText("96.5")
 	tk.qty.SetText("3")
 	o, err := ts.ticketOrder()
 	if err != nil || o.Type != paper.Limit || o.Price == nil || *o.Price != 96.5 || o.StopPrice != nil || o.Qty != 3 {
 		t.Errorf("the order is %+v, %v", o, err)
+	}
+	// It waits a week, TradingView's time in force for a new limit; good till cancelled has no expiry.
+	if week := ts.cfg.Now().AddDate(0, 0, 7).UnixMilli(); o.Expiry < week-60_000 || o.Expiry > week {
+		t.Errorf("the limit expires at %d, want a week from now (%d)", o.Expiry, week)
+	}
+	tk.force.Value = tkForceGTC
+	if o, _ := ts.ticketOrder(); o.Expiry != 0 {
+		t.Errorf("good till cancelled expires at %d", o.Expiry)
 	}
 	tk.price.SetText("")
 	if _, err := ts.ticketOrder(); err == nil {
@@ -147,7 +161,7 @@ func TestBracketsInPriceTicksMoneyAndPercent(t *testing.T) {
 	ts, _ := ticketShell(t, paper.Limit, 100)
 	tk := &ts.tradingOf().ticket
 	tk.qty.SetText("10")
-	tk.slOn.Value, tk.tpOn.Value = true, true
+	tk.slOn.On, tk.tpOn.On = true, true
 	tk.unit.Value = unitPercent
 	tk.sl.SetText("2")
 	tk.tp.SetText("5")
@@ -155,13 +169,117 @@ func TestBracketsInPriceTicksMoneyAndPercent(t *testing.T) {
 	if err != nil || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 98 || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 105 {
 		t.Fatalf("the order is %+v, %v", o, err)
 	}
-	tk.slOn.Value = false
+	tk.slOn.On = false
 	if o, _ := ts.ticketOrder(); o.Bracket.StopLoss != nil || o.Bracket.TakeProfit == nil {
-		t.Errorf("with Stop loss unticked the brackets are %+v", o.Bracket)
+		t.Errorf("with Stop loss switched off the brackets are %+v", o.Bracket)
 	}
 }
 
-// Under the fields the ticket says what the order is worth and what it costs in commission.
+// An exit that is switched on starts where TradingView's does, a take profit 75 ticks from the entry and a
+// stop loss 25, on the side of the entry that gains or loses; the ticket says the distance in ticks and,
+// with both, what the order risks for what it would gain. The test's chart writes its prices without
+// decimals, so a tick is 1.
+func TestTheExitsStartAt75And25Ticks(t *testing.T) {
+	ts, _ := ticketShell(t, paper.Limit, 100)
+	tk := &ts.tradingOf().ticket
+	click := func(name string) {
+		t.Helper()
+		b, ok := ts.w.FindButton(name)
+		if !ok {
+			t.Fatalf("the ticket has no %q switch", name)
+		}
+		ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+		ts.w.Frame()
+	}
+	click("Take profit")
+	click("Stop loss")
+	if !tk.tpOn.On || !tk.slOn.On || tk.tp.Text() != "175" || tk.sl.Text() != "75" {
+		t.Fatalf("the exits are on %v and %v at %q and %q, want 175 and 75", tk.tpOn.On, tk.slOn.On, tk.tp.Text(), tk.sl.Text())
+	}
+	o, err := ts.ticketOrder()
+	if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 175 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 75 {
+		t.Fatalf("the order is %+v, %v", o, err)
+	}
+	ts.w.Frame()
+	for _, want := range []string{"75 ticks", "25 ticks", "Risk/Reward", "1 : 3"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
+			t.Errorf("the ticket doesn't show %q", want)
+		}
+	}
+	// A sell's are on the other sides.
+	ts.openTicket(btc, paper.Sell, paper.Limit, 100, "")
+	ts.w.Frame()
+	click("Take profit")
+	click("Stop loss")
+	if tk.tp.Text() != "25" || tk.sl.Text() != "125" {
+		t.Errorf("a sell's exits start at %q and %q, want 25 and 125", tk.tp.Text(), tk.sl.Text())
+	}
+}
+
+// The slider is the order's margin as a part of the available funds, and sets the units to a part of them:
+// both are the engine's figures.
+func TestTheSliderIsAShareOfTheFunds(t *testing.T) {
+	ts, _ := ticketShell(t, paper.Limit, 100)
+	tk := &ts.tradingOf().ticket
+	tk.qty.SetText("250") // 25,000 of 100,000 at 1x
+	ts.w.Frame()
+	if c := ts.tkCost(); c.Margin != 25000 || c.Available != 100000 || c.Share != 0.25 {
+		t.Fatalf("250 at 100 costs %+v", c)
+	}
+	if got, ok := ts.w.Find("25%"); !ok || !got.In(tk.rect) {
+		t.Error("the ticket doesn't say that the order takes 25% of the funds")
+	}
+	if got, ok := ts.w.Find("25,000.00 USD"); !ok || !got.In(tk.rect) {
+		t.Error("the ticket doesn't show the margin beside the units")
+	}
+	tk.slider.Value = 0.5
+	ts.tkSlide()
+	if tk.qty.Text() != "500" {
+		t.Errorf("half of the funds is %q units, want 500", tk.qty.Text())
+	}
+}
+
+// After an order went through the button is grey and reads "Start creating order" until something in the
+// ticket changes; a press on it sends nothing and makes the ticket ready for the next order.
+func TestAfterAnOrderTheButtonWaits(t *testing.T) {
+	ts, ft := ticketShell(t, paper.Limit, 95)
+	tk := &ts.tradingOf().ticket
+	ts.submitTicket()
+	ts.settleTrading(t)
+	if !tk.placed || tk.submit.Label != "Start creating order" {
+		t.Fatalf("after the order the ticket is placed %v with the button %q", tk.placed, tk.submit.Label)
+	}
+	ft.said()
+	b, ok := ts.w.FindButton("Start creating order")
+	if !ok {
+		t.Fatal("the button isn't there")
+	}
+	ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+	ts.settleTrading(t)
+	if calls := ft.said(); len(calls) != 0 || tk.placed || !strings.HasPrefix(tk.submit.Label, "Buy 1 ") {
+		t.Fatalf("the press asked %q and left the ticket placed %v with the button %q", calls, tk.placed, tk.submit.Label)
+	}
+	// A sell stop at or above the price it sells at is reached already: the button is off.
+	ts.openTicket(btc, paper.Sell, paper.Stop, ts.lastClose()+1, "")
+	ts.w.Frame()
+	if !tk.submit.Disabled {
+		t.Error("a sell stop above the last price has its button on")
+	}
+	ts.submitTicket()
+	ts.settleTrading(t)
+	if calls := ft.said(); len(calls) != 0 {
+		t.Errorf("it was sent: %q", calls)
+	}
+	tk.price.SetText(ts.priceText(btc, ts.lastClose()-1))
+	ts.w.Frame()
+	if tk.submit.Disabled {
+		t.Error("a sell stop under the last price has its button off")
+	}
+}
+
+// The ticket's figures are the engine's: what the order is worth, the margin it takes beside the units, and
+// a commission that was set. On a market at 1x there is no grey box, as on TradingView; at 2x it has the
+// trade value and the available margin.
 func TestTheOrderInfoLines(t *testing.T) {
 	ts, ft := ticketShell(t, paper.Limit, 100)
 	must(t)(ft.SetCommission(context.Background(), &paper.Commission{Kind: "percent", Value: 0.1}))
@@ -173,9 +291,23 @@ func TestTheOrderInfoLines(t *testing.T) {
 		t.Fatalf("25 at 100 with 0.1%%: a value of %v and a commission of %v", value, fee)
 	}
 	ts.w.Frame()
-	for _, want := range []string{"Trade value", "2,500.00 USD", "Margin", "Commission", "2.50"} {
+	for _, want := range []string{"2,500.00 USD", "Commission", "2.50 USD"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
 			t.Errorf("the ticket doesn't show %q", want)
+		}
+	}
+	if _, ok := ts.w.Find("Trade value"); ok {
+		t.Error("at 1x the ticket has a Trade value box")
+	}
+	ft.mu.Lock()
+	ft.acct.Market = func(string) paper.Terms { return paper.Terms{Leverage: 2} }
+	ft.mu.Unlock()
+	must(t)(ft.SetCommission(context.Background(), nil))
+	ts.settleTrading(t)
+	ts.w.Frame()
+	for _, want := range []string{"Trade value (2x)", "2,500.00", "1,250.00 USD", "Available margin", "100,000.00"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
+			t.Errorf("at 2x the ticket doesn't show %q", want)
 		}
 	}
 }
@@ -199,6 +331,7 @@ func TestBuyIsOnePlace(t *testing.T) {
 		t.Errorf("after the answer the working orders are %+v", rows)
 	}
 	// The next order has another client id.
+	tk.touched()
 	ts.submitTicket()
 	ts.settleTrading(t)
 	if again := ft.said(); len(again) != 1 || again[0] == calls[0] {
@@ -315,3 +448,41 @@ func TestARejectionShowsTheEnginesMessage(t *testing.T) {
 }
 
 var _ = image.Pt
+
+// Day is until the session closes where the exchange's hours are known, Month the same day of the next
+// month, and good till cancelled never.
+func TestTkTheTimesInForce(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Tuesday morning in New York: the regular session closes at 16:00.
+	now := time.Date(2026, 3, 10, 11, 0, 0, 0, ny)
+	if got, want := tkExpiry("NASDAQ:AAPL", tkForceDay, now), time.Date(2026, 3, 10, 16, 0, 0, 0, ny); !got.Equal(want) {
+		t.Errorf("a day order on AAPL at 11:00 expires at %v, want the close at %v", got.In(ny), want)
+	}
+	// After the close it is the next session's: Friday evening's is Monday's.
+	friday := time.Date(2026, 3, 13, 18, 0, 0, 0, ny)
+	if got, want := tkExpiry("NASDAQ:AAPL", tkForceDay, friday), time.Date(2026, 3, 16, 16, 0, 0, 0, ny); !got.Equal(want) {
+		t.Errorf("a day order on AAPL on Friday evening expires at %v, want Monday's close at %v", got.In(ny), want)
+	}
+	// Crypto's day ends at midnight UTC.
+	utc := time.Date(2026, 3, 10, 15, 0, 0, 0, time.UTC)
+	if got, want := tkExpiry(btc, tkForceDay, utc), time.Date(2026, 3, 11, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("a day order on BTCUSDT expires at %v, want %v", got, want)
+	}
+	// An exchange without hours: 24 hours.
+	if got := tkExpiry("NOWHERE:XYZ", tkForceDay, utc); !got.Equal(utc.Add(24 * time.Hour)) {
+		t.Errorf("a day order on an exchange without hours expires at %v", got)
+	}
+	jan := time.Date(2026, 1, 15, 9, 30, 0, 0, time.UTC)
+	if got := tkExpiry(btc, tkForceMonth, jan); !got.Equal(time.Date(2026, 2, 15, 9, 30, 0, 0, time.UTC)) {
+		t.Errorf("a month from 15 January is %v", got)
+	}
+	if got := tkExpiry(btc, tkForceWeek, jan); !got.Equal(jan.AddDate(0, 0, 7)) {
+		t.Errorf("a week from 15 January is %v", got)
+	}
+	if got := tkExpiry(btc, tkForceGTC, jan); !got.IsZero() {
+		t.Errorf("good till cancelled expires at %v", got)
+	}
+}

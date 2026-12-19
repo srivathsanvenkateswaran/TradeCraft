@@ -28,8 +28,11 @@ type tradingFake struct {
 	fail   error    // what the next change answers, once
 	// gate, when set, makes Place wait until it is closed; a Place that waits past its context fails.
 	gate chan struct{}
-	subs map[int]func(paper.Account, []paper.Execution)
-	seq  int
+	// clock is the time the shell counts an order's time in force from: the wall's unless a test's shell
+	// has another.
+	clock func() time.Time
+	subs  map[int]func(paper.Account, []paper.Execution)
+	seq   int
 }
 
 func newTradingFake() *tradingFake {
@@ -110,6 +113,15 @@ func (f *tradingFake) Place(ctx context.Context, o paper.Order) (paper.Account, 
 		}
 	}
 	return f.change("place "+orderText(o), func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		// The fake's clock isn't the wall's, which the ticket counts a time in force from: an expiry is as far
+		// from the fake's now as it was from the wall's.
+		if o.Expiry != 0 {
+			now := time.Now()
+			if f.clock != nil {
+				now = f.clock()
+			}
+			o.Expiry += at - now.UnixMilli()
+		}
 		return a.Place(o, f.prices[o.Symbol], at, series.Freshness{})
 	})
 }
@@ -215,6 +227,9 @@ func tradeShell(t *testing.T, stateJSON string, ft *tradingFake) *testShell {
 	t.Helper()
 	ts := openTestShellWith(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.Trading = ft })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ft.mu.Lock()
+	ft.clock = ts.cfg.Now
+	ft.mu.Unlock()
 	ft.price(ts.shown.Symbol, ts.lastClose())
 	ts.settleTrading(t)
 	return ts
@@ -293,7 +308,7 @@ func TestTradeOpensThePanel(t *testing.T) {
 	if ts.bottomOpen() != tradingTab || ts.regions.panel.Empty() {
 		t.Fatalf("after the click the panel shows %q at %v", ts.bottomOpen(), ts.regions.panel)
 	}
-	for _, want := range []string{"Trading Panel", paperName, "Positions", "Orders", "History", "Account balance", "Equity"} {
+	for _, want := range []string{"Trading Panel", paperName, "Positions", "Orders", "Order history", "Balance history", "Trade history", "Equity", "Margin buffer"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(ts.regions.panel) {
 			t.Errorf("the panel doesn't show %q (at %v)", want, got)
 		}
@@ -339,7 +354,8 @@ func TestThePositionsTab(t *testing.T) {
 	ts.openBottom(tradingTab)
 	ts.w.Frame()
 	p := &ts.tradingOf().panel
-	if got := colTitles(p.positions.Cols); !slices.Equal(got, []string{"Symbol", "Side", "Qty", "Avg Fill Price", "Last Price", "Unrealized P&L", "Leverage", "Margin", ""}) {
+	if got := colTitles(p.positions.Cols); !slices.Equal(got, []string{"Symbol", "Side", "Quantity", "Avg fill price", "Take profit", "Stop loss", "Last price", "Unrealized PnL", "Unrealized PnL %",
+		"Trade value", "Market value", "Leverage", "Margin", ""}) {
 		t.Fatalf("the columns are %q", got)
 	}
 	rows := ts.positionRows()
@@ -415,8 +431,18 @@ func TestTheHistoryTab(t *testing.T) {
 		{Time: 1_800_000_001_000 - 60*86_400_000, Symbol: aapl, Side: paper.Buy, Qty: 3, Price: 200, Fee: 0.6, Fresh: series.Freshness{Kind: series.Delayed}},
 	}
 	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.setBottomHeight(460) // three of TradingView's rows of 48 under the head and the tabs
 	ts.openBottom(tradingTab)
 	ts.showTradingTab(tabHistory)
+	ts.w.Frame()
+	for _, want := range []string{"Sell", "0.60", "Filled", "Take Profit", "Market"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(ts.regions.panel) {
+			t.Errorf("the tab doesn't show %q", want)
+		}
+	}
+	// The notes are the last column, right of what a panel this wide shows of the table: moved into view.
+	side := &ts.tradingOf().panel.side[tabHistory]
+	side.off = side.most
 	ts.w.Frame()
 	rows := ts.historyRows()
 	if len(rows) != 3 {
@@ -425,7 +451,7 @@ func TestTheHistoryTab(t *testing.T) {
 	if rows[0].Note != "" || rows[1].Note != "take profit, after a gap" || rows[2].Note != "delayed" {
 		t.Errorf("the notes are %q, %q, %q", rows[0].Note, rows[1].Note, rows[2].Note)
 	}
-	for _, want := range []string{"take profit, after a gap", "delayed", "Sell", "0.60"} {
+	for _, want := range []string{"take profit, after a gap", "delayed"} {
 		if got, ok := ts.w.Find(want); !ok || !got.In(ts.regions.panel) {
 			t.Errorf("the tab doesn't show %q", want)
 		}
