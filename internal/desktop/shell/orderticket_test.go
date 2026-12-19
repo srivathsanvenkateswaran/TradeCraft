@@ -100,10 +100,10 @@ func TestLimitTakesItsPrice(t *testing.T) {
 		t.Errorf("the order is %+v, %v", o, err)
 	}
 	// It waits a week, TradingView's time in force for a new limit; good till cancelled has no expiry.
-	if week := ts.cfg.Now().Add(7 * 24 * time.Hour).UnixMilli(); o.Expiry < week-60_000 || o.Expiry > week {
+	if week := ts.cfg.Now().AddDate(0, 0, 7).UnixMilli(); o.Expiry < week-60_000 || o.Expiry > week {
 		t.Errorf("the limit expires at %d, want a week from now (%d)", o.Expiry, week)
 	}
-	tk.force.Value = len(tkForces) - 1
+	tk.force.Value = tkForceGTC
 	if o, _ := ts.ticketOrder(); o.Expiry != 0 {
 		t.Errorf("good till cancelled expires at %d", o.Expiry)
 	}
@@ -448,3 +448,41 @@ func TestARejectionShowsTheEnginesMessage(t *testing.T) {
 }
 
 var _ = image.Pt
+
+// Day is until the session closes where the exchange's hours are known, Month the same day of the next
+// month, and good till cancelled never.
+func TestTkTheTimesInForce(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Tuesday morning in New York: the regular session closes at 16:00.
+	now := time.Date(2026, 3, 10, 11, 0, 0, 0, ny)
+	if got, want := tkExpiry("NASDAQ:AAPL", tkForceDay, now), time.Date(2026, 3, 10, 16, 0, 0, 0, ny); !got.Equal(want) {
+		t.Errorf("a day order on AAPL at 11:00 expires at %v, want the close at %v", got.In(ny), want)
+	}
+	// After the close it is the next session's: Friday evening's is Monday's.
+	friday := time.Date(2026, 3, 13, 18, 0, 0, 0, ny)
+	if got, want := tkExpiry("NASDAQ:AAPL", tkForceDay, friday), time.Date(2026, 3, 16, 16, 0, 0, 0, ny); !got.Equal(want) {
+		t.Errorf("a day order on AAPL on Friday evening expires at %v, want Monday's close at %v", got.In(ny), want)
+	}
+	// Crypto's day ends at midnight UTC.
+	utc := time.Date(2026, 3, 10, 15, 0, 0, 0, time.UTC)
+	if got, want := tkExpiry(btc, tkForceDay, utc), time.Date(2026, 3, 11, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("a day order on BTCUSDT expires at %v, want %v", got, want)
+	}
+	// An exchange without hours: 24 hours.
+	if got := tkExpiry("NOWHERE:XYZ", tkForceDay, utc); !got.Equal(utc.Add(24 * time.Hour)) {
+		t.Errorf("a day order on an exchange without hours expires at %v", got)
+	}
+	jan := time.Date(2026, 1, 15, 9, 30, 0, 0, time.UTC)
+	if got := tkExpiry(btc, tkForceMonth, jan); !got.Equal(time.Date(2026, 2, 15, 9, 30, 0, 0, time.UTC)) {
+		t.Errorf("a month from 15 January is %v", got)
+	}
+	if got := tkExpiry(btc, tkForceWeek, jan); !got.Equal(jan.AddDate(0, 0, 7)) {
+		t.Errorf("a week from 15 January is %v", got)
+	}
+	if got := tkExpiry(btc, tkForceGTC, jan); !got.IsZero() {
+		t.Errorf("good till cancelled expires at %v", got)
+	}
+}

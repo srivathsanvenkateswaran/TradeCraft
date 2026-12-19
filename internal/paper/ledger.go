@@ -20,13 +20,16 @@ type BalanceEntry struct {
 	Symbol        string
 }
 
-// moved is what the fill changed the balance by: nothing of a P&L that had no rate to be counted at.
+// moved is what the entry changed the balance by: nothing of a P&L that had no rate to be counted at, and,
+// for a conversion, what came into the balance when the rate did.
 func (e Execution) moved() float64 {
 	switch {
 	case e.Cancelled:
 		return 0
+	case e.Conversion != 0:
+		return e.Realized
 	case e.Currency != "" && e.Rate == 0:
-		return -e.AccountFee
+		return 0 - e.AccountFee // not −0
 	}
 	return e.Realized
 }
@@ -40,8 +43,12 @@ func plain(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 // Action is the Balance history's sentence for the fill, TradingView's: "Close long position for symbol
 // BINANCE:BTCUSDT at price 45791.05 for 1 units. Position AVG Price was 45810.010000, currency: USDT, rate:
 // 0.998840, point value: 1.000000". closed is how much of it closed a position (0: it only opened one, and
-// the sentence is for its commission). account is the account's currency.
-func (e Execution) Action(closed float64, account string) string {
+// the sentence is for its commission) and avg that position's average price, which an entry written before
+// it was kept doesn't have itself. account is the account's currency.
+func (e Execution) Action(closed, avg float64, account string) string {
+	if e.Conversion != 0 {
+		return fmt.Sprintf("Conversion of %s %s realized without a rate, rate: %s", num(e.Conversion), e.Currency, num(e.Rate))
+	}
 	pv := e.PointValue
 	if !(pv > 0) {
 		pv = 1
@@ -67,31 +74,41 @@ func (e Execution) Action(closed float64, account string) string {
 	if e.Side == Buy {
 		side = "short"
 	}
-	return fmt.Sprintf("Close %s position for symbol %s at price %s for %s units. Position AVG Price was %s, %s", side, e.Symbol, plain(e.Price), plain(closed), num(e.Avg), terms)
+	return fmt.Sprintf("Close %s position for symbol %s at price %s for %s units. Position AVG Price was %s, %s", side, e.Symbol, plain(e.Price), plain(closed), num(avg), terms)
 }
 
-// walked is a fill of the history with what the fills before it say of the position it met.
+// walked is an entry of the history with what the fills before it say of the position it met.
 type walked struct {
 	Execution
 	closed     float64 // how much of it closed the position
 	entryAvg   float64 // that position's average price, 0 when the history doesn't say
 	entryTime  int64   // when that position was opened, 0 when the history doesn't reach back to it
 	entryOrder string
+	// closeFee is the part of the fill's commission that is the closing part's, and entryFee the part of the
+	// commissions paid to open the position that falls to the quantity this fill closed: both as the fills
+	// have them, in the account's currency where there was a rate.
+	closeFee, entryFee float64
 }
 
-// walk is the history's fills, oldest first, each with the position it met. An entry written before Closed
-// and Avg were kept has them from the fills before it; the history keeps the last maxHistory entries, so the
-// oldest position can have begun before it.
+// walk is the history's fills and conversions, oldest first, each fill with the position it met. An entry
+// written before Closed, Avg and CloseFee were kept has them from the fills before it (a crossing fill's
+// commission is then split by quantity); the history keeps the last maxHistory entries, so the oldest
+// position can have begun before it.
 func (a *Account) walk() []walked {
 	type held struct {
 		qty, avg float64
 		at       int64
 		order    string
+		fee      float64 // the commissions paid to open what is held
 	}
 	pos := map[string]held{}
 	out := make([]walked, 0, len(a.History))
 	for i := len(a.History) - 1; i >= 0; i-- {
 		e := a.History[i]
+		if e.Conversion != 0 {
+			out = append(out, walked{Execution: e})
+			continue
+		}
 		if e.Cancelled || !(e.Qty > 0) {
 			continue
 		}
@@ -111,30 +128,48 @@ func (a *Account) walk() []walked {
 			// It closed a position that began before the history does.
 			w.closed = e.Qty
 		}
+		// A fill without a rate has its percent commission in the symbol's currency, as its P&L, and a fixed
+		// one in the account's (AccountFee), which a trade counted in the symbol's currency leaves out.
+		fee := e.Fee
+		rest := e.Qty - w.closed
+		openFee := fee // of a fill that opens or adds
 		if w.closed > 0 {
+			w.closeFee = fee
+			if rest > 0 {
+				w.closeFee = e.CloseFee
+				if w.closeFee == 0 {
+					w.closeFee = fee * w.closed / e.Qty
+				}
+			}
+			openFee = fee - w.closeFee
 			w.entryAvg = e.Avg
 			if opposite {
 				w.entryTime, w.entryOrder = p.at, p.order
 				if w.entryAvg == 0 {
 					w.entryAvg = p.avg
 				}
+				if held := math.Abs(p.qty); held > 0 {
+					w.entryFee = p.fee * math.Min(w.closed, held) / held
+				}
 			}
 		}
 		// The position after it.
-		switch rest := e.Qty - w.closed; {
+		switch {
 		case w.closed > 0 && rest > 0: // it crossed: the rest is a new position on its side
-			pos[e.Symbol] = held{sign(signed) * rest, e.Price, e.Time, e.OrderID}
+			pos[e.Symbol] = held{sign(signed) * rest, e.Price, e.Time, e.OrderID, openFee}
 		case w.closed > 0:
 			p.qty -= sign(p.qty) * math.Min(w.closed, math.Abs(p.qty))
+			p.fee -= w.entryFee
 			if math.Abs(p.qty) <= 1e-12*e.Qty {
 				p = held{}
 			}
 			pos[e.Symbol] = p
 		case p.qty == 0:
-			pos[e.Symbol] = held{signed, e.Price, e.Time, e.OrderID}
+			pos[e.Symbol] = held{signed, e.Price, e.Time, e.OrderID, openFee}
 		default:
 			p.avg = (p.qty*p.avg + signed*e.Price) / (p.qty + signed)
 			p.qty += signed
+			p.fee += openFee
 			pos[e.Symbol] = p
 		}
 		out = append(out, w)
@@ -155,7 +190,7 @@ func (a *Account) BalanceHistory() []BalanceEntry {
 		}
 		m := w.moved()
 		if w.closed > 0 || m != 0 {
-			out = append(out, BalanceEntry{Time: w.Time, Before: after - m, After: after, Realized: m, Symbol: w.Symbol, Action: w.Action(w.closed, a.currency())})
+			out = append(out, BalanceEntry{Time: w.Time, Before: after - m, After: after, Realized: m, Symbol: w.Symbol, Action: w.Action(w.closed, w.entryAvg, a.currency())})
 		}
 		after -= m
 	}
@@ -170,9 +205,10 @@ type Trade struct {
 	EntryTime, ExitTime   int64 // EntryTime is 0 when the history doesn't reach back to the entry
 	EntryPrice, ExitPrice float64
 	EntryOrder, ExitOrder string
-	// Value is its trade value at the entry, Net what closing it moved the balance by (the P&L less the fill's
-	// commission) and Return Net as a percent of Value: in the account's currency when Converted, else, for
-	// want of a rate, in Currency.
+	// Value is its trade value at the entry, Net what it made, the P&L less the commission of closing it and
+	// its share of the commissions that opened the position, as TradingView's Net PnL, and Return Net as a
+	// percent of Value: in the account's currency when Converted, else, for want of a rate, in Currency. The
+	// Nets of an account that holds nothing add up to its realized P&L.
 	Value, Net, Return float64
 	Currency           string
 	Converted          bool
@@ -182,14 +218,25 @@ type Trade struct {
 func (a *Account) Trades() []Trade {
 	ws := a.walk()
 	out := make([]Trade, 0, len(ws))
-	for i := len(ws) - 1; i >= 0; i-- {
-		w := ws[i]
+	for _, w := range ws {
+		if w.Conversion != 0 {
+			// The rate came: the trades that waited for it in this currency are counted at it.
+			for i := range out {
+				if t := &out[i]; !t.Converted && t.Currency == w.Currency {
+					t.Value, t.Net, t.Converted = t.Value*w.Rate, t.Net*w.Rate, true
+				}
+			}
+			continue
+		}
 		if !(w.closed > 0) {
 			continue
 		}
 		t := Trade{Symbol: w.Symbol, Long: w.Side == Sell, Qty: w.closed, EntryTime: w.entryTime, ExitTime: w.Time,
 			EntryPrice: w.entryAvg, ExitPrice: w.Price, EntryOrder: w.entryOrder, ExitOrder: w.OrderID,
-			Net: w.Realized, Currency: w.Currency, Converted: w.Currency == "" || w.Rate > 0}
+			Currency: w.Currency, Converted: w.Currency == "" || w.Rate > 0}
+		// The fill's Realized has all of its commission off it: the part that opened a position on the other
+		// side is that position's, and the entry's share comes off this one.
+		t.Net = w.Realized + (w.Fee - w.closeFee) - w.entryFee
 		pv, rate := w.PointValue, w.Rate
 		if !(pv > 0) {
 			pv = 1
@@ -203,6 +250,7 @@ func (a *Account) Trades() []Trade {
 		}
 		out = append(out, t)
 	}
+	slices.Reverse(out)
 	return out
 }
 
@@ -216,7 +264,7 @@ type Cost struct {
 	Margin     float64 // the value over the leverage
 	Fee        float64 // the fill's commission
 	Available  float64 // the account's Available funds at mark
-	Share      float64 // Margin as a part of Available, 0 to 1 and more
+	Share      float64 // Margin and Fee, what the account must have for the order, as a part of Available: 0 to 1 and more
 	OK         bool    // false without a rate: Value, Margin and Fee are then in Currency
 }
 
@@ -240,19 +288,24 @@ func (a *Account) CostOf(symbol string, qty, px float64, mark func(symbol string
 	c.Margin = c.Value / t.Leverage
 	c.Fee = feeQ*r + feeA
 	if c.OK && c.Available > 0 {
-		c.Share = c.Margin / c.Available
+		c.Share = (c.Margin + c.Fee) / c.Available
 	}
 	return c
 }
 
-// QtyFor is the quantity of symbol at px whose margin is share (0 to 1) of the account's Available funds at
-// mark: the ticket's slider. It is 0 without a rate or a price.
+// QtyFor is the quantity of symbol at px that takes share (0 to 1) of the account's Available funds at mark,
+// its margin and its commission together, which is what an order is checked against: the ticket's slider. At
+// 1 it is the largest order the account takes. It is 0 without a rate or a price, and when a fixed
+// commission alone is more than the share.
 func (a *Account) QtyFor(symbol string, px, share float64, mark func(symbol string, qty float64) (float64, bool)) float64 {
 	one := a.CostOf(symbol, 1, px, mark)
 	if !one.OK || !(one.Margin > 0) || !(one.Available > 0) || !(share > 0) {
 		return 0
 	}
-	return math.Min(share, 1) * one.Available / one.Margin
+	// The commission is so much a unit (a percent of the value, or an amount a contract) and so much an order.
+	unit := a.CostOf(symbol, 2, px, mark).Fee - one.Fee
+	fixed := one.Fee - unit
+	return math.Max(0, (math.Min(share, 1)*one.Available-fixed)/(one.Margin+unit))
 }
 
 // Exits is the prices of the take profit and the stop loss that work for symbol's position, nil for none:

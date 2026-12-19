@@ -2,10 +2,13 @@ package paper
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+
+	"tradecraft/internal/series"
 )
 
 // tvAccount is the account after TradingView's trades of 2026-12-17 (measurements 50.1): a long of 1 bought
@@ -264,6 +267,21 @@ type ledgerCase struct {
 	Trades  []Trade        `json:"trades"`
 	Cost    Cost           `json:"cost"`
 	QtyHalf float64        `json:"qtyHalf"`
+	// Fee is an account with a commission that reversed a position (feeAccount), with what the slider gives
+	// for all of its funds.
+	Fee struct {
+		Account *Account       `json:"account"`
+		Balance []BalanceEntry `json:"balanceHistory"`
+		Trades  []Trade        `json:"trades"`
+		Cost    Cost           `json:"cost"`
+		QtyFull float64        `json:"qtyFull"`
+	} `json:"fee"`
+	// Conversion is an account whose trade was realized without a rate, after the rate came.
+	Conversion struct {
+		Account *Account       `json:"account"`
+		Balance []BalanceEntry `json:"balanceHistory"`
+		Trades  []Trade        `json:"trades"`
+	} `json:"conversion"`
 }
 
 // The file that the page's tests read is what the engine says today. UPDATE_LEDGER=1 writes it.
@@ -285,6 +303,23 @@ func TestTheLedgerFileForThePage(t *testing.T) {
 	c.Balance, c.Trades = a.BalanceHistory(), a.Trades()
 	c.Cost = a.CostOf(btc, 0.25, 45700, mark)
 	c.QtyHalf = a.QtyFor(btc, 45700, 0.5, mark)
+	none := func(string, float64) (float64, bool) { return 0, false }
+	fa := feeAccount(t)
+	c.Fee.Account, c.Fee.Balance, c.Fee.Trades = fa, fa.BalanceHistory(), fa.Trades()
+	c.Fee.QtyFull = fa.QtyFor(btc, 45700, 1, none)
+	c.Fee.Cost = fa.CostOf(btc, c.Fee.QtyFull, 45700, none)
+	ca := Fresh(0)
+	ca.Market = TermsOf
+	ca.SetRate("USDT", Rate{Rate: 1, Time: 1})
+	if _, err := ca.PlaceAt(market(btc, Buy, 1), Price{Last: 40000}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	delete(ca.Rates, "USDT")
+	if _, err := ca.CloseAt(btc, 0, Price{Last: 40100}, 2000, live); err != nil {
+		t.Fatal(err)
+	}
+	ca.SetRate("USDT", Rate{Rate: 0.999, Time: 3000})
+	c.Conversion.Account, c.Conversion.Balance, c.Conversion.Trades = ca, ca.BalanceHistory(), ca.Trades()
 	got, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -305,5 +340,152 @@ func TestTheLedgerFileForThePage(t *testing.T) {
 	}
 	if string(want) != string(got) {
 		t.Errorf("%s isn't what the engine says: run UPDATE_LEDGER=1 go test ./internal/paper -run TestTheLedgerFileForThePage, and check web/js/paper.js against it", file)
+	}
+}
+
+// feeAccount is an account with a commission of 0.1 %, USDT at 0.99884, that bought 1 BTC at 40,000, sold 2
+// at 41,000, which closed the long and opened a short of 1, and bought 1 at 40,500.
+func feeAccount(t *testing.T) *Account {
+	t.Helper()
+	a := usdtAccount()
+	a.FeePct = 0.1
+	for i, o := range []struct {
+		side Side
+		qty  float64
+		px   float64
+	}{{Buy, 1, 40000}, {Sell, 2, 41000}, {Buy, 1, 40500}} {
+		if _, err := a.PlaceAt(market(btc, o.side, o.qty), Price{Last: o.px}, int64(i+1)*1000, live); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return a
+}
+
+// A trade's Net has the commission of its exit and of its entry and no other's: a fill that reverses the
+// position pays for closing one trade and for opening the next. What the trades made is then what the
+// account realized.
+func TestAReversalsCommissionIsSplitBetweenItsTrades(t *testing.T) {
+	a := feeAccount(t)
+	if h := a.History[1]; cents(h.Fee) != 81.90 || cents(h.CloseFee) != 40.95 || h.Closed != 1 {
+		t.Fatalf("the reversing fill is %+v", h)
+	}
+	rows := a.Trades()
+	if len(rows) != 2 {
+		t.Fatalf("the trades are %+v", rows)
+	}
+	// The long: 1,000 USDT is 998.84, less 40.95 to close it and 39.95 to open it: 917.93.
+	if r := rows[1]; !r.Long || cents(r.Net) != 917.93 || cents(r.Value) != 39953.60 || cents(r.Return) != 2.30 {
+		t.Errorf("the long is %+v, want a net of 917.93", r)
+	}
+	// The short: 500 USDT is 499.42, less 40.45 to close it and 40.95 to open it: 418.01.
+	if r := rows[0]; r.Long || cents(r.Net) != 418.01 || r.EntryPrice != 41000 {
+		t.Errorf("the short is %+v, want a net of 418.01", r)
+	}
+	near(t, "the trades' sum", rows[0].Net+rows[1].Net, a.Balance-a.Initial)
+	// A history from before the closing part was kept splits the reversal's commission by quantity: the same.
+	for i := range a.History {
+		a.History[i].CloseFee, a.History[i].Closed, a.History[i].Avg = 0, 0, 0
+	}
+	old := a.Trades()
+	near(t, "the long from an older history", old[1].Net, rows[1].Net)
+	near(t, "the short from an older history", old[0].Net, rows[0].Net)
+	// And its sentence has the position's average from the fills before it.
+	if got := a.BalanceHistory()[1].Action; !strings.Contains(got, "Position AVG Price was 40000.000000") {
+		t.Errorf("an older entry's sentence reads %q", got)
+	}
+}
+
+// The slider's quantity is one the account takes whatever its commission: the margin and the commission
+// together are the share of the funds.
+func TestTheSlidersQuantityCountsTheCommission(t *testing.T) {
+	none := func(string, float64) (float64, bool) { return 0, false }
+	for name, set := range map[string]func(a *Account){
+		"0.1 % of the value":  func(a *Account) { a.FeePct = 0.1 },
+		"percent commission":  func(a *Account) { a.Commission = &Commission{Kind: "percent", Value: 0.25} },
+		"a fixed 2 an order":  func(a *Account) { a.Commission = &Commission{Kind: "fixed", Value: 2} },
+		"1.5 a contract":      func(a *Account) { a.Commission = &Commission{Kind: "perContract", Value: 1.5} },
+		"no commission":       func(a *Account) {},
+		"a fixed one too big": func(a *Account) { a.Commission = &Commission{Kind: "fixed", Value: 200000} },
+	} {
+		a := usdtAccount()
+		set(a)
+		full := a.QtyFor(btc, 45810.01, 1, none)
+		if name == "a fixed one too big" {
+			if full != 0 {
+				t.Errorf("%s: the slider gives %v", name, full)
+			}
+			continue
+		}
+		c := a.CostOf(btc, full, 45810.01, none)
+		if math.Abs(c.Margin+c.Fee-100000) > 1e-6 || math.Abs(c.Share-1) > 1e-9 {
+			t.Errorf("%s: all of the funds is %v BTC, which takes %v and %v: share %v", name, full, c.Margin, c.Fee, c.Share)
+		}
+		if half := a.CostOf(btc, a.QtyFor(btc, 45810.01, 0.5, none), 45810.01, none); math.Abs(half.Margin+half.Fee-50000) > 1e-6 {
+			t.Errorf("%s: half of the funds takes %v", name, half.Margin+half.Fee)
+		}
+		if _, err := a.PlaceAt(market(btc, Buy, full), Price{Last: 45810.01}, 1, live); err != nil {
+			t.Errorf("%s: all of the funds, %v BTC, is refused: %v", name, full, err)
+		}
+	}
+}
+
+// What was realized without a rate comes into the balance when the rate does, and the histories say so: the
+// Balance history has a row for it, and the trade is then counted in the account's currency.
+func TestAConversionIsInTheHistories(t *testing.T) {
+	a := Fresh(0)
+	a.Market = TermsOf
+	a.SetRate("USDT", Rate{Rate: 1, Time: 1})
+	if _, err := a.PlaceAt(market(btc, Buy, 1), Price{Last: 40000}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	delete(a.Rates, "USDT")
+	if _, err := a.CloseAt(btc, 0, Price{Last: 40100}, 2000, live); err != nil {
+		t.Fatal(err)
+	}
+	if tr := a.Trades(); len(tr) != 1 || tr[0].Converted || tr[0].Net != 100 || a.Balance != 100000 {
+		t.Fatalf("without a rate the trade is %+v and the balance %v", tr, a.Balance)
+	}
+	if rows := a.BalanceHistory(); len(rows) != 1 || rows[0].Realized != 0 || math.Signbit(rows[0].Realized) {
+		t.Fatalf("without a rate the balance history is %+v", rows)
+	}
+	a.SetRate("USDT", Rate{Rate: 0.999, Time: 3000})
+	rows := a.BalanceHistory()
+	if len(rows) != 2 || rows[0].Time != 3000 || rows[0].Before != 100000 || cents(rows[0].After) != 100099.90 || cents(rows[0].Realized) != 99.90 ||
+		rows[0].Action != "Conversion of 100.000000 USDT realized without a rate, rate: 0.999000" {
+		t.Fatalf("after the rate came the balance history is %+v", rows)
+	}
+	if rows[0].After != a.Balance {
+		t.Errorf("the newest row ends at %v, the balance is %v", rows[0].After, a.Balance)
+	}
+	if tr := a.Trades(); len(tr) != 1 || !tr[0].Converted || cents(tr[0].Net) != 99.90 || cents(tr[0].Value) != 39960 {
+		t.Errorf("after the rate came the trade is %+v", tr)
+	}
+	// The entry survives the file.
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b Account
+	if err := json.Unmarshal(raw, &b); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.BalanceHistory(); len(got) != 2 || got[0].Action != rows[0].Action {
+		t.Errorf("read back, the balance history is %+v", got)
+	}
+}
+
+// A bar that is over cancels the orders whose time in force ended inside it before its path, which could
+// have reached them after their time.
+func TestAnOrderExpiresInsideAMissedBar(t *testing.T) {
+	a := usdtAccount()
+	if _, err := a.PlaceAt(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.1, Price: f64(40000), Expiry: 90_000}, Price{Last: 42000}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	bars := []series.Candle{{Time: 60, Open: 41000, High: 41000, Low: 39000, Close: 39500}, {Time: 120, Open: 39500, High: 39600, Low: 39400, Close: 39500}}
+	if ex := a.OnBars(btc, bars, live, true); len(ex) != 0 || len(a.Orders) != 0 || len(a.Positions) != 0 {
+		t.Fatalf("the bar from 60 s to 120 s filled an order that expired at 90 s: %+v", ex)
+	}
+	if h := a.History[0]; !h.Cancelled || h.Time != 120_000 || !strings.Contains(h.Note, "expired") {
+		t.Errorf("the history is %+v", h)
 	}
 }

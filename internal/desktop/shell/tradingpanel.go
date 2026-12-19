@@ -758,6 +758,10 @@ func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accoun
 			}
 			return price(sl)
 		case 8:
+			// Past its time in force it is cancelled at its symbol's next price; until that comes it is said.
+			if o.Expiry > 0 && !v.replay && s.cfg.Now().UnixMilli() >= o.Expiry {
+				return cellText(gtx, th, "Expired", th.Muted)
+			}
 			// A take profit or a stop loss whose entry hasn't filled waits for it.
 			if v.acct.Waiting(o.ID) {
 				return cellText(gtx, th, "Inactive", th.Muted)

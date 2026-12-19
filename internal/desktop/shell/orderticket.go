@@ -20,6 +20,7 @@ import (
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/paper"
+	"tradecraft/internal/sessions"
 )
 
 // The order ticket: a panel at the chart's right (measurements 37, decision 3), which gives it the room. It
@@ -74,19 +75,37 @@ var bracketUnits = []string{"Price", "Ticks", "Money", "%"}
 // limit order that the account holds still opens in the ticket, under Stop, with both of its prices.
 var ticketTypes = []paper.OrderType{paper.Market, paper.Limit, paper.Stop}
 
-// tkForces is the ticket's times in force and how long each lets an order wait (0: until it is cancelled).
-// Week is TradingView's for a new limit or stop order.
-var tkForces = []struct {
-	label string
-	lasts time.Duration
-}{
-	{"Day", 24 * time.Hour},
-	{"Week", 7 * 24 * time.Hour},
-	{"Month", 30 * 24 * time.Hour},
-	{"Good till cancelled", 0},
-}
+// tkForces is the ticket's times in force. Week is TradingView's for a new limit or stop order.
+var tkForces = []string{"Day", "Week", "Month", "Good till cancelled"}
 
-const tkForceWeek = 1
+const (
+	tkForceDay = iota
+	tkForceWeek
+	tkForceMonth
+	tkForceGTC
+)
+
+// tkExpiry is when an order for symbol placed at now with the time in force stops waiting; the zero time is
+// never. Day is until the regular session that is open, or the next one, closes, where the exchange's
+// hours are known (crypto's day ends at midnight UTC); for an exchange without hours, or past its tables,
+// it is 24 hours. Week is seven days and Month the same day of the next month.
+func tkExpiry(symbol string, force int, now time.Time) time.Time {
+	switch force {
+	case tkForceDay:
+		ex := sessions.For(symbol)
+		for at := now; at.Before(now.Add(10 * 24 * time.Hour)); at = at.Add(6 * time.Hour) {
+			if d, ok := ex.DayAt(at); ok && d.Known && d.Close.After(now) {
+				return d.Close
+			}
+		}
+		return now.Add(24 * time.Hour)
+	case tkForceWeek:
+		return now.AddDate(0, 0, 7)
+	case tkForceMonth:
+		return now.AddDate(0, 1, 0)
+	}
+	return time.Time{}
+}
 
 // ticketTimeout is how long a Place or a Modify may take before the ticket sends it again, and ticketTries
 // how often it is sent at most.
@@ -177,9 +196,7 @@ func (tk *orderTicket) init() {
 	tk.tpOn, tk.slOn = kit.Switch{Label: labelTP}, kit.Switch{Label: labelSL}
 	tk.unit = kit.Select{Options: bracketUnits, Kind: kit.Plain, Size: kit.Compact, Tip: kit.Tip{Name: "Exits in"}}
 	tk.force = kit.Select{Kind: kit.Plain, Size: kit.Compact, Value: tkForceWeek}
-	for _, f := range tkForces {
-		tk.force.Options = append(tk.force.Options, f.label)
-	}
+	tk.force.Options = tkForces
 	tk.slider.Label = "Share of the available funds"
 	tk.closeBtn = kit.Button{Kind: kit.Ghost, Icon: icons.Close, Tip: kit.Tip{Name: ticketClose}}
 }
@@ -436,8 +453,10 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 		return o, nil
 	}
 	// The time in force: only an order that waits has one, and the replay's clock isn't the wall's.
-	if lasts := tkForces[min(max(tk.force.Value, 0), len(tkForces)-1)].lasts; o.Type != paper.Market && !tk.replay && lasts > 0 {
-		o.Expiry = s.cfg.Now().Add(lasts).UnixMilli()
+	if o.Type != paper.Market && !tk.replay {
+		if at := tkExpiry(tk.symbol, tk.force.Value, s.cfg.Now()); !at.IsZero() {
+			o.Expiry = at.UnixMilli()
+		}
 	}
 	entry, hasEntry := s.ticketEntry()
 	tick := math.Pow(10, -float64(s.symbolDecimals(tk.symbol, entry)))

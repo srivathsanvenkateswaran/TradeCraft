@@ -264,9 +264,19 @@ func (a *Account) SetRate(currency string, r Rate) {
 	}
 	a.Rates[currency] = r
 	// What was realized in this currency while it had no rate goes into the balance at the rate now had.
+	// The history says so, at the rate's time, so that the Balance history accounts for every move of the
+	// balance and the Trade history can count those trades in the account's currency.
 	if v, ok := a.Unconverted[currency]; ok {
-		a.Balance += v * r.Rate
 		delete(a.Unconverted, currency)
+		if v != 0 {
+			a.Balance += v * r.Rate
+			after := a.Balance
+			a.History = append([]Execution{{Time: r.Time, Currency: currency, Rate: r.Rate, Conversion: v, Realized: v * r.Rate, Balance: &after,
+				Note: fmt.Sprintf("%s realized without a rate, counted at %.6f", currency, r.Rate)}}, a.History...)
+			if len(a.History) > maxHistory {
+				a.History = a.History[:maxHistory]
+			}
+		}
 	}
 }
 

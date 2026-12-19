@@ -239,3 +239,38 @@ func TestTkThePositionsColumns(t *testing.T) {
 	}
 	tkShows(t, ts, "the Positions tab", "Long", ts.priceLabel(btc, 45810.01), "−0.01 USD", "0.00%")
 }
+
+// An order past its time in force reads Expired until its symbol's next price cancels it. With a commission
+// the slider's end is still an order the account takes: the margin and the commission are the funds.
+func TestTkAnExpiredOrderSaysSoAndTheSliderCountsCommission(t *testing.T) {
+	ft := newTradingFake()
+	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Limit, Price: fp(1), Qty: 1}))
+	ft.mu.Lock()
+	ft.acct.Orders[0].Expiry = 1000 // long ago
+	ft.mu.Unlock()
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.openBottom(tradingTab)
+	ts.showTradingTab(tabOrders)
+	ts.w.Frame()
+	tkShows(t, ts, "the Orders tab", "Expired")
+	if _, ok := ts.w.Find("Working"); ok {
+		t.Error("an order past its expiry reads Working")
+	}
+
+	must(t)(ft.SetCommission(context.Background(), &paper.Commission{Kind: "percent", Value: 0.5}))
+	must(t)(ft.Cancel(context.Background(), ts.orderRows()[0].ID))
+	ts.settleTrading(t)
+	ft.said()
+	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
+	tk := &ts.tradingOf().ticket
+	tk.slider.Value = 1
+	ts.tkSlide()
+	if c := ts.tkCost(); c.Margin+c.Fee > c.Available || c.Share > 1 || c.Share < 0.99 {
+		t.Fatalf("the slider's end is %s units, which take %v and %v of %v", tk.qty.Text(), c.Margin, c.Fee, c.Available)
+	}
+	ts.submitTicket()
+	ts.settleTrading(t)
+	if tk.refused != "" || len(ts.positionRows()) != 1 {
+		t.Errorf("all of the funds with a commission was refused: %q", tk.refused)
+	}
+}

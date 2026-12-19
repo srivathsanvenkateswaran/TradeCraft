@@ -1389,7 +1389,7 @@ export function initPanels(app) {
   function fill(sym, side, qty, px, note = "", acct = null, orderId = "") {
     const p = acct || paper();
     const rp = acct ? null : replayPane();
-    const { fee, realized, pointValue: leaves, closed, avg } = applyFill(p, sym, side, qty, px);
+    const { fee, realized, pointValue: leaves, closed, avg, closeFee } = applyFill(p, sym, side, qty, px);
     // What the Balance history and the Trade history read, as the app's fills keep it: how much of the fill
     // closed the position and at what average, the order that made it, and the balance after it.
     p.history.unshift({
@@ -1403,6 +1403,7 @@ export function initPanels(app) {
       note,
       ...(leaves !== 1 ? { pointValue: leaves } : {}),
       ...(closed > 0 ? { closed, avg } : {}),
+      ...(closeFee ? { closeFee } : {}),
       ...(orderId ? { orderId } : {}),
       balance: p.balance,
     });
@@ -1498,6 +1499,7 @@ export function initPanels(app) {
       <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
       <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
       <h4>Order history</h4><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Realised</th><th>Rate</th></tr></thead><tbody>${p.history
+        .filter((h) => !h.conversion) // a conversion is no order: the Balance history has it
         .slice(0, 100)
         .map(
           (h) =>

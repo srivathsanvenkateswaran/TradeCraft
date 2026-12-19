@@ -309,5 +309,243 @@
     "Share": 0.06278087927691647,
     "OK": true
   },
-  "qtyHalf": 1.9910520757226875
+  "qtyHalf": 1.9910520757226875,
+  "fee": {
+    "account": {
+      "initial": 100000,
+      "currency": "USD",
+      "balance": 101335.9485,
+      "feePct": 0.1,
+      "positions": {},
+      "orders": [],
+      "history": [
+        {
+          "time": 3000,
+          "symbol": "BINANCE:BTCUSDT",
+          "side": "buy",
+          "qty": 1,
+          "price": 40500,
+          "fee": 40.453019999999995,
+          "realized": 458.96698,
+          "note": "",
+          "currency": "USDT",
+          "rate": 0.99884,
+          "priceKind": "last",
+          "avg": 41000,
+          "orderId": "o3000",
+          "closed": 1,
+          "balance": 101335.9485
+        },
+        {
+          "time": 2000,
+          "symbol": "BINANCE:BTCUSDT",
+          "side": "sell",
+          "qty": 2,
+          "price": 41000,
+          "fee": 81.90487999999999,
+          "realized": 916.93512,
+          "note": "",
+          "currency": "USDT",
+          "rate": 0.99884,
+          "priceKind": "last",
+          "avg": 40000,
+          "orderId": "o2000",
+          "closed": 1,
+          "closeFee": 40.952439999999996,
+          "balance": 100876.98152
+        },
+        {
+          "time": 1000,
+          "symbol": "BINANCE:BTCUSDT",
+          "side": "buy",
+          "qty": 1,
+          "price": 40000,
+          "fee": 39.953599999999994,
+          "realized": -39.953599999999994,
+          "note": "",
+          "currency": "USDT",
+          "rate": 0.99884,
+          "priceKind": "last",
+          "orderId": "o1000",
+          "balance": 99960.0464
+        }
+      ],
+      "rates": {
+        "USDT": {
+          "rate": 0.99884
+        }
+      }
+    },
+    "balanceHistory": [
+      {
+        "Time": 3000,
+        "Before": 100876.98152,
+        "After": 101335.9485,
+        "Realized": 458.96698,
+        "Action": "Close short position for symbol BINANCE:BTCUSDT at price 40500 for 1 units. Position AVG Price was 41000.000000, currency: USDT, rate: 0.998840, point value: 1.000000",
+        "Symbol": "BINANCE:BTCUSDT"
+      },
+      {
+        "Time": 2000,
+        "Before": 99960.0464,
+        "After": 100876.98152,
+        "Realized": 916.93512,
+        "Action": "Close long position for symbol BINANCE:BTCUSDT at price 41000 for 1 units. Position AVG Price was 40000.000000, currency: USDT, rate: 0.998840, point value: 1.000000",
+        "Symbol": "BINANCE:BTCUSDT"
+      },
+      {
+        "Time": 1000,
+        "Before": 100000,
+        "After": 99960.0464,
+        "Realized": -39.953599999999994,
+        "Action": "Commission for: Enter long position for symbol BINANCE:BTCUSDT at price 40000 for 1 units, currency: USDT, rate: 0.998840, point value: 1.000000",
+        "Symbol": "BINANCE:BTCUSDT"
+      }
+    ],
+    "trades": [
+      {
+        "Symbol": "BINANCE:BTCUSDT",
+        "Long": false,
+        "Qty": 1,
+        "EntryTime": 2000,
+        "ExitTime": 3000,
+        "EntryPrice": 41000,
+        "ExitPrice": 40500,
+        "EntryOrder": "o2000",
+        "ExitOrder": "o3000",
+        "Value": 40952.439999999995,
+        "Net": 418.01454,
+        "Return": 1.0207317073170734,
+        "Currency": "USDT",
+        "Converted": true
+      },
+      {
+        "Symbol": "BINANCE:BTCUSDT",
+        "Long": true,
+        "Qty": 1,
+        "EntryTime": 1000,
+        "ExitTime": 2000,
+        "EntryPrice": 40000,
+        "ExitPrice": 41000,
+        "EntryOrder": "o1000",
+        "ExitOrder": "o2000",
+        "Value": 39953.6,
+        "Net": 917.9339600000001,
+        "Return": 2.2975000000000003,
+        "Currency": "USDT",
+        "Converted": true
+      }
+    ],
+    "cost": {
+      "Currency": "USDT",
+      "Rate": 0.99884,
+      "Leverage": 2,
+      "PointValue": 1,
+      "Value": 202267.36227544912,
+      "Margin": 101133.68113772456,
+      "Fee": 202.2673622754491,
+      "Available": 101335.9485,
+      "Share": 1.0000000000000002,
+      "OK": true
+    },
+    "qtyFull": 4.431121770300575
+  },
+  "conversion": {
+    "account": {
+      "initial": 100000,
+      "currency": "USD",
+      "balance": 100099.9,
+      "feePct": 0,
+      "positions": {},
+      "orders": [],
+      "history": [
+        {
+          "time": 3000,
+          "symbol": "",
+          "side": "",
+          "qty": 0,
+          "price": 0,
+          "fee": 0,
+          "realized": 99.9,
+          "note": "USDT realized without a rate, counted at 0.999000",
+          "currency": "USDT",
+          "rate": 0.999,
+          "conversion": 100,
+          "balance": 100099.9
+        },
+        {
+          "time": 2000,
+          "symbol": "BINANCE:BTCUSDT",
+          "side": "sell",
+          "qty": 1,
+          "price": 40100,
+          "fee": 0,
+          "realized": 100,
+          "note": "closed",
+          "currency": "USDT",
+          "priceKind": "last",
+          "avg": 40000,
+          "closed": 1,
+          "balance": 100000
+        },
+        {
+          "time": 1000,
+          "symbol": "BINANCE:BTCUSDT",
+          "side": "buy",
+          "qty": 1,
+          "price": 40000,
+          "fee": 0,
+          "realized": 0,
+          "note": "",
+          "currency": "USDT",
+          "rate": 1,
+          "priceKind": "last",
+          "orderId": "o1000",
+          "balance": 100000
+        }
+      ],
+      "rates": {
+        "USDT": {
+          "rate": 0.999,
+          "time": 3000
+        }
+      }
+    },
+    "balanceHistory": [
+      {
+        "Time": 3000,
+        "Before": 100000,
+        "After": 100099.9,
+        "Realized": 99.9,
+        "Action": "Conversion of 100.000000 USDT realized without a rate, rate: 0.999000",
+        "Symbol": ""
+      },
+      {
+        "Time": 2000,
+        "Before": 100000,
+        "After": 100000,
+        "Realized": 0,
+        "Action": "Close long position for symbol BINANCE:BTCUSDT at price 40100 for 1 units. Position AVG Price was 40000.000000, currency: USDT, no rate: kept in USDT, point value: 1.000000",
+        "Symbol": "BINANCE:BTCUSDT"
+      }
+    ],
+    "trades": [
+      {
+        "Symbol": "BINANCE:BTCUSDT",
+        "Long": true,
+        "Qty": 1,
+        "EntryTime": 1000,
+        "ExitTime": 2000,
+        "EntryPrice": 40000,
+        "ExitPrice": 40100,
+        "EntryOrder": "o1000",
+        "ExitOrder": "",
+        "Value": 39960,
+        "Net": 99.9,
+        "Return": 0.25,
+        "Currency": "USDT",
+        "Converted": true
+      }
+    ]
+  }
 }

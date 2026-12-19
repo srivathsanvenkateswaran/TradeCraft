@@ -93,6 +93,74 @@ test("a replay fill says what it closed, and the page's histories read it", () =
   // The replay account counts at 1x in the symbol's own money.
   const c = costOf(a, "BINANCE:BTCUSDT", 5, 100, () => 110, replayTerms);
   assert.deepEqual([c.ok, c.leverage, c.value, c.margin], [true, 1, 500, 500]);
-  assert.equal(actionOf({ symbol: "X:Y", side: "buy", qty: 1, price: 5, currency: "EUR", rate: 0 }, 0, "USD"),
+  assert.equal(actionOf({ symbol: "X:Y", side: "buy", qty: 1, price: 5, currency: "EUR", rate: 0 }, 0, 0, "USD"),
     "Commission for: Enter long position for symbol X:Y at price 5 for 1 units, currency: EUR, no rate: kept in EUR, point value: 1.000000");
+});
+
+const sameRows = (rows, want, what) => {
+  assert.equal(rows.length, want.length, what);
+  rows.forEach((r, i) => {
+    assert.equal(r.action, want[i].Action, `${what} ${i}`);
+    assert.equal(r.time, want[i].Time);
+    near(r.before, want[i].Before, `${what} ${i} before`);
+    near(r.after, want[i].After, `${what} ${i} after`);
+    near(r.realized, want[i].Realized, `${what} ${i} realized`);
+  });
+};
+const sameTrades = (rows, want, what) => {
+  assert.equal(rows.length, want.length, what);
+  rows.forEach((r, i) => {
+    assert.deepEqual([r.long, r.entryTime, r.exitTime, r.converted], [want[i].Long, want[i].EntryTime, want[i].ExitTime, want[i].Converted], `${what} ${i}`);
+    for (const [k, j] of [["qty", "Qty"], ["entryPrice", "EntryPrice"], ["value", "Value"], ["net", "Net"], ["ret", "Return"]]) near(r[k], want[i][j], `${what} ${i} ${j}`);
+  });
+};
+
+// A fill that reverses a position pays for closing one trade and for opening the next: each trade's net has
+// its own exit's and entry's commission, and the trades add up to what the account realized.
+test("a reversal's commission is split between its trades, as the engine splits it", () => {
+  const a = fx.fee.account;
+  const rows = trades(a);
+  sameTrades(rows, fx.fee.trades, "trade");
+  sameRows(balanceHistory(a), fx.fee.balanceHistory, "row");
+  near(rows.reduce((s, t) => s + t.net, 0), a.balance - a.initial, "the trades' sum");
+  // A history from before the closing part was kept reads the same.
+  const old = structuredClone(a);
+  for (const h of old.history) {
+    delete h.closeFee;
+    delete h.closed;
+    delete h.avg;
+  }
+  trades(old).forEach((t, i) => near(t.net, fx.fee.trades[i].Net, `older trade ${i}`));
+  assert.match(balanceHistory(old)[1].action, /Position AVG Price was 40000\.000000/);
+});
+
+test("the slider's quantity counts the commission", () => {
+  const none = () => undefined;
+  const a = fx.fee.account;
+  const full = qtyFor(a, "BINANCE:BTCUSDT", 45700, 1, none);
+  near(full, fx.fee.qtyFull, "all of the funds");
+  const c = costOf(a, "BINANCE:BTCUSDT", full, 45700, none);
+  for (const k of ["Value", "Margin", "Fee", "Available", "Share"]) near(c[k.toLowerCase()], fx.fee.cost[k], k);
+  near(c.margin + c.fee, c.available, "margin and commission");
+  for (const commission of [{ kind: "fixed", value: 2 }, { kind: "perContract", value: 1.5 }, { kind: "percent", value: 0.25 }]) {
+    const b = { ...a, commission };
+    const x = costOf(b, "BINANCE:BTCUSDT", qtyFor(b, "BINANCE:BTCUSDT", 45700, 1, none), 45700, none);
+    near(x.margin + x.fee, x.available, commission.kind);
+  }
+  assert.equal(qtyFor({ ...a, commission: { kind: "fixed", value: 1e9 } }, "BINANCE:BTCUSDT", 45700, 1, none), 0);
+});
+
+test("a conversion is in the histories, and its trade is counted at the rate that came", () => {
+  sameRows(balanceHistory(fx.conversion.account), fx.conversion.balanceHistory, "row");
+  sameTrades(trades(fx.conversion.account), fx.conversion.trades, "trade");
+  assert.equal(balanceHistory(fx.conversion.account)[0].action, "Conversion of 100.000000 USDT realized without a rate, rate: 0.999000");
+});
+
+// The replay account's reversing fill says which part of its fee closed the position.
+test("a replay fill that crosses says its closing fee", () => {
+  const a = { initial: 100000, balance: 100000, feePct: 0.1, positions: { "BINANCE:BTCUSDT": { qty: 1, avg: 40000 } }, orders: [], history: [] };
+  const r = applyFill(a, "BINANCE:BTCUSDT", "sell", 2, 41000);
+  near(r.fee, 82, "fee");
+  near(r.closeFee, 41, "closing fee");
+  assert.equal(applyFill(a, "BINANCE:BTCUSDT", "buy", 1, 40500).closeFee, 0);
 });

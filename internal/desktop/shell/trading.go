@@ -463,6 +463,9 @@ type historyRow struct {
 func historyRowsOf(a *paper.Account) []historyRow {
 	rows := make([]historyRow, 0, len(a.History))
 	for _, x := range a.History {
+		if x.Conversion != 0 {
+			continue // no order: the Balance history has it
+		}
 		notes := []string{}
 		if x.Note != "" {
 			notes = append(notes, x.Note)
