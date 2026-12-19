@@ -34,6 +34,26 @@ func testPool(t *testing.T, f *hubtest.Binance) (*binancePool, *Hub) {
 	return newBinancePool(h.ctx, "binance", []string{spotURL, mirrorURL}, h), h
 }
 
+// heldPool is testPool whose dials wait until open is called. Streams asked for before then all wait for
+// the connection, as they do behind a real dial, and the connection is given them at once. Without the
+// hold the fake dials in no time, and the connection's goroutine may send a SUBSCRIBE for the first
+// stream before the test goroutine has asked for the next: the rest then go sendEvery later, in a second.
+func heldPool(t *testing.T, f *hubtest.Binance) (p *binancePool, h *Hub, open func()) {
+	t.Helper()
+	held := make(chan struct{})
+	dial := dialOf(f)
+	h = New(Options{Dial: func(ctx context.Context, url string, hd http.Header) (Conn, error) {
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return dial(ctx, url, hd)
+	}})
+	var once sync.Once
+	return newBinancePool(h.ctx, "binance", []string{spotURL, mirrorURL}, h), h, func() { once.Do(func() { close(held) }) }
+}
+
 // sink collects what a pool's subscriber gets.
 type sink struct {
 	mu   sync.Mutex
@@ -102,11 +122,12 @@ func TestUnwrapCombinedMessages(t *testing.T) {
 func TestOneConnectionCarriesManyStreams(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := hubtest.NewBinance()
-		p, h := testPool(t, f)
+		p, h, open := heldPool(t, f)
 		defer shut(t, h)
 		a, _ := listen(p, "btcusdt@kline_1m")
 		b, _ := listen(p, "ethusdt@kline_1m")
 		c, _ := listen(p, "btcusdt@kline_1h")
+		open()
 		time.Sleep(time.Second)
 		conns := f.Open()
 		if len(conns) != 1 || conns[0].URL != spotURL {
@@ -324,11 +345,12 @@ func TestADroppedConnectionResubscribesAll(t *testing.T) {
 func TestUnsubscribeWhenTheLastGoes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := hubtest.NewBinance()
-		p, h := testPool(t, f)
+		p, h, open := heldPool(t, f)
 		defer shut(t, h)
 		_, cancelA1 := listen(p, "a@kline_1m")
 		_, cancelA2 := listen(p, "a@kline_1m")
 		_, cancelB := listen(p, "b@kline_1m")
+		open()
 		time.Sleep(time.Second)
 		c := f.Open()[0]
 		cancelA1()
