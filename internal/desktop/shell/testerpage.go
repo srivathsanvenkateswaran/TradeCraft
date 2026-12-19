@@ -969,7 +969,11 @@ func (s *Shell) tlTrade(p tlPen, c tlPalette, cols tlListCols, y, i, shown int) 
 	box := image.Rect(row.Min.X, row.Max.Y, row.Max.X, row.Max.Y+dp(float32(2+tlOrdersHead+shown*tlOrderRow+tlOrdersEnd)))
 	kit.Fill(gtx, box, dp(tlRadius), th.Bg)
 	kit.Border(gtx, box, dp(tlRadius), th.Border)
-	xs := tlOrderCols(p, box, cols.entry-cols.left)
+	when := 0
+	for k := 0; k < shown; k++ {
+		when = max(when, p.width(l.Orders[t.flat[i+1+k].order].When, 14, font.Normal))
+	}
+	xs := tlOrderCols(p, box, cols.entry-cols.left, when)
 	oy := box.Min.Y + dp(1)
 	for k, title := range tlOrderColumns {
 		p.text(xs[k], oy+dp(16), title, 14, font.Normal, 16, c.faint, k >= 4)
@@ -1004,8 +1008,9 @@ func (s *Shell) tlTrade(p tlPen, c tlPalette, cols tlListCols, y, i, shown int) 
 // last three by their right ones. TradingView's table is 1,152 wide whatever its box, and scrolls sideways
 // in a narrower one. In a box that wide the columns are where it has them. In a narrower one (P) the date is
 // still under the list's entry date, date px from the box's edge, the last three are 104 apart at the box's
-// right, and the signal and the quantity share what is between.
-func tlOrderCols(p tlPen, box image.Rectangle, date int) [7]int {
+// right, and the signal and the quantity share what is between, the signal at least 16 after the widest date,
+// which is when px wide.
+func tlOrderCols(p tlPen, box image.Rectangle, date, when int) [7]int {
 	dp := p.dp
 	x := box.Min.X
 	if box.Dx() >= dp(1152) {
@@ -1014,7 +1019,7 @@ func tlOrderCols(p tlPen, box image.Rectangle, date int) [7]int {
 	right := box.Max.X - dp(20)
 	price := right - 2*dp(104)
 	room := max(0, price-dp(80)-(x+date))
-	signal := x + date + min(dp(176), room*47/100)
+	signal := x + date + min(dp(176), max(room*47/100, when+dp(16)))
 	return [...]int{x + dp(20), x + date, signal, signal + min(dp(144), room*25/100), price, right - dp(104), right}
 }
 
