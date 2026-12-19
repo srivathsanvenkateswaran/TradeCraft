@@ -113,8 +113,10 @@ var accessTable = []access{
 	{pattern: "POST /api/paper/orders", method: post, path: "/api/paper/orders", body: `{}`, paired: shared},
 	{pattern: "PATCH /api/paper/orders/{id}", method: patch, path: "/api/paper/orders/none", body: `{}`, paired: shared},
 	{pattern: "DELETE /api/paper/orders/{id}", method: del, path: "/api/paper/orders/none", paired: shared},
+	{pattern: "POST /api/paper/orders/{id}/group", method: post, path: "/api/paper/orders/none/group", body: `{"price":1}`, paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/close", method: post, path: "/api/paper/positions/US:AAPL/close", body: `{}`, paired: shared},
 	{pattern: "POST /api/paper/positions/{symbol}/reverse", method: post, path: "/api/paper/positions/US:AAPL/reverse", paired: shared},
+	{pattern: "POST /api/paper/positions/{symbol}/exits", method: post, path: "/api/paper/positions/US:AAPL/exits", body: `{}`, paired: shared},
 	{pattern: "POST /api/paper/commission", method: post, path: "/api/paper/commission", body: `{"kind":"none"}`, paired: hostsOnly},
 	{pattern: "POST /api/paper/reset", method: post, path: "/api/paper/reset", body: `{}`, paired: hostsOnly},
 	// Every panel's data (routes_panels.go)

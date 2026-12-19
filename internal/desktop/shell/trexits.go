@@ -435,11 +435,21 @@ func (s *Shell) trFrame() {
 	switch {
 	case mine && (d.live || d.sent):
 		// The pointer has the line, or the change is out.
-	case isNum && v > 0 && (cur == nil || v != *cur):
+	case isNum && v > 0 && !s.trSamePrice(o.Symbol, field, cur):
 		*d = olDrag{on: true, id: o.ID, replay: tk.replay, price: v, group: mine && d.group}
 	case mine:
 		*d = olDrag{} // the field is back at the order's price
 	}
+}
+
+// trSamePrice is whether field has the price cur: the number, or cur as the field writes it, which has no
+// more decimals than the chart shows. An order at a finer price isn't moved by being opened.
+func (s *Shell) trSamePrice(symbol string, field *kit.TextField, cur *float64) bool {
+	if cur == nil {
+		return false
+	}
+	v, ok := ticketNumber(field)
+	return ok && v == *cur || strings.TrimSpace(field.Text()) == s.priceText(symbol, *cur)
 }
 
 // trFollow turns the ticket into the form of the order whose line is dragged, with price in its field. A

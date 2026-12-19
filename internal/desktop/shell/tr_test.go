@@ -524,3 +524,31 @@ func TestTrTheReplayAccountsExits(t *testing.T) {
 		t.Errorf("the exits are %v and %v", *tp, *sl)
 	}
 }
+
+// An order at a finer price than the chart writes isn't moved by opening its form, or by a Confirm that
+// changes its quantity only.
+func TestTrAFinerPriceIsNotMovedByTheForm(t *testing.T) {
+	ft := newTradingFake()
+	ft.price(btc, 100)
+	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Limit, Price: fp(80.4321), Qty: 2}))
+	ft.said()
+	ts := tradeShell(t, btcChart+`}`, ft)
+	o := ts.orderRows()[0]
+	if ts.priceText(btc, 80.4321) == "80.4321" {
+		t.Skip("the chart writes the order's price in full")
+	}
+	ts.openTicketOn(o, false)
+	ts.w.Frame()
+	if d := ts.tradingOf().ol.drag; d.on {
+		t.Fatalf("opening the form moved the line: %+v", d)
+	}
+	ts.tradingOf().ticket.qty.SetText("3")
+	ts.submitTicket()
+	ts.settleTrading(t)
+	if calls := ft.said(); len(calls) != 1 || calls[0] != "modify "+o.ID+" 3" {
+		t.Fatalf("Confirm asked %q", calls)
+	}
+	if got := ts.orderRows()[0]; *got.Price != 80.4321 {
+		t.Errorf("the order's price is %v", *got.Price)
+	}
+}

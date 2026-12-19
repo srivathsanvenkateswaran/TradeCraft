@@ -726,10 +726,11 @@ func (s *Shell) submitTicket() {
 		if o.Qty != tk.was.Qty {
 			change.Qty = o.Qty
 		}
-		if o.Price != nil && (tk.was.Price == nil || *o.Price != *tk.was.Price) {
+		// A price that the field only writes with fewer decimals than the order has isn't a change of it.
+		if o.Price != nil && !s.trSamePrice(tk.symbol, &tk.price, tk.was.Price) {
 			change.Price = o.Price
 		}
-		if o.StopPrice != nil && (tk.was.StopPrice == nil || *o.StopPrice != *tk.was.StopPrice) {
+		if o.StopPrice != nil && !s.trSamePrice(tk.symbol, &tk.stop, tk.was.StopPrice) {
 			change.StopPrice = o.StopPrice
 		}
 		if change.Qty == 0 && change.Price == nil && change.StopPrice == nil {
