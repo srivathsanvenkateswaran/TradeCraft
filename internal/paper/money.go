@@ -184,6 +184,23 @@ func TermsOf(symbol string) Terms {
 	return Terms{Currency: Unknown, Leverage: 1}
 }
 
+// Stock is whether symbol is a share, by its id alone: a listing of a stock exchange, or one of Yahoo's that
+// is no pair, future, index or coin. TradingView's ticket counts those in "Shares" and the rest in "Units".
+func Stock(symbol string) bool {
+	ex, ticker, ok := strings.Cut(symbol, ":")
+	if !ok {
+		return false
+	}
+	ticker = strings.ToUpper(ticker)
+	switch ex {
+	case "US", "NASDAQ", "NYSE", "AMEX", "ARCA", "BATS", "OTC", "NSE", "BSE":
+		return true
+	case "YAHOO":
+		return !strings.HasPrefix(ticker, "^") && !strings.HasSuffix(ticker, "=X") && !strings.HasSuffix(ticker, "=F") && !strings.Contains(ticker, "-")
+	}
+	return false
+}
+
 // forex is the terms of a currency pair's ticker, EURUSD: priced in its second currency.
 func forex(pair string) Terms {
 	if len(pair) == 6 {

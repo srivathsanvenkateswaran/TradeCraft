@@ -25,9 +25,9 @@ import (
 // as TradingView's account panel (measurements 50.3): a head with the account as a pill, its six figures on
 // one line and an eye that hides them; the tabs as pills with counts; and the open tab's table, with
 // TradingView's columns, which moves sideways when the panel is narrower than its columns. Of TradingView's
-// seven tabs five are here: Positions, Orders, Order history, Balance history and Trade history; the
-// Activity log and Analytics aren't built. Every figure of money is the engine's (paper.Account.Summary,
-// ValueOf, CostOf, BalanceHistory, Trades). Replay Trading's tab draws the replay account with the same code
+// seven tabs: Positions, Orders, Order history, Balance history, Activity log, Trade history and Analytics
+// (the last two tabs' bodies are in trpanel.go). Every figure of money is the engine's
+// (paper.Account.Summary, ValueOf, CostOf, BalanceHistory, Trades, ActivityLog, Analytics). Replay Trading's tab draws the replay account with the same code
 // (replaytrading.go).
 
 // The panel's lengths in dp. The rows' 48 is TradingView's; the rest is ours.
@@ -38,6 +38,7 @@ const (
 	tradingCellGap  unit.Dp = 20
 	tradingTabsGap  unit.Dp = 6
 	tradingRowActs  unit.Dp = 64 // the column of a row's buttons
+	trPositionActs  unit.Dp = 96 // a position's: edit, reverse and close
 	tradingEmptyTop unit.Dp = 24
 	tkRowHeight     unit.Dp = 48
 	tkFlexCol       unit.Dp = 100 // the least width of a table's column that takes what is left
@@ -49,7 +50,10 @@ const (
 	tabOrders
 	tabHistory // TradingView's Order history: every fill and every cancelled order
 	tkTabBalance
+	trTabActivity
 	tkTabTrades
+	trTabAnalytics
+	trTabs // how many there are
 )
 
 // The names of the panel's buttons and dialogs. Close all positions and Cancel all orders are TradingView's.
@@ -77,6 +81,8 @@ type accountView struct {
 	reverse func(symbol string)
 	cancel  func(id string)
 	modify  func(o paper.Order)
+	// edit opens the form of symbol's position, for its take profit and stop loss; nil has no button.
+	edit func(symbol string)
 	// closeNow and cancelNow act at once, for Close all positions and Cancel all orders, which have asked.
 	closeNow  func(symbol string)
 	cancelNow func(id string)
@@ -94,7 +100,9 @@ func (v accountView) markOrPrice() pmMarkFunc {
 type accountTables struct {
 	tabs                                        tkPills
 	positions, orders, history, balance, trades kit.Table
-	side                                        [5]tkSideways // each tab's table, moved sideways
+	activity                                    kit.Table
+	side                                        [trTabs]tkSideways // each tab's table, moved sideways
+	analytics                                   trAnalytics
 	rowButtons                                  map[string]*kit.Button
 	eye                                         kit.Button
 	hidden                                      bool // the eye is shut: the head's figures don't show
@@ -172,7 +180,7 @@ var commissionKinds = []struct{ label, kind, unit string }{
 }
 
 // tkTabNames is the panel's tabs, TradingView's names.
-var tkTabNames = []string{"Positions", "Orders", "Order history", "Balance history", "Trade history"}
+var tkTabNames = []string{"Positions", "Orders", "Order history", "Balance history", "Activity log", "Trade history", "Analytics"}
 
 // init sets the tables' columns: TradingView's (measurements 50.3), less those this account has nothing
 // for (Expiration date, Instruction, Level ID).
@@ -186,7 +194,7 @@ func (t *accountTables) init() {
 		{Title: "Take profit", Width: 100, Right: true}, {Title: "Stop loss", Width: 100, Right: true},
 		{Title: "Last price", Width: 100, Right: true}, {Title: "Unrealized PnL", Width: 130, Right: true}, {Title: "Unrealized PnL %", Width: 130, Right: true},
 		{Title: "Trade value", Width: 130, Right: true}, {Title: "Market value", Width: 130, Right: true},
-		{Title: "Leverage", Width: 80, Right: true}, {Title: "Margin", Width: 120, Right: true}, {Title: "", Width: tradingRowActs, Right: true}}}
+		{Title: "Leverage", Width: 80, Right: true}, {Title: "Margin", Width: 120, Right: true}, {Title: "", Width: trPositionActs, Right: true}}}
 	t.orders = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{
 		{Title: "Symbol"}, {Title: "Side", Width: 70}, {Title: "Type", Width: 110}, {Title: "Quantity", Width: 90, Right: true},
 		{Title: "Limit price", Width: 110, Right: true}, {Title: "Stop price", Width: 110, Right: true},
@@ -206,7 +214,8 @@ func (t *accountTables) init() {
 		{Title: "Symbol"}, {Title: "Side", Width: 66}, {Title: "", Width: 46}, {Title: "Time", Width: 158}, {Title: "Order ID", Width: 90},
 		{Title: "Price", Width: 100, Right: true}, {Title: "Size", Width: 110, Right: true}, {Title: "Net PnL", Width: 120, Right: true},
 		{Title: "Return", Width: 80, Right: true}}}
-	for _, tb := range []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.trades} {
+	t.activity = kit.Table{Header: true, SortBy: -1, Cols: []kit.Col{{Title: "Time", Width: 190}, {Title: "Text"}}}
+	for _, tb := range []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.trades, &t.activity} {
 		tb.Selected, tb.RowHeight = -1, tkRowHeight
 	}
 	t.rowButtons = map[string]*kit.Button{}
@@ -290,6 +299,7 @@ func (s *Shell) liveAccountView() accountView {
 		cancel:   func(id string) { s.olAsk(olCancel, "", id, false) },
 		closeNow: func(sym string) { s.closePosition(sym, 0) }, cancelNow: s.cancelOrder,
 		modify: func(o paper.Order) { s.openTicketOn(o, false) },
+		edit:   func(sym string) { s.trOpenPosition(sym, false) },
 	}
 }
 
@@ -430,7 +440,7 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 	// The tabs, with how many positions and orders there are, and what acts on all of the open tab's rows.
 	y := head + rows*dp(pmHeadRow)
 	positions, orders := positionRowsOf(v.acct, s.cur().shown.Symbol, v.markOrPrice()), orderRowsOf(v.acct)
-	t.tabs.Counts = []int{len(positions), len(orders), -1, -1, -1}
+	t.tabs.Counts = []int{len(positions), len(orders), -1, -1, -1, -1, -1}
 	for i, n := range t.tabs.Counts {
 		if n == 0 {
 			t.tabs.Counts[i] = -1 // a tab without rows has no count
@@ -494,12 +504,20 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 		return layout.Dimensions{Size: size}
 	}
 	tab := min(max(t.tabs.Selected, 0), len(t.side)-1)
-	table := []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.trades}[tab]
+	table := []*kit.Table{&t.positions, &t.orders, &t.history, &t.balance, &t.activity, &t.trades, nil}[tab]
+	least := dp(trAnalyticsLeast)
+	if table != nil {
+		least = dp(tkTableWidth(table))
+	}
 	bg := gtx
 	bg.Constraints = layout.Constraints{Max: image.Pt(size.X, size.Y-y)}
 	at = op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-	t.side[tab].Layout(bg, dp(tkTableWidth(table)), func(gtx layout.Context) {
+	t.side[tab].Layout(bg, least, func(gtx layout.Context) {
 		switch tab {
+		case trTabActivity:
+			s.trLayoutActivity(gtx, t, v)
+		case trTabAnalytics:
+			s.trLayoutAnalytics(gtx, t, v)
 		case tabOrders:
 			s.layoutOrdersTable(gtx, t, v, orders)
 		case tabHistory:
@@ -695,6 +713,10 @@ func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v acc
 		if s.tradingSettings().reverse {
 			buttons = append([]*kit.Button{t.rowButton("Reverse position "+ticker(sym), icons.Undo)}, buttons...)
 			acts = append([]func(){func() { v.reverse(sym) }}, acts...)
+		}
+		if v.edit != nil {
+			buttons = append([]*kit.Button{t.rowButton(trEditPosition+" "+ticker(sym), icons.Edit)}, buttons...)
+			acts = append([]func(){func() { v.edit(sym) }}, acts...)
 		}
 		return tkPinned(gtx, th, pin, st, func(gtx layout.Context) layout.Dimensions { return rowActs(gtx, th, buttons, acts) })
 	})

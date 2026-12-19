@@ -53,6 +53,7 @@ type olState struct {
 // ↶, and sent once the Modify is out and until its answer.
 type olDrag struct {
 	on, live, sent bool
+	group          bool // the Shift key was held: the brackets that wait for the order move with it
 	id             string
 	replay         bool // an order of the replay account
 	price          float64

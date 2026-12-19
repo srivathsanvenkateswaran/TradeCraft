@@ -20,6 +20,8 @@ import (
 //	                                            cancelled unfilled
 //	PATCH  /api/paper/orders/{id}               { price, stopPrice, qty, note } of a working order
 //	DELETE /api/paper/orders/{id}               cancels it, and the brackets that wait for it
+//	POST   /api/paper/orders/{id}/group         { price }: moves it there and the brackets that wait for it by
+//	                                            as much
 //	POST   /api/paper/positions/{symbol}/close  { qty }: that much of the position, all of it for 0
 //	POST   /api/paper/positions/{symbol}/reverse
 //	POST   /api/paper/positions/{symbol}/exits  { takeProfit, stopLoss }: the position's take profit and stop
@@ -81,6 +83,19 @@ func init() {
 				return nil, err
 			}
 			return account(p.Modify(r.PathValue("id"), o))
+		})
+		s.api("POST /api/paper/orders/{id}/group", func(r *http.Request) (any, error) {
+			p, err := e()
+			if err != nil {
+				return nil, err
+			}
+			var body struct {
+				Price float64 `json:"price"`
+			}
+			if err := ReadBody(r, 4<<10, &body); err != nil {
+				return nil, err
+			}
+			return account(p.MoveGroup(r.PathValue("id"), body.Price))
 		})
 		s.api("DELETE /api/paper/orders/{id}", func(r *http.Request) (any, error) {
 			p, err := e()

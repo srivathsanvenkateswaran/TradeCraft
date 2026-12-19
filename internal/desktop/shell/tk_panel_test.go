@@ -74,10 +74,10 @@ func TestTkTheTabsAreTradingViewsWithCounts(t *testing.T) {
 	ts.openBottom(tradingTab)
 	ts.w.Frame()
 	p := &ts.tradingOf().panel
-	if !slices.Equal(p.tabs.Labels, []string{"Positions", "Orders", "Order history", "Balance history", "Trade history"}) {
+	if !slices.Equal(p.tabs.Labels, []string{"Positions", "Orders", "Order history", "Balance history", "Activity log", "Trade history", "Analytics"}) {
 		t.Fatalf("the tabs are %q", p.tabs.Labels)
 	}
-	if !slices.Equal(p.tabs.Counts, []int{2, 1, -1, -1, -1}) {
+	if !slices.Equal(p.tabs.Counts, []int{2, 1, -1, -1, -1, -1, -1}) {
 		t.Errorf("the counts are %v, want 2 positions and 1 order", p.tabs.Counts)
 	}
 	tkClick(t, ts, "Trade history")

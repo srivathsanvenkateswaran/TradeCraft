@@ -40,6 +40,11 @@ func (t engineTrading) Reverse(_ context.Context, symbol string) (paper.Account,
 	return t.e.Reverse(symbol)
 }
 
+// MoveGroup moves a working order with the brackets that wait for it.
+func (t engineTrading) MoveGroup(_ context.Context, id string, price float64) (paper.Account, error) {
+	return t.e.MoveGroup(id, price)
+}
+
 // SetExits is a position's take profit and stop loss, nil for none.
 func (t engineTrading) SetExits(_ context.Context, symbol string, x paper.Bracket) (paper.Account, error) {
 	return t.e.SetExits(symbol, x)

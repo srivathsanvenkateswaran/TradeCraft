@@ -703,6 +703,25 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 	})
 }
 
+// MoveGroup moves a working order to price with the brackets that wait for it, each by as much.
+func (e *Engine) MoveGroup(id string, price float64) (paper.Account, error) {
+	var px paper.Price
+	var f series.Freshness
+	symbol := ""
+	for _, w := range e.Account().Orders {
+		if w.ID == id {
+			symbol = w.Symbol
+			px, f, _ = e.priceOf(w.Symbol)
+		}
+	}
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		if err := a.MoveGroupAt(id, price, at); err != nil {
+			return nil, err
+		}
+		return a.MarketableAt(id, px, at, f), nil
+	})
+}
+
 // SetExits gives symbol's position the take profit and the stop loss x has, and cancels the one x leaves
 // nil: TradingView's modify_position. A level the price has reached already is refused.
 func (e *Engine) SetExits(symbol string, x paper.Bracket) (paper.Account, error) {

@@ -130,6 +130,11 @@ func (t *Trading) Reverse(ctx context.Context, symbol string) (paper.Account, er
 	return t.ask(ctx, "POST", "/api/paper/positions/"+url.PathEscape(symbol)+"/reverse", nil)
 }
 
+// MoveGroup is POST /api/paper/orders/{id}/group: the order at price, its waiting brackets moved by as much.
+func (t *Trading) MoveGroup(ctx context.Context, id string, price float64) (paper.Account, error) {
+	return t.ask(ctx, "POST", "/api/paper/orders/"+url.PathEscape(id)+"/group", map[string]float64{"price": price})
+}
+
 // SetExits is POST /api/paper/positions/{symbol}/exits: the position's take profit and stop loss, nil for
 // none.
 func (t *Trading) SetExits(ctx context.Context, symbol string, x paper.Bracket) (paper.Account, error) {

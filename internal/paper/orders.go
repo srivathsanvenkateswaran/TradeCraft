@@ -575,6 +575,42 @@ func (a *Account) ModifyAt(id string, o Order, at int64) error {
 	return nil
 }
 
+// MoveGroupAt moves the working order id to price and the brackets that wait for it by as much, at time at
+// (Unix ms): TradingView's drag of the entire group, with the Shift key held. A stop limit's limit goes with
+// its stop. Each bracket stays as far from its entry as it was, so none changes side.
+func (a *Account) MoveGroupAt(id string, price float64, at int64) error {
+	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id && known(&x) })
+	if i < 0 {
+		return invalid("there is no working order %q", id)
+	}
+	cur, ok := level(&a.Orders[i])
+	if !ok || !(price > 0) || math.IsInf(price, 0) {
+		return invalid("a %s order needs a price above 0", a.Orders[i].Type)
+	}
+	moved := func(p float64) float64 { return math.Round((p+price-cur)*1e10) / 1e10 }
+	for j := range a.Orders {
+		if c := &a.Orders[j]; (j == i || c.Parent == id && known(c)) && c.Price != nil && !(moved(*c.Price) > 0) {
+			return invalid("the group can't be moved to %s: its %s would be at or under 0", plain(price), c.Note)
+		}
+	}
+	for j := range a.Orders {
+		c := &a.Orders[j]
+		if j != i && !(c.Parent == id && known(c)) {
+			continue
+		}
+		c.Price = clonePtr(c.Price)
+		if c.Price != nil {
+			*c.Price = moved(*c.Price)
+		}
+		if j == i && c.Type == StopLimit {
+			c.StopPrice = &price
+		}
+	}
+	a.log(at, "%s", modifiedText(a.Orders[i], a))
+	a.log(at, "Order %s modification confirmed", id)
+	return nil
+}
+
 // bracketsHold refuses a change that leaves m, as it would be, with a take profit or a stop loss on the wrong
 // side of an entry that still waits: m's own, when it is an entry with brackets, or the entry m is a bracket
 // of. A position's exits are checked against the price there is (CheckModify), which this has none of.

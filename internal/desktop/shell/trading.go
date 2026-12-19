@@ -97,6 +97,7 @@ type tradingState struct {
 	ticket orderTicket
 	lines  orderLineState
 	ol     olState // the dragged line and the confirmations (tradinglines.go)
+	tr     trState // the position's and the order's forms (trexits.go)
 	bs     buySell
 	sect   tradingSection
 	exec   executionState
@@ -672,6 +673,7 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 	s.replayTradingFrame()
 	s.tradingQuotes(gtx)
 	s.pmBooks(gtx)
+	s.trFrame()
 	s.orderLinesFrame()
 	s.buySellFrame()
 	s.executionMarksFrame()

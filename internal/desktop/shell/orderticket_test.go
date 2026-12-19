@@ -398,8 +398,8 @@ func TestAModifySendsModify(t *testing.T) {
 	ts.openTicketOn(o, false)
 	ts.w.Frame()
 	tk := &ts.tradingOf().ticket
-	if tk.modify != o.ID || tk.side != paper.Sell || tk.price.Text() != ts.priceText(btc, 150) || tk.qty.Text() != "1" || tk.submit.Label != "Modify order" {
-		t.Fatalf("the ticket is on %q, %s at %q for %q, its button %q", tk.modify, tk.side, tk.price.Text(), tk.qty.Text(), tk.submit.Label)
+	if tk.modify != o.ID || tk.side != paper.Sell || tk.price.Text() != ts.priceText(btc, 150) || tk.qty.Text() != "1" || tk.trConfirm.Label != "Confirm" || tk.trDiscard.Label != "Discard" {
+		t.Fatalf("the ticket is on %q, %s at %q for %q, its buttons %q and %q", tk.modify, tk.side, tk.price.Text(), tk.qty.Text(), tk.trConfirm.Label, tk.trDiscard.Label)
 	}
 	if _, ok := ts.w.Find("Take profit"); ok {
 		t.Error("a modify offers brackets")

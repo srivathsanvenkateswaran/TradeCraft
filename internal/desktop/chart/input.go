@@ -193,6 +193,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.holdPress(e.Position, false, 0) // a hold shows the bar's values (holdtip.go)
 			}
 		case pointer.Drag:
+			c.plines.shift = e.Modifiers.Contain(key.ModShift)
 			if c.priceLineDrag(e.Position) {
 				c.hover, c.hovering = e.Position, true
 				break
@@ -213,6 +214,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.hover = e.Position
+			c.plines.shift = e.Modifiers.Contain(key.ModShift)
 			if c.priceLineRelease(e.Position) || c.timeEventRelease(e.Position) {
 				break
 			}

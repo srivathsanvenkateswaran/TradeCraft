@@ -385,3 +385,42 @@ func TestAnalyticsWithoutALossOrARate(t *testing.T) {
 		t.Errorf("a trade without a rate is %+v", an)
 	}
 }
+
+// A group moves as one: the entry to the price and its waiting brackets by as much, in one change.
+func TestMoveGroupKeepsTheBracketsDistances(t *testing.T) {
+	a := usdtAccount()
+	o := Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(45000), Bracket: Bracket{TakeProfit: f64(45500), StopLoss: f64(44800)}}
+	if _, err := a.PlaceAt(o, Price{Last: 45800}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	id := a.Orders[0].ID
+	if err := a.MoveGroupAt(id, 44000.5, 2000); err != nil {
+		t.Fatal(err)
+	}
+	tp, sl := a.BracketsOf(id)
+	if *a.Orders[0].Price != 44000.5 || *tp != 44500.5 || *sl != 43800.5 {
+		t.Errorf("the group is at %v with %v and %v", *a.Orders[0].Price, *tp, *sl)
+	}
+	if got := logTexts(a); got[len(got)-2] != "Modified order "+id+" for symbol BINANCE:BTCUSDT with price 44000.5 for 1 units with SL 43800.5 and TP 44500.5" {
+		t.Errorf("the log says %q", got[len(got)-2])
+	}
+	if err := a.MoveGroupAt(id, 100, 3000); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a move that puts the stop under 0: %v", err)
+	}
+	if err := a.MoveGroupAt("none", 100, 3000); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a move of no order: %v", err)
+	}
+	if *a.Orders[0].Price != 44000.5 {
+		t.Errorf("a refused move changed the entry to %v", *a.Orders[0].Price)
+	}
+}
+
+func TestStock(t *testing.T) {
+	for sym, want := range map[string]bool{"NASDAQ:AAPL": true, "NYSE:BRK.B": true, "NSE:RELIANCE": true, "YAHOO:SAP.DE": true,
+		"BINANCE:BTCUSDT": false, "FX:EURUSD": false, "CME_MINI:ES1!": false, "YAHOO:EURUSD=X": false, "YAHOO:ES=F": false, "YAHOO:^GSPC": false,
+		"YAHOO:BTC-USD": false, "AAPL": false} {
+		if got := Stock(sym); got != want {
+			t.Errorf("Stock(%q) = %v", sym, got)
+		}
+	}
+}
