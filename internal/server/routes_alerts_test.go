@@ -71,8 +71,8 @@ func TestAlertRoutes(t *testing.T) {
 	if !strings.Contains(string(b), `"alertId":"`+a.ID+`"`) {
 		t.Errorf("the alert fired: %s", b)
 	}
-	if _, b2 := do("DELETE", "/api/alerts/log", ""); string(b2) != string(b) {
-		t.Error("/api/alerts/log answers any method, as in server.js")
+	if _, b2 := do("POST", "/api/alerts/log", ""); string(b2) != string(b) {
+		t.Error("/api/alerts/log answers a POST as a GET, as in server.js")
 	}
 	found := false
 	for !found {
@@ -122,6 +122,16 @@ func TestAlertRoutes(t *testing.T) {
 	// saved in the Node app's format
 	if raw := store.ReadRaw("alerts"); string(raw) != "[]" {
 		t.Errorf("alerts.json %s", raw)
+	}
+	// DELETE empties the log, the app's Clear log, and the file with it.
+	if st, b := do("DELETE", "/api/alerts/log", ""); st != 200 || string(b) != `{"ok":true}` {
+		t.Errorf("DELETE /api/alerts/log: %d %s", st, b)
+	}
+	if _, b := do("GET", "/api/alerts/log", ""); string(b) != "[]" {
+		t.Errorf("the log after it was cleared: %s", b)
+	}
+	if raw := store.ReadRaw("alert-log"); string(raw) != "[]" {
+		t.Errorf("alert-log.json %s", raw)
 	}
 }
 

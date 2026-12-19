@@ -23,7 +23,7 @@ const DefaultAlertVolume = 80
 type alertSettingsValues struct {
 	lines      bool
 	lineColor  color.NRGBA
-	hasColor   bool // the settings have a colour; without one the lines have the theme's alert colour
+	hasColor   bool // the settings have a colour; without one the lines have tradingview.com's grey
 	onlyActive bool
 	volume     float64 // 0 to 100
 	hideToasts bool
@@ -31,7 +31,7 @@ type alertSettingsValues struct {
 
 // alertValuesOf reads the values from the settings, with the start values for what they lack.
 func alertValuesOf(st *state.State) alertSettingsValues {
-	v := alertSettingsValues{lines: true, onlyActive: true, volume: DefaultAlertVolume, hideToasts: true}
+	v := alertSettingsValues{lines: true, onlyActive: true, volume: DefaultAlertVolume}
 	if st.Settings == nil || st.Settings.Alerts == nil {
 		return v
 	}
@@ -87,7 +87,7 @@ func (s *Shell) openAlertSection() {
 	var v alertSettingsValues
 	s.cfg.State.View(func(st *state.State) { v = alertValuesOf(st) })
 	if !v.hasColor {
-		v.lineColor = s.th.Warning
+		v.lineColor = alLineColor(s.th)
 	}
 	sec.start = v
 	sec.lines = kit.Checkbox{Label: "Alert lines", Value: v.lines}
@@ -217,5 +217,5 @@ func (s *Shell) alertLineColor() color.NRGBA {
 	if v := s.alertSettings(); v.hasColor {
 		return v.lineColor
 	}
-	return s.th.Warning
+	return alLineColor(s.th)
 }

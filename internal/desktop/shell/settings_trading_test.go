@@ -249,14 +249,21 @@ func TestEachRowActs(t *testing.T) {
 	})
 }
 
-// A fill is a toast in the shown tab, in TradeCraft's words; a hidden tab shows none, now or later.
+// A fill is a toast in the shown tab, in tradingview.com's words (50.3) and in the alert toast's frame; a
+// hidden tab shows none, now or later.
 func TestAnExecutionToastAndSound(t *testing.T) {
 	ts, ft, _ := tradeSettingsShell(t)
 	ft.price(btc, 101)
 	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Market, Qty: 3}))
 	ts.settleTrading(t)
-	if !ts.saw("Bought 3 " + ticker(btc) + " at " + ts.priceLabel(btc, 101)) {
-		t.Errorf("the fill's toast isn't shown: %q", toastTexts(ts))
+	title, ok1 := ts.w.Find("Market order executed on")
+	tag, ok2 := ts.w.Find("Buy 3")
+	at, ok3 := ts.w.Find("at " + ts.priceLabel(btc, 101))
+	if !ok1 || !ok2 || !ok3 || ts.host.ToastCards(alOrderGroup) != 1 {
+		t.Fatalf("the fill's toast isn't shown: %q", toastTexts(ts))
+	}
+	if left := ts.regions.chart.Min.X + 8 + 62; title.Min.X != left || tag.Min.X != left+6 || tag.Min.Y <= title.Min.Y || at.Min.X <= tag.Max.X || at.Min.Y != tag.Min.Y {
+		t.Errorf("the toast's title is at %v, its tag at %v and its price at %v", title, tag, at)
 	}
 	hidden, hf, _ := tradeSettingsShell(t)
 	hidden.SetHidden(true)
@@ -264,7 +271,7 @@ func TestAnExecutionToastAndSound(t *testing.T) {
 	must(t)(hf.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Sell, Type: paper.Market, Qty: 1}))
 	hidden.SetHidden(false)
 	hidden.settleTrading(t)
-	if hidden.saw("Sold 1 ") {
+	if hidden.saw("order executed on") || hidden.host.ToastCards(alOrderGroup) != 0 {
 		t.Error("a tab that was hidden at the fill shows its toast")
 	}
 	if hidden.account().Positions[btc].Qty != 1 {

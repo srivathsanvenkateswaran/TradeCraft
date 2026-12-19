@@ -17,6 +17,8 @@ type Alerts struct {
 	mu   sync.Mutex
 	subs map[int]func(json.RawMessage)
 	seq  int
+	// cleared is who listens for the stream's "alert-log" events (LogCleared).
+	cleared map[int]func()
 }
 
 // Alerts is the client's alerts: one for the client's life.
@@ -59,6 +61,12 @@ func (a *Alerts) Log(ctx context.Context) ([]json.RawMessage, error) {
 	return out, err
 }
 
+// ClearLog is DELETE /api/alerts/log: the log is emptied.
+func (a *Alerts) ClearLog(ctx context.Context) error {
+	var out json.RawMessage
+	return a.c.do(ctx, Request{Method: "DELETE", Path: "/api/alerts/log"}, &out)
+}
+
 // Add is POST /api/alerts, answered with the alert as the server made it.
 func (a *Alerts) Add(ctx context.Context, alert json.RawMessage) (json.RawMessage, error) {
 	var out json.RawMessage
@@ -77,6 +85,38 @@ func (a *Alerts) Update(ctx context.Context, id string, patch json.RawMessage) (
 func (a *Alerts) Remove(ctx context.Context, id string) error {
 	var out json.RawMessage
 	return a.c.do(ctx, Request{Method: "DELETE", Path: "/api/alerts/" + url.PathEscape(id)}, &out)
+}
+
+// AlertLogEvent is an "alert-log" event of the stream: the log was emptied, here or elsewhere. Everybody who
+// listens (LogCleared) is told, on the caller's goroutine.
+func (c *Client) AlertLogEvent([]byte) {
+	a := &c.alerts
+	a.mu.Lock()
+	subs := make([]func(), 0, len(a.cleared))
+	for _, fn := range a.cleared {
+		subs = append(subs, fn)
+	}
+	a.mu.Unlock()
+	for _, fn := range subs {
+		fn()
+	}
+}
+
+// LogCleared has fn called each time the log is emptied from now on, until stop.
+func (a *Alerts) LogCleared(fn func()) (stop func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cleared == nil {
+		a.cleared = map[int]func(){}
+	}
+	a.seq++
+	n := a.seq
+	a.cleared[n] = fn
+	return func() {
+		a.mu.Lock()
+		delete(a.cleared, n)
+		a.mu.Unlock()
+	}
 }
 
 // Fired has fn called with every "alert" event from now on, until stop.

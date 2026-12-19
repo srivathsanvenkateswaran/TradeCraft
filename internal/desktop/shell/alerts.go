@@ -279,6 +279,7 @@ type alertsState struct {
 	toasts alertToasts
 	entry  alertEntries
 	sect   alertSection
+	del    alDelete
 }
 
 // alertStates is each shell's alerts. A shell's is made when it is first asked for and goes with the shell
@@ -311,6 +312,16 @@ func init() {
 			hidden := s.Hidden()
 			st.post(s, func(s *Shell) { s.alertFired(ev, hidden) })
 		}))
+		if w, ok := s.cfg.Alerts.(alLogWatcher); ok {
+			// The log was emptied, in this window or elsewhere: every shell shows it empty.
+			s.onClose(w.LogCleared(func() {
+				st.post(s, func(s *Shell) {
+					st := s.alertsOf()
+					st.log = st.log[:0]
+					st.rev++
+				})
+			}))
+		}
 		s.loadAlerts()
 	})
 }

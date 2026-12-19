@@ -10,5 +10,6 @@ func init() {
 		"order-dragged",    // a working limit dropped lower with its confirm and discard, and the position's close and reverse under the pointer
 		"settings-trading", // Settings › Trading as it starts
 		"replay-trading",   // Replay Trading's tab in a paused replay, with a position bought at the replayed price
+		"order-toast",      // a market buy and a market sell just filled: their toasts as a pile at the chart's bottom left
 	)
 }

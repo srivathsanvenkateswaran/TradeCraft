@@ -155,6 +155,8 @@ func (s *Shell) updateFrame() {
 			s.cfg.OpenURL(updateSite)
 		case id == loginToastID:
 			s.openLoginItems()
+		default:
+			s.alToastAction(id) // an alert toast's "Edit alert"
 		}
 	}
 }

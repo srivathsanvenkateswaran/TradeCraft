@@ -41,7 +41,7 @@ func TestActiveAlertsDrawLines(t *testing.T) {
 		t.Fatalf("the chart has %d alert lines, want the one of its symbol's price alert: %+v", len(lines), lines)
 	}
 	l := lines[0]
-	if l.ID != "a1" || l.Price != 110 || l.Color != ts.th.Warning || !l.Draggable || l.Pane != 0 || len(l.Dash) == 0 || l.Label != "a1 line" {
+	if l.ID != "a1" || l.Price != 110 || l.Color != alLineColor(ts.th) || !l.Draggable || !l.Alert || l.Pane != 0 || !slices.Equal(l.Dash, []float32{5, 6}) || l.Label != "BTCUSDT Crossing 110.00" {
 		t.Errorf("the line is %+v", l)
 	}
 	// It is on the chart, with its label's box on the line: the chart's own tests have the tag on the scale.

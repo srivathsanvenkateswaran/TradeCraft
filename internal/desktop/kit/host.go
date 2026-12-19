@@ -133,7 +133,11 @@ type Host struct {
 	toastClicks []string
 	// toastActions is the ids of the toasts whose buttons were pressed, until ToastAction takes them.
 	toastActions []string
-	th           *Theme // of the Layout that is running or ran last, for what a popup's content draws
+	// toastLeft is where the chart starts across the window (SetToastLeft), and toastGroups what is kept of
+	// each group of card toasts.
+	toastLeft   int
+	toastGroups map[string]*toastGroup
+	th          *Theme // of the Layout that is running or ran last, for what a popup's content draws
 
 	popups  []*Popup // bottom to top
 	order   []*Popup // those of a Layout, while it runs
