@@ -327,6 +327,9 @@ type Summary struct {
 	// Margin is what the open positions hold (their value over their market's leverage), Available the
 	// equity less it: what new positions can take.
 	Margin, Available float64
+	// Buffer is TradingView's Margin buffer in percent: the part of the equity that no position holds, 100
+	// with none open and 0 when the margin is all of it. An account without equity has none.
+	Buffer float64
 	// Other is, by currency, what can't be counted in the account's for want of a rate: the realized
 	// amounts kept in it and the open positions' P&L.
 	Other map[string]float64
@@ -339,6 +342,8 @@ type PositionValue struct {
 	Rate          float64 // to the account's, 0 when there is none
 	PnL, PnLQuote float64 // in the account's currency (0 without a rate) and in the symbol's
 	Value, Margin float64 // its market value (trade value and P&L) and margin in the account's currency (0 without a rate)
+	Trade         float64 // its trade value, what it cost at its average price, in the account's currency (0 without a rate)
+	PnLPct        float64 // its P&L as a percent of its trade value
 	Leverage      float64
 	PointValue    float64 // what a move of 1 in the price is worth for one unit
 	OK            bool
@@ -355,8 +360,12 @@ func (a *Account) ValueOf(symbol string, mark float64) PositionValue {
 		v.PnL = v.PnLQuote * r
 		// TradingView's Market value: the trade value (what it cost) and its P&L, which for a long is its
 		// size at the mark and for a short as much more as it gained (measurements 50.6).
-		v.Value = math.Abs(p.Qty)*p.Avg*pv*r + v.PnL
+		v.Trade = math.Abs(p.Qty) * p.Avg * pv * r
+		v.Value = v.Trade + v.PnL
 		v.Margin = v.Value / t.Leverage
+	}
+	if cost := math.Abs(p.Qty) * p.Avg * pv; cost > 0 {
+		v.PnLPct = v.PnLQuote / cost * 100
 	}
 	return v
 }
@@ -393,6 +402,9 @@ func (a *Account) Summary(mark func(symbol string, qty float64) (float64, bool))
 	}
 	s.Equity = s.Balance + s.Unrealized
 	s.Available = s.Equity - s.Margin
+	if s.Equity > 0 {
+		s.Buffer = math.Max(0, s.Available/s.Equity*100)
+	}
 	return s
 }
 

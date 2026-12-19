@@ -1,0 +1,297 @@
+package paper
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+)
+
+// The account's books as TradingView's account panel reads them (measurements 50.3): the Balance history,
+// with a sentence for each move of the balance and the rate it was counted at, the Trade history, one row a
+// round trip, and what an order in the ticket would take. They are read from the account and change nothing.
+
+// BalanceEntry is a row of the Balance history: a fill that moved the balance or closed some of a position.
+type BalanceEntry struct {
+	Time          int64
+	Before, After float64 // the balance, in the account's currency
+	Realized      float64 // what the fill moved it by: the P&L less the commission
+	Action        string
+	Symbol        string
+}
+
+// moved is what the fill changed the balance by: nothing of a P&L that had no rate to be counted at.
+func (e Execution) moved() float64 {
+	switch {
+	case e.Cancelled:
+		return 0
+	case e.Currency != "" && e.Rate == 0:
+		return -e.AccountFee
+	}
+	return e.Realized
+}
+
+// num is a figure of an Action as TradingView writes them: six decimals.
+func num(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+
+// plain is a price or quantity with no more decimals than it has.
+func plain(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// Action is the Balance history's sentence for the fill, TradingView's: "Close long position for symbol
+// BINANCE:BTCUSDT at price 45791.05 for 1 units. Position AVG Price was 45810.010000, currency: USDT, rate:
+// 0.998840, point value: 1.000000". closed is how much of it closed a position (0: it only opened one, and
+// the sentence is for its commission). account is the account's currency.
+func (e Execution) Action(closed float64, account string) string {
+	pv := e.PointValue
+	if !(pv > 0) {
+		pv = 1
+	}
+	cur, rate := e.Currency, "rate: "+num(e.Rate)
+	switch {
+	case cur == "":
+		cur, rate = account, "rate: "+num(1)
+	case cur == Unknown:
+		cur, rate = "the symbol's", "no rate"
+	case e.Rate == 0:
+		rate = "no rate: kept in " + cur
+	}
+	terms := fmt.Sprintf("currency: %s, %s, point value: %s", cur, rate, num(pv))
+	if !(closed > 0) {
+		side := "long"
+		if e.Side == Sell {
+			side = "short"
+		}
+		return fmt.Sprintf("Commission for: Enter %s position for symbol %s at price %s for %s units, %s", side, e.Symbol, plain(e.Price), plain(e.Qty), terms)
+	}
+	side := "long" // a sell closes a long
+	if e.Side == Buy {
+		side = "short"
+	}
+	return fmt.Sprintf("Close %s position for symbol %s at price %s for %s units. Position AVG Price was %s, %s", side, e.Symbol, plain(e.Price), plain(closed), num(e.Avg), terms)
+}
+
+// walked is a fill of the history with what the fills before it say of the position it met.
+type walked struct {
+	Execution
+	closed     float64 // how much of it closed the position
+	entryAvg   float64 // that position's average price, 0 when the history doesn't say
+	entryTime  int64   // when that position was opened, 0 when the history doesn't reach back to it
+	entryOrder string
+}
+
+// walk is the history's fills, oldest first, each with the position it met. An entry written before Closed
+// and Avg were kept has them from the fills before it; the history keeps the last maxHistory entries, so the
+// oldest position can have begun before it.
+func (a *Account) walk() []walked {
+	type held struct {
+		qty, avg float64
+		at       int64
+		order    string
+	}
+	pos := map[string]held{}
+	out := make([]walked, 0, len(a.History))
+	for i := len(a.History) - 1; i >= 0; i-- {
+		e := a.History[i]
+		if e.Cancelled || !(e.Qty > 0) {
+			continue
+		}
+		signed := e.Qty
+		if e.Side == Sell {
+			signed = -e.Qty
+		}
+		p := pos[e.Symbol]
+		w := walked{Execution: e}
+		opposite := p.qty != 0 && sign(p.qty) != sign(signed)
+		switch {
+		case e.Closed > 0:
+			w.closed = e.Closed
+		case opposite:
+			w.closed = math.Min(e.Qty, math.Abs(p.qty))
+		case e.Avg != 0 || p.qty == 0 && (e.Realized+e.Fee != 0):
+			// It closed a position that began before the history does.
+			w.closed = e.Qty
+		}
+		if w.closed > 0 {
+			w.entryAvg = e.Avg
+			if opposite {
+				w.entryTime, w.entryOrder = p.at, p.order
+				if w.entryAvg == 0 {
+					w.entryAvg = p.avg
+				}
+			}
+		}
+		// The position after it.
+		switch rest := e.Qty - w.closed; {
+		case w.closed > 0 && rest > 0: // it crossed: the rest is a new position on its side
+			pos[e.Symbol] = held{sign(signed) * rest, e.Price, e.Time, e.OrderID}
+		case w.closed > 0:
+			p.qty -= sign(p.qty) * math.Min(w.closed, math.Abs(p.qty))
+			if math.Abs(p.qty) <= 1e-12*e.Qty {
+				p = held{}
+			}
+			pos[e.Symbol] = p
+		case p.qty == 0:
+			pos[e.Symbol] = held{signed, e.Price, e.Time, e.OrderID}
+		default:
+			p.avg = (p.qty*p.avg + signed*e.Price) / (p.qty + signed)
+			p.qty += signed
+			pos[e.Symbol] = p
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// BalanceHistory is the account's Balance history, newest first. Each entry's balance after is the one the
+// fill wrote; an entry from before it was kept has it from the entries after it, back from today's balance.
+func (a *Account) BalanceHistory() []BalanceEntry {
+	ws := a.walk()
+	out := make([]BalanceEntry, 0, len(ws))
+	after := a.Balance
+	for i := len(ws) - 1; i >= 0; i-- {
+		w := ws[i]
+		if w.Balance != nil {
+			after = *w.Balance
+		}
+		m := w.moved()
+		if w.closed > 0 || m != 0 {
+			out = append(out, BalanceEntry{Time: w.Time, Before: after - m, After: after, Realized: m, Symbol: w.Symbol, Action: w.Action(w.closed, a.currency())})
+		}
+		after -= m
+	}
+	return out
+}
+
+// Trade is a row of the Trade history: a part of a position from its entry to the fill that closed it.
+type Trade struct {
+	Symbol                string
+	Long                  bool
+	Qty                   float64
+	EntryTime, ExitTime   int64 // EntryTime is 0 when the history doesn't reach back to the entry
+	EntryPrice, ExitPrice float64
+	EntryOrder, ExitOrder string
+	// Value is its trade value at the entry, Net what closing it moved the balance by (the P&L less the fill's
+	// commission) and Return Net as a percent of Value: in the account's currency when Converted, else, for
+	// want of a rate, in Currency.
+	Value, Net, Return float64
+	Currency           string
+	Converted          bool
+}
+
+// Trades is the account's Trade history, newest first.
+func (a *Account) Trades() []Trade {
+	ws := a.walk()
+	out := make([]Trade, 0, len(ws))
+	for i := len(ws) - 1; i >= 0; i-- {
+		w := ws[i]
+		if !(w.closed > 0) {
+			continue
+		}
+		t := Trade{Symbol: w.Symbol, Long: w.Side == Sell, Qty: w.closed, EntryTime: w.entryTime, ExitTime: w.Time,
+			EntryPrice: w.entryAvg, ExitPrice: w.Price, EntryOrder: w.entryOrder, ExitOrder: w.OrderID,
+			Net: w.Realized, Currency: w.Currency, Converted: w.Currency == "" || w.Rate > 0}
+		pv, rate := w.PointValue, w.Rate
+		if !(pv > 0) {
+			pv = 1
+		}
+		if !(rate > 0) {
+			rate = 1 // the account's own currency, or none to count in
+		}
+		t.Value = w.closed * w.entryAvg * pv * rate
+		if t.Value > 0 {
+			t.Return = t.Net / t.Value * 100
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// Cost is what an order that opens a position would take, in the account's currency.
+type Cost struct {
+	Currency   string  // the symbol's, "" for the account's
+	Rate       float64 // to the account's, 0 when there is none
+	Leverage   float64
+	PointValue float64
+	Value      float64 // the trade value: the quantity at the price
+	Margin     float64 // the value over the leverage
+	Fee        float64 // the fill's commission
+	Available  float64 // the account's Available funds at mark
+	Share      float64 // Margin as a part of Available, 0 to 1 and more
+	OK         bool    // false without a rate: Value, Margin and Fee are then in Currency
+}
+
+// CostOf is what qty of symbol at px would take as a new position, on today's terms, beside the funds the
+// account has with its positions at mark.
+func (a *Account) CostOf(symbol string, qty, px float64, mark func(symbol string, qty float64) (float64, bool)) Cost {
+	t := a.MarketTerms(symbol)
+	pv := t.pointValue()
+	c := Cost{Currency: t.Currency, Leverage: t.Leverage, PointValue: pv, Available: a.Summary(mark).Available}
+	r, ok := a.RateOf(t.Currency)
+	if !ok || t.Currency == Unknown {
+		r = 1
+	} else {
+		c.Rate, c.OK = r, true
+	}
+	if !(qty > 0) || !(px > 0) {
+		return c
+	}
+	feeQ, feeA := a.feeParts(qty, px*pv)
+	c.Value = qty * px * pv * r
+	c.Margin = c.Value / t.Leverage
+	c.Fee = feeQ*r + feeA
+	if c.OK && c.Available > 0 {
+		c.Share = c.Margin / c.Available
+	}
+	return c
+}
+
+// QtyFor is the quantity of symbol at px whose margin is share (0 to 1) of the account's Available funds at
+// mark: the ticket's slider. It is 0 without a rate or a price.
+func (a *Account) QtyFor(symbol string, px, share float64, mark func(symbol string, qty float64) (float64, bool)) float64 {
+	one := a.CostOf(symbol, 1, px, mark)
+	if !one.OK || !(one.Margin > 0) || !(one.Available > 0) || !(share > 0) {
+		return 0
+	}
+	return math.Min(share, 1) * one.Available / one.Margin
+}
+
+// Exits is the prices of the take profit and the stop loss that work for symbol's position, nil for none:
+// its brackets whose entry has filled.
+func (a *Account) Exits(symbol string) (takeProfit, stopLoss *float64) {
+	for i := range a.Orders {
+		o := &a.Orders[i]
+		if o.Symbol != symbol || !known(o) || !isExit(o) || !a.active(o) {
+			continue
+		}
+		switch {
+		case o.Type == Limit && takeProfit == nil:
+			takeProfit = clonePtr(o.Price)
+		case o.Type == Stop && stopLoss == nil:
+			stopLoss = clonePtr(o.Price)
+		}
+	}
+	return takeProfit, stopLoss
+}
+
+// BracketsOf is the prices of the take profit and stop loss that wait for the working order id to fill.
+func (a *Account) BracketsOf(id string) (takeProfit, stopLoss *float64) {
+	for i := range a.Orders {
+		o := &a.Orders[i]
+		if o.Parent != id || id == "" || !known(o) {
+			continue
+		}
+		switch o.Type {
+		case Limit:
+			takeProfit = clonePtr(o.Price)
+		case Stop:
+			stopLoss = clonePtr(o.Price)
+		}
+	}
+	return takeProfit, stopLoss
+}
+
+// Waiting is whether the working order id is a bracket whose entry hasn't filled: TradingView's Inactive.
+func (a *Account) Waiting(id string) bool {
+	i := slices.IndexFunc(a.Orders, func(o Order) bool { return o.odd == nil && o.ID == id })
+	return i >= 0 && known(&a.Orders[i]) && !a.active(&a.Orders[i])
+}

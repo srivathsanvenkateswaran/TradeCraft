@@ -1,0 +1,313 @@
+{
+  "account": {
+    "initial": 100000,
+    "currency": "USD",
+    "balance": 100014.02638009,
+    "feePct": 0,
+    "positions": {
+      "BINANCE:BTCUSDT": {
+        "qty": -0.4,
+        "avg": 45760,
+        "currency": "USDT",
+        "leverage": 2
+      }
+    },
+    "orders": [
+      {
+        "id": "o11000s",
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "type": "stop",
+        "price": 46500,
+        "qty": 0.4,
+        "bracket": true,
+        "oco": "ocoo11000",
+        "note": "stop loss",
+        "placed": 11000
+      },
+      {
+        "id": "o11000t",
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "type": "limit",
+        "price": 45000,
+        "qty": 0.4,
+        "bracket": true,
+        "oco": "ocoo11000",
+        "note": "take profit",
+        "placed": 11000
+      }
+    ],
+    "history": [
+      {
+        "time": 11000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "qty": 0.4,
+        "price": 45760,
+        "fee": 0,
+        "realized": 0,
+        "note": "",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "priceKind": "bid",
+        "orderId": "o11000",
+        "balance": 100014.02638009
+      },
+      {
+        "time": 10000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "qty": 0.2,
+        "price": 45765.17,
+        "fee": 0,
+        "realized": -0.8330242199996511,
+        "note": "stop order",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "avg": 45769.34,
+        "orderId": "o9000",
+        "closed": 0.2,
+        "balance": 100014.02638009
+      },
+      {
+        "time": 8000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.2,
+        "price": 45769.34,
+        "fee": 0,
+        "realized": 0,
+        "note": "limit order",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "orderId": "o7000",
+        "balance": 100014.85940431
+      },
+      {
+        "time": 6000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.8,
+        "price": 45800.01,
+        "fee": 0,
+        "realized": 26.18532727999744,
+        "note": "closed",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "priceKind": "ask",
+        "avg": 45832.78,
+        "closed": 0.8,
+        "balance": 100014.85940431
+      },
+      {
+        "time": 5000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "qty": 1.6,
+        "price": 45832.78,
+        "fee": 0,
+        "realized": 7.612083430007908,
+        "note": "reversed",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "priceKind": "last",
+        "avg": 45823.25374999999,
+        "closed": 0.8,
+        "balance": 99988.67407703001
+      },
+      {
+        "time": 4000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.3,
+        "price": 45820.01,
+        "fee": 0,
+        "realized": 0,
+        "note": "",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "priceKind": "last",
+        "orderId": "o4000",
+        "balance": 99981.0619936
+      },
+      {
+        "time": 3000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.5,
+        "price": 45825.2,
+        "fee": 0,
+        "realized": 0,
+        "note": "",
+        "currency": "USDT",
+        "rate": 0.99883,
+        "priceKind": "last",
+        "orderId": "o3000",
+        "balance": 99981.0619936
+      },
+      {
+        "time": 2000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "qty": 1,
+        "price": 45791.05,
+        "fee": 0,
+        "realized": -18.93800639999913,
+        "note": "",
+        "currency": "USDT",
+        "rate": 0.99884,
+        "priceKind": "bid",
+        "avg": 45810.01,
+        "orderId": "o2000",
+        "closed": 1,
+        "balance": 99981.0619936
+      },
+      {
+        "time": 1000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 1,
+        "price": 45810.01,
+        "fee": 0,
+        "realized": 0,
+        "note": "",
+        "currency": "USDT",
+        "rate": 0.99884,
+        "priceKind": "ask",
+        "orderId": "o1000",
+        "balance": 100000
+      }
+    ],
+    "rates": {
+      "USDT": {
+        "rate": 0.99883
+      }
+    }
+  },
+  "marks": {
+    "BINANCE:BTCUSDT": 45700.5
+  },
+  "summary": {
+    "Balance": 100014.02638009,
+    "Realized": 14.026380089999293,
+    "Unrealized": 23.772154,
+    "Equity": 100037.79853409,
+    "Margin": 9153.178236999998,
+    "Available": 90884.62029709,
+    "Buffer": 90.85028022294907
+  },
+  "balanceHistory": [
+    {
+      "Time": 10000,
+      "Before": 100014.85940431,
+      "After": 100014.02638009,
+      "Realized": -0.8330242199996511,
+      "Action": "Close long position for symbol BINANCE:BTCUSDT at price 45765.17 for 0.2 units. Position AVG Price was 45769.340000, currency: USDT, rate: 0.998830, point value: 1.000000",
+      "Symbol": "BINANCE:BTCUSDT"
+    },
+    {
+      "Time": 6000,
+      "Before": 99988.67407703001,
+      "After": 100014.85940431,
+      "Realized": 26.18532727999744,
+      "Action": "Close short position for symbol BINANCE:BTCUSDT at price 45800.01 for 0.8 units. Position AVG Price was 45832.780000, currency: USDT, rate: 0.998830, point value: 1.000000",
+      "Symbol": "BINANCE:BTCUSDT"
+    },
+    {
+      "Time": 5000,
+      "Before": 99981.0619936,
+      "After": 99988.67407703001,
+      "Realized": 7.612083430007908,
+      "Action": "Close long position for symbol BINANCE:BTCUSDT at price 45832.78 for 0.8 units. Position AVG Price was 45823.253750, currency: USDT, rate: 0.998830, point value: 1.000000",
+      "Symbol": "BINANCE:BTCUSDT"
+    },
+    {
+      "Time": 2000,
+      "Before": 100000,
+      "After": 99981.0619936,
+      "Realized": -18.93800639999913,
+      "Action": "Close long position for symbol BINANCE:BTCUSDT at price 45791.05 for 1 units. Position AVG Price was 45810.010000, currency: USDT, rate: 0.998840, point value: 1.000000",
+      "Symbol": "BINANCE:BTCUSDT"
+    }
+  ],
+  "trades": [
+    {
+      "Symbol": "BINANCE:BTCUSDT",
+      "Long": true,
+      "Qty": 0.2,
+      "EntryTime": 8000,
+      "ExitTime": 10000,
+      "EntryPrice": 45769.34,
+      "ExitPrice": 45765.17,
+      "EntryOrder": "o7000",
+      "ExitOrder": "o9000",
+      "Value": 9143.15797444,
+      "Net": -0.8330242199996511,
+      "Return": -0.009110902626077312,
+      "Currency": "USDT",
+      "Converted": true
+    },
+    {
+      "Symbol": "BINANCE:BTCUSDT",
+      "Long": false,
+      "Qty": 0.8,
+      "EntryTime": 5000,
+      "ExitTime": 6000,
+      "EntryPrice": 45832.78,
+      "ExitPrice": 45800.01,
+      "EntryOrder": "",
+      "ExitOrder": "",
+      "Value": 36623.32451792,
+      "Net": 26.18532727999744,
+      "Return": 0.07149904500664546,
+      "Currency": "USDT",
+      "Converted": true
+    },
+    {
+      "Symbol": "BINANCE:BTCUSDT",
+      "Long": true,
+      "Qty": 0.8,
+      "EntryTime": 3000,
+      "ExitTime": 5000,
+      "EntryPrice": 45823.25374999999,
+      "ExitPrice": 45832.78,
+      "EntryOrder": "o3000",
+      "ExitOrder": "",
+      "Value": 36615.71243448999,
+      "Net": 7.612083430007908,
+      "Return": 0.020789117359458344,
+      "Currency": "USDT",
+      "Converted": true
+    },
+    {
+      "Symbol": "BINANCE:BTCUSDT",
+      "Long": true,
+      "Qty": 1,
+      "EntryTime": 1000,
+      "ExitTime": 2000,
+      "EntryPrice": 45810.01,
+      "ExitPrice": 45791.05,
+      "EntryOrder": "o1000",
+      "ExitOrder": "o2000",
+      "Value": 45756.8703884,
+      "Net": -18.93800639999913,
+      "Return": -0.04138833412173262,
+      "Currency": "USDT",
+      "Converted": true
+    }
+  ],
+  "cost": {
+    "Currency": "USDT",
+    "Rate": 0.99883,
+    "Leverage": 2,
+    "PointValue": 1,
+    "Value": 11411.63275,
+    "Margin": 5705.816375,
+    "Fee": 0,
+    "Available": 90884.62029709,
+    "Share": 0.06278087927691647,
+    "OK": true
+  },
+  "qtyHalf": 1.9910520757226875
+}

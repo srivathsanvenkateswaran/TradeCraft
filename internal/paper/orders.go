@@ -74,6 +74,7 @@ func trigger(o *Order, cur, to float64, mode fillMode) (dist, px float64, ok boo
 func (a *Account) move(sym string, from, to float64, mode fillMode, kind string, at int64, f series.Freshness, gap bool, only func(*Order) bool) []Execution {
 	var out []Execution
 	cur := from
+	a.expire(sym, cur, at)
 	stopped := "" // a stop limit whose stop was just reached: its limit fills at that price or better
 	for {
 		best, bestDist, bestPx := -1, 0.0, 0.0
@@ -105,7 +106,7 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			// It would add to a position opened on old terms, which can only be closed or reversed: placed
 			// before the upgrade, it is cancelled rather than filled, with the brackets that wait for it.
 			a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
-			a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID,
+			a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID, OrderID: o.ID,
 				Note: fmt.Sprintf("%s %s cancelled: it can't add to a position opened before leverage and point values applied: close it first", o.Side, o.Type)}}, a.History...)
 			if len(a.History) > maxHistory {
 				a.History = a.History[:maxHistory]
@@ -120,7 +121,36 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 		if note == "" {
 			note = string(o.Type) + " order"
 		}
-		out = append(out, a.fill(sym, o.Side, o.Qty, bestPx, kind, note, o.CID, at, f, gap))
+		out = append(out, a.ordered(a.fill(sym, o.Side, o.Qty, bestPx, kind, note, o.CID, at, f, gap), o.ID))
+	}
+}
+
+// ordered is the fill e, the history's newest entry, with the id of the order that made it.
+func (a *Account) ordered(e Execution, id string) Execution {
+	e.OrderID = id
+	if len(a.History) > 0 {
+		a.History[0].OrderID = id
+	}
+	return e
+}
+
+// expire cancels symbol's working orders whose Expiry is at or before at (Unix ms), with the brackets that
+// wait for them: an order past its time in force isn't filled. The history says so, at the price px that came.
+func (a *Account) expire(sym string, px float64, at int64) {
+	var gone []Order
+	for i := range a.Orders {
+		if o := &a.Orders[i]; o.Symbol == sym && known(o) && o.Expiry > 0 && at >= o.Expiry {
+			gone = append(gone, *o)
+		}
+	}
+	for _, o := range gone {
+		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
+		a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: px, Cancelled: true, CID: o.CID, OrderID: o.ID,
+			Note: fmt.Sprintf("%s %s expired: its time in force ended", o.Side, o.Type)}}, a.History...)
+		a.changes++
+	}
+	if len(a.History) > maxHistory {
+		a.History = a.History[:maxHistory]
 	}
 }
 
@@ -395,6 +425,12 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	if err := check(&o); err != nil {
 		return nil, err
 	}
+	switch {
+	case o.Type == Market || o.IsBracket:
+		o.Expiry = 0 // only an order that waits has a time in force
+	case o.Expiry != 0 && o.Expiry <= at:
+		return nil, invalid("the order's expiry is not after now")
+	}
 	last, kind := px.For(o.Side)
 	entry := last
 	if o.Type != Market {
@@ -429,7 +465,7 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	}
 	a.seen(o.CID)
 	if o.Type == Market {
-		ex := []Execution{a.fill(o.Symbol, o.Side, o.Qty, last, kind, o.Note, o.CID, at, f, false)}
+		ex := []Execution{a.ordered(a.fill(o.Symbol, o.Side, o.Qty, last, kind, o.Note, o.CID, at, f, false), o.ID)}
 		if len(children) > 0 {
 			a.Orders = append(a.Orders, children...)
 			a.SyncBrackets(o.Symbol)
