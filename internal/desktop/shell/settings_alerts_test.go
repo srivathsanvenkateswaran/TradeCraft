@@ -28,13 +28,15 @@ func TestSettingsAlertsRows(t *testing.T) {
 		t.Fatalf("the section shows %q, want in order %q", got, settingsAlertsRows)
 	}
 	sec := &ts.alertsOf().sect
-	if !sec.lines.Value || !sec.onlyActive.Value || !sec.volumeOn.Value || !sec.hideToasts.Value || sec.volume.Value != 0.8 {
-		t.Errorf("the section starts with lines %v, only active %v, volume %v at %v, hide %v: want all on, the volume 80",
+	if !sec.lines.Value || !sec.onlyActive.Value || !sec.volumeOn.Value || sec.hideToasts.Value || sec.volume.Value != 0.8 {
+		t.Errorf("the section starts with lines %v, only active %v, volume %v at %v, hide %v: want all on but hide, the volume 80",
 			sec.lines.Value, sec.onlyActive.Value, sec.volumeOn.Value, sec.volume.Value, sec.hideToasts.Value)
 	}
-	// Ok with nothing changed writes nothing.
+	// Ok with nothing changed writes nothing: the settings' alerts have only when the log was last read,
+	// which a shell with alerts writes when it starts.
+	before := alertStateJSON(ts)
 	ts.clickButton(t, "Ok")
-	if js := alertStateJSON(ts); strings.Contains(js, `"alerts"`) {
+	if js := alertStateJSON(ts); js != before || !strings.Contains(js, `"alerts":{"logReadAt":"`) {
 		t.Errorf("Ok without a change wrote %s", js)
 	}
 	// Changed, Ok writes what changed, in the settings' alerts.
@@ -44,10 +46,10 @@ func TestSettingsAlertsRows(t *testing.T) {
 	sec.volume.Value = 0.4
 	ts.clickButton(t, "Ok")
 	js := alertStateJSON(ts)
-	if !strings.Contains(js, `"alerts":{"onlyActive":false,"volume":40}`) {
+	if !strings.Contains(js, `"alerts":{"onlyActive":false,"volume":40,"logReadAt":"`) {
 		t.Errorf("after Ok the state is %s", js)
 	}
-	if v := ts.alertSettings(); v.onlyActive || v.volume != 40 || !v.lines || !v.hideToasts {
+	if v := ts.alertSettings(); v.onlyActive || v.volume != 40 || !v.lines || v.hideToasts {
 		t.Errorf("the shell reads %+v", v)
 	}
 	// A shell without alerts has no such section.

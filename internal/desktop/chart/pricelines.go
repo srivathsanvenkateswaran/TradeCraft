@@ -40,6 +40,11 @@ type PriceLine struct {
 	// a label is never short.
 	Short bool
 	Align LineAlign // where across the plot the label's box is
+	// Alert draws the line as tradingview.com draws an alert's (measurements 50.9): across the whole plot with a
+	// small arrow on the price axis' left edge and no tag there, and its label only while the pointer is on the
+	// line's row or the line is dragged: a box in the middle of the plot, outlined in the line's colour, with a
+	// bin that reports "close", a ring near the plot's right end, and the price as a tag on the axis.
+	Alert bool
 	// Head makes the box TradingView's order and position box (measurements 50.3): Head, the quantity, in a
 	// cell filled in the line's colour, then Label on the chart's background inside an outline of that colour,
 	// 19 high with corners of 4. "" is the one-cell box.
@@ -86,7 +91,23 @@ const (
 	// priceLineHit is how far from a line the pointer still takes it, besides half the line's width: TradingView's
 	// for a drawing's line (measurements 30.2, "half the width plus 3 px").
 	priceLineHit = 3.0
+
+	// An alert's line, as tradingview.com's at 1× (measurements 50.9).
+	alertBoxH      = 20.0 // the label's box, with its 1 px outline
+	alertBoxPad    = 8.0  // between the outline and the text, and between the text and the divider
+	alertBoxBin    = 25.0 // the bin's part, right of the divider
+	alertBoxRadius = 4.0
+	alertRingAt    = 36.5 // the ring's middle, left of the plot's right edge
+	alertRingR     = 4.0  // its radius, to the middle of its 1.5 px line
+	alertArrowW    = 6.0  // the arrow on the axis: 6 wide, 10 high, 1 px right of the plot
+	alertArrowH    = 10.0
 )
+
+// alertRing is the ring's colour: tradingview.com's blue.
+var alertRing = color.NRGBA{R: 0x29, G: 0x62, B: 0xff, A: 0xff}
+
+// alertDivider is the line between an alert label's text and its bin, in the dark theme and the light one (P).
+var alertDivider = [2]color.NRGBA{{R: 0x22, G: 0x22, B: 0x22, A: 0xff}, {R: 0xe0, G: 0xe0, B: 0xe0, A: 0xff}}
 
 // priceLineState is the chart's price lines by owner, and what the pointer does to them.
 type priceLineState struct {
@@ -137,6 +158,7 @@ type drawnPriceLine struct {
 	hit             image.Rectangle // where the pointer takes it
 	box, close, tag image.Rectangle // its label's box, the × in it, and its tag on the axis; empty without
 	label, tagText  string
+	alert, hovered  bool                            // an alert's line, and whether the pointer is on its row or drags it
 	buttons         [maxLineButtons]drawnLineButton // its Buttons that show, nbuttons of them
 	nbuttons        int
 }
@@ -239,6 +261,30 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 	}
 	ops := gtx.Ops
 	lw := f.lineWidth()
+	// The alert's line under the pointer: of those whose rows the pointer is on, the nearest, and of two as
+	// near the one drawn later, which is on top. Only that one shows its label.
+	overOwner, overK := "", -1
+	if c.hovering && c.linesTakePointer() && !s.grab.on {
+		hy, hx := int(c.hover.Y), int(c.hover.X)
+		half, best := f.px(alertBoxH)/2, math.MaxInt
+		for _, owner := range s.owners {
+			for k := range s.lines[owner] {
+				l := &s.lines[owner][k]
+				ps, plot, _, ok := lineScale(f, l.Pane)
+				price := s.linePrice(owner, l)
+				if !l.Alert || !ok || !finite(price) {
+					continue
+				}
+				y := plot.Min.Y + f.px(ps.Y(price))
+				if y < plot.Min.Y || y >= plot.Max.Y || hy < y-half || hy >= y+half || hx < plot.Min.X || hx >= plot.Max.X {
+					continue
+				}
+				if d := max(hy-y, y-hy); d <= best {
+					best, overOwner, overK = d, owner, k
+				}
+			}
+		}
+	}
 	for _, owner := range s.owners {
 		for k := range s.lines[owner] {
 			l := &s.lines[owner][k]
@@ -263,7 +309,16 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			// The box is measured before the line, which starts at it when it is short, and drawn over it.
 			from := plot.Min.X
 			var boxCall op.CallOp
-			if l.Label != "" {
+			if l.Alert {
+				d.alert = true
+				on := owner == overOwner && k == overK
+				d.hovered = on || s.grab.on && s.grab.owner == owner && s.grab.id == l.ID
+				if d.hovered && l.Label != "" {
+					m := op.Record(ops)
+					d.box, d.close = c.alertLineBox(gtx, f, plot, y, l, col)
+					boxCall = m.Stop()
+				}
+			} else if l.Label != "" {
 				m := op.Record(ops)
 				shown := *l
 				// On the line's row: within the box's height of it, anywhere across the plot.
@@ -298,7 +353,10 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			}
 			d.dashes = len(s.rects)
 			c.fillDashes(ops, s.rects, col)
-			if l.Label != "" {
+			if d.alert && d.hovered {
+				c.alertLineRing(ops, f, plot, y)
+			}
+			if !d.box.Empty() {
 				boxCall.Add(ops)
 			}
 			pc.Pop()
@@ -355,6 +413,86 @@ func (c *Chart) priceLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	return box, cl
 }
 
+// alertLineBox draws the label of an alert's line l on row y in the middle of plot (measurements 50.9): the plot's
+// background in a 1 px outline of the line's colour, the label in that colour, a divider and a bin. It returns
+// where the box and the bin's part are.
+func (c *Chart) alertLineBox(gtx layout.Context, f *frame, plot image.Rectangle, y int, l *PriceLine, col color.NRGBA) (box, bin image.Rectangle) {
+	ops := gtx.Ops
+	lw := f.lineWidth()
+	pad, binW := f.px(alertBoxPad), f.px(alertBoxBin)
+	tw := scale.Round(c.axisTextWidth(gtx, f, l.Label) * f.ratio)
+	w := lw + pad + tw + pad + lw + binW + lw
+	h := f.px(alertBoxH)
+	x0 := (plot.Min.X+plot.Max.X)/2 - w/2 + 1
+	box = image.Rect(x0, y-h/2, x0+w, y-h/2+h)
+	rad := f.px(alertBoxRadius)
+	paint.FillShape(ops, col, kept.RRect(clip.UniformRRect(box, rad)))
+	paint.FillShape(ops, c.Theme.Bg, kept.RRect(clip.UniformRRect(box.Inset(lw), max(rad-lw, 0))))
+	base := float64(box.Min.Y+box.Max.Y)/2 + c.inkMiddle(gtx, l.Label, c.Theme.SmallWeight)
+	c.axisText(gtx, l.Label, col, c.Theme.SmallWeight, box.Min.X+lw+pad, scale.Round(base))
+	bin = image.Rect(box.Max.X-lw-binW, box.Min.Y+lw, box.Max.X-lw, box.Max.Y-lw)
+	div := alertDivider[0]
+	if contrast(c.Theme.Bg).R == 0 {
+		div = alertDivider[1]
+	}
+	paint.FillShape(ops, div, clip.Rect(image.Rect(bin.Min.X-lw, bin.Min.Y, bin.Min.X, bin.Max.Y)).Op())
+	// The bin, our own drawing: a handle, a lid and a body that narrows, 11 by 12 in the middle of its part.
+	r := float32(f.ratio)
+	ox := float32(bin.Min.X+bin.Max.X)/2 - 5.5*r
+	oy := float32(box.Min.Y+box.Max.Y)/2 - 6*r
+	pt := func(x, y float32) f32.Point { return f32.Pt(ox+x*r, oy+y*r) }
+	var p clip.Path
+	p.Begin(ops)
+	p.MoveTo(pt(0, 2.5))
+	p.LineTo(pt(11, 2.5))
+	p.MoveTo(pt(3.5, 2.5))
+	p.LineTo(pt(3.5, 0.5))
+	p.LineTo(pt(7.5, 0.5))
+	p.LineTo(pt(7.5, 2.5))
+	p.MoveTo(pt(1.5, 2.5))
+	p.LineTo(pt(2.5, 11.5))
+	p.LineTo(pt(8.5, 11.5))
+	p.LineTo(pt(9.5, 2.5))
+	paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+	return box, bin
+}
+
+// alertLineHovered is whether the last drawPriceLines drew an alert's line with its label, under the pointer.
+func (c *Chart) alertLineHovered() bool {
+	for i := range c.plines.drawn {
+		if d := &c.plines.drawn[i]; d.alert && d.hovered {
+			return true
+		}
+	}
+	return false
+}
+
+// alertLineRing draws the ring a pointed-at alert line has near the plot's right end, over the line.
+func (c *Chart) alertLineRing(ops *op.Ops, f *frame, plot image.Rectangle, y int) {
+	lw := f.lineWidth()
+	mid := f32.Pt(float32(plot.Max.X)-float32(alertRingAt*f.ratio), float32(y-lw/2)+float32(lw)/2)
+	r := float32(alertRingR * f.ratio)
+	disc := func(r float32, col color.NRGBA) {
+		rnd := func(v float32) int { return int(math.Round(float64(v))) }
+		paint.FillShape(ops, col, clip.Ellipse{Min: image.Pt(rnd(mid.X-r), rnd(mid.Y-r)), Max: image.Pt(rnd(mid.X+r), rnd(mid.Y+r))}.Op(ops))
+	}
+	disc(r+float32(0.75*f.ratio), alertRing)
+	disc(r-float32(0.75*f.ratio), c.Theme.Bg)
+}
+
+// alertLineArrow draws the arrow an alert's line ends in, on the price axis' left edge at row y of the chart.
+func (c *Chart) alertLineArrow(ops *op.Ops, f *frame, x, y int, col color.NRGBA) {
+	w, h := float32(alertArrowW*f.ratio), float32(alertArrowH*f.ratio)
+	x0, mid := float32(x+f.lineWidth()), float32(y)
+	var p clip.Path
+	p.Begin(ops)
+	p.MoveTo(f32.Pt(x0, mid-h/2))
+	p.LineTo(f32.Pt(x0+w, mid))
+	p.LineTo(f32.Pt(x0, mid+h/2))
+	p.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
 // priceLineTags draws the tags of the lines that drawPriceLines drew in pane (a Study.Pane), on the price axis'
 // part next to it, in the lines' colours, over the last price's tag and under the crosshair's.
 func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
@@ -373,6 +511,11 @@ func (c *Chart) priceLineTags(gtx layout.Context, f *frame, pane int) {
 					col = l.Color
 				}
 			}
+		}
+		if d.alert && !d.hovered {
+			// No tag: the arrow, in the middle of the rows the label's box would take.
+			c.alertLineArrow(gtx.Ops, f, plot.Max.X, d.y, col)
+			continue
 		}
 		yDp := float64(d.y-plot.Min.Y) / f.ratio
 		t := op.Offset(image.Pt(0, plot.Min.Y)).Push(gtx.Ops)
@@ -405,10 +548,13 @@ func (c *Chart) drawPriceLineTags(gtx layout.Context, f *frame) {
 }
 
 // priceLineAt is the price line under pos, in the chart's local device pixels, as the last frame drew it, and what
-// of it: the last one drawn there, which is on top, and on it the ×, then the box, then the line.
+// of it: a button or a ×, then a box, then a line's band, and of each kind the last one drawn there, which is on
+// top.
 func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
 	pt := image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))
 	s := &c.plines
+	// Every line's buttons, × and box come before any line's band: a box that shows is over the lines near it,
+	// and a press on an alert's bin mustn't take the order's line 3 px under it.
 	for i := len(s.drawn) - 1; i >= 0; i-- {
 		d := &s.drawn[i]
 		switch {
@@ -416,9 +562,15 @@ func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
 			return d, partButton, true
 		case pt.In(d.close):
 			return d, partClose, true
-		case pt.In(d.box):
+		}
+	}
+	for i := len(s.drawn) - 1; i >= 0; i-- {
+		if d := &s.drawn[i]; pt.In(d.box) {
 			return d, partBox, true
-		case pt.In(d.hit):
+		}
+	}
+	for i := len(s.drawn) - 1; i >= 0; i-- {
+		if d := &s.drawn[i]; pt.In(d.hit) {
 			return d, partLine, true
 		}
 	}

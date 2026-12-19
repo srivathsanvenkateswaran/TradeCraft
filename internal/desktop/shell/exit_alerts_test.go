@@ -203,7 +203,7 @@ func TestExitAlerts(t *testing.T) {
 	if len(log) != 1 || log[0].AlertID != price.ID || log[0].Price != 120 {
 		t.Fatalf("the log is %+v", log)
 	}
-	if _, ok := ts.w.Find(strings.TrimPrefix(log[0].Text, "Alert: ")); !ok {
+	if _, ok := ts.w.Find(ts.alEventText(&log[0])); !ok {
 		t.Error("the fire shows no toast")
 	}
 	if len(n.previews) != 0 {
@@ -224,7 +224,7 @@ func TestExitAlerts(t *testing.T) {
 	again.openRailPage("alerts")
 	again.w.Frame()
 	again.w.Frame()
-	if texts := again.sideTexts(); !inOrder(texts, []string{"BTCUSDT", "Triggered", "BTCUSDT Crossing 110", "BTCUSDT", "Stopped", "BTCUSDT Crossing Drawn line", "Main", "Active", "Price Crossing 130"}) {
+	if texts := again.sideTexts(); !inOrder(texts, []string{"BTCUSDT Crossing 110.00", "BTCUSDT", "Stopped — Triggered", "BTCUSDT Crossing Drawn line", "BTCUSDT", "Stopped manually", "Price Crossing 130.00", "Main", "Active"}) {
 		t.Errorf("its page shows %q", texts)
 	}
 }

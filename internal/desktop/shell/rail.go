@@ -38,6 +38,9 @@ type railPage struct {
 	// Hidden is told when the shell's tab is hidden and when it is shown again, while the page is open: a
 	// hidden page asks for no data and no frame, and refreshes when it is shown (hidden.go). Nil is nothing.
 	Hidden func(s *Shell, hidden bool)
+	// Badge draws over the button, whose box is at the origin: the Alerts button's count of unread fires.
+	// Nil is nothing.
+	Badge func(s *Shell, gtx layout.Context)
 
 	// window draws the whole page at r, in px of the window: the watchlist's own drawing, which was the
 	// panel before there were pages.
@@ -224,6 +227,11 @@ func (s *Shell) layoutRail(gtx layout.Context, r image.Rectangle, shown bool) {
 			b.On = shown && open == p.ID
 		}
 		s.layoutRailButton(gtx, image.Pt(x, y), b, p.Icon, mark)
+		if p.Badge != nil {
+			at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			p.Badge(s, gtx)
+			at.Pop()
+		}
 	}
 }
 

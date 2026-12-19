@@ -1083,13 +1083,13 @@ func (d *alertDialog) preview(i int) string {
 	op := c.ops[c.op.Value]
 	text := c.lefts[c.left.Value].Name + " " + op.Name + " "
 	if r := c.rights[c.right.Value]; r.Kind == "value" || channelOp(op.ID) || movingOp(op.ID) {
-		text += c.value.Text()
+		text += alGroupedText(c.value.Text())
 	} else {
 		text += r.Name
 	}
 	switch {
 	case channelOp(op.ID):
-		text += " and " + c.value2.Text()
+		text += " and " + alGroupedText(c.value2.Text())
 	case movingOp(op.ID):
 		text += " in " + c.bars.Text() + " bars"
 	}

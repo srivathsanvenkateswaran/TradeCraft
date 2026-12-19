@@ -150,10 +150,11 @@ Alerts run inside the app, on the computer running TradeCraft, as long as it's r
 | `POST /api/alerts` | Adds one (body below) and returns it with its `id` |
 | `PATCH /api/alerts/<id>` | Changes fields, e.g. `{ "active": false }` |
 | `DELETE /api/alerts/<id>` | Deletes it |
-| `GET /api/alerts/log` | The last 500 times an alert fired or was turned off by its expiry |
+| `GET /api/alerts/log` | The last 500 times an alert fired or was turned off by its expiry. A fire of an alert without a message also has the `conditions` it fired on, with the alert's `match` and `indicators` when it has them, so that an entry keeps what fired after the alert is edited |
+| `DELETE /api/alerts/log` | Empties that log (the app's Clear log). The alerts keep their counts and last fires. `{ ok }`. The stream has an `alert-log` event, `{ "cleared": true }`, so that every window and page empties its copy |
 | `POST /api/alerts/check` | Checks every alert now, on its last bar, as earlier versions did every 15 seconds |
 | `POST /api/webhook-test` | Body `{ "url": "..." }`. Sends a test message there, from this computer only, and returns `{ ok, status }`, with `redirectsTo` when the answer is a redirect |
-| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the state's events and, for a client that subscribes, live prices (see Live prices) |
+| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires, and an `alert-log` event when the log was emptied. It also has the state's events and, for a client that subscribes, live prices (see Live prices) |
 
 ```json
 {

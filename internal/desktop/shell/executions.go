@@ -3,8 +3,11 @@ package shell
 import (
 	"fmt"
 	"math"
+	"strings"
+	"time"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/paper"
 	"tradecraft/internal/state"
@@ -84,14 +87,57 @@ func AlertVolumeFrom(settings []byte) float64 {
 	return DefaultAlertVolume / 100.0
 }
 
+// alOrderTitle is the first line of a fill's toast, before the symbol's chip, in tradingview.com's words
+// (measurements 50.3): "Market order executed on", "Take Profit order executed on". The kind is read from what
+// the engine noted of the fill.
+func alOrderTitle(x paper.Execution) string {
+	kind := "Order"
+	switch note := strings.ToLower(x.Note); {
+	case note == "take profit":
+		kind = "Take Profit order"
+	case note == "stop loss":
+		kind = "Stop Loss order"
+	case strings.HasPrefix(note, string(paper.StopLimit)):
+		kind = "Stop Limit order"
+	case strings.HasPrefix(note, string(paper.Limit)):
+		kind = "Limit order"
+	case strings.HasPrefix(note, string(paper.Stop)):
+		kind = "Stop order"
+	case strings.HasPrefix(note, string(paper.Market)), note == "closed", note == "reversed", x.PriceKind != "":
+		kind = "Market order"
+	}
+	return kind + " executed on"
+}
+
+// The order toasts' group, how long one shows (P: TradingView's time wasn't measured) and how many are kept.
+const (
+	alOrderGroup = "orders"
+	alOrderTime  = 10 * time.Second
+	alOrderMost  = 50
+)
+
 // executionsMade shows the toasts of fills that the engine told of, unless the tab was hidden when they
-// came or only rejections are shown.
+// came or only rejections are shown. A toast is tradingview.com's (50.3, in the alert toast's frame of 50.9):
+// a check, "Market order executed on" with the symbol as a chip, then the side and the quantity as a tag in
+// the side's colour and "at" the price.
 func (s *Shell) executionsMade(ex []paper.Execution, hidden bool) {
 	if hidden || s.tradingSettings().onlyRejections {
 		return
 	}
 	for _, x := range ex {
-		s.host.Toast(executionText(x, s.symbolDecimals(x.Symbol, x.Price)), kit.Info)
+		if x.Cancelled { // an order the account cancelled isn't a fill: the Trading panel's history says why
+			continue
+		}
+		tag := s.th.Accent
+		if x.Side == paper.Sell {
+			tag = s.th.Down
+		}
+		price := grouped(fmtNum(x.Price, s.symbolDecimals(x.Symbol, x.Price)))
+		s.host.ToastWith(kit.ToastOptions{
+			Title: alOrderTitle(x), Text: "at " + price, Kind: kit.Info, For: alOrderTime, Close: true,
+			Group: alOrderGroup, Most: alOrderMost,
+			Card: &kit.ToastCard{Icon: icons.Check, Tint: s.th.Up, Chip: ticker(x.Symbol), Tag: orderSide(x.Side) + " " + qtyText(x.Qty), TagColor: tag},
+		})
 	}
 }
 

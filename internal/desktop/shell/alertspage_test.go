@@ -122,7 +122,9 @@ func TestARowShowsSymbolConditionAndStatus(t *testing.T) {
 	ts := alertsPageShell(t, threeAlerts(), "")
 	got := ts.sideTexts()
 	// Newest first, as TradingView's list starts (32.2).
-	want := []string{"AAPL", "Triggered", "AAPL Crossing Down 150", "ETHUSDT", "Stopped", "ETHUSDT Greater Than 2000", "BTCUSDT", "Active", "BTC at 100"}
+	// A row says what the alert says first, then its ticker and its state, with the time of its last fire
+	// (50.2): "Stopped — Triggered" for a Once only alert that fired, "Stopped manually" for a paused one.
+	want := []string{"AAPL Crossing Down 150.00", "AAPL", "Stopped — Triggered", "Sun 4 Jan '26   15:30:00", "ETHUSDT Greater Than 2,000.00", "ETHUSDT", "Stopped manually", "BTC at 100", "BTCUSDT", "Active"}
 	if !inOrder(got, want) {
 		t.Fatalf("the page shows %q, want in order %q", got, want)
 	}
@@ -132,12 +134,12 @@ func TestTheRowMenu(t *testing.T) {
 	ts := alertsPageShell(t, threeAlerts(), "")
 	p := &ts.alertsOf().page
 	ts.openAlertRowMenu("a1", image.Pt(1000, 300))
-	if got := labelsOf(p.rowMenu.Items); !slices.Equal(got, []string{"Edit", "Pause", "Clone", "Remove"}) {
+	if got := labelsOf(p.rowMenu.Items); !slices.Equal(got, []string{"Pause", "Edit…", "Clone", "Delete", "", "Restart all inactive", "Pause all", "Delete all inactive"}) {
 		t.Errorf("an active alert's menu is %q", got)
 	}
 	p.rowMenu.Close(&ts.host)
 	ts.openAlertRowMenu("a2", image.Pt(1000, 300))
-	if got := labelsOf(p.rowMenu.Items); !slices.Equal(got, []string{"Edit", "Restart", "Clone", "Remove"}) {
+	if got := labelsOf(p.rowMenu.Items); !slices.Equal(got, []string{"Restart", "Edit…", "Clone", "Delete", "", "Restart all inactive", "Pause all", "Delete all inactive"}) {
 		t.Errorf("a stopped alert's menu is %q", got)
 	}
 	// A right click on a row opens it for that row.
@@ -209,7 +211,9 @@ func TestTheLogTab(t *testing.T) {
 	ts.alertsOf().page.tab = 1
 	ts.w.Frame()
 	got := ts.sideTexts()
-	want := []string{"AAPL", "4 Jan 2026 15:30", "US:AAPL 1D: close Crossing Down 150 (price 149.5)", "ETHUSDT", "3 Jan 2026 08:05", "Alert expired"}
+	// Under a heading for each day, an entry says what fired in the list's words, then the ticker and the
+	// time (50.2).
+	want := []string{"JANUARY 4", "AAPL Crossing Down 150.00", "AAPL", "15:30:00", "JANUARY 3", "Alert expired", "ETHUSDT", "08:05:00"}
 	if !inOrder(got, want) {
 		t.Fatalf("the log shows %q, want in order %q", got, want)
 	}
@@ -217,7 +221,7 @@ func TestTheLogTab(t *testing.T) {
 	ts.Shell.cfg.Alerts.(*alertsFake).fire(`{"id":"e2","alertId":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: BTC at 100","price":100,"at":"2026-01-05T11:59:00.000Z"}`)
 	ts.settleAlerts(t)
 	ts.settleAlerts(t)
-	if got := ts.sideTexts(); !inOrder(got, []string{"BTCUSDT", "5 Jan 2026 11:59", "BTC at 100", "AAPL"}) {
+	if got := ts.sideTexts(); !inOrder(got, []string{"JANUARY 5", "BTC at 100", "BTCUSDT", "11:59:00", "JANUARY 4", "AAPL"}) {
 		t.Errorf("after a fire the log shows %q", got)
 	}
 }
@@ -227,7 +231,7 @@ func TestAnAlertOffTheChartsIsListed(t *testing.T) {
 	fa := &alertsFake{}
 	fa.put(`{"id":"z1","symbol":"FX:EURUSD","tf":"1m","left":"close","op":"crosses","right":1.1,"trigger":"once","active":true,"fired":0}`)
 	ts := alertsPageShell(t, fa, "")
-	if got := ts.sideTexts(); !inOrder(got, []string{"EURUSD", "Active", "EURUSD Crossing 1.1"}) {
+	if got := ts.sideTexts(); !inOrder(got, []string{"EURUSD Crossing 1.10", "EURUSD", "Active"}) {
 		t.Fatalf("the page shows %q", got)
 	}
 	if n := len(ts.alertLinesOf(ts.cur())); n != 0 {
@@ -237,7 +241,7 @@ func TestAnAlertOffTheChartsIsListed(t *testing.T) {
 
 func TestAClickOnARowShowsItsSymbol(t *testing.T) {
 	ts := alertsPageShell(t, threeAlerts(), "")
-	r, ok := ts.w.Find("ETHUSDT Greater Than 2000")
+	r, ok := ts.w.Find("ETHUSDT Greater Than 2,000.00")
 	if !ok {
 		t.Fatal("the row isn't on screen")
 	}

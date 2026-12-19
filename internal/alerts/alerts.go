@@ -79,6 +79,7 @@ type Manager struct {
 	alerts    []*backtest.Object
 	log       []*backtest.Object
 	listeners map[int]func(*backtest.Object)
+	cleared   map[int]func() // who is told when the log is emptied (OnLogCleared)
 	nextID    int
 	paces     map[string]*pace // by webhook
 	state     *state.Store     // has the watchlists
@@ -853,6 +854,9 @@ func filled(text string, symbol any, bar series.Candle) string {
 	).Replace(text)
 }
 
+// firedKeys are the keys of a log entry that say what the alert was when it fired.
+var firedKeys = []string{"conditions", "match", "indicators"}
+
 // NotSent is what the log says of a webhook that was pending when TradeCraft stopped: it is never sent later,
 // as the alert may have been seen by then.
 const NotSent = "not sent: TradeCraft stopped before sending it"
@@ -883,6 +887,18 @@ func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, f
 	)
 	if fresh.Kind != "" {
 		event.Set("fresh", freshObject(fresh))
+	}
+	// What the alert was at the fire, for the apps' log: an alert without a message says its conditions, and
+	// an entry keeps the ones it fired on when the alert is moved or deleted later. A webhook isn't sent them:
+	// it has the alert itself.
+	if !backtest.Truthy(backtest.Prop(a, "message")) && !backtest.Truthy(backtest.Prop(a, "watchlist")) && !isEarnings(a) {
+		was := a.Clone()
+		event.Set("conditions", ConditionsOf(was))
+		for _, k := range []string{"match", "indicators"} {
+			if was.Has(k) {
+				event.Set(k, backtest.Prop(was, k))
+			}
+		}
 	}
 	at, _ := event.Get("at")
 	a.Set("fired", backtest.Num(backtest.Prop(a, "fired"))+1)
@@ -927,6 +943,9 @@ func (m *Manager) fireFresh(a *backtest.Object, bar series.Candle, symbol any, f
 	if send {
 		sent := event.Clone()
 		sent.Delete("webhook") // what it is sent with: the outcome isn't known yet
+		for _, k := range firedKeys {
+			sent.Delete(k)
+		}
 		payload = backtest.NewObject("alert", a.Clone(), "event", sent)
 		if plainText(a) {
 			plain = said
