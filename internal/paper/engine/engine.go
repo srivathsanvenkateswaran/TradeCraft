@@ -693,6 +693,10 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 		}
 	}
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		// A position's exit moved to a level the price has reached is refused, not filled.
+		if err := a.CheckModify(id, o, px); err != nil {
+			return nil, err
+		}
 		if err := a.ModifyAt(id, o, at); err != nil {
 			return nil, err
 		}
@@ -700,9 +704,39 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 	})
 }
 
+// MoveGroup moves a working order to price with the brackets that wait for it, each by as much.
+func (e *Engine) MoveGroup(id string, price float64) (paper.Account, error) {
+	var px paper.Price
+	var f series.Freshness
+	symbol := ""
+	for _, w := range e.Account().Orders {
+		if w.ID == id {
+			symbol = w.Symbol
+			px, f, _ = e.priceOf(w.Symbol)
+		}
+	}
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		if err := a.MoveGroupAt(id, price, at); err != nil {
+			return nil, err
+		}
+		return a.MarketableAt(id, px, at, f), nil
+	})
+}
+
+// SetExits gives symbol's position the take profit and the stop loss x has, and cancels the one x leaves
+// nil: TradingView's modify_position. A level the price has reached already is refused.
+func (e *Engine) SetExits(symbol string, x paper.Bracket) (paper.Account, error) {
+	// Without a price a level can still be taken off: only one that is added or moved needs a price to be
+	// checked against, and SetExitsAt refuses that one itself.
+	px, _, _ := e.priceOf(symbol)
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		return nil, a.SetExitsAt(symbol, x, px, at)
+	})
+}
+
 // Cancel cancels a working order and the brackets that wait for it.
 func (e *Engine) Cancel(id string) (paper.Account, error) {
-	return e.change(func(a *paper.Account, _ int64) ([]paper.Execution, error) { return nil, a.Cancel(id) })
+	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) { return nil, a.CancelAt(id, at) })
 }
 
 // Close closes qty of symbol's position at the last price, all of it for 0.

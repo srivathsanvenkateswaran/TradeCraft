@@ -22,7 +22,9 @@ import (
 //
 // The lines are a chart's (slot): two charts of one symbol both draw them. A chart that replays draws the
 // replay account's and not the live account's. A dropped line stays where it was dropped with a ✓ and a ↶
-// beside its box, and nothing is sent until the ✓: then one Modify of the order's price. With One-click
+// beside its box, and nothing is sent until the ✓: then one Modify of the order's price. Meanwhile the
+// ticket is the order's form, and a position's line has the ghost tabs its exits are dragged out of
+// (trexits.go). With One-click
 // trading the drop sends it. A drag is no undo entry: an order isn't the chart's (P until TradingView's
 // undo is checked against it).
 
@@ -65,6 +67,7 @@ type lineKey struct {
 	ticketTab            int
 	ticketQty            string
 	drag                 olDrag // an order's line that was dragged and waits for its ✓
+	tr                   trKey  // the position's form and a tab that is dragged (trexits.go)
 }
 
 // slotAccount is the account whose positions and orders sl's chart shows: the replay account while the
@@ -170,10 +173,33 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		// TradingView's × and ⇅ at the box's left, in place of an × in it.
 		l.Close = false
 		l.Buttons = []chart.LineButton{{Kind: "close", Glyph: chart.GlyphCross, OnHover: hover}}
-		if set.reverse {
+		// A live position in a symbol the paper account doesn't trade can only be closed: a reverse would open
+		// the other side, which the engine refuses.
+		if set.reverse && (replay || paper.Tradable(sym)) {
 			l.Buttons = append(l.Buttons, chart.LineButton{Kind: "reverse", Glyph: chart.GlyphReverse, OnHover: hover})
 		}
+		s.trPositionLine(&l, a, sym, replay)
 		lines = append(lines, l)
+		// An exit that the position's form has, or that is being dragged out of the line, and that is no order
+		// yet: its line, where the form puts it.
+		for _, k := range []string{trKindTP, trKindSL} {
+			if _, has := trExitOrder(a, sym, k); has {
+				continue
+			}
+			want, _ := s.trWants(sym, replay, k)
+			if want == nil {
+				continue
+			}
+			x := line(trExitLineID(k), *want, olStopLoss, qtyText(math.Abs(pos.Qty)), "SL")
+			if k == trKindTP {
+				x.Color, x.Label = olTakeProfit, "TP"
+			}
+			x.Draggable, x.Dash, x.Grip = true, olBracketDash, true
+			if set.pnl && set.pnlBracketsOn {
+				x.Label, x.LabelColor = pnlText(set.pnlBrackets, pos.Avg, *want, pos.Qty, tick, money), gainOf(pos.Avg, *want, pos.Qty)
+			}
+			lines = append(lines, x)
+		}
 	}
 	for i := range a.Orders {
 		o := &a.Orders[i]
@@ -192,8 +218,33 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		if drag.on && drag.id == o.ID {
 			price = drag.price
 		}
+		// A bracket of an entry that is dragged with Shift goes with it.
+		if drag.on && drag.group && o.Parent == drag.id {
+			for j := range a.Orders {
+				if p := &a.Orders[j]; p.ID == drag.id && p.Price != nil {
+					from := *p.Price
+					if p.Type == paper.StopLimit && p.StopPrice != nil {
+						from = *p.StopPrice
+					}
+					price = math.Round((price+drag.price-from)*1e10) / 1e10
+				}
+			}
+		}
+		// The position's exit is where its form puts it, and gone when the form has it off.
+		for _, k := range []string{trKindTP, trKindSL} {
+			if x, has := trExitOrder(a, sym, k); has && x.ID == o.ID {
+				if want, over := s.trWants(sym, replay, k); over && want != nil {
+					price = *want
+				} else if over {
+					price = math.NaN()
+				}
+			}
+		}
+		if math.IsNaN(price) {
+			continue
+		}
 		l := line(orderLineID(o.ID), price, col, qtyText(o.Qty), orderSide(o.Side)+" "+strings.ToLower(orderTypeName(o.Type)))
-		l.Draggable, l.Dash, l.TagOutline = true, olOrderDash, true
+		l.Draggable, l.Dash, l.TagOutline, l.Grip = true, olOrderDash, true, true
 		if exit := o.Note == "take profit" || o.Note == "stop loss"; exit || o.IsBracket {
 			l.Color, l.Label = olTakeProfit, "TP"
 			if o.Note == "stop loss" {
@@ -226,7 +277,7 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		lines = append(lines, l)
 	}
 	// The market order the open ticket would place, at the last price.
-	if tk := &s.tradingOf().ticket; set.project && tk.open && tk.modify == "" && tk.symbol == sym && tk.replay == replay &&
+	if tk := &s.tradingOf().ticket; set.project && tk.open && tk.modify == "" && !s.tradingOf().tr.pos.on && tk.symbol == sym && tk.replay == replay &&
 		tk.orderType() == paper.Market && hasLast {
 		col := olBuy
 		if tk.side == paper.Sell {
@@ -261,7 +312,7 @@ func (s *Shell) orderLinesFrame() {
 			last, _ = s.replayPrice(sl.shown.Symbol)
 		}
 		of := lineKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, symbol: sl.shown.Symbol, theme: s.th.Name, last: last,
-			book: st.books[sl.shown.Symbol], set: s.tradingSettings(), ticket: tk.open, drag: st.ol.drag}
+			book: st.books[sl.shown.Symbol], set: s.tradingSettings(), ticket: tk.open, drag: st.ol.drag, tr: s.trLinesKey()}
 		if tk.open {
 			of.ticketReplay, of.ticketSymbol, of.modify = tk.replay, tk.symbol, tk.modify
 			of.ticketSide, of.ticketTab, of.ticketQty = tk.side, tk.tabs.Selected, tk.qty.Text()
@@ -293,6 +344,9 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 		if refused != "" {
 			s.tradingOf().exec.rejected(s, refused, nil)
 		}
+	}
+	if s.trLineEvent(e, a, sym, replay) {
+		return
 	}
 	if e.ID == positionLineID {
 		switch e.Kind {
@@ -329,6 +383,10 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 			}
 			again(refused)
 		}
+		if st.ol.drag.group {
+			s.trMoveGroup(id, replay, price, done)
+			return
+		}
 		if replay {
 			s.replayModify(id, change, done)
 			return
@@ -337,29 +395,41 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 	}
 	switch e.Kind {
 	case "drag":
-		// The brackets' boxes follow the entry while it moves.
-		st.ol.drag = olDrag{on: true, live: true, id: id, replay: replay, price: e.Price}
+		// The brackets' boxes follow the entry while it moves, and with Shift the brackets themselves.
+		group := e.Shift && trGroupOf(a, id)
+		st.ol.drag = olDrag{on: true, live: true, id: id, replay: replay, price: e.Price, group: group}
+		if !s.tradingSettings().oneClick {
+			s.trFollow(*o, replay, e.Price, true) // an open ticket turns into the order's form
+		}
 	case "cancel":
 		// The pointer was taken away mid-drag: the line is back at the order's price, and so are the boxes.
 		if d := &st.ol.drag; d.live && d.id == id && d.replay == replay {
 			*d = olDrag{}
+			s.trDiscardOrder(id, replay)
 		}
 	case "drop":
+		group := e.Shift && trGroupOf(a, id)
 		if s.tradingSettings().oneClick {
-			st.ol.drag = olDrag{on: true, sent: true, id: id, replay: replay, price: e.Price}
+			st.ol.drag = olDrag{on: true, sent: true, id: id, replay: replay, price: e.Price, group: group}
 			send(e.Price)
 			return
 		}
-		st.ol.drag = olDrag{on: true, id: id, replay: replay, price: e.Price}
+		st.ol.drag = olDrag{on: true, id: id, replay: replay, price: e.Price, group: group}
+		s.trFollow(*o, replay, e.Price, false)
+		if !group && trGroupOf(a, id) {
+			s.trHint()
+		}
 	case "confirm":
 		if d := &st.ol.drag; d.on && d.id == id && d.replay == replay && !d.sent && !d.live {
+			// One confirmation: the order's form in the ticket sends it when it shows, with what else it has.
+			if s.trConfirmOrder(id, replay) {
+				return
+			}
 			d.sent = true
 			send(d.price)
 		}
 	case "discard":
-		if d := &st.ol.drag; d.id == id && d.replay == replay && !d.sent {
-			*d = olDrag{}
-		}
+		s.trDiscardOrder(id, replay)
 	case "close":
 		s.olAsk(olCancel, o.Symbol, id, replay)
 	case "click":

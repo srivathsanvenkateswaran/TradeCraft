@@ -267,6 +267,11 @@ type ledgerCase struct {
 	Trades  []Trade        `json:"trades"`
 	Cost    Cost           `json:"cost"`
 	QtyHalf float64        `json:"qtyHalf"`
+	// Activity is the account's Activity log, ActivityOld the one of the same account without a kept log,
+	// read from its history, and Analytics its Analytics tab.
+	Activity    []Activity `json:"activityLog"`
+	ActivityOld []Activity `json:"activityLogOld"`
+	Analytics   Analytics  `json:"analytics"`
 	// Fee is an account with a commission that reversed a position (feeAccount), with what the slider gives
 	// for all of its funds.
 	Fee struct {
@@ -303,6 +308,9 @@ func TestTheLedgerFileForThePage(t *testing.T) {
 	c.Balance, c.Trades = a.BalanceHistory(), a.Trades()
 	c.Cost = a.CostOf(btc, 0.25, 45700, mark)
 	c.QtyHalf = a.QtyFor(btc, 45700, 0.5, mark)
+	bare := a.Clone()
+	bare.Activity = nil
+	c.Activity, c.ActivityOld, c.Analytics = a.ActivityLog(), bare.ActivityLog(), a.Analytics()
 	none := func(string, float64) (float64, bool) { return 0, false }
 	fa := feeAccount(t)
 	c.Fee.Account, c.Fee.Balance, c.Fee.Trades = fa, fa.BalanceHistory(), fa.Trades()

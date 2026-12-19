@@ -260,8 +260,10 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 					if (err1 == nil) != (err2 == nil) {
 						t.Fatalf("%s, %s: %v, without the store %v", name, what, err1, err2)
 					}
-					if try == 0 && len(got.Candles) > 0 && len(want.Candles) > 0 && got.Candles[len(got.Candles)-1].Time != want.Candles[len(want.Candles)-1].Time {
-						continue // a new bar opened between the two
+					if try == 0 && len(got.Candles) > 0 && len(want.Candles) > 0 && got.Candles[len(got.Candles)-1] != want.Candles[len(want.Candles)-1] {
+						// A new bar opened between the two: the last bar is another, or, for an interval made of
+						// shorter bars (2h from 1h), the same one with an hour more in it.
+						continue
 					}
 					sameBars(t, name+", "+what, got.Candles, want.Candles)
 					if got.Reached != want.Reached || got.Provider != want.Provider || got.Late != want.Late || fmt.Sprint(got.Freshness) != fmt.Sprint(want.Freshness) {

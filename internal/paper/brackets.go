@@ -4,24 +4,40 @@ package paper
 // other side, for o's quantity, marked bracket. Their ids are the suffix to put after o's. A take profit
 // must be on the side of entry that gains and a stop loss on the side that loses.
 func bracketsOf(o Order, entry float64) ([]Order, error) {
-	exit, dir := Sell, 1.0
+	exit := Sell
 	if o.Side == Sell {
-		exit, dir = Buy, -1
+		exit = Buy
 	}
 	var out []Order
 	if p := o.Bracket.StopLoss; p != nil {
-		if !positive(p) || (*p-entry)*dir >= 0 {
-			return nil, invalid("a %s order's stop loss must be %s its price", o.Side, map[Side]string{Buy: "under", Sell: "over"}[o.Side])
+		if err := bracketSide(o.Side, false, p, entry); err != nil {
+			return nil, err
 		}
 		out = append(out, Order{ID: "s", Symbol: o.Symbol, Side: exit, Type: Stop, Price: clonePtr(p), Qty: o.Qty, IsBracket: true, Note: "stop loss"})
 	}
 	if p := o.Bracket.TakeProfit; p != nil {
-		if !positive(p) || (*p-entry)*dir <= 0 {
-			return nil, invalid("a %s order's take profit must be %s its price", o.Side, map[Side]string{Buy: "over", Sell: "under"}[o.Side])
+		if err := bracketSide(o.Side, true, p, entry); err != nil {
+			return nil, err
 		}
 		out = append(out, Order{ID: "t", Symbol: o.Symbol, Side: exit, Type: Limit, Price: clonePtr(p), Qty: o.Qty, IsBracket: true, Note: "take profit"})
 	}
 	return out, nil
+}
+
+// bracketSide refuses a take profit that isn't on the side of entry that gains for an order on side, and a stop
+// loss that isn't on the side that loses.
+func bracketSide(side Side, takeProfit bool, p *float64, entry float64) error {
+	dir := 1.0
+	if side == Sell {
+		dir = -1
+	}
+	switch {
+	case takeProfit && (!positive(p) || (*p-entry)*dir <= 0):
+		return invalid("a %s order's take profit must be %s its price", side, map[Side]string{Buy: "over", Sell: "under"}[side])
+	case !takeProfit && (!positive(p) || (*p-entry)*dir >= 0):
+		return invalid("a %s order's stop loss must be %s its price", side, map[Side]string{Buy: "under", Sell: "over"}[side])
+	}
+	return nil
 }
 
 // isExit is whether o is a position's stop loss or take profit.
@@ -69,6 +85,8 @@ func (a *Account) SyncBrackets(symbol string) {
 	for i, o := range a.Orders {
 		if !drop[i] {
 			kept = append(kept, o)
+		} else {
+			a.log(a.now, "Order %s successfully cancelled", o.ID)
 		}
 	}
 	clear(a.Orders[len(kept):])

@@ -158,6 +158,9 @@ type Account struct {
 	// CIDs are the client ids of the last orders placed, newest last, so that a retry is known after its
 	// order was filled, cancelled or reset away and the history no longer has it.
 	CIDs []string `json:"cids,omitempty"`
+	// Activity is the account's log, newest first (ActivityLog): each call of it and what came of it, in
+	// TradingView's sentences (measurements 51). It keeps the last maxActivity entries.
+	Activity []Activity `json:"activity,omitempty"`
 	// Rates is the last rate of each currency the account has met, to its own.
 	Rates map[string]Rate `json:"rates,omitempty"`
 	// Unconverted is, by currency, what was realized in a symbol's currency while there was no rate for it:
@@ -177,6 +180,8 @@ type Account struct {
 	// changes counts the changes the account made of itself that are no fill (an order cancelled when it was
 	// reached), so that the engine writes them: Changes.
 	changes int
+	// now is the time of the change under way (Unix ms), for the log's entries of what it brings with it.
+	now int64
 }
 
 // Changes is how many changes the account made of itself that are no fill. A copy has its original's count.
@@ -237,6 +242,7 @@ func (a *Account) Clone() *Account {
 	c.Extra = cloneExtra(a.Extra)
 	c.nulls = slices.Clone(a.nulls)
 	c.CIDs = slices.Clone(a.CIDs)
+	c.Activity = slices.Clone(a.Activity)
 	c.Rates = maps.Clone(a.Rates)
 	c.Unconverted = maps.Clone(a.Unconverted)
 	c.Positions = make(map[string]Position, len(a.Positions))
@@ -404,6 +410,7 @@ func (a *Account) fill(sym string, side Side, qty, px float64, kind, note, cid s
 	if len(a.History) > maxHistory {
 		a.History = a.History[:maxHistory]
 	}
+	a.now = at
 	a.SyncBrackets(sym)
 	return e
 }
@@ -556,7 +563,7 @@ type accountWire struct {
 	Cash *float64 `json:"cash,omitempty"`
 }
 
-var accountKeys = []string{"initial", "currency", "balance", "cash", "feePct", "commission", "positions", "orders", "history", "cids", "rates", "unconverted"}
+var accountKeys = []string{"initial", "currency", "balance", "cash", "feePct", "commission", "positions", "orders", "history", "cids", "rates", "unconverted", "activity"}
 
 func (a *Account) UnmarshalJSON(raw []byte) error {
 	*a = Account{}
