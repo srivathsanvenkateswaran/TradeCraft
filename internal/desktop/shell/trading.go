@@ -453,7 +453,7 @@ func (s *Shell) orderRows() []paper.Order {
 	return orderRowsOf(&a)
 }
 
-// historyRow is a row of the History tab: a fill, and what is to say of it.
+// historyRow is a row of the Order history tab: a fill or a cancelled order, and what is to say of it.
 type historyRow struct {
 	paper.Execution
 	Note string // the fill's own note, "delayed" for one on delayed data, "after a gap" for one after one
@@ -493,7 +493,7 @@ func historyRowsOf(a *paper.Account) []historyRow {
 	return rows
 }
 
-// historyRows is the History tab's rows.
+// historyRows is the Order history tab's rows.
 func (s *Shell) historyRows() []historyRow {
 	a := s.account()
 	return historyRowsOf(&a)
