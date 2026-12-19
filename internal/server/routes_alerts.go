@@ -18,6 +18,8 @@ func init() {
 		m.UseState(s.state)
 		m.UseMarket(alerts.FromMarket(s.Market())) // financial figures and earnings
 		m.OnFire(func(e *backtest.Object) { s.Events().Broadcast("alert", e) })
+		// The log was emptied (Clear log): every page shows it empty.
+		m.OnLogCleared(func() { s.Events().Broadcast("alert-log", map[string]bool{"cleared": true}) })
 		s.OnHealth(func(h map[string]any) { h["alerts"] = m.ActiveCount() })
 		m.UseHub(s.hub)
 

@@ -93,8 +93,6 @@ func AlertVolumeFrom(settings []byte) float64 {
 func alOrderTitle(x paper.Execution) string {
 	kind := "Order"
 	switch note := strings.ToLower(x.Note); {
-	case x.Cancelled:
-		return "Order cancelled on"
 	case note == "take profit":
 		kind = "Take Profit order"
 	case note == "stop loss":
@@ -127,6 +125,9 @@ func (s *Shell) executionsMade(ex []paper.Execution, hidden bool) {
 		return
 	}
 	for _, x := range ex {
+		if x.Cancelled { // an order the account cancelled isn't a fill: the Trading panel's history says why
+			continue
+		}
 		tag := s.th.Accent
 		if x.Side == paper.Sell {
 			tag = s.th.Down

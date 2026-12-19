@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image"
 	"math"
 	"slices"
 	"strings"
@@ -298,5 +299,45 @@ func TestAnAlertsLineShowsItsLabelUnderThePointer(t *testing.T) {
 	m.click(middle(d.close))
 	if ev := c.PriceLineEvents(); !slices.Equal(ev, []PriceLineEvent{{Owner: "alerts", ID: "a1", Kind: "close", Price: p}}) {
 		t.Errorf("a click on the bin reports %+v", ev)
+	}
+}
+
+// Of two alerts' lines a few pixels apart only the nearer one to the pointer shows its label, and a press on
+// its bin or its box is its own even where another line's band reaches: an order's line 3 px under an alert
+// isn't dragged by a press on the alert's bin.
+func TestAnAlertsBoxWinsOverALineNearIt(t *testing.T) {
+	m, p := linesMouse(t)
+	c := m.c
+	f := &c.last
+	step := f.ps.Price(f.plotH/2) - f.ps.Price(f.plotH/2+3) // 3 dp of price
+	c.SetPriceLines("alerts", []PriceLine{
+		{ID: "a1", Price: p, Label: "BTCUSDT Crossing 100.00", Draggable: true, Alert: true},
+		{ID: "a2", Price: p + 2*step, Label: "BTCUSDT Crossing 101.00", Draggable: true, Alert: true},
+	})
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p - step, Label: "Buy 1", Draggable: true}})
+	m.frame()
+	y := drawnLine(t, c, "alerts", "a1").y
+	m.hover(float32(f.plot.Dx())/4, float32(y+f.px(1)))
+	a1, a2, o1 := drawnLine(t, c, "alerts", "a1"), drawnLine(t, c, "alerts", "a2"), drawnLine(t, c, "orders", "o1")
+	if !a1.hovered || a2.hovered || a1.box.Empty() || !a2.box.Empty() {
+		t.Fatalf("with the pointer 1 from a1 and 5 from a2: a1 hovered %v with box %v, a2 hovered %v with box %v", a1.hovered, a1.box, a2.hovered, a2.box)
+	}
+	// The order's band covers the lower rows of the alert's bin.
+	at := image.Pt((a1.close.Min.X+a1.close.Max.X)/2, o1.y)
+	if !at.In(a1.close) || !at.In(o1.hit) {
+		t.Fatalf("the point %v isn't on both the bin %v and the order's band %v", at, a1.close, o1.hit)
+	}
+	m.click(float32(at.X), float32(at.Y))
+	if ev := c.PriceLineEvents(); len(ev) != 1 || ev[0].Owner != "alerts" || ev[0].ID != "a1" || ev[0].Kind != "close" {
+		t.Errorf("a click on the alert's bin over the order's band reports %+v", ev)
+	}
+	at.X = a1.box.Min.X + f.px(10)
+	m.press(float32(at.X), float32(at.Y))
+	m.drag(float32(at.X), float32(at.Y-f.px(40)))
+	m.release(float32(at.X), float32(at.Y-f.px(40)))
+	for _, e := range c.PriceLineEvents() {
+		if e.Owner != "alerts" || e.ID != "a1" {
+			t.Errorf("a drag from the alert's box moved %+v", e)
+		}
 	}
 }

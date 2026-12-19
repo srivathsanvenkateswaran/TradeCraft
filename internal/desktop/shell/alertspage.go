@@ -139,7 +139,7 @@ type alertsPage struct {
 	// rowBtns is the three buttons of each alert's row, which show under the pointer.
 	rowBtns map[string]*alRowBtns
 	// readAt is when the log was last marked as read: a fire after it counts as unread. It is the settings'
-	// (alerts.logReadAt), and until they have one, when this shell started.
+	// (alerts.logReadAt), which get this shell's start time when they have none.
 	readAt   time.Time
 	readSync uint64
 	logSecs  []kit.Section
@@ -485,7 +485,7 @@ func (s *Shell) buildAlertOptions() {
 	}
 	add(kit.MenuItem{Label: "Restart all inactive", Disabled: inactive == 0}, each(false, func(id string) { s.alertRowAction(id, "Restart") }))
 	add(kit.MenuItem{Label: "Pause all", Disabled: active == 0}, each(true, func(id string) { s.alertRowAction(id, "Pause") }))
-	add(kit.MenuItem{Label: "Delete all inactive", Disabled: inactive == 0}, each(false, s.removeAlert))
+	add(kit.MenuItem{Label: "Delete all inactive", Disabled: inactive == 0}, s.alAskDeleteInactive)
 	add(kit.MenuItem{}, nil)
 	add(kit.MenuItem{Header: "SHOW ALERTS"}, nil)
 	for i, name := range []string{fmt.Sprintf("All (%d)", len(st.list)), fmt.Sprintf("Active only (%d)", active), fmt.Sprintf("Inactive only (%d)", inactive)} {
@@ -563,7 +563,7 @@ func (s *Shell) openAlertRowMenu(id string, at image.Point) {
 	add(kit.MenuItem{}, nil)
 	add(kit.MenuItem{Label: "Restart all inactive", Disabled: inactive == 0}, each(false, func(id string) { s.alertRowAction(id, "Restart") }))
 	add(kit.MenuItem{Label: "Pause all", Disabled: active == 0}, each(true, func(id string) { s.alertRowAction(id, "Pause") }))
-	add(kit.MenuItem{Label: "Delete all inactive", Disabled: inactive == 0}, each(false, s.removeAlert))
+	add(kit.MenuItem{Label: "Delete all inactive", Disabled: inactive == 0}, s.alAskDeleteInactive)
 	p.rowMenu.OpenAt(&s.host, image.Rectangle{Min: at, Max: at})
 }
 
@@ -752,12 +752,14 @@ func (s *Shell) alRailBadge(gtx layout.Context) {
 	}
 }
 
-// alReadAt is when the log was last marked as read: the settings' alerts.logReadAt, and without one when
-// this shell started.
+// alReadAt is when the log was last marked as read: the settings' alerts.logReadAt. Settings without one get
+// this shell's start time written the first time it is asked for, so that every window, and the app after a
+// restart, counts the same fires as unread.
 func (s *Shell) alReadAt() time.Time {
 	p := s.initAlertsPage()
 	if p.readSync != s.syncs+1 {
 		p.readSync = s.syncs + 1
+		found := false
 		s.cfg.State.View(func(st *state.State) {
 			if st.Settings == nil || st.Settings.Alerts == nil {
 				return
@@ -765,10 +767,13 @@ func (s *Shell) alReadAt() time.Time {
 			var text string
 			if json.Unmarshal(st.Settings.Alerts.Extra[alLogReadKey], &text) == nil {
 				if t, err := time.Parse(time.RFC3339Nano, text); err == nil {
-					p.readAt = t
+					p.readAt, found = t, true
 				}
 			}
 		})
+		if !found {
+			s.alWriteReadAt(p.readAt)
+		}
 	}
 	return p.readAt
 }
@@ -801,7 +806,12 @@ func (s *Shell) alMarkLogRead() {
 		}
 	}
 	p.readAt = now
-	text, _ := json.Marshal(now.UTC().Format(time.RFC3339Nano))
+	s.alWriteReadAt(now)
+}
+
+// alWriteReadAt writes when the log was last read into the settings, for every window.
+func (s *Shell) alWriteReadAt(at time.Time) {
+	text, _ := json.Marshal(at.UTC().Format(time.RFC3339Nano))
 	s.cfg.State.Update(Origin, func(st *state.State) {
 		if st.Settings == nil {
 			st.Settings = &state.Settings{}
@@ -819,6 +829,11 @@ func (s *Shell) alMarkLogRead() {
 // alLogClearer is an AlertsData that can empty the log (DELETE /api/alerts/log).
 type alLogClearer interface {
 	ClearLog(ctx context.Context) error
+}
+
+// alLogWatcher is an AlertsData that tells when the log was emptied, by any window or page.
+type alLogWatcher interface {
+	LogCleared(fn func()) (stop func())
 }
 
 // alCanClearLog is whether the shell's alerts can empty the log.
@@ -909,6 +924,10 @@ func (s *Shell) layoutAlertsBody(gtx layout.Context) layout.Dimensions {
 			}
 			row := alRow{said: s.alEventText(e), saidCol: th.Text, sym: sym, symCol: th.Text, height: alLogRow, saidY: alLogSaidY, line2Y: alLogLine2Y, line2H: 16,
 				parts: []alPart{{e.At.In(zone).Format("15:04:05"), th.Muted}}}
+			if e.StopReason == "" && parseObj(e.Raw).has("price") {
+				// The price it fired at: after a gap it isn't the alert's level, and it is what was traded at.
+				row.parts = append(row.parts, alPart{alNum(e.Price), th.Muted})
+			}
 			if e.StopReason == "" && e.At.After(readAt) && !rs.Hovered {
 				row.fill = th.AccentSoft
 			}

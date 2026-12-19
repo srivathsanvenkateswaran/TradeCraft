@@ -243,6 +243,30 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 	}
 	ops := gtx.Ops
 	lw := f.lineWidth()
+	// The alert's line under the pointer: of those whose rows the pointer is on, the nearest, and of two as
+	// near the one drawn later, which is on top. Only that one shows its label.
+	overOwner, overK := "", -1
+	if c.hovering && c.linesTakePointer() && !s.grab.on {
+		hy, hx := int(c.hover.Y), int(c.hover.X)
+		half, best := f.px(alertBoxH)/2, math.MaxInt
+		for _, owner := range s.owners {
+			for k := range s.lines[owner] {
+				l := &s.lines[owner][k]
+				ps, plot, _, ok := lineScale(f, l.Pane)
+				price := s.linePrice(owner, l)
+				if !l.Alert || !ok || !finite(price) {
+					continue
+				}
+				y := plot.Min.Y + f.px(ps.Y(price))
+				if y < plot.Min.Y || y >= plot.Max.Y || hy < y-half || hy >= y+half || hx < plot.Min.X || hx >= plot.Max.X {
+					continue
+				}
+				if d := max(hy-y, y-hy); d <= best {
+					best, overOwner, overK = d, owner, k
+				}
+			}
+		}
+	}
 	for _, owner := range s.owners {
 		for k := range s.lines[owner] {
 			l := &s.lines[owner][k]
@@ -269,9 +293,7 @@ func (c *Chart) drawPriceLines(gtx layout.Context, f *frame) {
 			var boxCall op.CallOp
 			if l.Alert {
 				d.alert = true
-				half := f.px(alertBoxH) / 2
-				hy, hx := int(c.hover.Y), int(c.hover.X)
-				on := c.hovering && c.linesTakePointer() && !s.grab.on && hy >= y-half && hy < y+half && hx >= plot.Min.X && hx < plot.Max.X
+				on := owner == overOwner && k == overK
 				d.hovered = on || s.grab.on && s.grab.owner == owner && s.grab.id == l.ID
 				if d.hovered && l.Label != "" {
 					m := op.Record(ops)
@@ -495,18 +517,24 @@ func (c *Chart) drawPriceLineTags(gtx layout.Context, f *frame) {
 }
 
 // priceLineAt is the price line under pos, in the chart's local device pixels, as the last frame drew it, and what
-// of it: the last one drawn there, which is on top, and on it the ×, then the box, then the line.
+// of it: a ×, then a box, then a line's band, and of each kind the last one drawn there, which is on top.
 func (c *Chart) priceLineAt(pos f32.Point) (*drawnPriceLine, linePart, bool) {
 	pt := image.Pt(int(math.Floor(float64(pos.X))), int(math.Floor(float64(pos.Y))))
 	s := &c.plines
+	// Every line's × and box come before any line's band: a box that shows is over the lines near it, and a
+	// press on an alert's bin mustn't take the order's line 3 px under it.
 	for i := len(s.drawn) - 1; i >= 0; i-- {
-		d := &s.drawn[i]
-		switch {
-		case pt.In(d.close):
+		if d := &s.drawn[i]; pt.In(d.close) {
 			return d, partClose, true
-		case pt.In(d.box):
+		}
+	}
+	for i := len(s.drawn) - 1; i >= 0; i-- {
+		if d := &s.drawn[i]; pt.In(d.box) {
 			return d, partBox, true
-		case pt.In(d.hit):
+		}
+	}
+	for i := len(s.drawn) - 1; i >= 0; i-- {
+		if d := &s.drawn[i]; pt.In(d.hit) {
 			return d, partLine, true
 		}
 	}

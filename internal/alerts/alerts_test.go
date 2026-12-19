@@ -113,8 +113,12 @@ func TestAlertsCanBeCreatedListedFiredAndDeleted(t *testing.T) {
 	for _, k := range fired[0].Keys() {
 		keys = append(keys, k)
 	}
-	if strings.Join(keys, ",") != "id,alertId,symbol,tf,text,price,barTime,at" {
+	// After the Node app's keys, what the alert was when it fired, for the apps' log.
+	if strings.Join(keys, ",") != "id,alertId,symbol,tf,text,price,barTime,at,conditions,match,indicators" {
 		t.Errorf("event keys %v", keys)
+	}
+	if c := alerts.ConditionsOf(fired[0]); len(c) != 1 || backtest.Prop(c[0], "op") != ">" || backtest.Prop(c[0], "right") != 1.0 {
+		t.Errorf("the event's conditions are %v", c)
 	}
 	if m.ActiveCount() != 0 {
 		t.Error("a 'once' alert turns itself off after firing")
@@ -468,6 +472,20 @@ func TestWebhooks(t *testing.T) {
 	if len(bodies) != 1 || !strings.HasPrefix(bodies[0], `application/json {"text":"Alert: X 1D: close Greater Than 1 (price 159)","content":"Alert: X 1D: close Greater Than 1 (price 159)","alert":{"id":"`) ||
 		!strings.Contains(bodies[0], `"active":false`) || !strings.Contains(bodies[0], `,"event":{"id":"`) || strings.Contains(bodies[0], `"webhook":"sent"`) {
 		t.Errorf("generic body: %v", bodies)
+	}
+	// The webhook's event is as it was: the conditions it fired on are the log's, and the body's alert has them.
+	if i := strings.Index(bodies[0], `,"event":{`); i < 0 || strings.Contains(bodies[0][i:], `"conditions"`) || !ev.Has("conditions") {
+		t.Errorf("the webhook's event has the log's conditions, or the log's entry has none: %v", bodies)
+	}
+	// Clear log empties the log, tells who listens, and leaves the alert's count.
+	cleared := 0
+	stop := m.OnLogCleared(func() { cleared++ })
+	if err := m.ClearLog(); err != nil || cleared != 1 || len(m.History()) != 0 {
+		t.Errorf("ClearLog: %v, told %d times, %d entries left", err, cleared, len(m.History()))
+	}
+	stop()
+	if m.ClearLog(); cleared != 1 {
+		t.Errorf("a listener that stopped was told: %d", cleared)
 	}
 	status = 503
 	b := add(t, m, `{"symbol":"Y","tf":"1D","left":"close","op":">","right":1,"webhook":"`+srv.URL+`"}`)

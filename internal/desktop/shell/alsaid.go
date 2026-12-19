@@ -30,27 +30,47 @@ func alGroupedText(text string) string {
 	return alNum(v)
 }
 
-// alEngineText takes the engine's frame off a log entry's text: "Alert: " before it and " (price 1.5)"
-// after it.
-var alEnginePrice = regexp.MustCompile(` \(price [^()]*\)$`)
+// alEnginePrice is the end the engine puts on a fire's text: " (price 1.5)".
+var alEnginePrice = regexp.MustCompile(`^(.*) \(price ([^()]*)\)$`)
 
-func alEngineText(text string) string {
-	return alEnginePrice.ReplaceAllString(strings.TrimPrefix(text, "Alert: "), "")
+// alEngineText takes the engine's frame off a log entry's text: "Alert: " before it, and after it the
+// " (price 1.5)" of the entry's own price. A message that ends in such words of its owner's keeps them: only
+// the end that says the entry's price is the engine's.
+func alEngineText(e *alertEvent) string {
+	text := strings.TrimPrefix(e.Text, "Alert: ")
+	if m := alEnginePrice.FindStringSubmatch(text); m != nil && parseObj(e.Raw).has("price") {
+		if v, err := strconv.ParseFloat(m[2], 64); err == nil && v == e.Price {
+			return m[1]
+		}
+	}
+	return text
 }
 
 // alPlainNum is a number as the engine writes it.
 var alPlainNum = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 
 // alEventText is what a log entry and a toast say of a fire, in tradingview.com's words (50.2): "BTCUSDT
-// Crossing 46,144.41". It is made of the entry's own text, which the engine wrote when the alert fired, so an
-// entry keeps the level it fired at when the alert is moved or deleted later. The engine's text of an alert
-// without a message is "BINANCE:BTCUSDT 1m: close Crossing 46144.41": the symbol and the interval go, the
-// price is the ticker, and the numbers are written as a row writes them. A message its owner wrote, and what
-// the engine says when it turns an alert off, are as they are.
+// Crossing 46,144.41". It is made of what the entry has of the fire, never of the alert as it is now, so an
+// entry keeps the level it fired at when the alert is moved or deleted later.
+//
+// An entry of an alert without a message has the conditions it fired on (the engine writes them into it), and
+// says them as the alert's row does. An entry from before the engine wrote them has only its text,
+// "BINANCE:BTCUSDT 1m: close Crossing 46144.41": the symbol and the interval go, a condition that starts
+// with the price starts with the ticker, and a number that ends a condition is written as a row writes it.
+// Nothing else of such a text is touched: another symbol's "BINANCE:ETHUSDT close" and a ticker of digits
+// stay as they are. A message its owner wrote, and what the engine says when it turns an alert off, are as
+// they are.
 func (s *Shell) alEventText(e *alertEvent) string {
-	text := alEngineText(e.Text)
+	text := alEngineText(e)
 	if e.StopReason != "" || e.Symbol == "" {
 		return text
+	}
+	if parseObj(e.Raw).has("conditions") {
+		was := readAlert(e.Raw)
+		was.Name, was.Message, was.Watchlist = "", "", ""
+		if said := alertSummary(&was); said != "" {
+			return said
+		}
 	}
 	rest, ok := strings.CutPrefix(text, e.Symbol+" "+e.TF+": ")
 	if !ok {
@@ -60,13 +80,13 @@ func (s *Shell) alEventText(e *alertEvent) string {
 	if strings.Contains(name, ":") {
 		name = ticker(name)
 	}
+	joins := func(w string) bool { return w == "and" || w == "or" }
 	words := strings.Split(rest, " ")
 	for i, w := range words {
 		switch {
-		case w == "close":
+		case w == "close" && (i == 0 || joins(words[i-1])):
 			words[i] = name
-		case i+1 < len(words) && words[i+1] == "bars": // "within 5 bars"
-		case alPlainNum.MatchString(w):
+		case alPlainNum.MatchString(w) && i > 0 && (i+1 == len(words) || joins(words[i+1]) || words[i+1] == "within"):
 			if v, err := strconv.ParseFloat(w, 64); err == nil {
 				words[i] = alNum(v)
 			}

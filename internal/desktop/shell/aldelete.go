@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"fmt"
 	"image"
+	"slices"
 
 	"gioui.org/layout"
 
@@ -9,8 +11,8 @@ import (
 )
 
 // Deleting an alert asks first, as tradingview.com does from a row's bin, the row's menu and the bin of a
-// line's label (measurements 50.2): "Delete this alert?", what goes, Cancel and a red Delete. Emptying the
-// log asks in the same dialog (P: TradingView's wasn't seen).
+// line's label (measurements 50.2): "Delete this alert?", what goes, Cancel and a red Delete. Deleting all
+// inactive alerts and emptying the log ask in the same dialog (P: TradingView's weren't seen).
 
 // alDelete is the dialog and what it asks about.
 type alDelete struct {
@@ -41,6 +43,32 @@ func (s *Shell) alAskDelete(id string) {
 	}
 	s.alAsk("Delete this alert?", `Doing this will permanently delete your "`+alertSummary(&a)+`" alert.`, "Delete",
 		func() { s.removeAlert(id) })
+}
+
+// alAskDeleteInactive asks before every alert that isn't active is deleted, from the row's menu and the
+// Options menu: "Delete all inactive alerts?" with how many go (P: TradingView's question wasn't seen).
+func (s *Shell) alAskDeleteInactive() {
+	n := 0
+	for _, a := range s.alertsOf().list {
+		if !a.Active {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	text := fmt.Sprintf("Doing this will permanently delete your %d inactive alerts.", n)
+	if n == 1 {
+		text = "Doing this will permanently delete your 1 inactive alert."
+	}
+	s.alAsk("Delete all inactive alerts?", text, "Delete", func() {
+		// Those that are inactive when Delete is pressed: one that was restarted meanwhile stays.
+		for _, a := range slices.Clone(s.alertsOf().list) {
+			if !a.Active {
+				s.removeAlert(a.ID)
+			}
+		}
+	})
 }
 
 // alAskClearLog asks before the log is emptied.

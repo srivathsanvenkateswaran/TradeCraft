@@ -23,6 +23,8 @@ type alertsFake struct {
 	fail  error    // what the next Add or Update answers, once
 	subs  map[int]func(json.RawMessage)
 	seq   int
+	// cleared is who listens for the log being emptied.
+	cleared map[int]func()
 }
 
 func (f *alertsFake) List(context.Context) ([]json.RawMessage, error) {
@@ -37,13 +39,37 @@ func (f *alertsFake) Log(context.Context) ([]json.RawMessage, error) {
 	return slices.Clone(f.log), nil
 }
 
-// ClearLog empties the log, as DELETE /api/alerts/log does.
+// ClearLog empties the log, as DELETE /api/alerts/log does, and tells every listener.
 func (f *alertsFake) ClearLog(context.Context) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.log = nil
 	f.calls = append(f.calls, "clear log")
+	told := make([]func(), 0, len(f.cleared))
+	for _, fn := range f.cleared {
+		told = append(told, fn)
+	}
+	f.mu.Unlock()
+	for _, fn := range told {
+		fn()
+	}
 	return nil
+}
+
+// LogCleared has fn called each time the log is emptied.
+func (f *alertsFake) LogCleared(fn func()) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cleared == nil {
+		f.cleared = map[int]func(){}
+	}
+	f.seq++
+	n := f.seq
+	f.cleared[n] = fn
+	return func() {
+		f.mu.Lock()
+		delete(f.cleared, n)
+		f.mu.Unlock()
+	}
 }
 
 func (f *alertsFake) refused() error {

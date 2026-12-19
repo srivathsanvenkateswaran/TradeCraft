@@ -4,6 +4,7 @@ import (
 	"image"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 
@@ -39,11 +40,25 @@ func TestWhatAnAlertSays(t *testing.T) {
 func TestALogEntryKeepsWhatFired(t *testing.T) {
 	ts := alertsPageShell(t, threeAlerts(), "")
 	for _, c := range []struct{ event, want string }{
-		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: BINANCE:BTCUSDT 1m: close Crossing 46144.41 (price 46144.5)"}`, "BTCUSDT Crossing 46,144.41"},
-		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","text":"Alert: BINANCE:BTCUSDT 1h: close Inside Channel 47000 and 49000 (price 48000)"}`, "BTCUSDT Inside Channel 47,000.00 and 49,000.00"},
-		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","text":"Alert: BINANCE:BTCUSDT 1h: close Moving Up 500 within 5 bars (price 48000)"}`, "BTCUSDT Moving Up 500.00 within 5 bars"},
-		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: Take half off at 46000 (price 46001)"}`, "Take half off at 46000"},
+		// Entries from before the engine wrote the conditions into them: only their text is reworded.
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46144.5,"text":"Alert: BINANCE:BTCUSDT 1m: close Crossing 46144.41 (price 46144.5)"}`, "BTCUSDT Crossing 46,144.41"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","price":48000,"text":"Alert: BINANCE:BTCUSDT 1h: close Inside Channel 47000 and 49000 (price 48000)"}`, "BTCUSDT Inside Channel 47,000.00 and 49,000.00"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","price":48000,"text":"Alert: BINANCE:BTCUSDT 1h: close Moving Up 500 within 5 bars (price 48000)"}`, "BTCUSDT Moving Up 500.00 within 5 bars"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","price":48000,"text":"Alert: BINANCE:BTCUSDT 1h: close Greater Than 47000 and close Less Than 49000 (price 48000)"}`, "BTCUSDT Greater Than 47,000.00 and BTCUSDT Less Than 49,000.00"},
+		// Another symbol's price keeps its symbol and its "close", and a ticker of digits isn't a price.
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46000,"text":"Alert: BINANCE:BTCUSDT 1m: close Crossing BINANCE:ETHUSDT close (price 46000)"}`, "BTCUSDT Crossing BINANCE:ETHUSDT close"},
+		{`{"symbol":"TSE:6758","tf":"1D","price":3000,"text":"Alert: TSE:6758 1D: close Crossing 7203 close (price 3000)"}`, "6758 Crossing 7203 close"},
+		{`{"symbol":"TSE:6758","tf":"1D","price":3000,"text":"Alert: TSE:6758 1D: 7203 close Crossing 3000 (price 3000)"}`, "7203 close Crossing 3,000.00"},
+		// A message is its owner's: also one that ends as the engine's texts do.
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46001,"text":"Alert: Take half off at 46000 (price 46001)"}`, "Take half off at 46000"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46001,"text":"Alert: Sell the rest (price 47000) (price 46001)"}`, "Sell the rest (price 47000)"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: Sell the rest (price 47000)"}`, "Sell the rest (price 47000)"},
 		{`{"symbol":"BINANCE:ETHUSDT","tf":"1h","text":"Alert expired","stopReason":"expired"}`, "Alert expired"},
+		// Entries with the conditions they fired on say them as a row does, whatever their text.
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46144.5,"text":"Alert: BINANCE:BTCUSDT 1m: close Crossing 46144.41 (price 46144.5)","conditions":[{"left":"close","op":"crosses","right":46144.41}]}`, "BTCUSDT Crossing 46,144.41"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1m","price":46000,"text":"Alert: BINANCE:BTCUSDT 1m: close Crossing BINANCE:ETHUSDT close (price 46000)","conditions":[{"left":"close","op":"crosses","right":{"symbol":"BINANCE:ETHUSDT"}}]}`, "BTCUSDT Crossing ETHUSDT"},
+		{`{"symbol":"TSE:6758","tf":"1D","price":3000,"text":"Alert: TSE:6758 1D: close Crossing TSE:7203 close (price 3000)","conditions":[{"left":"close","op":"crosses","right":{"symbol":"TSE:7203"}}]}`, "6758 Crossing 7203"},
+		{`{"symbol":"BINANCE:BTCUSDT","tf":"1h","price":48000,"text":"Alert: x (price 48000)","match":"any","conditions":[{"left":"close","op":">","right":49000},{"left":"close","op":"<","right":47000}]}`, "BTCUSDT Greater Than 49,000.00 or BTCUSDT Less Than 47,000.00"},
 	} {
 		e := readEvent([]byte(c.event))
 		if got := ts.alEventText(&e); got != c.want {
@@ -132,6 +147,100 @@ func TestClearLogAsksFirst(t *testing.T) {
 	}
 	if _, ok := ts.w.Find(logEmpty); !ok {
 		t.Errorf("the emptied log shows %q", ts.sideTexts())
+	}
+}
+
+// A log emptied in one window is empty in every window on the same alerts.
+func TestAClearedLogIsClearedEverywhere(t *testing.T) {
+	fa := threeAlerts()
+	ts := alertsPageShell(t, fa, "")
+	other := alertsPageShell(t, fa, "")
+	if len(other.alertsOf().log) != 2 {
+		t.Fatalf("the second window's log has %d entries", len(other.alertsOf().log))
+	}
+	ts.alClearLog()
+	ts.settleAlerts(t)
+	other.settleAlerts(t)
+	other.w.Frame()
+	if n := len(other.alertsOf().log); n != 0 {
+		t.Errorf("after the first window cleared the log the second has %d entries", n)
+	}
+}
+
+// A log entry's second line ends with the price it fired at, which after a gap isn't the alert's level.
+func TestALogEntryShowsTheFirePrice(t *testing.T) {
+	ts := alertsPageShell(t, threeAlerts(), `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"settings":{"utc":true}}`)
+	ts.alertsOf().page.tab = 1
+	ts.w.Frame()
+	if got := ts.sideTexts(); !inOrder(got, []string{"AAPL Crossing Down 150.00", "AAPL", "15:30:00", "149.50", "Alert expired", "ETHUSDT", "08:05:00"}) {
+		t.Fatalf("the log shows %q", got)
+	}
+	// An entry that isn't a fire has no price.
+	if got := ts.sideTexts(); got[len(got)-1] != "08:05:00" {
+		t.Errorf("the expiry's entry ends with %q", got[len(got)-1])
+	}
+}
+
+// Settings that don't say when the log was last read get this shell's start time, so that a second window
+// and the next start count the same fires.
+func TestTheFirstShellWritesWhenTheLogWasRead(t *testing.T) {
+	fa := threeAlerts()
+	ts := alertsPageShell(t, fa, "")
+	if js := alertStateJSON(ts); !strings.Contains(js, `"alerts":{"logReadAt":"2026-01-05T12:00:00Z"}`) {
+		t.Fatalf("the state after the first frames is %s", js)
+	}
+	fa.fire(fireOf("e5", "a1", "BINANCE:BTCUSDT 1m: close Crossing 100 (price 100.5)"))
+	ts.settleAlerts(t)
+	// A window opened an hour later on the same state counts the fire too.
+	later := openShellOn(t, ts.store, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) {
+		c.Alerts = fa
+		c.Now = func() time.Time { return testStart.Add(time.Hour) }
+	})
+	waitForLoad(t, later.Shell, later.w, later.data)
+	later.settleAlerts(t)
+	later.w.Frame()
+	if a, b := ts.alUnread(), later.alUnread(); a != 1 || b != 1 {
+		t.Errorf("the first window counts %d unread and the later one %d, want 1 and 1", a, b)
+	}
+}
+
+// Delete all inactive asks first, from the row's menu and from Options, and says how many go.
+func TestDeleteAllInactiveAsksFirst(t *testing.T) {
+	fa := threeAlerts()
+	ts := alertsPageShell(t, fa, "")
+	p := &ts.alertsOf().page
+	d := &ts.alertsOf().del
+	ts.openAlertRowMenu("a1", ts.regions.side.Min)
+	p.rowMenu.Close(&ts.host) // as a pick closes it
+	p.rowActs[7]()            // Delete all inactive
+	ts.w.Frame()
+	ts.settleAlerts(t)
+	if _, ok := ts.w.Find("Delete all inactive alerts?"); !ok || len(fa.said()) != 0 {
+		t.Fatal("the row menu's Delete all inactive didn't ask, or deleted at once")
+	}
+	if _, ok := ts.w.Find("Doing this will permanently delete your 2 inactive alerts."); !ok {
+		t.Errorf("the dialog doesn't say how many go: %q", toastTexts(ts))
+	}
+	ts.clickButton(t, "Cancel")
+	ts.settleAlerts(t)
+	if calls := fa.said(); len(calls) != 0 || len(ts.alertsOf().list) != 3 {
+		t.Fatalf("Cancel asked %q", calls)
+	}
+	// Options' row asks the same, and Delete deletes the two.
+	ts.buildAlertOptions()
+	for i, it := range p.optMenu.Items {
+		if it.Label == "Delete all inactive" {
+			p.optActs[i]()
+		}
+	}
+	ts.w.Frame()
+	if !d.dialog.IsOpen(&ts.host) {
+		t.Fatal("Options' Delete all inactive asked nothing")
+	}
+	ts.clickButton(t, "Delete")
+	ts.settleAlerts(t)
+	if calls := fa.said(); len(calls) != 2 || len(ts.alertsOf().list) != 1 || ts.alertsOf().list[0].ID != "a1" {
+		t.Fatalf("Delete asked %q and left %d alerts", calls, len(ts.alertsOf().list))
 	}
 }
 
