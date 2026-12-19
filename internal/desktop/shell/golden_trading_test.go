@@ -132,6 +132,56 @@ func init() {
 			ts.w.Frame()
 			ts.w.Frame()
 		}},
+		// The same round trip in the Activity log, in TradingView's sentences, and in Analytics.
+		"trading-activity-log": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			roundTrip(t, ts)
+			ts.openBottom(tradingTab)
+			ts.showTradingTab(trTabActivity)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"trading-analytics": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			roundTrip(t, ts)
+			ft := ts.Shell.cfg.Trading.(*tradingFake)
+			ctx := context.Background()
+			// Two more trades of the chart's symbol, a loss and a win, so that the curve has a shape.
+			last := ts.lastClose()
+			for _, px := range [][2]float64{{last, last * 0.99}, {last * 0.99, last * 1.005}} {
+				ft.price(goldenSymbol, math.Round(px[0]/50)*50)
+				must(t)(ft.Place(ctx, paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Market, Qty: 0.5}))
+				ft.price(goldenSymbol, math.Round(px[1]/50)*50)
+				must(t)(ft.Close(ctx, goldenSymbol, 0))
+			}
+			ts.settleTrading(t)
+			ts.w.Advance(10 * time.Second)
+			ts.openBottom(tradingTab)
+			ts.setBottomHeight(520) // room for the curve under the figures
+			ts.showTradingTab(trTabAnalytics)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		// A stop loss dragged out of the position's line and dropped: its line, the ✓ and the ↶ on the
+		// position's, and the position's form in the ticket.
+		"position-form": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			ft := ts.Shell.cfg.Trading.(*tradingFake)
+			last := ts.lastClose()
+			ft.price(goldenSymbol, last)
+			must(t)(ft.Place(context.Background(), paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Market, Qty: 0.5}))
+			ts.settleTrading(t)
+			ts.w.Advance(alOrderTime + time.Second)
+			ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: positionLineID, Kind: "drop", Part: trKindSL, Price: math.Round(last*0.997/50) * 50})
+			ts.w.Frame()
+			ts.w.Frame()
+			// The pointer on the position's box: the TP tab that is left shows.
+			box, ok := ts.chart.PriceLineBox(orderLinesOwner, positionLineID)
+			if !ok {
+				t.Fatal("the position's line isn't on the chart")
+			}
+			at := ts.cur().rect.Min.Add(box.Min)
+			ts.w.Move(float32(at.X+box.Dx()/2), float32(at.Y+box.Dy()/2))
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
 		"settings-trading": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
 			ts.settleTrading(t)
 			ts.openSettingsOn("trading")

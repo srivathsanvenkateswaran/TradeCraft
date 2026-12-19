@@ -1007,7 +1007,13 @@ func TestRowsOutOfViewCostNothing(t *testing.T) {
 		if got := len(ts.tickers()); got < 20 || got > 30 {
 			t.Fatalf("%d rows are drawn of %d, want those in view", got, n)
 		}
-		return testing.AllocsPerRun(20, ts.w.Frame)
+		// The least of three counts: a garbage collection in the middle of one empties the pools, and the
+		// frames after it allocate to fill them again, which is no cost of the rows.
+		least := testing.AllocsPerRun(20, ts.w.Frame)
+		for range 2 {
+			least = min(least, testing.AllocsPerRun(20, ts.w.Frame))
+		}
+		return least
 	}
 	few, many := allocs(30), allocs(500)
 	if many > few {

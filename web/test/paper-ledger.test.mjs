@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { actionOf, applyFill, balanceHistory, costOf, qtyFor, replayTerms, summary, trades } from "../js/paper.js";
+import { actionOf, activityLog, analytics, applyFill, balanceHistory, costOf, qtyFor, replayTerms, summary, trades } from "../js/paper.js";
 
 // internal/paper writes this file from its own account (TestTheLedgerFileForThePage): TradingView's trades of
 // 2026-12-17 and a short left open. The page reads the same figures from the same account.
@@ -57,6 +57,41 @@ test("an older history, without balance, closed and order ids, reads the same", 
     near(r.after, fx.balanceHistory[i].After, `row ${i} after`);
   });
   trades(old).forEach((r, i) => near(r.net, fx.trades[i].Net, `trade ${i} net`));
+});
+
+test("the Activity log is the engine's, kept or read from the history", () => {
+  assert.deepEqual(activityLog(fx.account), fx.activityLog);
+  assert.ok(fx.activityLog.some((l) => l.text === "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"));
+  const bare = structuredClone(fx.account);
+  delete bare.activity;
+  assert.deepEqual(activityLog(bare), fx.activityLogOld);
+  assert.equal(fx.activityLogOld.length, fx.account.history.length);
+  // A log that was begun later has the history's lines from before it.
+  const late = structuredClone(fx.account);
+  late.activity = late.activity.filter((l) => l.time >= 9000);
+  const mixed = activityLog(late);
+  assert.equal(mixed.length, late.activity.length + fx.account.history.filter((h) => h.time < 9000).length);
+  assert.equal(mixed[late.activity.length].time, 8000);
+});
+
+test("Analytics is the engine's", () => {
+  const a = analytics(fx.account), w = fx.analytics;
+  assert.deepEqual([a.trades, a.profitable, a.hasProfitFactor, a.hasRR, a.waiting], [w.Trades, w.Profitable, w.HasProfitFactor, w.HasRR, w.Waiting]);
+  for (const [k, j] of [["profitablePct", "ProfitablePct"], ["profitFactor", "ProfitFactor"], ["expectancy", "Expectancy"], ["averageRR", "AverageRR"], ["net", "Net"]]) near(a[k], w[j], j);
+  assert.equal(a.curve.length, w.Curve.length);
+  a.curve.forEach((p, i) => {
+    assert.equal(p.time, w.Curve[i].Time);
+    near(p.net, w.Curve[i].Net, `point ${i} net`);
+    near(p.sum, w.Curve[i].Sum, `point ${i} sum`);
+  });
+  // TradingView's four trades of 2026-12-17: two of four won, 14.03 USD in all.
+  assert.equal(a.profitablePct, 50);
+  assert.equal(Math.round(a.net * 100) / 100, 14.03);
+  // Nothing closed, and a trade that waits for a rate.
+  const none = analytics({ initial: 1, balance: 1, positions: {}, orders: [], history: [] });
+  assert.deepEqual([none.trades, none.profitablePct, none.hasProfitFactor, none.curve.length], [0, 0, false, 0]);
+  const waits = analytics(fx.conversion.account);
+  assert.equal(waits.trades + waits.waiting, fx.conversion.trades.length);
 });
 
 test("what an order would take is the engine's", () => {

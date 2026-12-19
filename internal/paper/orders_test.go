@@ -268,4 +268,17 @@ func TestNSEIsOnlyClosed(t *testing.T) {
 	if got := a.Positions["NSE:TCS"].Qty; got != 0 {
 		t.Errorf("a closing order of 3 on 2 held leaves %v", got)
 	}
+	// The history and the Activity log say what became of the rest, and the fill is for what was held.
+	want := "filled 2 of 3: the rest cancelled, " + NonTradable
+	if h := a.History[0]; h.Qty != 2 || h.Cancelled || !strings.HasSuffix(h.Note, want) {
+		t.Errorf("the cut order's fill is %v with the note %q, want it to end %q", h.Qty, h.Note, want)
+	}
+	log := a.ActivityLog()
+	if log[1].Text != "Order "+a.History[0].OrderID+" "+want || !strings.Contains(log[0].Text, "has been executed at price 3700 for 2 units") {
+		t.Errorf("the log says %q and then %q", log[1].Text, log[0].Text)
+	}
+	// One with nothing to close is in the log as cancelled.
+	if _, err := a.PlaceAt(limitAt("NSE:TCS", Sell, 1, 3600), Price{Last: 3100}, 8_000, live); err == nil {
+		t.Fatal("a sell with nothing held was placed")
+	}
 }

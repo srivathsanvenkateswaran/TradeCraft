@@ -339,7 +339,7 @@ func (a *Account) QtyFor(symbol string, px, share float64, mark func(symbol stri
 func (a *Account) Exits(symbol string) (takeProfit, stopLoss *float64) {
 	for i := range a.Orders {
 		o := &a.Orders[i]
-		if o.Symbol != symbol || !known(o) || !isExit(o) || !a.active(o) {
+		if o.Symbol != symbol || !known(o) || !isExit(o) || !a.active(o) || !a.closing(o) {
 			continue
 		}
 		switch {
@@ -373,4 +373,71 @@ func (a *Account) BracketsOf(id string) (takeProfit, stopLoss *float64) {
 func (a *Account) Waiting(id string) bool {
 	i := slices.IndexFunc(a.Orders, func(o Order) bool { return o.odd == nil && o.ID == id })
 	return i >= 0 && known(&a.Orders[i]) && !a.active(&a.Orders[i])
+}
+
+// Analytics is the account panel's Analytics tab (measurements 51): what the Trade history's round trips
+// add up to. Only trades counted in the account's currency are in it; Waiting is how many are left out for
+// want of a rate.
+type Analytics struct {
+	Trades, Profitable int
+	// ProfitablePct is Profitable as a percent of Trades, 0 without trades.
+	ProfitablePct float64
+	// ProfitFactor is what the winning trades made over what the losing ones lost; HasProfitFactor is false
+	// while no trade has lost.
+	ProfitFactor    float64
+	HasProfitFactor bool
+	// Expectancy is what a trade made on average.
+	Expectancy float64
+	// AverageRR is the average win over the average loss; HasRR is false without a win or without a loss.
+	AverageRR float64
+	HasRR     bool
+	// Net is what all of them made, and Curve that sum after each trade, oldest first: the Cumulative PnL.
+	Net     float64
+	Curve   []CurvePoint
+	Waiting int
+}
+
+// CurvePoint is the Cumulative PnL after a trade.
+type CurvePoint struct {
+	Time int64   // when the trade was closed, Unix ms
+	Net  float64 // what it made
+	Sum  float64 // what the trades up to it made
+}
+
+// Analytics is the account's Analytics, from its Trade history.
+func (a *Account) Analytics() Analytics {
+	var out Analytics
+	won, lost := 0.0, 0.0
+	wins, losses := 0, 0
+	rows := a.Trades()
+	for i := len(rows) - 1; i >= 0; i-- {
+		t := rows[i]
+		if !t.Converted {
+			out.Waiting++
+			continue
+		}
+		out.Trades++
+		out.Net += t.Net
+		switch {
+		case t.Net > 0:
+			wins++
+			won += t.Net
+		case t.Net < 0:
+			losses++
+			lost -= t.Net
+		}
+		out.Curve = append(out.Curve, CurvePoint{Time: t.ExitTime, Net: t.Net, Sum: out.Net})
+	}
+	out.Profitable = wins
+	if out.Trades > 0 {
+		out.ProfitablePct = float64(wins) / float64(out.Trades) * 100
+		out.Expectancy = out.Net / float64(out.Trades)
+	}
+	if lost > 0 {
+		out.ProfitFactor, out.HasProfitFactor = won/lost, true
+		if wins > 0 {
+			out.AverageRR, out.HasRR = (won/float64(wins))/(lost/float64(losses)), true
+		}
+	}
+	return out
 }

@@ -102,12 +102,13 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			stopped = o.ID
 			continue
 		}
+		clamped := ""
 		if a.untradable(sym) {
 			// Such a symbol is only closed: an order is filled for no more than what is held, and one with
 			// nothing to close is cancelled, so that two closing orders can't end in a position.
 			held := a.Positions[sym].Qty
 			if held == 0 || (held > 0) == (o.Side == Buy) {
-				a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
+				a.drop(at, func(x *Order) bool { return x.ID == o.ID || x.Parent == o.ID })
 				a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID, OrderID: o.ID,
 					Note: fmt.Sprintf("%s %s cancelled: %s, and there is nothing held to close", o.Side, o.Type, NonTradable)}}, a.History...)
 				if len(a.History) > maxHistory {
@@ -116,12 +117,16 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 				a.changes++
 				continue
 			}
-			o.Qty = math.Min(o.Qty, math.Abs(held))
+			if asked := o.Qty; asked > math.Abs(held) {
+				// It fills for what is held, and the history and the log say what became of the rest.
+				o.Qty = math.Abs(held)
+				clamped = fmt.Sprintf("filled %s of %s: the rest cancelled, %s", plain(o.Qty), plain(asked), NonTradable)
+			}
 		}
 		if pos := a.Positions[sym].Qty; pos != 0 && (pos > 0) == (o.Side == Buy) && !o.IsBracket && a.OldTerms(sym) {
 			// It would add to a position opened on old terms, which can only be closed or reversed: placed
 			// before the upgrade, it is cancelled rather than filled, with the brackets that wait for it.
-			a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
+			a.drop(at, func(x *Order) bool { return x.ID == o.ID || x.Parent == o.ID })
 			a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID, OrderID: o.ID,
 				Note: fmt.Sprintf("%s %s cancelled: it can't add to a position opened before leverage and point values applied: close it first", o.Side, o.Type)}}, a.History...)
 			if len(a.History) > maxHistory {
@@ -130,12 +135,17 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			a.changes++
 			continue
 		}
-		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool {
-			return x.odd == nil && (x.ID == o.ID || o.OCO != "" && x.OCO == o.OCO && known(&x))
-		})
+		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == o.ID })
+		if o.OCO != "" {
+			a.drop(at, func(x *Order) bool { return x.OCO == o.OCO && known(x) })
+		}
 		note := o.Note
 		if note == "" {
 			note = string(o.Type) + " order"
+		}
+		if clamped != "" {
+			note += ": " + clamped
+			a.log(at, "Order %s %s", o.ID, clamped)
 		}
 		out = append(out, a.ordered(a.fill(sym, o.Side, o.Qty, bestPx, kind, note, o.CID, at, f, gap), o.ID))
 	}
@@ -147,7 +157,19 @@ func (a *Account) ordered(e Execution, id string) Execution {
 	if len(a.History) > 0 {
 		a.History[0].OrderID = id
 	}
+	a.log(e.Time, "%s", executedText(e))
 	return e
+}
+
+// drop cancels the working orders that gone picks, and says so in the log.
+func (a *Account) drop(at int64, gone func(*Order) bool) {
+	a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool {
+		if x.odd != nil || !gone(&x) {
+			return false
+		}
+		a.log(at, "Order %s successfully cancelled", x.ID)
+		return true
+	})
 }
 
 // expire cancels symbol's working orders whose Expiry is at or before at (Unix ms), with the brackets that
@@ -160,7 +182,9 @@ func (a *Account) expire(sym string, px float64, at int64) {
 		}
 	}
 	for _, o := range gone {
-		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && (x.ID == o.ID || x.Parent == o.ID) })
+		a.log(at, "Order %s expired: its time in force ended", o.ID)
+		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == o.ID })
+		a.drop(at, func(x *Order) bool { return x.Parent == o.ID })
 		a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: px, Cancelled: true, CID: o.CID, OrderID: o.ID,
 			Note: fmt.Sprintf("%s %s expired: its time in force ended", o.Side, o.Type)}}, a.History...)
 		a.changes++
@@ -364,7 +388,17 @@ func (a *Account) opening(sym string, side Side, qty float64) float64 {
 func (a *Account) newID(at int64) string {
 	base := fmt.Sprintf("o%d", at)
 	id := base
-	for n := 2; a.working(id) || a.working(id+"s") || a.working(id+"t"); n++ {
+	// Neither a working order's id nor one the history has: a market order and a close in the same
+	// millisecond are two orders.
+	taken := func(id string) bool {
+		for _, x := range []string{id, id + "s", id + "t"} {
+			if a.working(x) || slices.ContainsFunc(a.History, func(e Execution) bool { return e.OrderID == x }) {
+				return true
+			}
+		}
+		return false
+	}
+	for n := 2; taken(id); n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	return id
@@ -494,10 +528,17 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 		}
 	}
 	a.seen(o.CID)
+	a.now = at
+	if !o.IsBracket {
+		a.log(at, "%s", placeText(o, children))
+	}
 	if o.Type == Market {
 		ex := []Execution{a.ordered(a.fill(o.Symbol, o.Side, o.Qty, last, kind, o.Note, o.CID, at, f, false), o.ID)}
 		if len(children) > 0 {
 			a.Orders = append(a.Orders, children...)
+			for _, c := range children {
+				a.log(at, "Order %s successfully placed", c.ID)
+			}
 			a.SyncBrackets(o.Symbol)
 		}
 		return ex, nil
@@ -507,6 +548,10 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	}
 	a.Orders = append(a.Orders, o)
 	a.Orders = append(a.Orders, children...)
+	a.log(at, "Order %s successfully placed", o.ID)
+	for _, c := range children {
+		a.log(at, "Order %s successfully placed", c.ID)
+	}
 	if !(last > 0) {
 		return nil, nil
 	}
@@ -544,6 +589,9 @@ func (a *Account) ModifyAt(id string, o Order, at int64) error {
 	if err := check(&m); err != nil {
 		return err
 	}
+	if err := a.bracketsHold(&m); err != nil {
+		return err
+	}
 	if m.Qty > a.Orders[i].Qty && !m.IsBracket {
 		if err := a.refuseOpening(m.Symbol, m.Side, m.Qty); err != nil {
 			return err
@@ -568,15 +616,85 @@ func (a *Account) ModifyAt(id string, o Order, at int64) error {
 		}
 	}
 	a.Orders[i] = m
+	a.log(at, "%s", modifiedText(m, a))
+	a.log(at, "Order %s modification confirmed", m.ID)
+	return nil
+}
+
+// MoveGroupAt moves the working order id to price and the brackets that wait for it by as much, at time at
+// (Unix ms): TradingView's drag of the entire group, with the Shift key held. A stop limit's limit goes with
+// its stop. Each bracket stays as far from its entry as it was, so none changes side.
+func (a *Account) MoveGroupAt(id string, price float64, at int64) error {
+	i := slices.IndexFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == id && known(&x) })
+	if i < 0 {
+		return invalid("there is no working order %q", id)
+	}
+	// Only an entry with brackets that wait for it is a group: a position's own exit is moved by Modify, with
+	// its check against the price.
+	if tp, sl := a.BracketsOf(id); isExit(&a.Orders[i]) || tp == nil && sl == nil {
+		return invalid("the order %q has no take profit or stop loss that waits for it to move with it", id)
+	}
+	cur, ok := level(&a.Orders[i])
+	if !ok || !(price > 0) || math.IsInf(price, 0) {
+		return invalid("a %s order needs a price above 0", a.Orders[i].Type)
+	}
+	moved := func(p float64) float64 { return math.Round((p+price-cur)*1e10) / 1e10 }
+	for j := range a.Orders {
+		if c := &a.Orders[j]; (j == i || c.Parent == id && known(c)) && c.Price != nil && !(moved(*c.Price) > 0) {
+			return invalid("the group can't be moved to %s: its %s would be at or under 0", plain(price), c.Note)
+		}
+	}
+	for j := range a.Orders {
+		c := &a.Orders[j]
+		if j != i && !(c.Parent == id && known(c)) {
+			continue
+		}
+		c.Price = clonePtr(c.Price)
+		if c.Price != nil {
+			*c.Price = moved(*c.Price)
+		}
+		if j == i && c.Type == StopLimit {
+			c.StopPrice = &price
+		}
+	}
+	a.log(at, "%s", modifiedText(a.Orders[i], a))
+	a.log(at, "Order %s modification confirmed", id)
+	return nil
+}
+
+// bracketsHold refuses a change that leaves m, as it would be, with a take profit or a stop loss on the wrong
+// side of an entry that still waits: m's own, when it is an entry with brackets, or the entry m is a bracket
+// of. A position's exits are checked against the price there is (CheckModify), which this has none of.
+func (a *Account) bracketsHold(m *Order) error {
+	for i := range a.Orders {
+		o := &a.Orders[i]
+		if o.odd != nil || !known(o) || o.ID == m.ID {
+			continue
+		}
+		switch {
+		case o.Parent == m.ID && isExit(o) && m.Price != nil && o.Type != StopLimit:
+			if err := bracketSide(m.Side, o.Type == Limit, o.Price, *m.Price); err != nil {
+				return err
+			}
+		case m.Parent == o.ID && isExit(m) && o.Price != nil && m.Type != StopLimit:
+			if err := bracketSide(o.Side, m.Type == Limit, m.Price, *o.Price); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
 // Cancel removes a working order and the brackets that wait for it.
-func (a *Account) Cancel(id string) error {
+func (a *Account) Cancel(id string) error { return a.CancelAt(id, 0) }
+
+// CancelAt is Cancel at time at (Unix ms), which the log's entries have.
+func (a *Account) CancelAt(id string, at int64) error {
 	if !a.working(id) {
 		return invalid("there is no working order %q", id)
 	}
-	a.Orders = slices.DeleteFunc(a.Orders, func(o Order) bool { return o.odd == nil && (o.ID == id || o.Parent == id) })
+	a.drop(at, func(o *Order) bool { return o.ID == id })
+	a.drop(at, func(o *Order) bool { return o.Parent == id })
 	return nil
 }
 
@@ -605,7 +723,10 @@ func (a *Account) CloseAt(symbol string, qty float64, px Price, at int64, f seri
 	if !(last > 0) {
 		return nil, invalid("there is no price for %s to close at", symbol)
 	}
-	return []Execution{a.fill(symbol, side, q, last, kind, "closed", "", at, f, false)}, nil
+	// A close is a market order, as on TradingView: it has an id, and the log says so.
+	id := a.newID(at)
+	a.log(at, "%s", placeText(Order{Symbol: symbol, Side: side, Type: Market, Qty: q}, nil))
+	return []Execution{a.ordered(a.fill(symbol, side, q, last, kind, "closed", "", at, f, false), id)}, nil
 }
 
 // Reverse is ReverseAt with the last price only.
@@ -637,7 +758,9 @@ func (a *Account) ReverseAt(symbol string, px Price, at int64, f series.Freshnes
 	if err := closed.afford(symbol, math.Abs(pos.Qty), last, at, "the reversed position"); err != nil {
 		return nil, err
 	}
-	return []Execution{a.fill(symbol, side, 2*math.Abs(pos.Qty), last, kind, "reversed", "", at, f, false)}, nil
+	id := a.newID(at)
+	a.log(at, "%s", placeText(Order{Symbol: symbol, Side: side, Type: Market, Qty: 2 * math.Abs(pos.Qty)}, nil))
+	return []Execution{a.ordered(a.fill(symbol, side, 2*math.Abs(pos.Qty), last, kind, "reversed", "", at, f, false), id)}, nil
 }
 
 // Marketable is MarketableAt with the last price only.

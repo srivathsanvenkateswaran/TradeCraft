@@ -26,6 +26,13 @@ type LineButton struct {
 	OnHover bool
 }
 
+// LineTab is a ghost tab at a position's box (PriceLine.Tabs).
+type LineTab struct {
+	Kind  string // what a drag of it reports as the event's Part: "tp", "sl"
+	Label string // "TP", "SL"
+	Above bool   // over the box; else under it
+}
+
 // LineGlyph is what a LineButton draws. They are TradeCraft's own strokes.
 type LineGlyph uint8
 
@@ -44,6 +51,13 @@ const (
 	tradeBoxClose  = 18.0 // the × cell (P)
 	lineButtonGap  = 4.0  // between the box and a button, and between buttons (P)
 	maxLineButtons = 4
+	// A ghost tab (measurements 51): as high as the box, 6 from it, its left at the box's left, a grip and the
+	// name inside a grey outline with a point at its right.
+	lineTabGap  = 6.0
+	lineTabPad  = 5.0
+	lineTabTip  = 6.0
+	lineGripW   = 12.0 // the grip's cell in a box, and its room in a tab
+	maxLineTabs = 2
 )
 
 // drawnLineButton is a LineButton as a frame drew it.
@@ -60,6 +74,100 @@ func (d *drawnPriceLine) buttonAt(pt image.Point) string {
 		}
 	}
 	return ""
+}
+
+// tabAt is the Kind of d's tab at pt, "" for none.
+func (d *drawnPriceLine) tabAt(pt image.Point) string {
+	for i := 0; i < d.ntabs; i++ {
+		if pt.In(d.tabs[i].rect) {
+			return d.tabs[i].kind
+		}
+	}
+	return ""
+}
+
+// PriceLineTab is where the tab of kind of the line id of owner was drawn in the last frame, in device pixels
+// at the chart's origin. It is false for a tab that doesn't show.
+func (c *Chart) PriceLineTab(owner, id, kind string) (image.Rectangle, bool) {
+	for i := range c.plines.drawn {
+		if d := &c.plines.drawn[i]; d.owner == owner && d.id == id {
+			for k := 0; k < d.ntabs; k++ {
+				if d.tabs[k].kind == kind {
+					return d.tabs[k].rect, true
+				}
+			}
+		}
+	}
+	return image.Rectangle{}, false
+}
+
+// lineGrip draws TradingView's grip, two columns of three dots, at the middle of r in col.
+func (c *Chart) lineGrip(gtx layout.Context, f *frame, r image.Rectangle, col color.NRGBA) {
+	dot, gap := max(1, f.px(1.5)), f.px(3)
+	x0 := (r.Min.X+r.Max.X)/2 - (gap+dot)/2
+	y0 := (r.Min.Y+r.Max.Y)/2 - (2*gap+dot)/2
+	for i := 0; i < 2; i++ {
+		for k := 0; k < 3; k++ {
+			x, y := x0+i*gap, y0+k*gap
+			paint.FillShape(gtx.Ops, col, clip.Rect(image.Rect(x, y, x+dot, y+dot)).Op())
+		}
+	}
+}
+
+// lineTabs draws l's ghost tabs at d's box while the pointer is at it, and keeps where: on the line's row, or
+// between the tabs over and under the box. A tab that is being dragged doesn't show: the app draws its line.
+func (c *Chart) lineTabs(gtx layout.Context, f *frame, plot image.Rectangle, l *PriceLine, onRow bool, owner string, d *drawnPriceLine) {
+	if len(l.Tabs) == 0 || d.box.Empty() {
+		return
+	}
+	if g := &c.plines.grab; g.on && g.part == partTab && g.moved {
+		return
+	}
+	h, gap := f.tradeBoxRows(), f.px(lineTabGap)
+	hx, hy := int(c.hover.X), int(c.hover.Y)
+	held := c.plines.grab.on && c.plines.grab.part == partTab && c.plines.grab.owner == owner && c.plines.grab.id == l.ID
+	near := c.hovering && c.linesTakePointer() && hx >= d.box.Min.X-f.px(lineButtonGap) && hx < d.box.Max.X &&
+		hy >= d.box.Min.Y-gap-h && hy < d.box.Max.Y+gap+h
+	if !onRow && !near && !held {
+		return
+	}
+	ops := gtx.Ops
+	lw := f.lineWidth()
+	col := c.Theme.Muted
+	for _, t := range l.Tabs {
+		if d.ntabs == maxLineTabs {
+			break
+		}
+		tip := f.px(lineTabTip)
+		w := f.px(lineGripW) + scale.Round(c.axisTextWidth(gtx, f, t.Label)*f.ratio) + f.px(lineTabPad) + tip
+		r := image.Rect(d.box.Min.X, d.box.Max.Y+gap, d.box.Min.X+w, d.box.Max.Y+gap+h)
+		if t.Above {
+			r = image.Rect(d.box.Min.X, d.box.Min.Y-gap-h, d.box.Min.X+w, d.box.Min.Y-gap)
+		}
+		if r.Min.Y < plot.Min.Y || r.Max.Y > plot.Max.Y {
+			continue
+		}
+		// The outline: a box whose right end is a point.
+		shape := func(in int) clip.PathSpec {
+			x0, y0, x1, y1 := float32(r.Min.X+in), float32(r.Min.Y+in), float32(r.Max.X-in), float32(r.Max.Y-in)
+			var p clip.Path
+			p.Begin(ops)
+			p.MoveTo(f32.Pt(x0, y0))
+			p.LineTo(f32.Pt(x1-float32(tip), y0))
+			p.LineTo(f32.Pt(x1, (y0+y1)/2))
+			p.LineTo(f32.Pt(x1-float32(tip), y1))
+			p.LineTo(f32.Pt(x0, y1))
+			p.Close()
+			return p.End()
+		}
+		paint.FillShape(ops, col, clip.Outline{Path: shape(0)}.Op())
+		paint.FillShape(ops, c.Theme.Bg, clip.Outline{Path: shape(lw)}.Op())
+		c.lineGrip(gtx, f, image.Rect(r.Min.X, r.Min.Y, r.Min.X+f.px(lineGripW), r.Max.Y), col)
+		mid := float64(r.Min.Y+r.Max.Y) / 2
+		c.axisText(gtx, t.Label, col, c.Theme.SmallWeight, r.Min.X+f.px(lineGripW), scale.Round(mid+c.inkMiddle(gtx, t.Label, c.Theme.SmallWeight)))
+		d.tabs[d.ntabs] = drawnLineButton{rect: r, kind: t.Kind}
+		d.ntabs++
+	}
 }
 
 // PriceLineButton is where the button of kind of the line id of owner was drawn in the last frame, in device
@@ -98,6 +206,11 @@ func (c *Chart) tradeLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	if l.Close {
 		w += f.px(tradeBoxClose)
 	}
+	grip := 0
+	if l.Grip {
+		grip = f.px(lineGripW)
+		w += grip
+	}
 	h := f.tradeBoxRows()
 	x1 := plot.Max.X - f.px(priceLineBoxRight)
 	switch l.Align {
@@ -109,10 +222,15 @@ func (c *Chart) tradeLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	box = image.Rect(x1-w, y-h/2, x1, y-h/2+h)
 	rad := f.px(tradeBoxRadius)
 	paint.FillShape(ops, col, kept.RRect(clip.UniformRRect(box, rad)))
-	inner := image.Rect(box.Min.X+headW, box.Min.Y+lw, box.Max.X-lw, box.Max.Y-lw)
+	if grip > 0 {
+		// The grip's cell, a shade under the quantity's.
+		c.lineGrip(gtx, f, image.Rect(box.Min.X, box.Min.Y, box.Min.X+grip, box.Max.Y), contrast(col))
+		paint.FillShape(ops, contrast(col), clip.Rect(image.Rect(box.Min.X+grip-lw, box.Min.Y+2*lw, box.Min.X+grip, box.Max.Y-2*lw)).Op())
+	}
+	inner := image.Rect(box.Min.X+grip+headW, box.Min.Y+lw, box.Max.X-lw, box.Max.Y-lw)
 	paint.FillShape(ops, c.Theme.Bg, kept.RRect(clip.RRect{Rect: inner, NE: rad - lw, SE: rad - lw}))
 	mid := float64(box.Min.Y+box.Max.Y) / 2
-	c.axisText(gtx, l.Head, contrast(col), c.Theme.SmallWeight, box.Min.X+pad, scale.Round(mid+c.inkMiddle(gtx, l.Head, c.Theme.SmallWeight)))
+	c.axisText(gtx, l.Head, contrast(col), c.Theme.SmallWeight, box.Min.X+grip+pad, scale.Round(mid+c.inkMiddle(gtx, l.Head, c.Theme.SmallWeight)))
 	text := l.LabelColor
 	if text.A == 0 {
 		text = col

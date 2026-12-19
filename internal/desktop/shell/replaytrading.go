@@ -291,7 +291,11 @@ func (s *Shell) replayOrderSymbol(id string) string {
 // fills at it, as the engine fills one.
 func (s *Shell) replayModify(id string, o paper.Order, done func(refused string)) {
 	s.replayChange(s.replayOrderSymbol(id), done, func(a *paper.Account, last float64, at int64) ([]paper.Execution, error) {
-		if err := a.Modify(id, o); err != nil {
+		// A position's exit moved to a level the price has reached is refused, as the engine refuses it.
+		if err := a.CheckModify(id, o, paper.Price{Last: last}); err != nil {
+			return nil, err
+		}
+		if err := a.ModifyAt(id, o, at); err != nil {
 			return nil, err
 		}
 		return a.Marketable(id, last, at, series.Freshness{}), nil
@@ -301,7 +305,7 @@ func (s *Shell) replayModify(id string, o paper.Order, done func(refused string)
 // replayCancel cancels a working order of the replay account.
 func (s *Shell) replayCancel(id string) {
 	s.replayChange(s.replayOrderSymbol(id), nil, func(a *paper.Account, _ float64, _ int64) ([]paper.Execution, error) {
-		return nil, a.Cancel(id)
+		return nil, a.CancelAt(id, s.rp.sess.At*1000)
 	})
 }
 
@@ -345,6 +349,7 @@ func (s *Shell) layoutReplayTrading(gtx layout.Context) layout.Dimensions {
 		cancel:   func(id string) { s.olAsk(olCancel, "", id, true) },
 		closeNow: func(sym string) { s.replayClose(sym, 0) }, cancelNow: s.replayCancel,
 		modify: func(o paper.Order) { s.openTicketOn(o, true) },
+		edit:   func(sym string) { s.trOpenPosition(sym, true) },
 	}
 	if !s.rp.has {
 		v.notice = replayEnded

@@ -3,6 +3,7 @@ package server_test
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -53,7 +54,9 @@ func TestPaperRoutes(t *testing.T) {
 	if st, b := do("PATCH", "/api/paper/orders/"+id, `{"price":2}`); st != 200 || !strings.Contains(string(b), `"price":2`) {
 		t.Errorf("modify: %d %s", st, b)
 	}
-	if st, b := do("DELETE", "/api/paper/orders/"+id, ""); st != 200 || strings.Contains(string(b), id) {
+	// The order goes; the Activity log still names it, in TradingView's sentence.
+	if st, b := do("DELETE", "/api/paper/orders/"+id, ""); st != 200 || !strings.Contains(string(b), `"orders":[]`) ||
+		!strings.Contains(string(b), `"text":"Order `+id+` successfully cancelled"`) {
 		t.Errorf("cancel: %d %s", st, b)
 	}
 	if st, b := do("DELETE", "/api/paper/orders/none", ""); st != 400 {
@@ -65,6 +68,50 @@ func TestPaperRoutes(t *testing.T) {
 	if st, b := do("POST", "/api/paper/orders", `{"symbol":"US:AAPL","side":"buy","type":"market","qty":2}`); st != 200 || !strings.Contains(string(b), `"US:AAPL":{"qty":2`) {
 		t.Fatalf("market: %d %s", st, b)
 	}
+	// The position's exits, TradingView's modify_position: both set, one moved and the other cancelled, and
+	// a level the price has reached refused. The test's price for every symbol is its source's last close.
+	last := 0.0
+	{
+		var acct struct {
+			History []struct{ Price float64 }
+		}
+		_, b := do("GET", "/api/paper", "")
+		json.Unmarshal(b, &acct)
+		last = acct.History[0].Price
+	}
+	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v,"stopLoss":%v}`, last*2, last/2)); st != 200 ||
+		!strings.Contains(string(b), `"note":"take profit"`) || !strings.Contains(string(b), `"note":"stop loss"`) ||
+		!strings.Contains(string(b), "Modify position for symbol US:AAPL with SL ") {
+		t.Fatalf("exits: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v}`, last*3)); st != 200 ||
+		strings.Contains(string(b), `"note":"stop loss"`) || !strings.Contains(string(b), fmt.Sprintf(`"price":%v`, last*3)) {
+		t.Errorf("exits moved and cancelled: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v}`, last/2)); st != 400 || !strings.Contains(string(b), "take profit must be above") {
+		t.Errorf("a take profit under the price: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/positions/US:MSFT/exits", `{"takeProfit":1}`); st != 400 {
+		t.Errorf("exits of no position: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", `{}`); st != 200 || !strings.Contains(string(b), `"orders":[]`) {
+		t.Errorf("exits taken off: %d %s", st, b)
+	}
+	// A group: the entry and its waiting brackets move by as much.
+	st, b = do("POST", "/api/paper/orders", fmt.Sprintf(`{"symbol":"US:MSFT","side":"buy","type":"limit","price":%v,"qty":1,"takeProfit":%v,"stopLoss":%v}`, 10.0, 12.0, 9.0))
+	var g struct{ Orders []struct{ ID string } }
+	json.Unmarshal(b, &g)
+	if st != 200 || len(g.Orders) != 3 {
+		t.Fatalf("a bracketed limit: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/orders/"+g.Orders[0].ID+"/group", `{"price":8}`); st != 200 || !strings.Contains(string(b), `"price":8,`) ||
+		!strings.Contains(string(b), `"price":10,`) || !strings.Contains(string(b), `"price":7,`) {
+		t.Errorf("group: %d %s", st, b)
+	}
+	if st, b := do("POST", "/api/paper/orders/none/group", `{"price":8}`); st != 400 {
+		t.Errorf("group of none: %d %s", st, b)
+	}
+	do("DELETE", "/api/paper/orders/"+g.Orders[0].ID, "")
 	if st, b := do("POST", "/api/paper/positions/US:AAPL/reverse", ""); st != 200 || !strings.Contains(string(b), `"US:AAPL":{"qty":-2`) {
 		t.Errorf("reverse: %d %s", st, b)
 	}

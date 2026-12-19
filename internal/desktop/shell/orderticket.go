@@ -36,8 +36,9 @@ import (
 // that turns a field into ticks, and "+ Add level". Every figure of money in it is the engine's
 // (paper.Account.CostOf, QtyFor).
 //
-// The ticket never fills anything: its button is one Place, or one Modify for a ticket opened on a working
-// order. Each new order gets a client id once; a Place that times out is sent again with the same id, so
+// The ticket never fills anything: its button is one Place. Opened on a working order it is that order's
+// form, with Confirm and Discard in the button's place, and Confirm is one Modify; trexits.go has the forms,
+// the order's and a position's (measurements 51). Each new order gets a client id once; a Place that times out is sent again with the same id, so
 // the engine makes one order of it, and the button is off until the answer.
 
 // The ticket's lengths in dp (measurements 50.3; the heights of its rows are ours).
@@ -157,6 +158,8 @@ type orderTicket struct {
 	bodyH            int // the fields' height as drawn last, in px
 	sellBtn, buyBtn  kit.Area
 	submit           kit.Area
+	trConfirm        kit.Area // an order's form's Confirm and Discard (trexits.go)
+	trDiscard        kit.Area
 	closeBtn         kit.Button
 
 	cid     string // the client id of the order being entered, made at its first send
@@ -285,6 +288,7 @@ func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, 
 	}
 	tk := &s.tradingOf().ticket
 	tk.init()
+	s.tradingOf().tr.pos.on, s.tradingOf().tr.snap = false, trSnap{} // a ticket that is opened is no form's
 	tk.open, tk.symbol, tk.side, tk.modify, tk.was = true, symbol, side, modify, paper.Order{}
 	tk.cid, tk.cidOf, tk.sending, tk.refused, tk.placed = "", "", false, "", false
 	tk.seq++
@@ -326,11 +330,14 @@ func (s *Shell) openTicketOn(o paper.Order, replay bool) {
 	if o.Price != nil {
 		price = *o.Price
 	}
+	// What the ticket was goes back when the order's form is done with (trexits.go).
+	snap := s.trSnapshot()
 	s.openTicket(o.Symbol, o.Side, o.Type, price, o.ID)
 	tk := &s.tradingOf().ticket
 	if !tk.open {
 		return
 	}
+	s.tradingOf().tr.snap = snap
 	tk.replay, tk.slotID = false, 0
 	if replay {
 		// The chart the action came from when it replays the symbol, else the one that feeds its price.
@@ -369,6 +376,7 @@ func (s *Shell) openTicketWith(symbol string, side paper.Side, entry, target, st
 func (s *Shell) closeTicket() {
 	tk := &s.tradingOf().ticket
 	tk.open, tk.sending, tk.rect = false, false, image.Rectangle{}
+	s.tradingOf().tr.pos.on, s.tradingOf().tr.snap = false, trSnap{}
 	s.cfg.Wake()
 }
 
@@ -709,29 +717,46 @@ func (s *Shell) submitTicket() {
 			tk.cid, tk.cidOf = "", "" // the next order is another one
 			tk.placed = keep
 			if !keep {
-				s.closeTicket()
+				s.trRestore() // the order's form is done with: the ticket is what it was before it
 			}
 		}
 	}
 	tk.sending, tk.refused = true, ""
 	if tk.modify != "" {
-		id, change := tk.modify, paper.Order{}
+		id, replay, change := tk.modify, tk.replay, paper.Order{}
+		// The form's Confirm is the dragged line's ✓: the line shows none until the answer, and then is the
+		// order's again.
+		answered := func(refused string) {
+			s.trModifyAnswered(id, replay, refused)
+			done(false)(refused)
+		}
+		if d := s.tradingOf().ol.drag; d.on && d.group && d.id == id && d.replay == replay {
+			s.trModifySent(id, replay)
+			s.trMoveGroup(id, replay, d.price, answered)
+			return
+		}
 		if o.Qty != tk.was.Qty {
 			change.Qty = o.Qty
 		}
-		if o.Price != nil && (tk.was.Price == nil || *o.Price != *tk.was.Price) {
+		// A price that the field only writes with fewer decimals than the order has isn't a change of it.
+		if o.Price != nil && !s.trSamePrice(tk.symbol, &tk.price, tk.was.Price) {
 			change.Price = o.Price
 		}
-		if o.StopPrice != nil && (tk.was.StopPrice == nil || *o.StopPrice != *tk.was.StopPrice) {
+		if o.StopPrice != nil && !s.trSamePrice(tk.symbol, &tk.stop, tk.was.StopPrice) {
 			change.StopPrice = o.StopPrice
 		}
+		if change.Qty == 0 && change.Price == nil && change.StopPrice == nil {
+			answered("") // nothing was changed: nothing to send
+			return
+		}
+		s.trModifySent(id, replay)
 		if tk.replay {
-			s.replayModify(id, change, done(false))
+			s.replayModify(id, change, answered)
 			return
 		}
 		s.tradingCall(func(ctx context.Context, d TradingData) (paper.Account, error) {
 			return retried(ctx, func(ctx context.Context) (paper.Account, error) { return d.Modify(ctx, id, change) })
-		}, done(false))
+		}, answered)
 		return
 	}
 	// A retry of the same order keeps its id, so the engine makes one order of both; a changed one is another
@@ -819,6 +844,10 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	kit.Fill(gtx, r, 0, th.Bg)
 	left, right := roundedCorners(r, gtx.Constraints.Max.X)
 	roundTopCorners(gtx.Ops, r, dp(chartRadius), th.Page, left, right)
+	if s.tradingOf().tr.pos.on {
+		s.trLayoutPosition(gtx, r) // the position's form has the ticket's room (trexits.go)
+		return
+	}
 
 	// What the widgets were used for. A change of any of them ends "Start creating order".
 	touched := false
@@ -862,6 +891,14 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	for tk.submit.Clicked(gtx) {
 		submit = true
 	}
+	// An order's form has TradingView's Confirm and Discard in the button's place.
+	discard := false
+	for tk.trConfirm.Clicked(gtx) {
+		submit = true
+	}
+	for tk.trDiscard.Clicked(gtx) {
+		discard = true
+	}
 	for _, f := range []*kit.TextField{&tk.qty, &tk.price, &tk.stop, &tk.tp, &tk.sl} {
 		if f.Changed(gtx) {
 			touched = true
@@ -870,8 +907,19 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 			submit = true
 		}
 		if f.Escaped(gtx) {
-			s.closeTicket()
+			if tk.modify != "" {
+				discard = true
+			} else {
+				s.closeTicket()
+			}
 		}
+	}
+	if discard && tk.modify != "" && !tk.sending {
+		s.trDiscardOrder(tk.modify, tk.replay)
+		if tk.open && tk.modify != "" {
+			s.trRestore()
+		}
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if touched {
 		tk.touched()
@@ -895,33 +943,43 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	// The head: the symbol, what the ticket is for when it isn't a new order of the live account, and the
 	// close button.
 	head := dp(ticketHead)
-	sym := th.Measure(gtx, ticker(tk.symbol), kit.Heavy)
-	tkText(gtx, th, pad, (head-sym.Y)/2, ticker(tk.symbol), kit.Heavy, th.Text)
-	sub := ""
-	switch {
-	case tk.modify != "":
-		sub = "order " + tk.modify
-	case tk.replay:
-		sub = replayName
-	}
-	m := op.Record(gtx.Ops)
-	cd := tk.closeBtn.Layout(gtx, th)
-	closeDrawn := m.Stop()
-	at := op.Offset(image.Pt(pad+inner-cd.Size.X, (head-cd.Size.Y)/2)).Push(gtx.Ops)
-	closeDrawn.Add(gtx.Ops)
-	at.Pop()
-	if sub != "" {
-		sg := gtx
-		sg.Constraints = layout.Constraints{Max: image.Pt(max(0, inner-sym.X-dp(8)-cd.Size.X-dp(8)), head)}
-		ss := th.Measure(gtx, sub, kit.Body)
-		at := op.Offset(image.Pt(pad+sym.X+dp(8), (head-ss.Y)/2)).Push(gtx.Ops)
-		th.Label(sg, sub, kit.Body, th.Muted)
+	if tk.modify != "" {
+		// An order's form: "BTCUSDT, order o1" over the order as it works now, "Buy Limit 1 @ 45,791.65".
+		words := ""
+		if o, ok := s.olOrder(tk.modify, tk.replay); ok {
+			words = s.trOrderWords(o)
+		}
+		head = s.trFormHead(gtx, pad, inner, ticker(tk.symbol)+", order "+tk.modify, words) + dp(ticketRow)
+	} else {
+		sym := th.Measure(gtx, ticker(tk.symbol), kit.Heavy)
+		tkText(gtx, th, pad, (head-sym.Y)/2, ticker(tk.symbol), kit.Heavy, th.Text)
+		sub := ""
+		if tk.replay {
+			sub = replayName
+		}
+		m := op.Record(gtx.Ops)
+		cd := tk.closeBtn.Layout(gtx, th)
+		closeDrawn := m.Stop()
+		at := op.Offset(image.Pt(pad+inner-cd.Size.X, (head-cd.Size.Y)/2)).Push(gtx.Ops)
+		closeDrawn.Add(gtx.Ops)
 		at.Pop()
+		if sub != "" {
+			sg := gtx
+			sg.Constraints = layout.Constraints{Max: image.Pt(max(0, inner-sym.X-dp(8)-cd.Size.X-dp(8)), head)}
+			ss := th.Measure(gtx, sub, kit.Body)
+			at := op.Offset(image.Pt(pad+sym.X+dp(8), (head-ss.Y)/2)).Push(gtx.Ops)
+			th.Label(sg, sub, kit.Body, th.Muted)
+			at.Pop()
+		}
 	}
 
-	// The foot stays at the ticket's bottom: the engine's refusal, and the button.
+	// The foot stays at the ticket's bottom: the engine's refusal, and the button, or an order's form's
+	// Confirm and Discard.
 	bottom := r.Dy() - dp(tkFoot)
 	btn := image.Rect(pad, bottom-dp(tkButtonH), pad+inner, bottom)
+	if tk.modify != "" {
+		btn.Min.Y = bottom - 2*dp(40) - dp(8)
+	}
 	bottom = btn.Min.Y - dp(ticketRow)
 	line := tk.refused
 	if line == "" && s.fuTicketNonTradable() {
@@ -939,7 +997,11 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		at.Pop()
 		bottom -= dp(8)
 	}
-	s.layoutTicketButton(gtx, btn)
+	if tk.modify != "" {
+		s.trFormButtons(gtx, pad, inner, btn.Min.Y, &tk.trConfirm, &tk.trDiscard, tk.sending)
+	} else {
+		s.layoutTicketButton(gtx, btn)
+	}
 
 	// The fields scroll between the two when the window is too low for them.
 	if bottom > head {
@@ -1116,7 +1178,7 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	case cost.Value > 0:
 		beside = money(cost.Margin)
 	}
-	field(labelQty, beside, &tk.qty)
+	field(trUnitsLabel(tk.symbol), beside, &tk.qty)
 	y -= dp(ticketRow) - dp(8)
 
 	// The slider: the order's margin as a part of the available funds, with a stop at each quarter.
