@@ -56,3 +56,12 @@ test("a replay order that adds to an old position is cancelled when reached", as
   assert.match(a.history[0].note, /close it first/);
   assert.equal(a.positions["CME:MES1!"].qty, 2);
 });
+
+// TradingView's paper account refuses NSE symbols, as internal/paper's Tradable does.
+test("NSE symbols are not tradable on the live paper account", async () => {
+  const { tradable, NON_TRADABLE } = await import("../js/paper.js");
+  assert.equal(NON_TRADABLE, "Non-tradable symbol");
+  assert.equal(tradable("NSE:RELIANCE"), false);
+  assert.equal(tradable("NASDAQ:AAPL"), true);
+  assert.equal(tradable("BSE:RELIANCE"), true);
+});

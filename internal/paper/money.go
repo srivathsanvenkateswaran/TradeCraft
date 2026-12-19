@@ -131,6 +131,16 @@ var yahooSuffixes = map[string]string{
 	".TW": "TWD",
 }
 
+// NonTradable is what TradingView's paper account says of a symbol it doesn't trade (NSE:RELIANCE: measurements
+// 50.1).
+const NonTradable = "Non-tradable symbol"
+
+// Tradable is whether TradingView's paper account trades symbol: NSE's symbols it shows only with delayed data.
+func Tradable(symbol string) bool {
+	ex, _, _ := strings.Cut(symbol, ":")
+	return ex != "NSE"
+}
+
 // TermsOf is symbol's terms on TradingView's paper account, from its id alone: the currency its prices are in
 // (Unknown when the id doesn't say) and its market's leverage.
 func TermsOf(symbol string) Terms {

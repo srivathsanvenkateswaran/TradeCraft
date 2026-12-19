@@ -15,7 +15,7 @@ import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { addSymbol, listSymbols, moveSymbol, shownLists } from "./watchlist.js";
-import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
+import { addsToOld, applyFill, balanceHistory, cancelIfAddsToOld, dropOrders, dropPrice, exactQty, knownOrders, NON_TRADABLE, tradable, partialQty, pointValue, POSITION_LINE, qtyText, summary, syncBrackets, termsOf, toBalance, tradeLines, trades } from "./paper.js";
 import { drawTradeLines } from "./tradelines.js";
 import { placeOrder } from "./paperclient.js";
 import { TRIGGER_LABEL, createBody, toggleBody } from "./alertsbody.js";
@@ -1525,6 +1525,7 @@ export function initPanels(app) {
       // Amount is in the account's dollars: a contract's point value and its currency's rate count. The
       // replay account counts in the symbol's own money.
       const t = termsOf(sym);
+      if (!replayPane() && !tradable(sym) && !livePaper().positions?.[sym]?.qty) return app.toast(`${NON_TRADABLE}: ${ticker(sym)}`, "err");
       if (t.pointValue === -1) return app.toast(`The contract multiplier of ${ticker(sym)} isn't known, so it can't be traded.`, "err");
       const rate = replayPane() ? 1 : ccyRate(livePaper(), t.currency === "?" ? "" : t.currency);
       if (!rate) return app.toast(`There is no ${t.currency} to USD rate yet: try again in a moment.`, "err");

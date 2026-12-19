@@ -92,6 +92,11 @@ export function termsOf(symbol) {
   return { currency: "?", leverage: 1, pointValue: 0 };
 }
 
+// NON_TRADABLE is what TradingView's paper account says of a symbol it doesn't trade; tradable is
+// internal/paper's Tradable: NSE's symbols have delayed data only there.
+export const NON_TRADABLE = "Non-tradable symbol";
+export const tradable = (symbol) => symbol.split(":")[0] !== "NSE";
+
 // pointValue is a position's or terms' multiplier: 1 where it has none.
 export const pointValue = (x) => (x?.pointValue > 0 ? x.pointValue : 1);
 

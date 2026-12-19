@@ -1,6 +1,8 @@
 package paper
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -142,5 +144,28 @@ func TestALiveLimitFillsAtTheBetterPrice(t *testing.T) {
 	ex = a.OnForming(btc, prev, series.Candle{Time: 60, Open: 45775, High: 45780, Low: 45760, Close: 45771.5}, 63000, live)
 	if len(ex) != 1 || ex[0].Price != 45771.5 {
 		t.Fatalf("a close through a sell limit: %+v", ex)
+	}
+}
+
+// TradingView's paper account refuses NSE symbols ("Non-tradable symbol"): an order that opens one is refused,
+// one that only closes a position already held is not.
+func TestNSEIsNonTradable(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	a.SetRate("INR", Rate{Rate: 0.012, Time: 1_000})
+	_, err := a.PlaceAt(market("NSE:RELIANCE", Buy, 1), Price{Last: 1400}, 1_000, live)
+	if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), NonTradable) {
+		t.Fatalf("a buy of NSE:RELIANCE: %v, want %q", err, NonTradable)
+	}
+	if len(a.Positions) != 0 {
+		t.Errorf("positions after the refusal: %v", a.Positions)
+	}
+	if Tradable("NSE:RELIANCE") || !Tradable("NASDAQ:AAPL") || !Tradable("BSE:RELIANCE") {
+		t.Errorf("Tradable: NSE %v, NASDAQ %v, BSE %v", Tradable("NSE:RELIANCE"), Tradable("NASDAQ:AAPL"), Tradable("BSE:RELIANCE"))
+	}
+	// A position held from before is still closed.
+	a.Positions["NSE:TCS"] = Position{Qty: 2, Avg: 3000, Currency: "INR", Leverage: 1}
+	if _, err := a.PlaceAt(market("NSE:TCS", Sell, 2), Price{Last: 3100}, 2_000, live); err != nil {
+		t.Errorf("closing a held NSE position: %v", err)
 	}
 }

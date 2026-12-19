@@ -433,6 +433,9 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	if err := check(&o); err != nil {
 		return nil, err
 	}
+	if !Tradable(o.Symbol) && a.opening(o.Symbol, o.Side, o.Qty) > 0 {
+		return nil, fmt.Errorf("%w: %s: %s", ErrRejected, NonTradable, o.Symbol) // closing what is held is still allowed
+	}
 	switch {
 	case o.Type == Market || o.IsBracket:
 		o.Expiry = 0 // only an order that waits has a time in force
