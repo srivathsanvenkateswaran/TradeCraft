@@ -135,25 +135,198 @@ test("orders this page doesn't know aren't drawn, and the live account isn't fil
   assert.deepEqual(app.state.paper, account(), "the server fills the live account, not the page");
 });
 
-test("closing a position and cancelling an order go to the server", async () => {
+// asking gives app a modal as app.js's is: one card that every dialog shares (#modalCard), whose content
+// each dialog replaces and which closing doesn't clear of what a dialog put on the card itself. It returns
+// the dialogs it opened, each with its own elements by selector; cards.shared is the card.
+function asking(app) {
+  const cards = [];
+  let els = {};
+  const find = (own) => (sel) => (own[sel] ||= { classList: { add() {}, remove() {}, toggle() {} }, focus() {}, select() {}, checked: false, value: "", textContent: "" });
+  cards.shared = { querySelector: (sel) => find(els)(sel) };
+  app.modal = (title, body) => {
+    els = {};
+    cards.push({ title, body, querySelector: find(els) });
+    return cards.shared;
+  };
+  app.closeModal = () => {};
+  return cards;
+}
+const clickIn = (el) => (data) => el("#bottomBody").onclick({ target: { closest: (sel) => (sel === `[data-${Object.keys(data)[0]}]` ? { dataset: data } : null) } });
+
+// Close position, Reverse position and Cancel order ask first (measurements 50.3): Discard sends nothing,
+// Confirm one request, and Partial close the quantity in its field.
+test("closing, reversing and cancelling ask first and go to the server on Confirm", async () => {
   const was = globalThis.fetch;
   const asked = [];
   const answer = { ...account(), orders: later(), positions: {} };
-  globalThis.fetch = async (url, init) => (asked.push(`${init?.method} ${url}`), new Response(JSON.stringify(answer)));
+  globalThis.fetch = async (url, init) => (String(url).startsWith("/api/paper/") && asked.push(`${init?.method} ${url} ${init?.body ?? ""}`.trim()), new Response(JSON.stringify(answer)));
   const app = bareApp({ paper: account() });
+  const cards = asking(app);
   try {
     await drawn(app, (p, el) => {
       p.showBottom("paper");
-      const click = (data) => el("#bottomBody").onclick({ target: { closest: (sel) => (sel === `[data-${Object.keys(data)[0]}]` ? { dataset: data } : null) } });
+      const click = clickIn(el);
       click({ cancel: "k2" });
+      assert.equal(cards[0].title, "Cancel order");
+      assert.match(cards[0].body, /Sell Limit 1 @ 9/);
+      cards[0].querySelector("#taDiscard").onclick();
       click({ close: "X" });
+      assert.equal(cards[1].title, "Close position");
+      assert.match(cards[1].body, /Short 1 @ 1[\s\S]*Partial close/);
+      assert.deepEqual(asked, [], "nothing is sent before Confirm");
+      // A quantity that is no part of the position sends nothing.
+      cards[1].querySelector("#taPartial").checked = true;
+      cards[1].querySelector("#taQty").value = "1.5";
+      cards[1].querySelector("#taConfirm").onclick();
+      assert.match(cards[1].querySelector("#taErr").textContent, /above 0 and up to 1/);
+      assert.deepEqual(asked, []);
+      cards[1].querySelector("#taQty").value = "0.25";
+      cards[1].querySelector("#taConfirm").onclick();
+      click({ reverse: "X" });
+      assert.equal(cards[2].title, "Reverse position");
+      assert.match(cards[2].body, /Reverse X position\?[\s\S]*One market order to buy 2\./);
+      cards[2].querySelector("#taConfirm").onclick();
+      click({ cancel: "k2" });
+      cards[3].querySelector("#taConfirm").onclick();
     });
   } finally {
     globalThis.fetch = was;
   }
-  assert.ok(asked.includes("DELETE /api/paper/orders/k2"), asked.join(", "));
-  assert.ok(asked.includes("POST /api/paper/positions/X/close"), asked.join(", "));
+  assert.deepEqual(asked, ['POST /api/paper/positions/X/close {"qty":0.25}', "POST /api/paper/positions/X/reverse {}", "DELETE /api/paper/orders/k2"]);
   assert.deepEqual(app.state.paper, answer, "the page shows the account the server answered");
+});
+
+// A dialog that was answered sends nothing later. The card is every dialog's, so a key handler left on it
+// would confirm a discarded Reverse when Enter is pressed in the next dialog (the symbol search, say).
+test("a discarded dialog leaves nothing behind on the shared card", async () => {
+  const was = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => (String(url).startsWith("/api/paper/") && asked.push(`${init?.method} ${url}`), new Response(JSON.stringify(account())));
+  const app = bareApp({ paper: account() });
+  const cards = asking(app);
+  const enter = { key: "Enter", preventDefault() {}, target: {} };
+  try {
+    await drawn(app, (p, el) => {
+      p.showBottom("paper");
+      for (const data of [{ reverse: "X" }, { cancel: "k2" }, { close: "X" }]) {
+        clickIn(el)(data);
+        const d = cards.at(-1);
+        assert.equal(cards.shared.onkeydown, undefined, "nothing listens on the card");
+        d.querySelector("#taDiscard").onclick();
+        app.modal("Symbol search", "<input>"); // the next dialog, on the same card
+        cards.shared.onkeydown?.(enter);
+        // Nor do the discarded dialog's own controls, if an event still reaches them.
+        d.querySelector("#taConfirm").onclick();
+        d.querySelector("#taQty").onkeydown?.(enter);
+      }
+      // Enter in the quantity field confirms, once.
+      clickIn(el)({ close: "X" });
+      const d = cards.at(-1);
+      assert.deepEqual(asked, []);
+      d.querySelector("#taQty").onkeydown(enter);
+      d.querySelector("#taQty").onkeydown(enter);
+      d.querySelector("#taConfirm").onclick();
+    });
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.deepEqual(asked, ["POST /api/paper/positions/X/close"]);
+});
+
+// The dialog names a quantity: a position that is another size at Confirm isn't touched.
+test("a position that changed size under its dialog isn't closed or reversed", async () => {
+  const was = globalThis.fetch;
+  const asked = [], said = [];
+  globalThis.fetch = async (url, init) => (String(url).startsWith("/api/paper/") && asked.push(`${init?.method} ${url}`), new Response(JSON.stringify(account())));
+  const app = bareApp({ paper: account() });
+  app.toast = (text) => said.push(text);
+  const cards = asking(app);
+  try {
+    await drawn(app, (p, el) => {
+      p.showBottom("paper");
+      for (const data of [{ close: "X" }, { reverse: "X" }]) {
+        app.state.paper.positions.X = { qty: -1, avg: 1 };
+        clickIn(el)(data);
+        app.state.paper.positions.X = { qty: -3, avg: 1 }; // a fill added to the short
+        cards.at(-1).querySelector("#taConfirm").onclick();
+      }
+    });
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.deepEqual(asked, []);
+  assert.deepEqual(said, ["The position in X changed: nothing was sent.", "The position in X changed: nothing was sent."]);
+});
+
+// The Partial close field starts with every decimal the position has, and the whole of it, also written
+// rounded as the dialog names it, closes all and leaves no dust.
+test("a partial close of a quantity with many decimals", async () => {
+  const was = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => (String(url).startsWith("/api/paper/") && asked.push(`${init?.method} ${url} ${init?.body ?? ""}`.trim()), new Response(JSON.stringify(account())));
+  const app = bareApp({ paper: { ...account(), positions: { X: { qty: 0.02666666666666667, avg: 1 } } } });
+  const cards = asking(app);
+  try {
+    await drawn(app, (p, el) => {
+      p.showBottom("paper");
+      for (const typed of [null, "0.0267", "0.01"]) {
+        clickIn(el)({ close: "X" });
+        const d = cards.at(-1);
+        assert.match(d.body, /value="0\.02666666666666667"/);
+        d.querySelector("#taPartial").checked = true;
+        d.querySelector("#taQty").value = typed ?? "0.02666666666666667";
+        d.querySelector("#taConfirm").onclick();
+      }
+    });
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.deepEqual(asked, ['POST /api/paper/positions/X/close {"qty":0}', 'POST /api/paper/positions/X/close {"qty":0}', 'POST /api/paper/positions/X/close {"qty":0.01}']);
+});
+
+// With One-click trading nothing asks.
+test("with One-click trading a close and a cancel go to the server at once", async () => {
+  const was = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => (String(url).startsWith("/api/paper/") && asked.push(`${init?.method} ${url}`), new Response(JSON.stringify(account())));
+  const app = bareApp({ paper: account(), settings: { trading: { oneClick: true } } });
+  const cards = asking(app);
+  try {
+    await drawn(app, (p, el) => {
+      p.showBottom("paper");
+      clickIn(el)({ cancel: "k2" });
+      clickIn(el)({ close: "X" });
+    });
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert.deepEqual(asked, ["DELETE /api/paper/orders/k2", "POST /api/paper/positions/X/close"]);
+  assert.equal(cards.length, 0);
+});
+
+// The replay account's are made by the page: a part closed leaves the rest, and a cancelled entry takes its
+// brackets.
+test("the replay account's close and cancel ask too", async () => {
+  const app = bareApp({ replayPaper: { initial: 1000, balance: 1000, feePct: 0, positions: { X: { qty: 2, avg: 4 } }, history: [],
+    orders: [{ id: "e", symbol: "X", side: "buy", type: "limit", price: 3, qty: 1 }, { id: "t", symbol: "X", side: "sell", type: "limit", price: 6, qty: 1, bracket: true, parent: "e", note: "take profit" }] } });
+  const pane = { cfg: { symbol: "X" }, replay: { index: 0 }, bars: [{ time: 1, open: 5, high: 5, low: 5, close: 5 }], shown: [] };
+  app.active = pane;
+  const cards = asking(app);
+  await drawn(app, (p, el) => {
+    p.showBottom("paper");
+    clickIn(el)({ close: "X" });
+    cards[0].querySelector("#taPartial").checked = true;
+    cards[0].querySelector("#taQty").value = "0.5";
+    cards[0].querySelector("#taConfirm").onclick();
+    clickIn(el)({ cancel: "e" });
+    assert.match(cards[1].body, /Its take profit and stop loss are cancelled with it\./);
+    cards[1].querySelector("#taConfirm").onclick();
+  });
+  const a = app.state.replayPaper;
+  assert.deepEqual(a.positions.X, { qty: 1.5, avg: 4 });
+  assert.equal(a.balance, 1000.5);
+  assert.deepEqual(a.history.map((h) => [h.side, h.qty, h.price, h.time]), [["sell", 0.5, 5, 1000]]);
+  assert.deepEqual(a.orders, []);
 });
 
 test("the replay's account keeps them too", async () => {

@@ -109,7 +109,7 @@ func TestEachRowActs(t *testing.T) {
 			t.Fatal("a position's row has no reverse button")
 		}
 		ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
-		ts.settleTrading(t)
+		ts.olPress(t, olConfirmLabel)
 		if calls := ft.said(); len(calls) != 1 || calls[0] != "reverse "+btc {
 			t.Fatalf("the button asked %q", calls)
 		}
@@ -121,12 +121,25 @@ func TestEachRowActs(t *testing.T) {
 	})
 	t.Run("Trading controls", func(t *testing.T) {
 		ts, _, _ := tradeSettingsShell(t)
-		if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); !l.Close || !l.CloseOnHover {
-			t.Errorf("at the start the position's × is %v, on hover only %v", l.Close, l.CloseOnHover)
+		// The position's × and ⇅ are round buttons beside its box, and an order's × is in its box.
+		lines := ts.orderLines(ts.cur())
+		if l := lineByID(t, lines, positionLineID); len(l.Buttons) != 2 || !l.Buttons[0].OnHover || !l.Buttons[1].OnHover {
+			t.Errorf("at the start the position's buttons are %+v, want both on hover only", l.Buttons)
+		}
+		for _, l := range lines {
+			if l.ID != positionLineID && (!l.Close || !l.CloseOnHover) {
+				t.Errorf("at the start the × of %s is %v, on hover only %v", l.ID, l.Close, l.CloseOnHover)
+			}
 		}
 		set(ts, `{"controls":"always"}`)
-		if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); !l.Close || l.CloseOnHover {
-			t.Errorf("always visible, the position's × is %v, on hover only %v", l.Close, l.CloseOnHover)
+		lines = ts.orderLines(ts.cur())
+		if l := lineByID(t, lines, positionLineID); len(l.Buttons) != 2 || l.Buttons[0].OnHover || l.Buttons[1].OnHover {
+			t.Errorf("always visible, the position's buttons are %+v", l.Buttons)
+		}
+		for _, l := range lines {
+			if l.ID != positionLineID && (!l.Close || l.CloseOnHover) {
+				t.Errorf("always visible, the × of %s is %v, on hover only %v", l.ID, l.Close, l.CloseOnHover)
+			}
 		}
 	})
 	t.Run("Project order for market orders", func(t *testing.T) {
@@ -134,7 +147,7 @@ func TestEachRowActs(t *testing.T) {
 		ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
 		ts.w.Frame()
 		l := lineByID(t, ts.orderLines(ts.cur()), projectLineID)
-		if l.Price != ts.lastClose() || l.Draggable || l.Close || l.Label != "Buy 1 Market" || len(l.Dash) == 0 {
+		if l.Price != ts.lastClose() || l.Draggable || l.Close || l.Head != "1" || l.Label != "Buy market" || len(l.Dash) == 0 {
 			t.Errorf("the projected order's line is %+v", l)
 		}
 		set(ts, `{"project":false}`)
@@ -147,24 +160,24 @@ func TestEachRowActs(t *testing.T) {
 		last := ts.lastClose()
 		set(ts, `{"pnlPositions":"percent","pnlBrackets":"ticks"}`)
 		lines := ts.orderLines(ts.cur())
-		if l := lineByID(t, lines, positionLineID); l.Label != "Long 2  "+pct(last/100-1) {
+		if l := lineByID(t, lines, positionLineID); l.Head != "2" || l.Label != pct(last/100-1) {
 			t.Errorf("in percent the position is labelled %q", l.Label)
 		}
 		// A tick is the last decimal of the chart's prices.
-		wantTicks := fmt.Sprintf("TP 2  +%.0f ticks", 20*math.Pow(10, float64(ts.chart.Decimals())))
+		wantTicks := fmt.Sprintf("+%.0f ticks", 20*math.Pow(10, float64(ts.chart.Decimals())))
 		for _, l := range lines {
-			if strings.HasPrefix(l.Label, "TP 2") && l.Label != wantTicks {
+			if l.Color == olTakeProfit && l.Label != wantTicks {
 				t.Errorf("in ticks the take profit is labelled %q", l.Label)
 			}
 		}
 		set(ts, `{"pnlPositionsOn":false,"pnlBracketsOn":false}`)
 		for _, l := range ts.orderLines(ts.cur()) {
-			if l.Label != "Long 2" && l.Label != "TP 2" && l.Label != "SL 2" && l.Label != "Buy 1 Limit" {
+			if l.Label != "Long" && l.Label != "TP" && l.Label != "SL" && l.Label != "Buy limit" {
 				t.Errorf("without P&L a line is labelled %q", l.Label)
 			}
 		}
 		set(ts, `{"pnlPositionsOn":true,"pnlBracketsOn":true,"pnl":false}`)
-		if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); l.Label != "Long 2" {
+		if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); l.Label != "Long" {
 			t.Errorf("with Profit and loss value off the position is labelled %q", l.Label)
 		}
 	})
