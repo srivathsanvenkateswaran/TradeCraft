@@ -6,7 +6,6 @@ import (
 	"image"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/backtest"
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/series"
@@ -82,8 +80,8 @@ func texts(ts *testShell) string {
 	return b.String()
 }
 
-// Adding a strategy from the Indicators dialog opens the bottom panel on the Strategy Tester, with
-// TradingView's tabs and ours.
+// Adding a strategy from the Indicators dialog opens the bottom panel on the Strategy Tester, on its report's
+// page, with the head's switch for the list of trades and the quant checks.
 func TestTheTesterOpensWithAStrategy(t *testing.T) {
 	ts := openStrategyPicker(t)
 	if ts.bottomOpen() != "" {
@@ -99,17 +97,20 @@ func TestTheTesterOpensWithAStrategy(t *testing.T) {
 	if _, ok := ts.w.FindButton("Strategy Tester"); !ok {
 		t.Error("the strip has no Strategy Tester tab")
 	}
-	want := []string{"Metrics", "Performance analysis", "Trades analysis", "List of trades", "Quant checks"}
-	if !slices.Equal(testerTabs, want) {
-		t.Errorf("the report's tabs are %q, want %q", testerTabs, want)
+	want := []string{"Report", "List of trades", "Quant checks"}
+	if !slices.Equal(testerViews, want) {
+		t.Errorf("the switch has %q, want %q", testerViews, want)
 	}
 	x := 0
 	for _, name := range want {
 		r, ok := ts.w.FindButton(name)
 		if !ok || !r.In(ts.regions.panel) || r.Min.X <= x {
-			t.Fatalf("the tab %q is at %v (found %v), after x %d in the panel %v", name, r, ok, x, ts.regions.panel)
+			t.Fatalf("the choice %q is at %v (found %v), after x %d in the panel %v", name, r, ok, x, ts.regions.panel)
 		}
 		x = r.Min.X
+	}
+	if ts.tester.view != viewReport {
+		t.Errorf("the tester opened on view %d", ts.tester.view)
 	}
 }
 
@@ -187,7 +188,7 @@ func statsFixture() *strategyRun {
 	}
 	return &strategyRun{Name: "Fixture", Symbol: "A:ONE", Tf: "1h", Bars: bars, Strategy: backtest.NewObject(),
 		Result: &backtest.Result{Trades: trades, Stats: &backtest.Stats{
-			NetProfit: f(127), NetProfitPct: f(1.27), BuyHoldPct: f(19), CagrPct: f(-3.5), TotalTrades: 4, WinRatePct: f(75),
+			NetProfit: f(127), NetProfitPct: f(1.27), TotalPnL: f(127), TotalPnLPct: f(1.27), BuyHoldPct: f(19), CagrPct: f(-3.5), TotalTrades: 4, WinRatePct: f(75),
 			ProfitFactor: f(3.31), MaxDrawdownPct: f(0.55), AvgTradePct: f(3.26), AvgWinPct: f(6.01), AvgLossPct: f(-5),
 			LargestWin: f(100), LargestLoss: f(-55), Sharpe: f(1.42), Sortino: jsonx.F(math.NaN()), ExposurePct: f(55),
 			FeesAndSlippage: "0.1% fee + 0.05% slippage per side", Fills: "next bar's open"}}}
@@ -202,110 +203,114 @@ func rowsByLabel(rows []reportRow) map[string]reportRow {
 	return out
 }
 
-// The Metrics tab has the report's key numbers, each as today's browser tester writes it from the engine's
-// stats: a sign and a per cent for a return, a dash for a number there isn't.
-func TestTheMetrics(t *testing.T) {
-	got := metricTiles(statsFixture())
-	var labels []string
-	vals := map[string]metricTile{}
-	for _, m := range got {
-		labels = append(labels, m.Label)
-		vals[m.Label] = m
+// The report's cards: the total P&L with its per cent, the drawdown, the win rate with its count, and the
+// profit factor.
+func TestTheCards(t *testing.T) {
+	got := summaryCards(statsFixture())
+	want := []summaryCard{
+		{Label: "Total P&L", Value: "+127.00", Sub: "+1.27%", Tone: toneUp},
+		{Label: "Max drawdown", Value: "-0.55%", Tone: toneDown},
+		{Label: "Win rate", Value: "75%", Sub: "3 of 4"},
+		{Label: "Profit factor", Value: "3.31"},
 	}
-	want := []string{"Net profit", "Max drawdown", "Total trades", "Percent profitable", "Profit factor", "Sharpe ratio", "Sortino ratio", "Buy & hold return", "CAGR", "Avg trade", "Time in market"}
-	if !slices.Equal(labels, want) {
-		t.Fatalf("the metrics are %q, want %q", labels, want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the cards are\n%+v\nwant\n%+v", got, want)
 	}
-	for label, value := range map[string]string{
-		"Net profit": "+1.27%", "Max drawdown": "-0.55%", "Total trades": "4", "Percent profitable": "75%", "Profit factor": "3.31",
-		"Sharpe ratio": "1.42", "Sortino ratio": "—", "Buy & hold return": "+19%", "CAGR": "-3.5%", "Avg trade": "+3.26%", "Time in market": "55%",
-	} {
-		if vals[label].Value != value {
-			t.Errorf("%s is %q, want %q", label, vals[label].Value, value)
-		}
-	}
-	if vals["Net profit"].Sub != "+127.00" || vals["Net profit"].Tone != toneUp || vals["Max drawdown"].Tone != toneDown || vals["CAGR"].Tone != toneDown || vals["Total trades"].Tone != toneNone {
-		t.Errorf("the tiles' second lines and colours are %+v", got)
-	}
-	if metricTiles(&strategyRun{}) != nil {
-		t.Error("a run without a result has metrics")
+	if summaryCards(&strategyRun{}) != nil {
+		t.Error("a run without a result has cards")
 	}
 }
 
-// Performance analysis has a column for all trades, for long ones and for short ones where a row is made
-// of trades, and only the first where it is made of the equity.
-func TestThePerformanceRows(t *testing.T) {
-	rows := performanceRows(statsFixture())
+// rowsAre checks rows against want, by their labels.
+func rowsAre(t *testing.T, rows []reportRow, want map[string][3]string) {
+	t.Helper()
 	by := rowsByLabel(rows)
-	for label, want := range map[string][3]string{
-		"Net profit":            {"+127.00", "+75.00", "+52.00"},
-		"Gross profit":          {"182.00", "130.00", "52.00"},
-		"Gross loss":            {"55.00", "55.00", "0.00"},
-		"Profit factor":         {"3.31", "2.36", "—"},
-		"Total trades":          {"4", "3", "1"},
-		"Percent profitable":    {"75%", "66.67%", "100%"},
-		"Avg trade":             {"+3.26%", "+2.67%", "+5%"},
-		"Avg winning trade":     {"+6.01%", "+6.5%", "+5%"},
-		"Avg losing trade":      {"-5%", "-5%", "—"},
-		"Largest winning trade": {"100.00", "100.00", "52.00"},
-		"Largest losing trade":  {"-55.00", "-55.00", "—"},
-		"Max drawdown":          {"-0.55%", "", ""},
-		"Sharpe ratio":          {"1.42", "", ""},
-		"Buy & hold return":     {"+19%", "", ""},
-	} {
+	for label, w := range want {
 		r, ok := by[label]
 		if !ok {
 			t.Errorf("there is no row %q", label)
 			continue
 		}
-		if got := [3]string{r.All, r.Long, r.Short}; got != want {
-			t.Errorf("%s is %q, want %q", label, got, want)
+		if got := [3]string{r.All, r.Long, r.Short}; got != w {
+			t.Errorf("%s is %q, want %q", label, got, w)
 		}
-	}
-	if rows[0].Label != "Net profit" {
-		t.Errorf("the first row is %q", rows[0].Label)
 	}
 }
 
-// A position open at the end, as TradingView's open trade: an Open P&L tile after Net profit with the total
-// under it, Open P&L on its side's column and Total P&L in Performance analysis, and in the List of trades
-// the newest row with Open for its exit's signal; the counts stay the closed trades'.
+// All metrics and Performance have a column for all trades, for long ones and for short ones where a row is
+// made of trades, and only the first where it is made of the equity.
+func TestTheMetricRows(t *testing.T) {
+	rows := metricRows(statsFixture())
+	var labels []string
+	for _, r := range rows {
+		labels = append(labels, r.Label)
+	}
+	if want := []string{"Total P&L", "Net profit", "Open P&L", "Max drawdown", "Win rate", "Profit factor", "Total trades", "CAGR", "Avg bars in trades", "Avg winning trade", "Avg losing trade"}; !slices.Equal(labels, want) {
+		t.Fatalf("All metrics has %q, want %q", labels, want)
+	}
+	rowsAre(t, rows, map[string][3]string{
+		"Total P&L":          {"+127.00", "", ""},
+		"Net profit":         {"+127.00", "+75.00", "+52.00"},
+		"Open P&L":           {"—", "—", "—"},
+		"Max drawdown":       {"-0.55%", "", ""},
+		"Win rate":           {"75%", "66.67%", "100%"},
+		"Profit factor":      {"3.31", "2.36", "—"},
+		"Total trades":       {"4", "3", "1"},
+		"CAGR":               {"-3.5%", "", ""},
+		"Avg bars in trades": {"2.75", "2.67", "3"},
+		"Avg winning trade":  {"+6.01%", "+6.5%", "+5%"},
+		"Avg losing trade":   {"-5%", "-5%", "—"},
+	})
+	rowsAre(t, performanceRows(statsFixture()), map[string][3]string{
+		"Gross profit":          {"182.00", "130.00", "52.00"},
+		"Gross loss":            {"55.00", "55.00", "0.00"},
+		"Avg trade":             {"+3.26%", "+2.67%", "+5%"},
+		"Largest winning trade": {"100.00", "100.00", "52.00"},
+		"Largest losing trade":  {"-55.00", "-55.00", "—"},
+		"Sharpe ratio":          {"1.42", "", ""},
+		"Sortino ratio":         {"—", "", ""},
+		"Buy & hold return":     {"+19%", "", ""},
+		"Time in market":        {"55%", "", ""},
+	})
+}
+
+// A position open at the end: the Total P&L card and row have net profit and the open P&L, Open P&L is on its
+// side's column, and in the list it is the newest row with Open for its status, a dash for its exit and its
+// entry as its one order; the counts stay the closed trades'.
 func TestAnOpenTradeInTheReport(t *testing.T) {
 	run := statsFixture()
 	run.Result.Open = &backtest.Trade{Side: "short", EntryTime: 16000, ExitTime: 19000, EntryPrice: 102, ExitPrice: 104, Qty: 10, PnL: -20.2, PnLPct: -1.98, Bars: 3, EntryReason: "Short"}
 	st := run.Result.Stats
 	st.OpenPnL, st.TotalPnL, st.TotalPnLPct = -20.2, 106.8, 1.07
-	tiles := metricTiles(run)
-	if len(tiles) < 3 || tiles[0].Label != "Net profit" || tiles[1].Label != "Open P&L" || tiles[1].Value != "-20.20" || tiles[1].Sub != "Total +1.07%" ||
-		tiles[1].Tone != toneDown || tiles[2].Label != "Max drawdown" {
-		t.Errorf("the tiles are %+v", tiles)
+	cards := summaryCards(run)
+	if cards[0].Value != "+106.80" || cards[0].Sub != "+1.07%" || cards[0].Tone != toneUp || cards[2].Sub != "3 of 4" {
+		t.Errorf("the cards are %+v", cards)
 	}
-	by := rowsByLabel(performanceRows(run))
-	for label, want := range map[string][3]string{
+	rowsAre(t, metricRows(run), map[string][3]string{
+		"Total P&L":    {"+106.80", "", ""},
 		"Net profit":   {"+127.00", "+75.00", "+52.00"},
 		"Open P&L":     {"-20.20", "—", "-20.20"},
-		"Total P&L":    {"+106.80", "", ""},
 		"Total trades": {"4", "3", "1"},
-	} {
-		if r := by[label]; [3]string{r.All, r.Long, r.Short} != want {
-			t.Errorf("%s is %q, want %q", label, [3]string{r.All, r.Long, r.Short}, want)
-		}
-	}
+	})
 	list := listedTrades(run.Result)
 	if len(list) != 5 || list[4].ExitReason != "Open" || run.Result.Open.ExitReason != "" {
 		t.Fatalf("the list is %+v", list)
 	}
-	cells := tradeCells(list[4], 5, "1h", true)
-	if cells[0][0] != "5" || cells[0][1] != "Exit short" || cells[0][3] != "Open" || cells[0][6] != "-20.20" || cells[1][3] != "Short" {
-		t.Errorf("the open trade's lines are %q", cells)
+	l := tradeRow(list[4], 5, true, "1h", true)
+	if want := [7]string{"5 Short", "Open", "1970-01-01 04:26", "—", "10", "-20.20", "-1.98%"}; l.Cells != want || l.Value != "1,020.00" {
+		t.Errorf("the open trade's row is %q with %q, want %q", l.Cells, l.Value, want)
 	}
-	// Without one, its rows have dashes and there is no tile.
-	run = statsFixture()
-	if tiles := metricTiles(run); tiles[1].Label != "Max drawdown" {
-		t.Errorf("without an open trade the tiles are %+v", tiles)
+	if len(l.Orders) != 1 || l.Orders[0] != (tradeOrder{Time: 16000, Side: "Sell", When: "1970-01-01 04:26", Signal: "Short", Qty: "10 @ 102.00"}) {
+		t.Errorf("the open trade's orders are %+v", l.Orders)
 	}
-	if r := rowsByLabel(performanceRows(run))["Open P&L"]; r.All != "—" {
-		t.Errorf("without an open trade Open P&L is %+v", r)
+	// A closed one: its status by its P&L, and both orders.
+	l = tradeRow(list[1], 2, false, "1D", true)
+	if want := [7]string{"2 Long", "Loss", "1970-01-01", "1970-01-01", "10", "-55.00", "-5.00%"}; l.Cells != want || len(l.Orders) != 2 ||
+		l.Orders[0].Side != "Buy" || l.Orders[1].Side != "Sell" || l.Orders[1].Signal != "Stop loss" || l.Orders[1].Time != 8000 {
+		t.Errorf("a closed trade's row is %q with %+v", l.Cells, l.Orders)
+	}
+	if l := tradeRow(list[0], 1, false, "1D", true); l.Cells[1] != "Win" || l.Cells[5] != "+100.00" || l.Cells[6] != "+10.00%" {
+		t.Errorf("a winner's row is %q", l.Cells)
 	}
 }
 
@@ -317,7 +322,6 @@ func TestTradesAnalysis(t *testing.T) {
 		"Losing trades":              {"1", "1", "0"},
 		"Max consecutive wins":       {"2", "1", "1"},
 		"Max consecutive losses":     {"1", "1", "0"},
-		"Avg bars in trades":         {"2.75", "2.67", "3"},
 		"Avg bars in winning trades": {"3", "3", "3"},
 		"Avg bars in losing trades":  {"2", "2", "—"},
 	} {
@@ -341,14 +345,52 @@ func TestTradesAnalysis(t *testing.T) {
 	}
 }
 
-// The list of trades has TradingView's columns, the newest trade first, each trade's exit on a line over its
-// entry's, with no title or cell cut off; a click on a row shows the trade's bar on the chart.
+// The report is one page: the cards, the equity chart and the three tables, of which the later ones come
+// into view when it is scrolled.
+func TestTheReportIsOnePage(t *testing.T) {
+	ts := testerShell(t, nil)
+	for _, c := range ts.tester.cards {
+		if r, ok := ts.w.Find(c.Label); !ok || !r.In(ts.regions.panel) {
+			t.Errorf("the card %q is at %v (found %v), outside the panel %v", c.Label, r, ok, ts.regions.panel)
+		}
+	}
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(800, 200))}
+	height := ts.reportPage(gtx, ts.testerRun(), 0, false)
+	rows := len(ts.tester.metricRows) + len(ts.tester.perfRows) + len(ts.tester.analysisRows)
+	if want := 8 + testerCardH + testerNote + testerEquity + 3*(testerTitleH+testerHeadRow) + rows*testerRow + testerTitleH + testerBinsH + 24 + testerPad; height != want {
+		t.Errorf("the page is %d high, want %d", height, want)
+	}
+	if _, ok := ts.w.Find(analysisTitle); ok {
+		t.Fatal("Trades analysis is in view before the page was scrolled")
+	}
+	ts.tester.page.ScrollTo(height - 196 - len(ts.tester.analysisRows)*testerRow - testerHeadRow - testerTitleH)
+	ts.w.Frame()
+	ts.w.Frame()
+	for _, name := range []string{analysisTitle, "Max consecutive wins"} {
+		if r, ok := ts.w.Find(name); !ok || !r.In(ts.regions.panel) {
+			t.Errorf("scrolled to Trades analysis the page has %q at %v (found %v)", name, r, ok)
+		}
+	}
+	ts.tester.page.ScrollTo(1 << 20)
+	ts.w.Frame()
+	ts.w.Frame()
+	if r, ok := ts.w.Find(binsTitle); !ok || !r.In(ts.regions.panel) {
+		t.Errorf("scrolled to its end the page has the distribution's title at %v (found %v)", r, ok)
+	}
+	if _, ok := ts.w.Find("Total P&L"); ok {
+		t.Error("the cards are in view at the page's end")
+	}
+}
+
+// The list of trades has the newest trade first, with no title or cell cut off. A click on a trade's row
+// shows its orders under it and its entry's bar on the chart; another hides them; a click on an order shows
+// that order's bar.
 func TestTheListOfTrades(t *testing.T) {
 	ts := testerShell(t, nil)
 	press(t, ts.w, "List of trades")
 	ts.w.Frame()
 	ts.w.Frame()
-	if want := []string{"Trade #", "Type", "Date and time", "Signal", "Price", "Qty", "Net P&L", "Bars"}; !slices.Equal(tradeColumns, want) {
+	if want := []string{"Trade #", "Status", "Entry", "Exit", "Size", "P&L", "P&L %"}; !slices.Equal(tradeColumns, want) {
 		t.Fatalf("the columns are %q, want %q", tradeColumns, want)
 	}
 	for _, title := range tradeColumns {
@@ -362,54 +404,26 @@ func TestTheListOfTrades(t *testing.T) {
 	if n < 3 {
 		t.Fatalf("the report has %d trades", n)
 	}
-	// The position still open at the end is the newest row, its exit's signal Open, and not a trade.
-	if run.Result.Open == nil || n != len(run.Result.Trades)+1 || list[n-1].ExitReason != "Open" || run.Result.Stats.TotalTrades != n-1 {
-		t.Errorf("the open trade: %+v in a list of %d for %d trades", run.Result.Open, n, run.Result.Stats.TotalTrades)
+	// The position still open at the end is the newest row, and not a trade.
+	lines := ts.tester.lines
+	if run.Result.Open == nil || n != len(run.Result.Trades)+1 || len(lines) != n || !lines[0].Open || lines[0].Cells[1] != statusOpen ||
+		lines[0].Cells[3] != noValue || lines[1].Open || run.Result.Stats.TotalTrades != n-1 {
+		t.Errorf("the open trade: %+v in a list of %d for %d trades", lines[0], n, run.Result.Stats.TotalTrades)
 	}
-	// A trade's number is in the first column, at the panel's left.
-	number := func(k int) (image.Rectangle, bool) {
+	find := func(text string) (image.Rectangle, bool) {
 		for _, x := range ts.w.Texts() {
-			if x.Text == strconv.Itoa(k) && x.Bounds.In(ts.regions.panel) && x.Bounds.Min.X < ts.regions.panel.Min.X+64 {
+			if x.Text == text && x.Bounds.In(ts.regions.panel) {
 				return x.Bounds, true
 			}
 		}
 		return image.Rectangle{}, false
 	}
-	first, ok := number(n)
-	second, ok2 := number(n - 1)
-	if !ok || !ok2 || first.Min.Y >= second.Min.Y {
-		t.Fatalf("the newest trade, %d, is at %v and the one before it at %v", n, first, second)
+	first, ok := find(lines[0].Cells[0])
+	second, ok2 := find(lines[1].Cells[0])
+	if !ok || !ok2 || second.Min.Y-first.Min.Y != testerTradeRow {
+		t.Fatalf("the newest trade, %q, is at %v and the one before it at %v", lines[0].Cells[0], first, second)
 	}
-	newest := list[n-1]
-	at := func(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02 15:04") }
-	cells := tradeCells(newest, n, "1h", true)
-	exit := []string{strconv.Itoa(n), "Exit long", at(newest.ExitTime), newest.ExitReason, scale.FormatPrice(newest.ExitPrice),
-		backtest.NumString(backtest.Round(newest.Qty, 6)), signedMoney(newest.PnL), strconv.Itoa(newest.Bars)}
-	entry := []string{"", "Entry long", at(newest.EntryTime), newest.EntryReason, scale.FormatPrice(newest.EntryPrice),
-		backtest.NumString(backtest.Round(newest.Qty, 6)), backtest.ToFixed(newest.PnLPct, 2) + "%", ""}
-	if newest.Side != "long" || !slices.Equal(cells[0], exit) || !slices.Equal(cells[1], entry) {
-		t.Errorf("the newest trade's lines are\n%q\n%q\nwant\n%q\n%q", cells[0], cells[1], exit, entry)
-	}
-	// On screen, in the chart's time zone: the exit's time over the entry's, in the trade's row, at the
-	// trade's number's height.
-	shown := ts.tester.cells[0]
-	var exitAt, entryAt image.Rectangle
-	for _, x := range ts.w.Texts() {
-		if !x.Bounds.In(ts.regions.panel) {
-			continue
-		}
-		switch x.Text {
-		case shown[0][2]:
-			exitAt = x.Bounds
-		case shown[1][2]:
-			entryAt = x.Bounds
-		}
-	}
-	if exitAt.Empty() || entryAt.Empty() || exitAt.Min.X != entryAt.Min.X || exitAt.Max.Y > entryAt.Min.Y ||
-		first.Min.Y < exitAt.Min.Y || first.Max.Y > entryAt.Max.Y {
-		t.Errorf("the newest trade's exit time is at %v, its entry's at %v and its number at %v", exitAt, entryAt, first)
-	}
-	// Nothing is cut off: each title and each of the newest trade's cells has its column's room.
+	// Nothing is cut off: each title and each of the first rows' cells has its column's room.
 	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	edges := ts.tester.trades.Edges()
 	room := func(c int) int { return edges[c+1] - edges[c] - 16 }
@@ -417,22 +431,68 @@ func TestTheListOfTrades(t *testing.T) {
 		if w := ts.th.Measure(gtx, title, kit.Roomy).X; w > room(c) {
 			t.Errorf("the title %q is %d px wide in a column with room for %d", title, w, room(c))
 		}
-		for _, v := range []string{shown[0][c], shown[1][c]} {
-			if w := ts.th.Measure(gtx, v, kit.Body).X; w > room(c) {
-				t.Errorf("%q is %d px wide in the column %q with room for %d", v, w, title, room(c))
+		for _, l := range lines[:3] {
+			extra := 0
+			if c == 0 {
+				extra = 22 // the mark before the number
+			}
+			if w := ts.th.Measure(gtx, l.Cells[c], kit.Body).X + extra; w > room(c) {
+				t.Errorf("%q is %d px wide in the column %q with room for %d", l.Cells[c], w, title, room(c))
 			}
 		}
 	}
-	// A click on an old trade's row: its entry's bar is in view.
+	// A click on the first row, the open trade's: its entry under it, the second trade a row further down.
+	ts.w.Click(float32(first.Min.X+2), float32(first.Min.Y+2))
+	ts.w.Frame()
+	ts.w.Frame()
+	if len(ts.tester.flat) != n+1 || ts.tester.flat[1] != (tradeAt{0, 0}) || ts.tester.flat[2] != (tradeAt{1, -1}) {
+		t.Fatalf("after the click the rows are %v", ts.tester.flat[:4])
+	}
+	moved, _ := find(lines[1].Cells[0])
+	entry := lines[0].Orders[0]
+	at, ok := find(entry.Qty)
+	if moved.Min.Y-second.Min.Y != testerTradeRow || !ok || at.Min.Y < first.Max.Y || at.Max.Y > moved.Min.Y {
+		t.Errorf("the second trade moved from %v to %v, and the entry order %q is at %v (found %v)", second, moved, entry.Qty, at, ok)
+	}
+	if from, to, ok := ts.chart.VisibleTimes(); !ok || lines[0].Trade.EntryTime < from || lines[0].Trade.EntryTime > to {
+		t.Errorf("after the click the chart shows %d to %d, without the trade's entry at %d", from, to, lines[0].Trade.EntryTime)
+	}
+	// A closed trade has both of its orders.
+	ts.tradeClicked(2)
+	if len(ts.tester.flat) != n+3 || ts.tester.flat[3] != (tradeAt{1, 0}) || ts.tester.flat[4] != (tradeAt{1, 1}) {
+		t.Errorf("with the second trade expanded the rows are %v", ts.tester.flat[:6])
+	}
+	ts.tradeClicked(0)
+	// A click on an old trade's order: that order's bar is in view.
 	old := run.Result.Trades[0]
+	ts.showTrade(n - 1)
+	ts.w.Frame()
 	if from, to, ok := ts.chart.VisibleTimes(); !ok || (old.EntryTime >= from && old.EntryTime <= to) {
 		t.Fatalf("the first trade's bar is in view before the click: %d in %d to %d (%v)", old.EntryTime, from, to, ok)
 	}
-	ts.showTrade(0)
+	ts.tradeClicked(len(ts.tester.flat) - 1) // the oldest trade's row: expanded, and shown
 	ts.w.Frame()
 	ts.w.Frame()
 	if from, to, ok := ts.chart.VisibleTimes(); !ok || old.EntryTime < from || old.EntryTime > to {
 		t.Errorf("after the click the chart shows %d to %d, without the trade's entry at %d", from, to, old.EntryTime)
+	}
+	ts.showTrade(n - 1)
+	ts.tradeClicked(len(ts.tester.flat) - 1) // its exit order
+	ts.w.Frame()
+	ts.w.Frame()
+	if from, to, ok := ts.chart.VisibleTimes(); !ok || old.ExitTime < from || old.ExitTime > to {
+		t.Errorf("after the click on its exit order the chart shows %d to %d, without %d", from, to, old.ExitTime)
+	}
+	// A second click on the second row hides its orders.
+	ts.tradeClicked(1)
+	if ts.tester.flat[2] != (tradeAt{2, -1}) {
+		t.Errorf("after the second click the rows are %v", ts.tester.flat[:4])
+	}
+	// A run without trades says so in the list's place.
+	ts.tester.lines, ts.tester.flat = nil, nil
+	ts.w.Frame()
+	if r, ok := ts.w.Find(noTrades); !ok || !r.In(ts.regions.panel) {
+		t.Errorf("without trades the list says nothing (%v, %v)", r, ok)
 	}
 }
 

@@ -92,13 +92,13 @@ func TestExitTester(t *testing.T) {
 		t.Errorf("the report isn't the engine's for the study's params (%v)", err)
 	}
 
-	// Each tab, the export and the quant checks.
-	for _, tab := range testerTabs {
-		press(t, ts.w, tab)
+	// Each of the switch's views, the export and the quant checks.
+	for i, view := range testerViews {
+		press(t, ts.w, view)
 		ts.w.Frame()
 		ts.w.Frame()
-		if ts.tester.tabs.Labels[ts.tester.tabs.Selected] != tab {
-			t.Errorf("the tab %q didn't open", tab)
+		if ts.tester.view != i {
+			t.Errorf("the view %q didn't open", view)
 		}
 	}
 	press(t, ts.w, quantRunName)
