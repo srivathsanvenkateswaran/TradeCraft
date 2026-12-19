@@ -8,6 +8,8 @@ func init() {
 		"trading-trade-history",   // the Trade history after a round trip in USDT and one in dollars
 		"trading-balance-history", // the Balance history of the same, with the sentence and the rate
 		"order-lines",             // the chart with a position, its take profit and stop loss, a working limit, and Buy and Sell
+		"close-position",          // Close position's dialog over the chart, with Partial close ticked and its quantity
+		"order-dragged",           // a working limit dropped lower with its confirm and discard, and the position's close and reverse under the pointer
 		"settings-trading",        // Settings › Trading as it starts
 		"replay-trading",          // Replay Trading's tab in a paused replay, with a position bought at the replayed price
 	)

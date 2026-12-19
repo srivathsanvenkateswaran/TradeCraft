@@ -367,7 +367,7 @@ func TestThePositionsTab(t *testing.T) {
 		t.Fatal("the short's row has no close button")
 	}
 	ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
-	ts.settleTrading(t)
+	ts.olPress(t, olConfirmLabel)
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "close "+aapl+" 0" {
 		t.Fatalf("the close button asked %q", calls)
 	}
@@ -412,7 +412,7 @@ func TestTheOrdersTab(t *testing.T) {
 		t.Fatal("the order's row has no cancel button")
 	}
 	ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
-	ts.settleTrading(t)
+	ts.olPress(t, olConfirmLabel)
 	if calls := ft.said(); len(calls) != 1 || calls[0] != "cancel "+id {
 		t.Fatalf("the cancel button asked %q", calls)
 	}

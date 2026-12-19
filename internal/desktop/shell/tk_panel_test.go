@@ -223,6 +223,8 @@ func TestTkTheOrdersColumns(t *testing.T) {
 		t.Fatalf("the entry's cancel button is at %v, outside the panel %v", b, ts.regions.panel)
 	}
 	ts.w.Click(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+	ts.w.Frame()
+	ts.olPress(t, olConfirmLabel) // a row's cancel asks first
 	ts.settleTrading(t)
 	if rows := ts.orderRows(); len(rows) != 0 {
 		t.Errorf("after the entry was cancelled the orders are %+v", rows)

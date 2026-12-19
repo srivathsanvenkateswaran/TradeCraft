@@ -6,7 +6,6 @@ import (
 	"image"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -314,7 +313,7 @@ func TestReplayAccountOutlivesTheReplay(t *testing.T) {
 	// The next replay trades on with it.
 	ts.startAt(0, 320)
 	waitReplay(t, ts)
-	if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); !strings.HasPrefix(l.Label, "Long 2") {
+	if l := lineByID(t, ts.orderLines(ts.cur()), positionLineID); l.Head != "2" || l.Color != olBuy {
 		t.Errorf("in the next replay the position's line is %+v", l)
 	}
 }

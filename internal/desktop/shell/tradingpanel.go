@@ -77,6 +77,9 @@ type accountView struct {
 	reverse func(symbol string)
 	cancel  func(id string)
 	modify  func(o paper.Order)
+	// closeNow and cancelNow act at once, for Close all positions and Cancel all orders, which have asked.
+	closeNow  func(symbol string)
+	cancelNow func(id string)
 }
 
 // markOrPrice is v's mark, or its price for every position.
@@ -282,10 +285,11 @@ func (s *Shell) liveAccountView() accountView {
 	st := s.tradingOf()
 	return accountView{
 		acct: &st.acct, price: s.tradingPrice, mark: s.pmMark,
-		close:   func(sym string) { s.closePosition(sym, 0) },
-		reverse: s.reversePosition,
-		cancel:  s.cancelOrder,
-		modify:  func(o paper.Order) { s.openTicketOn(o, false) },
+		close:    func(sym string) { s.olAsk(olClose, sym, "", false) },
+		reverse:  func(sym string) { s.olAsk(olReverse, sym, "", false) },
+		cancel:   func(id string) { s.olAsk(olCancel, "", id, false) },
+		closeNow: func(sym string) { s.closePosition(sym, 0) }, cancelNow: s.cancelOrder,
+		modify: func(o paper.Order) { s.openTicketOn(o, false) },
 	}
 }
 
@@ -445,7 +449,7 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 			if t.tabs.Selected == tabPositions {
 				s.tkAsk(&t.confirm, &t.all, tkCloseAll, "Close all "+strconv.Itoa(len(positions))+" open positions at the market?", func() {
 					for _, r := range positions {
-						v.close(r.Symbol)
+						v.closeNow(r.Symbol)
 					}
 				})
 			} else {
@@ -453,7 +457,7 @@ func (s *Shell) layoutAccount(gtx layout.Context, t *accountTables, v accountVie
 					for _, o := range orders {
 						// A bracket that waits for an entry goes with it.
 						if o.Parent == "" || !slices.ContainsFunc(orders, func(x paper.Order) bool { return x.ID == o.Parent }) {
-							v.cancel(o.ID)
+							v.cancelNow(o.ID)
 						}
 					}
 				})

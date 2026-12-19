@@ -96,6 +96,7 @@ type tradingState struct {
 	panel  tradingPanel
 	ticket orderTicket
 	lines  orderLineState
+	ol     olState // the dragged line and the confirmations (tradinglines.go)
 	bs     buySell
 	sect   tradingSection
 	exec   executionState

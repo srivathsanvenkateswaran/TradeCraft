@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/paper"
 )
@@ -90,6 +91,33 @@ func init() {
 		"order-lines": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
 			account(t, ts)
 			ts.w.Move(ts.inSlot(0, 0.5, 1.2)) // off the chart
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"close-position": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			account(t, ts)
+			ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: positionLineID, Kind: "close"})
+			ts.w.Frame()
+			d := &ts.tradingOf().ol.confirm
+			d.partial.Value, d.focusQty = true, true
+			d.qty.SetText("0.25")
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
+		"order-dragged": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			account(t, ts)
+			ft := ts.Shell.cfg.Trading.(*tradingFake)
+			id := ft.orderID("")
+			o, _ := ts.olOrder(id, false)
+			ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(id), Kind: "drop", Price: *o.Price - 100})
+			ts.w.Frame()
+			// The pointer on the position's row: its × and ⇅ show.
+			box, ok := ts.chart.PriceLineBox(orderLinesOwner, positionLineID)
+			if !ok {
+				t.Fatal("the position's line isn't on the chart")
+			}
+			at := ts.cur().rect.Min.Add(box.Min)
+			ts.w.Move(float32(at.X+box.Dx()/2), float32(at.Y+box.Dy()/2))
 			ts.w.Frame()
 			ts.w.Frame()
 		}},
