@@ -22,6 +22,9 @@ import (
 //	DELETE /api/paper/orders/{id}               cancels it, and the brackets that wait for it
 //	POST   /api/paper/positions/{symbol}/close  { qty }: that much of the position, all of it for 0
 //	POST   /api/paper/positions/{symbol}/reverse
+//	POST   /api/paper/positions/{symbol}/exits  { takeProfit, stopLoss }: the position's take profit and stop
+//	                                            loss, TradingView's modify_position. One that is left out or
+//	                                            null is cancelled; a level the price has reached is refused
 //	POST   /api/paper/commission                { kind, value }, kind "none" for none: the fills' commission from
 //	                                            now on. From the computer TradeCraft runs on only
 //	POST   /api/paper/reset                     { initial }: an empty account, keeping the commission. From
@@ -105,6 +108,20 @@ func init() {
 				return nil, err
 			}
 			return account(p.Reverse(r.PathValue("symbol")))
+		})
+		s.api("POST /api/paper/positions/{symbol}/exits", func(r *http.Request) (any, error) {
+			p, err := e()
+			if err != nil {
+				return nil, err
+			}
+			var body struct {
+				TakeProfit *float64 `json:"takeProfit"`
+				StopLoss   *float64 `json:"stopLoss"`
+			}
+			if err := ReadBody(r, 4<<10, &body); err != nil {
+				return nil, err
+			}
+			return account(p.SetExits(r.PathValue("symbol"), paper.Bracket{TakeProfit: body.TakeProfit, StopLoss: body.StopLoss}))
 		})
 		s.api("POST /api/paper/commission", func(r *http.Request) (any, error) {
 			// What every fill costs from now on: the owner's to set, as a reset is.

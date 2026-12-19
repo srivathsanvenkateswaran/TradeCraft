@@ -97,6 +97,7 @@
         "rate": 0.99883,
         "priceKind": "ask",
         "avg": 45832.78,
+        "orderId": "o6000",
         "closed": 0.8,
         "balance": 100014.85940431
       },
@@ -113,6 +114,7 @@
         "rate": 0.99883,
         "priceKind": "last",
         "avg": 45823.25374999999,
+        "orderId": "o5000",
         "closed": 0.8,
         "balance": 99988.67407703001
       },
@@ -177,6 +179,96 @@
         "priceKind": "ask",
         "orderId": "o1000",
         "balance": 100000
+      }
+    ],
+    "activity": [
+      {
+        "time": 11000,
+        "text": "Order o11000t successfully placed"
+      },
+      {
+        "time": 11000,
+        "text": "Order o11000s successfully placed"
+      },
+      {
+        "time": 11000,
+        "text": "Order o11000 for symbol BINANCE:BTCUSDT has been executed at price 45760 for 0.4 units"
+      },
+      {
+        "time": 11000,
+        "text": "Call to place market order to sell 0.4 units of symbol BINANCE:BTCUSDT with SL 46500 and TP 45000"
+      },
+      {
+        "time": 10000,
+        "text": "Order o9000 for symbol BINANCE:BTCUSDT has been executed at price 45765.17 for 0.2 units"
+      },
+      {
+        "time": 9000,
+        "text": "Order o9000 successfully placed"
+      },
+      {
+        "time": 9000,
+        "text": "Call to place stop order to sell 0.2 units of symbol BINANCE:BTCUSDT at price 45766.33"
+      },
+      {
+        "time": 8000,
+        "text": "Order o7000 for symbol BINANCE:BTCUSDT has been executed at price 45769.34 for 0.2 units"
+      },
+      {
+        "time": 7000,
+        "text": "Order o7000 successfully placed"
+      },
+      {
+        "time": 7000,
+        "text": "Call to place limit order to buy 0.2 units of symbol BINANCE:BTCUSDT at price 45769.41"
+      },
+      {
+        "time": 6000,
+        "text": "Order o6000 for symbol BINANCE:BTCUSDT has been executed at price 45800.01 for 0.8 units"
+      },
+      {
+        "time": 6000,
+        "text": "Call to place market order to buy 0.8 units of symbol BINANCE:BTCUSDT"
+      },
+      {
+        "time": 5000,
+        "text": "Order o5000 for symbol BINANCE:BTCUSDT has been executed at price 45832.78 for 1.6 units"
+      },
+      {
+        "time": 5000,
+        "text": "Call to place market order to sell 1.6 units of symbol BINANCE:BTCUSDT"
+      },
+      {
+        "time": 4000,
+        "text": "Order o4000 for symbol BINANCE:BTCUSDT has been executed at price 45820.01 for 0.3 units"
+      },
+      {
+        "time": 4000,
+        "text": "Call to place market order to buy 0.3 units of symbol BINANCE:BTCUSDT"
+      },
+      {
+        "time": 3000,
+        "text": "Order o3000 for symbol BINANCE:BTCUSDT has been executed at price 45825.2 for 0.5 units"
+      },
+      {
+        "time": 3000,
+        "text": "Call to place market order to buy 0.5 units of symbol BINANCE:BTCUSDT"
+      },
+      {
+        "time": 2000,
+        "text": "Order o2000 for symbol BINANCE:BTCUSDT has been executed at price 45791.05 for 1 units"
+      },
+      {
+        "time": 2000,
+        "text": "Call to place market order to sell 1 units of symbol BINANCE:BTCUSDT"
+      },
+      {
+        "time": 1000,
+        "text": "Order o1000 for symbol BINANCE:BTCUSDT has been executed at price 45810.01 for 1 units"
+      },
+      {
+        "time": 1000,
+        "text": "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"
       }
     ],
     "rates": {
@@ -256,8 +348,8 @@
       "ExitTime": 6000,
       "EntryPrice": 45832.78,
       "ExitPrice": 45800.01,
-      "EntryOrder": "",
-      "ExitOrder": "",
+      "EntryOrder": "o5000",
+      "ExitOrder": "o6000",
       "Value": 36623.32451792,
       "Net": 26.18532727999744,
       "Return": 0.07149904500664546,
@@ -273,7 +365,7 @@
       "EntryPrice": 45823.25374999999,
       "ExitPrice": 45832.78,
       "EntryOrder": "o3000",
-      "ExitOrder": "",
+      "ExitOrder": "o5000",
       "Value": 36615.71243448999,
       "Net": 7.612083430007908,
       "Return": 0.020789117359458344,
@@ -310,6 +402,168 @@
     "OK": true
   },
   "qtyHalf": 1.9910520757226875,
+  "activityLog": [
+    {
+      "time": 11000,
+      "text": "Order o11000t successfully placed"
+    },
+    {
+      "time": 11000,
+      "text": "Order o11000s successfully placed"
+    },
+    {
+      "time": 11000,
+      "text": "Order o11000 for symbol BINANCE:BTCUSDT has been executed at price 45760 for 0.4 units"
+    },
+    {
+      "time": 11000,
+      "text": "Call to place market order to sell 0.4 units of symbol BINANCE:BTCUSDT with SL 46500 and TP 45000"
+    },
+    {
+      "time": 10000,
+      "text": "Order o9000 for symbol BINANCE:BTCUSDT has been executed at price 45765.17 for 0.2 units"
+    },
+    {
+      "time": 9000,
+      "text": "Order o9000 successfully placed"
+    },
+    {
+      "time": 9000,
+      "text": "Call to place stop order to sell 0.2 units of symbol BINANCE:BTCUSDT at price 45766.33"
+    },
+    {
+      "time": 8000,
+      "text": "Order o7000 for symbol BINANCE:BTCUSDT has been executed at price 45769.34 for 0.2 units"
+    },
+    {
+      "time": 7000,
+      "text": "Order o7000 successfully placed"
+    },
+    {
+      "time": 7000,
+      "text": "Call to place limit order to buy 0.2 units of symbol BINANCE:BTCUSDT at price 45769.41"
+    },
+    {
+      "time": 6000,
+      "text": "Order o6000 for symbol BINANCE:BTCUSDT has been executed at price 45800.01 for 0.8 units"
+    },
+    {
+      "time": 6000,
+      "text": "Call to place market order to buy 0.8 units of symbol BINANCE:BTCUSDT"
+    },
+    {
+      "time": 5000,
+      "text": "Order o5000 for symbol BINANCE:BTCUSDT has been executed at price 45832.78 for 1.6 units"
+    },
+    {
+      "time": 5000,
+      "text": "Call to place market order to sell 1.6 units of symbol BINANCE:BTCUSDT"
+    },
+    {
+      "time": 4000,
+      "text": "Order o4000 for symbol BINANCE:BTCUSDT has been executed at price 45820.01 for 0.3 units"
+    },
+    {
+      "time": 4000,
+      "text": "Call to place market order to buy 0.3 units of symbol BINANCE:BTCUSDT"
+    },
+    {
+      "time": 3000,
+      "text": "Order o3000 for symbol BINANCE:BTCUSDT has been executed at price 45825.2 for 0.5 units"
+    },
+    {
+      "time": 3000,
+      "text": "Call to place market order to buy 0.5 units of symbol BINANCE:BTCUSDT"
+    },
+    {
+      "time": 2000,
+      "text": "Order o2000 for symbol BINANCE:BTCUSDT has been executed at price 45791.05 for 1 units"
+    },
+    {
+      "time": 2000,
+      "text": "Call to place market order to sell 1 units of symbol BINANCE:BTCUSDT"
+    },
+    {
+      "time": 1000,
+      "text": "Order o1000 for symbol BINANCE:BTCUSDT has been executed at price 45810.01 for 1 units"
+    },
+    {
+      "time": 1000,
+      "text": "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"
+    }
+  ],
+  "activityLogOld": [
+    {
+      "time": 11000,
+      "text": "Order o11000 for symbol BINANCE:BTCUSDT has been executed at price 45760 for 0.4 units"
+    },
+    {
+      "time": 10000,
+      "text": "Order o9000 for symbol BINANCE:BTCUSDT has been executed at price 45765.17 for 0.2 units"
+    },
+    {
+      "time": 8000,
+      "text": "Order o7000 for symbol BINANCE:BTCUSDT has been executed at price 45769.34 for 0.2 units"
+    },
+    {
+      "time": 6000,
+      "text": "Order o6000 for symbol BINANCE:BTCUSDT has been executed at price 45800.01 for 0.8 units"
+    },
+    {
+      "time": 5000,
+      "text": "Order o5000 for symbol BINANCE:BTCUSDT has been executed at price 45832.78 for 1.6 units"
+    },
+    {
+      "time": 4000,
+      "text": "Order o4000 for symbol BINANCE:BTCUSDT has been executed at price 45820.01 for 0.3 units"
+    },
+    {
+      "time": 3000,
+      "text": "Order o3000 for symbol BINANCE:BTCUSDT has been executed at price 45825.2 for 0.5 units"
+    },
+    {
+      "time": 2000,
+      "text": "Order o2000 for symbol BINANCE:BTCUSDT has been executed at price 45791.05 for 1 units"
+    },
+    {
+      "time": 1000,
+      "text": "Order o1000 for symbol BINANCE:BTCUSDT has been executed at price 45810.01 for 1 units"
+    }
+  ],
+  "analytics": {
+    "Trades": 4,
+    "Profitable": 2,
+    "ProfitablePct": 50,
+    "ProfitFactor": 1.7094410180022996,
+    "HasProfitFactor": true,
+    "Expectancy": 3.5065950225016422,
+    "AverageRR": 1.7094410180022996,
+    "HasRR": true,
+    "Net": 14.026380090006569,
+    "Curve": [
+      {
+        "Time": 2000,
+        "Net": -18.93800639999913,
+        "Sum": -18.93800639999913
+      },
+      {
+        "Time": 5000,
+        "Net": 7.612083430007908,
+        "Sum": -11.325922969991222
+      },
+      {
+        "Time": 6000,
+        "Net": 26.18532727999744,
+        "Sum": 14.85940431000622
+      },
+      {
+        "Time": 10000,
+        "Net": -0.8330242199996511,
+        "Sum": 14.026380090006569
+      }
+    ],
+    "Waiting": 0
+  },
   "fee": {
     "account": {
       "initial": 100000,
@@ -368,6 +622,32 @@
           "priceKind": "last",
           "orderId": "o1000",
           "balance": 99960.0464
+        }
+      ],
+      "activity": [
+        {
+          "time": 3000,
+          "text": "Order o3000 for symbol BINANCE:BTCUSDT has been executed at price 40500 for 1 units"
+        },
+        {
+          "time": 3000,
+          "text": "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"
+        },
+        {
+          "time": 2000,
+          "text": "Order o2000 for symbol BINANCE:BTCUSDT has been executed at price 41000 for 2 units"
+        },
+        {
+          "time": 2000,
+          "text": "Call to place market order to sell 2 units of symbol BINANCE:BTCUSDT"
+        },
+        {
+          "time": 1000,
+          "text": "Order o1000 for symbol BINANCE:BTCUSDT has been executed at price 40000 for 1 units"
+        },
+        {
+          "time": 1000,
+          "text": "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"
         }
       ],
       "rates": {
@@ -485,6 +765,7 @@
           "currency": "USDT",
           "priceKind": "last",
           "avg": 40000,
+          "orderId": "o2000",
           "closed": 1,
           "balance": 100000
         },
@@ -502,6 +783,24 @@
           "priceKind": "last",
           "orderId": "o1000",
           "balance": 100000
+        }
+      ],
+      "activity": [
+        {
+          "time": 2000,
+          "text": "Order o2000 for symbol BINANCE:BTCUSDT has been executed at price 40100 for 1 units"
+        },
+        {
+          "time": 2000,
+          "text": "Call to place market order to sell 1 units of symbol BINANCE:BTCUSDT"
+        },
+        {
+          "time": 1000,
+          "text": "Order o1000 for symbol BINANCE:BTCUSDT has been executed at price 40000 for 1 units"
+        },
+        {
+          "time": 1000,
+          "text": "Call to place market order to buy 1 units of symbol BINANCE:BTCUSDT"
         }
       ],
       "rates": {
@@ -539,7 +838,7 @@
         "EntryPrice": 40000,
         "ExitPrice": 40100,
         "EntryOrder": "o1000",
-        "ExitOrder": "",
+        "ExitOrder": "o2000",
         "Value": 39960,
         "Net": 99.9,
         "Return": 0.25,

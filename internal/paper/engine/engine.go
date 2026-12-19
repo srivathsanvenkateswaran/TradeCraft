@@ -692,6 +692,10 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 		}
 	}
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		// A position's exit moved to a level the price has reached is refused, not filled.
+		if err := a.CheckModify(id, o, px); err != nil {
+			return nil, err
+		}
 		if err := a.ModifyAt(id, o, at); err != nil {
 			return nil, err
 		}
@@ -699,9 +703,21 @@ func (e *Engine) Modify(id string, o paper.Order) (paper.Account, error) {
 	})
 }
 
+// SetExits gives symbol's position the take profit and the stop loss x has, and cancels the one x leaves
+// nil: TradingView's modify_position. A level the price has reached already is refused.
+func (e *Engine) SetExits(symbol string, x paper.Bracket) (paper.Account, error) {
+	px, _, err := e.priceOf(symbol)
+	if err != nil {
+		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
+	}
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		return nil, a.SetExitsAt(symbol, x, px, at)
+	})
+}
+
 // Cancel cancels a working order and the brackets that wait for it.
 func (e *Engine) Cancel(id string) (paper.Account, error) {
-	return e.change(func(a *paper.Account, _ int64) ([]paper.Execution, error) { return nil, a.Cancel(id) })
+	return e.change(func(a *paper.Account, at int64) ([]paper.Execution, error) { return nil, a.CancelAt(id, at) })
 }
 
 // Close closes qty of symbol's position at the last price, all of it for 0.

@@ -40,6 +40,11 @@ func (t engineTrading) Reverse(_ context.Context, symbol string) (paper.Account,
 	return t.e.Reverse(symbol)
 }
 
+// SetExits is a position's take profit and stop loss, nil for none.
+func (t engineTrading) SetExits(_ context.Context, symbol string, x paper.Bracket) (paper.Account, error) {
+	return t.e.SetExits(symbol, x)
+}
+
 // Reset is the host's own: the desktop is the computer that runs TradeCraft.
 func (t engineTrading) Reset(_ context.Context, initial float64) (paper.Account, error) {
 	return t.e.Reset(initial)

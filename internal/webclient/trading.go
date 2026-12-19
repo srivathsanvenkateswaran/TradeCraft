@@ -130,6 +130,12 @@ func (t *Trading) Reverse(ctx context.Context, symbol string) (paper.Account, er
 	return t.ask(ctx, "POST", "/api/paper/positions/"+url.PathEscape(symbol)+"/reverse", nil)
 }
 
+// SetExits is POST /api/paper/positions/{symbol}/exits: the position's take profit and stop loss, nil for
+// none.
+func (t *Trading) SetExits(ctx context.Context, symbol string, x paper.Bracket) (paper.Account, error) {
+	return t.ask(ctx, "POST", "/api/paper/positions/"+url.PathEscape(symbol)+"/exits", map[string]*float64{"takeProfit": x.TakeProfit, "stopLoss": x.StopLoss})
+}
+
 // Reset is POST /api/paper/reset, which the server takes from its own computer only.
 func (t *Trading) Reset(ctx context.Context, initial float64) (paper.Account, error) {
 	return t.ask(ctx, "POST", "/api/paper/reset", map[string]float64{"initial": initial})
