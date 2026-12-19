@@ -417,3 +417,50 @@ func (fig *figures) place(g text.Glyph, pen fixed.Int26_6, rest string, runes in
 	}
 	return pen, pen + alone, rest[size:], runes + 1
 }
+
+// Line draws s on one line at size in the theme's font of weight, cut off with "…" at
+// gtx.Constraints.Max.X, in a box lineHeight device pixels high with the text in its middle: for a size or
+// a line height that none of the TextStyles has, such as tradingview.com's 14 px text in lines of 18. The
+// box is labelled with s for screen readers and kittest.
+func (th *Theme) Line(gtx layout.Context, s string, size unit.Sp, weight font.Weight, lineHeight int, col color.NRGBA) layout.Dimensions {
+	f := th.Font
+	f.Weight = weight
+	th.Shaper.LayoutString(text.Parameters{
+		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: max(gtx.Constraints.Max.X, 1), WrapPolicy: text.WrapGraphemes, Locale: gtx.Locale,
+	}, s)
+	var gs []text.Glyph
+	width, ascent, desc := 0, 0, 0
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if len(gs) == 0 {
+			ascent, desc = g.Ascent.Ceil(), g.Descent.Ceil()
+		}
+		gs = append(gs, g)
+		width = max(width, (g.X + g.Advance).Ceil())
+	}
+	width = min(width, gtx.Constraints.Max.X)
+	if len(gs) > 0 {
+		top := int(math.Round(float64(lineHeight-ascent-desc) / 2))
+		for len(gs) > 0 { // a path ends after 32 glyphs, as Label's
+			n := min(len(gs), 32)
+			th.fillGlyphsAt(gtx.Ops, gs[:n], top+ascent, col)
+			gs = gs[n:]
+		}
+	}
+	box := image.Pt(width, lineHeight)
+	area := clip.Rect{Max: box}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	area.Pop()
+	return layout.Dimensions{Size: box}
+}
+
+// LineWidth is how wide Line draws s when it has the room, in device pixels.
+func (th *Theme) LineWidth(gtx layout.Context, s string, size unit.Sp, weight font.Weight) int {
+	f := th.Font
+	f.Weight = weight
+	th.Shaper.LayoutString(text.Parameters{Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}, s)
+	width := 0
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		width = max(width, (g.X + g.Advance).Ceil())
+	}
+	return width
+}
