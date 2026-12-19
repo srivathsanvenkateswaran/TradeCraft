@@ -149,8 +149,7 @@ func TestExitTrading(t *testing.T) {
 	}
 
 	// The limit dragged to 125.
-	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: orderLineID(limit.ID), Kind: "drop", Price: 125})
-	ts.settleTrading(t)
+	ts.olDropConfirm(t, limit.ID, 125)
 	for _, o := range r.e.Account().Orders {
 		if o.ID == limit.ID && *o.Price != 125 {
 			t.Fatalf("after the drag the engine has the limit at %v", *o.Price)
@@ -164,7 +163,7 @@ func TestExitTrading(t *testing.T) {
 		t.Fatalf("after closing half the position is %v", q)
 	}
 	ts.orderLineEvent(chart.PriceLineEvent{Owner: orderLinesOwner, ID: positionLineID, Kind: "close"})
-	ts.settleTrading(t)
+	ts.olPress(t, olConfirmLabel)
 	if _, has := r.e.Account().Positions[btc]; has {
 		t.Fatalf("after the × the engine's positions are %+v", r.e.Account().Positions)
 	}

@@ -270,3 +270,30 @@ func TestTheCloseButtonOnHover(t *testing.T) {
 		t.Errorf("a click on it told %+v", ev)
 	}
 }
+
+// A drag that ends without a release, because the pointer was taken away, reports "cancel" and puts the line
+// back at its price. A press that didn't move reports nothing.
+func TestACancelledDragOfAPriceLine(t *testing.T) {
+	m, p := linesMouse(t)
+	c := m.c
+	c.SetPriceLines("orders", []PriceLine{{ID: "o1", Price: p, Label: "Buy 1", Draggable: true}})
+	m.frame()
+	d := drawnLine(t, c, "orders", "o1")
+	x := float32(c.last.plot.Dx()) / 3
+	m.press(x, float32(d.y))
+	c.priceLineCancel()
+	if ev := c.PriceLineEvents(); len(ev) != 0 {
+		t.Fatalf("a cancelled press reports %+v", ev)
+	}
+	m.press(x, float32(d.y))
+	m.drag(x, float32(d.y)+40)
+	c.PriceLineEvents()
+	c.priceLineCancel()
+	if ev := c.PriceLineEvents(); !slices.Equal(ev, []PriceLineEvent{{Owner: "orders", ID: "o1", Kind: "cancel", Price: p}}) {
+		t.Fatalf("the cancelled drag reports %+v, want one cancel at %v", ev, p)
+	}
+	m.frame()
+	if got := drawnLine(t, c, "orders", "o1"); got.price != p {
+		t.Errorf("after the cancel the line is at %v, want its own %v", got.price, p)
+	}
+}

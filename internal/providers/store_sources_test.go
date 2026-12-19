@@ -350,3 +350,24 @@ func TestYahoosPricedRowOfADayIsKept(t *testing.T) {
 		t.Fatalf("%d bars kept of three priced days", len(got[0].bars))
 	}
 }
+
+// TestYahooBeginsWhicheverDayYoungWasBorn: YOUNG's first day falls on each day of the week in turn (a
+// weekend one moves to the Monday, as Yahoo's firstTradeDate is a trading day), and Yahoo's window from it
+// tells the store where the symbol begins every time, whatever today is.
+func TestYahooBeginsWhicheverDayYoungWasBorn(t *testing.T) {
+	defer func(a int64) { youngAge = a }(youngAge)
+	for age := int64(700); age < 707; age++ {
+		youngAge = age
+		resetState()
+		setHandler(fakeMarket)
+		got := answersOf(t, func(ctx context.Context) error {
+			_, err := yahooCandles(ctx, "YOUNG", "1D", 1500, false, time.Now().Unix())
+			return err
+		})
+		born := stockBorn("YOUNG", day)
+		if len(got) != 1 || !got[0].hasBegin || got[0].begins != born {
+			t.Errorf("YOUNG first traded %s: %d answers, %+v; want it to begin at %d",
+				time.Unix(marketBorn("YOUNG", day), 0).UTC().Format("Mon 2006-01-02"), len(got), got, born)
+		}
+	}
+}

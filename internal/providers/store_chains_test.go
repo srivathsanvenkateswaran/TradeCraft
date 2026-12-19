@@ -18,13 +18,26 @@ import (
 // fakes), with a bar every interval from a symbol's first one up to the forming one, and prices that move
 // with the time, so that a bar in the wrong place shows.
 
+// youngAge is how many intervals ago YOUNG was first traded (a test moves it to try each weekday).
+var youngAge int64 = 700
+
 // marketBorn is when each fake symbol was first traded: most long ago, YOUNG lately.
 func marketBorn(symbol string, step int64) int64 {
 	now := time.Now().Unix()
 	if strings.Contains(symbol, "YOUNG") {
-		return (now - 700*step) / step * step
+		return (now - youngAge*step) / step * step
 	}
 	return (now - 30*365*day) / day * day
+}
+
+// stockBorn is a stock's first trading day as Yahoo's firstTradeDate gives it: its first bar, never a
+// weekend, on which the fake market sends no day.
+func stockBorn(symbol string, step int64) int64 {
+	born := marketBorn(symbol, step)
+	for step == day && !weekday(born) {
+		born += day
+	}
+	return born
 }
 
 func marketPrice(at int64) (o, h, l, c float64) {
@@ -149,7 +162,7 @@ func fakeMarket(r *http.Request) (*http.Response, error) {
 			days, _ := strconv.Atoi(strings.TrimSuffix(rg, "d"))
 			p1, p2 = now-int64(days)*day, now+1
 		}
-		born := marketBorn(symbol, step)
+		born := stockBorn(symbol, step)
 		if p2 < born {
 			return jsonResp(r, 400, map[string]any{"chart": map[string]any{"result": nil, "error": map[string]any{
 				"code": "Bad Request", "description": "Data doesn't exist for startDate = 1, endDate = 2"}}}), nil

@@ -11,16 +11,20 @@ import (
 	"tradecraft/internal/paper"
 )
 
-// Positions and orders on the chart. Each chart draws those of its own symbol through the chart's price
-// lines (owner "orders"): the position as a solid line at its entry price, a working order as a line at
-// its price that can be dragged, and a take profit or stop loss as a dashed one (P: TradingView's lines
-// need an account and weren't measured). Each has an × that closes the position or cancels the order.
-// Settings › Trading says whether they show, what their labels say and where their boxes are.
+// Positions and orders on the chart, as tradingview.com draws them (measurements 50.3, "The lines on the
+// chart"; tradinglines.go has the colours and the dashes). Each chart draws those of its own symbol through
+// the chart's price lines (owner "orders"): the position as a solid line at its entry price in its side's
+// colour, a working order as a dashed line at its price that can be dragged, and a take profit or stop loss
+// as a dotted one. Each has TradingView's box, the quantity in a filled cell and then the P&L or the order's
+// name. A position's line has round buttons that close and reverse it, and an order's box an × that cancels
+// it; each asks first (tradinglines.go) unless One-click trading is on. Settings › Trading says whether
+// the lines show, what their boxes say and where they are.
 //
 // The lines are a chart's (slot): two charts of one symbol both draw them. A chart that replays draws the
-// replay account's and not the live account's. A drop sends one Modify of the order's price, and the chart
-// holds the line where it was dropped until its lines are set again, with the answer. A drag is no undo
-// entry: an order isn't the chart's (P until TradingView's undo is checked against it).
+// replay account's and not the live account's. A dropped line stays where it was dropped with a ✓ and a ↶
+// beside its box, and nothing is sent until the ✓: then one Modify of the order's price. With One-click
+// trading the drop sends it. A drag is no undo entry: an order isn't the chart's (P until TradingView's
+// undo is checked against it).
 
 // orderLinesOwner is the chart's owner name of these lines.
 const orderLinesOwner = "orders"
@@ -35,11 +39,8 @@ const (
 // orderLineID is the id of the line of the working order with the id.
 func orderLineID(id string) string { return orderLinePre + id }
 
-// bracketDash and projectDash are a bracket's and a projected order's dashes, in dp (P).
-var (
-	bracketDash = []float32{4, 4}
-	projectDash = []float32{2, 3}
-)
+// projectDash is a projected order's dashes, in dp (P).
+var projectDash = []float32{2, 3}
 
 // orderLineState is what the shell keeps of the lines it gave the charts.
 type orderLineState struct {
@@ -63,6 +64,7 @@ type lineKey struct {
 	ticketSide           paper.Side
 	ticketTab            int
 	ticketQty            string
+	drag                 olDrag // an order's line that was dragged and waits for its ✓
 }
 
 // slotAccount is the account whose positions and orders sl's chart shows: the replay account while the
@@ -142,26 +144,36 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 			return pmInCurrency(round8(v), a.TermsFor(sym).Currency)
 		}
 	}
-	line := func(id string, price float64, col color.NRGBA, label string) chart.PriceLine {
-		return chart.PriceLine{ID: id, Price: price, Color: col, Label: label, Close: true, CloseOnHover: set.controls != "always",
+	hover := set.controls != "always"
+	line := func(id string, price float64, col color.NRGBA, head, label string) chart.PriceLine {
+		return chart.PriceLine{ID: id, Price: price, Color: col, Head: head, Label: label, Close: true, CloseOnHover: hover,
 			Short: !set.extended, Align: set.lineAlign()}
 	}
+	// A gain is written in the up colour and a loss in the down colour, as in the panel.
+	gainOf := func(entry, px, signedQty float64) color.NRGBA { return gainColour(th, round8(signedQty*(px-entry))) }
+	drag := s.olDragOn(replay)
 	var lines []chart.PriceLine
 	pos := a.Positions[sym]
 	if pos.Qty != 0 {
-		side, col := "Long", th.Up
+		side, col := "Long", olBuy
 		if pos.Qty < 0 {
-			side, col = "Short", th.Down
+			side, col = "Short", olSell
 		}
-		label := side + " " + qtyText(math.Abs(pos.Qty))
 		mark := last
 		if m, ok := s.pmMark(sym, pos.Qty); ok && !replay {
 			mark = m // a long at the bid, a short at the ask
 		}
+		l := line(positionLineID, pos.Avg, col, olQty(pos.Qty), side)
 		if set.pnl && set.pnlPositionsOn && hasLast {
-			label += "  " + pnlText(set.pnlPositions, pos.Avg, mark, pos.Qty, tick, money)
+			l.Label, l.LabelColor = pnlText(set.pnlPositions, pos.Avg, mark, pos.Qty, tick, money), gainOf(pos.Avg, mark, pos.Qty)
 		}
-		lines = append(lines, line(positionLineID, pos.Avg, col, label))
+		// TradingView's × and ⇅ at the box's left, in place of an × in it.
+		l.Close = false
+		l.Buttons = []chart.LineButton{{Kind: "close", Glyph: chart.GlyphCross, OnHover: hover}}
+		if set.reverse {
+			l.Buttons = append(l.Buttons, chart.LineButton{Kind: "reverse", Glyph: chart.GlyphReverse, OnHover: hover})
+		}
+		lines = append(lines, l)
 	}
 	for i := range a.Orders {
 		o := &a.Orders[i]
@@ -172,46 +184,55 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		if o.Type == paper.StopLimit && o.StopPrice != nil {
 			price = *o.StopPrice // the line is at the trigger
 		}
-		col := th.Up
+		col := olBuy
 		if o.Side == paper.Sell {
-			col = th.Down
+			col = olSell
 		}
-		label := orderSide(o.Side) + " " + qtyText(o.Qty) + " " + orderTypeName(o.Type)
-		l := line(orderLineID(o.ID), price, col, label)
-		l.Draggable = true
+		// A line that was dragged is where it was dropped until its ✓ or ↶.
+		if drag.on && drag.id == o.ID {
+			price = drag.price
+		}
+		l := line(orderLineID(o.ID), price, col, qtyText(o.Qty), orderSide(o.Side)+" "+strings.ToLower(orderTypeName(o.Type)))
+		l.Draggable, l.Dash, l.TagOutline = true, olOrderDash, true
 		if exit := o.Note == "take profit" || o.Note == "stop loss"; exit || o.IsBracket {
-			name := "TP"
-			l.Color = th.Up
+			l.Color, l.Label = olTakeProfit, "TP"
 			if o.Note == "stop loss" {
-				name, l.Color = "SL", th.Down
+				l.Color, l.Label = olStopLoss, "SL"
 			}
-			l.Dash = bracketDash
-			l.Label = name + " " + qtyText(o.Qty)
+			l.Dash, l.TagOutline = olBracketDash, false
 			// What it gains or loses: from its waiting entry order's price, or, once that has filled or
-			// for a market order's bracket, from the position's entry.
+			// for a market order's bracket, from the position's entry. An entry that was dragged counts
+			// from where it was dropped, as TradingView's boxes follow the new entry.
 			entry, signed, ok := pos.Avg, math.Copysign(o.Qty, pos.Qty), pos.Qty != 0
 			for j := range a.Orders {
 				if p := &a.Orders[j]; o.Parent != "" && p.ID == o.Parent && p.Price != nil {
 					entry, signed, ok = *p.Price, p.Qty, true
+					if drag.on && drag.id == p.ID && p.Type != paper.StopLimit {
+						entry = drag.price
+					}
 					if p.Side == paper.Sell {
 						signed = -p.Qty
 					}
 				}
 			}
 			if set.pnl && set.pnlBracketsOn && ok {
-				l.Label += "  " + pnlText(set.pnlBrackets, entry, price, signed, tick, money)
+				l.Label, l.LabelColor = pnlText(set.pnlBrackets, entry, price, signed, tick, money), gainOf(entry, price, signed)
 			}
+		}
+		if drag.on && drag.id == o.ID && !drag.live && !drag.sent {
+			l.Close = false
+			l.Buttons = []chart.LineButton{{Kind: "confirm", Glyph: chart.GlyphCheck}, {Kind: "discard", Glyph: chart.GlyphUndo}}
 		}
 		lines = append(lines, l)
 	}
 	// The market order the open ticket would place, at the last price.
 	if tk := &s.tradingOf().ticket; set.project && tk.open && tk.modify == "" && tk.symbol == sym && tk.replay == replay &&
 		tk.orderType() == paper.Market && hasLast {
-		col := th.Up
+		col := olBuy
 		if tk.side == paper.Sell {
-			col = th.Down
+			col = olSell
 		}
-		l := line(projectLineID, last, col, orderSide(tk.side)+" "+strings.TrimSpace(tk.qty.Text())+" Market")
+		l := line(projectLineID, last, col, strings.TrimSpace(tk.qty.Text()), orderSide(tk.side)+" market")
 		l.Close, l.Dash = false, projectDash
 		lines = append(lines, l)
 	}
@@ -231,6 +252,7 @@ func (s *Shell) orderLinesFrame() {
 			delete(ls.set, id)
 		}
 	}
+	s.olDragFrame()
 	tk := &st.ticket
 	for _, sl := range s.slots {
 		_, replay := s.slotAccount(sl)
@@ -239,7 +261,7 @@ func (s *Shell) orderLinesFrame() {
 			last, _ = s.replayPrice(sl.shown.Symbol)
 		}
 		of := lineKey{rev: st.rev, replayRev: st.replay.rev, replay: replay, symbol: sl.shown.Symbol, theme: s.th.Name, last: last,
-			book: st.books[sl.shown.Symbol], set: s.tradingSettings(), ticket: tk.open}
+			book: st.books[sl.shown.Symbol], set: s.tradingSettings(), ticket: tk.open, drag: st.ol.drag}
 		if tk.open {
 			of.ticketReplay, of.ticketSymbol, of.modify = tk.replay, tk.symbol, tk.modify
 			of.ticketSide, of.ticketTab, of.ticketQty = tk.side, tk.tabs.Selected, tk.qty.Text()
@@ -255,8 +277,9 @@ func (s *Shell) orderLinesFrame() {
 }
 
 // orderLineEvent does what one event of a price line of the chart the shell works on asks, when the line
-// is an order's or the position's: a drop moves the order to the price, the × closes the position or
-// cancels the order, and a click on an order's line opens the ticket on it.
+// is an order's or the position's: a drop holds the order's line at the price until its ✓ sends it or its
+// ↶ takes it back, the × closes the position or cancels the order and ⇅ reverses the position, each after
+// its dialog, and a click on an order's line opens the ticket on it. With One-click trading nothing asks.
 func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 	if e.Owner != orderLinesOwner || !s.hasTrading() || e.ID == projectLineID {
 		return
@@ -272,14 +295,12 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 		}
 	}
 	if e.ID == positionLineID {
-		if e.Kind != "close" {
-			return
+		switch e.Kind {
+		case "close":
+			s.olAsk(olClose, sym, "", replay)
+		case "reverse":
+			s.olAsk(olReverse, sym, "", replay)
 		}
-		if replay {
-			s.replayClose(sym, 0)
-			return
-		}
-		s.closePosition(sym, 0)
 		return
 	}
 	id, ok := strings.CutPrefix(e.ID, orderLinePre)
@@ -295,24 +316,52 @@ func (s *Shell) orderLineEvent(e chart.PriceLineEvent) {
 	if o == nil {
 		return
 	}
-	switch e.Kind {
-	case "drop":
-		price := e.Price
+	st := s.tradingOf()
+	send := func(price float64) {
 		change := paper.Order{Price: &price}
 		if o.Type == paper.StopLimit {
 			change = paper.Order{StopPrice: &price}
 		}
+		// The line stays where it is until the answer: then the charts get the order's lines again.
+		done := func(refused string) {
+			if d := &st.ol.drag; d.id == id && d.replay == replay {
+				*d = olDrag{}
+			}
+			again(refused)
+		}
 		if replay {
-			s.replayModify(id, change, again)
+			s.replayModify(id, change, done)
 			return
 		}
-		s.modifyOrder(id, change, again)
+		s.modifyOrder(id, change, done)
+	}
+	switch e.Kind {
+	case "drag":
+		// The brackets' boxes follow the entry while it moves.
+		st.ol.drag = olDrag{on: true, live: true, id: id, replay: replay, price: e.Price}
+	case "cancel":
+		// The pointer was taken away mid-drag: the line is back at the order's price, and so are the boxes.
+		if d := &st.ol.drag; d.live && d.id == id && d.replay == replay {
+			*d = olDrag{}
+		}
+	case "drop":
+		if s.tradingSettings().oneClick {
+			st.ol.drag = olDrag{on: true, sent: true, id: id, replay: replay, price: e.Price}
+			send(e.Price)
+			return
+		}
+		st.ol.drag = olDrag{on: true, id: id, replay: replay, price: e.Price}
+	case "confirm":
+		if d := &st.ol.drag; d.on && d.id == id && d.replay == replay && !d.sent && !d.live {
+			d.sent = true
+			send(d.price)
+		}
+	case "discard":
+		if d := &st.ol.drag; d.id == id && d.replay == replay && !d.sent {
+			*d = olDrag{}
+		}
 	case "close":
-		if replay {
-			s.replayCancel(id)
-			return
-		}
-		s.cancelOrder(id)
+		s.olAsk(olCancel, o.Symbol, id, replay)
 	case "click":
 		s.openTicketOn(*o, replay)
 	}
