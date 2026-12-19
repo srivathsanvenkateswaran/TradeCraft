@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -112,5 +113,18 @@ func TestEveryChangeGoesUpARevision(t *testing.T) {
 	}
 	if a, _ = r.e.Reset(0); a.Rev() != 4 {
 		t.Errorf("a reset left the revision at %d, want 4", a.Rev())
+	}
+}
+
+// The live account is TradingView's paper account, which doesn't trade NSE's symbols.
+func TestTheLiveAccountRefusesNSE(t *testing.T) {
+	r := newRig(t)
+	r.src.set("NSE:RELIANCE", flat(t0, 1400))
+	_, err := r.e.Place(paper.Order{Symbol: "NSE:RELIANCE", Side: paper.Buy, Type: paper.Limit, Price: ptr(1300), Qty: 1})
+	if !errors.Is(err, paper.ErrRejected) || !strings.Contains(err.Error(), paper.NonTradable) {
+		t.Errorf("a limit buy of NSE:RELIANCE on the live account: %v", err)
+	}
+	if a := r.e.Account(); len(a.Orders) != 0 {
+		t.Errorf("orders after the refusal: %+v", a.Orders)
 	}
 }

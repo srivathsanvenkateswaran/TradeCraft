@@ -102,6 +102,27 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			stopped = o.ID
 			continue
 		}
+		clamped := ""
+		if a.untradable(sym) {
+			// Such a symbol is only closed: an order is filled for no more than what is held, and one with
+			// nothing to close is cancelled, so that two closing orders can't end in a position.
+			held := a.Positions[sym].Qty
+			if held == 0 || (held > 0) == (o.Side == Buy) {
+				a.drop(at, func(x *Order) bool { return x.ID == o.ID || x.Parent == o.ID })
+				a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID, OrderID: o.ID,
+					Note: fmt.Sprintf("%s %s cancelled: %s, and there is nothing held to close", o.Side, o.Type, NonTradable)}}, a.History...)
+				if len(a.History) > maxHistory {
+					a.History = a.History[:maxHistory]
+				}
+				a.changes++
+				continue
+			}
+			if asked := o.Qty; asked > math.Abs(held) {
+				// It fills for what is held, and the history and the log say what became of the rest.
+				o.Qty = math.Abs(held)
+				clamped = fmt.Sprintf("filled %s of %s: the rest cancelled, %s", plain(o.Qty), plain(asked), NonTradable)
+			}
+		}
 		if pos := a.Positions[sym].Qty; pos != 0 && (pos > 0) == (o.Side == Buy) && !o.IsBracket && a.OldTerms(sym) {
 			// It would add to a position opened on old terms, which can only be closed or reversed: placed
 			// before the upgrade, it is cancelled rather than filled, with the brackets that wait for it.
@@ -121,6 +142,10 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 		note := o.Note
 		if note == "" {
 			note = string(o.Type) + " order"
+		}
+		if clamped != "" {
+			note += ": " + clamped
+			a.log(at, "Order %s %s", o.ID, clamped)
 		}
 		out = append(out, a.ordered(a.fill(sym, o.Side, o.Qty, bestPx, kind, note, o.CID, at, f, gap), o.ID))
 	}
@@ -448,6 +473,12 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	if err := check(&o); err != nil {
 		return nil, err
 	}
+	if err := a.refuseOpening(o.Symbol, o.Side, o.Qty); err != nil { // closing what is held is still allowed
+		return nil, err
+	}
+	if pos := a.Positions[o.Symbol].Qty; a.untradable(o.Symbol) && pos != 0 && (pos > 0) != (o.Side == Buy) && !o.IsBracket && o.Qty > math.Abs(pos) {
+		o.Qty = math.Abs(pos) // past the position by rounding only: it closes it, with no dust the other way
+	}
 	switch {
 	case o.Type == Market || o.IsBracket:
 		o.Expiry = 0 // only an order that waits has a time in force
@@ -550,6 +581,11 @@ func (a *Account) ModifyAt(id string, o Order, at int64) error {
 	}
 	if err := a.bracketsHold(&m); err != nil {
 		return err
+	}
+	if m.Qty > a.Orders[i].Qty && !m.IsBracket {
+		if err := a.refuseOpening(m.Symbol, m.Side, m.Qty); err != nil {
+			return err
+		}
 	}
 	if old := a.Orders[i]; m.Qty > old.Qty && !m.IsBracket {
 		if px, ok := level(&m); ok {
@@ -693,6 +729,9 @@ func (a *Account) ReverseAt(symbol string, px Price, at int64, f series.Freshnes
 	side := Buy
 	if pos.Qty > 0 {
 		side = Sell
+	}
+	if a.untradable(symbol) { // a reverse opens the position on the other side
+		return nil, fmt.Errorf("%w: %s: %s", ErrRejected, NonTradable, symbol)
 	}
 	last, kind := px.For(side)
 	if !(last > 0) {

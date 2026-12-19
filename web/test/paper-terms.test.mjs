@@ -56,3 +56,19 @@ test("a replay order that adds to an old position is cancelled when reached", as
   assert.match(a.history[0].note, /close it first/);
   assert.equal(a.positions["CME:MES1!"].qty, 2);
 });
+
+// TradingView's paper account refuses NSE symbols, as internal/paper's Tradable and refuseOpening do.
+test("NSE symbols are not tradable on the live paper account", async () => {
+  const { tradable, refusesOpening, NON_TRADABLE } = await import("../js/paper.js");
+  assert.equal(NON_TRADABLE, "Non-tradable symbol");
+  for (const [sym, want] of Object.entries({ "NSE:RELIANCE": false, "YAHOO:RELIANCE.NS": false, "yahoo:tcs.ns": false, "NASDAQ:AAPL": true, "BSE:RELIANCE": true, "YAHOO:AAPL": true, "YAHOO:^NSEI": true })) {
+    assert.equal(tradable(sym), want, sym);
+  }
+  const acct = { positions: { "NSE:TCS": { qty: 2 } } };
+  assert.equal(refusesOpening(acct, "NSE:RELIANCE", "buy", 1), "Non-tradable symbol: NSE:RELIANCE");
+  assert.equal(refusesOpening(acct, "NSE:TCS", "buy", 1), "Non-tradable symbol: NSE:TCS", "adding to a long");
+  assert.equal(refusesOpening(acct, "NSE:TCS", "sell", 2), "", "closing it");
+  assert.equal(refusesOpening(acct, "NSE:TCS", "sell", 2 * (1 + 1e-10)), "", "closing it, to rounding");
+  assert.equal(refusesOpening(acct, "NSE:TCS", "sell", 2.5), "Non-tradable symbol: NSE:TCS", "past it");
+  assert.equal(refusesOpening(acct, "NASDAQ:AAPL", "buy", 5), "");
+});

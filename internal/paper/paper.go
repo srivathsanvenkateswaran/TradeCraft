@@ -169,6 +169,9 @@ type Account struct {
 	// Market is how each symbol trades (TermsOf in the app). Nil keeps every symbol in the account's currency
 	// at 1x, as the replay account and the tests have it.
 	Market func(symbol string) Terms `json:"-"`
+	// Tradable is whether the account trades a symbol (Tradable in the app's live account). Nil trades every
+	// symbol, as the replay account and the tests have it: Replay Trading works on any symbol.
+	Tradable func(symbol string) bool `json:"-"`
 	// Marks is what each position is valued at for the buying power (Available): the engine's last prices.
 	// Nil, or a symbol it has no price for, values a position at its average price.
 	Marks func(symbol string, qty float64) (float64, bool) `json:"-"`
@@ -210,7 +213,7 @@ func Fresh(initial float64) *Account {
 func (a *Account) Reset(initial float64) {
 	f := Fresh(initial)
 	f.FeePct, f.Commission, f.Extra, f.CIDs = a.FeePct, a.Commission, a.Extra, a.CIDs
-	f.Rates, f.Market, f.Marks = a.Rates, a.Market, a.Marks
+	f.Rates, f.Market, f.Marks, f.Tradable = a.Rates, a.Market, a.Marks, a.Tradable
 	*a = *f
 }
 

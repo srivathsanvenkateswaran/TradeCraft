@@ -642,6 +642,18 @@ func (s *Shell) tkStopReached() bool {
 	return p <= ref
 }
 
+// fuTicketNonTradable is whether the live ticket can't place an order: its symbol isn't one the paper account
+// trades (paper.Tradable) and nothing is held to close on its side. TradingView says so on the ticket and
+// disables the button; the replay account trades any symbol.
+func (s *Shell) fuTicketNonTradable() bool {
+	tk := &s.tradingOf().ticket
+	if tk.replay || paper.Tradable(tk.symbol) {
+		return false
+	}
+	pos := s.account().Positions[tk.symbol].Qty
+	return pos == 0 || (pos > 0) == (tk.side == paper.Buy)
+}
+
 // newCID is a client id for an order.
 func newCID() string {
 	var b [12]byte
@@ -680,7 +692,7 @@ func retried(ctx context.Context, call func(ctx context.Context) (paper.Account,
 // one. While an order is out it does nothing.
 func (s *Shell) submitTicket() {
 	tk := &s.tradingOf().ticket
-	if !tk.open || tk.sending || tk.placed || s.tkStopReached() {
+	if !tk.open || tk.sending || tk.placed || s.tkStopReached() || s.fuTicketNonTradable() {
 		return
 	}
 	o, err := s.ticketOrder()
@@ -969,11 +981,15 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		btn.Min.Y = bottom - 2*dp(40) - dp(8)
 	}
 	bottom = btn.Min.Y - dp(ticketRow)
-	if tk.refused != "" {
+	line := tk.refused
+	if line == "" && s.fuTicketNonTradable() {
+		line = paper.NonTradable
+	}
+	if line != "" {
 		m := op.Record(gtx.Ops)
 		rg := gtx
 		rg.Constraints = layout.Constraints{Max: image.Pt(inner, r.Dy())}
-		rd := th.Wrapped(rg, tk.refused, kit.Small, th.Down)
+		rd := th.Wrapped(rg, line, kit.Small, th.Down)
 		refused := m.Stop()
 		bottom -= rd.Size.Y
 		at := op.Offset(image.Pt(pad, bottom)).Push(gtx.Ops)
@@ -1009,7 +1025,7 @@ func (s *Shell) layoutTicketButton(gtx layout.Context, btn image.Rectangle) {
 	tk, th, dp := &s.tradingOf().ticket, s.th, gtx.Dp
 	first, second := s.submitWords()
 	a := &tk.submit
-	a.Label, a.Disabled = s.submitLabel(), tk.sending || s.tkStopReached()
+	a.Label, a.Disabled = s.submitLabel(), tk.sending || s.tkStopReached() || s.fuTicketNonTradable()
 	fill, ink := buySellBuy, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	if tk.side == paper.Sell {
 		fill = buySellSell

@@ -4518,7 +4518,7 @@ Leverage (beh, the ticket's "Trade value (Nx)" and the Orders tab's Leverage and
 | Stocks | NASDAQ:AAPL 1x: the ticket says "Shares", has no Trade value box, and puts 328.15 USD beside 1 share; a buy limit of 1 at 250.00 had Leverage 1x and Margin 250.00 USD in the Orders tab. NYSE:BRK.B the same (557.99 USD for 1 share) | 1x |
 | Forex | FX:EURUSD 20x (1,000 units: Trade value 1,070.83 USD, margin 53.54 USD, pip value 0.1 USD); FX:USDJPY 20x (1,000 at 161.257: Trade value 999.31 USD, margin 49.97 USD, so JPY is turned into dollars) | 20x |
 | Futures | CME_MINI:ES1! 10x: 1 contract is Trade value 355,250.00 USD and margin 35,525.00 USD, its price times a point value of 50 | 10x, at the contract's point value (50.7) |
-| NSE | NSE:RELIANCE is "Non-tradable symbol" on the paper account (delayed data only) | tradeable, in rupees at Yahoo's USDINR |
+| NSE | NSE:RELIANCE is "Non-tradable symbol" on the paper account (delayed data only) | refused with "Non-tradable symbol" (an order that only closes a held position still goes through; on the live account only, not Replay Trading) |
 
 The USDT rate (beh): TradingView's Balance history gave 0.998880 for each close between 13:50:49 and 13:51:10 UTC. At those seconds Kraken's USDTUSD was bid 0.99889–0.99891, ask 0.99892–0.99893, last 0.99890–0.99892, and Coinbase's USDT-USD bid 0.99889, ask 0.99890, last 0.99889–0.99890. TradingView's rate is 1 to 2 hundred-thousandths under both, so it isn't either of them (its source wasn't found). TradeCraft takes Kraken's last close (then Coinbase's): on a profit of 1,000 USDT that is about 0.02 USD more than TradingView's. Every rate TradeCraft used is in its history entry, as TradingView's is in its Balance history.
 
@@ -4535,7 +4535,7 @@ The trades (beh; TradingView's fills from its Balance history and Positions tab,
 
 Each market order filled 1 to 2 dollars away from the bid or ask the ticket showed 2.5 s before the click (45,483.50 shown, 45,485.68 filled): TradingView fills at the quote when the order arrives, and so does TradeCraft, which asks the exchange for its book when the order comes.
 
-What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); NSE symbols, which TradingView doesn't paper trade; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
+What still differs in the money: limit and stop orders that wait trigger on the last trade, not on the bid and ask (TradeCraft has no stream of quotes); NSE symbols, which TradeCraft now refuses as TradingView does; the rate's source, by about 0.002 %; and Replay Trading's practice account, which counts every symbol in its own currency at 1x.
 
 ### 50.7 Futures point values and the account panel's head (2026-12-17, 14:55–15:05 UTC, same account and browser)
 
@@ -4741,5 +4741,7 @@ In the shell (`internal/desktop/shell/trexits.go`, `trpanel.go`; the chart's par
 | The Activity log | Time and Text, rows of 48, newest first, in TradingView's sentences; the engine keeps the last 500 lines, and reads the fills from before it kept them from the history | prices are written with the decimals they have ("47160", not "47160.00"); a market order's line has no space at its end; an expiry reads "Order o1 expired: its time in force ended" (TradingView's wasn't seen) |
 | Analytics | the four figures with TradingView's decimals, "Performance", the legend, and the Cumulative PnL as a smooth line through a dot for each trade, 60 apart and 29 from the left (closer when they don't fit), the area under it, the dotted lines, the whole line at 0 and the last sum's tag. A ratio with nothing to divide by is "—". A trade that waits for a rate is left out and counted in a line under the legend | no settings or full-screen buttons on the chart; the tab scrolls when the panel is lower than 360 |
 | Shares | the ticket's quantity is "Shares" for a stock (a US, Indian or Yahoo share) and "Units" otherwise | no ▾ beside it |
+
+A live position in a symbol the paper account doesn't trade (NSE) has no ⇅ on its line, and an order on it that is filled for less than it asked, because only what is held can be closed, says so in its fill's note and in the log: "Order o1 filled 1 of 2: the rest cancelled, Non-tradable symbol" (TradeCraft's words).
 
 Not built: "+ Add level" (several take profits and stop losses for parts of one order), in the ticket and in the position's form.

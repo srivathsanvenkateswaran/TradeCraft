@@ -173,7 +173,9 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 		// TradingView's × and ⇅ at the box's left, in place of an × in it.
 		l.Close = false
 		l.Buttons = []chart.LineButton{{Kind: "close", Glyph: chart.GlyphCross, OnHover: hover}}
-		if set.reverse {
+		// A live position in a symbol the paper account doesn't trade can only be closed: a reverse would open
+		// the other side, which the engine refuses.
+		if set.reverse && (replay || paper.Tradable(sym)) {
 			l.Buttons = append(l.Buttons, chart.LineButton{Kind: "reverse", Glyph: chart.GlyphReverse, OnHover: hover})
 		}
 		s.trPositionLine(&l, a, sym, replay)

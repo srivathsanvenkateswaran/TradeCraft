@@ -552,3 +552,35 @@ func TestTrAFinerPriceIsNotMovedByTheForm(t *testing.T) {
 		t.Errorf("the order's price is %v", *got.Price)
 	}
 }
+
+// A live position in a symbol the paper account doesn't trade has no ⇅ on its line: it can only be closed.
+// The replay account trades every symbol, and its position keeps the button.
+func TestTrNoReverseOnANonTradablePosition(t *testing.T) {
+	const nse = "NSE:RELIANCE"
+	if paper.Tradable(nse) {
+		t.Skip("the paper account trades NSE")
+	}
+	ft := newTradingFake()
+	ft.acct.Positions[nse] = paper.Position{Qty: 2, Avg: 100}
+	ts := tradeShell(t, `{"panes":[{"symbol":"`+nse+`","tf":"1h"}]}`, ft)
+	kinds := func() []string {
+		var out []string
+		for _, b := range lineByID(t, ts.orderLines(ts.cur()), positionLineID).Buttons {
+			out = append(out, b.Kind)
+		}
+		return out
+	}
+	if got := kinds(); !slices.Equal(got, []string{"close"}) {
+		t.Errorf("a non-tradable position's line has the buttons %v, want close only", got)
+	}
+	ts2, _, _ := trLong(t)
+	if got := func() []string {
+		var out []string
+		for _, b := range lineByID(t, ts2.orderLines(ts2.cur()), positionLineID).Buttons {
+			out = append(out, b.Kind)
+		}
+		return out
+	}(); !slices.Equal(got, []string{"close", "reverse"}) {
+		t.Errorf("a tradable position's line has the buttons %v", got)
+	}
+}

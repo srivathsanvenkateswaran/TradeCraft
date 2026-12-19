@@ -63,6 +63,7 @@ func (v *pageView) goTo(addr string) {
 	v.post(func() {
 		path, push := v.router.Go(addr)
 		if push {
+			v.shelf.Drop(webclient.PageOfPath(webclient.PagePath(addr))) // opened afresh, not by Back
 			if h := v.window.Get("history"); h.Type() == js.TypeObject {
 				h.Call("pushState", nil, "", path)
 			}
@@ -110,11 +111,7 @@ func (v *pageView) layout(gtx layout.Context) bool {
 	addr := v.router.Page()
 	if addr != v.addr {
 		if v.pg != nil {
-			if addr == "" {
-				v.shelf.Leave(v.addr, v.pg) // for Back, as it was left
-			} else {
-				v.pg.Close()
-			}
+			v.shelf.Leave(v.addr, v.pg) // for Back, as it was left, to the chart or to the page before
 			v.pg = nil
 		}
 		v.addr = addr

@@ -96,7 +96,9 @@ func TestABlockedNotificationSaysSoOnce(t *testing.T) {
 	}
 }
 
-// The shelf keeps the page left for the chart, and closes it when another is opened.
+// The shelf keeps the pages left for the chart or for another page, so that Back finds each as it was left:
+// screener, then heatmap, then Back is the screener with its filters and scroll. It closes the oldest past
+// fuShelfDepth, and a page that is opened afresh at an address drops what was shelved there.
 type shelved struct{ closed int }
 
 func (s *shelved) Close() { s.closed++ }
@@ -114,13 +116,38 @@ func TestThePageShelf(t *testing.T) {
 	if sh.Take("/screener/") != nil {
 		t.Error("a page was taken twice")
 	}
+	// Screener, then heatmap, then Back to the screener, then Back to nothing before it.
 	sh.Leave("/screener/", a)
 	sh.Leave("/heatmap/stock/", b)
-	if a.closed != 1 {
-		t.Errorf("the page left before is closed %d times", a.closed)
+	if a.closed != 0 || b.closed != 0 {
+		t.Errorf("a page left for another was closed: %d, %d", a.closed, b.closed)
 	}
-	if got := sh.Take("/news-flow/"); got != nil || b.closed != 1 {
-		t.Errorf("another page's address took %v; the shelved one closed %d times", got, b.closed)
+	if got := sh.Take("/screener/"); got != a || a.closed != 0 {
+		t.Errorf("Back from the heatmap took %v, closed %d", got, a.closed)
+	}
+	if got := sh.Take("/news-flow/"); got != nil || b.closed != 0 {
+		t.Errorf("an address that wasn't shelved took %v; the heatmap closed %d times", got, b.closed)
+	}
+	// An address opened afresh drops the page shelved there.
+	sh.Drop("/heatmap/stock/")
+	if b.closed != 1 || sh.Take("/heatmap/stock/") != nil {
+		t.Errorf("a dropped page is closed once and gone: closed %d", b.closed)
+	}
+	// The shelf is bounded: the oldest page is closed to make room.
+	var all []*shelved
+	for i := 0; i <= fuShelfDepth; i++ {
+		p := &shelved{}
+		all = append(all, p)
+		sh.Leave("/p"+string(rune('a'+i))+"/", p)
+	}
+	if all[0].closed != 1 || all[1].closed != 0 {
+		t.Errorf("past the depth the oldest closes once: %d, %d", all[0].closed, all[1].closed)
+	}
+	// The same address left again replaces its page.
+	c := &shelved{}
+	sh.Leave("/pb/", c)
+	if all[1].closed != 1 || sh.Take("/pb/") != c {
+		t.Errorf("the page left before at the address is closed (%d) and the new one taken", all[1].closed)
 	}
 }
 

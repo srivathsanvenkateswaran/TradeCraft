@@ -96,32 +96,56 @@ func (r *PageRouter) ChartMoved(path string) bool {
 	return r.page == ""
 }
 
-// PageShelf keeps the page that the visitor left for the chart, so that Back finds it as it was left: a
-// screener's filters, its sort and its scroll. It keeps one, the last; a page that isn't shown isn't laid
-// out and asks for nothing (pages.Env). Opening another page closes it.
+// fuShelfDepth is how many left pages the shelf keeps.
+const fuShelfDepth = 4
+
+// PageShelf keeps the pages that the visitor left, for the chart or for another page, so that Back finds each
+// as it was left: a screener's filters, its sort and its scroll, after a heatmap. It keeps the last
+// fuShelfDepth, one to an address, and closes the oldest past that; a page that isn't shown isn't laid out
+// and asks for nothing (pages.Env).
 type PageShelf struct {
+	left []shelfEntry // oldest first
+}
+
+type shelfEntry struct {
 	addr string
 	page interface{ Close() }
 }
 
-// Leave puts page, shown at addr, on the shelf, in the place of the one that was there.
+// Leave puts page, shown at addr, on the shelf, in the place of the one that was left at addr.
 func (s *PageShelf) Leave(addr string, page interface{ Close() }) {
-	if s.page != nil && s.page != page {
-		s.page.Close()
+	for i, e := range s.left {
+		if e.addr == addr {
+			if e.page != page {
+				e.page.Close()
+			}
+			s.left = append(s.left[:i], s.left[i+1:]...)
+			break
+		}
 	}
-	s.addr, s.page = addr, page
+	s.left = append(s.left, shelfEntry{addr, page})
+	for len(s.left) > fuShelfDepth {
+		s.left[0].page.Close()
+		s.left = s.left[1:]
+	}
 }
 
-// Take is the page left at addr, which comes off the shelf, or nil: then the shelf's page is closed, as
-// another one is shown.
+// Take is the page left at addr, which comes off the shelf, or nil.
 func (s *PageShelf) Take(addr string) interface{ Close() } {
-	p := s.page
-	s.page = nil
-	if p != nil && s.addr != addr {
-		p.Close()
-		return nil
+	for i, e := range s.left {
+		if e.addr == addr {
+			s.left = append(s.left[:i], s.left[i+1:]...)
+			return e.page
+		}
 	}
-	return p
+	return nil
+}
+
+// Drop closes the page left at addr: the address is opened afresh, not by Back.
+func (s *PageShelf) Drop(addr string) {
+	if p := s.Take(addr); p != nil {
+		p.Close()
+	}
 }
 
 // SoundGate holds a page's sounds until its first click or key: browsers play no audio before a gesture.
