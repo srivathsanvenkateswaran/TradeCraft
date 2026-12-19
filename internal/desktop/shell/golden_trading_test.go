@@ -38,7 +38,7 @@ func init() {
 		must(t)(ft.Place(ctx, paper.Order{Symbol: "NASDAQ:MSFT", Side: paper.Sell, Type: paper.Market, Qty: 40}))
 		ts.setPrice("NASDAQ:MSFT", 402.5)
 		ts.settleTrading(t)
-		ts.w.Advance(10 * time.Second) // the fills' toasts have gone
+		ts.w.Advance(alOrderTime + time.Second) // the fills' toasts have gone
 		ts.w.Frame()
 	}
 	maps := map[string]goldenScene{
@@ -66,6 +66,17 @@ func init() {
 			ts.w.Frame()
 			ts.w.Frame()
 		}},
+		"order-toast": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
+			ft := ts.Shell.cfg.Trading.(*tradingFake)
+			ft.price(goldenSymbol, ts.lastClose())
+			ts.settleTrading(t)
+			must(t)(ft.Place(context.Background(), paper.Order{Symbol: goldenSymbol, Side: paper.Buy, Type: paper.Market, Qty: 1}))
+			ts.settleTrading(t)
+			must(t)(ft.Place(context.Background(), paper.Order{Symbol: goldenSymbol, Side: paper.Sell, Type: paper.Market, Qty: 0.25}))
+			ts.settleTrading(t)
+			ts.w.Frame()
+			ts.w.Frame()
+		}},
 		"settings-trading": {config: withTrading, pose: func(t *testing.T, ts *testShell, s float32) {
 			ts.settleTrading(t)
 			ts.openSettingsOn("trading")
@@ -83,7 +94,7 @@ func init() {
 			ts.w.Move(ts.inSlot(0, 0.5, 1.2))
 			ts.w.Frame()
 			ts.w.Frame()
-			ts.w.Advance(10 * time.Second) // the fill's toast has gone
+			ts.w.Advance(alOrderTime + time.Second) // the fill's toast has gone
 			ts.w.Frame()
 		}},
 	}

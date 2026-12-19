@@ -59,6 +59,12 @@ func (a *Alerts) Log(ctx context.Context) ([]json.RawMessage, error) {
 	return out, err
 }
 
+// ClearLog is DELETE /api/alerts/log: the log is emptied.
+func (a *Alerts) ClearLog(ctx context.Context) error {
+	var out json.RawMessage
+	return a.c.do(ctx, Request{Method: "DELETE", Path: "/api/alerts/log"}, &out)
+}
+
 // Add is POST /api/alerts, answered with the alert as the server made it.
 func (a *Alerts) Add(ctx context.Context, alert json.RawMessage) (json.RawMessage, error) {
 	var out json.RawMessage

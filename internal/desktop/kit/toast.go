@@ -48,6 +48,8 @@ type toast struct {
 	close  Button // its ×
 	closed bool   // the × was pressed: it goes in the next frame
 	action Button // the button under the text, whose press ToastAction reports
+	// A card's link and its ×, which are drawn by the card itself.
+	linkArea, closeArea Area
 }
 
 // ToastOptions is a toast with more than a text: an event's, such as a fired alert's.
@@ -69,6 +71,9 @@ type ToastOptions struct {
 	Group string
 	Most  int
 	More  func(n int) string
+	// Card, when set, draws the toast in tradingview.com's frame at the bottom left of the chart
+	// (toastcard.go), with Title, Text and Note as the card's title, text and time.
+	Card *ToastCard
 }
 
 // Toast shows text at the bottom right of the window for 3.5 s.
@@ -157,6 +162,14 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 				t.closed = true
 			}
 		}
+		for t.closeArea.Clicked(gtx) {
+			t.closed = true
+		}
+		for t.linkArea.Clicked(gtx) {
+			if !t.closed {
+				h.toastActions = append(h.toastActions, t.o.ID) // a card stays when its link is pressed
+			}
+		}
 		for t.card.Clicked(gtx) {
 			if t.o.ID != "" && !t.closed {
 				h.toastClicks = append(h.toastClicks, t.o.ID)
@@ -189,6 +202,19 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 	if !next.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: next})
 	}
+
+	// The cards are at the chart's bottom left; the others at the window's bottom right.
+	var cards []*toast
+	plain := make([]*toast, 0, len(kept))
+	for _, t := range kept {
+		if t.o.Card != nil {
+			cards = append(cards, t)
+		} else {
+			plain = append(plain, t)
+		}
+	}
+	h.layoutToastCards(gtx, th, cards)
+	kept = plain
 
 	window := gtx.Constraints.Max
 	corner := gtx.Dp(toastCorner)

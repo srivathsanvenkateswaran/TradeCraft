@@ -28,8 +28,8 @@ func TestSettingsAlertsRows(t *testing.T) {
 		t.Fatalf("the section shows %q, want in order %q", got, settingsAlertsRows)
 	}
 	sec := &ts.alertsOf().sect
-	if !sec.lines.Value || !sec.onlyActive.Value || !sec.volumeOn.Value || !sec.hideToasts.Value || sec.volume.Value != 0.8 {
-		t.Errorf("the section starts with lines %v, only active %v, volume %v at %v, hide %v: want all on, the volume 80",
+	if !sec.lines.Value || !sec.onlyActive.Value || !sec.volumeOn.Value || sec.hideToasts.Value || sec.volume.Value != 0.8 {
+		t.Errorf("the section starts with lines %v, only active %v, volume %v at %v, hide %v: want all on but hide, the volume 80",
 			sec.lines.Value, sec.onlyActive.Value, sec.volumeOn.Value, sec.volume.Value, sec.hideToasts.Value)
 	}
 	// Ok with nothing changed writes nothing.
@@ -47,7 +47,7 @@ func TestSettingsAlertsRows(t *testing.T) {
 	if !strings.Contains(js, `"alerts":{"onlyActive":false,"volume":40}`) {
 		t.Errorf("after Ok the state is %s", js)
 	}
-	if v := ts.alertSettings(); v.onlyActive || v.volume != 40 || !v.lines || !v.hideToasts {
+	if v := ts.alertSettings(); v.onlyActive || v.volume != 40 || !v.lines || v.hideToasts {
 		t.Errorf("the shell reads %+v", v)
 	}
 	// A shell without alerts has no such section.

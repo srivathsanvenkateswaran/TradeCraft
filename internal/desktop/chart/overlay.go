@@ -43,7 +43,9 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	}
 	if f.hover >= 0 {
 		b := &c.batch
-		b.dash = c.crosshairLines(b.dash[:0], f, horizontal, vertical)
+		// On an alert's line the pointer shows that line's label, and the crosshair's own line across would
+		// run through it: tradingview.com shows the alert's dashes alone there (measurements 50.8).
+		b.dash = c.crosshairLines(b.dash[:0], f, horizontal && !c.alertLineHovered(), vertical)
 		c.fillDashes(ops, b.dash, c.Theme.Crosshair)
 		pc := clip.Rect(f.plot).Push(ops)
 		if pt, r, ok := c.crosshairMarker(f); ok && vertical {

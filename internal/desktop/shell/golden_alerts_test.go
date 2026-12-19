@@ -3,7 +3,9 @@
 package shell
 
 import (
+	"fmt"
 	"testing"
+	"time"
 )
 
 // goldenAlertDrawings is a Trendline over the last bars of the golden chart, as more keys of the state.
@@ -101,6 +103,54 @@ func init() {
 		ts.Shell.cfg.Alerts.(*alertsFake).fire(`{"id":"e9","alertId":"a1","symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: BTCUSDT Crossing 38500 (price 38512.4)","price":38512.4,"at":"2025-09-24T21:19:30.000Z"}`)
 		ts.settleAlerts(t)
 		ts.settleAlerts(t)
+	}}
+	fire := func(ts *testShell, id, alert, text string, at time.Time) {
+		ts.Shell.cfg.Alerts.(*alertsFake).fire(fmt.Sprintf(`{"id":%q,"alertId":%q,"symbol":"BINANCE:BTCUSDT","tf":"1m","text":"Alert: %s","price":38512.4,"at":%q}`,
+			id, alert, text, at.UTC().Format("2006-01-02T15:04:05.000Z")))
+	}
+	maps["alert-toast-pile"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.settleAlerts(t)
+		now := ts.Shell.cfg.Now()
+		fire(ts, "e7", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250 (price 37249.1)", now.Add(time.Second))
+		fire(ts, "e8", "a1", "Back over 38,500 (price 38512.4)", now.Add(2*time.Second))
+		fire(ts, "e9", "a3", "BINANCE:BTCUSDT 1m: close Crossing Down 37250 (price 37240)", now.Add(3*time.Second))
+		ts.settleAlerts(t)
+		ts.settleAlerts(t)
+	}}
+	maps["alert-line-hover"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.settleAlerts(t)
+		ts.w.Frame()
+		box, ok := ts.chart.PriceLineBox(alertLinesOwner, "a1")
+		if !ok {
+			t.Fatal("the alert's line isn't on the chart")
+		}
+		at := ts.cur().rect.Min
+		ts.w.Move(float32(at.X)+200*s, float32(at.Y+(box.Min.Y+box.Max.Y)/2))
+		ts.w.Frame()
+		ts.w.Frame()
+	}}
+	maps["alert-delete"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		page(0)(t, ts, s)
+		ts.alAskDelete("a3")
+		ts.w.Frame()
+		ts.w.Frame()
+	}}
+	maps["alerts-search"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		page(0)(t, ts, s)
+		ts.clickButton(t, "Search")
+		ts.w.Frame()
+		ts.w.Type("btc")
+		ts.w.Frame()
+		ts.w.Frame()
+	}}
+	maps["alerts-log-unread"] = goldenScene{config: withLog, pose: func(t *testing.T, ts *testShell, s float32) {
+		page(1)(t, ts, s)
+		fire(ts, "e9", "a1", "Back over 38,500 (price 38512.4)", ts.Shell.cfg.Now().Add(time.Second))
+		ts.settleAlerts(t)
+		ts.settleAlerts(t)
+		ts.w.Move(ts.inSlot(0, 0.5, 0.3)) // off the entry, whose fill the pointer would replace
+		ts.w.Frame()
+		ts.w.Frame()
 	}}
 	for name, scene := range maps {
 		goldenPoses[name] = scene

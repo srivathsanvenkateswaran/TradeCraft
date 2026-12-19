@@ -431,6 +431,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	s.layoutDragGhost(gtx)
+	s.host.SetToastLeft(s.regions.chart.Min.X) // the event toasts are at the chart's bottom left (50.8)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.

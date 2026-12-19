@@ -19,6 +19,10 @@ import (
 // a figure or a watchlist has no price of the chart's own and draws none. Settings › Alerts says whether
 // lines show, in which colour, and whether only active alerts have one.
 //
+// A line is tradingview.com's (measurements 50.2 and 50.8): #dbdbdb, dashed 5 on and 6 off, across the plot
+// to a small arrow on the price axis, with no tag there. Its label, what the alert says, shows only while the
+// pointer is on the line, in the middle of the plot, with a bin that asks before it deletes the alert.
+//
 // The lines are a chart's (slot): two charts of one symbol both draw them, and a drag on either sends one
 // PATCH of the price, and nothing else of the alert, at the drop. A chart in replay keeps its lines (P):
 // the alerts are checked on live prices. A drag is no undo entry: the alert isn't the chart's (P until
@@ -27,11 +31,20 @@ import (
 // alertLinesOwner is the chart's owner name of the alerts' lines.
 const alertLinesOwner = "alerts"
 
-// alertLineDash is an alert line's dashes, in dp (P: TradingView's weren't measured).
-var alertLineDash = []float32{4, 4}
+// alertLineDash is an alert line's dashes, in dp (50.2).
+var alertLineDash = []float32{5, 6}
 
-// alertLineLabel is how many characters of an alert's name a line's box has at most.
-const alertLineLabel = 32
+// alertLineLabel is how many characters of what an alert says a line's box has at most (P).
+const alertLineLabel = 64
+
+// alLineColor is the colour of an alert's line until Settings › Alerts has another: #dbdbdb in the dark
+// theme (50.2); the light theme's wasn't measured and has the same step from its background (P).
+func alLineColor(th *kit.Theme) color.NRGBA {
+	if th.Name == "light" {
+		return color.NRGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
+	}
+	return color.NRGBA{R: 0xdb, G: 0xdb, B: 0xdb, A: 0xff}
+}
 
 // alertLineState is what the shell keeps of the lines it gave the charts.
 type alertLineState struct {
@@ -85,13 +98,13 @@ func (s *Shell) alertLinesOf(sl *slot) []chart.PriceLine {
 		if !a.Active {
 			c.A = uint8(int(c.A) / 2) // a stopped alert's line is fainter (P)
 		}
-		label := alertSummary(a)
+		label := alertSaid(a)
 		if r := []rune(label); len(r) > alertLineLabel {
 			label = string(r[:alertLineLabel-1]) + "…"
 		}
-		lines = append(lines, chart.PriceLine{ID: a.ID, Price: right, Color: c, Dash: alertLineDash, Label: label, Draggable: true})
+		lines = append(lines, chart.PriceLine{ID: a.ID, Price: right, Color: c, Dash: alertLineDash, Label: label, Draggable: true, Alert: true})
 		if channel {
-			lines = append(lines, chart.PriceLine{ID: a.ID + alertBound2, Price: right2, Color: c, Dash: alertLineDash, Label: label, Draggable: true})
+			lines = append(lines, chart.PriceLine{ID: a.ID + alertBound2, Price: right2, Color: c, Dash: alertLineDash, Label: label, Draggable: true, Alert: true})
 		}
 	}
 	return lines
@@ -128,7 +141,7 @@ func (s *Shell) alertsFrame(gtx layout.Context) {
 	}
 	set := s.alertSettings()
 	for _, sl := range s.slots {
-		of := fmt.Sprint(st.rev, sl.shown.Symbol, set.lines, set.onlyActive, colorKey(s.alertLineColor()))
+		of := fmt.Sprint(st.rev, sl.shown.Symbol, set.lines, set.onlyActive, colorKey(s.alertLineColor()), sl.chart.Decimals())
 		if ls.of[sl.id] == of {
 			continue
 		}
@@ -164,6 +177,8 @@ func (s *Shell) alertLineEvent(e chart.PriceLineEvent) {
 		s.moveAlertLine(id, second, e.Price)
 	case "click":
 		s.editAlert(id)
+	case "close": // the label's bin
+		s.alAskDelete(id)
 	}
 }
 

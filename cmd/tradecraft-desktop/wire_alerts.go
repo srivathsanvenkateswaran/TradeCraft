@@ -66,6 +66,8 @@ func (a managerAlerts) Update(_ context.Context, id string, patch json.RawMessag
 	return answered(a.m.Update(id, o))
 }
 
+func (a managerAlerts) ClearLog(context.Context) error { return a.m.ClearLog() }
+
 func (a managerAlerts) Remove(_ context.Context, id string) error { return a.m.Remove(id) }
 
 func (a managerAlerts) Fired(fn func(event json.RawMessage)) (stop func()) {

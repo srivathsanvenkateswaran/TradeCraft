@@ -47,6 +47,13 @@ func init() {
 		s.api("/api/alerts/", func(r *http.Request) (any, error) {
 			p := r.URL.Path
 			if p == "/api/alerts/log" {
+				// DELETE empties the log (Clear log); anything else reads it.
+				if r.Method == http.MethodDelete {
+					if err := m.ClearLog(); err != nil {
+						return nil, err
+					}
+					return map[string]bool{"ok": true}, nil
+				}
 				return m.History(), nil
 			}
 			if p == "/api/alerts/check" && r.Method == http.MethodPost {

@@ -51,6 +51,9 @@ type Button struct {
 	On       bool // a toggle that is on, a Bar button whose option is on, the selected Segment or Tab
 	Open     bool // its menu is open: drawn as hovered
 	Disabled bool
+	// Solid fills a Danger button with the down colour at rest too, as tradingview.com's Delete in "Delete
+	// this alert?" is (measurements 50.2).
+	Solid bool
 	// Tip is the button's tooltip, which the window's host (Theme.Host) shows. A button without a Label
 	// has the tip's name for screen readers.
 	Tip Tip
@@ -204,7 +207,7 @@ func (b *Button) colours(th *Theme) colours {
 			}
 		case b.Kind == Danger: // proposed (P): TradingView's danger button wasn't seen, see the measurements file
 			c.line, c.content = th.Down, th.Down
-			if hot {
+			if hot || b.Solid {
 				c.fill, c.content = th.Down, th.OnDanger
 			}
 		default: // TradingView's outlined button: it takes the main button's fill under the pointer

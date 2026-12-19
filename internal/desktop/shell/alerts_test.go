@@ -37,6 +37,15 @@ func (f *alertsFake) Log(context.Context) ([]json.RawMessage, error) {
 	return slices.Clone(f.log), nil
 }
 
+// ClearLog empties the log, as DELETE /api/alerts/log does.
+func (f *alertsFake) ClearLog(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = nil
+	f.calls = append(f.calls, "clear log")
+	return nil
+}
+
 func (f *alertsFake) refused() error {
 	err := f.fail
 	f.fail = nil

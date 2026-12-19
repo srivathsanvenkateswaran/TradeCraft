@@ -270,3 +270,33 @@ func TestTheCloseButtonOnHover(t *testing.T) {
 		t.Errorf("a click on it told %+v", ev)
 	}
 }
+
+// An alert's line is tradingview.com's (measurements 50.2 and 50.8): no label and no tag on the axis until the
+// pointer is on its row, then a box 20 high in the middle of the plot with a bin at its right end, which
+// reports "close", and the price as a tag on the axis.
+func TestAnAlertsLineShowsItsLabelUnderThePointer(t *testing.T) {
+	m, p := linesMouse(t)
+	c := m.c
+	c.SetPriceLines("alerts", []PriceLine{{ID: "a1", Price: p, Color: theme.Hex("#dbdbdb"), Dash: []float32{5, 6}, Label: "BTCUSDT Crossing 46,020.00", Draggable: true, Alert: true}})
+	m.hover(float32(c.last.plot.Dx())/4, 10)
+	d := drawnLine(t, c, "alerts", "a1")
+	f := &c.last
+	if !d.alert || d.hovered || !d.box.Empty() || !d.tag.Empty() || d.span != [2]int{0, f.plot.Max.X} || d.dashes < 10 {
+		t.Fatalf("away from the pointer the line is %+v: want no box and no tag, dashed across the plot", d)
+	}
+	m.hover(float32(f.plot.Dx())/4, float32(d.y))
+	d = drawnLine(t, c, "alerts", "a1")
+	if !d.hovered || d.box.Dy() != f.px(20) || !d.box.In(f.plot) || !(d.box.Min.Y < d.y && d.y < d.box.Max.Y) {
+		t.Fatalf("under the pointer the label's box is %v on row %d", d.box, d.y)
+	}
+	if mid := (d.box.Min.X + d.box.Max.X) / 2; mid < f.plot.Dx()/2-1 || mid > f.plot.Dx()/2+1 {
+		t.Errorf("the box %v isn't in the middle of the plot, %d wide", d.box, f.plot.Dx())
+	}
+	if d.close.Empty() || !d.close.In(d.box) || d.close.Dx() != f.px(25) || d.tag.Empty() {
+		t.Errorf("the bin's part is %v in the box %v, and the axis' tag %v", d.close, d.box, d.tag)
+	}
+	m.click(middle(d.close))
+	if ev := c.PriceLineEvents(); !slices.Equal(ev, []PriceLineEvent{{Owner: "alerts", ID: "a1", Kind: "close", Price: p}}) {
+		t.Errorf("a click on the bin reports %+v", ev)
+	}
+}

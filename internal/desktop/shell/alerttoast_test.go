@@ -29,20 +29,39 @@ func toastShell(t *testing.T, stateJSON string, more ...func(*Config)) (*testShe
 	return ts, fa, n
 }
 
-// The toast (P: TradingView's wasn't seen, measurements 1.4): the alert's name over what fired, with the
-// time under it and a button that closes it; a press on it shows the log.
+// The toast is tradingview.com's (measurements 50.2 and 50.8): a card of 400 by 109 at the chart's bottom
+// left, 8 in and 12 up, that says "Alert on" with the symbol as a chip, what fired in the list's words, an
+// "Edit alert" link and the time. A press on the link opens the alert and the toast stays; a press on the
+// card shows the log.
 func TestAFireShowsAToast(t *testing.T) {
 	ts, fa, _ := toastShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"settings":{"utc":true}}`)
-	fa.fire(fireOf("e1", "a1", "BTCUSDT crossed 110 (price 110.5)"))
+	fa.fire(fireOf("e1", "a1", "BINANCE:BTCUSDT 1m: close Crossing 110 (price 110.5)"))
 	ts.settleAlerts(t)
-	title, ok1 := ts.w.Find("a1 line")
-	text, ok2 := ts.w.Find("BTCUSDT crossed 110 (price 110.5)")
+	title, ok1 := ts.w.Find("Alert on")
+	text, ok2 := ts.w.Find("BTCUSDT Crossing 110.00")
 	at, ok3 := ts.w.Find("12:00:05")
-	if !ok1 || !ok2 || !ok3 {
-		t.Fatalf("the toast shows the name %v, the text %v, the time %v", ok1, ok2, ok3)
+	link, ok4 := ts.w.FindButton(alToastEdit)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("the toast shows the title %v, the text %v, the time %v, the link %v", ok1, ok2, ok3, ok4)
 	}
-	if !(title.Min.Y < text.Min.Y && text.Min.Y < at.Min.Y) || text.Min.X < 1280-14-360 || text.Max.Y > 800-14 {
-		t.Errorf("the toast's lines are at %v, %v and %v: want one under the other at the window's bottom right", title, text, at)
+	left := ts.regions.chart.Min.X + 8
+	card := ts.host.ToastCardRect(alertToastID + "e1\x00a1")
+	if want := image.Rect(left, 800-12-109, left+400, 800-12); card != want {
+		t.Errorf("the card is at %v, want %v", card, want)
+	}
+	if title.Min != card.Min.Add(image.Pt(62, 17)) || text.Min != card.Min.Add(image.Pt(62, 49)) || at.Max.X != card.Max.X-12 || at.Min.Y != card.Min.Y+75 {
+		t.Errorf("in the card at %v the title is at %v, the text at %v and the time at %v", card, title, text, at)
+	}
+	if link.Min != card.Min.Add(image.Pt(62-8, 75-4)) {
+		t.Errorf("the link's box is at %v in the card at %v", link, card)
+	}
+	// The chip is after the title: the symbol's mark and its ticker.
+	chip := false
+	for _, x := range ts.w.Texts() {
+		chip = chip || x.Text == "BTCUSDT" && x.Bounds.Min.X > title.Max.X && x.Bounds.Min.Y == card.Min.Y+20
+	}
+	if !chip {
+		t.Error("the title has no chip with the ticker after it")
 	}
 	if _, ok := ts.w.FindButton("Close"); !ok {
 		t.Error("the toast has no close button")
@@ -50,6 +69,18 @@ func TestAFireShowsAToast(t *testing.T) {
 	// The log has it, and the list was asked for again.
 	if log := ts.alertsOf().log; len(log) != 1 || log[0].ID != "e1" {
 		t.Errorf("the log is %+v", log)
+	}
+	// Edit alert opens the alert, and the toast stays.
+	ts.w.Click(float32(link.Min.X+10), float32(link.Min.Y+6))
+	ts.w.Frame()
+	ts.w.Frame()
+	if d := ts.alertDialog(); !d.open || d.editID != "a1" {
+		t.Errorf("Edit alert opened the dialog: %v, on %q", d.open, d.editID)
+	}
+	ts.closeAlertDialog()
+	ts.w.Frame()
+	if ts.host.ToastCards(alertToastGroup) != 1 {
+		t.Error("the toast went when its link was pressed")
 	}
 	ts.w.Click(float32(text.Min.X+2), float32(text.Min.Y+2))
 	ts.w.Frame()
@@ -63,8 +94,7 @@ func TestAFireShowsAToast(t *testing.T) {
 	ts.settleAlerts(t)
 	fa.fire(fireOf("e2", "q1", "quiet one"))
 	ts.settleAlerts(t)
-	// The log, which is open, has its line; a toast would have the alert's name over it.
-	if _, ok := ts.w.Find("quiet"); ok {
+	if ts.host.ToastCards(alertToastGroup) != 1 {
 		t.Error("an alert with its toast off showed one")
 	}
 	if _, ok := ts.w.Find("quiet one"); !ok {
@@ -91,12 +121,8 @@ func TestANewAlertsToastOffIsHonoured(t *testing.T) {
 	if !ok {
 		t.Fatal("a new alert's fire showed no toast")
 	}
-	titled := false
-	for _, x := range ts.w.Texts() {
-		titled = titled || x.Text == "fresh title" && x.Bounds.Max.Y <= text.Min.Y && x.Bounds.Max.Y > text.Min.Y-40
-	}
-	if !titled {
-		t.Error("a new alert's toast doesn't have its name over its text")
+	if title, ok := ts.w.Find("Alert on"); !ok || title.Min.Y >= text.Min.Y {
+		t.Errorf("a new alert's toast has its title at %v over its text at %v: %v", title, text, ok)
 	}
 }
 
@@ -123,7 +149,7 @@ func TestAHiddenTabShowsNoToast(t *testing.T) {
 }
 
 func TestToastsHideByThemselvesWhenSet(t *testing.T) {
-	ts, fa, _ := toastShell(t, "")
+	ts, fa, _ := toastShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"settings":{"alerts":{"hideToasts":true}}}`)
 	fa.fire(fireOf("e1", "a1", "goes by itself"))
 	ts.settleAlerts(t)
 	ts.w.Advance(alertToastTime - time.Millisecond)
@@ -134,7 +160,8 @@ func TestToastsHideByThemselvesWhenSet(t *testing.T) {
 	if _, ok := ts.w.Find("goes by itself"); ok {
 		t.Error("with Automatically hide toasts on, the toast is there after its time")
 	}
-	stay, fb, _ := toastShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"settings":{"alerts":{"hideToasts":false}}}`)
+	// Without the setting a toast stays until it is closed, as tradingview.com's did (50.2).
+	stay, fb, _ := toastShell(t, "")
 	fb.fire(fireOf("e1", "a1", "stays"))
 	stay.settleAlerts(t)
 	stay.w.Advance(time.Hour)
@@ -185,21 +212,49 @@ func TestTheShellNeverNotifiesTheOS(t *testing.T) {
 	}
 }
 
-// Fifty alerts at once: five toasts and a count of the rest, in our words.
+// Fifty alerts at once are a pile (50.8): the newest in front, three more showing under it, and over them a
+// button that counts them all and one that closes them all. The count's button spreads them into a column.
 func TestABurstIsSummed(t *testing.T) {
 	ts, fa, n := toastShell(t, "")
 	for i := 0; i < 50; i++ {
 		fa.fire(fireOf(fmt.Sprintf("e%d", i), "a1", fmt.Sprintf("fire %d", i)))
 	}
 	ts.settleAlerts(t)
-	shown := 0
-	for i := 0; i < 50; i++ {
-		if _, ok := ts.w.Find(fmt.Sprintf("fire %d", i)); ok {
-			shown++
+	shown := func() (n int) {
+		for i := 0; i < 50; i++ {
+			if _, ok := ts.w.Find(fmt.Sprintf("fire %d", i)); ok {
+				n++
+			}
 		}
+		return n
 	}
-	if _, ok := ts.w.Find("+45 more"); shown != alertToastsMost || !ok {
-		t.Errorf("%d toasts show, want %d; the count shows: %v", shown, alertToastsMost, ok)
+	front := ts.host.ToastCardRect(alertToastID + "e49\x00a1")
+	left := ts.regions.chart.Min.X + 8
+	if want := image.Rect(left, 800-28-109, left+400, 800-28); front != want {
+		t.Errorf("the pile's front toast is at %v, want %v", front, want)
+	}
+	more, ok := ts.w.FindButton("Show more")
+	all, ok2 := ts.w.FindButton("Close all")
+	if _, counted := ts.w.Find("50"); shown() != 4 || !ok || !ok2 || !counted || ts.host.ToastCards(alertToastGroup) != 50 {
+		t.Fatalf("%d toasts show of %d kept, want 4 of 50; Show more: %v, Close all: %v, the count: %v", shown(), ts.host.ToastCards(alertToastGroup), ok, ok2, counted)
+	}
+	if all.Size() != image.Pt(28, 28) || all.Max.X != front.Max.X || all.Min.Y != front.Min.Y-24 || more.Max.X != all.Min.X-8 || more.Dy() != 28 {
+		t.Errorf("over the toast at %v the buttons are at %v and %v", front, more, all)
+	}
+	ts.w.Click(float32(more.Min.X+10), float32(more.Min.Y+10))
+	ts.w.Frame()
+	ts.w.Frame()
+	// A column, the newest lowest, 12 above the window's bottom and 8 apart: 800 has room for six.
+	newest, second := ts.host.ToastCardRect(alertToastID+"e49\x00a1"), ts.host.ToastCardRect(alertToastID+"e48\x00a1")
+	if _, less := ts.w.FindButton("Show less"); !less || shown() != 6 || newest.Max.Y != 800-12 || second.Max.Y != newest.Min.Y-8 {
+		t.Errorf("spread, %d toasts show, the newest at %v and the next at %v; Show less: %v", shown(), newest, second, less)
+	}
+	all, _ = ts.w.FindButton("Close all")
+	ts.w.Click(float32(all.Min.X+10), float32(all.Min.Y+10))
+	ts.w.Frame()
+	ts.w.Frame()
+	if ts.host.ToastCards(alertToastGroup) != 0 || shown() != 0 {
+		t.Errorf("after Close all %d toasts are kept and %d show", ts.host.ToastCards(alertToastGroup), shown())
 	}
 	if len(ts.alertsOf().log) != 50 || len(n.previews) != 0 {
 		t.Errorf("the log has %d of the fifty, and the Notifier was asked %d times", len(ts.alertsOf().log), len(n.previews))

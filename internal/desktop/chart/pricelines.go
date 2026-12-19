@@ -40,7 +40,7 @@ type PriceLine struct {
 	// a label is never short.
 	Short bool
 	Align LineAlign // where across the plot the label's box is
-	// Alert draws the line as tradingview.com draws an alert's (measurements 50.6): across the whole plot with a
+	// Alert draws the line as tradingview.com draws an alert's (measurements 50.8): across the whole plot with a
 	// small arrow on the price axis' left edge and no tag there, and its label only while the pointer is on the
 	// line's row or the line is dragged: a box in the middle of the plot, outlined in the line's colour, with a
 	// bin that reports "close", a ring near the plot's right end, and the price as a tag on the axis.
@@ -78,7 +78,7 @@ const (
 	// for a drawing's line (measurements 30.2, "half the width plus 3 px").
 	priceLineHit = 3.0
 
-	// An alert's line, as tradingview.com's at 1× (measurements 50.6).
+	// An alert's line, as tradingview.com's at 1× (measurements 50.8).
 	alertBoxH      = 20.0 // the label's box, with its 1 px outline
 	alertBoxPad    = 8.0  // between the outline and the text, and between the text and the divider
 	alertBoxBin    = 25.0 // the bin's part, right of the divider
@@ -367,7 +367,7 @@ func (c *Chart) priceLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	return box, cl
 }
 
-// alertLineBox draws the label of an alert's line l on row y in the middle of plot (measurements 50.6): the plot's
+// alertLineBox draws the label of an alert's line l on row y in the middle of plot (measurements 50.8): the plot's
 // background in a 1 px outline of the line's colour, the label in that colour, a divider and a bin. It returns
 // where the box and the bin's part are.
 func (c *Chart) alertLineBox(gtx layout.Context, f *frame, plot image.Rectangle, y int, l *PriceLine, col color.NRGBA) (box, bin image.Rectangle) {
@@ -409,6 +409,16 @@ func (c *Chart) alertLineBox(gtx layout.Context, f *frame, plot image.Rectangle,
 	p.LineTo(pt(9.5, 2.5))
 	paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
 	return box, bin
+}
+
+// alertLineHovered is whether the last drawPriceLines drew an alert's line with its label, under the pointer.
+func (c *Chart) alertLineHovered() bool {
+	for i := range c.plines.drawn {
+		if d := &c.plines.drawn[i]; d.alert && d.hovered {
+			return true
+		}
+	}
+	return false
 }
 
 // alertLineRing draws the ring a pointed-at alert line has near the plot's right end, over the line.
