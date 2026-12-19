@@ -489,3 +489,52 @@ func TestAnOrderExpiresInsideAMissedBar(t *testing.T) {
 		t.Errorf("the history is %+v", h)
 	}
 }
+
+// A missed bar that opens through an order fills it there, at the bar's own time, though the order's time
+// in force ends later in that bar: the open is a price with a time, and it is before the expiry.
+func TestAnOrderFillsAtTheOpenOfTheBarItExpiresIn(t *testing.T) {
+	a := usdtAccount()
+	if _, err := a.PlaceAt(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.1, Price: f64(40000), Expiry: 90_000}, Price{Last: 42000}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	bars := []series.Candle{
+		{Time: 0, Open: 42000, High: 42000, Low: 41000, Close: 41500},
+		{Time: 60, Open: 39900, High: 39950, Low: 39800, Close: 39900},
+		{Time: 120, Open: 39900, High: 39950, Low: 39800, Close: 39900},
+	}
+	ex := a.OnBars(btc, bars, live, true)
+	if len(ex) != 1 || ex[0].Price != 39900 || ex[0].Time != 60_000 || len(a.Orders) != 0 || a.Positions[btc].Qty != 0.1 {
+		t.Fatalf("the fills are %+v, with %d orders and the position %+v: want 0.1 at the open of the bar at 60 s, 39,900", ex, len(a.Orders), a.Positions[btc])
+	}
+	if h := a.History[0]; h.Cancelled {
+		t.Errorf("the order expired: %+v", h)
+	}
+}
+
+// A trade that waits for a rate has its entry's commission, paid in the account's currency when there was a
+// rate, kept apart: when the rate comes only the symbol-currency part is turned at it, and the trade is
+// what the account realized.
+func TestAConversionLeavesTheEntrysCommissionAsItWas(t *testing.T) {
+	a := Fresh(0)
+	a.Market = TermsOf
+	a.FeePct = 0.1
+	a.SetRate("USDT", Rate{Rate: 0.9, Time: 1})
+	if _, err := a.PlaceAt(market(btc, Buy, 1), Price{Last: 40000}, 1000, live); err != nil {
+		t.Fatal(err)
+	}
+	delete(a.Rates, "USDT")
+	if _, err := a.CloseAt(btc, 0, Price{Last: 41000}, 2000, live); err != nil {
+		t.Fatal(err)
+	}
+	// In USDT: 1,000 less the 41 of the close; the entry's 36 USD isn't USDT.
+	if tr := a.Trades(); len(tr) != 1 || tr[0].Converted || cents(tr[0].Net) != 959 {
+		t.Fatalf("without a rate the trade is %+v", tr)
+	}
+	a.SetRate("USDT", Rate{Rate: 0.9, Time: 3000})
+	tr := a.Trades()
+	if len(tr) != 1 || !tr[0].Converted || cents(tr[0].Net) != 827.10 {
+		t.Fatalf("after the rate came the trade is %+v, want a net of 827.10", tr)
+	}
+	near(t, "the trade", tr[0].Net, a.Balance-a.Initial)
+	near(t, "its return", tr[0].Return, tr[0].Net/tr[0].Value*100)
+}

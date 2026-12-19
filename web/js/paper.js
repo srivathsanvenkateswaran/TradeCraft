@@ -262,21 +262,22 @@ export function actionOf(e, closed, avg, account) {
 // walk is the history's fills and conversions, oldest first, each fill with the position it met. An entry
 // written before closed, avg and closeFee were kept has them from the fills before it (a crossing fill's
 // commission is then split by quantity); the history keeps its last entries, so the oldest position can have
-// begun before it. closeFee is the part of the fill's commission that is the closing part's, and entryFee
-// the part of the commissions that opened the position that falls to the quantity the fill closed.
+// begun before it. closeFee is the part of the fill's commission that is the closing part's. entryFee is the
+// part of the commissions that opened the position that falls to the quantity the fill closed, counted in
+// the account's currency, and entryFeeQ what was paid while the symbol's currency had no rate, in it.
 function walk(acct) {
   const pos = {}, out = [];
-  const none = () => ({ qty: 0, avg: 0, at: 0, order: "", fee: 0 });
+  const none = () => ({ qty: 0, avg: 0, at: 0, order: "", fee: 0, feeQ: 0 });
   for (let i = acct.history.length - 1; i >= 0; i--) {
     const e = acct.history[i];
     if (e.conversion) {
-      out.push({ e, closed: 0, entryAvg: 0, entryTime: 0, entryOrder: "", closeFee: 0, entryFee: 0 });
+      out.push({ e, closed: 0, entryAvg: 0, entryTime: 0, entryOrder: "", closeFee: 0, entryFee: 0, entryFeeQ: 0 });
       continue;
     }
     if (e.cancelled || !(e.qty > 0)) continue;
     const signed = e.side === "sell" ? -e.qty : e.qty;
     let p = pos[e.symbol] || none();
-    const w = { e, closed: 0, entryAvg: 0, entryTime: 0, entryOrder: "", closeFee: 0, entryFee: 0 };
+    const w = { e, closed: 0, entryAvg: 0, entryTime: 0, entryOrder: "", closeFee: 0, entryFee: 0, entryFeeQ: 0 };
     const opposite = p.qty !== 0 && sign(p.qty) !== sign(signed);
     if (e.closed > 0) w.closed = e.closed;
     else if (opposite) w.closed = Math.min(e.qty, Math.abs(p.qty));
@@ -293,16 +294,21 @@ function walk(acct) {
         w.entryOrder = p.order;
         if (w.entryAvg === 0) w.entryAvg = p.avg;
         const held = Math.abs(p.qty);
-        if (held > 0) w.entryFee = (p.fee * Math.min(w.closed, held)) / held;
+        if (held > 0) {
+          const part = Math.min(w.closed, held) / held;
+          [w.entryFee, w.entryFeeQ] = [p.fee * part, p.feeQ * part];
+        }
       }
     }
-    // The position after it.
-    if (w.closed > 0 && rest > 0) p = { qty: sign(signed) * rest, avg: e.price, at: e.time, order: e.orderId || "", fee: openFee }; // it crossed
+    // The position after it. What opening costs is in the account's currency, or in the symbol's when the
+    // fill had no rate.
+    const [openA, openQ] = e.currency && !e.rate ? [0, openFee] : [openFee, 0];
+    if (w.closed > 0 && rest > 0) p = { qty: sign(signed) * rest, avg: e.price, at: e.time, order: e.orderId || "", fee: openA, feeQ: openQ }; // it crossed
     else if (w.closed > 0) {
-      p = { ...p, qty: p.qty - sign(p.qty) * Math.min(w.closed, Math.abs(p.qty)), fee: p.fee - w.entryFee };
+      p = { ...p, qty: p.qty - sign(p.qty) * Math.min(w.closed, Math.abs(p.qty)), fee: p.fee - w.entryFee, feeQ: p.feeQ - w.entryFeeQ };
       if (Math.abs(p.qty) <= 1e-12 * e.qty) p = none();
-    } else if (p.qty === 0) p = { qty: signed, avg: e.price, at: e.time, order: e.orderId || "", fee: openFee };
-    else p = { ...p, avg: (p.qty * p.avg + signed * e.price) / (p.qty + signed), qty: p.qty + signed, fee: p.fee + openFee };
+    } else if (p.qty === 0) p = { qty: signed, avg: e.price, at: e.time, order: e.orderId || "", fee: openA, feeQ: openQ };
+    else p = { ...p, avg: (p.qty * p.avg + signed * e.price) / (p.qty + signed), qty: p.qty + signed, fee: p.fee + openA, feeQ: p.feeQ + openQ };
     pos[e.symbol] = p;
     out.push(w);
   }
@@ -338,7 +344,11 @@ export function trades(acct) {
     const e = w.e;
     if (e.conversion) {
       for (const t of out)
-        if (!t.converted && t.currency === e.currency) [t.value, t.net, t.converted] = [t.value * e.rate, t.net * e.rate, true];
+        if (!t.converted && t.currency === e.currency) {
+          // Only the symbol-currency part is turned at the rate: own is in the account's currency already.
+          [t.value, t.net, t.own, t.converted] = [t.value * e.rate, t.net * e.rate + t.own, 0, true];
+          t.ret = t.value > 0 ? (t.net / t.value) * 100 : 0;
+        }
       continue;
     }
     if (!(w.closed > 0)) continue;
@@ -346,12 +356,16 @@ export function trades(acct) {
     const value = w.closed * w.entryAvg * pv * rate;
     // The fill's realized has all of its commission off it: the part that opened a position on the other
     // side is that position's, and the entry's share comes off this one.
-    const net = (e.realized || 0) + ((e.fee || 0) - w.closeFee) - w.entryFee;
+    // own is, of a trade that waits for a rate, the part of its net that is in the account's currency already.
+    const converted = !e.currency || e.rate > 0;
+    let net = (e.realized || 0) + ((e.fee || 0) - w.closeFee), own = 0;
+    if (converted) net -= w.entryFee + w.entryFeeQ * (e.currency ? e.rate : 1);
+    else [net, own] = [net - w.entryFeeQ, -w.entryFee];
     out.push({
       symbol: e.symbol, long: e.side === "sell", qty: w.closed, entryTime: w.entryTime, exitTime: e.time,
       entryPrice: w.entryAvg, exitPrice: e.price, entryOrder: w.entryOrder, exitOrder: e.orderId || "",
       value, net, ret: value > 0 ? (net / value) * 100 : 0,
-      currency: e.currency || "", converted: !e.currency || e.rate > 0,
+      currency: e.currency || "", converted, own,
     });
   }
   return out.reverse();

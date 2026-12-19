@@ -164,3 +164,20 @@ test("a replay fill that crosses says its closing fee", () => {
   near(r.closeFee, 41, "closing fee");
   assert.equal(applyFill(a, "BINANCE:BTCUSDT", "buy", 1, 40500).closeFee, 0);
 });
+
+// internal/paper's TestAConversionLeavesTheEntrysCommissionAsItWas: opened at 0.9 with a 36 USD commission,
+// closed without a rate (1,000 less 41 USDT), and the rate comes back at 0.9.
+test("a conversion leaves the entry's commission as it was", () => {
+  const sym = "BINANCE:BTCUSDT";
+  const a = { initial: 100000, currency: "USD", balance: 100000 - 36 + 959 * 0.9, feePct: 0.1, positions: {}, orders: [], history: [
+    { time: 3000, currency: "USDT", rate: 0.9, conversion: 959, realized: 959 * 0.9, balance: 100000 - 36 + 959 * 0.9 },
+    { time: 2000, symbol: sym, side: "sell", qty: 1, price: 41000, fee: 41, realized: 959, currency: "USDT", closed: 1, avg: 40000, balance: 99964 },
+    { time: 1000, symbol: sym, side: "buy", qty: 1, price: 40000, fee: 36, realized: -36, currency: "USDT", rate: 0.9, balance: 99964 },
+  ] };
+  const before = trades({ ...a, history: a.history.slice(1) });
+  assert.deepEqual([before[0].converted, before[0].net], [false, 959]);
+  const t = trades(a);
+  assert.equal(t[0].converted, true);
+  near(t[0].net, 827.1, "net");
+  near(t[0].net, a.balance - a.initial, "what the account realized");
+});

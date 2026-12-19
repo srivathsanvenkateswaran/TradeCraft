@@ -84,10 +84,11 @@ type walked struct {
 	entryAvg   float64 // that position's average price, 0 when the history doesn't say
 	entryTime  int64   // when that position was opened, 0 when the history doesn't reach back to it
 	entryOrder string
-	// closeFee is the part of the fill's commission that is the closing part's, and entryFee the part of the
-	// commissions paid to open the position that falls to the quantity this fill closed: both as the fills
-	// have them, in the account's currency where there was a rate.
-	closeFee, entryFee float64
+	// closeFee is the part of the fill's commission that is the closing part's, in what the fill's Fee is in.
+	// entryFee is the part of the commissions paid to open the position that falls to the quantity this fill
+	// closed: what of it was counted in the account's currency, and entryFeeQ what was paid while the
+	// symbol's currency had no rate, in that currency.
+	closeFee, entryFee, entryFeeQ float64
 }
 
 // walk is the history's fills and conversions, oldest first, each fill with the position it met. An entry
@@ -99,7 +100,8 @@ func (a *Account) walk() []walked {
 		qty, avg float64
 		at       int64
 		order    string
-		fee      float64 // the commissions paid to open what is held
+		fee      float64 // the commissions paid to open what is held, in the account's currency
+		feeQ     float64 // those paid while the symbol's currency had no rate, in it
 	}
 	pos := map[string]held{}
 	out := make([]walked, 0, len(a.History))
@@ -149,27 +151,35 @@ func (a *Account) walk() []walked {
 					w.entryAvg = p.avg
 				}
 				if held := math.Abs(p.qty); held > 0 {
-					w.entryFee = p.fee * math.Min(w.closed, held) / held
+					part := math.Min(w.closed, held) / held
+					w.entryFee, w.entryFeeQ = p.fee*part, p.feeQ*part
 				}
 			}
 		}
-		// The position after it.
+		// The position after it. What opening costs is in the account's currency, or in the symbol's when
+		// the fill had no rate.
+		openA, openQ := openFee, 0.0
+		if e.Currency != "" && e.Rate == 0 {
+			openA, openQ = 0, openFee
+		}
 		switch {
 		case w.closed > 0 && rest > 0: // it crossed: the rest is a new position on its side
-			pos[e.Symbol] = held{sign(signed) * rest, e.Price, e.Time, e.OrderID, openFee}
+			pos[e.Symbol] = held{sign(signed) * rest, e.Price, e.Time, e.OrderID, openA, openQ}
 		case w.closed > 0:
 			p.qty -= sign(p.qty) * math.Min(w.closed, math.Abs(p.qty))
 			p.fee -= w.entryFee
+			p.feeQ -= w.entryFeeQ
 			if math.Abs(p.qty) <= 1e-12*e.Qty {
 				p = held{}
 			}
 			pos[e.Symbol] = p
 		case p.qty == 0:
-			pos[e.Symbol] = held{signed, e.Price, e.Time, e.OrderID, openFee}
+			pos[e.Symbol] = held{signed, e.Price, e.Time, e.OrderID, openA, openQ}
 		default:
 			p.avg = (p.qty*p.avg + signed*e.Price) / (p.qty + signed)
 			p.qty += signed
-			p.fee += openFee
+			p.fee += openA
+			p.feeQ += openQ
 			pos[e.Symbol] = p
 		}
 		out = append(out, w)
@@ -212,6 +222,9 @@ type Trade struct {
 	Value, Net, Return float64
 	Currency           string
 	Converted          bool
+	// own is, of a trade that waits for a rate, the part of its net that is in the account's currency
+	// already (its share of an entry commission paid when there was a rate): it joins Net when the rate comes.
+	own float64
 }
 
 // Trades is the account's Trade history, newest first.
@@ -223,7 +236,10 @@ func (a *Account) Trades() []Trade {
 			// The rate came: the trades that waited for it in this currency are counted at it.
 			for i := range out {
 				if t := &out[i]; !t.Converted && t.Currency == w.Currency {
-					t.Value, t.Net, t.Converted = t.Value*w.Rate, t.Net*w.Rate, true
+					t.Value, t.Net, t.own, t.Converted = t.Value*w.Rate, t.Net*w.Rate+t.own, 0, true
+					if t.Value > 0 {
+						t.Return = t.Net / t.Value * 100
+					}
 				}
 			}
 			continue
@@ -236,7 +252,17 @@ func (a *Account) Trades() []Trade {
 			Currency: w.Currency, Converted: w.Currency == "" || w.Rate > 0}
 		// The fill's Realized has all of its commission off it: the part that opened a position on the other
 		// side is that position's, and the entry's share comes off this one.
-		t.Net = w.Realized + (w.Fee - w.closeFee) - w.entryFee
+		t.Net = w.Realized + (w.Fee - w.closeFee)
+		if t.Converted {
+			r := w.Rate
+			if w.Currency == "" {
+				r = 1
+			}
+			t.Net -= w.entryFee + w.entryFeeQ*r
+		} else {
+			t.Net -= w.entryFeeQ
+			t.own = -w.entryFee
+		}
 		pv, rate := w.PointValue, w.Rate
 		if !(pv > 0) {
 			pv = 1

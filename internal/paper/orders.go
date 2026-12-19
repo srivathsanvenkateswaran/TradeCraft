@@ -189,13 +189,15 @@ func (a *Account) OnBars(symbol string, bars []series.Candle, f series.Freshness
 func (a *Account) bar(sym string, b series.Candle, end, at int64, f series.Freshness, gap bool) []Execution {
 	// An order placed after the bar opened wasn't there for its path.
 	only := func(o *Order) bool { return o.Placed <= b.Time*1000 }
-	// Of a bar that is over only its path is known, not when in it a price came: an order whose time in force
-	// ends inside the bar is cancelled before the path, since a fill on it could be from after its expiry.
-	// The bar that is forming, and one whose end isn't known, expire by the time of their prices (move).
+	// The open is a price with a time, the bar's: it fills what it reaches, and expires what was over by then.
+	out := a.move(sym, b.Open, b.Open, atStart, "", at, f, gap, only)
+	// Of the rest of a bar that is over only the path is known, not when in it a price came: an order whose
+	// time in force ends inside the bar is cancelled before the path, since a fill on it could be from after
+	// its expiry. The bar that is forming, and one whose end isn't known, expire by the time of their prices
+	// (move).
 	if end > 0 && end < math.MaxInt64/1000 {
 		a.expire(sym, b.Open, end*1000)
 	}
-	out := a.move(sym, b.Open, b.Open, atStart, "", at, f, gap, only)
 	path := []float64{b.High, b.Low, b.Close}
 	if math.Abs(b.High-b.Open) > math.Abs(b.Open-b.Low) {
 		path = []float64{b.Low, b.High, b.Close}
