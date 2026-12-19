@@ -152,3 +152,106 @@ export function cancelIfAddsToOld(acct, o, at, px) {
   acct.history = acct.history.slice(0, 500);
   return true;
 }
+
+// ---------- the lines on the chart: internal/desktop/shell's orderLines, kept the same ----------
+
+// TradingView's own colours for trading (measurements 50.3): a buy and a long are blue and a sell and a short
+// red, a take profit green and a stop loss orange. The dashes are on and off, in px.
+export const TRADE_COLORS = { buy: "#2962ff", sell: "#f23645", takeProfit: "#089981", stopLoss: "#ff9800" };
+export const ORDER_DASH = [8, 3, 1, 3];
+export const BRACKET_DASH = [1, 3];
+
+export const POSITION_LINE = "position";
+export const orderLineId = (id) => `order:${id}`;
+
+// qtyText is a quantity as a line's box writes it: up to 4 decimals, without trailing zeros.
+export const qtyText = (q) => String(Number(Math.abs(q).toFixed(4)));
+
+// moneyText is an amount with its sign and currency, as TradingView's boxes write it: "+79.91 USD".
+export function moneyText(v, unit) {
+  const r = Math.round(v * 100) / 100;
+  const n = Math.abs(r).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${r < 0 ? "−" : "+"}${n}${unit ? ` ${unit}` : ""}`;
+}
+
+/**
+ * The lines of acct's position and working orders in sym, as TradingView draws them: for each its price,
+ * colour and dash, the box's two cells (head, the quantity, and label, the P&L or the order's name), gain
+ * (what the label's amount is, for its colour; null for a name), and the buttons beside the box.
+ *
+ * opts.mark is the price the position is valued at (null for none), opts.rate(currency) the rate from a
+ * currency to the account's (1 for its own, 0 for none yet), opts.currency the account's. opts.drag is an
+ * order's line that was dragged, { id, price, live, sent }: the line is at that price, with confirm and
+ * discard once it was dropped, and its brackets' amounts count from it. opts.reverse is whether a position
+ * can be reversed here.
+ */
+export function tradeLines(acct, sym, { mark = null, rate = () => 1, currency = "USD", drag = null, reverse = false } = {}) {
+  const lines = [];
+  const pos = acct.positions?.[sym];
+  const terms = termsOf(sym);
+  // amount is a P&L of quote, in a symbol's own currency c, in the account's; without a rate it stays in c.
+  const amount = (quote, c) => {
+    const r = !c || c === "?" ? 1 : rate(c);
+    return r ? { v: quote * r, unit: currency } : { v: quote, unit: c };
+  };
+  if (pos?.qty) {
+    const long = pos.qty > 0;
+    const l = { id: POSITION_LINE, kind: "position", price: pos.avg, color: long ? TRADE_COLORS.buy : TRADE_COLORS.sell, dash: null,
+      head: (long ? "" : "−") + qtyText(pos.qty), label: long ? "Long" : "Short", gain: null, draggable: false, close: false, outline: false,
+      buttons: reverse ? ["close", "reverse"] : ["close"], hover: true };
+    if (mark != null && Number.isFinite(mark)) {
+      const a = amount(pos.qty * (mark - pos.avg) * pointValue(pos), pos.currency);
+      l.label = moneyText(a.v, a.unit);
+      l.gain = a.v;
+    }
+    lines.push(l);
+  }
+  const orders = knownOrders(acct).filter((o) => o.symbol === sym && o.qty > 0 && Number.isFinite(o.price));
+  for (const o of orders) {
+    const dragged = drag && drag.id === o.id;
+    const l = { id: orderLineId(o.id), order: o.id, kind: "order", price: dragged ? drag.price : o.price,
+      color: o.side === "sell" ? TRADE_COLORS.sell : TRADE_COLORS.buy, dash: ORDER_DASH, head: qtyText(o.qty),
+      label: `${o.side === "sell" ? "Sell" : "Buy"} ${o.type}`, gain: null, draggable: true, close: true, outline: true, buttons: [], hover: false };
+    if (isExit(o)) {
+      const stop = o.note === "stop loss" || (o.note !== "take profit" && o.type === "stop");
+      Object.assign(l, { kind: stop ? "stopLoss" : "takeProfit", color: stop ? TRADE_COLORS.stopLoss : TRADE_COLORS.takeProfit,
+        dash: BRACKET_DASH, label: stop ? "SL" : "TP", outline: false });
+      // What it gains or loses: from its waiting entry's price, or from the position's entry. An entry that
+      // was dragged counts from where it is.
+      let entry = pos?.avg, signed = pos?.qty ? Math.sign(pos.qty) * o.qty : 0, pv = pointValue(pos), c = pos?.currency;
+      const parent = o.parent && orders.find((p) => p.id === o.parent);
+      if (parent) {
+        entry = drag && drag.id === parent.id ? drag.price : parent.price;
+        signed = parent.side === "sell" ? -parent.qty : parent.qty;
+        pv = pointValue(terms);
+        c = terms.currency;
+      }
+      if (signed) {
+        const a = amount(signed * (l.price - entry) * pv, c);
+        l.label = moneyText(a.v, a.unit);
+        l.gain = a.v;
+      }
+    }
+    if (dragged && !drag.live && !drag.sent) {
+      l.close = false;
+      l.buttons = ["confirm", "discard"];
+    }
+    lines.push(l);
+  }
+  return lines;
+}
+
+// partialQty is how much of a position of held a Partial close closes: what its field has, which must be
+// above 0 and no more than the position.
+export function partialQty(text, held) {
+  const q = Number(String(text).trim());
+  if (String(text).trim() === "" || !(q > 0) || q > held) return { qty: 0, error: `Enter a quantity above 0 and up to ${qtyText(held)}` };
+  return { qty: q, error: "" };
+}
+
+// dropPrice is the price a dragged line is dropped at: the pointer's, in the decimals the page writes a
+// price of its size in (fmtPrice's).
+export function dropPrice(px) {
+  const a = Math.abs(px);
+  return Number(px.toFixed(a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 6 : 8));
+}

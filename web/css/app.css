@@ -1137,3 +1137,150 @@ body.has-ribbon .main { height: calc(100% - 90px); }
 .ptq-brand h4 { font-family: "Fragment Mono", ui-monospace, monospace; font-weight: 400; text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; color: #a4a9b4; margin: 16px 0 8px; }
 .tester.ptq-brand .left { border-right-color: rgba(255, 255, 255, 0.1); }
 .tabs button[data-tab="ptq"] { color: #6cb8ff; font-weight: 600; }
+
+/* The paper account's lines on a chart (measurements 50.3): TradingView's two-cell box, 19 high with
+   corners of 4, round buttons at its left and a tag on the price scale. */
+.trade-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+  font-size: 12px;
+  --scale: 60px;
+}
+.tl-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+}
+.tl-rule {
+  position: absolute;
+  left: 0;
+  right: var(--scale);
+  top: -4px;
+  height: 9px;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+  background-position: 0 4px;
+}
+.tl-rule.takes {
+  pointer-events: auto;
+}
+.tl-row.drag .tl-rule,
+.tl-row.drag .tl-box {
+  cursor: ns-resize;
+}
+.tl-ctl {
+  position: absolute;
+  right: calc(var(--scale) + 8px);
+  top: -10px;
+  height: 19px;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+.tl-box {
+  display: inline-flex;
+  height: 19px;
+  box-sizing: border-box;
+  border: 1px solid var(--c);
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+  line-height: 17px;
+  white-space: nowrap;
+  user-select: none;
+}
+.tl-head {
+  padding: 0 6px;
+  background: var(--c);
+  color: #fff;
+  font-weight: 400;
+}
+.tl-label {
+  padding: 0 6px;
+  color: var(--c);
+}
+.tl-label.up {
+  color: var(--up);
+}
+.tl-label.down {
+  color: var(--down);
+}
+.tl-x {
+  width: 18px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--c);
+  background: none;
+  color: var(--c);
+  font-size: 14px;
+  line-height: 15px;
+  cursor: pointer;
+}
+.tl-btn {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c);
+  color: #fff;
+  font-size: 13px;
+  line-height: 19px;
+  cursor: pointer;
+}
+.tl-btn.hover {
+  visibility: hidden;
+}
+.tl-row:hover .tl-btn.hover {
+  visibility: visible;
+}
+.tl-tag {
+  position: absolute;
+  right: 0;
+  top: -10px;
+  width: var(--scale);
+  height: 19px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid var(--c);
+  border-radius: 0 2px 2px 0;
+  background: var(--c);
+  color: #fff;
+  line-height: 17px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tl-tag.outline {
+  background: var(--bg);
+  color: var(--c);
+}
+.trade-ask p {
+  margin: 0 0 4px;
+}
+.trade-ask .muted {
+  margin-top: 8px;
+}
+.trade-ask label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.trade-ask label.field {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.trade-ask label.field.hidden {
+  display: none;
+}
+.trade-ask .err {
+  color: var(--down);
+  margin-top: 8px;
+}
