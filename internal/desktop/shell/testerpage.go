@@ -597,20 +597,18 @@ func (s *Shell) reportPage(gtx layout.Context, run *strategyRun, top int, draw b
 
 	// Trades analysis: the closed trades' returns in columns, and the share that won as a ring.
 	heading(analysisTitle, tlAnalysisSub)
-	if h := dp(tlDistCard); true {
-		if seen(y, h) {
-			card := image.Rect(left, y, left+inner, y+h)
-			kit.Border(gtx, card, rad, c.edge)
-			t.distTab.layout(p, card.Min.X+dp(tlTabsSide), y+dp(tlTabs), []string{tlDistTab}, 0, false, false)
-			if k, _ := t.distSides.layout(p, card.Max.X-dp(tlTabsSide), y+dp(tlTabs), tlSideNames, t.distSide, true, true); k >= 0 {
-				t.distSide = k
-				again()
-			}
-			p.text(card.Min.X+in, y+dp(tlTitle), tlDistTitle, 16, font.SemiBold, 24, th.Text, false)
-			s.tlDistribution(p, c, card, &t.dist[t.distSide])
+	if h := dp(tlDistCard); seen(y, h) {
+		card := image.Rect(left, y, left+inner, y+h)
+		kit.Border(gtx, card, rad, c.edge)
+		t.distTab.layout(p, card.Min.X+dp(tlTabsSide), y+dp(tlTabs), []string{tlDistTab}, 0, false, false)
+		if k, _ := t.distSides.layout(p, card.Max.X-dp(tlTabsSide), y+dp(tlTabs), tlSideNames, t.distSide, true, true); k >= 0 {
+			t.distSide = k
+			again()
 		}
-		y += h
+		p.text(card.Min.X+in, y+dp(tlTitle), tlDistTitle, 16, font.SemiBold, 24, th.Text, false)
+		s.tlDistribution(p, c, card, &t.dist[t.distSide])
 	}
+	y += dp(tlDistCard)
 
 	// The run's bars, costs and fills, which TradingView's page hasn't.
 	y += dp(tlGap)
@@ -679,6 +677,15 @@ func (s *Shell) tlDistribution(p tlPen, c tlPalette, card image.Rectangle, d *tl
 		r := image.Rect(x, base-h, x+max(1, pitch-dp(4)), base-dp(1))
 		kit.Fill(gtx, r, dp(2), col)
 		kit.Fill(gtx, image.Rect(r.Min.X, r.Min.Y+r.Dy()/2, r.Max.X, r.Max.Y), 0, col)
+		// The trades that broke even are in the first column right of zero, at its foot in their own colour,
+		// which is the ring's (P: TradingView's column with one wasn't seen).
+		if i == tlBins/2 && d.Flat > 0 {
+			fh := max(dp(2), high*d.Flat/d.Top)
+			if d.Flat == n {
+				kit.Fill(gtx, r, dp(2), c.even)
+			}
+			kit.Fill(gtx, image.Rect(r.Min.X, max(r.Min.Y+min(dp(2), r.Dy()/2), base-fh), r.Max.X, r.Max.Y), 0, c.even)
+		}
 	}
 	// The averages' lines, and the returns under every fifth column's edge.
 	for _, a := range [...]struct {

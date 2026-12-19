@@ -36,6 +36,7 @@ func (e *equityChart) show(s *Shell, run *strategyRun, hold bool, curve int) {
 	if e.chart == nil {
 		c := chart.New(s.shaper, s.slots[0].chart.Theme)
 		c.ShowVolume, c.Shortcuts = false, false
+		c.LegendNoChange = true // a bar's change means nothing for an equity: the value alone, as TradingView's
 		c.SetType(chart.Area)
 		e.chart = c
 	}

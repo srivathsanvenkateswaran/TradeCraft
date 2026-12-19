@@ -76,6 +76,9 @@ type Chart struct {
 	// NoVertGrid and NoHorzGrid leave out the grid's vertical lines, at the time axis' labels, and its
 	// horizontal ones, at the prices'.
 	NoVertGrid, NoHorzGrid bool
+	// LegendNoChange leaves the change from the bar before out of the legend's line of prices, for a series
+	// whose bars aren't prices, such as a strategy's equity: the value alone, as TradingView's report has it.
+	LegendNoChange bool
 	// LegendVolume ends the legend's line of prices with the bar's volume, "Vol 6.97 K", as
 	// tradingview.com's Settings › Status line › Volume does. The volume's bars and its own legend row
 	// don't depend on it.

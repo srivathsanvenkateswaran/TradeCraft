@@ -120,7 +120,9 @@ func (c *Chart) emptyLegendRows() []legendRow {
 		values = append(values, small("C", legendLetterGap))
 	}
 	values = append(values, small(noValue, legendValueStep))
-	values = append(values, roled(priceChange, small(noValue+" ("+noValue+"%)", 0))...)
+	if !c.LegendNoChange {
+		values = append(values, roled(priceChange, small(noValue+" ("+noValue+"%)", 0))...)
+	}
 	return []legendRow{{[]legendPart{c.legendTitlePart()}}, {values}}
 }
 
@@ -468,7 +470,7 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		prices = append(prices, small("C", th.Legend, legendLetterGap))
 	}
 	prices = append(prices, value(bar.Close, price, col, legendValueStep))
-	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
+	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) && !c.LegendNoChange {
 		if change := conv.FormatChange(c.disp.bars[p].Close, bar.Close); change != "" {
 			part := small(change, col, 0)
 			part.perBar, part.role = true, priceChange

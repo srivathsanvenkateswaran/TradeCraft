@@ -212,7 +212,7 @@ func TestTheCards(t *testing.T) {
 	want := []summaryCard{
 		{Label: "Total PnL", Value: "+127.00", Sub: "+1.27%", Tone: toneUp},
 		{Label: "Max drawdown", Value: "550.00", Sub: "0.55%"},
-		{Label: "Profitable trades", Value: "75%", Sub: "3/4"},
+		{Label: "Profitable trades", Value: "75.00%", Sub: "3/4"},
 		{Label: "Profit factor", Value: "3.31"},
 	}
 	if !slices.Equal(got, want) {
@@ -220,6 +220,40 @@ func TestTheCards(t *testing.T) {
 	}
 	if summaryCards(&strategyRun{}) != nil {
 		t.Error("a run without a result has cards")
+	}
+	// The drawdown's per cent is of the fall its money is of. Here the deepest fall in money is 3,000 from
+	// 200,000, 1.5 %, and the deepest in per cent 2,000 from 100,000, which the engine's number is: the card
+	// has the first with its own per cent, and so has the metrics' row; the engine's is in a row of its own.
+	run.Result.Equity = []backtest.Point{{Value: 100000}, {Value: 98000}, {Value: 200000}, {Value: 197000}}
+	run.Result.Stats.MaxDrawdownPct = 2
+	if c := summaryCards(run)[1]; c.Value != "3,000.00" || c.Sub != "1.50%" {
+		t.Errorf("the drawdown's card is %+v, want 3,000.00 and 1.50%%", c)
+	}
+	rowsAre(t, metricRows(run), map[string][3]string{
+		"Max drawdown":              {"-1.50%", "", ""},
+		"Largest relative drawdown": {"-2.00%", "", ""},
+	})
+}
+
+// A trade that broke even is neither a winner nor a loser, in the metrics as in the ring and the columns: it
+// has a row of its own, it ends a streak of either, and it isn't in the average loss.
+func TestBreakevensAreCountedOneWay(t *testing.T) {
+	run := statsFixture()
+	run.Result.Trades = append(run.Result.Trades,
+		backtest.Trade{Side: "long", EntryTime: 16000, ExitTime: 17000, PnL: 0, PnLPct: 0, Bars: 1},
+		backtest.Trade{Side: "long", EntryTime: 17000, ExitTime: 18000, PnL: -10, PnLPct: -1, Bars: 1},
+		backtest.Trade{Side: "long", EntryTime: 18000, ExitTime: 19000, PnL: 0, PnLPct: 0, Bars: 3})
+	rowsAre(t, metricRows(run), map[string][3]string{
+		"Winning trades":                {"3", "2", "1"},
+		"Losing trades":                 {"2", "2", "0"},
+		"Breakeven trades":              {"2", "2", "0"},
+		"Average loss":                  {"-3.00%", "-3.00%", "—"},
+		"Max consecutive losses":        {"1", "1", "0"},
+		"Average bars in losing trades": {"1.5", "1.5", "—"},
+	})
+	d := tlDistribution(run.Result.Trades)
+	if d.Won != 3 || d.Lost != 2 || d.Even != 2 || d.Flat != 2 || d.Bins[tlBins/2] != 2 || d.AvgLoss != -3 {
+		t.Errorf("the distribution is %+v", d)
 	}
 }
 
@@ -243,8 +277,8 @@ func rowsAre(t *testing.T, rows []reportRow, want map[string][3]string) {
 // place after Net profit, then the engine's other numbers.
 var tlMetricNames = []string{"Total PnL", "Net profit", "Open PnL", "Max drawdown", "Win rate", "Profit factor", "Total trades",
 	"Annualized return (CAGR)", "Average holding time", "Average win", "Average loss",
-	"Gross profit", "Gross loss", "Average trade", "Largest winning trade", "Largest losing trade", "Buy & hold return", "Sharpe ratio",
-	"Sortino ratio", "Time in market", "Winning trades", "Losing trades", "Max consecutive wins", "Max consecutive losses",
+	"Gross profit", "Gross loss", "Average trade", "Largest winning trade", "Largest losing trade", "Largest relative drawdown", "Buy & hold return", "Sharpe ratio",
+	"Sortino ratio", "Time in market", "Winning trades", "Losing trades", "Breakeven trades", "Max consecutive wins", "Max consecutive losses",
 	"Average bars in trades", "Average bars in winning trades", "Average bars in losing trades"}
 
 // The Metrics table has a column for all trades, for long ones and for short ones where a row is made of
@@ -264,25 +298,27 @@ func TestTheMetricRows(t *testing.T) {
 		"Total PnL":                      {"+1.27%", "", ""},
 		"Net profit":                     {"+1.27%", "+0.75%", "+0.52%"},
 		"Open PnL":                       {"—", "—", "—"},
-		"Max drawdown":                   {"-0.55%", "", ""},
-		"Win rate":                       {"75%", "66.67%", "100%"},
-		"Profit factor":                  {"3.31", "2.36", "—"},
+		"Max drawdown":                   {"-0.00%", "", ""}, // the fixture has no equity
+		"Win rate":                       {"75.00%", "66.67%", "100.00%"},
+		"Profit factor":                  {"3.31", "2.36", "—"}, // a side without a loss has no factor
 		"Total trades":                   {"4", "3", "1"},
-		"Annualized return (CAGR)":       {"-3.5%", "", ""},
+		"Annualized return (CAGR)":       {"-3.50%", "", ""},
 		"Average holding time":           {"0h 45m", "0h 44m", "0h 50m"},
-		"Average win":                    {"+6.01%", "+6.5%", "+5%"},
-		"Average loss":                   {"-5%", "-5%", "—"},
+		"Average win":                    {"+6.01%", "+6.50%", "+5.00%"},
+		"Average loss":                   {"-5.00%", "-5.00%", "—"},
 		"Gross profit":                   {"182.00", "130.00", "52.00"},
 		"Gross loss":                     {"55.00", "55.00", "0.00"},
-		"Average trade":                  {"+3.26%", "+2.67%", "+5%"},
+		"Average trade":                  {"+3.26%", "+2.67%", "+5.00%"},
 		"Largest winning trade":          {"100.00", "100.00", "52.00"},
 		"Largest losing trade":           {"-55.00", "-55.00", "—"},
+		"Largest relative drawdown":      {"-0.55%", "", ""},
 		"Sharpe ratio":                   {"1.42", "", ""},
 		"Sortino ratio":                  {"—", "", ""},
-		"Buy & hold return":              {"+19%", "", ""},
-		"Time in market":                 {"55%", "", ""},
+		"Buy & hold return":              {"+19.00%", "", ""},
+		"Time in market":                 {"55.00%", "", ""},
 		"Winning trades":                 {"3", "2", "1"},
 		"Losing trades":                  {"1", "1", "0"},
+		"Breakeven trades":               {"0", "0", "0"},
 		"Max consecutive wins":           {"2", "1", "1"},
 		"Max consecutive losses":         {"1", "1", "0"},
 		"Average bars in trades":         {"2.75", "2.67", "3"},
@@ -311,11 +347,11 @@ func TestAnOpenTradeInTheReport(t *testing.T) {
 	rowsAre(t, metricRows(run), map[string][3]string{
 		"Total PnL":    {"+1.07%", "", ""},
 		"Net profit":   {"+1.27%", "+0.75%", "+0.52%"},
-		"Open PnL":     {"-0.2%", "—", "-0.2%"},
+		"Open PnL":     {"-0.20%", "—", "-0.20%"},
 		"Total trades": {"4", "3", "1"},
 	})
 	if bars := tlBreakdown(run.Result, false); len(bars) != 3 || bars[0].Label != tlAllSignals || bars[0].Net() != 106.8 ||
-		bars[1] != (tlBar{Label: "", Profit: 182, Loss: 55}) || bars[2] != (tlBar{Label: "Short", Loss: 20.2}) {
+		bars[1] != (tlBar{Label: tlNoSignal, Profit: 182, Loss: 55}) || bars[2] != (tlBar{Label: "Short", Loss: 20.2}) {
 		t.Errorf("the breakdown by signals is %+v", bars)
 	}
 	if bars := tlBreakdown(run.Result, true); len(bars) != 3 || bars[0].Label != tlBothSides || bars[0].Net() != 106.8 ||
@@ -353,7 +389,7 @@ func TestTheDistributionOfReturns(t *testing.T) {
 	d := tlDistribution(trades)
 	var want [tlBins]int
 	want[14-5], want[14+10], want[14+5], want[14+3], want[14] = 1, 1, 1, 1, 1 // -5 %, +10 %, +5 %, +3 % and 0 on a step of 1
-	if d.Step != 1 || d.Bins != want || d.Won != 3 || d.Lost != 1 || d.Even != 1 || d.Top != 1 || d.Tick != 1 || d.AvgWin != 6 || d.AvgLoss != -5 {
+	if d.Step != 1 || d.Bins != want || d.Flat != 1 || d.Won != 3 || d.Lost != 1 || d.Even != 1 || d.Top != 1 || d.Tick != 1 || d.AvgWin != 6 || d.AvgLoss != -5 {
 		t.Errorf("the distribution is %+v", d)
 	}
 	// Returns beyond fourteen steps can't be: the step grows to hold the furthest. 117 trades in a column
@@ -490,6 +526,16 @@ func TestTheChartsThreeCurves(t *testing.T) {
 	}
 	if got := last(); got != eq[len(eq)-1].Value {
 		t.Fatalf("the equity's last point is %v, want %v", got, eq[len(eq)-1].Value)
+	}
+	// The legend has the value alone: a bar's change from the one before means nothing for an equity, and its
+	// per cent would be of the last PnL for the cumulative PnL.
+	if !ts.tester.equity.chart.LegendNoChange {
+		t.Fatal("the report's chart has the change from the bar before in its legend")
+	}
+	for _, v := range ts.tester.equity.chart.ValuesAt(eq[len(eq)-1].Time) {
+		if v.Name == "Change" || strings.Contains(v.Value, "%") {
+			t.Errorf("the report's chart's legend has %q: %q", v.Name, v.Value)
+		}
 	}
 	press(t, ts.w, tlCurves[tlCumulative])
 	ts.w.Frame()

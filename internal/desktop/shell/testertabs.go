@@ -56,21 +56,29 @@ func num(v jsonx.F) string {
 	return noValue
 }
 
+// pct2 is v with two decimals, as TradingView writes every per cent ("56.16", "0.10"), or a dash.
+func pct2(v jsonx.F) string {
+	if f := float64(v); !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return backtest.ToFixed(f, 2)
+	}
+	return noValue
+}
+
 // signedPct is a return with its sign and a per cent ("+1.27%"), or a dash.
 func signedPct(v jsonx.F) string {
-	s := num(v)
+	s := pct2(v)
 	if s == noValue {
 		return s
 	}
-	if float64(v) >= 0 {
+	if float64(v) >= 0 && !strings.HasPrefix(s, "-") {
 		s = "+" + s
 	}
 	return s + "%"
 }
 
-// plainPct is a share with a per cent ("75%"), or a dash.
+// plainPct is a share with a per cent ("75.00%"), or a dash.
 func plainPct(v jsonx.F) string {
-	if s := num(v); s != noValue {
+	if s := pct2(v); s != noValue {
 		return s + "%"
 	}
 	return noValue
@@ -78,8 +86,8 @@ func plainPct(v jsonx.F) string {
 
 // drawdownPct is a drawdown as a fall ("-0.55%"), or a dash.
 func drawdownPct(v jsonx.F) string {
-	if s := num(v); s != noValue {
-		return "-" + s + "%"
+	if s := pct2(v); s != noValue {
+		return "-" + strings.TrimPrefix(s, "-") + "%"
 	}
 	return noValue
 }
@@ -135,14 +143,49 @@ func textTone(s string) tone {
 	return toneNone
 }
 
-// tlDrawdown is the deepest fall of the equity from a peak before it, in money.
-func tlDrawdown(eq []backtest.Point) float64 {
-	peak, deepest := math.Inf(-1), 0.0
+// tlDrawdown is the deepest fall of the equity from a peak before it, in money, and that fall as a per cent
+// of the peak it fell from: the two are of one fall. The engine's own maxDrawdownPct is the largest fall in
+// per cent, which can be another, smaller fall from a lower peak; it has its own row of the metrics.
+func tlDrawdown(eq []backtest.Point) (amount, pct float64) {
+	peak := math.Inf(-1)
 	for _, p := range eq {
 		peak = math.Max(peak, p.Value)
-		deepest = math.Max(deepest, peak-p.Value)
+		if d := peak - p.Value; d > amount {
+			amount, pct = d, 0
+			if peak > 0 {
+				pct = d / peak * 100
+			}
+		}
 	}
-	return deepest
+	return amount, pct
+}
+
+// tlAvgLoss is the average return of the trades that lost, PnL under zero, as a signed per cent, or a dash
+// without one. The engine's avgLossPct has the trades that broke even among the losers.
+func tlAvgLoss(trades []backtest.Trade) string {
+	n, sum := 0, 0.0
+	for _, t := range trades {
+		if t.PnL < 0 {
+			n++
+			sum += t.PnLPct
+		}
+	}
+	if n == 0 {
+		return noValue
+	}
+	return signedPct(jsonx.F(backtest.Round(sum/float64(n), 2)))
+}
+
+// tlResult is which way a trade went: 1 for a gain, -1 for a loss, 0 for one that broke even, as TradingView
+// counts them.
+func tlResult(t backtest.Trade) int {
+	switch {
+	case t.PnL > 0:
+		return 1
+	case t.PnL < 0:
+		return -1
+	}
+	return 0
 }
 
 // summaryCards is the report's cards, TradingView's four: the total PnL (net profit and the open trade's) in
@@ -159,13 +202,14 @@ func summaryCards(run *strategyRun) []summaryCard {
 			won++
 		}
 	}
+	fall, fallPct := tlDrawdown(run.Result.Equity)
 	rate := summaryCard{Label: "Profitable trades", Value: plainPct(st.WinRatePct)}
 	if st.TotalTrades > 0 {
 		rate.Sub = strconv.Itoa(won) + "/" + strconv.Itoa(st.TotalTrades)
 	}
 	return []summaryCard{
 		{Label: "Total PnL", Value: signedMoney(float64(st.TotalPnL)), Sub: signedPct(st.TotalPnLPct), Tone: toneOf(st.TotalPnL)},
-		{Label: "Max drawdown", Value: money(backtest.Round(tlDrawdown(run.Result.Equity), 2)), Sub: plainPct(st.MaxDrawdownPct)},
+		{Label: "Max drawdown", Value: money(backtest.Round(fall, 2)), Sub: plainPct(jsonx.F(backtest.Round(fallPct, 2)))},
 		rate,
 		{Label: "Profit factor", Value: num(st.ProfitFactor)},
 	}
@@ -253,11 +297,11 @@ func metricRows(run *strategyRun) []reportRow {
 	byTrades := func(label string, of func(trades []backtest.Trade) string) reportRow {
 		return row(label, func(trades []backtest.Trade, _ *backtest.Stats, _ bool) string { return of(trades) })
 	}
-	count := func(won bool) func([]backtest.Trade) string {
+	count := func(result int) func([]backtest.Trade) string {
 		return func(trades []backtest.Trade) string {
 			n := 0
 			for _, t := range trades {
-				if (t.PnL > 0) == won {
+				if tlResult(t) == result {
 					n++
 				}
 			}
@@ -265,6 +309,7 @@ func metricRows(run *strategyRun) []reportRow {
 		}
 	}
 	st := run.Result.Stats
+	_, fallPct := tlDrawdown(run.Result.Equity)
 	return []reportRow{
 		{Label: "Total PnL", All: signedPct(st.TotalPnLPct)},
 		row("Net profit", func(trades []backtest.Trade, st *backtest.Stats, all bool) string {
@@ -278,14 +323,14 @@ func metricRows(run *strategyRun) []reportRow {
 			return tlShare(run, won-lost)
 		}),
 		openRow(run, "Open PnL", func(o *backtest.Trade) string { return tlShare(run, o.PnL) }, tlShare(run, float64(st.OpenPnL))),
-		{Label: "Max drawdown", All: drawdownPct(st.MaxDrawdownPct)},
+		{Label: "Max drawdown", All: drawdownPct(jsonx.F(backtest.Round(fallPct, 2)))},
 		row("Win rate", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return plainPct(st.WinRatePct) }),
 		row("Profit factor", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return num(st.ProfitFactor) }),
 		row("Total trades", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return strconv.Itoa(st.TotalTrades) }),
 		{Label: "Annualized return (CAGR)", All: signedPct(st.CagrPct)},
 		byTrades("Average holding time", tlHeld),
 		row("Average win", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgWinPct) }),
-		row("Average loss", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgLossPct) }),
+		byTrades("Average loss", tlAvgLoss),
 
 		// The engine's other numbers.
 		row("Gross profit", func(trades []backtest.Trade, _ *backtest.Stats, _ bool) string {
@@ -299,14 +344,16 @@ func metricRows(run *strategyRun) []reportRow {
 		row("Average trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return signedPct(st.AvgTradePct) }),
 		row("Largest winning trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return money(float64(st.LargestWin)) }),
 		row("Largest losing trade", func(_ []backtest.Trade, st *backtest.Stats, _ bool) string { return money(float64(st.LargestLoss)) }),
+		{Label: "Largest relative drawdown", All: drawdownPct(st.MaxDrawdownPct)},
 		{Label: "Buy & hold return", All: signedPct(st.BuyHoldPct)},
 		{Label: "Sharpe ratio", All: num(st.Sharpe)},
 		{Label: "Sortino ratio", All: num(st.Sortino)},
 		{Label: "Time in market", All: plainPct(st.ExposurePct)},
-		byTrades("Winning trades", count(true)),
-		byTrades("Losing trades", count(false)),
-		byTrades("Max consecutive wins", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, true)) }),
-		byTrades("Max consecutive losses", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, false)) }),
+		byTrades("Winning trades", count(1)),
+		byTrades("Losing trades", count(-1)),
+		byTrades("Breakeven trades", count(0)),
+		byTrades("Max consecutive wins", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, 1)) }),
+		byTrades("Max consecutive losses", func(trades []backtest.Trade) string { return strconv.Itoa(streak(trades, -1)) }),
 		byTrades("Average bars in trades", func(trades []backtest.Trade) string { return avgBars(trades, 0) }),
 		byTrades("Average bars in winning trades", func(trades []backtest.Trade) string { return avgBars(trades, 1) }),
 		byTrades("Average bars in losing trades", func(trades []backtest.Trade) string { return avgBars(trades, -1) }),
@@ -332,11 +379,11 @@ func openRow(run *strategyRun, label string, of func(o *backtest.Trade) string, 
 	return r
 }
 
-// streak is the longest run of trades in a row that won, or that didn't.
-func streak(trades []backtest.Trade, won bool) int {
+// streak is the longest run of trades in a row that won (result 1), or that lost (-1).
+func streak(trades []backtest.Trade, result int) int {
 	best, now := 0, 0
 	for _, t := range trades {
-		if (t.PnL > 0) == won {
+		if tlResult(t) == result {
 			now++
 			best = max(best, now)
 		} else {
@@ -346,12 +393,12 @@ func streak(trades []backtest.Trade, won bool) int {
 	return best
 }
 
-// avgBars is how many bars the trades that won, that didn't, or all of them (which: 1, -1, 0) were held
+// avgBars is how many bars the trades that won, that lost, or all of them (which: 1, -1, 0) were held
 // for on average, or a dash without any.
 func avgBars(trades []backtest.Trade, which int) string {
 	n, sum := 0, 0
 	for _, t := range trades {
-		if which == 0 || (which > 0) == (t.PnL > 0) {
+		if which == 0 || which == tlResult(t) {
 			n++
 			sum += t.Bars
 		}
@@ -375,6 +422,7 @@ func (b tlBar) Net() float64 { return backtest.Round(b.Profit-b.Loss, 2) }
 // The first row of the breakdown, and the sides' rows.
 const (
 	tlAllSignals = "All signals"
+	tlNoSignal   = "Unnamed" // an entry without a name
 	tlBothSides  = "Both sides"
 	tlLongs      = "Longs"
 	tlShorts     = "Shorts"
@@ -408,6 +456,9 @@ func tlBreakdown(r *backtest.Result, bySide bool) []tlBar {
 			}
 		} else {
 			name := t.EntryReason
+			if name == "" {
+				name = tlNoSignal
+			}
 			for i := 1; i < len(out); i++ {
 				if out[i].Label == name {
 					k = i
@@ -426,11 +477,12 @@ func tlBreakdown(r *backtest.Result, bySide bool) []tlBar {
 const tlBins = 28
 
 // tlDist is the distribution of the closed trades' returns: how many are in each column Step per cent
-// wide, the columns from -14 steps to +14 with the returns beyond them in the first and the last; the top
-// of the count's scale and the step of its labels; how many won, lost and broke even, and the winners' and
-// the losers' average return.
+// wide, the columns from -14 steps to +14 with the returns beyond them in the first and the last; of those
+// in the first column of gains, how many broke even (Flat); the top of the count's scale and the step of its
+// labels; how many won, lost and broke even, and the winners' and the losers' average return.
 type tlDist struct {
 	Bins            [tlBins]int
+	Flat            int
 	Step            float64
 	Top, Tick       int
 	Won, Lost, Even int
@@ -471,6 +523,9 @@ func tlDistribution(trades []backtest.Trade) tlDist {
 			lost += t.PnLPct
 		default:
 			d.Even++
+			d.Flat++
+			d.Bins[tlBins/2]++
+			continue
 		}
 		k := tlBins/2 + int(math.Floor(t.PnLPct/d.Step))
 		d.Bins[min(max(k, 0), tlBins-1)]++
