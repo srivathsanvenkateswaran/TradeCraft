@@ -339,7 +339,7 @@ func (a *Account) QtyFor(symbol string, px, share float64, mark func(symbol stri
 func (a *Account) Exits(symbol string) (takeProfit, stopLoss *float64) {
 	for i := range a.Orders {
 		o := &a.Orders[i]
-		if o.Symbol != symbol || !known(o) || !isExit(o) || !a.active(o) {
+		if o.Symbol != symbol || !known(o) || !isExit(o) || !a.active(o) || !a.closing(o) {
 			continue
 		}
 		switch {

@@ -584,3 +584,23 @@ func TestTrNoReverseOnANonTradablePosition(t *testing.T) {
 		t.Errorf("a tradable position's line has the buttons %v", got)
 	}
 }
+
+// A buy limit under a long with the note "take profit" is no exit on the chart either: the position keeps
+// its TP tab, and the form opens with no take profit.
+func TestTrAnOrderOnTheOpeningSideIsNoExit(t *testing.T) {
+	ts, ft, last := trLong(t)
+	must(t)(ft.Place(context.Background(), paper.Order{Symbol: btc, Side: paper.Buy, Type: paper.Limit, Qty: 1, Price: fp(last - 50), Note: "take profit"}))
+	ft.said()
+	ts.settleTrading(t)
+	if pos := lineByID(t, ts.orderLines(ts.cur()), positionLineID); trTabNames(pos) != "TP SL" {
+		t.Errorf("the tabs are %+v", pos.Tabs)
+	}
+	a := ts.account()
+	if _, has := trExitOrder(&a, btc, trKindTP); has {
+		t.Error("the buy limit reads as the position's take profit")
+	}
+	ts.trOpenPosition(btc, false)
+	if f := &ts.tradingOf().tr.pos; !f.on || f.tpOn.On {
+		t.Errorf("the form is on %v with a take profit %v", f.on, f.tpOn.On)
+	}
+}

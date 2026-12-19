@@ -581,3 +581,38 @@ func TestOrderIDsAreNotReused(t *testing.T) {
 		t.Errorf("the trade's orders are %+v", tr)
 	}
 }
+
+// An order on the side that opens is never the position's exit, whatever its note says: a buy limit under a
+// long with the note "take profit" is an entry. Setting the position's take profit leaves it where it is and
+// places a sell; it isn't moved over the ask to fill as a buy.
+func TestAnOrderOnTheOpeningSideIsNoExit(t *testing.T) {
+	a := longOf(t)
+	px := Price{Last: 45810, Bid: 45810, Ask: 45810.01}
+	if _, err := a.PlaceAt(Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(45000), Note: "take profit"}, px, 2000, live); err != nil {
+		t.Fatal(err)
+	}
+	buy := a.Orders[0].ID
+	if tp, sl := a.Exits(btc); tp != nil || sl != nil {
+		t.Fatalf("the buy reads as an exit: %v, %v", tp, sl)
+	}
+	if err := a.CheckModify(buy, Order{Price: f64(45500)}, px); err != nil {
+		t.Errorf("the buy is checked as an exit: %v", err)
+	}
+	if err := a.SetExitsAt(btc, Bracket{TakeProfit: f64(46000)}, px, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Orders) != 2 || a.Orders[0].ID != buy || *a.Orders[0].Price != 45000 || a.Orders[0].Side != Buy {
+		t.Fatalf("the buy limit is now %+v", a.Orders)
+	}
+	if tp := a.Orders[1]; tp.Side != Sell || tp.Type != Limit || *tp.Price != 46000 || tp.Qty != 1 {
+		t.Errorf("the take profit is %+v", tp)
+	}
+	a.OnPrice(btc, 45811, 4000, live)
+	if a.Positions[btc].Qty != 1 || len(a.History) != 1 {
+		t.Errorf("the position is %v after %d fills, want 1 and the one buy", a.Positions[btc].Qty, len(a.History))
+	}
+	// Taking the exits off cancels the sell and leaves the buy.
+	if err := a.SetExitsAt(btc, Bracket{}, px, 5000); err != nil || len(a.Orders) != 1 || a.Orders[0].ID != buy {
+		t.Errorf("the exits taken off: %v, %+v", err, a.Orders)
+	}
+}

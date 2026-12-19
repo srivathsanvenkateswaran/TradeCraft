@@ -37,11 +37,19 @@ func exitCrossed(qty float64, takeProfit bool, p float64, px Price) error {
 	return nil
 }
 
+// closing is whether o is on the side that closes its symbol's position: a sell for a long, a buy for a short.
+// An order on the side that opens is never an exit, whatever its note says: one placed with the note "take
+// profit" is an entry, and moving it as the position's take profit would add to the position.
+func (a *Account) closing(o *Order) bool {
+	pos := a.Positions[o.Symbol].Qty
+	return pos != 0 && (o.Side == Sell) == (pos > 0)
+}
+
 // exitIndex is where symbol's position has its working take profit (Limit) or stop loss (Stop) among the
 // orders, -1 for none: the first of its brackets whose entry has filled, as Exits reads them.
 func (a *Account) exitIndex(symbol string, typ OrderType) int {
 	return slices.IndexFunc(a.Orders, func(o Order) bool {
-		return o.Symbol == symbol && known(&o) && isExit(&o) && a.active(&o) && o.Type == typ
+		return o.Symbol == symbol && known(&o) && isExit(&o) && a.active(&o) && o.Type == typ && a.closing(&o)
 	})
 }
 
@@ -173,7 +181,7 @@ func (a *Account) SetExitsAt(symbol string, x Bracket, px Price, at int64) error
 func (a *Account) exitIDs(symbol string, typ OrderType) []string {
 	var ids []string
 	for i := range a.Orders {
-		if o := &a.Orders[i]; o.Symbol == symbol && known(o) && isExit(o) && a.active(o) && o.Type == typ {
+		if o := &a.Orders[i]; o.Symbol == symbol && known(o) && isExit(o) && a.active(o) && o.Type == typ && a.closing(o) {
 			ids = append(ids, o.ID)
 		}
 	}

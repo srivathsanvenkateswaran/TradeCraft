@@ -145,10 +145,15 @@ func trExitOrder(a *paper.Account, symbol, kind string) (paper.Order, bool) {
 	if kind == trKindTP {
 		typ = paper.Limit
 	}
-	if a.Positions[symbol].Qty == 0 {
+	pos := a.Positions[symbol].Qty
+	if pos == 0 {
 		return paper.Order{}, false
 	}
 	for _, o := range a.Orders {
+		// An order on the side that opens is never an exit, whatever its note says.
+		if (o.Side == paper.Sell) != (pos > 0) {
+			continue
+		}
 		if o.Symbol == symbol && o.Type == typ && o.Price != nil && (o.IsBracket || o.Note == "take profit" || o.Note == "stop loss") && !a.Waiting(o.ID) {
 			return o, true
 		}
@@ -362,7 +367,7 @@ func (s *Shell) trFormDirty() bool {
 	// A position with several exits of a kind, or one that isn't its size, gets one for all of it on Confirm.
 	held, kinds := math.Abs(a.Positions[f.symbol].Qty), map[paper.OrderType]int{}
 	for _, o := range a.Orders {
-		if o.Symbol == f.symbol && o.Price != nil && (o.IsBracket || o.Note == "take profit" || o.Note == "stop loss") && !a.Waiting(o.ID) {
+		if o.Symbol == f.symbol && (o.Side == paper.Sell) == (a.Positions[f.symbol].Qty > 0) && o.Price != nil && (o.IsBracket || o.Note == "take profit" || o.Note == "stop loss") && !a.Waiting(o.ID) {
 			if kinds[o.Type]++; kinds[o.Type] > 1 || o.Qty != held {
 				return true
 			}
