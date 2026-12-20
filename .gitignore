@@ -45,3 +45,6 @@ quant-terminal/custom/signal-*.js
 
 # The landing page as go run ./build/site writes it
 /_site/
+
+# The bars the landing page's pictures are drawn from: go run ./build/siteshots. Never committed
+/internal/desktop/shell/testdata/siteshots/snapshot.json

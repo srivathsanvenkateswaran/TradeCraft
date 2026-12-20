@@ -1,16 +1,30 @@
-# The landing page's pictures of TradeCraft. Each is the app's own window, drawn without a screen from
-# the generated bars (internal/desktop/chart/fixture) as the symbol DEMO by TestSiteShots
-# (internal/desktop/shell/siteshots_test.go), at 2 device pixels per point. Draw them again with
+# The landing page's pictures of TradeCraft. Each is the app's own window, drawn without a screen by
+# TestSiteShots (internal/desktop/shell/siteshots_test.go) at 2 device pixels per point, from a snapshot of
+# real bars, taken once at 2026-12-20 04:10:29 (UTC) by build/siteshots through the app's own keyless
+# sources. The clock, the prices and the watchlist of every picture are that moment's. The bars are not in
+# the repository: internal/desktop/shell/testdata/siteshots/snapshot.json is ignored by git. Draw the pictures again with
+#     go run ./build/siteshots -out internal/desktop/shell/testdata/siteshots/snapshot.json
 #     build/golden/run.sh -shots site/img
 # The .jpg files are the same pictures at JPEG quality 85.
 # Drawn on darwin/arm64.
 #
+# The snapshot: symbol, interval, source, bars, and the UTC times of the first and the last bar
+#     BINANCE:BTCUSDT  1h  Binance  420  2026-12-02 17:00  2026-12-20 04:00
+#     BINANCE:ETHUSDT  1h  Binance  26  2026-12-19 03:00  2026-12-20 04:00
+#     BINANCE:SOLUSDT  1h  Binance  26  2026-12-19 03:00  2026-12-20 04:00
+#     US:AAPL  1D  Nasdaq  260  2025-12-08 00:00  2026-12-18 00:00
+#     US:NVDA  1D  Nasdaq  3  2026-12-16 00:00  2026-12-18 00:00
+#     US:SPY  1D  Nasdaq  260  2025-12-08 00:00  2026-12-18 00:00
+#     US:QQQ  1D  Nasdaq  3  2026-12-16 00:00  2026-12-18 00:00
+#     FX:XAUUSD  1D  Yahoo  260  2025-12-08 00:00  2026-12-18 00:00
+#     FX:EURUSD  1D  Yahoo  260  2025-12-19 00:00  2026-12-19 00:00
+#
 # SHA-256, file, what it shows
-b0ec4391eaba37bb63ccb6cfaa9bee6c7b2092f7fd9225773b927c3a460606ea  app-dark.png  one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark
-41fd75103c23094a662480a9eafd22f3b59d463820cb462a8a1ab1f1ac6300f5  app-dark.jpg  one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark
-77120d5ef2528549dd879f8c33eb86ad9428e51f3c22483241f2cdd2860aaffc  app-light.png  the same in the light theme
-ec9bee20c2e0789f4d6a10322c93da0db464ad5fca49a90118f2b2afd9393964  app-light.jpg  the same in the light theme
-d275d46acf81ca4037b27b3e1a0037270fe22849e50a6295e85cd7a97c2d0d49  layout-dark.png  four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark
-efe3d58516451aeadea48f89667f4b6dcd667c4ab9cb528395b5f3265fb7e94d  layout-dark.jpg  four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark
-b01e07f53ebb3bf88f5d80030f33da5f83c06900f1f520fbf3010dc210325b8f  web.png  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame
-b0a3c6b3e63cfa284c0a1ef32c5b1962cd3a168b32a32ba05405c6847d26967e  web.jpg  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame
+db4ce6a9fe2d851f4dc214e36f8cebcbc85f4fd78190d7e524cfbf161f385a78  app-dark.png  BTCUSDT on 1h with volume, EMA 21 and RSI, a trend line under the rising lows and a Fib retracement of the last fall, the snapshot's nine symbols with their prices in the watchlist; dark
+7e2c897883a1ce51ea5a7a8816fd43d058a35d651d95363a8803a3d1d7e5de1e  app-dark.jpg  BTCUSDT on 1h with volume, EMA 21 and RSI, a trend line under the rising lows and a Fib retracement of the last fall, the snapshot's nine symbols with their prices in the watchlist; dark
+384111c6d1025f0dcad0160330a41207b4717095d6b3abf3ec24fe7185aa957b  app-light.png  the same in the light theme
+0093db37a21132c080a830df98893d26fd0f596a65e5b56cc8b36212c838fd80  app-light.jpg  the same in the light theme
+c9d49799fb9e5088d0051c54ee4d5665c71e79e006812d8de27f4d99efb508e8  layout-dark.png  four markets in one window: BTCUSDT on 1h, and AAPL, XAUUSD and SPY on 1D; dark
+0d0782b714643bad3f6f17460b7f49b51ba94d37f02ddce45fe9db0dbc5b271f  layout-dark.jpg  four markets in one window: BTCUSDT on 1h, and AAPL, XAUUSD and SPY on 1D; dark
+45ec1775a8259f05b3a71e433ae6423b00ff8cfe07c8ad92e7d3b81ac726f783  web.png  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame
+584feed8b02a72c49413fb9ecdc761fe18db370c31f0bb6b20a1dd739c85c00c  web.jpg  the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame

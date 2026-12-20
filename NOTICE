@@ -37,3 +37,7 @@ to TradingView, Inc. or Part-Time Quant. "TradingView" is a trademark of Trading
 Market data comes from public endpoints of Binance, Bybit, BloFin, Coinbase, Kraken, Deriv,
 Nasdaq, Yahoo Finance, CoinGecko and Forex Factory, each under its own terms. Use it for your
 own personal analysis. Nothing in this software is financial advice.
+
+The pictures of the app on the project's page (site/img) show charts drawn from bars that were fetched
+for them from Binance, Nasdaq and Yahoo Finance at the time site/img/MANIFEST records. The bars
+themselves are not in the repository.
