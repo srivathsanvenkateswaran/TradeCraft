@@ -75,6 +75,8 @@ type fakeData struct {
 	sourcesGate chan struct{}
 	// provider, when set, is where Candles says the bars are from, instead of "Test".
 	provider string
+	// providerBy, when set, is where Candles says a symbol's bars are from, instead of provider.
+	providerBy map[string]string
 	// search, when set, is what Search returns; searched is what it was asked for.
 	search   func(ctx context.Context, q string) ([]Symbol, error)
 	searched []string
@@ -218,6 +220,9 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	gate, late, fresh := f.gates[tf], f.late[tf], f.fresh
 	if by, ok := f.freshBy[symbol]; ok {
 		fresh = by
+	}
+	if by, ok := f.providerBy[symbol]; ok {
+		provider = by
 	}
 	switch f.answerTf {
 	case "":

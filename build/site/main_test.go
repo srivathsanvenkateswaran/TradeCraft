@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"html"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The page's own files and the repository's, from this package's folder.
@@ -579,6 +583,50 @@ func TestNoProviderIsNamed(t *testing.T) {
 		}
 		if !strings.Contains(page, `href="https://github.com/srivathsanvenkateswaran/TradeCraft#where-the-data-comes-from"`) {
 			t.Errorf("%s: the page doesn't link the README's list of sources", name)
+		}
+	}
+}
+
+// The pictures are of real markets, and the page says of which moment: the caption's date and time are the
+// ones MANIFEST records for the snapshot the pictures were drawn from, and nothing on the page still speaks of
+// the made-up symbol or of generated bars. The snapshot itself is never committed; where the file is, as on
+// the machine that draws the pictures, its time is MANIFEST's too.
+func TestThePicturesMomentIsTheSnapshots(t *testing.T) {
+	list, err := os.ReadFile(filepath.Join(siteDir, "img", "MANIFEST"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`taken once at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \(UTC\)`).FindSubmatch(list)
+	if m == nil {
+		t.Fatal("MANIFEST doesn't say when the snapshot of the pictures' bars was taken")
+	}
+	taken, err := time.Parse("2006-01-02 15:04:05", string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "internal/desktop/shell/testdata/siteshots/snapshot.json"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		t.Fatal(err)
+	default:
+		var snap struct {
+			Taken time.Time `json:"taken"`
+		}
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			t.Fatal(err)
+		}
+		if !snap.Taken.Equal(taken) {
+			t.Errorf("the snapshot here was taken at %s and MANIFEST's pictures are of %s: draw them again", snap.Taken.UTC().Format(time.RFC3339), taken.Format(time.RFC3339))
+		}
+	}
+	stale := regexp.MustCompile(`(?i)\bDEMO\b|generated (bars|symbol)|not real markets`)
+	for name, page := range pages(t) {
+		if want := taken.Format("2 January 2006, 15:04 UTC"); !strings.Contains(text(page), want) {
+			t.Errorf("%s: the caption doesn't say %s, when the snapshot was taken", name, want)
+		}
+		if m := stale.FindString(page); m != "" {
+			t.Errorf("%s: the page still says %q", name, m)
 		}
 	}
 }

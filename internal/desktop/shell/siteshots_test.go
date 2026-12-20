@@ -4,13 +4,17 @@ package shell
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/providers"
@@ -28,9 +32,12 @@ import (
 	"tradecraft/internal/state"
 )
 
-// The landing page's pictures of the app (site/img) are drawn here, from the shell on the generated bars as
-// the symbol DEMO, so that they hold nothing but TradeCraft and anyone can draw them again:
+// The landing page's pictures of the app (site/img) are drawn here, from the shell on a snapshot of real bars
+// (testdata/siteshots/snapshot.json, which build/siteshots takes through the app's own keyless sources), so
+// that they show the app on real markets and hold nothing but TradeCraft. The snapshot is never committed, only
+// the pictures are: git ignores the file, and a test that draws skips without it. To draw them again:
 //
+//	go run ./build/siteshots -out internal/desktop/shell/testdata/siteshots/snapshot.json
 //	build/golden/run.sh -shots site/img          on the golden platform, as a release's are
 //	build/golden/run.sh -shots site/img -here    on this machine's own renderer, without Docker
 //
@@ -42,6 +49,13 @@ const siteImgDir = "../../../site/img"
 
 // manifestFile lists each picture with its SHA-256 and what it shows.
 const manifestFile = "MANIFEST"
+
+// shotSnapshotFile is the snapshot the pictures are drawn from, from this package's folder and from the
+// repository's root.
+const (
+	shotSnapshotFile = "testdata/siteshots/snapshot.json"
+	shotSnapshotPath = "internal/desktop/shell/" + shotSnapshotFile
+)
 
 // siteShot is one picture of the page.
 type siteShot struct {
@@ -56,89 +70,183 @@ type siteShot struct {
 const shotScale = 2
 
 var siteShots = []siteShot{
-	{"app-dark", "one chart with volume, EMA 21 and RSI, a trend line and a Fib retracement, six generated symbols in the watchlist; dark",
+	{"app-dark", "BTCUSDT on 1h with volume, EMA 21 and RSI, a trend line under the rising lows and a Fib retracement of the last fall, the snapshot's nine symbols with their prices in the watchlist; dark",
 		image.Pt(1440, 900), theme.Dark, false},
 	{"app-light", "the same in the light theme", image.Pt(1440, 900), theme.Light, false},
-	{"layout-dark", "four charts of DEMO in one window, on 1h, 2h, 4h and 1D; dark", image.Pt(1440, 900), theme.Dark, true},
+	{"layout-dark", "four markets in one window: BTCUSDT on 1h, and AAPL, XAUUSD and SPY on 1D; dark", image.Pt(1440, 900), theme.Dark, true},
 	{"web", "the scene of app-dark at 1,280 x 800, which the page shows inside a drawn browser frame",
 		image.Pt(1280, 800), theme.Dark, false},
 }
 
-// shotPane is the chart of the single-chart pictures: an EMA 21 and an RSI beside the volume.
-const shotPane = `{"symbol":"DEMO","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}`
+// shotSymbol is the chart of the single-chart pictures, and shotPane that chart: an EMA 21 and an RSI beside
+// the volume.
+const (
+	shotSymbol = "BINANCE:BTCUSDT"
+	shotPane   = `{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}`
+)
 
-// shotList is the watchlist of every picture: the chart's symbol and five more that are as made up. Their
-// prices come from series generated like the fixture's, each from its own seed and first price.
-var shotList = []string{"DEMO", "DEMO2", "DEMO3", "DEMO4", "DEMO5", "DEMO6"}
+// shotGrid is the four charts of the layout's picture: four markets, each on the interval of its bars.
+const shotGrid = `{"symbol":"BINANCE:BTCUSDT","tf":"1h"},{"symbol":"US:AAPL","tf":"1D"},{"symbol":"FX:XAUUSD","tf":"1D"},{"symbol":"US:SPY","tf":"1D"}`
 
-// shotQuotes is the watchlist's prices: DEMO's from the chart's bars, the others' from a day of generated
-// hourly bars each.
-func shotQuotes(bars []series.Candle) map[string]Quote {
-	end, before := bars[len(bars)-1], bars[len(bars)-25]
-	quotes := map[string]Quote{"DEMO": {Price: end.Close, ChangePct: (end.Close/before.Close - 1) * 100}}
-	for i, first := range []float64{412.6, 1.0842, 68.35, 5210, 23.9} {
-		p := fixture.Hourly
-		p.Seed2, p.Count, p.Price, p.Gaps = uint64(100+i), 48, first, 0
-		day := fixture.Synth(p)
-		last := day[len(day)-1].Close
-		quotes[shotList[i+1]] = Quote{Price: last, ChangePct: (last/day[len(day)-25].Close - 1) * 100}
-	}
-	return quotes
+// shotChart is one symbol of the snapshot: its bars on one interval, and where the app had them from.
+type shotChart struct {
+	Symbol, Tf, Provider string
+	Notes                []string
+	Bars                 []series.Candle
 }
 
-// shotGrid is the four charts of the layout's picture: one symbol on four intervals, in four chart types.
-const shotGrid = `{"symbol":"DEMO","tf":"1h"},{"symbol":"DEMO","tf":"2h","type":"heikin"},{"symbol":"DEMO","tf":"4h","type":"area"},{"symbol":"DEMO","tf":"1D","type":"hollow"}`
+// shotSnapshot is the snapshot: when it was taken and its charts, in the watchlist's order.
+type shotSnapshot struct {
+	Taken  time.Time
+	Charts []shotChart
+}
 
-// joined is bars joined into bars of step seconds, as a longer interval of the same series.
-func joined(bars []series.Candle, step int64) []series.Candle {
-	var out []series.Candle
-	for _, b := range bars {
-		at := b.Time - b.Time%step
-		if n := len(out); n > 0 && out[n-1].Time == at {
-			c := &out[n-1]
-			c.High, c.Low, c.Close, c.Volume = max(c.High, b.High), min(c.Low, b.Low), b.Close, c.Volume+b.Volume
-			continue
+// chart is the snapshot's bars of a symbol.
+func (s shotSnapshot) chart(symbol string) (shotChart, bool) {
+	for _, c := range s.Charts {
+		if c.Symbol == symbol {
+			return c, true
 		}
-		b.Time = at
-		out = append(out, b)
+	}
+	return shotChart{}, false
+}
+
+// symbols is the watchlist of every picture: each symbol of the snapshot.
+func (s shotSnapshot) symbols() []string {
+	var out []string
+	for _, c := range s.Charts {
+		out = append(out, c.Symbol)
 	}
 	return out
 }
 
-// last is the last n of bars, or all of them.
-func last(bars []series.Candle, n int) []series.Candle {
-	return bars[max(0, len(bars)-n):]
+// quotes is the watchlist's prices: each symbol's last close, and its change from the close a day before,
+// which is 24 bars back on the hourly bars of a market that never closes and the bar before on daily ones.
+func (s shotSnapshot) quotes() map[string]Quote {
+	out := map[string]Quote{}
+	for _, c := range s.Charts {
+		back := 1
+		if c.Tf == "1h" {
+			back = 24
+		}
+		end, before := c.Bars[len(c.Bars)-1], c.Bars[len(c.Bars)-1-back]
+		out[c.Symbol] = Quote{Price: end.Close, ChangePct: (end.Close/before.Close - 1) * 100}
+	}
+	return out
+}
+
+// loadShotSnapshot reads the snapshot, and skips the test where there is none: the file isn't in the
+// repository. Each bar of the file is its time in seconds, open, high, low, close and volume.
+func loadShotSnapshot(t *testing.T) shotSnapshot {
+	t.Helper()
+	raw, err := os.ReadFile(shotSnapshotFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("no snapshot to draw the page's pictures from, which is never committed: take one with go run ./build/siteshots -out %s", shotSnapshotPath)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Taken  time.Time `json:"taken"`
+		Charts []struct {
+			Symbol   string       `json:"symbol"`
+			Tf       string       `json:"tf"`
+			Provider string       `json:"provider"`
+			Notes    []string     `json:"notes"`
+			Bars     [][6]float64 `json:"bars"`
+		} `json:"charts"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	snap := shotSnapshot{Taken: file.Taken.UTC()}
+	for _, c := range file.Charts {
+		out := shotChart{Symbol: c.Symbol, Tf: c.Tf, Provider: c.Provider, Notes: c.Notes}
+		for _, b := range c.Bars {
+			out.Bars = append(out.Bars, series.Candle{Time: int64(b[0]), Open: b[1], High: b[2], Low: b[3], Close: b[4], Volume: b[5]})
+		}
+		if len(out.Bars) < 2 {
+			t.Fatalf("the snapshot has %d bars of %s", len(out.Bars), c.Symbol)
+		}
+		snap.Charts = append(snap.Charts, out)
+	}
+	return snap
+}
+
+// shotSwings is the swings of bars that the single chart's drawings stand on: the highest high of the last
+// 200 bars, the lowest low after it, and the lowest low from 30 bars after that one on, which is the higher
+// low the rise back made. The last 20 bars are left out of the last, so the line isn't drawn to the bar that
+// is forming.
+func shotSwings(t *testing.T, bars []series.Candle) (high, low, higherLow series.Candle) {
+	t.Helper()
+	from := max(0, len(bars)-200)
+	hi, lo := from, 0
+	for i := from; i < len(bars); i++ {
+		if bars[i].High > bars[hi].High {
+			hi = i
+		}
+	}
+	lo = hi
+	for i := hi; i < len(bars); i++ {
+		if bars[i].Low < bars[lo].Low {
+			lo = i
+		}
+	}
+	if lo+30 >= len(bars)-20 || lo-hi < 20 {
+		t.Fatalf("the snapshot's last 200 bars have their high at %d and the low after it at %d of %d: no fall and rise to draw on", hi, lo, len(bars))
+	}
+	next := lo + 30
+	for i := next; i < len(bars)-20; i++ {
+		if bars[i].Low < bars[next].Low {
+			next = i
+		}
+	}
+	if bars[next].Low <= bars[lo].Low {
+		t.Fatalf("the low after the fall, %v, isn't under the next, %v", bars[lo].Low, bars[next].Low)
+	}
+	return bars[hi], bars[lo], bars[next]
 }
 
 // openShot brings the window of a picture up and lays out its last frame.
 func openShot(t *testing.T, shot siteShot) *testShell {
 	t.Helper()
-	all, err := fixture.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bars := last(all, defaultBars)
+	snap := loadShotSnapshot(t)
 	panes, layout := shotPane, ""
 	if shot.grid {
 		panes, layout = shotGrid, `,"layout":"4"`
 	}
 	js := fmt.Sprintf(`{"panes":[%s]%s,"settings":{"theme":%q,"utc":true},"watchlists":{"Main":["%s"]},"activeWatchlist":"Main"}`,
-		panes, layout, shot.tokens.Name, strings.Join(shotList, `","`))
-	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).UTC()
-	ts := openTestShellWith(t, js, &memPrefs{}, shot.size.Mul(shotScale), shotScale, func(f *fakeData, cfg *Config) {
-		f.bars, f.provider = bars, fixture.Provider
-		f.tfBars = map[string][]series.Candle{
-			"2h": last(joined(all, 2*3600), defaultBars),
-			"4h": last(joined(all, 4*3600), defaultBars),
-			"1D": last(joined(all, 86400), defaultBars),
+		panes, layout, shot.tokens.Name, strings.Join(snap.symbols(), `","`))
+	main, _ := snap.chart(shotSymbol)
+	// The panel is wide enough for the longest ticker beside the three figures.
+	ts := openTestShellWith(t, js, &memPrefs{b: []byte(`{"sideW":330}`)}, shot.size.Mul(shotScale), shotScale, func(f *fakeData, cfg *Config) {
+		f.bars, f.provider = main.Bars, main.Provider
+		f.providerBy, f.sources = map[string]string{}, map[string]Source{}
+		for _, c := range snap.Charts {
+			f.providerBy[c.Symbol] = c.Provider
+			f.sources[c.Provider] = Source{OK: true}
 		}
-		f.sources = map[string]Source{fixture.Provider: {OK: true}}
-		cfg.Now = func() time.Time { return now }
+		f.answer = func(_ context.Context, symbol, tf string, _ int) ([]series.Candle, bool, error) {
+			c, ok := snap.chart(symbol)
+			if !ok || c.Tf != tf {
+				return nil, false, fmt.Errorf("the snapshot has no %s on %s", symbol, tf)
+			}
+			return slices.Clone(c.Bars), false, nil
+		}
+		cfg.Now = func() time.Time { return snap.Taken }
 	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
-	ts.setQuotes(shotQuotes(bars))
+	ts.setQuotes(snap.quotes())
 	if shot.grid {
+		waitForAll(t, ts)
+		// The daily charts end at their last bar, with the last 90 in view: the room a chart leaves after it would
+		// hold the next year's label, which the price scale cuts.
+		for _, sl := range ts.slots {
+			if d := sl.chart.Data(); d != nil && d.Tf == "1D" {
+				sl.chart.FitTimeRange(d.Bars[max(0, len(d.Bars)-90)].Time, d.Bars[len(d.Bars)-1].Time)
+			}
+		}
 		waitForAll(t, ts)
 	} else {
 		waitForStudies(t, ts)
@@ -147,23 +255,26 @@ func openShot(t *testing.T, shot siteShot) *testShell {
 			tm := float64(c.Time)
 			return state.Point{Time: &tm, Price: &price}
 		}
-		// The trend line runs over the fall before the retracement, which goes from the later bars' low to their high.
-		view := bars[len(bars)-110:]
-		lo, hi := view[0], view[0]
-		for _, b := range view[:90] {
-			if b.Low < lo.Low {
-				lo = b
-			}
-			if b.High > hi.High {
-				hi = b
-			}
+		// The retracement is of the fall from the last swing high to the low after it, and the trend line runs
+		// under the two lows of the rise back.
+		high, low, higherLow := shotSwings(t, main.Bars)
+		// The retracement's own levels, 0 to 1: the extensions past the swing are off, so no band of theirs runs
+		// up through the legend.
+		var levels []state.FibLevel
+		for _, l := range drawings.DefaultFibLevels() {
+			value, on := l.Value, l.Visible && l.Value >= 0 && l.Value <= 1
+			colour := fmt.Sprintf("#%02x%02x%02x", l.Color.R, l.Color.G, l.Color.B)
+			levels = append(levels, state.FibLevel{Value: &value, Color: &colour, Visible: &on})
 		}
-		a, b := bars[len(bars)-138], bars[len(bars)-98]
 		ts.editDrawings("create", func(list []state.Drawing) []state.Drawing {
 			return append(list,
-				state.Drawing{ID: str("s1"), Type: str("trend"), Color: str("#2962ff"), Points: []state.Point{at(a, a.High), at(b, b.High)}},
-				state.Drawing{ID: str("s2"), Type: str("fib"), Color: str("#808080"), Points: []state.Point{at(lo, lo.Low), at(hi, hi.High)}})
+				state.Drawing{ID: str("s1"), Type: str("trend"), Color: str("#2962ff"), Points: []state.Point{at(low, low.Low), at(higherLow, higherLow.Low)}},
+				state.Drawing{ID: str("s2"), Type: str("fib"), Color: str("#808080"), Points: []state.Point{at(high, high.High), at(low, low.Low)},
+					Style: &state.Style{Levels: levels}})
 		})
+		// The view starts 100 bars before the fall: the levels' labels, which stand left of the retracement, are
+		// then clear of the legend, and the rise that the fall followed is in the picture.
+		ts.slots[0].chart.ShowTimeRange(high.Time-100*3600, main.Bars[len(main.Bars)-1].Time)
 		waitForStudies(t, ts)
 	}
 	ts.w.Frame()
@@ -246,13 +357,23 @@ func writeSiteShots(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	var list strings.Builder
-	fmt.Fprintf(&list, "# The landing page's pictures of TradeCraft. Each is the app's own window, drawn without a screen from\n"+
-		"# the generated bars (internal/desktop/chart/fixture) as the symbol DEMO by TestSiteShots\n"+
-		"# (internal/desktop/shell/siteshots_test.go), at %d device pixels per point. Draw them again with\n"+
+	snap := loadShotSnapshot(t)
+	fmt.Fprintf(&list, "# The landing page's pictures of TradeCraft. Each is the app's own window, drawn without a screen by\n"+
+		"# TestSiteShots (internal/desktop/shell/siteshots_test.go) at %d device pixels per point, from a snapshot of\n"+
+		"# real bars, taken once at %s (UTC) by build/siteshots through the app's own keyless\n"+
+		"# sources. The clock, the prices and the watchlist of every picture are that moment's. The bars are not in\n"+
+		"# the repository: %s is ignored by git. Draw the pictures again with\n"+
+		"#     go run ./build/siteshots -out %[3]s\n"+
 		"#     build/golden/run.sh -shots site/img\n"+
 		"# The .jpg files are the same pictures at JPEG quality 85.\n"+
 		"# Drawn on %s/%s.\n"+
-		"#\n# SHA-256, file, what it shows\n", shotScale, runtime.GOOS, runtime.GOARCH)
+		"#\n# The snapshot: symbol, interval, source, bars, and the UTC times of the first and the last bar\n",
+		shotScale, snap.Taken.Format("2006-01-02 15:04:05"), shotSnapshotPath, runtime.GOOS, runtime.GOARCH)
+	for _, c := range snap.Charts {
+		at := func(b series.Candle) string { return time.Unix(b.Time, 0).UTC().Format("2006-01-02 15:04") }
+		fmt.Fprintf(&list, "#     %s  %s  %s  %d  %s  %s\n", c.Symbol, c.Tf, c.Provider, len(c.Bars), at(c.Bars[0]), at(c.Bars[len(c.Bars)-1]))
+	}
+	list.WriteString("#\n# SHA-256, file, what it shows\n")
 	for _, shot := range siteShots {
 		ts := openShot(t, shot)
 		img := goldentest.Render(t, ts.w.Ops(), shot.size.Mul(shotScale))
@@ -280,15 +401,21 @@ func writeSiteShots(t *testing.T, dir string) {
 	}
 }
 
-// otherNames is what no picture may say beside the providers' ids: the names NOTICE lists the data's sources
-// by, and the product the interface looks like.
+// otherNames is the names NOTICE lists the data's sources by, and the product the interface looks like.
 var otherNames = []string{"binance", "bybit", "blofin", "coinbase", "kraken", "deriv", "nasdaq", "yahoo", "coingecko",
 	"forex factory", "forexfactory", "tradingview"}
 
-// No text of a picture names an exchange, a data provider or TradingView: the page names providers only in
-// its list of where the data comes from, and TradingView only in NOTICE's sentences. The texts are the
-// window's labels and what each chart's legend is made of.
-func TestNoProviderNameInTheShots(t *testing.T) {
+// A picture names a data source only as the app itself does for the bars it shows: the sources the snapshot's
+// bars came from, in a chart's legend and the symbols' ids. No text names another exchange or provider, or
+// TradingView, and none says the bars are generated or a made-up symbol's. The texts are the window's labels
+// and what each chart's legend is made of.
+func TestOnlyTheSnapshotsSourcesInTheShots(t *testing.T) {
+	snap := loadShotSnapshot(t)
+	from := map[string]bool{}
+	for _, c := range snap.Charts {
+		from[strings.ToLower(c.Provider)] = true
+		from[strings.ToLower(strings.SplitN(c.Symbol, ":", 2)[0])] = true
+	}
 	names := slices.Clone(otherNames)
 	for _, p := range providers.All() {
 		names = append(names, strings.ToLower(p.ID()))
@@ -296,6 +423,7 @@ func TestNoProviderNameInTheShots(t *testing.T) {
 	if len(names) == len(otherNames) {
 		t.Fatal("no provider is registered")
 	}
+	names = append(names, "generated", "demo")
 	var words []*regexp.Regexp
 	for _, n := range names {
 		words = append(words, regexp.MustCompile(`(^|[^a-z])`+regexp.QuoteMeta(n)+`($|[^a-z])`))
@@ -316,29 +444,29 @@ func TestNoProviderNameInTheShots(t *testing.T) {
 			if d == nil {
 				t.Fatalf("a chart of %s has no bars", shot.name)
 			}
+			c, ok := snap.chart(d.Symbol)
+			if !ok || d.Provider != c.Provider || d.Tf != c.Tf || len(d.Bars) != len(c.Bars) {
+				t.Errorf("%s has a chart of %s on %s from %q with %d bars, which isn't the snapshot's", shot.name, d.Symbol, d.Tf, d.Provider, len(d.Bars))
+			}
 			texts = append(texts, d.Symbol, d.Tf, d.Provider)
 			texts = append(texts, sl.chart.Notes...)
 		}
-		said := false
 		for _, x := range texts {
-			said = said || strings.Contains(x, "DEMO")
 			for i, re := range words {
-				if re.MatchString(strings.ToLower(x)) {
+				if !from[names[i]] && re.MatchString(strings.ToLower(x)) {
 					t.Errorf("%s says %q, which names %s", shot.name, x, names[i])
 				}
 			}
 		}
-		if !said {
-			t.Errorf("%s doesn't say DEMO anywhere", shot.name)
-		}
-		// The watchlist isn't left with one row and an empty panel under it.
-		for _, sym := range shotList {
-			if !slices.Contains(texts, sym) {
+		// The watchlist has every market of the snapshot, by its ticker.
+		for _, sym := range snap.symbols() {
+			ticker := sym[strings.Index(sym, ":")+1:]
+			if !slices.ContainsFunc(texts, func(x string) bool { return x == sym || x == ticker }) {
 				t.Errorf("%s's watchlist has no %s", shot.name, sym)
 			}
 		}
-		if len(shotList) < 6 {
-			t.Errorf("the watchlist has %d symbols", len(shotList))
+		if len(snap.Charts) < 6 {
+			t.Errorf("the watchlist has %d symbols", len(snap.Charts))
 		}
 	}
 }
