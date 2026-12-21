@@ -41,14 +41,42 @@ func TestABinanceQuoteChangesFromYesterdaysClose(t *testing.T) {
 func TestTheCloseBeforeToday(t *testing.T) {
 	day := int64(20000)
 	bars := []series.Candle{{Time: (day - 1) * 86400, Close: 10}, {Time: day * 86400, Close: 11}}
-	if p := closeBefore(bars, day); p != 10 {
-		t.Errorf("with today's bar: %v, want 10", p)
+	if p, prov := closeBefore(bars, day); p != 10 || prov {
+		t.Errorf("with today's bar: %v (provisional %v), want 10", p, prov)
 	}
-	if p := closeBefore(bars, day+1); p != 11 {
-		t.Errorf("before the next day's bar: %v, want 11", p)
+	if p, prov := closeBefore(bars, day+1); p != 11 || !prov {
+		t.Errorf("before the next day's bar: %v (provisional %v), want a provisional 11", p, prov)
 	}
-	if p := closeBefore(bars[1:], day); !math.IsNaN(p) {
+	if p, _ := closeBefore(bars[1:], day); !math.IsNaN(p) {
 		t.Errorf("today's bar alone: %v, want none", p)
+	}
+}
+
+// A close from bars that had none of today yet is asked for again dayCloseRetry later: yesterday's bar may
+// still have been forming.
+func TestAProvisionalCloseIsAskedAgain(t *testing.T) {
+	now := time.Unix(86400*3+5, 0)
+	closes := []float64{9, 10}
+	calls := 0
+	d := &DayCloses{Load: func(context.Context, string, string, int) (series.Chart, error) {
+		bars := []series.Candle{{Time: 86400 * 2, Close: closes[min(calls, 1)]}}
+		if calls > 0 {
+			bars = append(bars, series.Candle{Time: 86400 * 3, Close: 10.5})
+		}
+		calls++
+		return series.Chart{Candles: bars}, nil
+	}}
+	if p := d.Fetch(t.Context(), "X", now); p != 9 {
+		t.Fatalf("the first close is %v", p)
+	}
+	if p, ok := d.Cached("X", now.Add(time.Second)); !ok || p != 9 {
+		t.Errorf("at once: %v %v", p, ok)
+	}
+	if p := d.Fetch(t.Context(), "X", now.Add(dayCloseRetry)); p != 10 || calls != 2 {
+		t.Errorf("after the wait: %v after %d calls, want 10 after 2", p, calls)
+	}
+	if p, ok := d.Cached("X", now.Add(time.Hour)); !ok || p != 10 {
+		t.Errorf("the final close isn't kept: %v %v", p, ok)
 	}
 }
 
@@ -62,7 +90,7 @@ func TestDayClosesRetryAndRoll(t *testing.T) {
 		if fail {
 			return series.Chart{}, fmt.Errorf("down")
 		}
-		return series.Chart{Candles: []series.Candle{{Time: 0, Close: 5}}}, nil
+		return series.Chart{Candles: []series.Candle{{Time: 86400 * 2, Close: 5}, {Time: 86400 * 3, Close: 6}}}, nil
 	}}
 	now := time.Unix(86400*3+100, 0)
 	if p := d.Fetch(t.Context(), "X", now); !math.IsNaN(p) || calls != 1 {

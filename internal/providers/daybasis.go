@@ -31,9 +31,13 @@ type DayCloses struct {
 }
 
 type dayClose struct {
-	day    int64     // the UTC day it is of, in days since 1970
-	prev   float64   // NaN: the bars failed
-	failed time.Time // when they did
+	day  int64   // the UTC day it is of, in days since 1970
+	prev float64 // NaN: the bars failed
+	// provisional is that the bars had none of today yet, so prev is yesterday's bar's close as it was when
+	// they were asked for: just after midnight it may still change. Both it and a failure are asked for again
+	// dayCloseRetry after at.
+	provisional bool
+	at          time.Time
 }
 
 // utcDay is the UTC day that holds t, in days since 1970.
@@ -48,7 +52,7 @@ func (d *DayCloses) Cached(symbol string, now time.Time) (prev float64, known bo
 	switch {
 	case !ok || c.day != utcDay(now):
 		return 0, false
-	case math.IsNaN(c.prev) && now.Sub(c.failed) >= dayCloseRetry:
+	case (math.IsNaN(c.prev) || c.provisional) && now.Sub(c.at) >= dayCloseRetry:
 		return 0, false
 	}
 	return c.prev, true
@@ -59,10 +63,10 @@ func (d *DayCloses) Fetch(ctx context.Context, symbol string, now time.Time) flo
 	if p, ok := d.Cached(symbol, now); ok {
 		return p
 	}
-	prev := math.NaN()
+	prev, provisional := math.NaN(), false
 	if d.Load != nil {
 		if ch, err := d.Load(ctx, symbol, "1D", 3); err == nil {
-			prev = closeBefore(ch.Candles, utcDay(now))
+			prev, provisional = closeBefore(ch.Candles, utcDay(now))
 		}
 	}
 	d.mu.Lock()
@@ -70,23 +74,23 @@ func (d *DayCloses) Fetch(ctx context.Context, symbol string, now time.Time) flo
 	if d.m == nil {
 		d.m = map[string]dayClose{}
 	}
-	d.m[symbol] = dayClose{day: utcDay(now), prev: prev, failed: now}
+	d.m[symbol] = dayClose{day: utcDay(now), prev: prev, provisional: provisional, at: now}
 	return prev
 }
 
 // closeBefore is the close of the last of bars before day: the bar before the last when the last is day's,
-// and the last itself when the source has no bar of day yet (just after midnight).
-func closeBefore(bars []series.Candle, day int64) float64 {
+// and the last itself when the source has no bar of day yet (just after midnight), which is provisional.
+func closeBefore(bars []series.Candle, day int64) (prev float64, provisional bool) {
 	n := len(bars)
 	switch {
 	case n == 0:
-		return math.NaN()
+		return math.NaN(), false
 	case bars[n-1].Time/86400 < day:
-		return bars[n-1].Close
+		return bars[n-1].Close, true
 	case n >= 2:
-		return bars[n-2].Close
+		return bars[n-2].Close, false
 	}
-	return math.NaN()
+	return math.NaN(), false
 }
 
 // ChangeFrom is price's change in percent from prev, NaN without a prev.
