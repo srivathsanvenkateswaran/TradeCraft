@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,10 @@ import (
 // (stage 4, PR 13, T77). A subscription of Kind QuoteKind gets Update.Quote instead of bars.
 //
 // A BINANCE symbol that Binance serves is its 24-hour ticker stream (<symbol>@ticker), on the hub's combined
-// connection with the charts' klines: its "c" and "P" are the lastPrice and priceChangePercent of the REST
-// ticker that providers.GetQuotes reads, so a row's numbers are the same either way. Every other symbol is
+// connection with the charts' klines: its "c" is the lastPrice of the REST ticker that providers.GetQuotes
+// reads. Its "P" is of the rolling 24 hours, so the change is worked out, as GetQuotes does, from the close
+// before today's daily bar (providers.DayCloses, from Options.Candles): a row's numbers are the same either
+// way, and those of tradingview.com's change. A ticker that comes before that close is known waits for it. Every other symbol is
 // polled: one Options.Quotes request for all such symbols of all subscribers every quoteEvery, so that two
 // windows and a page ask once. A ticker stream that is down is polled with them until it is back.
 //
@@ -102,10 +105,58 @@ func (h *Hub) quoteMessage(e *entry, data []byte) {
 		return
 	}
 	e.heard = h.now()
+	if !h.dayChangeLocked(e, &q) {
+		return
+	}
 	h.quotes.lastOf()[e] = q
 	for _, sub := range e.subs {
 		h.postLocked(sub, Update{State: e.state, Quote: &q})
 	}
+}
+
+// dayChangeLocked gives q, a ticker of e's stream, the day's change, and is whether it has one to give. Only
+// while nothing of today's close is kept (the day's first ticker) does q wait, in e.waiting, for the close to be
+// asked for; the newest waiting ticker is handed out once it came (NaN when its bars failed). A close that is
+// due to be asked for again, provisional or failed, goes with q at once while it is asked for in the
+// background, so a slow or failing REST host never holds the stream's prices.
+func (h *Hub) dayChangeLocked(e *entry, q *providers.Quote) bool {
+	now := h.now()
+	if prev, known := h.closes.Cached(e.sub.Symbol, now); known {
+		q.ChangePct, q.PrevClose = providers.ChangeFrom(q.Price, prev), zeroIfNaN(prev)
+		return true
+	}
+	prev, kept := h.closes.Last(e.sub.Symbol, now)
+	if kept {
+		q.ChangePct, q.PrevClose = providers.ChangeFrom(q.Price, prev), zeroIfNaN(prev)
+	} else {
+		w := *q
+		e.waiting = &w
+	}
+	if e.asking {
+		return kept
+	}
+	e.asking = true
+	sym, ctx := e.sub.Symbol, providers.WithPriority(e.ctx, providers.PriorityWatchlist)
+	if !h.tasks.Go(func() {
+		defer h.tasks.done()
+		prev := h.closes.Fetch(ctx, sym, now)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		e.asking = false
+		w := e.waiting
+		e.waiting = nil
+		if w == nil || e.dead || e.state != live.Streaming {
+			return
+		}
+		w.ChangePct, w.PrevClose = providers.ChangeFrom(w.Price, prev), zeroIfNaN(prev)
+		h.quotes.lastOf()[e] = *w
+		for _, sub := range e.subs {
+			h.postLocked(sub, Update{State: e.state, Quote: w})
+		}
+	}) {
+		e.asking = false
+	}
+	return kept
 }
 
 func (b *quoteBatch) lastOf() map[*entry]providers.Quote {
@@ -245,7 +296,16 @@ func (h *Hub) pollQuotes() {
 	}
 }
 
+// zeroIfNaN is v, 0 for NaN: a Quote's PrevClose without one.
+func zeroIfNaN(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
 // sameQuote is whether a and b show the same.
 func sameQuote(a, b providers.Quote) bool {
-	return a.Price == b.Price && a.ChangePct == b.ChangePct && a.Fresh == b.Fresh
+	same := a.ChangePct == b.ChangePct || math.IsNaN(a.ChangePct) && math.IsNaN(b.ChangePct)
+	return a.Price == b.Price && same && a.PrevClose == b.PrevClose && a.Fresh == b.Fresh
 }

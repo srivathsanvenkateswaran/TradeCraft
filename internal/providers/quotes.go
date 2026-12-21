@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,11 @@ import (
 type Quote struct {
 	Price     float64
 	ChangePct float64
+	// PrevClose is the close the day's change is from, when the source says it (Nasdaq's net change, Upstox's
+	// and Angel One's close, a Binance pair's daily bars, a daily chart's bar before the last); 0 when it
+	// doesn't. A row works the change out from it as the price moves: worked back from a percent that the
+	// source rounds to 2 decimals (Nasdaq's "1.26%"), the amount is off by up to 0.005 % of the price.
+	PrevClose float64
 	Volume    float64
 	Status    json.RawMessage // Nasdaq's market status, when it sent one
 	Error     string
@@ -28,8 +34,9 @@ type Quote struct {
 	Fresh series.Freshness
 }
 
-// MarshalJSON writes {price, changePct, volume[, status][, fresh]} or {error}. The first four are the Node
-// app's; fresh is left out when it says nothing, so an answer nobody marked reads as it did before.
+// MarshalJSON writes {price, changePct, volume[, prevClose][, status][, fresh]} or {error}. The first three
+// are the Node app's; prevClose is left out without one, and fresh when it says nothing, so an answer nobody
+// marked reads as it did before.
 func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Error != "" {
 		return json.Marshal(map[string]string{"error": q.Error})
@@ -41,6 +48,10 @@ func (q Quote) MarshalJSON() ([]byte, error) {
 	b.Write(jsonx.Num(q.ChangePct))
 	b.WriteString(`,"volume":`)
 	b.Write(jsonx.Num(q.Volume))
+	if q.PrevClose > 0 && !math.IsInf(q.PrevClose, 0) {
+		b.WriteString(`,"prevClose":`)
+		b.Write(jsonx.Num(q.PrevClose))
+	}
 	if q.Status != nil {
 		b.WriteString(`,"status":`)
 		b.Write(q.Status)
@@ -136,7 +147,7 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 			q.Price, q.Volume, q.Fresh = lastBar.Close, lastBar.Volume, chart.Freshness
 			if len(c) > 1 {
 				prev := c[len(c)-2]
-				q.ChangePct = (lastBar.Close - prev.Close) / prev.Close * 100
+				q.ChangePct, q.PrevClose = (lastBar.Close-prev.Close)/prev.Close*100, prev.Close
 			}
 		}
 		mu.Lock()
@@ -183,10 +194,23 @@ func binanceQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote)
 		PriceChangePercent jnum   `json:"priceChangePercent"`
 		QuoteVolume        jnum   `json:"quoteVolume"`
 	}
-	if json.Unmarshal(raw, &rows) == nil {
-		for _, r := range rows {
-			out["BINANCE:"+r.Symbol] = Quote{Price: float64(r.LastPrice), ChangePct: float64(r.PriceChangePercent), Volume: float64(r.QuoteVolume)}
+	if json.Unmarshal(raw, &rows) != nil {
+		return
+	}
+	// The ticker's change is of the rolling 24 hours; the day's is from the close before today's bar
+	// (daybasis.go). A pair whose close isn't known yet has its price now, no change, and its close asked for
+	// in the background for the next request: the first request of the day for a long list doesn't wait for
+	// a kline request of each pair. One whose daily bars can't be had has no change rather than the rolling one.
+	now := quoteNow()
+	for _, r := range rows {
+		id, price := "BINANCE:"+r.Symbol, float64(r.LastPrice)
+		q := Quote{Price: price, ChangePct: math.NaN(), Volume: float64(r.QuoteVolume)}
+		if prev, ok := dayCloses.Cached(id, now); ok {
+			q.ChangePct, q.PrevClose = ChangeFrom(price, prev), orZero(prev)
+		} else {
+			dayCloses.Start(id, now)
 		}
+		out[id] = q
 	}
 }
 
@@ -332,4 +356,28 @@ func GetSpread(ctx context.Context, rawSymbol string) (Spread, error) {
 		return Spread{}, fmt.Errorf("%s sent no usable bid and ask", source)
 	}
 	return Spread{Symbol: s.ID, Bid: bid, Ask: ask, SpreadPct: 200 * (ask - bid) / (ask + bid), Source: source}, nil
+}
+
+// quoteNow is the clock of the quotes' day closes; a test sets it.
+var quoteNow = time.Now
+
+// orZero is v, or 0 for NaN or an infinity: a Quote's PrevClose without one.
+func orZero(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+// prevCloseOf is the close before a price that changed by net, when the source's percent pct agrees with it to
+// within its rounding to 2 decimals; 0 otherwise, as for a net change the source didn't send ("UNCH" reads 0).
+func prevCloseOf(price, net, pct float64) float64 {
+	prev := price - net
+	if price <= 0 || prev <= 0 || net == 0 && pct != 0 {
+		return 0
+	}
+	if math.Abs((price-prev)/prev*100-pct) > 0.0051+1e-9 {
+		return 0
+	}
+	return prev
 }

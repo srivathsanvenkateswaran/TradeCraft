@@ -76,8 +76,11 @@ type Symbol struct {
 // Quote is /api/quotes' value for one symbol: a price and its change, or an error. Fresh is how current the
 // price is, as its source declares it; zero when nothing said so.
 type Quote struct {
-	Price     float64          `json:"price"`
-	ChangePct float64          `json:"changePct"`
+	Price     float64 `json:"price"`
+	ChangePct float64 `json:"changePct"`
+	// PrevClose is the close the change is from when the source says it, 0 when it doesn't: the row then
+	// works it back from the percent (newWlQuote).
+	PrevClose float64          `json:"prevClose,omitzero"`
 	Err       string           `json:"error"`
 	Fresh     series.Freshness `json:"fresh,omitzero"`
 }
