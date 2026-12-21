@@ -58,7 +58,7 @@ Every command prints a table by default. Add `--json` for JSON; for most command
 | `health` | Mode, folders, your feeds, active alerts, custom indicators, which sources answered |
 | `search <query>` | Up to 30 matching symbols |
 | `resolve <symbol>...` | What a typed symbol means: `btc` is `BINANCE:BTCUSDT` |
-| `quote <symbol>...` | Price, day change and volume. Symbols can be separate or comma-separated. If any symbol can't be quoted, the others still print and the exit code is 1 |
+| `quote <symbol>...` | Price, day change and volume. Symbols can be separate or comma-separated. If any symbol can't be quoted, the others still print and the exit code is 1. Outside a US stock's regular hours the price and change are the regular session's, as the app's watchlist shows them, and an EXT HOURS column has the pre- or post-market trade with its change from the regular close ("337.67 -0.03% pre"); `--json` has it as `extPrice`, `extChangePct` and `session`. The command waits up to 8 seconds for a change that is still being worked out from the daily bars |
 | `candles <symbol> [--tf 1D] [--limit 100] [--csv]` | OHLCV bars, oldest first; `--limit` is at least 1. `--csv` writes `time,open,high,low,close,volume` with Unix-second times, the format the app imports |
 | `indicators [filter]` | Every indicator id with its inputs and defaults, and its output keys |
 | `compute <indicator> <symbol> [--tf] [--param k=v] [--bars 500] [--last 20]` | Runs an indicator on a symbol and shows the last rows, with the close and any markers |
@@ -156,7 +156,7 @@ Add `"TRADECRAFT_URL": "http://127.0.0.1:3777"` to `env` to use the running app 
 |---|---|
 | `health` | Mode, folders, sources, feeds, alert count |
 | `search_symbols`, `resolve_symbol` | Find a symbol; what a typed one means |
-| `get_quotes` | Price, change and volume for up to 200 symbols |
+| `get_quotes` | Price, change and volume for up to 200 symbols; outside a US stock's regular hours also `extPrice`, `extChangePct` and `session` (the pre- or post-market trade), as `quote --json` |
 | `get_candles` | Up to 1,000 bars (100 by default) as `columns` and `rows`, oldest first. A larger `limit` returns the last 1,000 with `"truncated": true` |
 | `list_indicators` | Indicator ids, inputs and outputs, filtered by `query` |
 | `compute_indicator` | An indicator's last values (30 rows by default, at most 500) on up to 5,000 bars |

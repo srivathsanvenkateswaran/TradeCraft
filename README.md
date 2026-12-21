@@ -837,7 +837,7 @@ bin/tradecraft-cli backtest BTCUSDT --strategy ema-cross.json --quant-checks   #
 claude mcp add tradecraft -- "$PWD/bin/tradecraft-cli" mcp
 ```
 
-Every command and tool, and setup for other agents, is in [`docs/cli.md`](docs/cli.md). It reads data and runs research; nothing in it places orders or reaches PTQ.
+`quote` shows a US stock's regular-session price and change outside regular hours, with the pre- or post-market trade in an EXT HOURS column. Every command and tool, and setup for other agents, is in [`docs/cli.md`](docs/cli.md). It reads data and runs research; nothing in it places orders or reaches PTQ.
 
 ## Works with PTQ
 
