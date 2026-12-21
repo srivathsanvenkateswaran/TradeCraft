@@ -105,6 +105,7 @@ type testerTab struct {
 	bars       [2][]tlBar     // Profits and losses by signal and by side
 	dist       [3]tlDist      // the returns of all trades, of the long ones and of the short ones
 	lines      []tradeLine    // the list of trades, newest first
+	empty      string         // what the report says under "No trades to report"
 	expanded   map[int64]bool // the trades whose orders show, by their entry's time
 	flat       []tradeAt      // the list's rows: a trade's, then its orders while it is expanded
 	list       kit.ScrollArea
@@ -473,6 +474,10 @@ func (s *Shell) testerRows(run *strategyRun) {
 		t.dist[i] = tlDistribution(sideOf(run.Result.Trades, side))
 	}
 	t.rowAreas = nil
+	t.empty = tlNoTradesMore
+	if n := backtest.UnfilledNote(run.Result.Stats.Unfilled, len(run.Result.Trades) > 0 || run.Result.Open != nil, backtest.PointValueOf(run.Symbol)); n != "" {
+		t.empty = n // a futures contract worth more than the order size
+	}
 	list := listedTrades(run.Result)
 	n := len(list)
 	t.lines = make([]tradeLine, n)

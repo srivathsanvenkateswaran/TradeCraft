@@ -247,10 +247,10 @@ function withParams(strategy, settings) {
   return s;
 }
 
-export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, step, days } = {}) {
+export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, step, days, pointValue = 1 } = {}) {
   const ppy = periodsPerYear(bars),
     ann = Math.sqrt(ppy);
-  const base = backtest(bars, strategy, { subBars, step, days });
+  const base = backtest(bars, strategy, { subBars, step, days, pointValue });
   const baseR = perBar(base.equity);
   const tun = tunables(strategy);
   const MULT = [0.6, 0.8, 1, 1.2, 1.4];
@@ -268,7 +268,7 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, ste
   for (const vals of grid) {
     const settings = tun.map((t, k) => ({ ...t, value: vals[k] }));
     const isBase = settings.every((x) => x.value === x.base);
-    const r = isBase ? base : backtest(bars, withParams(strategy, settings), { subBars, step, days });
+    const r = isBase ? base : backtest(bars, withParams(strategy, settings), { subBars, step, days, pointValue });
     const ret = perBar(r.equity);
     variants.push({
       values: vals,
@@ -363,7 +363,7 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, ste
       slippagePct: stressSlip,
       spreadPct: (strategy.spreadPct ?? 0) * 2,
     },
-    { subBars, step, days },
+    { subBars, step, days, pointValue },
   );
   gates.push({
     key: "cost",

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -227,5 +228,54 @@ func TestScanRoute(t *testing.T) {
 	json.Unmarshal(b, &rows)
 	if len(rows) != 150 {
 		t.Errorf("%d rows, the cap is 150", len(rows))
+	}
+}
+
+// A futures contract's backtest counts its point value: ES's trades are in whole contracts of 50 a point,
+// and on TradingView's default capital of 100,000 no entry buys one, which the stats count.
+func TestBacktestRouteCountsPointValue(t *testing.T) {
+	_, do := testServer(t)
+	ema := backtest.Example("EMA cross (9/21)")
+	type reply struct {
+		Symbol string `json:"symbol"`
+		Stats  struct {
+			Fees     string `json:"feesAndSlippage"`
+			Unfilled int    `json:"unfilled"`
+		} `json:"stats"`
+		Trades []struct {
+			EntryPrice float64 `json:"entryPrice"`
+			ExitPrice  float64 `json:"exitPrice"`
+			Qty        float64 `json:"qty"`
+			PnL        float64 `json:"pnl"`
+			PointValue float64 `json:"pointValue"`
+		} `json:"trades"`
+	}
+	run := func(symbol, patch string) reply {
+		s, _ := backtest.Marshal(with(t, ema, patch))
+		st, b := do("POST", "/api/backtest", `{"symbol":"`+symbol+`","limit":300,"strategy":`+string(s)+`}`)
+		if st != 200 {
+			t.Fatalf("%s: %d %s", symbol, st, b)
+		}
+		var r reply
+		json.Unmarshal(b, &r)
+		return r
+	}
+	es := run("CME_MINI:ES1!", `{"initialCapital":1000000000}`)
+	if !strings.HasSuffix(es.Symbol, ":ES1!") || len(es.Trades) == 0 || es.Stats.Unfilled != 0 || !strings.Contains(es.Stats.Fees, "50 a point") {
+		t.Fatalf("ES %+v", es)
+	}
+	for _, tr := range es.Trades {
+		if tr.PointValue != 50 || tr.Qty != float64(int(tr.Qty)) || tr.Qty < 1 {
+			t.Errorf("trade %+v", tr)
+		}
+		if want := tr.Qty * (tr.ExitPrice - tr.EntryPrice) * 50; tr.PnL < want-1e-6*math.Abs(want)-1e-6 || tr.PnL > want+1e-6*math.Abs(want)+1e-6 {
+			t.Errorf("trade %+v: P&L %v, want %v", tr, tr.PnL, want)
+		}
+	}
+	if r := run("CME_MINI:ES1!", `{}`); len(r.Trades) != 0 || r.Stats.Unfilled == 0 {
+		t.Errorf("ES on 100,000: %+v", r)
+	}
+	if r := run("NASDAQ:AAPL", `{}`); len(r.Trades) == 0 || r.Trades[0].PointValue != 0 || r.Stats.Unfilled != 0 {
+		t.Errorf("AAPL %+v", r)
 	}
 }

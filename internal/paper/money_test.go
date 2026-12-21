@@ -412,6 +412,23 @@ func TestAnOldPositionsWorkingOrderIsCancelledWhenReached(t *testing.T) {
 	}
 }
 
+// A futures contract on an exchange the point values don't cover is unknown, not a share at 1 a point: the
+// account refuses it, and its cost has no figure.
+func TestFuturesOnAnUnlistedExchangeIsRefused(t *testing.T) {
+	a := &Account{Initial: 100000, Balance: 100000, Market: TermsOf}
+	_, err := a.PlaceAt(market("CBOE:VX1!", Buy, 1), Price{Last: 20}, 1, live)
+	if err == nil || !strings.Contains(err.Error(), "point value") {
+		t.Errorf("an order on CBOE:VX1!: %v", err)
+	}
+	none := func(string, float64) (float64, bool) { return 0, false }
+	if c := a.CostOf("CBOE:VX1!", 1, 20, none); c.OK || c.PointValue != UnknownPointValue {
+		t.Errorf("its cost %+v", c)
+	}
+	if c := a.CostOf("CME_MINI:ESZ2026", 1, 5000, none); c.OK || c.PointValue != UnknownPointValue {
+		t.Errorf("an unknown CME root's cost %+v", c)
+	}
+}
+
 // MoneyPerPoint is what a move of 1 is worth for one unit in the account's dollars: ES's 50, MNQ's 2, a
 // share's 1, a yen price at the yen's rate; none while the rate hasn't come. A position held from before
 // point values doesn't change it: an order's exits are counted on today's terms.

@@ -291,7 +291,7 @@ type Cost struct {
 	Fee        float64 // the fill's commission
 	Available  float64 // the account's Available funds at mark
 	Share      float64 // Margin and Fee, what the account must have for the order, as a part of Available: 0 to 1 and more
-	OK         bool    // false without a rate: Value, Margin and Fee are then in Currency
+	OK         bool    // false without a rate, or with an unknown point value: Value, Margin and Fee are then in Currency
 }
 
 // CostOf is what qty of symbol at px would take as a new position, on today's terms, beside the funds the
@@ -305,6 +305,10 @@ func (a *Account) CostOf(symbol string, qty, px float64, mark func(symbol string
 		r = 1
 	} else {
 		c.Rate, c.OK = r, true
+	}
+	if t.PointValue == UnknownPointValue {
+		// No figure is right without the multiplier: the order is refused (afford), and the ticket says why.
+		c.PointValue, c.OK = UnknownPointValue, false
 	}
 	if !(qty > 0) || !(px > 0) {
 		return c

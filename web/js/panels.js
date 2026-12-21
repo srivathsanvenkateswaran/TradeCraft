@@ -840,8 +840,10 @@ export function initPanels(app) {
         }
       }
       const step = parseTf(p.cfg.tf).seconds;
-      const r = backtest(bars, strat, { subBars, step, days: p.days });
-      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days };
+      // A futures contract counts its point value, as TradingView's tester counts syminfo.pointvalue.
+      const pv = termsOf(p.cfg.symbol).pointValue || 1;
+      const r = backtest(bars, strat, { subBars, step, days: p.days, pointValue: pv });
+      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days, pointValue: pv };
       const entryMark = (t) => ({
         time: t.entryTime,
         position: t.side === "long" ? "belowBar" : "aboveBar",
@@ -877,7 +879,7 @@ export function initPanels(app) {
     // An amount of the account's currency with its sign, two decimals and thousands' commas.
     const money = (v) =>
       v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    out.innerHTML = `<div class="row-flex"><b>${esc(ticker(r.symbol))} ${esc(r.tf)}</b><span class="hint-text">${r.bars.length} bars · ${new Date(r.bars[0].time * 1000).toLocaleDateString()} to ${new Date(r.bars.at(-1).time * 1000).toLocaleDateString()} · ${esc(s.feesAndSlippage)} · ${esc(s.fills)}</span><span class="spacer"></span><button class="btn small" id="tCsv">Export trades (CSV)</button><button class="btn small" id="tClear">Clear chart marks</button></div>
+    out.innerHTML = `<div class="row-flex"><b>${esc(ticker(r.symbol))} ${esc(r.tf)}</b><span class="hint-text">${r.bars.length} bars · ${new Date(r.bars[0].time * 1000).toLocaleDateString()} to ${new Date(r.bars.at(-1).time * 1000).toLocaleDateString()} · ${esc(s.feesAndSlippage)} · ${esc(s.fills)}${s.unfilled ? ` · ${r.trades.length || r.openTrade ? "Some entries weren't filled" : "No entry was filled"}: one contract${r.pointValue > 0 && r.pointValue !== 1 ? ` (its price × ${r.pointValue})` : ""} ${r.trades.length || r.openTrade ? "was worth more than the order size then" : "is worth more than the order size"}. Raise the initial capital or the order size.` : ""}</span><span class="spacer"></span><button class="btn small" id="tCsv">Export trades (CSV)</button><button class="btn small" id="tClear">Clear chart marks</button></div>
       <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${r.openTrade ? stat("Open P&L", money(s.openPnl), s.openPnl >= 0 ? "up" : "down") + stat("Total P&L", `${money(s.totalPnl)} (${pc(s.totalPnlPct)})`, s.totalPnl >= 0 ? "up" : "down") : ""}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>

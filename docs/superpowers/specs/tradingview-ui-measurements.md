@@ -4745,3 +4745,16 @@ In the shell (`internal/desktop/shell/trexits.go`, `trpanel.go`; the chart's par
 A live position in a symbol the paper account doesn't trade (NSE) has no ⇅ on its line, and an order on it that is filled for less than it asked, because only what is held can be closed, says so in its fill's note and in the log: "Order o1 filled 1 of 2: the rest cancelled, Non-tradable symbol" (TradeCraft's words).
 
 Not built: "+ Add level" (several take profits and stop losses for parts of one order), in the ticket and in the position's form.
+
+## 52. The Strategy Tester on futures, from TradingView's documentation (2026-12-21, 13:10–13:25 UTC)
+
+Not measured on screen: the signed-in profile (`tradecraft-signed-in`) had been signed out (no `sessionid`, the user "Guest"), and a signed-out chart (`CME_MINI_EOD:ES1!`) asks for a free account before it adds a strategy. The answers are TradingView's Pine Script documentation (Concepts › Strategies; FAQ › Strategies) and Help Center ("Strategy properties", "How to simulate trading with leverage in Pine Script"). Each still wants a look at the report signed in.
+
+| Question | TradingView, as its documentation says | TradeCraft (`internal/backtest`, `web/lib/backtest.js`) |
+|---|---|---|
+| A trade's P&L | price move × `syminfo.pointvalue` × quantity: 10 points on one ES contract is 500 USD, on CL × 1,000 | the same, from `paper`'s table of point values |
+| A contract's value | "the chart price multiplied by the syminfo.pointvalue" | the list's Size value and an order's size are qty × price × point value |
+| Percent-of-equity size | of the equity, "subject to constraints due to the minimum tradable quantities for the symbol", quantities truncated; too little capital for one contract is the first cause the FAQ gives for "no trades" | truncated to whole contracts on a futures symbol; an entry under one isn't filled and is counted (`stats.unfilled`, and the report says so). Shares keep fractional sizes, as before (TradingView trades whole shares: not changed here) |
+| Percent commission | "applied on both entries and exits", a percentage of each order's value | the same, on the notional |
+| Currency | the default base currency is the symbol's, "and there is no currency conversion" | every figure in the symbol's currency, converting nothing |
+| Margin | 100 % by default; a margin call when the equity falls to the margin required, price × point value × size × margin % | not modelled |

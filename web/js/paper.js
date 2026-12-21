@@ -91,6 +91,8 @@ export function termsOf(symbol) {
     if (t.endsWith("=F")) return futures(t);
     return { currency: "USD", leverage: 1, pointValue: 0 };
   }
+  // A futures contract on an exchange the table doesn't cover (CBOE:VX1!, EUREX:FDAX1!): unknown, not traded.
+  if (t.endsWith("!") || t.endsWith("=F")) return { currency: "?", leverage: 10, pointValue: -1 };
   return { currency: "?", leverage: 1, pointValue: 0 };
 }
 

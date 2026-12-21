@@ -24,6 +24,8 @@ type parityCase struct {
 	Quant    bool   `json:"quant,omitempty"`
 	MCRuns   int    `json:"mcRuns,omitempty"`
 	CSV      bool   `json:"csv,omitempty"`
+	// PointValue is the symbol's point value (0 for 1): both sides are told it.
+	PointValue float64 `json:"pointValue,omitempty"`
 }
 
 // TestParityWithJS runs the JS tester (quant-terminal/public/lib/backtest.js and quant.js) under node
@@ -96,6 +98,18 @@ func TestParityWithJS(t *testing.T) {
 		`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"entryLongName":"Rsi, \"LE\"","entryShortName":"Rsi\nSE"`,
 	} {
 		add("btc", ema[:len(ema)-1]+","+extra+"}", "", false)
+	}
+	// A futures contract's point value: ES's 50 and CL's 1,000, longs and shorts, costs, stops and an open trade,
+	// and an unknown one.
+	for _, pv := range []float64{50, 1000, 0.5, -1} {
+		for _, extra := range []string{
+			`"feePct":0.1,"slippagePct":0.05,"stopLossPct":2,"takeProfitPct":4,"positionPct":"50","initialCapital":200000000`,
+			`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"spreadPct":0.2,"trailingStopPct":3,"intrabar":"ohlc","feePct":0.1,"initialCapital":300000000`,
+			// Too little for one contract: no trades, each entry counted as unfilled.
+			`"initialCapital":1000`,
+		} {
+			cases = append(cases, parityCase{Set: "btc", Strategy: ema[:len(ema)-1] + "," + extra + "}", CSV: true, PointValue: pv})
+		}
 	}
 	for _, s := range []string{
 		`{"indicators":{},"entryShort":[{"left":"close","op":"<","right":"95"}],"exitShort":[{"left":"close","op":"<","right":50}],"feePct":0,"slippagePct":0}`,
@@ -171,7 +185,7 @@ func TestParityWithJS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opt := backtest.Options{SubBars: sets[c.Sub]}
+		opt := backtest.Options{SubBars: sets[c.Sub], PointValue: c.PointValue}
 		r, err := backtest.Backtest(sets[c.Set], strat, opt)
 		switch {
 		case want.BacktestError != "":
