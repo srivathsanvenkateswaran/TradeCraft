@@ -787,14 +787,25 @@ func (s *Shell) ticketWaits() string {
 		return ""
 	}
 	// Outside the regular session, or at its open before its first bar, a market order fills at the session's
-	// trade, and waits for one while there is none yet (engine.priceOf). Only a quote that answered says so.
-	reg, ext, session, quoted := s.tickQuote(tk.symbol)
+	// trade, and waits for one while there is none yet (engine.priceOf). Only a quote that answered says so,
+	// and only Nasdaq's says what the engine finds: another source's trade may not be one Nasdaq has.
+	q, quoted := s.tickQuote(tk.symbol)
 	switch {
 	case !quoted:
-	case s.extSession(tk.symbol) && !(ext > 0):
-		return ticketWaitsTrade
-	case s.beforeFirstBar(tk.symbol) && !(session == "pre" && ext > 0) && !(session == "" && reg > 0):
-		return ticketWaitsTrade
+	case s.extSession(tk.symbol):
+		if !(q.ext > 0) {
+			return ticketWaitsTrade
+		}
+		if !q.nasdaq() {
+			return ticketMayWait
+		}
+	case s.beforeFirstBar(tk.symbol):
+		if !(q.session == "pre" && q.ext > 0) && !(q.session == "" && q.reg > 0) {
+			return ticketWaitsTrade
+		}
+		if !q.nasdaq() {
+			return ticketMayWait
+		}
 	}
 	return ""
 }
@@ -804,6 +815,7 @@ const (
 	ticketWaitsMarket = "The market is closed: the order waits and fills at the next session's first price"
 	ticketWaitsOrder  = "The market is closed: the order works from the session's first bar after it"
 	ticketWaitsTrade  = "The session has no trade yet: the order waits and fills at its first price"
+	ticketMayWait     = "The quote isn't Nasdaq's: the order may wait for the session's first trade"
 )
 
 // fuTicketNonTradable is whether the live ticket can't place an order: its symbol isn't one the paper account

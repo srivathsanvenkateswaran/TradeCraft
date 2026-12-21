@@ -387,3 +387,34 @@ test("the ticket says what the engine does with the order, by its session", asyn
     }
   }
 });
+
+// At the open, before the chart has a bar of the session, the ticket's price is the quote's, which the engine
+// fills at, not the close of the session before that the chart ends on. A chart with a bar of today goes by its
+// own price, and a weekly chart can't tell.
+test("the ticket at the open has the quote's price until the chart has today's bar", async () => {
+  const was = globalThis.fetch;
+  const quote = { price: 339.05, status: "Market Open", market: "open" };
+  const later = Math.floor(Date.now() / 1000) + 86400 * 2;
+  for (const [tf, time, want] of [
+    ["5m", 1, /339\.05/],
+    ["1D", 1, /339\.05/],
+    ["5m", later, /337\.76/],
+    ["1D", later, /337\.76/],
+    ["1W", 1, /337\.76/],
+  ]) {
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": quote } : []), { headers: { "Content-Type": "application/json" } });
+    const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [] };
+    const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL", tf }, bars: [{ time, close: 337.76 }] } };
+    app.prices["US:AAPL"] = 337.76;
+    try {
+      const html = await drawn(app, async (p) => {
+        await new Promise((r) => setTimeout(r, 10));
+        p.showBottom("paper");
+      });
+      const head = html.match(/Order ticket[^]*?<\/h4>/)?.[0] || "";
+      assert.match(head, want, `${tf} chart ending at ${time}`);
+    } finally {
+      globalThis.fetch = was;
+    }
+  }
+});

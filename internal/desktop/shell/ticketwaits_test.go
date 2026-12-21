@@ -7,14 +7,24 @@ import (
 	"time"
 
 	"tradecraft/internal/paper"
+	"tradecraft/internal/series"
 )
 
 const aaplOnly = `{"panes":[{"symbol":"US:AAPL","tf":"1h"}],"watchlists":{"Main":["BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
 
 func ticketShellAt(t *testing.T, at time.Time, quotes map[string]Quote) *testShell {
 	t.Helper()
+	return ticketShellWith(t, at, aaplOnly, nil, quotes)
+}
+
+// ticketShellWith is ticketShellAt with layout's charts, which show bars when it isn't nil.
+func ticketShellWith(t *testing.T, at time.Time, layout string, bars []series.Candle, quotes map[string]Quote) *testShell {
+	t.Helper()
 	ft := newTradingFake()
-	ts := openTestShellWith(t, aaplOnly, &memPrefs{}, image.Pt(1280, 800), 1, func(fd *fakeData, c *Config) {
+	ts := openTestShellWith(t, layout, &memPrefs{}, image.Pt(1280, 800), 1, func(fd *fakeData, c *Config) {
+		if bars != nil {
+			fd.bars = bars
+		}
 		c.Trading = ft
 		c.Now = func() time.Time { return at }
 		fd.quotes = func(syms []string) (map[string]Quote, error) {
@@ -70,7 +80,9 @@ func TestTheTicketSaysAClosedMarketsOrderWaits(t *testing.T) {
 // watchlist on a chart without extended hours: the ticket asks for its quote.
 func TestAPreMarketTicketHasTheExtendedTrade(t *testing.T) {
 	ny, _ := time.LoadLocation("America/New_York")
-	ts := ticketShellAt(t, time.Date(2026, 12, 21, 7, 5, 0, 0, ny), map[string]Quote{"US:AAPL": aaplPreMarket})
+	q := aaplPreMarket
+	q.Fresh = nasdaqLive
+	ts := ticketShellAt(t, time.Date(2026, 12, 21, 7, 5, 0, 0, ny), map[string]Quote{"US:AAPL": q})
 	ts.setPrice("US:AAPL", aaplPreMarket.Price) // the chart's regular session ends on Friday's close
 	ts.openTicket("US:AAPL", paper.Buy, paper.Market, 0, "")
 	end := time.Now().Add(5 * time.Second)
@@ -104,8 +116,8 @@ func TestATicketAtTheOpenHasTheSessionsTrade(t *testing.T) {
 		q    Quote
 		want float64
 	}{
-		{Quote{Price: 337.76, ExtPrice: 345, Session: "pre"}, 345},
-		{Quote{Price: 339.05}, 339.05},
+		{Quote{Price: 337.76, ExtPrice: 345, Session: "pre", Fresh: nasdaqLive}, 345},
+		{Quote{Price: 339.05, Fresh: nasdaqLive}, 339.05},
 	} {
 		ts := ticketShellAt(t, at, map[string]Quote{"US:AAPL": c.q})
 		ts.setPrice("US:AAPL", 337.76) // the chart's last bar, Friday's close
@@ -142,5 +154,51 @@ func TestAPreMarketTicketWithNoTradeSaysItWaits(t *testing.T) {
 		ts.w.Frame()
 		ts.settleTrading(t)
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+var nasdaqLive = series.Freshness{Kind: series.Live, Source: "Nasdaq"}
+
+// At the open with a quote of another source than Nasdaq, whose trade the engine doesn't ask for, the ticket
+// has the quote's price and says the order may wait.
+func TestATicketAtTheOpenWithAnotherSourcesQuoteMayWait(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	q := Quote{Price: 339.05, Fresh: series.Freshness{Kind: series.Delayed, DelayMin: 15, Source: "Yahoo"}}
+	ts := ticketShellAt(t, time.Date(2026, 12, 21, 9, 30, 10, 0, ny), map[string]Quote{"US:AAPL": q})
+	ts.setPrice("US:AAPL", 337.76)
+	ts.openTicket("US:AAPL", paper.Buy, paper.Market, 0, "")
+	end := time.Now().Add(5 * time.Second)
+	for ts.ticketWaits() != ticketMayWait {
+		if time.Now().After(end) {
+			t.Fatalf("the ticket says %q, want %q", ts.ticketWaits(), ticketMayWait)
+		}
+		ts.w.Frame()
+		ts.settleTrading(t)
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A daily chart whose last bar is today's tells that the session has traded: the ticket goes by the live price,
+// not the quote. One whose last bar is Friday's says it hasn't yet. Without a chart that tells, the session's
+// first minutes are taken to have no trade, and the rest of it to have one.
+func TestBeforeTheFirstBarByADailyChartOrTheClock(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	at := time.Date(2026, 12, 21, 11, 0, 0, 0, ny)
+	daily := `{"panes":[{"symbol":"US:AAPL","tf":"1D"}],"watchlists":{"Main":["BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
+	friday := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC).Unix()
+	monday := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC).Unix()
+	today := []series.Candle{{Time: friday, Open: 1, High: 1, Low: 1, Close: 337.76}, {Time: monday, Open: 340, High: 342, Low: 339, Close: 341}}
+	if ts := ticketShellWith(t, at, daily, today, nil); ts.beforeFirstBar("US:AAPL") {
+		t.Errorf("a daily chart with today's bar is taken to have no trade yet")
+	}
+	if ts := ticketShellWith(t, at, daily, today[:1], nil); !ts.beforeFirstBar("US:AAPL") {
+		t.Errorf("a daily chart that ends on Friday is taken to have traded today")
+	}
+	weekly := `{"panes":[{"symbol":"US:AAPL","tf":"1W"}],"watchlists":{"Main":["BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
+	if ts := ticketShellWith(t, at, weekly, today[:1], nil); ts.beforeFirstBar("US:AAPL") {
+		t.Errorf("at 11:00 with a weekly chart the session is taken to have no trade yet")
+	}
+	if ts := ticketShellWith(t, time.Date(2026, 12, 21, 9, 30, 30, 0, ny), weekly, today[:1], nil); !ts.beforeFirstBar("US:AAPL") {
+		t.Errorf("at 09:30:30 with a weekly chart the session is taken to have traded")
 	}
 }

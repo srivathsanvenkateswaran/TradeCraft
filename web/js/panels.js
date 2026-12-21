@@ -1395,8 +1395,30 @@ export function initPanels(app) {
     // extended hours has a newer trade of its own.
     const q = quotes[s], p = app.prices[s], ext = sessionTrade(s);
     if (ext && (p === undefined || p === q.price)) return ext;
+    // At the open, before the chart has a bar of the session, the chart ends on the session before's close:
+    // the engine fills at Nasdaq's quote, its pre-market trade while Nasdaq still says so.
+    if (q?.price && beforeTodaysBar(s)) return /pre/i.test(String(q.status || "")) && q.extPrice ? q.extPrice : q.price;
     return p;
   };
+  // nyNow is New York's date ("2026-12-21") and the instant of its 09:30 (Unix ms) at now.
+  function nyNow(now = Date.now()) {
+    const f = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const v = Object.fromEntries(f.formatToParts(new Date(now)).map((x) => [x.type, x.value]));
+    const offset = Date.UTC(+v.year, v.month - 1, +v.day, +v.hour, +v.minute, +v.second) - Math.floor(now / 1000) * 1000;
+    return { date: `${v.year}-${v.month}-${v.day}`, open: Date.UTC(+v.year, v.month - 1, +v.day, 9, 30) - offset };
+  }
+  // beforeTodaysBar is whether s's regular session is open (the engine's session) and a chart that shows it
+  // ends before the session: an intraday chart's last bar before today's 09:30 New York, a daily one's before
+  // today's date. A weekly or monthly bar can't tell, and a chart of another symbol says nothing.
+  function beforeTodaysBar(s) {
+    if (marketOf(s) !== "open") return false;
+    const pane = [app.active, ...(app.panes || [])].find((x) => x?.cfg?.symbol === s && x.bars?.at(-1)?.time);
+    if (!pane) return false;
+    const t = pane.bars.at(-1).time * 1000, tf = String(pane.cfg.tf || ""), ny = nyNow();
+    if (/^\d*D$/.test(tf)) return new Date(t).toISOString().slice(0, 10) < ny.date;
+    if (/[WM]$/.test(tf)) return false;
+    return t < ny.open;
+  }
   // marketOf is what s's market is doing for the live paper account: the session the server's engine sends
   // with the quote ("open", "pre", "post", "closed"), or Nasdaq's status where a server sends none.
   function marketOf(s) {
