@@ -57,7 +57,9 @@ const cents = 0.0051 + 1e-9
 // may wait for the daily bars (GetQuotes), which are then asked for.
 func extendedQuote(symbol string, q Quote, net, pcp float64, netOK bool, session string, bars bool) (Quote, bool) {
 	price := q.Price
-	regular := price - net
+	// Nasdaq's prices have at most 4 decimals: the difference of two of them has a float's error otherwise
+	// (393.33000000000004).
+	regular := math.Round((price-net)*1e4) / 1e4
 	if !netOK || !(price > 0) || !(regular > 0) {
 		return q, false
 	}
