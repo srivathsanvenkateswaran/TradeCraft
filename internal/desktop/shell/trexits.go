@@ -311,7 +311,7 @@ func (s *Shell) trExitDefault(symbol string, pos paper.Position, takeProfit bool
 	if takeProfit {
 		ticks = tkTakeProfitTicks
 	}
-	tick := math.Pow(10, -float64(s.symbolDecimals(symbol, pos.Avg)))
+	tick := s.symbolTick(symbol, pos.Avg)
 	return bracketPrice(pos.Avg, side, takeProfit, ticks, unitTicks, tick, math.Abs(pos.Qty))
 }
 
@@ -859,7 +859,7 @@ func (s *Shell) trLayoutPosition(gtx layout.Context, r image.Rectangle) {
 	us := th.Measure(gtx, tkLabelExits, kit.Heavy)
 	tkText(gtx, th, pad, y, tkLabelExits, kit.Heavy, th.Text)
 	y += us.Y + dp(ticketRow)
-	tick := math.Pow(10, -float64(s.symbolDecimals(f.symbol, pos.Avg)))
+	tick := s.symbolTick(f.symbol, pos.Avg)
 	put := func(x, yy, width int, w layout.Widget) layout.Dimensions {
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(width, r.Dy())}

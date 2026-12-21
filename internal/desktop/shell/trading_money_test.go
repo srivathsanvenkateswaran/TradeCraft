@@ -138,11 +138,11 @@ func TestPmAnOldOrFarBookIsntUsed(t *testing.T) {
 	if q, _ := ts.pmQuote(btc); !q.Quoted() {
 		t.Fatalf("the fresh book isn't used: %+v", q)
 	}
-	st.booksGot = st.booksGot.Add(-pmBooksLast - time.Second)
+	st.bookAt[btc] = st.bookAt[btc].Add(-pmBooksLast - time.Second)
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("an old book is used: %+v", q)
 	}
-	st.books[btc], st.booksGot = paper.Price{Bid: 48100, Ask: 48100.5}, ts.cfg.Now()
+	st.books[btc], st.bookAt[btc] = paper.Price{Bid: 48100, Ask: 48100.5}, ts.cfg.Now()
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("a book 5%% from the last price is used: %+v", q)
 	}
@@ -167,5 +167,29 @@ func TestPmReplayCountsAsThePage(t *testing.T) {
 	}
 	if p := a.Positions["CME:MES1!"]; p.Qty != -2 || p.Avg != 7010 || p.PointValue != 5 || math.Abs(a.Balance-(100000+20-fee)) > 1e-9 {
 		t.Errorf("the short %+v, balance %v", p, a.Balance)
+	}
+}
+
+// Before USDT's rate has come (dogfood 2026-12-21) the ticket said "no USDT rate" beside Units, and its grey
+// box put the trade value in USDT over the available margin in USD. Every amount in it is in the account's
+// dollars, the value a dash until the rate comes, and a line says the ticket waits for the rate.
+func TestTheTicketWaitsForTheRateInOneCurrency(t *testing.T) {
+	ft := newTradingFake()
+	ft.acct.Market = paper.TermsOf // in dollars, BTCUSDT in USDT at 2x, with no rate for USDT yet
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
+	ts.w.Frame()
+	ts.settleTrading(t)
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	for _, tx := range ts.w.Texts() {
+		if tx.Bounds.In(tk.rect) && (tx.Text == "USDT" || strings.HasPrefix(tx.Text, "no ")) {
+			t.Errorf("the ticket says %q at %v", tx.Text, tx.Bounds)
+		}
+	}
+	for _, want := range []string{"USDT rate", tkRateWaiting, "Trade value (2x)", "USD"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
+			t.Errorf("the ticket doesn't show %q", want)
+		}
 	}
 }

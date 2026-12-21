@@ -267,3 +267,24 @@ func TestALegendButtonUnderThePointerIsTinted(t *testing.T) {
 		t.Errorf("a button without colours for the pointer is %v on %v with %v", text, fill, line)
 	}
 }
+
+// A button's Before is drawn between it and the one before it, as tradingview.com's spread between Sell and
+// Buy (measured 2026-12-21): 8 after the first button, the text in the legend's colour in the middle of the
+// line's height, 8 before the second.
+func TestTheSpreadIsBetweenTheButtons(t *testing.T) {
+	c, m := legendMouse()
+	c.SetLegendExtras("trade", nil, []LegendButton{
+		{ID: "sell", Text: "Sell", Sub: "101.50", Color: theme.Hex("#f23645")},
+		{ID: "buy", Text: "Buy", Sub: "101.52", Before: "0.02", Color: theme.Hex("#2962ff")},
+	})
+	m.frame()
+	sell, buy := extraHit(t, c, "sell"), extraHit(t, c, "buy")
+	spread := drawnTextOf(t, c, "0.02")
+	px := c.last.px
+	if spread.Min.X != sell.Max.X+px(8) || buy.Min.X != spread.Max.X+px(8) {
+		t.Errorf("Sell ends at %d, the spread is %v and Buy starts at %d: want 8 at each side", sell.Max.X, spread, buy.Min.X)
+	}
+	if mid, want := (spread.Min.Y+spread.Max.Y)/2, (sell.Min.Y+sell.Max.Y)/2; mid < want-1 || mid > want+1 {
+		t.Errorf("the spread's middle is at %d, the buttons' at %d", mid, want)
+	}
+}

@@ -61,8 +61,10 @@ func (s *Shell) buySellOf(sl *slot) buySellKey {
 	k.last, k.has = s.tradingPrice(k.symbol)
 	if _, k.replay = s.slotAccount(sl); k.replay {
 		k.last, k.has = s.replayPrice(k.symbol)
-	} else if b := s.tradingOf().books[k.symbol]; b.Quoted() {
-		k.book = b
+	} else if q, _ := s.pmQuote(k.symbol); q.Quoted() {
+		// Only a fresh book near the last price, as the account's money takes it: one kept from when the
+		// ticket was last open is a bid that is gone (dogfood 2026-12-21, S1-5).
+		k.book = paper.Price{Bid: q.Bid, Ask: q.Ask}
 	}
 	return k
 }
@@ -75,13 +77,14 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	}
 	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
-	sell, buy := text, text
+	sell, buy, spread := text, text, ""
 	if k.book.Quoted() { // a sell fills at the bid and a buy at the ask, as TradingView's buttons say
 		sell, buy = s.pmBookLabel(sym, k.book.Bid, k.book), s.pmBookLabel(sym, k.book.Ask, k.book)
+		spread = s.pmBookLabel(sym, k.book.Ask-k.book.Bid, k.book) // between them, as tradingview.com's
 	}
 	return []chart.LegendButton{
 		{ID: buySellPre + "sell", Text: "Sell", Sub: sell, Color: buySellSell, Over: theme.Hex("#331f20"), OverLight: theme.Hex("#ffebec"), OverLine: theme.Hex("#cc2f3c")},
-		{ID: buySellPre + "buy", Text: "Buy", Sub: buy, Color: buySellBuy, Over: theme.Hex("#132042"), OverLight: theme.Hex("#e3effd"), OverLine: theme.Hex("#1e53e5")},
+		{ID: buySellPre + "buy", Text: "Buy", Sub: buy, Before: spread, Color: buySellBuy, Over: theme.Hex("#132042"), OverLight: theme.Hex("#e3effd"), OverLine: theme.Hex("#1e53e5")},
 	}
 }
 
@@ -152,7 +155,7 @@ func (s *Shell) oneClickQty() float64 {
 	return 1
 }
 
-// directPrice is the price a direct entry at price sends and its row says: price in symbol's decimals.
+// directPrice is the price a direct entry at price sends and its row says: price at symbol's tick.
 func (s *Shell) directPrice(symbol string, price float64) float64 {
-	return roundTo(price, s.symbolDecimals(symbol, price))
+	return onTick(price, s.symbolTick(symbol, price))
 }
