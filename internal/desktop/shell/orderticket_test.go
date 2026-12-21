@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/layout"
+
 	"tradecraft/internal/paper"
 )
 
@@ -509,5 +511,45 @@ func TestFuTheTicketOfANonTradableSymbolSaysSo(t *testing.T) {
 	tk.replay = true
 	if ts.fuTicketNonTradable() {
 		t.Error("a replay ticket is non-tradable")
+	}
+}
+
+// The dogfood run of 2026-12-21 (S2-2): "45800" typed after "45990.00" in the price field made
+// 45990.0045800, which the button and "Ask − n" repeated. The field takes no digit past the symbol's tick,
+// so the price stays one the symbol has.
+func TestThePriceFieldTakesNoDigitPastTheTick(t *testing.T) {
+	ft := newTradingFake()
+	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
+		c.Trading = ft
+		f.bars = slices.Clone(openBars)
+		for i := range f.bars { // prices with cents: the symbol's tick is 0.01
+			b := &f.bars[i]
+			b.Open, b.High, b.Low, b.Close = b.Open+0.01, b.High+0.01, b.Low+0.01, b.Close+0.01
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if n := ts.symbolDecimals(btc, 0); n != 2 {
+		t.Fatalf("the chart writes %d decimals, want 2", n)
+	}
+	ts.openTicket(btc, paper.Buy, paper.Limit, 95, "")
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	was := tk.price.Text()
+	if was != "95.00" {
+		t.Fatalf("the price field has %q", was)
+	}
+	// The keyboard in the field, the caret after its text, as a click at its end leaves it.
+	ts.under = func(gtx layout.Context) { tk.price.Focus(gtx); ts.under = nil }
+	ts.w.Frame()
+	ts.w.Frame()
+	tk.price.SetText(was)
+	ts.w.Frame()
+	ts.w.Type("45800")
+	ts.w.Frame()
+	if tk.price.Text() != was {
+		t.Errorf("45800 typed after %s made %q", was, tk.price.Text())
+	}
+	if _, second := ts.submitWords(); second != "1 BTCUSDT @ 95.00 LIMIT" {
+		t.Errorf("the button says %q", second)
 	}
 }

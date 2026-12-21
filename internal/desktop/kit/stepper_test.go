@@ -277,3 +277,38 @@ func TestKeepTopLetsGoWhenTheWindowChanges(t *testing.T) {
 		t.Errorf("after the window grew the dialog is at %v, want %v", got, want)
 	}
 }
+
+// A field with Places takes no digit past them after its point: the order ticket's price at the symbol's
+// tick (dogfood 2026-12-21, S2-2, where "45800" typed after "45990.00" made 45990.0045800). A digit before the
+// point, or one that keeps the places, is taken; a text set from outside is taken as it is.
+func TestPlacesFieldTakesNoDigitPastThem(t *testing.T) {
+	f := TextField{Numeric: true, Places: 2}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("45990.00")
+	if f.Text() != "45990.00" {
+		t.Fatalf("45990.00 typed is %q", f.Text())
+	}
+	w.Type("45800")
+	if f.Text() != "45990.00" {
+		t.Errorf("45800 typed after 45990.00 made %q, want it refused", f.Text())
+	}
+	f.SelectAll() // typing replaces it
+	w.Frame()
+	for _, r := range "45800.125" {
+		w.Type(string(r))
+	}
+	if f.Text() != "45800.12" {
+		t.Errorf("45800.125 typed key by key is %q, want 45800.12", f.Text())
+	}
+	f.SelectAll()
+	w.Frame()
+	w.Type("1.005") // a paste of more places: refused whole, not cut to a price nobody typed
+	if f.Text() != "45800.12" {
+		t.Errorf("a paste past the places made %q", f.Text())
+	}
+	f.SetText("1.23456")
+	if f.Text() != "1.23456" {
+		t.Errorf("SetText gave %q", f.Text())
+	}
+}

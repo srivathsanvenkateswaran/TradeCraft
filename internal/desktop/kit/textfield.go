@@ -50,6 +50,9 @@ type TextField struct {
 	// and Cut do nothing in it. Text is still what was typed.
 	Secret bool
 	Whole  bool    // a Numeric field that takes no decimal point
+	// Places, above 0, is how many digits a Numeric field takes after its point: an edit that would put more
+	// there is refused, as a price field at its symbol's tick (the order ticket's). SetText isn't held to it.
+	Places int
 	Caps   bool    // letters are typed as capitals, as in tradingview.com's change-interval box
 	Width  unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
@@ -779,6 +782,11 @@ func (f *TextField) edited() {
 			}
 		}
 	}
+	if f.Numeric && f.Places > 0 && places(s) > max(f.Places, places(f.text)) {
+		f.put(f.text) // past the places: the edit is refused, the text and its caret are as they were
+		f.editor.SetCaret(f.selectedStart, f.selectedEnd)
+		return
+	}
 	f.past = append(f.past[:min(f.at, len(f.past))], version{f.text, f.selectedStart, f.selectedEnd}, version{s, start, end})
 	if len(f.past) > maxUndo {
 		f.past = slices.Delete(f.past, 0, 1)
@@ -800,6 +808,14 @@ func (f *TextField) undo(redo bool) {
 	f.put(v.text)
 	f.editor.SetCaret(v.start, v.end)
 	f.at, f.text, f.changed = to, v.text, true
+}
+
+// places is how many digits s has after its point.
+func places(s string) int {
+	if _, frac, ok := strings.Cut(s, "."); ok {
+		return len(frac)
+	}
+	return 0
 }
 
 // number is what of s can be a number while it is typed, and where the caret is in it: digits, a sign before

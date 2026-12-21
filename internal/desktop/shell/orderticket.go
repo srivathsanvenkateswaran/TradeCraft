@@ -417,6 +417,32 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 	return math.Round(p*1e10) / 1e10
 }
 
+// tkPlaces holds the ticket's price fields to the symbol's tick, the last decimal its chart writes prices
+// with: a digit typed past it is refused, so a typo can't make 45990.0045800 of 45990.00 (dogfood 2026-12-21,
+// S2-2). A symbol priced in whole numbers takes no point. Exits entered as a price are held so too, and in
+// ticks take whole numbers; in money or percent they are rounded to the tick when they are priced.
+func (s *Shell) tkPlaces() {
+	tk := &s.tradingOf().ticket
+	ref, ok := ticketNumber(&tk.price)
+	if !ok || !(ref > 0) {
+		ref, _ = s.tradingPrice(tk.symbol)
+	}
+	n := s.symbolDecimals(tk.symbol, ref)
+	for _, f := range []*kit.TextField{&tk.price, &tk.stop} {
+		f.Places, f.Whole = n, n == 0
+	}
+	for _, f := range []*kit.TextField{&tk.tp, &tk.sl} {
+		switch tk.unit.Value {
+		case unitPrice:
+			f.Places, f.Whole = n, n == 0
+		case unitTicks:
+			f.Places, f.Whole = 0, true
+		default:
+			f.Places, f.Whole = 0, false
+		}
+	}
+}
+
 // ticketNumber is the number in f, and whether it is one.
 func ticketNumber(f *kit.TextField) (float64, bool) {
 	v, err := strconv.ParseFloat(strings.TrimSpace(f.Text()), 64)
@@ -831,6 +857,7 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		return
 	}
 	tk.init()
+	s.tkPlaces()
 	th, dp := s.th, gtx.Dp
 	c := &s.regions.chart
 	w := min(dp(ticketWidth), c.Dx())
