@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -92,8 +93,29 @@ type SpreadAnswer struct {
 	Err string `json:"error,omitempty"`
 }
 
-// GetSpreads is GetSpreadShared for several symbols at once, keyed as they were asked for. Binance's spot
-// symbols among them that have no fresh answer go as one bookTicker request; the others are asked one by one.
+// binanceUnlistedFor is how long a ticker that Binance refused stays out of the batches: a delisted or
+// misspelled one would fail every batch it is in, and the rest would then be asked one by one, every poll.
+const binanceUnlistedFor = 10 * time.Minute
+
+// binanceUnlisted is when each refused ticker was refused, under spreadMu.
+var binanceUnlisted = map[string]time.Time{}
+
+// unlisted is whether Binance refused ticker lately.
+func unlisted(ticker string) bool {
+	spreadMu.Lock()
+	defer spreadMu.Unlock()
+	at, ok := binanceUnlisted[ticker]
+	if ok && spreadNow().Sub(at) >= binanceUnlistedFor {
+		delete(binanceUnlisted, ticker)
+		return false
+	}
+	return ok
+}
+
+// GetSpreads is GetSpreadShared for several symbols at once, keyed as they were asked for. Spellings of one
+// symbol (BINANCE:BTCUSDT and binance:btcusdt) are asked for once and given the same answer. Binance's spot
+// symbols among them that have no fresh answer go as one bookTicker request, but for those Binance refused
+// lately; the others are asked one by one.
 func GetSpreads(ctx context.Context, rawSymbols []string) map[string]SpreadAnswer {
 	out := map[string]SpreadAnswer{}
 	answer := func(raw string, sp Spread, err error) {
@@ -109,27 +131,34 @@ func GetSpreads(ctx context.Context, rawSymbols []string) map[string]SpreadAnswe
 	}
 	var binance []batched
 	var rest []string
+	first := map[string]string{} // a cache key's first spelling
+	var repeats []string
 	for _, raw := range rawSymbols {
-		if _, done := out[raw]; done {
+		key := spreadKey(raw)
+		if _, seen := first[key]; seen {
+			// The key is claimed already, maybe by this call itself: waiting on the claim would wait for good.
+			repeats = append(repeats, raw)
 			continue
 		}
+		first[key] = raw
 		s, err := Resolve(ctx, raw)
-		if err != nil || s.Exchange != "BINANCE" || strings.HasSuffix(s.Ticker, ".P") {
+		if err != nil || s.Exchange != "BINANCE" || strings.HasSuffix(s.Ticker, ".P") || unlisted(s.Ticker) {
 			rest = append(rest, raw)
 			continue
 		}
-		sp, err, fresh, claim := spreadClaim(ctx, spreadKey(raw))
+		sp, err, fresh, claim := spreadClaim(ctx, key)
 		if fresh {
 			answer(raw, sp, err)
 			continue
 		}
 		binance = append(binance, batched{raw, s.Ticker, s.ID, claim})
-		out[raw] = SpreadAnswer{} // claimed: a repeat in rawSymbols is the same answer
 	}
 	if len(binance) > 0 {
-		tickers := make([]string, len(binance))
-		for i, b := range binance {
-			tickers[i] = b.ticker
+		var tickers []string
+		for _, b := range binance {
+			if !slices.Contains(tickers, b.ticker) {
+				tickers = append(tickers, b.ticker)
+			}
 		}
 		books, err := binanceBooks(ctx, tickers)
 		for _, b := range binance {
@@ -138,8 +167,15 @@ func GetSpreads(ctx context.Context, rawSymbols []string) map[string]SpreadAnswe
 			var e error
 			switch {
 			case err != nil || !ok:
-				// One symbol Binance doesn't list fails the whole request: each is asked alone then.
+				// One symbol Binance doesn't list fails the whole request: each is asked alone then. One that
+				// fails alone too, after Binance called the request bad or left it out, isn't batched again
+				// for a while.
 				sp, e = spreadOne(ctx, b.raw)
+				if e != nil && (errStatus(err) == 400 || err == nil) {
+					spreadMu.Lock()
+					binanceUnlisted[b.ticker] = spreadNow()
+					spreadMu.Unlock()
+				}
 			case !(bk[0] > 0 && bk[1] >= bk[0]):
 				e = fmt.Errorf("Binance sent no usable bid and ask")
 			default:
@@ -150,11 +186,11 @@ func GetSpreads(ctx context.Context, rawSymbols []string) map[string]SpreadAnswe
 		}
 	}
 	for _, raw := range rest {
-		if _, done := out[raw]; done {
-			continue
-		}
 		sp, err := GetSpreadShared(ctx, raw)
 		answer(raw, sp, err)
+	}
+	for _, raw := range repeats {
+		out[raw] = out[first[spreadKey(raw)]]
 	}
 	return out
 }
