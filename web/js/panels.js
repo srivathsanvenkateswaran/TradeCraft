@@ -398,7 +398,7 @@ export function initPanels(app) {
     const row = (s, l) => {
       const q = quotes[s] || {};
       const live = app.prices[s] ?? q.price;
-      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live, s)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
     };
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
@@ -1816,11 +1816,11 @@ export function initPanels(app) {
       },
       drag: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close), live: true };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close, pane.cfg.symbol), live: true };
       },
       drop: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close) };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close, pane.cfg.symbol) };
         if (oneClick()) sendDrag();
       },
       // The browser took the gesture away: the line is back at the order's price and nothing is sent.
