@@ -36,7 +36,7 @@ type LegendButton struct {
 	// between Sell and Buy, as tradingview.com draws it ("0.01", 10/10 at 400, #dbdbdb / #000, 8 at each side,
 	// measured 2026-12-21). The first button has none.
 	Before string
-	Color         color.NRGBA
+	Color  color.NRGBA
 	// Over and OverLight are the box's fill under the pointer in the dark and the light theme, and OverLine its
 	// line there; the texts keep Color (tradingview.com's Sell and Buy, measurements 48). A button without
 	// them looks the same under the pointer.
