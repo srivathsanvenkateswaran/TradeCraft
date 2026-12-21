@@ -377,3 +377,37 @@ func TestAnOrdersToastTitle(t *testing.T) {
 		t.Errorf("a closed position's fill is titled %q", got)
 	}
 }
+
+// The row's three buttons stay inside the side panel, clear of the rail beside it, at 1440 × 900 and at the
+// panel's widths, and the bin's click asks to delete (S2-4 of the 2026-12-21 dogfood reported a bin under the
+// rail; it was not reproduced, and this keeps it from happening).
+func TestARowsButtonsStayLeftOfTheRail(t *testing.T) {
+	fa := threeAlerts()
+	ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1440, 900), 1, func(_ *fakeData, c *Config) { c.Alerts = fa })
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.settleAlerts(t)
+	ts.openRailPage("alerts")
+	ts.w.Frame()
+	ts.w.Frame()
+	for _, w := range []int{296, 500, 900} {
+		ts.setSideWidth(w)
+		ts.w.Frame()
+		ts.w.Frame()
+		row, _ := ts.w.Find("BTC at 100")
+		ts.w.Move(float32(row.Min.X+3), float32(row.Min.Y+3))
+		ts.w.Frame()
+		del, ok := ts.w.FindButtonIn("Delete", ts.regions.side)
+		if !ok || del.Max.X > ts.regions.side.Max.X-6 || del.Max.X >= ts.regions.rail.Min.X {
+			t.Fatalf("panel %d wide: the row's bin is at %v (found %v), the panel ends at %d and the rail starts at %d",
+				w, del, ok, ts.regions.side.Max.X, ts.regions.rail.Min.X)
+		}
+		x, y := centre(del)
+		ts.w.Click(x, y)
+		ts.w.Frame()
+		if _, ok := ts.w.Find("Delete this alert?"); !ok {
+			t.Fatalf("panel %d wide: a click on the bin asked nothing", w)
+		}
+		ts.w.Press(key.NameEscape, 0)
+		ts.w.Frame()
+	}
+}

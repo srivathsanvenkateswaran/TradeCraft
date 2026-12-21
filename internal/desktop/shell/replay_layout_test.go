@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"image"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -227,5 +228,37 @@ func TestAnEarlierStartCutsAtOnce(t *testing.T) {
 	waitReplay(t, ts)
 	if end, _ := ts.cutOf(0); end != openBars[200].Time {
 		t.Errorf("the new start shows at %d", end)
+	}
+}
+
+// While a replay runs, the clock's "Timezone" tooltip doesn't cover the replay bar's exit: the bar is the
+// row over the bottom bar, and its × sits right over the clock (S3 of the 2026-12-21 dogfood). Without a
+// replay the tip stays centred over the clock.
+func TestTheTimezoneTipLeavesTheReplayExitUncovered(t *testing.T) {
+	ts := replayShell(t, oneHourly, nil)
+	hover := func() (tip, clock image.Rectangle) {
+		clock = button(t, ts.w, clockName)
+		ts.w.Move(600, 300)
+		ts.w.Advance(time.Second)
+		ts.w.Move(centre(clock))
+		ts.w.Advance(time.Second)
+		ts.w.Advance(time.Second)
+		tip, ok := ts.w.Find(clockName)
+		if !ok {
+			t.Fatal("no Timezone tooltip")
+		}
+		return tip, clock
+	}
+	tip, clock := hover()
+	if mid := (tip.Min.X + tip.Max.X) / 2; mid < (clock.Min.X+clock.Max.X)/2-2 || mid > (clock.Min.X+clock.Max.X)/2+2 {
+		t.Errorf("without a replay the tip %v isn't centred over the clock %v", tip, clock)
+	}
+	ts.startAt(0, 100)
+	ts.w.Frame()
+	exit := button(t, ts.w, exitReplayLabel)
+	tip, _ = hover()
+	const pad = 8 // the tip's card is this much wider than its text, each side
+	if card := tip.Inset(-pad); card.Overlaps(exit) {
+		t.Errorf("the Timezone tip %v (card %v) covers the replay bar's exit %v", tip, card, exit)
 	}
 }

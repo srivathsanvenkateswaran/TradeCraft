@@ -1950,3 +1950,25 @@ func TestALinesFieldLaysItsEditorOutOnce(t *testing.T) {
 		t.Errorf("the field is %d wide, its text %d", f.size.X, widest)
 	}
 }
+
+// As in TradingView's alert value box (measured 2026-12-21): a click only places the caret, so what is typed
+// is added to the number, and a double click selects the whole number, comma and point included.
+func TestDoubleClickSelectsAWholeNumber(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(w *form)
+		want int // the text's length after typing "x"
+	}{
+		{"a click", func(w *form) { w.Click(40, 24) }, len("45,421.52") + 1},
+		{"a double click", func(w *form) { w.Click(40, 24); w.Click(40, 24) }, 1},
+	} {
+		var f TextField
+		f.SetText("45,421.52")
+		w := newForm(t, 1, &f)
+		tc.do(w)
+		w.Type("x")
+		if len(f.Text()) != tc.want {
+			t.Errorf("%s: %q after typing x", tc.name, f.Text())
+		}
+	}
+}
