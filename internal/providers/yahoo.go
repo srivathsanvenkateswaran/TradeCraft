@@ -179,7 +179,7 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 // reaches further back is made of hours, as it was.
 func yahooBase(ctx context.Context, tf string, limit int, end int64) string {
 	base := series.NativeBase(tf, yahooOrder)
-	if base != "1h" || !extended(ctx) || series.MustParseTf(tf).Seconds%1800 != 0 {
+	if t := series.MustParseTf(tf); base != "1h" || !extended(ctx) || t.Seconds <= 3600 || t.Seconds%1800 != 0 {
 		return base
 	}
 	if end > 0 {
