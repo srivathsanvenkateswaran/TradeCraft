@@ -106,6 +106,9 @@ func (s *Shell) replayAccount() *paper.Account {
 			if a.Positions == nil {
 				a.Positions = map[string]paper.Position{}
 			}
+			// Exits saved before they followed the position's size cover all of it; the next change of the
+			// account writes them so.
+			a.SyncAllBrackets()
 			rt.acct = &a
 		}
 	}

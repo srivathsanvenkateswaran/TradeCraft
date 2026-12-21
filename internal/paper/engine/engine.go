@@ -140,7 +140,7 @@ func NewWith(st *state.Store, o Options) *Engine {
 	e := &Engine{st: st, opts: o, subs: map[string]*sub{}, rating: map[string]bool{},
 		rateFails: map[string]int{}, rateRetry: map[string]int64{}, rateLogged: map[string]int64{}}
 	e.acct = paper.Fresh(0)
-	migrated := false
+	migrated, synced := false, false
 	if raw := st.Get("paper"); len(raw) > 0 && string(raw) != "null" {
 		var a paper.Account
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -149,6 +149,9 @@ func NewWith(st *state.Store, o Options) *Engine {
 		} else {
 			e.acct = &a
 			migrated = migrate(&a, raw, o.Terms)
+			// Exits saved before they followed the position's size cover all of it before any bar is
+			// checked: a stop for part of the position would leave the rest open when it fills.
+			synced = a.SyncAllBrackets()
 		}
 	}
 	e.acct.Market = o.Terms
@@ -159,8 +162,9 @@ func NewWith(st *state.Store, o Options) *Engine {
 	if e.bad == nil {
 		since := checkedTo(e.acct)
 		e.resync(func(s *sub) { s.missed = since })
-		if migrated {
-			// An account from before currencies: written at once in its new form, its money unchanged. It is
+		if migrated || synced {
+			// An account from before currencies, or with exits made the position's size: written at once in
+			// its new form, its money unchanged. It is
 			// written after the subscriptions are made, so that its checkedTo stays the time since which the
 			// bars are still to be checked, and a stop the price went through while the app was closed fills.
 			if work := e.acct.Clone(); e.write(work) == nil {

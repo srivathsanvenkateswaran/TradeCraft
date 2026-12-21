@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"encoding/json"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -210,3 +211,29 @@ func TestALaterBracketedEntryGivesThePositionItsLevels(t *testing.T) {
 }
 
 func closeTo(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+
+// An account saved before exits followed the position (should-fix 1 of the review of 2026-12-21): long 1.5
+// with a 0.5 stop and target that cancel each other. Read and synced, they cover all 1.5, so the stop leaves
+// nothing open; without the sync it filled 0.5, the other went with it, and 1 was left without an exit.
+func TestASavedHalfCoveredPositionIsCoveredWhenRead(t *testing.T) {
+	saved := `{"balance":100000,"positions":{"BINANCE:BTCUSDT":{"qty":1.5,"avg":46000}},"orders":[
+		{"id":"o2s","symbol":"BINANCE:BTCUSDT","side":"sell","type":"stop","price":45500,"qty":0.5,"bracket":true,"oco":"ocoo2","note":"stop loss","placed":2},
+		{"id":"o2t","symbol":"BINANCE:BTCUSDT","side":"sell","type":"limit","price":46500,"qty":0.5,"bracket":true,"oco":"ocoo2","note":"take profit","placed":2}],"history":[]}`
+	var a Account
+	if err := json.Unmarshal([]byte(saved), &a); err != nil {
+		t.Fatal(err)
+	}
+	if !a.SyncAllBrackets() {
+		t.Fatal("the sync changed nothing")
+	}
+	if tp, sl, ntp, nsl := exitsOf(&a, btc); ntp != 1 || nsl != 1 || tp != 1.5 || sl != 1.5 {
+		t.Fatalf("exits TP %v (%d) SL %v (%d)", tp, ntp, sl, nsl)
+	}
+	if a.SyncAllBrackets() {
+		t.Error("a second sync changed something")
+	}
+	a.OnPrice(btc, 45400, 3, live)
+	if q := a.Positions[btc].Qty; q != 0 || len(a.Orders) != 0 {
+		t.Errorf("after the stop: %v held, orders %+v", q, a.Orders)
+	}
+}

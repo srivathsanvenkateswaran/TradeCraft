@@ -1,5 +1,11 @@
 package paper
 
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+)
+
 // bracketsOf is the stop loss and take profit orders that o asks for, as today's browser makes them: on the
 // other side, for o's quantity, marked bracket. Their ids are the suffix to put after o's. A take profit
 // must be on the side of entry that gains and a stop loss on the side that loses.
@@ -100,4 +106,28 @@ func (a *Account) SyncBrackets(symbol string) {
 	}
 	clear(a.Orders[len(kept):])
 	a.Orders = kept
+}
+
+// SyncAllBrackets is SyncBrackets for every symbol with a position or exits, for an account as it was
+// read: one saved before exits followed the position's size (a 0.5 stop on a 1.5 long, dogfood 2026-12-21)
+// is covered at once, not only at its next fill, which would be the stop's for 0.5. It says whether any
+// order changed.
+func (a *Account) SyncAllBrackets() bool {
+	before, err := json.Marshal(a.Orders)
+	syms := map[string]bool{}
+	for sym, p := range a.Positions {
+		if p.Qty != 0 {
+			syms[sym] = true
+		}
+	}
+	for i := range a.Orders {
+		if o := &a.Orders[i]; known(o) && isExit(o) {
+			syms[o.Symbol] = true
+		}
+	}
+	for _, sym := range slices.Sorted(maps.Keys(syms)) {
+		a.SyncBrackets(sym)
+	}
+	after, err2 := json.Marshal(a.Orders)
+	return err != nil || err2 != nil || string(before) != string(after)
 }
