@@ -27,16 +27,23 @@ type Quote struct {
 	// source rounds to 2 decimals (Nasdaq's "1.26%"), the amount is off by up to 0.005 % of the price.
 	PrevClose float64
 	Volume    float64
-	Status    json.RawMessage // Nasdaq's market status, when it sent one
-	Error     string
+	// ExtPrice is the last trade outside the regular session, when the market is in its pre- or post-market
+	// hours or closed after them (afterhours.go), 0 otherwise; Price and ChangePct are then the regular
+	// session's close and change. ExtChangePct is the trade's change from that close, and Session "pre" or
+	// "post", which hours it is of.
+	ExtPrice     float64
+	ExtChangePct float64
+	Session      string
+	Status       json.RawMessage // Nasdaq's market status, when it sent one
+	Error        string
 	// Fresh is how current the price is, as the source that served it declares: the watchlist's data-mode
 	// letter. Zero when nothing said so (the offline fixture, an imported file).
 	Fresh series.Freshness
 }
 
-// MarshalJSON writes {price, changePct, volume[, prevClose][, status][, fresh]} or {error}. The first three
-// are the Node app's; prevClose is left out without one, and fresh when it says nothing, so an answer nobody
-// marked reads as it did before.
+// MarshalJSON writes {price, changePct, volume[, prevClose][, extPrice, extChangePct, session][, status][, fresh]}
+// or {error}. The first three are the Node app's; prevClose is left out without one, the extended-hours trade
+// without one, and fresh when it says nothing, so an answer nobody marked reads as it did before.
 func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Error != "" {
 		return json.Marshal(map[string]string{"error": q.Error})
@@ -51,6 +58,15 @@ func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.PrevClose > 0 && !math.IsInf(q.PrevClose, 0) {
 		b.WriteString(`,"prevClose":`)
 		b.Write(jsonx.Num(q.PrevClose))
+	}
+	if q.ExtPrice > 0 && !math.IsInf(q.ExtPrice, 0) {
+		b.WriteString(`,"extPrice":`)
+		b.Write(jsonx.Num(q.ExtPrice))
+		b.WriteString(`,"extChangePct":`)
+		b.Write(jsonx.Num(q.ExtChangePct))
+		s, _ := json.Marshal(q.Session)
+		b.WriteString(`,"session":`)
+		b.Write(s)
 	}
 	if q.Status != nil {
 		b.WriteString(`,"status":`)
@@ -229,7 +245,7 @@ func nasdaqQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote) 
 	for i, r := range us {
 		tickers[i] = r.Ticker
 	}
-	if live, err := nasdaqLiveQuotes(ctx, tickers, ""); err == nil {
+	if live, err := nasdaqQuotesOf(ctx, tickers, "", true); err == nil {
 		for _, r := range us {
 			if q, ok := live[r.Ticker]; ok {
 				out[r.ID] = q
