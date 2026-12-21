@@ -127,7 +127,7 @@ Earlier versions looked only at the folder you started them from. A copied binar
 |---|---|
 | 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
 | Spreads and ratios | Type `BTCUSDT/ETHUSDT`, `AAPL - MSFT` or `SPY*2` to chart one symbol against another |
-| Any timeframe | 1m to 1M plus custom ones like 7m, 2h, 3D, 2W. 1-second bars on Binance crypto |
+| Any timeframe | 1m to 1M plus custom ones like 7m, 2h, 3D, 2W. 1-second bars on Binance crypto. A US or NSE stock's 45m, 2h, 3h and 4h bars count from the session's open (09:30 New York, 09:15 Mumbai), as on TradingView |
 | Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with symbol, interval, crosshair, time and date range sync and sync tags |
 | 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
 | Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) on the bar that closes it, without look-ahead |

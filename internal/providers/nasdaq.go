@@ -187,7 +187,7 @@ func nasdaqCandlesOlder(ctx context.Context, ticker, tf string, limit int, older
 			t := int64(math.Floor(float64(nyWallToUtc(int64(p.X)))/1000/60)) * 60
 			minute[i] = series.Candle{Time: t, Open: p.Y, High: p.Y, Low: p.Y, Close: p.Y}
 		}
-		return last(series.Resample(dedupe(minute), series.MustParseTf(tf)), limit), nil
+		return last(series.ResampleAt(dedupe(minute), series.MustParseTf(tf), anchorOf(ctx)), limit), nil
 	}
 	now := time.Now()
 	from := now.Add(-3653 * 24 * time.Hour) // Nasdaq serves up to ~10 years

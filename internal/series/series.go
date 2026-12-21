@@ -96,12 +96,31 @@ func BucketStart(t int64, tf TF) int64 {
 	return floorDiv(t, size) * size
 }
 
+// Anchor is where the day's buckets of an intraday timeframe begin: for a bar at UTC second t, the UTC second of
+// the session open that t's trading day counts from, and false when t has none (the epoch's grid then).
+type Anchor func(t int64) (int64, bool)
+
+// BucketStartAt is BucketStart with an intraday tf's buckets counted from the session open a gives, as
+// TradingView does for a stock: a 2h chart of a US stock has bars at 9:30, 11:30 and 13:30 New York, not on the
+// hour. A bar before the open is in the buckets that run back from it.
+func BucketStartAt(t int64, tf TF, a Anchor) int64 {
+	if a != nil && tf.Seconds < 86400 && tf.Unit != "W" && tf.Unit != "M" {
+		if open, ok := a(t); ok {
+			return open + floorDiv(t-open, tf.Seconds)*tf.Seconds
+		}
+	}
+	return BucketStart(t, tf)
+}
+
 // Resample merges ascending bars into a larger timeframe.
-func Resample(bars []Candle, tf TF) []Candle {
+func Resample(bars []Candle, tf TF) []Candle { return ResampleAt(bars, tf, nil) }
+
+// ResampleAt is Resample with the buckets of an intraday tf anchored by a (BucketStartAt).
+func ResampleAt(bars []Candle, tf TF, a Anchor) []Candle {
 	out := make([]Candle, 0, len(bars)/2+1)
 	cur := -1
 	for _, b := range bars {
-		start := BucketStart(b.Time, tf)
+		start := BucketStartAt(b.Time, tf, a)
 		if cur < 0 || out[cur].Time != start {
 			out = append(out, Candle{Time: start, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume})
 			cur = len(out) - 1
@@ -124,7 +143,10 @@ func Resample(bars []Candle, tf TF) []Candle {
 // base, may have prices from. Bars that open on the hour fit a larger bucket; a US stock's 1h bars open at half
 // past, so the 4h bar of 12:00 UTC has the one of 15:30 and its prices up to 16:30: 1800. The newest
 // bar isn't asked when none before it opens as far into base: a source may stamp it at its last trade, 15:42.
-func Late(bars []Candle, base, tf TF) int64 {
+func Late(bars []Candle, base, tf TF) int64 { return LateAt(bars, base, tf, nil) }
+
+// LateAt is Late for bars that ResampleAt built with a.
+func LateAt(bars []Candle, base, tf TF, a Anchor) int64 {
 	if base.Seconds >= 86400 || base.Seconds >= tf.Seconds {
 		return 0
 	}
@@ -137,7 +159,7 @@ func Late(bars []Candle, base, tf TF) int64 {
 	}
 	for _, b := range bars {
 		// The last moment of the bar is in the next bucket when the bar goes past the end of its own.
-		if next := BucketStart(b.Time+base.Seconds-1, tf); next > BucketStart(b.Time, tf) {
+		if next := BucketStartAt(b.Time+base.Seconds-1, tf, a); next > BucketStartAt(b.Time, tf, a) {
 			late = max(late, b.Time+base.Seconds-next)
 		}
 	}

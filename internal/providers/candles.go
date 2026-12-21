@@ -83,9 +83,12 @@ func markLimited(ctx context.Context) {
 // finishFor is finishTf for ctx's request, and notes how late the bars it builds are.
 func finishFor(ctx context.Context, out []series.Candle, base, tf string, limit int) []series.Candle {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok && base != tf {
-		d.late = series.Late(out, series.MustParseTf(base), series.MustParseTf(tf))
+		d.late = series.LateAt(out, series.MustParseTf(base), series.MustParseTf(tf), anchorOf(ctx))
 	}
-	return finishTf(out, base, tf, limit)
+	if base == tf {
+		return last(out, limit)
+	}
+	return last(series.ResampleAt(out, series.MustParseTf(tf), anchorOf(ctx)), limit)
 }
 
 type chainResult struct {
@@ -395,6 +398,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 // end time for the bars that opened before it, and is ErrNoHistory when there are none.
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
 	ctx = context.WithValue(ctx, extKey{}, extendedFor(ctx, s, tf))
+	ctx = context.WithValue(ctx, anchorKey{}, anchorFor(s.ID, tf))
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
