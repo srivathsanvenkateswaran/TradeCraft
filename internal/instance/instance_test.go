@@ -76,6 +76,17 @@ func TestDirID(t *testing.T) {
 	}
 }
 
+// A server with the page's program is opened at /app; one without it, and a record from before App (an earlier
+// version, or one from before the lock), at its base, where / is the classic page.
+func TestAppURL(t *testing.T) {
+	if got := (Info{URL: "http://127.0.0.1:3991", App: true}).AppURL(); got != "http://localhost:3991/app" {
+		t.Errorf("with the page: %q", got)
+	}
+	if got := (Info{URL: "http://127.0.0.1:3991"}).AppURL(); got != "http://localhost:3991" {
+		t.Errorf("without: %q", got)
+	}
+}
+
 func TestPageURL(t *testing.T) {
 	for url, want := range map[string]string{
 		"http://127.0.0.1:3991":    "http://localhost:3991",

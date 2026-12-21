@@ -92,7 +92,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch name := r.URL.Path; {
-	case name == "/app" || name == "/app/" || chartPage(name) || pagePath(name):
+	case IsPage(name):
 		h.file(w, r, "index.html", "text/html; charset=utf-8")
 	case name == "/app/app.wasm":
 		h.program(w, r)
@@ -101,6 +101,22 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		notFound(w)
 	}
+}
+
+// Built is whether files has the compiled program, app.wasm.gz: a server built without go generate has only
+// index.html and boot.js, and its /app says how to build the rest.
+func Built(files fs.FS) bool {
+	if files == nil {
+		return false
+	}
+	_, err := fs.Stat(files, "app.wasm.gz")
+	return err == nil
+}
+
+// IsPage is whether path is an address of the page itself: /app, a layout's /app/chart/<id>/ or another page's
+// address under /app. The server sends / and those addresses without /app (TradingView's own paths) here.
+func IsPage(path string) bool {
+	return path == "/app" || path == "/app/" || chartPage(path) || pagePath(path)
 }
 
 // chartPage is whether path is a layout's page, /app/chart/<id>/ with or without its last slash (decision 24):

@@ -17,6 +17,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/indicators"
@@ -25,6 +26,7 @@ import (
 	"tradecraft/internal/market"
 	"tradecraft/internal/sessions"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // The Create alert dialog, in tradingview.com's layout of 2026-12-17 (measurements 49.5 and 49.11, read signed
@@ -150,6 +152,11 @@ type alertSource struct {
 	Kind       string
 	Side       json.RawMessage // nil for "value"
 	Indicators json.RawMessage // a study's entry of the alert's indicators object
+	// Last is a study output's value on the chart's newest bar, when it has one: what the value box takes
+	// when the output becomes the condition's left side.
+	Last      float64
+	HasLast   bool
+	Precision int // decimals the chart's legend gives the value; 0 is the price's
 }
 
 // condForm is one condition's controls.
@@ -181,9 +188,10 @@ type alertDialog struct {
 	symbol    string
 	watchlist string
 	tf        string
-	dec       int    // the decimals a price is written with
-	match     string // "any" on an alert that has it
-	listForm  bool   // the alert has a conditions list, as one with several conditions has
+	dec       int     // the decimals a price is written with
+	price     float64 // the symbol's price the dialog opened with, the value box's for the price on the left
+	match     string  // "any" on an alert that has it
+	listForm  bool    // the alert has a conditions list, as one with several conditions has
 	earnings  bool
 	metrics   []alertSource // the valuation figures, once the market answered for a stock
 
@@ -359,13 +367,14 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 			name = indicators.ShortName(def)
 		}
 		// Listed in the order and by the names the chart shows (indicators.Shown); each side goes by its key.
-		for _, out := range indicators.Shown(def).Outputs {
+		for k, out := range indicators.Shown(def).Outputs {
 			side, inds := studyOperand(ind, out.Key)
 			n := name
 			if len(def.Outputs) > 1 {
 				n += ": " + cmpOr(out.Label, out.Key)
 			}
-			studies = append(studies, alertSource{Name: n, Kind: "study", Side: side, Indicators: inds})
+			last, prec, has := studyLast(sl.chart, *ind.UID, out, k)
+			studies = append(studies, alertSource{Name: n, Kind: "study", Side: side, Indicators: inds, Last: last, HasLast: has, Precision: prec})
 		}
 	}
 	for _, sym := range sl.shown.Compares {
@@ -393,6 +402,39 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 		lines = append(lines, alertSource{Name: name, Kind: "drawing", Side: sd.Right})
 	}
 	return studies, compares, lines
+}
+
+// studyLast is the value on the chart's newest bar of the output out (the k-th shown) of the study with the
+// uid, and the decimals the legend gives it: its series by the output's name, or by its place when the names
+// differ. A series can run past the last bar (an output shifted forward), so it is read at the newest bar and
+// only looks back from there for a value.
+func studyLast(c *chart.Chart, uid string, out ta.Output, k int) (v float64, precision int, ok bool) {
+	bars := 0
+	if d := c.Data(); d != nil {
+		bars = len(d.Bars)
+	}
+	for _, st := range c.Studies() {
+		if st.ID != uid {
+			continue
+		}
+		at := slices.IndexFunc(st.Series, func(sr chart.Series) bool { return sr.Label != "" && sr.Label == cmpOr(out.Label, out.Key) })
+		if at < 0 {
+			at = k
+		}
+		if at >= len(st.Series) {
+			return 0, 0, false
+		}
+		vs := st.Series[at].Values
+		if bars > 0 && bars < len(vs) {
+			vs = vs[:bars]
+		}
+		for i := len(vs) - 1; i >= 0; i-- {
+			if v := vs[i]; !math.IsNaN(v) && !math.IsInf(v, 0) {
+				return v, st.Precision, true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 func cmpOr(a, b string) string {
@@ -479,7 +521,32 @@ func (d *alertDialog) newCond(s *Shell, left json.RawMessage, opID string, right
 // setLeft, setOp and setRight are a pick in the condition's selects.
 func (d *alertDialog) setLeft(i, k int) {
 	d.conds[i].left.Value = k
+	d.leftPicked(i)
 	d.sidesChanged()
+}
+
+// leftPicked gives condition i's value box what a number beside the new left side is: the symbol's price
+// for its price, an indicator's current value for an indicator, and nothing for a side whose scale isn't
+// known here, so that the alert is refused until a number is typed rather than saved with a price that
+// can never be reached (an RSI crossing 45,992).
+func (d *alertDialog) leftPicked(i int) {
+	c := &d.conds[i]
+	if op := c.ops[min(c.op.Value, len(c.ops)-1)].ID; c.rights[c.right.Value].Kind != "value" || channelOp(op) || movingOp(op) {
+		return
+	}
+	text := ""
+	switch left := c.lefts[c.left.Value]; {
+	case left.Kind == "price" && d.price != 0:
+		text = fmtNum(d.price, d.dec)
+	case left.Kind == "study" && left.HasLast:
+		dec := left.Precision
+		if dec == 0 {
+			dec = max(d.dec, 2)
+		}
+		text = fmtNum(left.Last, dec)
+	}
+	c.value.SetText(text)
+	c.value.Invalid = false
 }
 
 func (d *alertDialog) setOp(i int, id string) {
@@ -718,6 +785,22 @@ func (s *Shell) alertZone() *time.Location {
 	return time.Local
 }
 
+// alertPrice is the price the dialog's value box takes when the left side is the dialog's symbol's price. A
+// seed that is a price alert gives the level it was made at (a click on the chart, the last price); any other
+// seed's Price is its own side's (a compare symbol's), so the symbol's is the chart's last close, or the
+// watchlist's last price, and 0, an empty box, when neither is known.
+func (s *Shell) alertPrice(d *alertDialog, seed alertSeed) float64 {
+	if sd := string(compactJSON(seed.Left)); sd == `"close"` && seed.Price != 0 {
+		return seed.Price
+	}
+	if d.slot != nil && s.hasSlot(d.slot) {
+		if p := s.lastCloseOf(d.slot); p != 0 {
+			return p
+		}
+	}
+	return s.prices[d.symbol]
+}
+
 // openAlertDialog opens the dialog filled in from seed, for the chart the shell works on; a seed with a
 // watchlist has no chart. It writes nothing.
 func (s *Shell) openAlertDialog(seed alertSeed) {
@@ -736,6 +819,7 @@ func (s *Shell) openAlertDialog(seed alertSeed) {
 	default:
 		d.dec = decimalsOf(seed.Price)
 	}
+	d.price = s.alertPrice(d, seed)
 	d.earnings = seed.Earnings != "" && d.watchlist == ""
 	d.conds = []condForm{d.newCond(s, seed.Left, cmpOr(seed.Op, seedOp), seed.Right, nil, 0, seed.Price)}
 	if d.earnings {
@@ -779,6 +863,7 @@ func (s *Shell) editAlert(id string) {
 			break
 		}
 	}
+	d.price = s.alertPrice(d, alertSeed{})
 	var rawConds []json.RawMessage
 	json.Unmarshal(d.was.vals["conditions"], &rawConds)
 	d.listForm = len(rawConds) > 0
@@ -1500,7 +1585,11 @@ func (s *Shell) alertDialogEvents(gtx layout.Context) bool {
 		}
 	} else {
 		c := &d.conds[d.cur]
-		if c.left.Changed(gtx) || c.op.Changed(gtx) || c.right.Changed(gtx) {
+		left := c.left.Changed(gtx)
+		if left {
+			d.leftPicked(d.cur)
+		}
+		if op, right := c.op.Changed(gtx), c.right.Changed(gtx); left || op || right {
 			d.sidesChanged()
 		}
 		c.period.Changed(gtx)

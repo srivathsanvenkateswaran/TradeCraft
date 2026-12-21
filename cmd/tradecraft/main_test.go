@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"tradecraft/internal/instance"
+	"tradecraft/internal/webapp"
 )
 
 // With TRADECRAFT_TEST_MAIN=1 the test binary is the server, which prints what it would open.
@@ -50,7 +52,16 @@ func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)`)
+var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)(/app)?(?:\s|$)`)
+
+// pagePath is what the server adds to its address for a person: /app when this test binary has the page's
+// program (go generate ran), else nothing, as / is then the classic page.
+func pagePath() string {
+	if webapp.Built(webapp.Files()) {
+		return "/app"
+	}
+	return ""
+}
 
 // start runs the server on dir and returns once it has printed its address.
 func start(t *testing.T, dir string) (cmd *exec.Cmd, port string) {
@@ -78,6 +89,10 @@ func launch(t *testing.T, cmd *exec.Cmd) (port string, rest <-chan string) {
 	defer hung.Stop()
 	for sc := bufio.NewScanner(out); sc.Scan(); {
 		if m := openLine.FindStringSubmatch(sc.Text()); m != nil {
+			// -dev reads the page from its checkout's dist, which the test's checkout hasn't built.
+			if !slices.Contains(cmd.Args, "-dev") && m[2] != pagePath() {
+				t.Errorf("the server printed %q, and the page's program is built: %v", sc.Text(), pagePath() != "")
+			}
 			lines := make(chan string, 100) // more than it prints
 			go func() {
 				defer close(lines)
@@ -201,7 +216,7 @@ func TestSecondInterruptEndsAStop(t *testing.T) {
 func TestOpenShowsTheRunningServer(t *testing.T) {
 	dir := t.TempDir()
 	port, rest := launch(t, command(t, dir, "-open"))
-	browser := "browser: http://localhost:" + port
+	browser := "browser: http://localhost:" + port + pagePath()
 	opened := ""
 	for opened == "" {
 		select {
@@ -326,7 +341,8 @@ func TestDevNextToTheDataFolder(t *testing.T) {
 	}
 	cmd.Env = append(cmd.Env, "TRADECRAFT_ROOT=")
 	port, _ := launch(t, cmd)
-	res, err := http.Get("http://127.0.0.1:" + port + "/")
+	// The classic page, which / no longer is.
+	res, err := http.Get("http://127.0.0.1:" + port + "/classic")
 	if err != nil {
 		t.Fatal(err)
 	}

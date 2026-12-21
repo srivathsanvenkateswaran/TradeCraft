@@ -26,7 +26,10 @@ const (
 	BelowRight                  // under its anchor, their right edges in line; above it when there is no room below
 	RightOf                     // to the right of its anchor, their tops in line; to its left when there is no room
 	Above                       // over its anchor, their left edges in line; below it when there is no room above
-	Centered                    // in the middle of the window: a dialog
+	// LeftOf is to the left of its anchor, level with it; to its right when there is no room: for a tip that
+	// must stay in its anchor's row, clear of what is above it.
+	LeftOf
+	Centered // in the middle of the window: a dialog
 	// AtPoint has its top left corner on its anchor's, and moves up and left to fit the window: a right-click
 	// menu at the pointer (30.12).
 	AtPoint
@@ -515,6 +518,11 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 		at = image.Pt(anchor.Max.X+gap, anchor.Min.Y)
 		if left := anchor.Min.X - gap - size.X; !fitsX(at.X) && fitsX(left) {
 			at.X = left
+		}
+	case LeftOf:
+		at = image.Pt(anchor.Min.X-gap-size.X, anchor.Min.Y)
+		if right := anchor.Max.X + gap; !fitsX(at.X) && fitsX(right) {
+			at.X = right
 		}
 	case AtPoint:
 		at = anchor.Min

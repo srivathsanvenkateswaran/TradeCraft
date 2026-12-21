@@ -215,7 +215,7 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 	// In the middle of what it is for, along the side it is on.
 	hangs := t.hangs
 	switch side {
-	case RightOf:
+	case RightOf, LeftOf:
 		hangs.Min.Y = (t.hangs.Min.Y + t.hangs.Max.Y - size.Y) / 2
 	case Above:
 		hangs.Min.X = (t.hangs.Min.X + t.hangs.Max.X - size.X) / 2
