@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"image"
+	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,10 +90,13 @@ type tradingState struct {
 	quoting  bool
 	// books is the bid and ask of the positions' and the ticket's symbols where a source quotes them,
 	// asked for as quotes is; booksAt and booking as quotesAt and quoting.
-	books    map[string]paper.Price
-	booksAt  time.Time
-	booking  bool
-	booksGot time.Time // when the last answer came: books older than pmBooksLast are left unused
+	books   map[string]paper.Price
+	booksAt time.Time
+	booking bool
+	bookAt  map[string]time.Time // when each book came: one older than pmBooksLast is left unused
+	// bookDrop is when the legend's buttons alone ask for books and the first one they show goes stale: a
+	// frame comes then to drop it for the last price, without asking again (on the Config's clock).
+	bookDrop time.Time
 
 	panel  tradingPanel
 	ticket orderTicket
@@ -359,7 +364,7 @@ func (s *Shell) pmQuote(symbol string) (paper.Price, bool) {
 	// A book is used while it is fresh, and while it is near the last price: one from before a fast move,
 	// or of another market than the chart's, would value the position at a price that is gone.
 	st := s.tradingOf()
-	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.booksGot) < pmBooksLast &&
+	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.bookAt[symbol]) < pmBooksLast &&
 		(!ok || math.Abs((b.Bid+b.Ask)/2-last) <= pmBookNear*last) {
 		px.Bid, px.Ask = b.Bid, b.Ask
 		if !ok {
@@ -584,6 +589,41 @@ func (s *Shell) symbolDecimals(symbol string, px float64) int {
 	return 6
 }
 
+// symbolTick is the least step of symbol's prices: its contract's tick where one is known and its decimals
+// can write it (0.25 for ES), else the last decimal its chart writes prices with.
+func (s *Shell) symbolTick(symbol string, px float64) float64 {
+	step := math.Pow(10, -float64(s.symbolDecimals(symbol, px)))
+	if t := paper.TickOf(symbol); t > 0 {
+		if n := t / step; math.Abs(n-math.Round(n)) < 1e-9 {
+			return t
+		}
+	}
+	return step
+}
+
+// onTick is px at the nearest of tick's steps, as an order is priced, a half step up (away from 0), as
+// TradingView rounds 45800.125 to 45800.13. It counts in the decimals px and tick are written with, not in
+// their binary forms, in which 1.005 is a little under 1.005 and would go down to 1.00.
+func onTick(px, tick float64) float64 {
+	if !(tick > 0) || math.IsNaN(px) || math.IsInf(px, 0) {
+		return px
+	}
+	p, okP := new(big.Rat).SetString(strconv.FormatFloat(px, 'g', -1, 64))
+	t, okT := new(big.Rat).SetString(strconv.FormatFloat(tick, 'g', -1, 64))
+	if !okP || !okT {
+		return px
+	}
+	q := new(big.Rat).Quo(new(big.Rat).Abs(p), t)
+	q.Add(q, big.NewRat(1, 2))
+	n := new(big.Int).Quo(q.Num(), q.Denom()) // the floor of a positive number
+	r := new(big.Rat).Mul(new(big.Rat).SetInt(n), t)
+	if p.Sign() < 0 {
+		r.Neg(r)
+	}
+	v, _ := r.Float64()
+	return v
+}
+
 // priceText is a price of symbol in its decimals, as a field takes it.
 func (s *Shell) priceText(symbol string, px float64) string {
 	return fmtNum(px, s.symbolDecimals(symbol, px))
@@ -732,20 +772,62 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 	})
 }
 
-// pmBooks asks for the bid and ask of the live positions' symbols and of the open ticket's, where the
-// binary's Data quotes spreads (Spreads), while the Trading panel or the ticket shows and the tab isn't
-// hidden: TradingView fills a buy at the ask and a sell at the bid, and values a long at the bid and a short
-// at the ask (measurements 50.1). A symbol that no source quotes has none, and its last price is used.
+// pmBookDrop keeps a stale book off the legend's buttons on a chart that draws no frames: while they alone
+// ask, one frame is asked for when the first book they show grows old, and in it nothing is asked again,
+// so a quiet page draws that one frame and no more. It is whether this is that frame.
+func (s *Shell) pmBookDrop(gtx layout.Context, syms []string, money bool) bool {
+	st := s.tradingOf()
+	now := s.cfg.Now()
+	if money {
+		st.bookDrop = time.Time{}
+		return false
+	}
+	if !st.bookDrop.IsZero() && !now.Before(st.bookDrop) {
+		st.bookDrop = time.Time{}
+		return true
+	}
+	var drop time.Time
+	for _, sym := range syms {
+		if t, ok := st.bookAt[sym]; ok {
+			if at := t.Add(pmBooksLast); at.After(now) && (drop.IsZero() || at.Before(drop)) {
+				drop = at
+			}
+		}
+	}
+	if st.bookDrop = drop; !drop.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(drop.Sub(now))})
+	}
+	return false
+}
+
+// pmBooks asks for the bid and ask of the live positions' symbols, of the open ticket's and of the charts
+// that show Buy and Sell, where the binary's Data quotes spreads (Spreads), while the Trading panel, the
+// ticket or the buttons show and the tab isn't hidden: TradingView fills a buy at the ask and a sell at the
+// bid, values a long at the bid and a short at the ask (measurements 50.1), and its buttons always say the
+// bid and the ask. A symbol that no source quotes has none, and its last price is used.
 func (s *Shell) pmBooks(gtx layout.Context) {
 	st := s.tradingOf()
 	sp, ok := s.cfg.Data.(Spreads)
-	if !ok || s.Hidden() || !(s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay) {
+	if !ok || s.Hidden() {
 		return
 	}
 	var syms []string
-	for sym, p := range st.acct.Positions {
-		if p.Qty != 0 {
-			syms = append(syms, sym)
+	// Money counts on the books while the panel or the ticket shows: they are asked for on time. The legend's
+	// buttons alone take them when a frame comes anyway, as a live chart's price draws one, and their answer
+	// wakes the window only when it changes what the buttons say; an idle page draws nothing for them.
+	money := s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay
+	if s.tradingSettings().buySell {
+		for _, sl := range s.slots {
+			if _, replay := s.slotAccount(sl); !replay && sl.shown.Symbol != "" {
+				syms = append(syms, sl.shown.Symbol)
+			}
+		}
+	}
+	if money {
+		for sym, p := range st.acct.Positions {
+			if p.Qty != 0 {
+				syms = append(syms, sym)
+			}
 		}
 	}
 	if st.ticket.open && !st.ticket.replay && st.ticket.symbol != "" {
@@ -756,28 +838,53 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 	}
 	slices.Sort(syms)
 	syms = slices.Compact(syms)
+	if s.pmBookDrop(gtx, syms, money) {
+		return
+	}
 	due := st.booksAt.Add(tradingQuoteEvery)
 	if st.booking || (!st.booksAt.IsZero() && gtx.Now.Before(due)) {
-		if !st.booking {
+		if !st.booking && money {
 			gtx.Execute(op.InvalidateCmd{At: due})
 		}
 		return
 	}
 	st.booking, st.booksAt = true, gtx.Now
-	s.askTrading(func(ctx context.Context) func(*Shell) {
-		got := map[string]paper.Price{}
-		for _, sym := range syms {
-			c, cancel := context.WithTimeout(ctx, loadTimeout)
-			r, err := sp.Spread(c, sym)
+	now, was := s.cfg.Now, maps.Clone(st.books)
+	// A book that the buttons had and that has gone stale meanwhile is shown again when it comes, unchanged.
+	stale := false
+	for _, sym := range syms {
+		if t, ok := st.bookAt[sym]; ok && now().Sub(t) >= pmBooksLast {
+			stale = true
+		}
+	}
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) {
+		// Each book is stamped when it came, so one that a slow request kept waiting isn't counted fresh
+		// for as long as the last one. A Data that reads several at once (ManySpreads) is asked once.
+		got, at := map[string]paper.Price{}, map[string]time.Time{}
+		if many, ok := sp.(ManySpreads); ok && len(syms) > 1 {
+			c, cancel := context.WithTimeout(ctx, pmBooksLast)
+			answers, err := many.SpreadsOf(c, syms)
 			cancel()
-			if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && q.Quoted() {
-				got[sym] = q
+			came := now()
+			for sym, r := range answers {
+				if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && r.Err == "" && q.Quoted() {
+					got[sym], at[sym] = q, came
+				}
+			}
+		} else {
+			for _, sym := range syms {
+				c, cancel := context.WithTimeout(ctx, pmBooksLast)
+				r, err := sp.Spread(c, sym)
+				cancel()
+				if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && q.Quoted() {
+					got[sym], at[sym] = q, now()
+				}
 			}
 		}
 		return func(s *Shell) {
 			st := s.tradingOf()
 			st.booking = false
-			st.books, st.booksGot = got, s.cfg.Now()
-		}
+			st.books, st.bookAt = got, at
+		}, money || stale || !maps.Equal(got, was)
 	})
 }

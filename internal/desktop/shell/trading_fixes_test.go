@@ -423,3 +423,21 @@ func TestAnAccountWithoutARevisionDoesntReplaceOneWith(t *testing.T) {
 		t.Errorf("an account without a revision replaced one of revision 3: cash %v", c)
 	}
 }
+
+// The pinned buttons' cover starts at the left edge of the column it would cut, so a cell beside them shows
+// whole or not at all: in the dogfood run of 2026-12-21 the Positions row read "36" of a trade value of
+// 36,799.77, "45," of 45,990.00 and "2026-12-2" of a placing time.
+func TestThePinnedButtonsCoverWholeColumns(t *testing.T) {
+	edges := []int{0, 100, 230, 360, 456} // three columns, then the buttons' column from 360
+	for _, c := range []struct{ x, want int }{
+		{300, 230}, // inside the third column: from its start
+		{230, 230}, // at its start
+		{120, 100}, // inside the second
+		{380, 380}, // in the buttons' own column
+		{-5, -5},   // left of the table
+	} {
+		if got := tkPinCover(edges, c.x); got != c.want {
+			t.Errorf("a cover from %d starts at %d, want %d", c.x, got, c.want)
+		}
+	}
+}

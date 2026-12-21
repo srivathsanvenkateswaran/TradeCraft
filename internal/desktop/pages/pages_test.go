@@ -2,6 +2,7 @@ package pages
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,5 +141,33 @@ func TestTheMissingViewNamesTheKey(t *testing.T) {
 	}
 	if _, ok := w.Find(backAt(m.Until)); !ok {
 		t.Errorf("the view doesn't say %q", backAt(m.Until))
+	}
+}
+
+// The link's words show whole where the panel has room for them: the dogfood run of 2026-12-21 read "Add a key
+// for Finnhub in Sett…", cut at the sentences' 260.
+func TestTheKeyLinkIsNotCut(t *testing.T) {
+	env, host := testEnv()
+	var v MissingView
+	m := market.Missing{What: "News for US stocks", Why: "No source without a key has them.", Provider: "finnhub"}
+	for _, width := range []int{400, 280, 200} { // a panel, the details column under the watchlist, a narrow one
+		w := kittest.New(t, image.Pt(width, 300), 1, func(gtx layout.Context) {
+			v.Layout(gtx, env.Theme, m, nil)
+			host.Layout(gtx, env.Theme)
+		})
+		w.Frame()
+		label := v.link.Label
+		b, ok := w.FindButton(label)
+		if !ok || !strings.Contains(label, "Finnhub") {
+			t.Errorf("at %d wide no link names Finnhub: %q", width, label)
+			continue
+		}
+		// The button is as wide as its words need: a cut label would leave it at the room's edge, narrower.
+		var g layout.Context
+		w2 := kittest.New(t, image.Pt(10, 10), 1, func(gtx layout.Context) { g = gtx })
+		w2.Frame()
+		if !v.link.Fits(g, env.Theme, b.Dx()) || b.Max.X > width {
+			t.Errorf("at %d wide the link %q is %v, too narrow for its words", width, label, b)
+		}
 	}
 }

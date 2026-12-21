@@ -615,16 +615,20 @@ func rowActs(gtx layout.Context, th *kit.Theme, buttons []*kit.Button, acts []fu
 	return layout.Dimensions{Size: image.Pt(max(0, x-gtx.Dp(6)), h)}
 }
 
-// tkPinned draws a row's buttons, the last column's, where they can be reached whatever the table is moved
-// to: hidden px left of their place, which is the right edge of what shows, over the cells that are there.
-func tkPinned(gtx layout.Context, th *kit.Theme, hidden int, st kit.RowState, buttons layout.Widget) layout.Dimensions {
+// tkPinned draws a row's buttons, the last column of tb, where they can be reached whatever the table is
+// moved to: hidden px left of their place, which is the right edge of what shows, over the cells that are
+// there. They cover whole columns: a cell they would cut is hidden whole, so no part of a number shows beside
+// them ("36" of 36,799.77, dogfood 2026-12-21).
+func tkPinned(gtx layout.Context, th *kit.Theme, tb *kit.Table, hidden int, st kit.RowState, buttons layout.Widget) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	d := buttons(gtx)
 	drawn := m.Stop()
 	defer op.Offset(image.Pt(-hidden, 0)).Push(gtx.Ops).Pop()
 	if hidden > 0 {
 		pad := gtx.Dp(8)
-		under := image.Rect(-pad, -pad, d.Size.X+pad, d.Size.Y+pad)
+		x := tb.CellX(gtx, len(tb.Cols)-1, d.Size.X) - hidden // where the buttons are, from the table's left
+		left := tkPinCover(tb.Edges(), x-pad) - x
+		under := image.Rect(left, -pad, d.Size.X+pad, d.Size.Y+pad)
 		kit.Fill(gtx, under, 0, th.Bg)
 		if st.Hovered || st.Selected {
 			kit.Fill(gtx, under, 0, th.Hover)
@@ -632,6 +636,21 @@ func tkPinned(gtx layout.Context, th *kit.Theme, hidden int, st kit.RowState, bu
 	}
 	drawn.Add(gtx.Ops)
 	return d
+}
+
+// tkPinCover is where the cover of a table's pinned buttons starts, in px from the table's left, for a cover
+// that would start at x: at the left edge of the column x is in, so that a column is covered whole or not at
+// all. In the buttons' own column, or left of the table, it is x.
+func tkPinCover(edges []int, x int) int {
+	if len(edges) < 3 {
+		return x
+	}
+	for j := len(edges) - 3; j >= 0; j-- { // edges[len-2] starts the buttons' column
+		if edges[j] <= x && x < edges[j+1] {
+			return edges[j]
+		}
+	}
+	return x
 }
 
 // tkMoney is an amount of v's account in a table: with the currency's code for the live account, bare for
@@ -718,7 +737,7 @@ func (s *Shell) layoutPositionsTable(gtx layout.Context, t *accountTables, v acc
 			buttons = append([]*kit.Button{t.rowButton(trEditPosition+" "+ticker(sym), icons.Edit)}, buttons...)
 			acts = append([]func(){func() { v.edit(sym) }}, acts...)
 		}
-		return tkPinned(gtx, th, pin, st, func(gtx layout.Context) layout.Dimensions { return rowActs(gtx, th, buttons, acts) })
+		return tkPinned(gtx, th, &t.positions, pin, st, func(gtx layout.Context) layout.Dimensions { return rowActs(gtx, th, buttons, acts) })
 	})
 	if len(rows) == 0 {
 		s.emptyRow(gtx, "No open positions")
@@ -816,7 +835,7 @@ func (s *Shell) layoutOrdersTable(gtx layout.Context, t *accountTables, v accoun
 			}
 			return cellText(gtx, th, tkMoney(v, round8(cost.Margin), false), th.Text)
 		}
-		return tkPinned(gtx, th, pin, st, func(gtx layout.Context) layout.Dimensions {
+		return tkPinned(gtx, th, &t.orders, pin, st, func(gtx layout.Context) layout.Dimensions {
 			return rowActs(gtx, th,
 				[]*kit.Button{t.rowButton("Modify order "+o.ID, icons.Edit), t.rowButton("Cancel order "+o.ID, icons.Close)},
 				[]func(){func() { v.modify(o) }, func() { v.cancel(o.ID) }})

@@ -79,6 +79,7 @@ const (
 	wakeTick       = 5 * time.Second  // how often an open socket's feed reads the wall clock,
 	wakeGap        = 4 * wakeTick     // and the wall-clock gap between two reads that means the machine slept
 	pollBars       = 5                // the bars a poll asks for, as the browser asks
+	seedRetry      = 5 * time.Second  // a folder without days asks for them again at most this often
 )
 
 // Feed keeps one chart up to date until it is stopped.
@@ -91,6 +92,8 @@ type Feed struct {
 	// lastPoll is the bars the last poll handed out since the feed started polling, which an equal poll
 	// doesn't hand out again. Only the feed's own goroutine uses it.
 	lastPoll []series.Candle
+	// folder makes a chart of several days' bars of the stream's days (FoldsDays); nil for another chart.
+	folder *Folder
 
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -125,6 +128,9 @@ func Start(ctx context.Context, symbol, tf string, p Plan, d Deps, out func(Upda
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	f := &Feed{symbol: symbol, tf: tf, plan: p, deps: d, out: out, cancel: cancel, done: make(chan struct{})}
+	if p.Kind == Socket && FoldsDays(tf) {
+		f.folder = NewFolder(tf)
+	}
 	go func() {
 		defer close(f.done)
 		defer cancel()
@@ -196,17 +202,37 @@ func (f *Feed) run(ctx context.Context) {
 // bars from now on. It is done before the socket is read, so that the socket's bars, which are newer,
 // come after it. A poll that fails or has no bars sends nothing.
 func (f *Feed) repair(ctx context.Context) {
+	if f.folder != nil {
+		// The days of the forming bar, which the stream's days are folded with. Without them the stream's
+		// messages are left out, and stream asks for the days again.
+		f.folder = NewFolder(f.tf)
+		if days, err := f.seedDays(ctx); err == nil {
+			f.folder.Seed(days)
+		}
+	}
 	pctx, cancel := context.WithTimeout(ctx, pingWait) // the socket isn't read meanwhile
 	defer cancel()
-	get := f.deps.Repair
-	if get == nil {
-		get = f.deps.Candles
-	}
-	ch, err := get(pctx, f.symbol, f.tf, pollBars)
+	ch, err := f.repairGet()(pctx, f.symbol, f.tf, pollBars)
 	if err != nil || len(ch.Candles) == 0 {
 		return
 	}
 	f.emit(ctx, Update{Bars: ch.Candles, State: Streaming, Poll: true, Source: ch.Provider})
+}
+
+// repairGet is what a repair asks for bars with.
+func (f *Feed) repairGet() func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	if f.deps.Repair != nil {
+		return f.deps.Repair
+	}
+	return f.deps.Candles
+}
+
+// seedDays is the days a folder is seeded with, asked for within a pingWait of their own.
+func (f *Feed) seedDays(ctx context.Context) ([]series.Candle, error) {
+	sctx, cancel := context.WithTimeout(ctx, pingWait)
+	defer cancel()
+	days, err := f.repairGet()(sctx, f.symbol, "1D", SeedDays(f.tf))
+	return days.Candles, err
 }
 
 // open dials the plan's hosts in order and returns the first socket that opens, or nil.
@@ -253,6 +279,9 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 	// pinged is non-nil while a ping is out, and gets its answer. The ping runs on a goroutine of its own:
 	// the pong is read by the reader above, which must not wait for this loop meanwhile.
 	var pinged chan error
+	// seeding is non-nil while the folder's days are asked for again, and gets them (nil on a failure).
+	var seeding chan []series.Candle
+	var seedAsked time.Time
 	defer func() {
 		cancel()
 		c.Close()
@@ -260,6 +289,9 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 		}
 		if pinged != nil {
 			<-pinged
+		}
+		if seeding != nil {
+			<-seeding
 		}
 	}()
 
@@ -288,6 +320,11 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 			silence = f.deps.After(silentFor)
 		case <-pongBy:
 			return false
+		case days := <-seeding:
+			seeding = nil
+			if len(days) > 0 && !f.folder.Seeded() {
+				f.folder.Seed(days)
+			}
 		case <-tick:
 			now := f.now()
 			if now.Sub(last) > wakeGap {
@@ -302,6 +339,22 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 			// longer has a deadline (its answer is still read, and a failed ping still closes the socket).
 			silence, pongBy = f.deps.After(silentFor), nil
 			if b, ok := ParseKline(m); ok {
+				if f.folder != nil {
+					if b, ok = f.folder.Fold(b); !ok {
+						if now := f.now(); seeding == nil && !f.folder.Seeded() && now.Sub(seedAsked) >= seedRetry {
+							// The repair couldn't have the days: they are asked for again, off this loop.
+							seeding, seedAsked = make(chan []series.Candle, 1), now
+							go func(out chan<- []series.Candle) {
+								days, err := f.seedDays(rctx)
+								if err != nil {
+									days = nil
+								}
+								out <- days
+							}(seeding)
+						}
+						continue
+					}
+				}
 				f.emit(ctx, Update{Bars: []series.Candle{b}, State: Streaming})
 			}
 		}

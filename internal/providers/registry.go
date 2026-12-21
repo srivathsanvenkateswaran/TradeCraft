@@ -23,14 +23,14 @@ const (
 	Crypto     AssetClass = "crypto"      // spot pairs
 	CryptoPerp AssetClass = "crypto-perp" // perpetual futures
 	USStock    AssetClass = "us-stock"    // US stocks and ETFs
-	USIndex    AssetClass = "us-index"
-	INStock    AssetClass = "in-stock"  // NSE and BSE listings
-	Forex      AssetClass = "forex"     // currency pairs and spot metals
-	CMEFutures AssetClass = "futures"   // CME futures (Futures is the roots TradeCraft charts)
-	Economic   AssetClass = "economic"  // economic series and calendars
-	CSV        AssetClass = "csv"       // the user's own files
-	Synthetic  AssetClass = "synthetic" // Deriv's synthetic indices and its own markets
-	Global     AssetClass = "global"    // anything else Yahoo lists: world indices, non-US stocks
+	USIndex    AssetClass = "us-index"    // the world's main indices under TradingView's symbols (indices.go): SP:SPX, XETR:DAX
+	INStock    AssetClass = "in-stock"    // NSE and BSE listings
+	Forex      AssetClass = "forex"       // currency pairs and spot metals
+	CMEFutures AssetClass = "futures"     // CME futures (Futures is the roots TradeCraft charts)
+	Economic   AssetClass = "economic"    // economic series and calendars
+	CSV        AssetClass = "csv"         // the user's own files
+	Synthetic  AssetClass = "synthetic"   // Deriv's synthetic indices and its own markets
+	Global     AssetClass = "global"      // anything else Yahoo lists: world indices, non-US stocks
 )
 
 // Kind is a kind of data a provider serves.

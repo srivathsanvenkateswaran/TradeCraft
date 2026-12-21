@@ -402,3 +402,28 @@ func TestADayIsAskedForOnce(t *testing.T) {
 		t.Errorf("asked %d times for 3 days", asked)
 	}
 }
+
+// Before 2025 the table can't say when AAPL's 3D bars close, so Closes sends each bar's end: the next bar's start,
+// and for the newest a bound after its last session. The classic page never falls back to start + 3 days.
+func TestClosesOfSessionDaysBeforeTheTable(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	// 12 Jan 2024 holds 12, 16 and 17 Jan (15 Jan was Martin Luther King Day); 18 Jan holds 18, 19 and 22 Jan.
+	bars := []series.Candle{{Time: d("2024-01-12")}, {Time: d("2024-01-18")}}
+	got := Closes(bars, On{Symbol: "NASDAQ:AAPL", Tf: "3D"})
+	if len(got) != 2 || got[0] != d("2024-01-18") {
+		t.Fatalf("closes %v, want the first at 2024-01-18", got)
+	}
+	if got[1] < d("2024-01-23") {
+		t.Errorf("the newest bar closes at %s, before the end of its third session", time.Unix(got[1], 0).UTC())
+	}
+	if e := EarliestEndOf("NASDAQ:AAPL", d("2024-01-12"), "3D"); e != d("2024-01-17") {
+		t.Errorf("EarliestEndOf = %s, want 2024-01-17, every weekday counted", time.Unix(e, 0).UTC())
+	}
+	// Crypto keeps no closes.
+	if c := Closes(bars, On{Symbol: "BINANCE:BTCUSDT", Tf: "3D"}); c != nil {
+		t.Errorf("BTCUSDT closes %v, want none", c)
+	}
+}

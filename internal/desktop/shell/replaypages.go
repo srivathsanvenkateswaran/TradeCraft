@@ -8,6 +8,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 // A replay's bars (overview, "Where history comes from"). A chart replays on the bars its load brought while
@@ -180,7 +181,7 @@ func (s *Shell) noOlderBars() {
 	if !rp.stepping || !rp.start || d == nil || len(d.Bars) == 0 {
 		return
 	}
-	at := replay.End(d.Bars[0].Time, d.Tf)
+	at := ta.EarliestEndOf(d.Symbol, d.Bars[0].Time, d.Tf)
 	if at <= rp.stepAt {
 		return
 	}

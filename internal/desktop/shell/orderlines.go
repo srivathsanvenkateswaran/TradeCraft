@@ -134,7 +134,7 @@ func (s *Shell) orderLines(sl *slot) []chart.PriceLine {
 	if replay {
 		last, hasLast = s.replayPrice(sym)
 	}
-	tick := math.Pow(10, -float64(s.symbolDecimals(sym, last)))
+	tick := s.symbolTick(sym, last)
 	// Money on the live account is in its dollars, at the rate of the symbol's currency, as TradingView
 	// writes it on the line ("0.8 | +112.27 USD"); without a rate, in the symbol's currency, said so. The
 	// replay account's is the symbol's own.

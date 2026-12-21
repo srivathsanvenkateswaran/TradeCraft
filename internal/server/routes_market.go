@@ -42,7 +42,12 @@ func init() {
 			return providers.Search(r.Context(), lastQuery(r, "q")), nil
 		})
 		s.api("GET /api/spread", func(r *http.Request) (any, error) {
-			return providers.GetSpread(r.Context(), lastQuery(r, "symbol"))
+			// Several symbols at once (symbols=a,b,c) are one answer keyed by symbol, each with its error;
+			// Binance's go to the exchange as one request. Answers are shared for 2 s.
+			if list := lastQuery(r, "symbols"); list != "" {
+				return providers.GetSpreads(r.Context(), strings.Split(list, ",")), nil
+			}
+			return providers.GetSpreadShared(r.Context(), lastQuery(r, "symbol"))
 		})
 		s.api("GET /api/candles", func(r *http.Request) (any, error) {
 			ch, err := candles(r)

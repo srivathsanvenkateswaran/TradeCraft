@@ -128,6 +128,17 @@ var currencies = func() map[string]bool {
 // IsIndiaIndex is whether symbol (NSE:NIFTY, BSE:SENSEX) is an index of one of India's two exchanges.
 func IsIndiaIndex(symbol string) bool { return indiaIndices[symbol] }
 
+// IsIndex is whether symbol is an index under TradingView's symbol: one of India's, or one of the world's main
+// indices that providers' indices.go lists (SP:SPX, NASDAQ:NDX), whose test keeps the two lists the same.
+func IsIndex(symbol string) bool { return indiaIndices[symbol] || WorldIndices[symbol] }
+
+// WorldIndices are the ids of the world's main indices outside India, as tradingview.com's symbol search gives
+// them.
+var WorldIndices = map[string]bool{
+	"SP:SPX": true, "NASDAQ:NDX": true, "DJ:DJI": true, "TVC:RUT": true, "CBOE:VIX": true, "FTSE:UKX": true,
+	"XETR:DAX": true, "TVC:NI225": true, "HSI:HSI": true,
+}
+
 // indiaIndices is the indices of India's two exchanges, by the names their brokers' lists give them, without spaces.
 // They are written out because funds are named after them: NSE:NIFTYBEES is a share.
 var indiaIndices = func() map[string]bool {
