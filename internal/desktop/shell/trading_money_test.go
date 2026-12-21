@@ -169,3 +169,27 @@ func TestPmReplayCountsAsThePage(t *testing.T) {
 		t.Errorf("the short %+v, balance %v", p, a.Balance)
 	}
 }
+
+// Before USDT's rate has come (dogfood 2026-12-21) the ticket said "no USDT rate" beside Units, and its grey
+// box put the trade value in USDT over the available margin in USD. Every amount in it is in the account's
+// dollars, the value a dash until the rate comes, and a line says the ticket waits for the rate.
+func TestTheTicketWaitsForTheRateInOneCurrency(t *testing.T) {
+	ft := newTradingFake()
+	ft.acct.Market = paper.TermsOf // in dollars, BTCUSDT in USDT at 2x, with no rate for USDT yet
+	ts := tradeShell(t, btcChart+`}`, ft)
+	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
+	ts.w.Frame()
+	ts.settleTrading(t)
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	for _, tx := range ts.w.Texts() {
+		if tx.Bounds.In(tk.rect) && (tx.Text == "USDT" || strings.HasPrefix(tx.Text, "no ")) {
+			t.Errorf("the ticket says %q at %v", tx.Text, tx.Bounds)
+		}
+	}
+	for _, want := range []string{"USDT rate", tkRateWaiting, "Trade value (2x)", "USD"} {
+		if got, ok := ts.w.Find(want); !ok || !got.In(tk.rect) {
+			t.Errorf("the ticket doesn't show %q", want)
+		}
+	}
+}

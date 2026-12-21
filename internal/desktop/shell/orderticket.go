@@ -134,6 +134,9 @@ const (
 	tkLabelRisk    = "Risk/Reward"
 	tkLabelStart   = "Start creating order"
 	tkLabelNoQuote = "last" // between Sell and Buy where no source quotes a bid and an ask
+	// tkRateWaiting is the rate's line before the symbol's currency has a rate to the account's: orders
+	// that open a position wait for it (README, Paper trading).
+	tkRateWaiting = "waiting for it"
 )
 
 // orderTicket is what a shell keeps of its ticket.
@@ -1200,8 +1203,7 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	switch cur := cost.Currency; {
 	case !cost.OK && cur == paper.Unknown:
 		beside = "no rate for its currency"
-	case !cost.OK:
-		beside = "no " + cur + " rate"
+	case !cost.OK: // the rate's line under the box says the ticket waits for it
 	case cost.Value > 0:
 		beside = money(cost.Margin)
 	}
@@ -1236,11 +1238,9 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	case tk.replay:
 		rows = []boxRow{{labelValue, amount(cost.Value), ""}, {labelFee, amount(cost.Fee), ""}}
 	case !cost.OK:
-		in := cost.Currency
-		if in == paper.Unknown {
-			in = "(symbol's currency)"
-		}
-		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), in}, {pmLabelFunds, amount(cost.Available), code}}
+		// Without the rate the value has no figure in the account's money: a dash, not the symbol's figure
+		// beside dollars.
+		rows = []boxRow{{tkTradeLabel(cost.Leverage), "—", code}, {pmLabelFunds, amount(cost.Available), code}}
 	case cost.Leverage != 1:
 		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), code}, {pmLabelFunds, amount(cost.Available), code}}
 	}
@@ -1275,6 +1275,8 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 				text += " · " + paper.Age(age) + " ago"
 			}
 			notes = append(notes, [2]string{cur + " rate", text})
+		} else if !cost.OK && cur != "" && cur != paper.Unknown && cur != code {
+			notes = append(notes, [2]string{cur + " rate", tkRateWaiting})
 		}
 	}
 	for _, n := range notes {
