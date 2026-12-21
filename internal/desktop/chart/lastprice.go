@@ -12,6 +12,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/ta"
 )
 
 // tagHeight is the height of a label of the price axis in dp before it is rounded to whole device
@@ -93,7 +94,16 @@ func (c *Chart) countdown(f *frame) (string, bool) {
 	if c.replay != nil {
 		return "", false
 	}
-	return scale.Countdown(f.now, c.data.Bars[len(c.data.Bars)-1].Time, c.tf)
+	open := c.data.Bars[len(c.data.Bars)-1].Time
+	if c.tf.Unit == "D" && c.tf.N > 1 {
+		// A stock's bar of several days closes with the last session in it.
+		end := ta.EndOf(c.data.Symbol, open, c.data.Tf)
+		if at, ok := ta.CloseOf(c.data.Symbol, open, end); ok {
+			end = at
+		}
+		return scale.CountdownTo(f.now, end)
+	}
+	return scale.Countdown(f.now, open, c.tf)
 }
 
 // countdownSize is the text that a countdown is measured as. It only changes with the countdown's

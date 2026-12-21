@@ -16,6 +16,7 @@ import (
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // Bar replay, as TradingView's (overview decisions 6 to 8, H2 and H3): the header's Replay button starts
@@ -1153,7 +1154,7 @@ func (s *Shell) replayRun(raw []series.Candle, tf string, mtf indicators.MTF, wh
 	if n := len(cut); n > 0 && r.Forming == nil {
 		// The newest bar is whole, with whatever prices it has from after its interval: what had closed by the
 		// last of them shows on it, as it does on the same bar once the replay has gone on.
-		at = max(at, replay.End(cut[n-1].Time, tf)+when.ChartLate)
+		at = max(at, ta.EndOf(when.Symbol, cut[n-1].Time, tf)+when.ChartLate)
 	}
 	late := when.Late
 	when.AsOf = func(string) int64 { return at }

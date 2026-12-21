@@ -2,7 +2,6 @@ package providers
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,23 +20,8 @@ import (
 // A stock's bars of several days are counted in sessions from the year's first (series.Grid.Trades): AAPL's 3D
 // bars of 2026 open 2 Jan (2, 5 and 6 Jan), 7 Jan, 12 Jan, ..., 11 Dec (11, 14 and 15 Dec), 16 Dec.
 
-// anchoredExchanges are the exchanges whose bars are counted in their sessions.
-var anchoredExchanges = map[string]bool{"US": true, "NSE": true}
-
-// usIndices are Yahoo's US indices, which keep New York's regular hours (TradingView's SPX bars start at 09:30
-// too) though sessions.For gives them none.
-var usIndices = map[string]bool{"^GSPC": true, "^NDX": true, "^DJI": true, "^RUT": true, "^VIX": true, "^IXIC": true}
-
-// gridExchange is the exchange whose sessions count the bars of symbol id, or the zero Exchange for the plain grid.
-func gridExchange(id string) sessions.Exchange {
-	if ex, tick, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(id)), ":"); ok && ex == "YAHOO" && usIndices[tick] {
-		return sessions.For("US:SPY")
-	}
-	if ex := sessions.For(id); anchoredExchanges[ex.ID()] {
-		return ex
-	}
-	return sessions.Exchange{}
-}
+// gridExchange is the exchange whose sessions count the bars of symbol id (sessions.GridFor).
+func gridExchange(id string) sessions.Exchange { return sessions.GridFor(id) }
 
 // gridKey is the context's key of the series.Grid of a request (loadCandles).
 type gridKey struct{}

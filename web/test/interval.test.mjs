@@ -115,3 +115,9 @@ test("the legend leaves out what 365 becomes on weekly charts", () => {
   assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: {} }), "10 365");
   assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: { length: 20, weekly: "365" } }), "20 365");
 });
+
+test("a bar of several days ends at the new year, where the server starts the next one", () => {
+  const dec30 = Date.UTC(2026, 11, 30) / 1000;
+  assert.equal(barEnd(dec30, "3D"), Date.UTC(2027, 0, 1) / 1000);
+  assert.equal(barEnd(Date.UTC(2026, 11, 18) / 1000, "3D"), Date.UTC(2026, 11, 21) / 1000);
+});

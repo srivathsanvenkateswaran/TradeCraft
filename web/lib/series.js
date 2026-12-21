@@ -391,9 +391,11 @@ export function pointFigure(bars, box = 0, reversal = 3) {
   }));
 }
 
-// When the bar that opens at t ends: its interval later, a month by the calendar.
+// When the bar that opens at t ends: its interval later, a month by the calendar, and a bar of several days at
+// the new year when that is sooner (the server counts them from 1 January, as TradingView does).
 export function barEnd(t, tf) {
   const { n, unit, seconds } = parseTf(tf);
+  if (unit === "D" && n > 1) return Math.min(t + seconds, Date.UTC(new Date(t * 1000).getUTCFullYear() + 1, 0, 1) / 1000);
   if (unit !== "M") return t + seconds;
   const d = new Date(t * 1000);
   d.setUTCMonth(d.getUTCMonth() + n);

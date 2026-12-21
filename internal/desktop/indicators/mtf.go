@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 
-	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
 )
@@ -45,7 +44,7 @@ func LastEnd(b Bars) (at int64, session bool) {
 	if n == 0 {
 		return 0, false
 	}
-	return ta.CloseOf(b.Symbol, b.List[n-1].Time, replay.End(b.List[n-1].Time, b.Tf))
+	return ta.CloseOf(b.Symbol, b.List[n-1].Time, ta.EndOf(b.Symbol, b.List[n-1].Time, b.Tf))
 }
 
 // MapToChart puts values computed on higher-timeframe bars higher onto the chart's bars, as TradingView's
@@ -102,7 +101,7 @@ func MapToChart(res *ta.Result, higher, shown Bars, wait bool, asOf int64) OnCha
 		}
 		return OnChart{Shown: spread(res, len(hb), on, on), Through: through, Known: spread(res, len(hb), known, arrives)}
 	}
-	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < replay.End(cb[n-1].Time, shown.Tf) {
+	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < ta.EndOf(shown.Symbol, cb[n-1].Time, shown.Tf) {
 		known[n-1], arrives[n-1] = closed, closed
 	}
 	out := spread(res, len(hb), known, arrives)
@@ -112,10 +111,11 @@ func MapToChart(res *ta.Result, higher, shown Bars, wait bool, asOf int64) OnCha
 // barEnd is when bar j of b ends: its interval after its start, a month by the calendar, or where the next one
 // starts when that is sooner, or an hour later at most on a daily or slower one, the day the clocks go back. A
 // longer gap is a night, a weekend or a holiday. Bars with later prices than their interval's end that much later.
-// A daily or longer bar of a stock ends when the last session in it closes, where the exchange's tables say.
+// A daily or longer bar of a stock ends when the last session in it closes, where the exchange's tables say, and
+// a stock's bar of several days, counted in sessions, holds only its own (ta.EndOf).
 func barEnd(b Bars, j int) int64 {
 	open := b.List[j].Time
-	end := replay.End(open, b.Tf)
+	end := ta.EndOf(b.Symbol, open, b.Tf)
 	till := end
 	if j+1 < len(b.List) {
 		till = min(end, b.List[j+1].Time)

@@ -279,6 +279,38 @@ func CloseOf(symbol string, open, end int64) (int64, bool) {
 	return at.Unix(), true
 }
 
+// EndOf is when a bar of symbol on tf that opened at open ends (series.BarEnd), except that a bar of several days
+// counted in an exchange's sessions (sessions.GridFor: AAPL's 3D bar of 11 Dec 2026 holds the sessions of 11,
+// 14 and 15 Dec) ends where the next one starts: at the midnight, UTC, of the date of the session after its N-th,
+// or at the new year, when the next bar starts again. The days after the last session in it are no part of it:
+// CloseOf with this end is the close of its N-th session. An interval that can't be read is a minute.
+func EndOf(symbol string, open int64, tf string) int64 {
+	t, err := series.ParseTf(tf)
+	if err != nil {
+		return open + 60
+	}
+	end := series.BarEnd(open, t)
+	if t.Unit != "D" || t.N < 2 {
+		return end
+	}
+	ex := sessions.GridFor(symbol)
+	if !ex.HasHours() {
+		return end
+	}
+	newYear := time.Date(time.Unix(open, 0).UTC().Year()+1, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	start := open - open%86400
+	seen := int64(0)
+	for d := start; d < newYear && d < start+(t.N*3+30)*86400; d += 86400 {
+		if ex.TradesOn(d) {
+			if seen == t.N {
+				return d
+			}
+			seen++
+		}
+	}
+	return newYear
+}
+
 // Closes is CloseOf each of bars, 0 where it isn't known, for the classic page. It is nil for bars shorter than a
 // day, and when none is known.
 func Closes(bars []series.Candle, on On) []int64 {
@@ -288,7 +320,7 @@ func Closes(bars []series.Candle, on On) []int64 {
 	}
 	out, any := make([]int64, len(bars)), false
 	for i, b := range bars {
-		end := series.BarEnd(b.Time, tf)
+		end := EndOf(on.Symbol, b.Time, on.Tf)
 		if i+1 < len(bars) {
 			end = min(end, bars[i+1].Time)
 		}
