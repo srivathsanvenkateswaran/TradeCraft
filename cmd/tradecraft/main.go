@@ -138,7 +138,7 @@ func run() error {
 			}
 		case *open && held.Known:
 			if ok, _ := instance.Serves(context.Background(), held.Info.URL, home.DataDir, 2*time.Second); ok {
-				openBrowser(held.Info.PageURL())
+				openBrowser(held.Info.AppURL())
 			}
 		}
 		return err
@@ -202,18 +202,18 @@ func run() error {
 	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
 	// writer removes it.
 	info := instance.Info{Port: p, URL: server.LocalURL(*host, p), DataDir: store.DataDir,
-		Version: version.Short(), Started: time.Now().UTC().Format(time.RFC3339)}
+		Version: version.Short(), Started: time.Now().UTC().Format(time.RFC3339), App: srv.AppBuilt()}
 	if err := writer.Announce(info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}
 
 	url = info.PageURL()
-	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", version.Short(), url, store.DataDir)
+	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", version.Short(), info.AppURL(), store.DataDir)
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
 		for _, a := range server.LANAddresses() {
 			if strings.Contains(a, ".") && a != "127.0.0.1" {
-				lan = append(lan, fmt.Sprintf("http://%s:%d", a, p))
+				lan = append(lan, instance.Info{URL: fmt.Sprintf("http://%s:%d", a, p), App: info.App}.AppURL())
 			}
 		}
 		fmt.Printf("  Also on your network: %s\n", strings.Join(lan, "  "))
@@ -228,9 +228,12 @@ func run() error {
 	if srv.Pairing().NeedsHostCode() {
 		srv.Pairing().HostCode()
 	}
+	if !info.App {
+		fmt.Println("  This build has no page for /app, so / is the classic version. To build it: go generate ./internal/webapp")
+	}
 	fmt.Println()
 	if *open {
-		openBrowser(url)
+		openBrowser(info.AppURL())
 	}
 
 	failed := make(chan error, 1)

@@ -208,7 +208,7 @@
     <pre><code>git clone https://github.com/srivathsanvenkateswaran/TradeCraft.git
 cd TradeCraft
 ./start.sh</code></pre>
-    <p class="narrow">The script builds the server and opens it in your browser, at <code>http://localhost:3777</code> or the next free port. On Windows, run <code>start.bat</code>. The desktop app starts from the same folder with <code>go run ./cmd/tradecraft-desktop</code>; the <a href="{{.Repo}}#run-it">README</a> says what it needs on each system.</p>
+    <p class="narrow">The script builds the server and opens it in your browser, at <code>http://localhost:3777/app</code> or the next free port. On Windows, run <code>start.bat</code>. The desktop app starts from the same folder with <code>go run ./cmd/tradecraft-desktop</code>; the <a href="{{.Repo}}#run-it">README</a> says what it needs on each system.</p>
     <p class="narrow">To hear of the release, open <a href="{{.Repo}}/releases">Releases</a> on GitHub, or choose Watch, Custom, Releases on the <a href="{{.Repo}}">repository</a>.</p>
   </div>
 </section>
@@ -283,7 +283,7 @@ cd TradeCraft
       {{if and .Release .HasServer -}}
       <p>To use TradeCraft only in a browser, download <a href="#downloads-server"><code>tradecraft-server</code></a> for your system, run it, and open <code>http://localhost:3777/app</code>. It prints the address when it starts.</p>
       {{- else -}}
-      <p>To use TradeCraft only in a browser, <a href="#source">build it from source</a>: the start script builds the server and opens the classic page in your browser, at <code>http://localhost:3777</code>. Add <code>/app</code> to the address for this one.</p>
+      <p>To use TradeCraft only in a browser, <a href="#source">build it from source</a>: the start script builds the server and opens this page in your browser, at <code>http://localhost:3777/app</code>.</p>
       {{- end}}
     </div>
     <figure class="browser app-dark">
