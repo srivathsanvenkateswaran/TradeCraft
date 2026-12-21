@@ -1186,3 +1186,27 @@ func TestTheExpiryMenuGoesByTheClock(t *testing.T) {
 		t.Error("a session end is offered for a year the exchange's tables don't cover")
 	}
 }
+
+// An alert's value box follows the left side: an indicator's own current value, not the price that was
+// there for the symbol (tradingview.com's behaviour, S2-3 of the 2026-12-21 dogfood).
+func TestSwitchingToAnIndicatorTakesItsCurrentValue(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 200))
+	c := &d.conds[0]
+	at := slices.IndexFunc(c.lefts, func(x alertSource) bool { return x.Kind == "study" })
+	if at < 0 {
+		t.Fatalf("no study among the left sides %q", sourceNames(c.lefts))
+	}
+	if !c.lefts[at].HasLast {
+		t.Fatalf("the study %q has no current value", c.lefts[at].Name)
+	}
+	want := fmtNum(c.lefts[at].Last, max(d.dec, 2))
+	d.setLeft(0, at)
+	if got := c.value.Text(); got != want || got == fmtNum(200, d.dec) {
+		t.Errorf("after picking the indicator the value box is %q, want its value %q", got, want)
+	}
+	d.setLeft(0, 0)
+	if got := c.value.Text(); got != fmtNum(200, d.dec) {
+		t.Errorf("back on the price the value box is %q, want %s", got, fmtNum(200, d.dec))
+	}
+}

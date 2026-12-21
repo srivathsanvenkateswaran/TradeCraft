@@ -17,6 +17,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/indicators"
@@ -25,6 +26,7 @@ import (
 	"tradecraft/internal/market"
 	"tradecraft/internal/sessions"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // The Create alert dialog, in tradingview.com's layout of 2026-12-17 (measurements 49.5 and 49.11, read signed
@@ -150,6 +152,10 @@ type alertSource struct {
 	Kind       string
 	Side       json.RawMessage // nil for "value"
 	Indicators json.RawMessage // a study's entry of the alert's indicators object
+	// Last is a study output's value on the chart's newest bar, when it has one: what the value box takes
+	// when the output becomes the condition's left side.
+	Last    float64
+	HasLast bool
 }
 
 // condForm is one condition's controls.
@@ -181,9 +187,10 @@ type alertDialog struct {
 	symbol    string
 	watchlist string
 	tf        string
-	dec       int    // the decimals a price is written with
-	match     string // "any" on an alert that has it
-	listForm  bool   // the alert has a conditions list, as one with several conditions has
+	dec       int     // the decimals a price is written with
+	price     float64 // the symbol's price the dialog opened with, the value box's for the price on the left
+	match     string  // "any" on an alert that has it
+	listForm  bool    // the alert has a conditions list, as one with several conditions has
 	earnings  bool
 	metrics   []alertSource // the valuation figures, once the market answered for a stock
 
@@ -359,13 +366,14 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 			name = indicators.ShortName(def)
 		}
 		// Listed in the order and by the names the chart shows (indicators.Shown); each side goes by its key.
-		for _, out := range indicators.Shown(def).Outputs {
+		for k, out := range indicators.Shown(def).Outputs {
 			side, inds := studyOperand(ind, out.Key)
 			n := name
 			if len(def.Outputs) > 1 {
 				n += ": " + cmpOr(out.Label, out.Key)
 			}
-			studies = append(studies, alertSource{Name: n, Kind: "study", Side: side, Indicators: inds})
+			last, has := studyLast(sl.chart.Studies(), *ind.UID, out, k)
+			studies = append(studies, alertSource{Name: n, Kind: "study", Side: side, Indicators: inds, Last: last, HasLast: has})
 		}
 	}
 	for _, sym := range sl.shown.Compares {
@@ -393,6 +401,30 @@ func (s *Shell) chartSources(sl *slot) (studies, compares, lines []alertSource) 
 		lines = append(lines, alertSource{Name: name, Kind: "drawing", Side: sd.Right})
 	}
 	return studies, compares, lines
+}
+
+// studyLast is the newest value of the output out (the k-th shown) of the study with the uid: its series by
+// the output's name, or by its place when the names differ.
+func studyLast(studies []chart.Study, uid string, out ta.Output, k int) (float64, bool) {
+	for _, st := range studies {
+		if st.ID != uid {
+			continue
+		}
+		at := slices.IndexFunc(st.Series, func(sr chart.Series) bool { return sr.Label != "" && sr.Label == cmpOr(out.Label, out.Key) })
+		if at < 0 {
+			at = k
+		}
+		if at >= len(st.Series) {
+			return 0, false
+		}
+		vs := st.Series[at].Values
+		for i := len(vs) - 1; i >= 0; i-- {
+			if v := vs[i]; !math.IsNaN(v) && !math.IsInf(v, 0) {
+				return v, true
+			}
+		}
+	}
+	return 0, false
 }
 
 func cmpOr(a, b string) string {
@@ -479,7 +511,28 @@ func (d *alertDialog) newCond(s *Shell, left json.RawMessage, opID string, right
 // setLeft, setOp and setRight are a pick in the condition's selects.
 func (d *alertDialog) setLeft(i, k int) {
 	d.conds[i].left.Value = k
+	d.leftPicked(i)
 	d.sidesChanged()
+}
+
+// leftPicked gives condition i's value box what a number beside the new left side is: the symbol's price
+// for its price, an indicator's current value for an indicator, and nothing for a side whose scale isn't
+// known here, so that the alert is refused until a number is typed rather than saved with a price that
+// can never be reached (an RSI crossing 45,992).
+func (d *alertDialog) leftPicked(i int) {
+	c := &d.conds[i]
+	if op := c.ops[min(c.op.Value, len(c.ops)-1)].ID; c.rights[c.right.Value].Kind != "value" || channelOp(op) || movingOp(op) {
+		return
+	}
+	text := ""
+	switch left := c.lefts[c.left.Value]; {
+	case left.Kind == "price" && d.price != 0:
+		text = fmtNum(d.price, d.dec)
+	case left.Kind == "study" && left.HasLast:
+		text = fmtNum(left.Last, max(d.dec, 2))
+	}
+	c.value.SetText(text)
+	c.value.Invalid = false
 }
 
 func (d *alertDialog) setOp(i int, id string) {
@@ -736,6 +789,7 @@ func (s *Shell) openAlertDialog(seed alertSeed) {
 	default:
 		d.dec = decimalsOf(seed.Price)
 	}
+	d.price = seed.Price
 	d.earnings = seed.Earnings != "" && d.watchlist == ""
 	d.conds = []condForm{d.newCond(s, seed.Left, cmpOr(seed.Op, seedOp), seed.Right, nil, 0, seed.Price)}
 	if d.earnings {
@@ -1500,7 +1554,11 @@ func (s *Shell) alertDialogEvents(gtx layout.Context) bool {
 		}
 	} else {
 		c := &d.conds[d.cur]
-		if c.left.Changed(gtx) || c.op.Changed(gtx) || c.right.Changed(gtx) {
+		left := c.left.Changed(gtx)
+		if left {
+			d.leftPicked(d.cur)
+		}
+		if op, right := c.op.Changed(gtx), c.right.Changed(gtx); left || op || right {
 			d.sidesChanged()
 		}
 		c.period.Changed(gtx)
