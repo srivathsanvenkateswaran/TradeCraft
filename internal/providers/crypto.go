@@ -141,14 +141,12 @@ func binanceStoreSource() string {
 	return "binance"
 }
 
-var binanceNative = []string{"1s", "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1D", "3D", "1W", "1M"}
+var binanceNative = []string{"1s", "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1D", "1W", "1M"}
 
 func binanceInterval(tf string) string {
 	switch tf {
 	case "1D":
 		return "1d"
-	case "3D":
-		return "3d"
 	case "1W":
 		return "1w"
 	}
@@ -373,8 +371,8 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) 
 // ---------- BloFin ----------
 // BloFin's public market data. Pairs are written BTC-USDT; volume is taken in coins, not contracts.
 
-var blofinNative = map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "2h": "2H", "4h": "4H", "6h": "6H", "8h": "8H", "12h": "12H", "1D": "1D", "3D": "3D", "1W": "1W", "1M": "1M"}
-var blofinOrder = []string{"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1D", "3D", "1W", "1M"}
+var blofinNative = map[string]string{"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "2h": "2H", "4h": "4H", "6h": "6H", "8h": "8H", "12h": "12H", "1D": "1D", "1W": "1W", "1M": "1M"}
+var blofinOrder = []string{"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1D", "1W", "1M"}
 
 func blofinInst(pair string) string {
 	for _, q := range []string{"USDT", "USDC"} {

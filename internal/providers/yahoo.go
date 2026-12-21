@@ -125,13 +125,29 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 	if !YahooAvailable() {
 		return nil, errors.New("Yahoo is rate limiting this connection (retrying in a few minutes)")
 	}
-	base := series.NativeBase(tf, yahooOrder)
+	base := yahooBase(ctx, tf, limit, end)
 	if base == "" {
 		return nil, errors.New("Yahoo can't build a " + tf + " chart")
 	}
 	if end > 0 {
 		return yahooBefore(ctx, symbol, base, tf, limit, end)
 	}
+	out, err := yahooRange(ctx, symbol, base, tf, limit, fresh)
+	if err != nil || base != "30m" || len(out) >= limit || len(out) < 2 {
+		return out, err
+	}
+	// Extended-hours bars of 2h or more made of 30m bars (yahooBase) go back only as far as Yahoo keeps those,
+	// 60 days: the rest of the limit is made of hours, before the second of them. The first may hold only the
+	// end of its interval, the oldest 30m bar being inside it, so the hours have it whole.
+	older, err := yahooBefore(ctx, symbol, series.NativeBase(tf, yahooOrder), tf, limit-len(out)+1, out[1].Time)
+	if err != nil {
+		return out, nil // the newest bars stand; scrolling back asks again
+	}
+	return append(older, out[1:]...), nil
+}
+
+// yahooRange is yahooCandles' newest bars, in one request for Yahoo's range of base.
+func yahooRange(ctx context.Context, symbol, base, tf string, limit int, fresh bool) ([]series.Candle, error) {
 	iv := yahooNative[base]
 	span := "&range=" + iv[1]
 	if base == "1W" {
@@ -170,6 +186,26 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 		ranOut(ctx)
 	}
 	return finishFor(ctx, out, base, tf, limit), nil
+}
+
+// yahooBase is the native interval Yahoo's bars of tf are made of. With extended hours on, Yahoo's hours open
+// at 04:00, ..., 08:00, 09:00 (half an hour long), 09:30, 10:30 New York, so a bar of 2h or more counted from
+// 04:00 (gridFor) would hold the 09:30 hour's prices in the bar before 10:00: such bars are made of Yahoo's 30m
+// bars, which split at 09:30 and 16:00, as far back as Yahoo keeps them (60 days). A page before a time that
+// reaches further back is made of hours, as it was, and so is the older part of a first load longer than the 60
+// days (yahooCandles).
+func yahooBase(ctx context.Context, tf string, limit int, end int64) string {
+	base := series.NativeBase(tf, yahooOrder)
+	if t := series.MustParseTf(tf); base != "1h" || !extended(ctx) || t.Seconds <= 3600 || t.Seconds%1800 != 0 {
+		return base
+	}
+	if end > 0 {
+		want := limit*ratioFor(tf, "30m") + ratioFor(tf, "30m")
+		if end-int64(spanDays("30m", want))*86400 < time.Now().Unix()-yahooDepth["30m"]+3600 {
+			return base
+		}
+	}
+	return "30m"
 }
 
 // yahooBefore is yahooCandles' bars of the native interval base before end, in windows from period1 to

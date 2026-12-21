@@ -219,3 +219,57 @@ func TestTheWaitForTimeframeClosesIsReadFromTheState(t *testing.T) {
 		}
 	}
 }
+
+// AAPL's 3D bars of December 2026 hold sessions: 8 Dec (8, 9, 10), 11 Dec (11, 14, 15) and 16 Dec (16, 17, 18). On a
+// daily chart, with "wait for timeframe closes", each bar's value arrives on the day of its last session.
+func TestStockThreeDaysArriveOnTheirLastSession(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	var cb []series.Candle
+	for _, s := range []string{"2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"} {
+		cb = append(cb, series.Candle{Time: d(s)})
+	}
+	hb := []series.Candle{{Time: d("2026-12-08")}, {Time: d("2026-12-11")}, {Time: d("2026-12-16")}}
+	res := &ta.Result{Series: map[string][]float64{"value": {1, 2, 3}}}
+	got := MapToChart(res, Bars{List: hb, Tf: "3D", Symbol: "NASDAQ:AAPL"}, Bars{List: cb, Tf: "1D", Symbol: "NASDAQ:AAPL"}, true, d("2027-01-01"))
+	v := got.Shown.Series["value"]
+	want := []float64{none, none, 1, none, none, 2, none, none, 3}
+	for i := range want {
+		if math.IsNaN(want[i]) != math.IsNaN(v[i]) || !math.IsNaN(want[i]) && want[i] != v[i] {
+			t.Fatalf("values on the daily bars %v, want %v", v, want)
+		}
+	}
+	// The classic page's closes of the same bars: the close of the third session of each.
+	closes := ta.Closes(hb, ta.On{Symbol: "NASDAQ:AAPL", Tf: "3D"})
+	for i, s := range []string{"2026-12-10", "2026-12-15", "2026-12-18"} {
+		if want := d(s) + 21*3600; closes[i] != want {
+			t.Errorf("3D bar %d closes at %s, want %s", i, time.Unix(closes[i], 0).UTC(), time.Unix(want, 0).UTC())
+		}
+	}
+}
+
+// In 2022 the holiday table has no dates, so the sessions can't be counted: the 3D bar of 14 Jan holds 14, 18 and
+// 19 Jan (17 Jan was Martin Luther King Day), and its value must not show before the 19th, the next bar's start
+// being its end.
+func TestStockThreeDaysBeforeTheTableWaitForTheNextBar(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	var cb []series.Candle
+	for _, s := range []string{"2022-01-11", "2022-01-12", "2022-01-13", "2022-01-14", "2022-01-18", "2022-01-19", "2022-01-20", "2022-01-21", "2022-01-24"} {
+		cb = append(cb, series.Candle{Time: d(s)})
+	}
+	hb := []series.Candle{{Time: d("2022-01-11")}, {Time: d("2022-01-14")}, {Time: d("2022-01-20")}}
+	res := &ta.Result{Series: map[string][]float64{"value": {1, 2, 3}}}
+	got := MapToChart(res, Bars{List: hb, Tf: "3D", Symbol: "NASDAQ:AAPL"}, Bars{List: cb, Tf: "1D", Symbol: "NASDAQ:AAPL"}, true, d("2023-01-01"))
+	v := got.Shown.Series["value"]
+	want := []float64{none, none, 1, none, none, 2, none, none, 3}
+	for i := range want {
+		if math.IsNaN(want[i]) != math.IsNaN(v[i]) || !math.IsNaN(want[i]) && want[i] != v[i] {
+			t.Fatalf("values on the daily bars %v, want %v", v, want)
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // Bar replay, as TradingView's (overview decisions 6 to 8, H2 and H3): the header's Replay button starts
@@ -202,7 +203,7 @@ func (s *Shell) replayPicks() {
 			if d := sl.chart.Data(); d != nil && d.Tf != "" {
 				tf = d.Tf
 			}
-			s.replayFrom(replay.End(t, tf), i)
+			s.replayFrom(ta.EarliestEndOf(sl.shown.Symbol, t, tf), i)
 			return
 		}
 	}
@@ -296,7 +297,7 @@ func (s *Shell) restartReplay(at int64) {
 	if !rs.window || d == nil {
 		return
 	}
-	if len(d.Bars) > 0 && at >= replay.End(d.Bars[0].Time, d.Tf) && (rs.joined || at <= rs.to) {
+	if len(d.Bars) > 0 && at >= ta.EarliestEndOf(d.Symbol, d.Bars[0].Time, d.Tf) && (rs.joined || at <= rs.to) {
 		return
 	}
 	s.older.stop()
@@ -800,7 +801,7 @@ func (s *Shell) guardCut() {
 		return
 	}
 	r := chart.Replay{End: d.Bars[0].Time - 1}
-	if k, ok := replay.CutIndex(d.Bars, d.Tf, bound); ok {
+	if k, ok := replay.CutIndex(d.Bars, d.Symbol, d.Tf, bound); ok {
 		r.End = d.Bars[k].Time
 	}
 	s.chart.SetReplay(&r)
@@ -943,7 +944,7 @@ func (s *Shell) nextMoment(at int64, step string, now int64) (next int64, ok, wa
 		}
 		return 0, false, false
 	}
-	k, cut := replay.CutIndex(d.Bars, tf, at)
+	k, cut := replay.CutIndex(d.Bars, d.Symbol, tf, at)
 	i := 0
 	if cut {
 		i = k + 1
@@ -955,7 +956,7 @@ func (s *Shell) nextMoment(at int64, step string, now int64) (next int64, ok, wa
 		}
 		return 0, false, false
 	}
-	n := replay.Next(d.Bars, tf, at, step)
+	n := replay.Next(d.Bars, d.Symbol, tf, at, step)
 	if n > now {
 		return 0, false, false
 	}
@@ -998,7 +999,7 @@ func (s *Shell) prepareCut() {
 		s.newReplayData(d)
 	}
 	bars, tf := d.Bars, d.Tf
-	k, ok := replay.CutIndex(bars, tf, at)
+	k, ok := replay.CutIndex(bars, d.Symbol, tf, at)
 	if !ok {
 		if s.askWindow(at) {
 			return
@@ -1153,7 +1154,7 @@ func (s *Shell) replayRun(raw []series.Candle, tf string, mtf indicators.MTF, wh
 	if n := len(cut); n > 0 && r.Forming == nil {
 		// The newest bar is whole, with whatever prices it has from after its interval: what had closed by the
 		// last of them shows on it, as it does on the same bar once the replay has gone on.
-		at = max(at, replay.End(cut[n-1].Time, tf)+when.ChartLate)
+		at = max(at, replay.EndAt(raw, n-1, when.Symbol, tf)+when.ChartLate)
 	}
 	late := when.Late
 	when.AsOf = func(string) int64 { return at }

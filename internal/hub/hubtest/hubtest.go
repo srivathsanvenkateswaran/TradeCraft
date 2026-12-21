@@ -339,7 +339,8 @@ type Candles struct {
 	Fresh    map[string]series.Freshness
 	Calls    []Call
 	Err      error
-	Block    chan struct{} // when non-nil, a request waits for it or its context
+	Block    chan struct{}  // when non-nil, a request waits for it or its context
+	Fails    map[string]int // by interval, how many more requests for it fail
 }
 
 type Call struct {
@@ -349,7 +350,7 @@ type Call struct {
 }
 
 func NewCandles() *Candles {
-	return &Candles{Bars: map[string][]series.Candle{}, Provider: map[string]string{}, Fresh: map[string]series.Freshness{}}
+	return &Candles{Bars: map[string][]series.Candle{}, Provider: map[string]string{}, Fresh: map[string]series.Freshness{}, Fails: map[string]int{}}
 }
 
 func (f *Candles) Set(symbol string, bars ...series.Candle) {
@@ -372,6 +373,10 @@ func (f *Candles) Load(ctx context.Context, symbol, tf string, limit int) (serie
 	f.Mu.Lock()
 	f.Calls = append(f.Calls, Call{symbol, tf, time.Now(), int(providers.PriorityOf(ctx))})
 	bars, err, block := slices.Clone(f.Bars[symbol]), f.Err, f.Block
+	if f.Fails[tf] > 0 {
+		f.Fails[tf]--
+		err = errors.New("the source failed")
+	}
 	provider, fresh := f.Provider[symbol], f.Fresh[symbol]
 	f.Mu.Unlock()
 	if block != nil {
