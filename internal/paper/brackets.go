@@ -43,9 +43,14 @@ func bracketSide(side Side, takeProfit bool, p *float64, entry float64) error {
 // isExit is whether o is a position's stop loss or take profit.
 func isExit(o *Order) bool { return o.IsBracket || o.Note == "stop loss" || o.Note == "take profit" }
 
-// SyncBrackets keeps symbol's stop loss and take profit orders the size of its position, as web/js/paper.js
-// does: scale out of part of it and they shrink to what is left; close it and they go. An exit on the side
-// that doesn't close the position goes too. One whose parent order is still working is left alone.
+// SyncBrackets keeps symbol's position to one take profit and one stop loss, each for the whole position,
+// after any fill: an entry that adds to it, a partial close, a fill of another order. Its exits grow and
+// shrink with it, so a stop that is hit leaves nothing open without one (dogfood 2026-12-21, S1-6; the safe
+// reading of TradingView's "one position per symbol, all new orders are merged into a single position",
+// whose handling of merged brackets its help doesn't describe). Where an entry's brackets join exits the
+// position has already, the newest of each kind is kept: the levels the trader asked for last. The kept pair
+// cancel each other. Close the position and they go. An exit on the side that doesn't close the position
+// goes too. One whose parent order is still working is left alone, and so is a stop limit.
 func (a *Account) SyncBrackets(symbol string) {
 	var exits []int
 	for i := range a.Orders {
@@ -60,26 +65,30 @@ func (a *Account) SyncBrackets(symbol string) {
 	pos := a.Positions[symbol].Qty
 	held := max(pos, -pos)
 	closes := func(o *Order) bool { return held > 0 && (o.Side == Sell) == (pos > 0) }
-	for _, t := range []OrderType{Stop, Limit} {
-		total := 0.0
-		for _, i := range exits {
-			if o := &a.Orders[i]; o.Type == t && closes(o) {
-				total += o.Qty
-			}
+	drop := map[int]bool{}
+	keep := map[OrderType]int{}
+	for _, i := range exits {
+		o := &a.Orders[i]
+		if !closes(o) {
+			drop[i] = true
+			continue
 		}
-		if total > held {
-			for _, i := range exits {
-				if o := &a.Orders[i]; o.Type == t && closes(o) {
-					o.Qty *= held / total
-				}
-			}
+		if j, has := keep[o.Type]; has {
+			drop[j] = true
+		}
+		keep[o.Type] = i
+	}
+	sl, hasSL := keep[Stop]
+	tp, hasTP := keep[Limit]
+	oco := ""
+	if hasSL && hasTP {
+		oco = a.Orders[sl].OCO
+		if oco == "" || oco != a.Orders[tp].OCO {
+			oco = "oco" + a.Orders[tp].ID
 		}
 	}
-	drop := map[int]bool{}
-	for _, i := range exits {
-		if !closes(&a.Orders[i]) {
-			drop[i] = true
-		}
+	for _, i := range keep {
+		a.Orders[i].Qty, a.Orders[i].OCO = held, oco
 	}
 	kept := a.Orders[:0]
 	for i, o := range a.Orders {

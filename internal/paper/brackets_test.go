@@ -135,3 +135,78 @@ func TestABarThroughBothBracketsFillsTheNearer(t *testing.T) {
 		t.Errorf("after a gap: %+v", ex)
 	}
 }
+
+// exitsOf is symbol's working take profit and stop loss quantities, and how many of each there are.
+func exitsOf(a *Account, symbol string) (tp, sl float64, ntp, nsl int) {
+	for i := range a.Orders {
+		o := &a.Orders[i]
+		if o.Symbol != symbol || !isExit(o) || !a.active(o) {
+			continue
+		}
+		switch o.Type {
+		case Limit:
+			tp, ntp = tp+o.Qty, ntp+1
+		case Stop:
+			sl, nsl = sl+o.Qty, nsl+1
+		}
+	}
+	return
+}
+
+// The dogfood run of 2026-12-21 (S1-6): long 1, a bracketed buy limit for 0.5 fills, then 0.7 is sold. The
+// position's take profit and stop loss cover all of it after each step, one of each, so a stop that is hit
+// leaves nothing open without one.
+func TestBracketsCoverTheWholePositionAfterEveryFill(t *testing.T) {
+	a := Fresh(100000)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 1}, 46000, 1)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 0.5, Price: f64(45990), Bracket: Bracket{TakeProfit: f64(46500), StopLoss: f64(45500)}}, 46000, 2)
+	if ex := a.OnPrice(btc, 45989, 3, live); len(ex) != 1 {
+		t.Fatalf("the limit didn't fill: %+v", ex)
+	}
+	check := func(step string, want float64) {
+		t.Helper()
+		tp, sl, ntp, nsl := exitsOf(a, btc)
+		if ntp != 1 || nsl != 1 || !closeTo(tp, want) || !closeTo(sl, want) {
+			t.Errorf("%s: the position is %v, its exits TP %v (%d) and SL %v (%d), want one of each for %v",
+				step, a.Positions[btc].Qty, tp, ntp, sl, nsl, want)
+		}
+	}
+	check("after the limit's fill", 1.5)
+	if _, err := a.ClosePosition(btc, 0.7, 46000, 4, live); err != nil {
+		t.Fatal(err)
+	}
+	check("after selling 0.7", 0.8)
+	// A buy without exits adds to the position: its exits grow with it.
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 0.2}, 46000, 5)
+	check("after buying 0.2 more", 1)
+	// The stop is hit: nothing is left open.
+	a.OnPrice(btc, 45400, 6, live)
+	if q := a.Positions[btc].Qty; q != 0 || len(a.Orders) != 0 {
+		t.Errorf("after the stop: %v held, orders %+v", q, a.Orders)
+	}
+}
+
+// Two bracketed entries into one position: the later one's levels are the position's, for all of it, and
+// they cancel each other.
+func TestALaterBracketedEntryGivesThePositionItsLevels(t *testing.T) {
+	a := Fresh(100000)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 1, Bracket: Bracket{TakeProfit: f64(110), StopLoss: f64(90)}}, 100, 1)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 2, Bracket: Bracket{TakeProfit: f64(120)}}, 100, 2)
+	tp, sl, ntp, nsl := exitsOf(a, btc)
+	if ntp != 1 || nsl != 1 || tp != 3 || sl != 3 {
+		t.Fatalf("exits TP %v (%d) SL %v (%d): %+v", tp, ntp, sl, nsl, a.Orders)
+	}
+	var oco []string
+	for _, o := range a.Orders {
+		switch {
+		case o.Type == Limit && *o.Price != 120, o.Type == Stop && *o.Price != 90:
+			t.Errorf("kept %s at %v", o.Note, *o.Price)
+		}
+		oco = append(oco, o.OCO)
+	}
+	if len(oco) != 2 || oco[0] == "" || oco[0] != oco[1] {
+		t.Errorf("the two don't cancel each other: %+v", a.Orders)
+	}
+}
+
+func closeTo(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }

@@ -455,19 +455,21 @@ func TestSetExitsCoversAPositionThatGrewPastItsBracket(t *testing.T) {
 	}
 }
 
-// A position built by two bracketed orders has two take profits and two stop losses. SetExitsAt leaves one of
-// each for the whole position and cancels the others, in the log too; taking the exits off takes all off.
+// A position built by two bracketed orders before SyncBrackets merged them (an account saved by an older
+// version) has two take profits and two stop losses. SetExitsAt leaves one of each for the whole position and
+// cancels the others, in the log too; taking the exits off takes all off.
 func TestSetExitsCollapsesSeveralBrackets(t *testing.T) {
 	build := func() *Account {
 		a := usdtAccount()
 		px := Price{Last: 45800, Bid: 45800, Ask: 45800.01}
-		for i, b := range []Bracket{{TakeProfit: f64(46000), StopLoss: f64(45600)}, {TakeProfit: f64(46200), StopLoss: f64(45400)}} {
-			o := market(btc, Buy, 1)
-			o.Bracket = b
-			if _, err := a.PlaceAt(o, px, int64(i+1)*1000, live); err != nil {
-				t.Fatal(err)
-			}
+		o := market(btc, Buy, 2)
+		o.Bracket = Bracket{TakeProfit: f64(46000), StopLoss: f64(45600)}
+		if _, err := a.PlaceAt(o, px, 1000, live); err != nil {
+			t.Fatal(err)
 		}
+		a.Orders = append(a.Orders,
+			Order{ID: "o2000s", Symbol: btc, Side: Sell, Type: Stop, Price: f64(45400), Qty: 1, IsBracket: true, OCO: "ocoo2000", Note: "stop loss", Placed: 2000},
+			Order{ID: "o2000t", Symbol: btc, Side: Sell, Type: Limit, Price: f64(46200), Qty: 1, IsBracket: true, OCO: "ocoo2000", Note: "take profit", Placed: 2000})
 		if len(a.Orders) != 4 {
 			t.Fatalf("two bracketed buys left %+v", a.Orders)
 		}
