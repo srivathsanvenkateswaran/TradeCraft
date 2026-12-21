@@ -242,6 +242,10 @@ func TestFinancialOperandListsOnlyValuationMetrics(t *testing.T) {
 		}
 	}
 	d.setLeft(0, slices.Index(left, "P/E"))
+	if got := d.conds[0].value.Text(); got != "" {
+		t.Errorf("after picking P/E the value box holds %q, the price it had; want it empty", got)
+	}
+	d.conds[0].value.SetText("25")
 	a := built(t, d)
 	if l, _ := json.Marshal(a["left"]); string(l) != `{"financial":"price_earnings","period":"TTM"}` {
 		t.Errorf("P/E is sent as %s", l)
@@ -1184,5 +1188,69 @@ func TestTheExpiryMenuGoesByTheClock(t *testing.T) {
 	}
 	if _, _, ok := sessionEnds("NASDAQ:AAPL", time.Date(2090, 6, 1, 12, 0, 0, 0, time.UTC)); ok {
 		t.Error("a session end is offered for a year the exchange's tables don't cover")
+	}
+}
+
+// An alert's value box follows the left side: an indicator's own current value, not the price that was
+// there for the symbol (tradingview.com's behaviour, S2-3 of the 2026-12-21 dogfood).
+func TestSwitchingToAnIndicatorTakesItsCurrentValue(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromChart(ts.cur(), 200))
+	c := &d.conds[0]
+	at := slices.IndexFunc(c.lefts, func(x alertSource) bool { return x.Kind == "study" })
+	if at < 0 {
+		t.Fatalf("no study among the left sides %q", sourceNames(c.lefts))
+	}
+	if !c.lefts[at].HasLast {
+		t.Fatalf("the study %q has no current value", c.lefts[at].Name)
+	}
+	want := fmtNum(c.lefts[at].Last, max(d.dec, 2))
+	d.setLeft(0, at)
+	if got := c.value.Text(); got != want || got == fmtNum(200, d.dec) {
+		t.Errorf("after picking the indicator the value box is %q, want its value %q", got, want)
+	}
+	d.setLeft(0, 0)
+	if got := c.value.Text(); got != fmtNum(200, d.dec) {
+		t.Errorf("back on the price the value box is %q, want %s", got, fmtNum(200, d.dec))
+	}
+}
+
+// An alert that opened on a compare symbol (its seed's price is the compare's) and goes back to the chart's
+// own price gets the chart's price, not the compare's: "BTCUSDT Crossing 400" can never fire.
+func TestBackToThePriceFromACompareTakesTheChartsPrice(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	sd := seedBase(ts.cur())
+	sd.Left = json.RawMessage(`{"symbol":"NASDAQ:MSFT","field":"close"}`)
+	sd.Price = 400
+	d := ts.openAlert(t, sd)
+	want := fmtNum(ts.lastCloseOf(ts.cur()), d.dec)
+	if want == fmtNum(0, d.dec) || want == fmtNum(400, d.dec) {
+		t.Fatalf("the chart's price is %s", want)
+	}
+	if got := d.conds[0].value.Text(); got != fmtNum(400, d.dec) {
+		t.Fatalf("the compare's alert opens with %q, want 400", got)
+	}
+	d.setLeft(0, 0)
+	if got := d.conds[0].value.Text(); got != want {
+		t.Errorf("back on the chart's price the value box is %q, want %s", got, want)
+	}
+}
+
+// A study seed has a price to go back to, and an
+// indicator's value has the decimals of the legend, not of the price.
+func TestAStudysValueHasTheLegendsDecimals(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromStudy(ts.cur(), "u1"))
+	if d.price == 0 {
+		t.Errorf("an alert from a study has no price to go back to")
+	}
+	c := &d.conds[0]
+	for _, x := range c.lefts {
+		if x.Kind == "study" && x.Precision != 0 && x.HasLast {
+			d.setLeft(0, slices.IndexFunc(c.lefts, func(y alertSource) bool { return y.Name == x.Name }))
+			if got, want := c.value.Text(), fmtNum(x.Last, x.Precision); got != want {
+				t.Errorf("%s fills %q, want %q", x.Name, got, want)
+			}
+		}
 	}
 }
