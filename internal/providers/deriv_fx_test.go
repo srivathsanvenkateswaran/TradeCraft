@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -287,5 +288,37 @@ func TestForexFirstBarAtDerivsFloorIsLeftOut(t *testing.T) {
 		if got := ch.Candles[0].Time; got != c.first {
 			t.Errorf("%s starts %v, want %v", c.tf, time.Unix(got, 0).UTC(), time.Unix(c.first, 0).UTC())
 		}
+	}
+}
+
+// refusingDeriv refuses its first n history requests as Deriv does a run of long ones.
+type refusingDeriv struct {
+	fakeDerivFX
+	left *int
+}
+
+func (f refusingDeriv) ask(ctx context.Context, msg any) ([]byte, error) {
+	raw, _ := json.Marshal(msg)
+	if strings.Contains(string(raw), "ticks_history") && *f.left > 0 {
+		*f.left--
+		return []byte(`{"error":{"code":"RateLimit","message":"You have reached the rate limit for ticks_history_expensive."}}`), nil
+	}
+	return f.fakeDerivFX.ask(ctx, msg)
+}
+
+// Deriv's refusal of a run of long histories passes in a moment: the chart waits for it rather than showing
+// Yahoo's forex days, which close where they open.
+func TestForexWaitsOutDerivsRateLimit(t *testing.T) {
+	prevWait := derivRateWait
+	derivRateWait = time.Millisecond
+	t.Cleanup(func() { derivRateWait = prevWait })
+	f := fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
+	withFakeDerivFX(t, f)
+	left := 2
+	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
+	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
+	ch := candles(t, "FX:EURUSD", "1D", 300)
+	if ch.Provider != "Deriv" || left != 0 {
+		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, left, ch.Notes)
 	}
 }

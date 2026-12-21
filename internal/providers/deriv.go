@@ -102,8 +102,28 @@ func (w *wsConn) close() {
 	}
 }
 
+// derivRateWait is how long derivAsk waits after Deriv's rate limit before asking again, twice at most. Deriv
+// refused a few of a run of forex years ("You have reached the rate limit for ticks_history_expensive", 21
+// Dec 2026, about one load in eight while 23 pairs loaded one after another), and the same request asked
+// again a moment later was answered.
+var derivRateWait = 2 * time.Second
+
 // derivAsk sends one message and checks the reply for Deriv's own error.
 func derivAsk(ctx context.Context, c derivConn, msg any) ([]byte, error) {
+	for tries := 0; ; tries++ {
+		data, err := derivAskOnce(ctx, c, msg)
+		if err == nil || tries == 2 || !strings.Contains(err.Error(), "rate limit") {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(derivRateWait):
+		}
+	}
+}
+
+func derivAskOnce(ctx context.Context, c derivConn, msg any) ([]byte, error) {
 	data, err := c.ask(ctx, msg)
 	if err != nil {
 		return nil, err
