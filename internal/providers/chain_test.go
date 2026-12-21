@@ -51,7 +51,8 @@ var (
 // compares each answer with what main gave before the registry (testdata/chains-main.txt, recorded at
 // a8492458 by the review's probe): the sources asked in order, or the source that served. Since 21 Dec 2026
 // a forex pair Deriv lists asks Deriv after an OANDA token and before Yahoo, whose forex is wrong
-// (declare_deriv.go): FX:EURUSD's lines have Deriv added.
+// (declare_deriv.go): FX:EURUSD's lines have Deriv added, and its older days no Yahoo: they end at Deriv's
+// first, or OANDA's, and an end before Deriv's year (1700000000, Nov 2023) is a chart without bars.
 func TestEveryChainIsMains(t *testing.T) {
 	want := mainChains(t, time.Now())
 	ak := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]}
@@ -188,7 +189,7 @@ func TestChainsAreTodays(t *testing.T) {
 		{sym("US", "AAPL"), "1D", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Nasdaq", "Yahoo"}},
 		{sym("US", "AAPL"), "5m", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Yahoo", "Nasdaq"}},
 		{sym("US", "AAPL"), "1D", 1700000000, alpacaAndPolygon, []string{"Alpaca (IEX)", "Yahoo"}},
-		{sym("FX", "EURUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA", "Deriv", "Yahoo"}},
+		{sym("FX", "EURUSD"), "1D", time.Now().Unix() - 30*86400, alpacaAndOanda, []string{"OANDA", "Deriv"}}, // inside Deriv's year
 		{sym("FX", "XAUUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA"}},
 		{sym("CME", "NQ1!"), "1D", 0, nil, []string{"Yahoo (delayed)"}},
 		{sym("CME", "NQ1!"), "1D", 0, polygonOnly, []string{"Polygon " + frontContract("NQ", time.Now()), "Yahoo (delayed)"}},

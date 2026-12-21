@@ -410,6 +410,11 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	chain := barsChain(barsAsk{ctx: ctx, s: s, class: class, tf: tf, limit: limit, end: end})
 	if end > 0 {
 		chain = historyChain(chain)
+		if class == Forex && s.Exchange == "FX" && derivForex[t] && !series.IsIntraday(tf) {
+			// Older days, weeks and months of a pair Deriv serves end at Deriv's first, or OANDA's with a token:
+			// Yahoo's forex days close where they open (declare_deriv.go).
+			chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "yahoo" })
+		}
 		if len(chain) == 0 {
 			return series.Chart{}, ErrNoHistory
 		}
@@ -507,6 +512,12 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
 	}
+	if class == Forex && s.Exchange == "FX" && !isMetal && res.served.source == "yahoo" && !series.IsIntraday(tf) {
+		notes = append(notes, yahooForexDaysNote)
+	}
+	if class == Forex && res.served.source == "deriv" && series.MustParseTf(tf).Unit == "W" {
+		notes = append(notes, derivWeekNote)
+	}
 	if class == INStock && res.served.source == "yahoo" {
 		for _, p := range loginProviders() {
 			if st := KeyStateOf(p); st.State == StateExpired {
@@ -525,6 +536,15 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late, Short: depth.short, Limited: depth.limited,
 		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
+
+// yahooForexDaysNote is on a forex pair's daily, weekly or monthly chart from Yahoo (a pair Deriv doesn't
+// serve, or Deriv refusing): Yahoo's forex days open where they close and their highs and lows aren't the
+// day's (declare_deriv.go).
+const yahooForexDaysNote = "Yahoo's forex days aren't the day's real prices: each opens where it closes, and its high and low aren't the day's."
+
+// derivWeekNote is on a forex pair's weekly chart from Deriv, whose week opens at 00:00 UTC on Monday, two
+// hours after tradingview.com's (22:00 on Sunday, 21:00 in New York's summer).
+const derivWeekNote = "Deriv's forex week opens at 00:00 UTC on Monday, two hours after the market's Sunday opening, so each week's open can differ from TradingView's by a few pips."
 
 // historyChain is the sources of chain that are asked for bars before a time: those that take an end time,
 // and of them the symbol's own, never a stand-in for another instrument, whose bars would join the chart's

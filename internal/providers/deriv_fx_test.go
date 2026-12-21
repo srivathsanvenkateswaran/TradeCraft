@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -13,20 +14,26 @@ import (
 	"tradecraft/internal/series"
 )
 
-// fakeDerivFX answers ticks_history as Deriv's forex did on 21 Dec 2026: hourly bars from floor to now, none
-// from Friday 21:00 to Monday 00:00 UTC; at most span seconds a request, the first bar stamped with the
-// start of that stretch; an end before floor answered with the newest bars.
+// fakeDerivFX answers ticks_history as Deriv's forex did when measured on 21 Dec 2026 (the review of this
+// branch, live): the bars of min(count, 2000) steps of the granularity of wall-clock time back from end, the
+// first stamped with the start of that stretch when it falls inside a bar; a stretch that starts on a Saturday
+// or Sunday starts on the Friday before at 5m and longer, not at 1m; no bars from Friday 21:00 to Monday 00:00
+// UTC, nor on 25 Dec and 1 Jan; history from floor, midnight a year back (0: the day of now less 364 days); an
+// end before it answered with the newest bars.
 type fakeDerivFX struct {
 	mu         *sync.Mutex
 	asked      *[]map[string]any
-	floor, now int64
-	span       int64
+	now, floor int64
 }
 
 func (f fakeDerivFX) close() {}
 
+// fxOpen is whether Deriv's forex trades at t.
 func fxOpen(t int64) bool {
 	u := time.Unix(t, 0).UTC()
+	if md := u.Format("01-02"); md == "12-25" || md == "01-01" {
+		return false
+	}
 	switch u.Weekday() {
 	case time.Saturday, time.Sunday:
 		return false
@@ -36,8 +43,15 @@ func fxOpen(t int64) bool {
 	return true
 }
 
-// fxPrice is the fake's price at hour t: different every hour, so a bar in the wrong day shows.
-func fxPrice(t int64) float64 { return 1 + float64(t/3600%100000)*1e-5 }
+// fxPrice is the fake's price of the bar at t: different every bar, so a bar in the wrong day shows.
+func fxPrice(t int64) float64 { return 1 + float64(t/60%1000000)*1e-6 }
+
+func (f fakeDerivFX) floorAt() int64 {
+	if f.floor != 0 {
+		return f.floor
+	}
+	return floorDiv(f.now-364*86400, 86400) * 86400
+}
 
 func (f fakeDerivFX) ask(_ context.Context, msg any) ([]byte, error) {
 	raw, _ := json.Marshal(msg)
@@ -49,34 +63,50 @@ func (f fakeDerivFX) ask(_ context.Context, msg any) ([]byte, error) {
 	if m["active_symbols"] != nil {
 		return []byte(`{"active_symbols":[]}`), nil
 	}
+	g := int64(m["granularity"].(float64))
+	floor := f.floorAt()
 	end := f.now
-	if e, ok := m["end"].(float64); ok && int64(e) >= f.floor {
+	if e, ok := m["end"].(float64); ok && int64(e) >= floor {
 		end = int64(e)
 	}
-	from := max(f.floor, end-f.span)
-	var out []any
-	for h := floorDiv(from, 3600) * 3600; h <= end; h += 3600 {
+	from := end - int64(min(2000, int(m["count"].(float64))))*g
+	if g >= 300 {
+		for wd := time.Unix(from, 0).UTC().Weekday(); wd == time.Saturday || wd == time.Sunday; wd = time.Unix(from, 0).UTC().Weekday() {
+			from -= 86400
+		}
+	}
+	from = max(from, floor)
+	out := []any{}
+	for h := floorDiv(from, g) * g; h <= end; h += g {
 		if !fxOpen(h) {
 			continue
 		}
-		stamp := max(h, from)
 		p := fxPrice(h)
-		out = append(out, map[string]any{"epoch": stamp, "open": p, "high": p + 0.0005, "low": p - 0.0005, "close": p + 0.0002})
-	}
-	if c := int(m["count"].(float64)); len(out) > c {
-		out = out[len(out)-c:]
+		out = append(out, map[string]any{"epoch": max(h, from), "open": p, "high": p + 0.0005, "low": p - 0.0005, "close": p + 0.0002})
 	}
 	return json.Marshal(map[string]any{"candles": out})
 }
 
 func withFakeDerivFX(t *testing.T, f fakeDerivFX) *[]map[string]any {
+	t.Helper()
 	var asked []map[string]any
 	f.mu, f.asked = &sync.Mutex{}, &asked
-	prev := newDerivConn
+	prev, prevNow := newDerivConn, derivNow
 	newDerivConn = func() derivConn { return f }
-	t.Cleanup(func() { newDerivConn = prev; resetState() }) // its empty list of symbols is kept six hours
+	derivNow = func() time.Time { return time.Unix(f.now, 0) }
+	t.Cleanup(func() { newDerivConn, derivNow = prev, prevNow; resetState() }) // its empty list of symbols is kept six hours
 	resetState()
 	return &asked
+}
+
+func histories(asked *[]map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, m := range *asked {
+		if m["ticks_history"] != nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func utc(s string) int64 {
@@ -87,72 +117,95 @@ func utc(s string) int64 {
 	return t.Unix()
 }
 
+type fxDay struct {
+	date       int64
+	o, h, l, c float64
+}
+
+// wantDays is the New York days the fake's hours from..to make, worked out apart from fxsession.go: an hour is in
+// the day that New York's clock shows 7 hours after it.
+func wantDays(from, to int64) []fxDay {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	var out []fxDay
+	for h := from; h <= to; h += 3600 {
+		if !fxOpen(h) {
+			continue
+		}
+		l := time.Unix(h+7*3600, 0).In(ny)
+		date := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.UTC).Unix()
+		p := fxPrice(h)
+		if n := len(out); n > 0 && out[n-1].date == date {
+			d := &out[n-1]
+			d.h, d.l, d.c = math.Max(d.h, p+0.0005), math.Min(d.l, p-0.0005), p+0.0002
+			continue
+		}
+		out = append(out, fxDay{date, p, p + 0.0005, p - 0.0005, p + 0.0002})
+	}
+	return out
+}
+
+func checkDays(t *testing.T, got []series.Candle, want []fxDay) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%d days from %v, want %d from %v", len(got), time.Unix(got[0].Time, 0).UTC(), len(want), time.Unix(want[0].date, 0).UTC())
+	}
+	for i, c := range got {
+		w := want[i]
+		if c.Time != w.date || c.Open != w.o || c.High != w.h || c.Low != w.l || c.Close != w.c {
+			t.Fatalf("day %s: %+v, want %s %+v", time.Unix(c.Time, 0).UTC().Format(time.DateOnly), c, time.Unix(w.date, 0).UTC().Format(time.DateOnly), w)
+		}
+	}
+}
+
 // A forex pair's daily bars are New York's days from 17:00 to 17:00, made from Deriv's hourly bars, as
-// tradingview.com's FX: days are; not Yahoo's, whose days close where they open (21 Dec 2026).
+// tradingview.com's FX: days are; not Yahoo's, whose days close where they open (21 Dec 2026). They go back to
+// Deriv's first, a year, and end there.
 func TestForexDaysAreNewYorkSessionsFromDeriv(t *testing.T) {
 	now := utc("2026-12-21 08:00")
-	asked := withFakeDerivFX(t, fakeDerivFX{floor: utc("2026-11-23 00:00") + 1234, now: now, span: 10 * 86400})
+	f := fakeDerivFX{now: now}
+	asked := withFakeDerivFX(t, f)
 	ch := candles(t, "FX:EURUSD", "1D", 500)
 	if ch.Provider != "Deriv" {
 		t.Fatalf("provider %q, notes %q", ch.Provider, ch.Notes)
 	}
-	if ch.Reached {
-		t.Error("Deriv's year isn't the pair's first bar: older pages go on from Yahoo")
+	if !ch.Reached {
+		t.Error("a forex pair's days end at Deriv's first: Reached")
 	}
-	// Each day by hand: in December New York is UTC-5, so a day runs from 22:00 UTC the evening before.
-	type day struct{ o, h, l, c float64 }
-	want := map[int64]*day{}
-	var dates []int64
-	for h := utc("2026-11-23 22:00"); h <= now; h += 3600 { // the day the floor is in isn't whole, so the first is Tuesday's
-		if !fxOpen(h) {
-			continue
-		}
-		u := time.Unix(h+2*3600, 0).UTC()
-		date := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC).Unix()
-		p := fxPrice(h)
-		d := want[date]
-		if d == nil {
-			d = &day{p, p + 0.0005, p - 0.0005, p + 0.0002}
-			want[date] = d
-			dates = append(dates, date)
-			continue
-		}
-		d.h, d.l, d.c = math.Max(d.h, p+0.0005), math.Min(d.l, p-0.0005), p+0.0002
-	}
-	if len(ch.Candles) != len(dates) {
-		t.Fatalf("%d days, want %d", len(ch.Candles), len(dates))
-	}
-	for i, c := range ch.Candles {
-		w := want[dates[i]]
-		if c.Time != dates[i] || c.Open != w.o || c.High != w.h || c.Low != w.l || c.Close != w.c {
-			t.Errorf("day %s: %+v, want %s %+v", time.Unix(c.Time, 0).UTC().Format(time.DateOnly), c,
-				time.Unix(dates[i], 0).UTC().Format(time.DateOnly), *w)
+	// Deriv's first hour is 00:00 UTC on Monday 22 Dec 2025, two hours into that day: the first whole day is
+	// Tuesday's, from 22:00 on Monday.
+	checkDays(t, ch.Candles, wantDays(utc("2025-12-22 22:00"), now))
+	for _, m := range histories(asked) {
+		if m["ticks_history"] != "frxEURUSD" || m["granularity"] != 3600.0 {
+			t.Fatalf("asked %v", m)
 		}
 	}
 	// Thursday 17 Dec's day opens with the hour of 22:00 on Wednesday and closes with the hour of 21:00 on Thursday.
-	thu := want[utc("2026-12-17 00:00")]
-	if thu.o != fxPrice(utc("2026-12-16 22:00")) || thu.c != fxPrice(utc("2026-12-17 21:00"))+0.0002 {
-		t.Errorf("Thursday %+v", *thu)
-	}
-	for _, m := range *asked {
-		if m["ticks_history"] != nil && (m["ticks_history"] != "frxEURUSD" || m["granularity"] != 3600.0) {
-			t.Fatalf("asked %v", m)
+	for _, c := range ch.Candles {
+		if c.Time == utc("2026-12-17 00:00") && (c.Open != fxPrice(utc("2026-12-16 22:00")) || c.Close != fxPrice(utc("2026-12-17 21:00"))+0.0002) {
+			t.Errorf("Thursday %+v", c)
 		}
 	}
 }
 
 // Deriv's pages are a stretch of time each, so a short one isn't the end; an end before its history is
-// answered with its newest bars, which aren't joined to the older ones again.
+// answered with its newest bars, which aren't joined to the older ones again; and bars within the day before
+// Deriv's first go on from the next source.
 func TestDerivPagesPastShortPagesAndStopsAtItsYear(t *testing.T) {
 	now := utc("2026-12-21 08:00")
-	floor := utc("2026-10-01 00:00")
-	withFakeDerivFX(t, fakeDerivFX{floor: floor, now: now, span: 7 * 86400})
-	ch := candles(t, "FX:GBPUSD", "1h", 5000)
+	f := fakeDerivFX{now: now}
+	withFakeDerivFX(t, f)
+	ch := candles(t, "FX:GBPUSD", "1h", 50000)
 	if ch.Provider != "Deriv" {
 		t.Fatalf("provider %q", ch.Provider)
 	}
-	if len(ch.Candles) == 0 || ch.Candles[0].Time > floor+7*86400 {
-		t.Fatalf("%d bars from %v: the pages stopped at the first short one", len(ch.Candles), time.Unix(ch.Candles[0].Time, 0).UTC())
+	if ch.Candles[0].Time != f.floorAt() {
+		t.Fatalf("%d bars from %v: the pages stopped short of Deriv's first", len(ch.Candles), time.Unix(ch.Candles[0].Time, 0).UTC())
+	}
+	if ch.Reached {
+		t.Error("an hourly chart goes on from Yahoo before Deriv's year: not Reached")
 	}
 	for i, c := range ch.Candles {
 		if c.Time%3600 != 0 {
@@ -165,19 +218,63 @@ func TestDerivPagesPastShortPagesAndStopsAtItsYear(t *testing.T) {
 	if got := ch.Candles[len(ch.Candles)-1].Time; got != now {
 		t.Fatalf("last bar %v", time.Unix(got, 0).UTC())
 	}
-	// Bars before Deriv's year come from the next source, not Deriv's newest again.
 	resetState()
 	setHandler(nil)
-	older, err := CandlesBefore(context.Background(), "FX:GBPUSD", "1h", floor-86400, 100)
+	older, err := CandlesBefore(context.Background(), "FX:GBPUSD", "1h", f.floorAt()-86400, 100)
 	if err == nil && older.Provider == "Deriv" {
 		t.Fatalf("before Deriv's year: %d bars from Deriv", len(older.Candles))
 	}
 }
 
+// A minute chart on Monday morning has Friday's minutes: the stretches of the weekend, which have none, are
+// stepped over, not taken for the start of Deriv's history (the review: Monday 21 Dec 2026, 617 bars of
+// Monday's only, then ten flat ones from Yahoo).
+func TestForexMinutesOnMondayHaveFridays(t *testing.T) {
+	now := utc("2026-12-21 03:00")
+	withFakeDerivFX(t, fakeDerivFX{now: now})
+	ch := candles(t, "FX:EURUSD", "1m", 3000)
+	if ch.Provider != "Deriv" || len(ch.Candles) != 3000 {
+		t.Fatalf("provider %q, %d bars, notes %q", ch.Provider, len(ch.Candles), ch.Notes)
+	}
+	if first := ch.Candles[0].Time; first >= utc("2026-12-19 00:00") {
+		t.Fatalf("first minute %v: not Friday's", time.Unix(first, 0).UTC())
+	}
+	if last := ch.Candles[len(ch.Candles)-1]; last.Time != now || last.Close != fxPrice(now)+0.0002 {
+		t.Fatalf("last minute %+v", last)
+	}
+	// A paper rate or a quote asks 10 minutes (clampLimit's least): on Sunday they are Friday's last.
+	resetState()
+	sunday := utc("2026-12-20 12:00")
+	withFakeDerivFX(t, fakeDerivFX{now: sunday})
+	r := candles(t, "FX:EURUSD", "1m", 2)
+	if r.Provider != "Deriv" || r.Candles[len(r.Candles)-1].Time != utc("2026-12-18 20:59") {
+		t.Fatalf("Sunday's rate: provider %q, last %v", r.Provider, time.Unix(r.Candles[len(r.Candles)-1].Time, 0).UTC())
+	}
+}
+
+// A poll of a 4h chart on the Monday after the closed Friday of 25 Dec gets an empty stretch; a daily chart
+// after it still has the whole year (the review: 59 days from 7 Oct, kept six hours as the year).
+func TestForexYearAfterAHolidayPollIsWhole(t *testing.T) {
+	now := utc("2026-12-28 08:00")
+	withFakeDerivFX(t, fakeDerivFX{now: now})
+	poll := candles(t, "FX:EURUSD", "4h", 5)
+	if poll.Provider != "Deriv" || len(poll.Candles) < 5 {
+		t.Fatalf("poll: provider %q, %d bars", poll.Provider, len(poll.Candles))
+	}
+	for _, tf := range []string{"1D", "1W", "1M"} {
+		ch := candles(t, "FX:EURUSD", tf, 3000)
+		if first := ch.Candles[0].Time; first > utc("2026-01-05 00:00") {
+			t.Errorf("%s: %d bars from %v, want the year", tf, len(ch.Candles), time.Unix(first, 0).UTC())
+		}
+	}
+	day := candles(t, "FX:EURUSD", "1D", 3000)
+	checkDays(t, day.Candles, wantDays(utc("2025-12-29 22:00"), now))
+}
+
 // A 4h forex bar counts from New York's 17:00, as on tradingview.com: 22:00, 02:00, 06:00 UTC in the winter,
 // 21:00, 01:00 in the summer.
 func TestForexFourHoursCountFromNewYorksFive(t *testing.T) {
-	withFakeDerivFX(t, fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 30 * 86400})
+	withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
 	ch := candles(t, "FX:EURUSD", "4h", 30)
 	for _, c := range ch.Candles {
 		if h := time.Unix(c.Time, 0).UTC().Hour(); (h+2)%4 != 0 {
@@ -198,9 +295,9 @@ func TestForexFourHoursCountFromNewYorksFive(t *testing.T) {
 	}
 }
 
-// Weeks and months are of the New York days: the week of Monday 21 Dec 2026 starts with Sunday evening's hours.
+// Weeks and months are of the New York days, and a weekly chart says that Deriv's week opens at 00:00 UTC.
 func TestForexWeeksAreOfNewYorkDays(t *testing.T) {
-	withFakeDerivFX(t, fakeDerivFX{floor: utc("2026-11-02 00:00"), now: utc("2026-12-21 08:00"), span: 60 * 86400})
+	withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
 	ch := candles(t, "FX:EURUSD", "1W", 10)
 	lastWeek := ch.Candles[len(ch.Candles)-1]
 	if lastWeek.Time != utc("2026-12-21 00:00") || lastWeek.Open != fxPrice(utc("2026-12-21 00:00")) {
@@ -210,35 +307,34 @@ func TestForexWeeksAreOfNewYorkDays(t *testing.T) {
 	if prev.Close != fxPrice(utc("2026-12-18 20:00"))+0.0002 {
 		t.Fatalf("week of 14 Dec closes %v", prev.Close)
 	}
+	if !hasNote(ch.Notes, `opens at 00:00 UTC on Monday`) {
+		t.Fatalf("notes %q", ch.Notes)
+	}
+	if day := candles(t, "FX:EURUSD", "1D", 10); hasNote(day.Notes, `opens at 00:00 UTC`) {
+		t.Fatalf("a daily chart's notes %q", day.Notes)
+	}
 }
 
-// A forex pair's year of hours is kept: the next daily, weekly or monthly chart asks Deriv for its newest page
-// only, and has the hours since.
-func TestForexDaysAskTheNewestPageOnceTheYearIsKept(t *testing.T) {
-	f := fakeDerivFX{floor: utc("2026-09-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
+// A forex pair's year of hours is kept: the next daily, weekly or monthly chart asks Deriv only for the hours
+// since its last kept bar (inside 60 days, Deriv's cheaper bucket), and older pages come from what is kept.
+func TestForexDaysAskOnlyTheNewHoursOnceTheYearIsKept(t *testing.T) {
+	f := fakeDerivFX{now: utc("2026-12-21 08:00")}
 	asked := withFakeDerivFX(t, f)
-	histories := func() int {
-		n := 0
-		for _, m := range *asked {
-			if m["ticks_history"] != nil {
-				n++
-			}
-		}
-		return n
-	}
 	first := candles(t, "FX:EURUSD", "1D", 300)
-	full := histories()
-	if full < 10 {
+	full := len(histories(asked))
+	if full < 5 {
 		t.Fatalf("%d requests for the year", full)
 	}
-	// An hour on, through a fresh fake that knows it, with the chart cache emptied but the hours kept.
+	// An hour on, through a fake that knows it, with the chart cache emptied but the hours kept.
 	f.now += 3600
 	f.mu, f.asked = &sync.Mutex{}, asked
 	newDerivConn = func() derivConn { return f }
+	derivNow = func() time.Time { return time.Unix(f.now, 0) }
 	httpx.Shared = httpx.NewCache(400)
 	week := candles(t, "FX:EURUSD", "1W", 30)
-	if n := histories() - full; n != 1 {
-		t.Fatalf("%d requests for the weekly chart once the year is kept", n)
+	h := histories(asked)[full:]
+	if len(h) != 1 || h[0]["count"].(float64) > 4 || h[0]["end"] != "latest" {
+		t.Fatalf("asked %v for the weekly chart once the year is kept", h)
 	}
 	again := candles(t, "FX:EURUSD", "1D", 300)
 	if len(again.Candles) != len(first.Candles) || again.Candles[0] != first.Candles[0] {
@@ -250,40 +346,67 @@ func TestForexDaysAskTheNewestPageOnceTheYearIsKept(t *testing.T) {
 	if w := week.Candles[len(week.Candles)-1]; w.Close != fxPrice(f.now)+0.0002 {
 		t.Fatalf("this week closes %v", w.Close)
 	}
+	n := len(histories(asked))
+	older, err := CandlesBefore(context.Background(), "FX:EURUSD", "1D", utc("2026-06-01 00:00"), 50)
+	if err != nil || older.Provider != "Deriv" || len(older.Candles) != 50 {
+		t.Fatalf("older days: %v, %q, %d", err, older.Provider, len(older.Candles))
+	}
+	if older.Candles[49].Time != utc("2026-05-29 00:00") {
+		t.Fatalf("older days end %v", time.Unix(older.Candles[49].Time, 0).UTC())
+	}
+	if got := len(histories(asked)) - n; got != 0 {
+		t.Fatalf("%d requests for days kept already", got)
+	}
 }
 
-// A short chart's first day is a whole day too: the watchlist's change is of the last 3 daily bars
-// (GetQuotes), and a day cut at the start of the hours asked for would open at the wrong price.
-func TestForexShortChartsFirstDayIsWhole(t *testing.T) {
-	withFakeDerivFX(t, fakeDerivFX{floor: utc("2026-10-01 00:00"), now: utc("2026-12-21 08:00"), span: 30 * 86400})
-	for _, limit := range []int{3, 10, 15} {
-		resetState()
-		ch := candles(t, "FX:EURUSD", "1D", limit)
-		if len(ch.Candles) < limit {
-			t.Fatalf("limit %d: %d days", limit, len(ch.Candles))
+// At Deriv's first day a forex pair's older daily page is empty and says so, and isn't Yahoo's: its days close
+// where they open. The day whose hours begin before an end isn't in the page before it.
+func TestForexDaysEndAtDerivsFirst(t *testing.T) {
+	f := fakeDerivFX{now: utc("2026-12-21 08:00")}
+	withFakeDerivFX(t, f)
+	day := candles(t, "FX:EURUSD", "1D", 3000)
+	first := day.Candles[0].Time
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("asked %s", r.URL)
+		return status(r, 404, ""), nil
+	})
+	for _, keep := range []bool{true, false} {
+		if !keep {
+			derivHours.Clear()
 		}
-		for _, c := range ch.Candles {
-			day := time.Unix(c.Time, 0).UTC()
-			first := utc(day.AddDate(0, 0, -1).Format(time.DateOnly) + " 22:00")
-			if day.Weekday() == time.Monday {
-				first = c.Time // the fake, as Deriv, has no Sunday hours
-			}
-			if c.Open != fxPrice(first) {
-				t.Errorf("limit %d: %s opens %v, want the hour of %v's %v", limit, day.Format(time.DateOnly), c.Open, time.Unix(first, 0).UTC(), fxPrice(first))
-			}
+		httpx.Shared = httpx.NewCache(400)
+		older, err := CandlesBefore(context.Background(), "FX:EURUSD", "1D", first, 10)
+		if err != nil || len(older.Candles) != 0 || !older.Reached {
+			t.Fatalf("kept %v: %v, %d bars, reached %v", keep, err, len(older.Candles), older.Reached)
+		}
+		mid, err := CandlesBefore(context.Background(), "FX:EURUSD", "1D", utc("2026-12-17 00:00"), 10)
+		if err != nil || len(mid.Candles) != 10 || mid.Candles[9].Time != utc("2026-12-16 00:00") {
+			t.Fatalf("kept %v: before 17 Dec: %v %+v", keep, err, mid.Candles)
 		}
 	}
 }
 
-// Deriv's year starts at 00:00 UTC, two hours into that day's New York session: the day, week or month it
-// starts in isn't whole and isn't shown.
+// A short chart's first day is a whole day too: the watchlist's change is of the last daily bars (GetQuotes),
+// and a day cut at the start of the hours asked for would open at the wrong price.
+func TestForexShortChartsFirstDayIsWhole(t *testing.T) {
+	now := utc("2026-12-21 08:00")
+	withFakeDerivFX(t, fakeDerivFX{now: now})
+	for _, limit := range []int{3, 10, 15} {
+		resetState()
+		ch := candles(t, "FX:EURUSD", "1D", limit)
+		want := wantDays(utc("2026-11-01 22:00"), now)
+		checkDays(t, ch.Candles, want[len(want)-len(ch.Candles):])
+	}
+}
+
+// The day, week or month that Deriv's year starts inside isn't whole and isn't shown.
 func TestForexFirstBarAtDerivsFloorIsLeftOut(t *testing.T) {
-	floor := utc("2026-11-24 00:00") // a Tuesday; its day began at 22:00 on Monday
-	withFakeDerivFX(t, fakeDerivFX{floor: floor, now: utc("2026-12-21 08:00"), span: 10 * 86400})
+	now := utc("2026-12-21 08:00")
+	withFakeDerivFX(t, fakeDerivFX{now: now, floor: utc("2025-12-23 00:00")}) // a Tuesday; its day began at 22:00 on Monday
 	for _, c := range []struct {
 		tf    string
 		first int64
-	}{{"1D", utc("2026-11-25 00:00")}, {"1W", utc("2026-11-30 00:00")}, {"4h", utc("2026-11-24 02:00")}} {
+	}{{"1D", utc("2025-12-24 00:00")}, {"1W", utc("2025-12-29 00:00")}, {"1M", utc("2026-01-01 00:00")}} {
 		ch := candles(t, "FX:EURUSD", c.tf, 2000)
 		if got := ch.Candles[0].Time; got != c.first {
 			t.Errorf("%s starts %v, want %v", c.tf, time.Unix(got, 0).UTC(), time.Unix(c.first, 0).UTC())
@@ -306,38 +429,86 @@ func (f refusingDeriv) ask(ctx context.Context, msg any) ([]byte, error) {
 	return f.fakeDerivFX.ask(ctx, msg)
 }
 
-// Deriv's refusal of a run of long histories passes in a moment: the chart waits for it rather than showing
-// Yahoo's forex days, which close where they open.
-func TestForexWaitsOutDerivsRateLimit(t *testing.T) {
+func withRefusingDeriv(t *testing.T, refusals int) *int {
+	t.Helper()
 	prevWait := derivRateWait
 	derivRateWait = time.Millisecond
 	t.Cleanup(func() { derivRateWait = prevWait })
-	f := fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
+	f := fakeDerivFX{now: utc("2026-12-21 08:00")}
 	withFakeDerivFX(t, f)
-	left := 5 // 2, 4, 8, 16 and 30 waits: a minute of Deriv's
+	left := refusals
 	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
 	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
+	return &left
+}
+
+// Deriv's refusal of a run of long histories passes in a moment: a chart waits for it rather than showing
+// Yahoo's forex days, which close where they open.
+func TestForexWaitsOutDerivsRateLimit(t *testing.T) {
+	left := withRefusingDeriv(t, 5) // 2, 4, 8, 16 and 30 waits: a minute of Deriv's
 	ch := candles(t, "FX:EURUSD", "1D", 300)
-	if ch.Provider != "Deriv" || left != 0 {
-		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, left, ch.Notes)
+	if ch.Provider != "Deriv" || *left != 0 {
+		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, *left, ch.Notes)
 	}
 }
 
-// Past a minute of refusals the chart goes on to the next source.
+// Past a minute of refusals in one load, of all its pages, the chart goes on to the next source; Deriv's
+// message is named once.
 func TestForexGivesUpOnDerivAfterAMinute(t *testing.T) {
-	prevWait := derivRateWait
-	derivRateWait = time.Millisecond
-	t.Cleanup(func() { derivRateWait = prevWait })
-	f := fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
-	withFakeDerivFX(t, f)
-	left := 1000
-	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
-	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
+	left := withRefusingDeriv(t, 1000)
 	_, err := GetCandles(context.Background(), "FX:EURUSD", "1D", 300)
-	if err == nil || !strings.Contains(err.Error(), "rate limit") {
+	if err == nil || !strings.Contains(err.Error(), "Deriv: You have reached the rate limit") || strings.Contains(err.Error(), "Deriv: Deriv") {
 		t.Fatalf("err %v", err)
 	}
-	if asked := 1000 - left; asked != 6 {
+	if asked := 1000 - *left; asked != 6 {
 		t.Fatalf("asked %d times, want 6: one and five more", asked)
+	}
+}
+
+// A watchlist, a poll, the paper engine and the alerts don't wait out Deriv's rate limit: a refusing Deriv
+// holds no other symbol's quote (the review: GetQuotes with a 15 s deadline took 60 s).
+func TestForexQuotesDontWaitOutDerivsRateLimit(t *testing.T) {
+	left := withRefusingDeriv(t, 1000000)
+	derivRateWait = 2 * time.Second
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 404, ""), nil })
+	for _, ctx := range []context.Context{
+		context.Background(), // the page's /api/quotes: a quote asks 3 days
+		WithPriority(context.Background(), PriorityWatchlist),
+	} {
+		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		start := time.Now()
+		q := GetQuotes(dctx, []string{"FX:EURUSD", "FX:GBPUSD"})
+		cancel()
+		if took := time.Since(start); took > time.Second {
+			t.Fatalf("quotes took %v", took)
+		}
+		if q["FX:EURUSD"].Error == "" {
+			t.Fatalf("quote %+v", q["FX:EURUSD"])
+		}
+	}
+	for _, p := range []Priority{PriorityLive, PriorityAlerts} {
+		start := time.Now()
+		_, err := GetCandles(WithPriority(context.Background(), p), "FX:EURUSD", "4h", 300)
+		if err == nil || time.Since(start) > time.Second {
+			t.Fatalf("priority %d: %v after %v", p, err, time.Since(start))
+		}
+	}
+	if *left == 1000000 {
+		t.Fatal("Deriv wasn't asked")
+	}
+}
+
+// Yahoo's forex days, on a pair Deriv doesn't serve, say they aren't the day's prices.
+func TestYahooForexDaysSayTheyArentTheDays(t *testing.T) {
+	resetState()
+	setHandler(yahooChartAnswer(946684800, day))
+	ch := candles(t, "FX:NZDCAD", "1D", 50)
+	if ch.Provider != "Yahoo" || !hasNote(ch.Notes, `Yahoo's forex days aren't the day's real prices`) {
+		t.Fatalf("provider %q, notes %q", ch.Provider, ch.Notes)
+	}
+	resetState()
+	setHandler(yahooChartAnswer(946684800, 3600))
+	if h := candles(t, "FX:NZDCAD", "1h", 50); hasNote(h.Notes, `Yahoo's forex days`) {
+		t.Fatalf("an hourly chart's notes %q", h.Notes)
 	}
 }

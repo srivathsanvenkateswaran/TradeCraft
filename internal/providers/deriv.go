@@ -102,30 +102,47 @@ func (w *wsConn) close() {
 	}
 }
 
-// derivRateWait is how long derivAsk first waits after Deriv's rate limit before asking again; each wait after
-// is twice the one before, up to 30 times it, a minute in all. Deriv counts long histories ("You have reached
-// the rate limit for ticks_history_expensive") a minute at a time: on 21 Dec 2026 a request asked every 3
-// seconds beside a run of 23 forex years was refused for up to 35 seconds at a time, and answered again
-// from the same second of each minute. The chart waits rather than showing Yahoo's forex days, which close
-// where they open.
+// derivRateWait is how long a chart's load first waits after Deriv's rate limit before asking again; each wait
+// after is twice the one before, a minute in all for the load (derivBudget). Deriv counts long histories ("You
+// have reached the rate limit for ticks_history_expensive": a start or end more than 60 days back, 30 a
+// minute) a minute at a time: on 21 Dec 2026 a request asked every 3 seconds beside a run of 23 forex years
+// was refused for up to 35 seconds at a time, and answered again from the same second of each minute. A
+// chart waits rather than showing Yahoo's forex days, which close where they open.
 var derivRateWait = 2 * time.Second
 
-// derivAsk sends one message and checks the reply for Deriv's own error.
-func derivAsk(ctx context.Context, c derivConn, msg any) ([]byte, error) {
-	wait := derivRateWait
-	for waited := time.Duration(0); ; {
+// derivBudget is how long one load may still wait out Deriv's rate limit: a minute for a chart's load, none
+// for the rest (derivMayWait).
+type derivBudget struct {
+	left, next time.Duration
+}
+
+// derivMayWait is the budget of a load of limit bars at ctx's priority. Only a chart the user is looking at
+// waits, and only a load of more bars than a quote's, a poll's or a paper rate's (10, which clampLimit raises
+// them to): a watchlist, the live updates, the paper engine and the alerts go on to the next source at once,
+// so that one pair's refusal holds none of the others.
+func derivMayWait(ctx context.Context, limit int) *derivBudget {
+	if PriorityOf(ctx) != PriorityChart || limit <= 10 {
+		return &derivBudget{}
+	}
+	return &derivBudget{left: 30 * derivRateWait, next: derivRateWait}
+}
+
+// derivAsk sends one message and checks the reply for Deriv's own error, waiting out Deriv's rate limit
+// within b (nil: not at all).
+func derivAsk(ctx context.Context, c derivConn, msg any, b *derivBudget) ([]byte, error) {
+	for {
 		data, err := derivAskOnce(ctx, c, msg)
-		if err == nil || waited >= 30*derivRateWait || !strings.Contains(err.Error(), "rate limit") {
+		if err == nil || b == nil || b.left <= 0 || !strings.Contains(err.Error(), "rate limit") {
 			return data, err
 		}
-		wait = min(wait, 30*derivRateWait-waited)
+		wait := min(b.next, b.left)
 		select {
 		case <-ctx.Done():
 			return nil, err
 		case <-time.After(wait):
 		}
-		waited += wait
-		wait *= 2
+		b.left -= wait
+		b.next *= 2
 	}
 }
 
@@ -143,7 +160,7 @@ func derivAskOnce(ctx context.Context, c derivConn, msg any) ([]byte, error) {
 		return nil, errors.New("Deriv sent something unreadable")
 	}
 	if j.Error != nil {
-		return nil, fmt.Errorf("Deriv: %s", j.Error.Message)
+		return nil, errors.New(j.Error.Message) // the chain names the source
 	}
 	return data, nil
 }
@@ -163,7 +180,7 @@ func derivSymbols(ctx context.Context) *derivList {
 	l, err := cached("deriv:symbols", sixHours, func() (*derivList, error) {
 		c := newDerivConn()
 		defer c.close()
-		data, err := derivAsk(ctx, c, map[string]string{"active_symbols": "brief"})
+		data, err := derivAsk(ctx, c, map[string]string{"active_symbols": "brief"}, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -246,11 +263,15 @@ type derivHistory struct {
 // before it. A forex pair (fx) has its 2h, 4h, daily and longer bars made from hourly ones on New York's day,
 // as tradingview.com's are (fxsession.go): Deriv's own daily bars are UTC days.
 //
-// Deriv sends no more than a stretch of time a request, whatever count asks (21 Dec 2026: 1,389 hourly bars
-// of frxEURUSD, 83 days, for a count of 2,000 or 5,000), so a page short of count isn't the end of the
-// history. Its history is a year at every granularity (from 22 Dec 2025 that day), and an end before it is
-// answered with the newest bars, which are left out: the page is empty and the loading stops there, without
-// saying that the first bar was reached, so that a forex pair goes on from Yahoo.
+// Deriv answers a request with the bars of min(count, 2,000) steps of its granularity of wall-clock time back
+// from its end (21 Dec 2026: 1,389 hourly bars of frxEURUSD for a count of 2,000, the 2,000 hours from 29
+// Sep). A stretch that starts on a Saturday or Sunday starts on the Friday before at 5m and longer, not at
+// 1m; a stretch inside a closure (a weekend at 1m, the Friday of 25 Dec or 1 Jan, both shut all day) has no
+// bars. So a short page isn't the end of the history, nor is an empty one: an empty stretch is stepped over,
+// as a whole page's worth, for up to derivGap. Deriv's history is a year back from now at every granularity
+// (derivYear), and an end before it is answered with the newest bars, which are left out. A load that gets to
+// the year's start has reached Deriv's first bar: a forex pair's daily, weekly and monthly charts end there
+// (ranOut), its charts within the day go on from Yahoo.
 func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, fx bool) ([]series.Candle, error) {
 	base := series.NativeBase(tf, derivOrder)
 	want := series.MustParseTf(tf)
@@ -261,57 +282,31 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 	if base == "" {
 		return nil, fmt.Errorf("Deriv can't build a %s chart", tf)
 	}
-	// fromFloor: the hours start at Deriv's first, 00:00 UTC, which is inside a New York day.
-	fromFloor := false
+	step := derivNative[base]
+	now := derivNow().Unix()
+	yearStart := now - derivYear
+	budget := derivMayWait(ctx, limit)
+	// reached: the bars go back to Deriv's first, whose New York day, week or month isn't whole.
+	reached := false
+	if end > 0 && end <= yearStart {
+		if want.Seconds >= 86400 && session {
+			ranOut(ctx)
+		}
+		return nil, nil // before Deriv's year: nothing to ask
+	}
 	out, err := func() ([]series.Candle, error) {
 		symbol := ticker
 		if d, ok := derivSymbols(ctx).byKey[ticker]; ok && d.symbol != "" {
 			symbol = d.symbol
 		}
-		per := 1
-		if base != tf {
-			per = int(math.Ceil(float64(want.Seconds) / float64(derivNative[base])))
-		}
-		total := min(limit*per, series.MaxBars)
-		var pages [][]series.Candle
-		got := 0
-		before := end
 		c := newDerivConn()
 		defer c.close()
-		// A forex pair's hours for days, weeks and months are its whole year (derivHours): its newest page
-		// joins the kept hours.
-		keep := session && end == 0
-		if keep {
-			if kept, ok := derivHoursOf(symbol); ok {
-				data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", 3600, derivPage, "latest"})
-				if err != nil {
-					return nil, err
-				}
-				page, err := parseDeriv(data)
-				if err != nil {
-					return nil, errors.New("Deriv sent something unreadable")
-				}
-				if len(page) > 0 && page[0].Time <= kept[len(kept)-1].Time {
-					older := kept[:0:0]
-					for _, b := range kept {
-						if b.Time < page[0].Time {
-							older = append(older, b)
-						}
-					}
-					hours := derivAligned(append(older, page...), 3600)
-					derivHoursKeep(symbol, hours)
-					fromFloor = true
-					return hours, nil
-				}
-			}
-		}
-		for got < total {
-			count := min(derivPage, total-got)
+		ask := func(count int, before int64) ([]series.Candle, error) {
 			var at any = "latest"
 			if before > 0 {
 				at = before - 1
 			}
-			data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", derivNative[base], count, at})
+			data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", step, count, at}, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -322,16 +317,80 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 			if before > 0 {
 				page = slices.DeleteFunc(page, func(b series.Candle) bool { return b.Time >= before })
 			}
+			return page, nil
+		}
+		// A forex pair's year of hours, kept (derivHours): a page before a time is read from it, and a load
+		// without one asks only the hours since its last bar.
+		if session {
+			if kept, ok := derivHoursOf(symbol); ok {
+				reached = true
+				if end > 0 {
+					return slices.DeleteFunc(slices.Clone(kept), func(b series.Candle) bool { return b.Time >= end }), nil
+				}
+				since := int((now-kept[len(kept)-1].Time)/3600) + 2
+				if since <= derivPage {
+					page, err := ask(since, 0)
+					if err != nil {
+						return nil, err
+					}
+					hours := kept
+					if len(page) > 0 {
+						older := kept[:0:0]
+						for _, b := range kept {
+							if b.Time < page[0].Time {
+								older = append(older, b)
+							}
+						}
+						hours = derivAligned(append(older, page...), 3600)
+						derivHoursKeep(symbol, hours)
+					}
+					return hours, nil
+				}
+				reached = false // kept too long ago: asked afresh
+			}
+		}
+		per := 1
+		if base != tf {
+			per = int(math.Ceil(float64(want.Seconds) / float64(step)))
+		}
+		total := min(limit*per, series.MaxBars)
+		var pages [][]series.Candle
+		got := 0
+		before := end
+		gap := int64(0) // seconds of empty stretches since the last bar
+		count := min(derivPage, total)
+		for got < total {
+			page, err := ask(count, before)
+			if err != nil {
+				return nil, err
+			}
 			if len(page) == 0 {
-				fromFloor = true
-				break
+				top := before
+				if top == 0 {
+					top = now
+				}
+				before = top - int64(count)*step
+				gap += int64(count) * step
+				if before <= yearStart {
+					reached = true
+					break
+				}
+				if gap > derivGap {
+					break
+				}
+				count = derivPage // the next stretch as long as a page can be
+				continue
 			}
 			pages = append(pages, page)
 			got += len(page)
-			before = page[0].Time
+			if page[0].Time%step != 0 {
+				got-- // the stretch's beginning, part of a bar (derivAligned)
+			}
+			before, gap = page[0].Time, 0
+			count = min(derivPage, total-got)
 		}
-		bars := derivAligned(joinPages(pages), derivNative[base])
-		if keep && fromFloor && len(bars) > 0 {
+		bars := derivAligned(joinPages(pages), step)
+		if session && end == 0 && reached && len(bars) > 0 {
 			derivHoursKeep(symbol, bars)
 		}
 		return bars, nil
@@ -341,15 +400,34 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 		return nil, err
 	}
 	mark("deriv", true, nil)
-	if session {
-		bars := fxResample(out, want)
-		if fromFloor && len(bars) > 0 {
-			bars = bars[1:] // the first day, week or month without its first hours
-		}
-		return last(bars, limit), nil
+	if !session {
+		return finishFor(ctx, out, base, tf, limit), nil
 	}
-	return finishFor(ctx, out, base, tf, limit), nil
+	bars := fxResample(out, want)
+	if reached && len(bars) > 0 {
+		bars = bars[1:] // the first day, week or month without its first hours
+	}
+	if end > 0 {
+		// the bar of end's own day, week or month, which has hours before end
+		bars = slices.DeleteFunc(bars, func(b series.Candle) bool { return b.Time >= end })
+	}
+	if reached && want.Seconds >= 86400 {
+		ranOut(ctx) // a forex pair's days go back to Deriv's first: Yahoo's before it close where they open
+	}
+	return last(bars, limit), nil
 }
+
+// derivYear is how far back Deriv's history goes at every granularity: frxEURUSD's from Monday 22 Dec 2025 on
+// 21 Dec 2026, the first trading day after a year back. derivGap is the most of empty stretches stepped over
+// before a load stops without having reached it: more than the four days from Thursday 24 Dec 2026, 21:00 UTC,
+// to Monday's opening.
+const (
+	derivYear = 365 * 86400
+	derivGap  = 4 * 86400
+)
+
+// derivNow is the clock derivCandles reckons Deriv's year from. Tests set it.
+var derivNow = time.Now
 
 // derivAligned is ascending bars of a page or pages with each bar at the start of its granularity's step.
 // The first bar of a Deriv answer is stamped with the start of the stretch it sends, 08:41:18 for a day, and
