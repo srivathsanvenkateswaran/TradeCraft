@@ -113,3 +113,31 @@ func TestPointValueInTheTradesJSON(t *testing.T) {
 		t.Errorf("a share's trade JSON %s has a point value", b)
 	}
 }
+
+func TestFuturesSizeIsTruncatedToWholeContracts(t *testing.T) {
+	// 600,000 at 100 % is 2.4 ES contracts at 5,000 × 50: TradingView truncates it to 2.
+	s := obj(t, `{"initialCapital":600000,"feePct":0,"slippagePct":0,`+longAt+`}`)
+	r := mustBacktest(t, oneTrade(5000, 5010, 5010), s, backtest.Options{Symbol: "CME_MINI:ES1!"})
+	if len(r.Trades) != 1 {
+		t.Fatalf("trades %+v", r.Trades)
+	}
+	near(t, "contracts", r.Trades[0].Qty, 2, 0)
+	near(t, "P&L", r.Trades[0].PnL, 1000, 1e-6)
+	near(t, "equity", r.Equity[len(r.Equity)-1].Value, 601000, 1e-6)
+	if r.Stats.Unfilled != 0 {
+		t.Errorf("unfilled %d", r.Stats.Unfilled)
+	}
+
+	// 100,000, TradingView's default capital, buys 0.4 of one: no trade, and the run says why.
+	r = mustBacktest(t, oneTrade(5000, 5010, 5010), with(t, s, `{"initialCapital":100000}`), backtest.Options{Symbol: "CME_MINI:ES1!"})
+	if len(r.Trades) != 0 || r.Open != nil || r.Stats.Unfilled != 2 { // the signal on each of the first two closes
+		t.Errorf("trades %+v, open %v, unfilled %d", r.Trades, r.Open, r.Stats.Unfilled)
+	}
+	if b, _ := backtest.Marshal(r); !strings.Contains(string(b), `"unfilled":2`) {
+		t.Errorf("the JSON %s doesn't count the unfilled entry", b)
+	}
+
+	// A share keeps its fraction.
+	r = mustBacktest(t, oneTrade(5000, 5010, 5010), with(t, s, `{"initialCapital":100000}`), backtest.Options{Symbol: "NASDAQ:AAPL"})
+	near(t, "shares", r.Trades[0].Qty, 20, 1e-9)
+}

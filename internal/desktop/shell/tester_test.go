@@ -838,3 +838,21 @@ func TestATradesValueCountsThePointValue(t *testing.T) {
 		t.Errorf("the orders are %+v", l.Orders)
 	}
 }
+
+// A futures run whose order size never came to one contract says so where the report would be.
+func TestNoTradesSaysTheSizeWasUnderOneContract(t *testing.T) {
+	s := &Shell{}
+	run := statsFixture()
+	run.Result.Trades, run.Result.Open = nil, nil
+	s.testerRows(run)
+	if s.tester.empty != tlNoTradesMore {
+		t.Errorf("a run without trades says %q", s.tester.empty)
+	}
+	run = statsFixture()
+	run.Result.Trades, run.Result.Open = nil, nil
+	run.Result.Stats.Unfilled = 2
+	s.testerRows(run)
+	if want := "2 entries weren't filled: their order size came to less than one contract. Raise the initial capital or the order size."; s.tester.empty != want {
+		t.Errorf("a run of unfilled entries says %q, want %q", s.tester.empty, want)
+	}
+}

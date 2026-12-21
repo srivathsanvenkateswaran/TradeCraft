@@ -363,12 +363,16 @@ func (s *Shell) tlEmpty(gtx layout.Context) {
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(width, size.Y)}
 	m := op.Record(gtx.Ops)
-	d := s.th.Centred(lgtx, tlNoTradesMore, 16, font.Normal, p.dp(24), s.th.Text)
-	more := m.Stop()
+	more := s.tester.empty
+	if more == "" {
+		more = tlNoTradesMore
+	}
+	d := s.th.Centred(lgtx, more, 16, font.Normal, p.dp(24), s.th.Text)
+	lines := m.Stop()
 	y := max(0, (size.Y-p.dp(24+12)-d.Size.Y)/2)
 	p.middle(size.X/2, y, noTrades, 18, font.SemiBold, 24, s.th.Text)
 	st := op.Offset(image.Pt((size.X-d.Size.X)/2, y+p.dp(24+12))).Push(gtx.Ops)
-	more.Add(gtx.Ops)
+	lines.Add(gtx.Ops)
 	st.Pop()
 }
 
@@ -620,6 +624,9 @@ func (s *Shell) reportPage(gtx layout.Context, run *strategyRun, top int, draw b
 		note = strconv.Itoa(len(run.Bars)) + " bars · " + note
 		if run.Note != "" {
 			note += " · " + run.Note
+		}
+		if u := backtest.UnfilledNote(run.Result.Stats.Unfilled); u != "" {
+			note += " · " + u
 		}
 		ngtx := gtx
 		ngtx.Constraints.Max.X = inner

@@ -544,6 +544,9 @@ type Stats struct {
 	Fills string `json:"fills"`
 	// IntrabarCovered counts the bars the magnifier had lower-timeframe bars for.
 	IntrabarCovered int `json:"intrabarCovered"`
+	// Unfilled counts the entries of a futures contract that weren't filled because the order size came to
+	// less than one contract: TradingView truncates a percent-of-equity size to whole contracts.
+	Unfilled int `json:"unfilled,omitempty"`
 }
 
 // Result is one backtest. A position still open after the last bar isn't one of Trades: it is Open (nil
@@ -583,20 +586,38 @@ func PointValueOf(symbol string) float64 {
 	return 1
 }
 
-// pointValue is the point value a run counts and what its costs line says of it: "" for 1.
-func (o Options) pointValue() (float64, string) {
-	pv := o.PointValue
+// pointValue is the point value a run counts, what its costs line says of it ("" for 1), and whether its
+// orders are in whole contracts: a futures contract's are, as TradingView truncates a percent-of-equity size
+// to the symbol's minimum quantity, one contract.
+func (o Options) pointValue() (pv float64, note string, whole bool) {
+	pv = o.PointValue
 	if pv == 0 {
 		pv = PointValueOf(o.Symbol)
 	}
 	switch {
 	case pv < 0:
-		return 1, "point value unknown, counted as 1"
+		return 1, "point value unknown, counted as 1", true
 	case pv == 1:
-		return 1, ""
+		return 1, "", false
 	}
-	return pv, NumString(pv) + " a point"
+	return pv, NumString(pv) + " a point", true
 }
+
+// UnfilledNote is what a run says of n entries of a futures contract that weren't filled because the order
+// size came to less than one contract, or "" for none.
+func UnfilledNote(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return "1 entry wasn't filled: its order size came to less than one contract. Raise the initial capital or the order size."
+	}
+	return strconv.Itoa(n) + " entries weren't filled: their order size came to less than one contract. Raise the initial capital or the order size."
+}
+
+// wholeTol is how far under a whole number of contracts an order size may be and still be that number: the
+// rounding of capital that buys exactly one contract with its commission.
+const wholeTol = 1e-9
 
 // over is the error of a run that should end early.
 func (o Options) over() error {
@@ -783,7 +804,8 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	maxBars := num("maxBarsInTrade")
 	longName, shortName := nameOf(Prop(s, "entryLongName"), "Long"), nameOf(Prop(s, "entryShortName"), "Short")
 	intrabar, _ := s.vals["intrabar"].(string)
-	pv, pvNote := opt.pointValue()
+	pv, pvNote, whole := opt.pointValue()
+	unfilled := 0
 
 	// Sub-bars inside each bar, for the magnifier: subAt[i] = [from, to) into SubBars.
 	sub := opt.SubBars
@@ -829,6 +851,12 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		// The order's size is of the contracts' notional, the price times the point value, as TradingView's.
 		notional := float64(fill * pv)
 		qty := alloc / (notional * (1 + fee))
+		if whole && qty > 0 {
+			if qty = math.Floor(qty + wholeTol); qty == 0 {
+				unfilled++
+				return
+			}
+		}
 		if qty <= 0 {
 			return
 		}
@@ -1065,6 +1093,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		st.Fills = "Stop first when a bar touches both"
 	}
 	st.IntrabarCovered = covered
+	st.Unfilled = unfilled
 	return &Result{Trades: trades, Open: open, Equity: equity, Stats: st}, nil
 }
 

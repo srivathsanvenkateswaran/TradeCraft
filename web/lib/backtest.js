@@ -208,6 +208,10 @@ export function backtest(bars, strategy, { subBars = null, step, days, pointValu
     shortName = nameOf(s.entryShortName, "Short");
   const pv = pointValue < 0 || !(pointValue > 0) ? 1 : pointValue;
   const pvNote = pointValue < 0 ? "point value unknown, counted as 1" : pv !== 1 ? `${pv} a point` : "";
+  // A futures contract's orders are in whole contracts, as TradingView truncates a percent-of-equity size to
+  // the symbol's minimum quantity; an entry worth less than one isn't filled, and is counted.
+  const whole = pointValue < 0 || pv !== 1;
+  let unfilled = 0;
   const fee = s.feePct / 100,
     slip = s.slippagePct / 100,
     half = s.spreadPct / 200;
@@ -239,7 +243,14 @@ export function backtest(bars, strategy, { subBars = null, step, days, pointValu
     const alloc = (cash * s.positionPct) / 100;
     // The order's size is of the contracts' notional, the price times the point value, as TradingView's.
     const notional = fill * pv;
-    const qty = alloc / (notional * (1 + fee));
+    let qty = alloc / (notional * (1 + fee));
+    if (whole && qty > 0) {
+      qty = Math.floor(qty + 1e-9);
+      if (qty === 0) {
+        unfilled++;
+        return;
+      }
+    }
     if (qty <= 0) return;
     cash -= qty * notional * (1 + fee);
     pos = {
@@ -397,6 +408,7 @@ export function backtest(bars, strategy, { subBars = null, step, days, pointValu
         ? "OHLC path: open, nearer extreme, far extreme, close"
         : "Stop first when a bar touches both";
   st.intrabarCovered = covered;
+  if (unfilled) st.unfilled = unfilled;
   return { trades, openTrade, equity, stats: st };
 }
 

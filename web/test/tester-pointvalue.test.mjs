@@ -53,3 +53,12 @@ test("the quant checks run the same point value", () => {
   const q = quantChecks(bars, strat(), { mcRuns: 10, pointValue: 50 });
   assert.ok(q.gates.length > 0);
 });
+
+test("a futures size is truncated to whole contracts, and an entry under one is counted", () => {
+  const r = backtest(bars, strat({ initialCapital: 600000 }), { pointValue: 50 });
+  assert.equal(r.trades[0].qty, 2);
+  const none = backtest(bars, strat({ initialCapital: 100000 }), { pointValue: 50 });
+  assert.equal(none.trades.length, 0);
+  assert.equal(none.stats.unfilled, 2);
+  assert.equal(backtest(bars, strat({ initialCapital: 100000 })).trades[0].qty, 20); // a share keeps its fraction
+});

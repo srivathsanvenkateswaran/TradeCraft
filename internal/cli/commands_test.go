@@ -102,6 +102,12 @@ func TestBacktestCommand(t *testing.T) {
 		t.Fatalf("json: %v %+v", err, r)
 	}
 
+	// A futures contract counts its point value, and says when no entry bought one contract.
+	out, errOut, code = run(t, "", "backtest", "CME_MINI:ES1!", "--strategy", file)
+	if code != 0 || !strings.Contains(out, "50 a point") || !strings.Contains(out, "less than one contract") {
+		t.Errorf("ES: %d %s %s", code, out, errOut)
+	}
+
 	_, errOut, code = run(t, `{"entryLong": [{"left": "nope", "op": ">", "right": 1}]}`, "backtest", "btc", "--strategy", "-")
 	if code != 1 || errOut == "" {
 		t.Errorf("bad operand: code %d, %s", code, errOut)

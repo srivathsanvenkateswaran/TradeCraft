@@ -103,8 +103,10 @@ func TestParityWithJS(t *testing.T) {
 	// and an unknown one.
 	for _, pv := range []float64{50, 1000, 0.5, -1} {
 		for _, extra := range []string{
-			`"feePct":0.1,"slippagePct":0.05,"stopLossPct":2,"takeProfitPct":4,"positionPct":"50"`,
-			`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"spreadPct":0.2,"trailingStopPct":3,"intrabar":"ohlc","feePct":0.1`,
+			`"feePct":0.1,"slippagePct":0.05,"stopLossPct":2,"takeProfitPct":4,"positionPct":"50","initialCapital":200000000`,
+			`"entryShort":[{"left":"fast","op":"crossesBelow","right":"slow"}],"spreadPct":0.2,"trailingStopPct":3,"intrabar":"ohlc","feePct":0.1,"initialCapital":300000000`,
+			// Too little for one contract: no trades, each entry counted as unfilled.
+			`"initialCapital":1000`,
 		} {
 			cases = append(cases, parityCase{Set: "btc", Strategy: ema[:len(ema)-1] + "," + extra + "}", CSV: true, PointValue: pv})
 		}
