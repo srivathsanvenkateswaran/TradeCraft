@@ -283,3 +283,23 @@ func TestALiveRefreshThatFailsBeforeTheClose(t *testing.T) {
 		return len(v) == 156 && v[77] == 201 && v[155] == 202
 	})
 }
+
+// A replay started on Apple's 3D bar of 11 Dec 2026 starts where that bar ends, after its third session (14 and 15
+// Dec are in it too): at 16 Dec, not at 11 Dec + 3 days.
+func TestAReplayOnAStocksThreeDaysStartsAfterItsSessions(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	ts := replayShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"3D"}]}`, func(f *fakeData) {
+		f.tfBars = map[string][]series.Candle{"3D": {
+			{Time: d("2026-12-08"), Open: 1, High: 2, Low: 1, Close: 2},
+			{Time: d("2026-12-11"), Open: 2, High: 3, Low: 2, Close: 3},
+			{Time: d("2026-12-16"), Open: 3, High: 4, Low: 3, Close: 4},
+		}}
+	})
+	ts.replayFromTime(d("2026-12-11") + 3600)
+	if got := ts.rp.sess.At; got != d("2026-12-16") {
+		t.Errorf("the replay starts at %v, want 2026-12-16", time.Unix(got, 0).UTC())
+	}
+}
