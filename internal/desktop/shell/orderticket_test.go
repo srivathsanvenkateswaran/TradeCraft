@@ -6,10 +6,12 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"tradecraft/internal/paper"
@@ -95,10 +97,10 @@ func TestLimitTakesItsPrice(t *testing.T) {
 			t.Errorf("a limit's ticket doesn't show %q", want)
 		}
 	}
-	tk.price.SetText("96.5")
+	tk.price.SetText("96")
 	tk.qty.SetText("3")
 	o, err := ts.ticketOrder()
-	if err != nil || o.Type != paper.Limit || o.Price == nil || *o.Price != 96.5 || o.StopPrice != nil || o.Qty != 3 {
+	if err != nil || o.Type != paper.Limit || o.Price == nil || *o.Price != 96 || o.StopPrice != nil || o.Qty != 3 {
 		t.Errorf("the order is %+v, %v", o, err)
 	}
 	// It waits a week, TradingView's time in force for a new limit; good till cancelled has no expiry.
@@ -515,9 +517,10 @@ func TestFuTheTicketOfANonTradableSymbolSaysSo(t *testing.T) {
 }
 
 // The dogfood run of 2026-12-21 (S2-2): "45800" typed after "45990.00" in the price field made
-// 45990.0045800, which the button and "Ask − n" repeated. The field takes no digit past the symbol's tick,
-// so the price stays one the symbol has.
-func TestThePriceFieldTakesNoDigitPastTheTick(t *testing.T) {
+// 45990.0045800. TradingView takes the digits while the field is being typed in, prices the order and says
+// it on the button at the nearest tick ("@ 45,990.00"), and writes the field at the tick when it is left or
+// Enter is pressed (45800.129 is 45800.13), as the review of fix/trading-ticket measured it.
+func TestThePriceFieldIsPricedAtTheTick(t *testing.T) {
 	ft := newTradingFake()
 	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
 		c.Trading = ft
@@ -539,17 +542,108 @@ func TestThePriceFieldTakesNoDigitPastTheTick(t *testing.T) {
 		t.Fatalf("the price field has %q", was)
 	}
 	// The keyboard in the field, the caret after its text, as a click at its end leaves it.
-	ts.under = func(gtx layout.Context) { tk.price.Focus(gtx); ts.under = nil }
-	ts.w.Frame()
-	ts.w.Frame()
+	focus := func() {
+		ts.under = func(gtx layout.Context) { tk.price.Focus(gtx); ts.under = nil }
+		ts.w.Frame()
+		ts.w.Frame()
+	}
+	focus()
 	tk.price.SetText(was)
 	ts.w.Frame()
 	ts.w.Type("45800")
 	ts.w.Frame()
-	if tk.price.Text() != was {
-		t.Errorf("45800 typed after %s made %q", was, tk.price.Text())
+	if tk.price.Text() != "95.0045800" {
+		t.Errorf("45800 typed after %s made %q, want the digits taken", was, tk.price.Text())
 	}
 	if _, second := ts.submitWords(); second != "1 BTCUSDT @ 95.00 LIMIT" {
 		t.Errorf("the button says %q", second)
+	}
+	if o, err := ts.ticketOrder(); err != nil || o.Price == nil || *o.Price != 95 {
+		t.Errorf("the order is %+v, %v, want it at 95", o, err)
+	}
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	ts.w.Frame()
+	if tk.price.Text() != "95.00" {
+		t.Errorf("the field left reads %q, want 95.00", tk.price.Text())
+	}
+
+	focus()
+	tk.price.SetText("95.129")
+	ts.w.Frame()
+	if _, second := ts.submitWords(); second != "1 BTCUSDT @ 95.13 LIMIT" {
+		t.Errorf("for 95.129 the button says %q", second)
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if tk.price.Text() != "95.13" {
+		t.Errorf("after Enter the field reads %q, want 95.13", tk.price.Text())
+	}
+}
+
+// A futures contract is priced at its own tick, not its last decimal: ES in quarters, as TradingView's ticket
+// steps it.
+func TestAFuturesOrderIsPricedAtItsTick(t *testing.T) {
+	const es = "CME_MINI:ES1!"
+	ts, _ := ticketShell(t, paper.Limit, 100)
+	ts.openTicket(es, paper.Buy, paper.Limit, 5000.1, "")
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	if got := ts.symbolTick(es, 5000); got != 0.25 {
+		t.Fatalf("ES's tick is %v", got)
+	}
+	for text, want := range map[string]float64{"5000.10": 5000, "5000.13": 5000.25, "4999.874": 4999.75, "5000.5": 5000.5} {
+		tk.price.SetText(text)
+		if o, err := ts.ticketOrder(); err != nil || o.Price == nil || *o.Price != want {
+			t.Errorf("%s is priced %+v, %v, want %v", text, o.Price, err, want)
+		}
+	}
+	tk.price.SetText("5000")
+	tk.unit.Value = unitTicks
+	tk.tpOn.On, tk.slOn.On = true, true
+	tk.tp.SetText("4")
+	tk.sl.SetText("2")
+	o, err := ts.ticketOrder()
+	if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 5001 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 4999.5 {
+		t.Errorf("4 and 2 ticks from 5000 are %+v, %v, want 5001 and 4999.5", o.Bracket, err)
+	}
+}
+
+// A change of the exits' unit shows the same take profit and stop loss in the new one, as TradingView does,
+// rather than reading the old numbers in the new unit.
+func TestTheExitsKeepTheirLevelsWhenTheUnitChanges(t *testing.T) {
+	ts, _ := ticketShell(t, paper.Limit, 100) // the chart's prices are whole: the tick is 1
+	tk := &ts.tradingOf().ticket
+	tk.qty.SetText("10")
+	tk.tpOn.On, tk.slOn.On = true, true
+	tk.unit.Value = unitTicks
+	tk.tp.SetText("3")
+	tk.sl.SetText("2")
+	levels := func(when string) {
+		t.Helper()
+		o, err := ts.ticketOrder()
+		if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 103 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 98 {
+			t.Errorf("%s the exits are %+v, %v, want 103 and 98", when, o.Bracket, err)
+		}
+	}
+	levels("in ticks")
+	for _, c := range []struct {
+		unit   int
+		tp, sl string
+	}{
+		{unitPrice, "103", "98"},
+		{unitPercent, "3", "2"},
+		{unitMoney, "30.00", "20.00"},
+		{unitTicks, "3", "2"},
+		{unitPercent, "3", "2"},
+		{unitPrice, "103", "98"},
+	} {
+		from := tk.unit.Value
+		tk.unit.Value = c.unit
+		ts.tkConvertExits(from)
+		if tk.tp.Text() != c.tp || tk.sl.Text() != c.sl {
+			t.Errorf("from unit %d to %d the exits read %q and %q, want %q and %q", from, c.unit, tk.tp.Text(), tk.sl.Text(), c.tp, c.sl)
+		}
+		levels("after the change to unit " + strconv.Itoa(c.unit))
 	}
 }

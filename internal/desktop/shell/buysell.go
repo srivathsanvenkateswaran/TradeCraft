@@ -155,7 +155,7 @@ func (s *Shell) oneClickQty() float64 {
 	return 1
 }
 
-// directPrice is the price a direct entry at price sends and its row says: price in symbol's decimals.
+// directPrice is the price a direct entry at price sends and its row says: price at symbol's tick.
 func (s *Shell) directPrice(symbol string, price float64) float64 {
-	return roundTo(price, s.symbolDecimals(symbol, price))
+	return onTick(price, s.symbolTick(symbol, price))
 }

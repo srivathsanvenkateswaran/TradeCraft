@@ -578,6 +578,26 @@ func (s *Shell) symbolDecimals(symbol string, px float64) int {
 	return 6
 }
 
+// symbolTick is the least step of symbol's prices: its contract's tick where one is known and its decimals
+// can write it (0.25 for ES), else the last decimal its chart writes prices with.
+func (s *Shell) symbolTick(symbol string, px float64) float64 {
+	step := math.Pow(10, -float64(s.symbolDecimals(symbol, px)))
+	if t := paper.TickOf(symbol); t > 0 {
+		if n := t / step; math.Abs(n-math.Round(n)) < 1e-9 {
+			return t
+		}
+	}
+	return step
+}
+
+// onTick is px at the nearest of tick's steps, as an order is priced.
+func onTick(px, tick float64) float64 {
+	if !(tick > 0) {
+		return px
+	}
+	return math.Round(math.Round(px/tick)*tick*1e10) / 1e10
+}
+
 // priceText is a price of symbol in its decimals, as a field takes it.
 func (s *Shell) priceText(symbol string, px float64) string {
 	return fmtNum(px, s.symbolDecimals(symbol, px))
