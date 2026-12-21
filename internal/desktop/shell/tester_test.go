@@ -824,3 +824,17 @@ func TestTheTesterSaysItRecalculates(t *testing.T) {
 		t.Error("the cue is on screen after the run")
 	}
 }
+
+// A futures trade's value in the list of trades is its contracts' notional, price × point value, as
+// TradingView's Size column: one ES at 5,000 is 250,000 USD.
+func TestATradesValueCountsThePointValue(t *testing.T) {
+	tr := backtest.Trade{Side: "long", EntryTime: 86400, ExitTime: 2 * 86400, EntryPrice: 5000, ExitPrice: 5010, Qty: 1,
+		PnL: 500, PnLPct: 0.2, Bars: 1, EntryReason: "Long", ExitReason: "Exit long", PointValue: 50}
+	l := tradeRow(tr, 1, false, "1D", true)
+	if l.Cells[4] != "1" || l.Cells[5] != "+500.00" || l.Value != "250,000.00" {
+		t.Errorf("the row is %q with %q", l.Cells, l.Value)
+	}
+	if l.Orders[0].Size != "250,500.00" || l.Orders[1].Size != "250,000.00" {
+		t.Errorf("the orders are %+v", l.Orders)
+	}
+}

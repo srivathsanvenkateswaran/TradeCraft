@@ -840,8 +840,10 @@ export function initPanels(app) {
         }
       }
       const step = parseTf(p.cfg.tf).seconds;
-      const r = backtest(bars, strat, { subBars, step, days: p.days });
-      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days };
+      // A futures contract counts its point value, as TradingView's tester counts syminfo.pointvalue.
+      const pv = termsOf(p.cfg.symbol).pointValue || 1;
+      const r = backtest(bars, strat, { subBars, step, days: p.days, pointValue: pv });
+      lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars, step, days: p.days, pointValue: pv };
       const entryMark = (t) => ({
         time: t.entryTime,
         position: t.side === "long" ? "belowBar" : "aboveBar",

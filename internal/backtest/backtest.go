@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/paper"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
 )
@@ -448,24 +449,43 @@ type Trade struct {
 	Bars        int     // bars held
 	EntryReason string
 	ExitReason  string
+	// PointValue is what a move of 1 in the price is worth for one unit, in the symbol's currency: a futures
+	// contract's multiplier (50 for ES), 1 for everything else. Qty × price × PointValue is a side's value.
+	PointValue float64
 }
 
-// MarshalJSON writes the JS trade object.
+// ValueAt is the trade's value at price, in money: its quantity × price × point value (a futures contract's
+// notional). A trade without a point value counts 1.
+func (t Trade) ValueAt(price float64) float64 {
+	pv := t.PointValue
+	if pv <= 0 {
+		pv = 1
+	}
+	return t.Qty * price * pv
+}
+
+// MarshalJSON writes the JS trade object. Its pointValue is there only when it isn't 1, as the JS writes it.
 func (t Trade) MarshalJSON() ([]byte, error) {
+	var pv *jsonx.F
+	if t.PointValue != 1 && t.PointValue != 0 {
+		f := jsonx.F(t.PointValue)
+		pv = &f
+	}
 	return jsonx.Marshal(struct {
-		Side        string  `json:"side"`
-		EntryTime   int64   `json:"entryTime"`
-		ExitTime    int64   `json:"exitTime"`
-		EntryPrice  jsonx.F `json:"entryPrice"`
-		ExitPrice   jsonx.F `json:"exitPrice"`
-		Qty         jsonx.F `json:"qty"`
-		PnL         jsonx.F `json:"pnl"`
-		PnLPct      jsonx.F `json:"pnlPct"`
-		Bars        int     `json:"bars"`
-		EntryReason string  `json:"entryReason"`
-		ExitReason  string  `json:"exitReason"`
+		Side        string   `json:"side"`
+		EntryTime   int64    `json:"entryTime"`
+		ExitTime    int64    `json:"exitTime"`
+		EntryPrice  jsonx.F  `json:"entryPrice"`
+		ExitPrice   jsonx.F  `json:"exitPrice"`
+		Qty         jsonx.F  `json:"qty"`
+		PnL         jsonx.F  `json:"pnl"`
+		PnLPct      jsonx.F  `json:"pnlPct"`
+		Bars        int      `json:"bars"`
+		EntryReason string   `json:"entryReason"`
+		ExitReason  string   `json:"exitReason"`
+		PointValue  *jsonx.F `json:"pointValue,omitempty"`
 	}{t.Side, t.EntryTime, t.ExitTime, jf(t.EntryPrice), jf(t.ExitPrice), jf(t.Qty), jf(t.PnL), jf(t.PnLPct),
-		t.Bars, t.EntryReason, t.ExitReason})
+		t.Bars, t.EntryReason, t.ExitReason, pv})
 }
 
 // jf is a jsonx.F with -0 as 0 (JSON.stringify writes -0 as 0).
@@ -547,6 +567,35 @@ type Options struct {
 	// Compute, when set, is asked for the indicators the registry doesn't have, which are unknown without it.
 	// The registry's own are computed as ever.
 	Compute ComputeFunc
+	// PointValue is what a move of 1 in the price is worth for one unit, TradingView's syminfo.pointvalue: a
+	// futures contract's multiplier. 0 takes it from Symbol (PointValueOf); a negative one is unknown, and
+	// counted as 1 with the costs line saying so.
+	PointValue float64
+}
+
+// PointValueOf is symbol's point value as the paper account counts it (paper.TermsOf): a futures contract's
+// multiplier (50 for CME_MINI:ES1!, 1,000 for NYMEX:CL1!), paper.UnknownPointValue for a futures contract
+// whose multiplier TradeCraft doesn't know, and 1 for everything else.
+func PointValueOf(symbol string) float64 {
+	if pv := paper.TermsOf(symbol).PointValue; pv != 0 {
+		return pv
+	}
+	return 1
+}
+
+// pointValue is the point value a run counts and what its costs line says of it: "" for 1.
+func (o Options) pointValue() (float64, string) {
+	pv := o.PointValue
+	if pv == 0 {
+		pv = PointValueOf(o.Symbol)
+	}
+	switch {
+	case pv < 0:
+		return 1, "point value unknown, counted as 1"
+	case pv == 1:
+		return 1, ""
+	}
+	return pv, NumString(pv) + " a point"
 }
 
 // over is the error of a run that should end early.
@@ -734,6 +783,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	maxBars := num("maxBarsInTrade")
 	longName, shortName := nameOf(Prop(s, "entryLongName"), "Long"), nameOf(Prop(s, "entryShortName"), "Short")
 	intrabar, _ := s.vals["intrabar"].(string)
+	pv, pvNote := opt.pointValue()
 
 	// Sub-bars inside each bar, for the magnifier: subAt[i] = [from, to) into SubBars.
 	sub := opt.SubBars
@@ -776,11 +826,13 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	openPos := func(i int, side, price float64, reason string) {
 		fill := float64(price * (1 + float64(side*half)) * (1 + float64(side*slip)))
 		alloc := (cash * positionPct) / 100
-		qty := alloc / (fill * (1 + fee))
+		// The order's size is of the contracts' notional, the price times the point value, as TradingView's.
+		notional := float64(fill * pv)
+		qty := alloc / (notional * (1 + fee))
 		if qty <= 0 {
 			return
 		}
-		cash -= float64(qty * fill * (1 + fee))
+		cash -= float64(qty * notional * (1 + fee))
 		pos = &position{side: side, qty: qty, entry: fill, entryTime: bars[i].Time, entryIndex: i, reason: reason, peak: fill}
 		if hasSL {
 			pos.stop, pos.hasStop = float64(fill*(1-(side*stopLoss)/100)), true
@@ -792,15 +844,17 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	// settle is the position closed at fill: what comes back to the cash, and the trade. Each side pays its
 	// commission on what it trades, as TradingView: the entry on qty × entry (in cost), the exit on qty × fill.
 	// A short's cash comes back as the money it was opened with plus its gain, qty × (2 × entry − fill).
+	// Money is the price times the point value.
 	settle := func(i int, fill float64, reason string) (float64, Trade) {
 		var net float64
+		out, in := float64(fill*pv), float64(pos.entry*pv)
 		if pos.side == 1 {
-			net = float64(float64(pos.qty*fill) * (1 - fee))
+			net = float64(float64(pos.qty*out) * (1 - fee))
 		} else {
-			proceeds := float64(pos.qty * (float64(2*pos.entry) - fill))
-			net = proceeds - float64(float64(pos.qty*fill)*fee)
+			proceeds := float64(pos.qty * (float64(2*in) - out))
+			net = proceeds - float64(float64(pos.qty*out)*fee)
 		}
-		cost := float64(pos.qty * pos.entry * (1 + fee))
+		cost := float64(pos.qty * in * (1 + fee))
 		side := "short"
 		if pos.side == 1 {
 			side = "long"
@@ -808,7 +862,7 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		return net, Trade{
 			Side: side, EntryTime: pos.entryTime, ExitTime: bars[i].Time, EntryPrice: pos.entry, ExitPrice: fill,
 			Qty: pos.qty, PnL: net - cost, PnLPct: float64(((net - cost) / cost) * 100), Bars: i - pos.entryIndex,
-			EntryReason: pos.reason, ExitReason: reason,
+			EntryReason: pos.reason, ExitReason: reason, PointValue: pv,
 		}
 	}
 	closePos := func(i int, price float64, reason string) {
@@ -974,10 +1028,10 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 		// 4. mark to market
 		mtm := 0.0
 		if pos != nil {
-			if pos.side == 1 {
-				mtm = float64(pos.qty * b.Close)
+			if c := float64(b.Close * pv); pos.side == 1 {
+				mtm = float64(pos.qty * c)
 			} else {
-				mtm = float64(pos.qty * (float64(2*pos.entry) - b.Close))
+				mtm = float64(pos.qty * (float64(2*float64(pos.entry*pv)) - c))
 			}
 		}
 		equity = append(equity, Point{Time: b.Time, Value: cash + mtm})
@@ -996,6 +1050,9 @@ func Backtest(bars []series.Candle, strategy any, opt Options) (res *Result, err
 	}
 
 	st := StatsWithOpen(bars, trades, open, equity, s)
+	if pvNote != "" {
+		st.FeesAndSlippage += ", " + pvNote
+	}
 	switch intrabar {
 	case "magnifier":
 		st.Fills = fmt.Sprintf("Bar magnifier: lower-timeframe bars inside %d of %d bars", covered, len(bars))

@@ -12,13 +12,13 @@ const B = await import(pathToFileURL(`${lib}/backtest.js`).href);
 const Q = await import(pathToFileURL(`${lib}/quant.js`).href);
 const input = JSON.parse(readFileSync(inFile, "utf8"));
 
-const results = input.cases.map(({ set, strategy, sub, quant, mcRuns, csv }) => {
+const results = input.cases.map(({ set, strategy, sub, quant, mcRuns, csv, pointValue }) => {
   const bars = input.barSets[set];
   const subBars = sub ? input.barSets[sub] : null;
   const strat = JSON.parse(strategy);
   const out = {};
   try {
-    const r = B.backtest(bars, strat, { subBars });
+    const r = B.backtest(bars, strat, pointValue ? { subBars, pointValue } : { subBars });
     out.backtest = JSON.stringify(r);
     if (csv) out.csv = B.tradesCsv(r.trades);
   } catch (e) {

@@ -229,3 +229,44 @@ func TestScanRoute(t *testing.T) {
 		t.Errorf("%d rows, the cap is 150", len(rows))
 	}
 }
+
+// A futures contract's backtest counts its point value: ES's trades are in contracts of 50 a point, a
+// fiftieth of the units the same bars give a symbol of 1 a point, for the same money.
+func TestBacktestRouteCountsPointValue(t *testing.T) {
+	_, do := testServer(t)
+	ema, _ := backtest.Marshal(backtest.Example("EMA cross (9/21)"))
+	type reply struct {
+		Symbol string `json:"symbol"`
+		Stats  struct {
+			NetProfit float64 `json:"netProfit"`
+			Fees      string  `json:"feesAndSlippage"`
+		} `json:"stats"`
+		Trades []struct {
+			Qty        float64 `json:"qty"`
+			PnL        float64 `json:"pnl"`
+			PointValue float64 `json:"pointValue"`
+		} `json:"trades"`
+	}
+	run := func(symbol string) reply {
+		st, b := do("POST", "/api/backtest", `{"symbol":"`+symbol+`","limit":300,"strategy":`+string(ema)+`}`)
+		if st != 200 {
+			t.Fatalf("%s: %d %s", symbol, st, b)
+		}
+		var r reply
+		json.Unmarshal(b, &r)
+		return r
+	}
+	es, us := run("CME_MINI:ES1!"), run("NASDAQ:AAPL")
+	if !strings.HasSuffix(es.Symbol, ":ES1!") || len(es.Trades) == 0 || len(es.Trades) != len(us.Trades) {
+		t.Fatalf("ES %+v, AAPL %+v", es, us)
+	}
+	if es.Trades[0].PointValue != 50 || us.Trades[0].PointValue != 0 {
+		t.Errorf("point values %v and %v", es.Trades[0].PointValue, us.Trades[0].PointValue)
+	}
+	if q := es.Trades[0].Qty * 50; q < us.Trades[0].Qty*(1-1e-9) || q > us.Trades[0].Qty*(1+1e-9) {
+		t.Errorf("ES's first trade is %v contracts, AAPL's %v shares", es.Trades[0].Qty, us.Trades[0].Qty)
+	}
+	if !strings.Contains(es.Stats.Fees, "50 a point") {
+		t.Errorf("the costs line is %q", es.Stats.Fees)
+	}
+}

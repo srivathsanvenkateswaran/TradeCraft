@@ -619,15 +619,15 @@ func tradeRow(t backtest.Trade, n int, open bool, tf string, utc bool) tradeLine
 		status = statusWin
 	}
 	entry := tradeOrder{Time: t.EntryTime, Side: in, When: at(t.EntryTime), Signal: t.EntryReason, Qty: signed(in),
-		Price: scale.FormatPrice(t.EntryPrice), Size: money(t.Qty * t.EntryPrice)}
-	l := tradeLine{Trade: t, N: n, Open: open, Long: long, Value: money(t.Qty * t.EntryPrice),
+		Price: scale.FormatPrice(t.EntryPrice), Size: money(t.ValueAt(t.EntryPrice))}
+	l := tradeLine{Trade: t, N: n, Open: open, Long: long, Value: money(t.ValueAt(t.EntryPrice)),
 		Cells:  [7]string{strconv.Itoa(n), status, at(t.EntryTime), at(t.ExitTime), qty, signedMoney(t.PnL), signedFixed(t.PnLPct) + "%"},
 		Orders: []tradeOrder{entry}}
 	if open {
 		l.Cells[3] = noValue
 	} else {
 		exit := tradeOrder{Time: t.ExitTime, Side: out, When: at(t.ExitTime), Signal: t.ExitReason, Qty: signed(out),
-			Price: scale.FormatPrice(t.ExitPrice), Size: money(t.Qty * t.ExitPrice), PnL: signedMoney(t.PnL)}
+			Price: scale.FormatPrice(t.ExitPrice), Size: money(t.ValueAt(t.ExitPrice)), PnL: signedMoney(t.PnL)}
 		l.Orders = []tradeOrder{exit, entry}
 	}
 	return l

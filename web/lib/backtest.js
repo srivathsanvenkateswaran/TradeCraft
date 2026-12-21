@@ -170,7 +170,10 @@ const periodsPerYear = (bars) => {
 };
 
 // step is the interval of bars in seconds, and days their trading days (resolveSeries).
-export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
+// pointValue is what a move of 1 in the price is worth for one unit, TradingView's syminfo.pointvalue: a
+// futures contract's multiplier (50 for ES). 1 when not given; a negative one is unknown, counted as 1 with
+// the costs line saying so.
+export function backtest(bars, strategy, { subBars = null, step, days, pointValue = 1 } = {}) {
   const s = {
     // TradingView's Properties: 100,000 of capital, no commission and no slippage.
     initialCapital: 100000,
@@ -203,6 +206,8 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   const nameOf = (v, def) => (typeof v === "string" && v.trim() !== "" ? v : def);
   const longName = nameOf(s.entryLongName, "Long"),
     shortName = nameOf(s.entryShortName, "Short");
+  const pv = pointValue < 0 || !(pointValue > 0) ? 1 : pointValue;
+  const pvNote = pointValue < 0 ? "point value unknown, counted as 1" : pv !== 1 ? `${pv} a point` : "";
   const fee = s.feePct / 100,
     slip = s.slippagePct / 100,
     half = s.spreadPct / 200;
@@ -232,9 +237,11 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   const openPos = (i, side, price, reason) => {
     const fill = price * (1 + side * half) * (1 + side * slip);
     const alloc = (cash * s.positionPct) / 100;
-    const qty = alloc / (fill * (1 + fee));
+    // The order's size is of the contracts' notional, the price times the point value, as TradingView's.
+    const notional = fill * pv;
+    const qty = alloc / (notional * (1 + fee));
     if (qty <= 0) return;
-    cash -= qty * fill * (1 + fee);
+    cash -= qty * notional * (1 + fee);
     pos = {
       side,
       qty,
@@ -253,13 +260,16 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   // settle is the position closed at fill: what comes back to the cash, and the trade. Each side pays its
   // commission on what it trades, as TradingView: the entry on qty x entry (in cost), the exit on qty x fill.
   // A short's cash comes back as the money it was opened with plus its gain, qty x (2 x entry - fill).
+  // Money is the price times the point value.
   const settle = (i, fill, reason) => {
+    const out = fill * pv,
+      inn = pos.entry * pv;
     const net =
       pos.side === 1
-        ? pos.qty * fill * (1 - fee)
-        : pos.qty * (2 * pos.entry - fill) - pos.qty * fill * fee;
-    const cost = pos.qty * pos.entry * (1 + fee);
-    return [net, {
+        ? pos.qty * out * (1 - fee)
+        : pos.qty * (2 * inn - out) - pos.qty * out * fee;
+    const cost = pos.qty * inn * (1 + fee);
+    const t = {
       side: pos.side === 1 ? "long" : "short",
       entryTime: pos.entryTime,
       exitTime: bars[i].time,
@@ -271,7 +281,9 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
       bars: i - pos.entryIndex,
       entryReason: pos.reason,
       exitReason: reason,
-    }];
+    };
+    if (pv !== 1) t.pointValue = pv;
+    return [net, t];
   };
   const closePos = (i, price, reason) => {
     const [net, t] = settle(i, price * (1 - pos.side * slip), reason);
@@ -360,8 +372,8 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
     // 4. mark to market
     const mtm = pos
       ? pos.side === 1
-        ? pos.qty * b.close
-        : pos.qty * (2 * pos.entry - b.close)
+        ? pos.qty * (b.close * pv)
+        : pos.qty * (2 * (pos.entry * pv) - b.close * pv)
       : 0;
     equity.push({ time: b.time, value: cash + mtm });
   }
@@ -377,6 +389,7 @@ export function backtest(bars, strategy, { subBars = null, step, days } = {}) {
   if (equity.length) equity[equity.length - 1].value = cash;
 
   const st = stats(bars, trades, equity, s, openTrade);
+  if (pvNote) st.feesAndSlippage += `, ${pvNote}`;
   st.fills =
     s.intrabar === "magnifier"
       ? `Bar magnifier: lower-timeframe bars inside ${covered} of ${bars.length} bars${covered < bars.length ? ", the rest on the OHLC path" : ""}`
