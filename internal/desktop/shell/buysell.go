@@ -77,13 +77,14 @@ func (s *Shell) buySellButtons(sl *slot) []chart.LegendButton {
 	}
 	sym, last := k.symbol, k.last
 	text := s.priceLabel(sym, last)
-	sell, buy := text, text
+	sell, buy, spread := text, text, ""
 	if k.book.Quoted() { // a sell fills at the bid and a buy at the ask, as TradingView's buttons say
 		sell, buy = s.pmBookLabel(sym, k.book.Bid, k.book), s.pmBookLabel(sym, k.book.Ask, k.book)
+		spread = s.pmBookLabel(sym, k.book.Ask-k.book.Bid, k.book) // between them, as tradingview.com's
 	}
 	return []chart.LegendButton{
 		{ID: buySellPre + "sell", Text: "Sell", Sub: sell, Color: buySellSell, Over: theme.Hex("#331f20"), OverLight: theme.Hex("#ffebec"), OverLine: theme.Hex("#cc2f3c")},
-		{ID: buySellPre + "buy", Text: "Buy", Sub: buy, Color: buySellBuy, Over: theme.Hex("#132042"), OverLight: theme.Hex("#e3effd"), OverLine: theme.Hex("#1e53e5")},
+		{ID: buySellPre + "buy", Text: "Buy", Sub: buy, Before: spread, Color: buySellBuy, Over: theme.Hex("#132042"), OverLight: theme.Hex("#e3effd"), OverLine: theme.Hex("#1e53e5")},
 	}
 }
 

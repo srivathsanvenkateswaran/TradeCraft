@@ -79,6 +79,10 @@ func TestBuySellFollowTheBookWithTheTicketClosed(t *testing.T) {
 	if sell, buy := subs(); sell != "46,014.41" || buy != "46,014.42" {
 		t.Fatalf("the buttons say %s / %s, want the book's 46,014.41 / 46,014.42", sell, buy)
 	}
+	// The spread is between them, as tradingview.com draws it.
+	if bs := ts.tradingOf().bs.set[ts.cur().id]; bs[0].Before != "" || bs[1].Before != "0.01" {
+		t.Errorf("between the buttons is %q, want the spread 0.01", bs[1].Before)
+	}
 	// The market moves; the ticket stays closed.
 	books[btc] = paper.Price{Bid: 45993.74, Ask: 45993.75}
 	ts.setPrice(btc, 45994)
@@ -95,5 +99,8 @@ func TestBuySellFollowTheBookWithTheTicketClosed(t *testing.T) {
 	last := ts.priceLabel(btc, 45990)
 	if sell, buy := subs(); sell != last || buy != last {
 		t.Errorf("with an old book the buttons say %s / %s, want the last %s", sell, buy, last)
+	}
+	if bs := ts.tradingOf().bs.set[ts.cur().id]; bs[1].Before != "" {
+		t.Errorf("without a book the legend has the spread %q", bs[1].Before)
 	}
 }
