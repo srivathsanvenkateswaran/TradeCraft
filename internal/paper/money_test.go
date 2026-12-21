@@ -411,3 +411,33 @@ func TestAnOldPositionsWorkingOrderIsCancelledWhenReached(t *testing.T) {
 		t.Errorf("the new short: %+v", p)
 	}
 }
+
+// MoneyPerPoint is what a move of 1 is worth for one unit in the account's dollars: ES's 50, MNQ's 2, a
+// share's 1, a yen price at the yen's rate; none while the rate hasn't come. A position held from before
+// point values doesn't change it: an order's exits are counted on today's terms.
+func TestMoneyPerPoint(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	for sym, want := range map[string]float64{"CME_MINI:ES1!": 50, "CME_MINI:MNQ1!": 2, "NYMEX:CL1!": 1000, "COMEX:GC1!": 100, "COMEX:SI1!": 5000, "NASDAQ:AAPL": 1} {
+		if got, ok := a.MoneyPerPoint(sym); got != want || !ok {
+			t.Errorf("%s: %v, %v, want %v", sym, got, ok, want)
+		}
+	}
+	for _, sym := range []string{"FX:USDJPY", "BINANCE:BTCUSDT"} {
+		if got, ok := a.MoneyPerPoint(sym); ok {
+			t.Errorf("%s without a rate: %v, want none", sym, got)
+		}
+	}
+	a.SetRate("JPY", Rate{Rate: 1.0 / 150})
+	a.SetRate("USDT", Rate{Rate: 0.999})
+	if got, ok := a.MoneyPerPoint("FX:USDJPY"); !ok || math.Abs(got-1.0/150) > 1e-15 {
+		t.Errorf("USDJPY: %v, %v, want 1/150", got, ok)
+	}
+	if got, ok := a.MoneyPerPoint("BINANCE:BTCUSDT"); !ok || got != 0.999 {
+		t.Errorf("BTCUSDT: %v, %v, want 0.999", got, ok)
+	}
+	a.Positions["CME:ES1!"] = Position{Qty: 1, Avg: 5000} // opened before point values: held at 1
+	if got, _ := a.MoneyPerPoint("CME:ES1!"); got != 50 {
+		t.Errorf("beside an ES position held at a point value of 1, an order's exits count %v a point, want 50", got)
+	}
+}

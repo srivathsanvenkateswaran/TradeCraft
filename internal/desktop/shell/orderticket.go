@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -201,7 +202,7 @@ func (tk *orderTicket) init() {
 		f.Numeric = true
 	}
 	tk.tpOn, tk.slOn = kit.Switch{Label: labelTP}, kit.Switch{Label: labelSL}
-	tk.unit = kit.Select{Options: bracketUnits, Kind: kit.Plain, Size: kit.Compact, Tip: kit.Tip{Name: "Exits in"}}
+	tk.unit = kit.Select{Options: slices.Clone(bracketUnits), Kind: kit.Plain, Size: kit.Compact, Tip: kit.Tip{Name: "Exits in"}}
 	tk.force = kit.Select{Kind: kit.Plain, Size: kit.Compact, Value: tkForceWeek}
 	tk.force.Options = tkForces
 	tk.slider.Label = "Share of the available funds"
@@ -394,9 +395,11 @@ func (s *Shell) toggleTicket() {
 }
 
 // bracketPrice is the price of a take profit or a stop loss that was entered as value in unit, for an
-// order on side at entry: a price as it is, ticks of tick, money over the order's qty, or percent of the
-// entry, each on the side of the entry that gains (a take profit) or loses (a stop loss).
-func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64, unit int, tick, qty float64) float64 {
+// order on side at entry: a price as it is, ticks of tick, money over perPoint (what a move of 1 in the
+// price is worth for the whole order: its qty times the symbol's point value, so that 100 USD on one ES
+// contract is 2 points), or percent of the entry, each on the side of the entry that gains (a take profit)
+// or loses (a stop loss).
+func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64, unit int, tick, perPoint float64) float64 {
 	dir := 1.0
 	if (side == paper.Sell) == takeProfit {
 		dir = -1
@@ -406,10 +409,10 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 	case unitTicks:
 		p = entry + dir*value*tick
 	case unitMoney:
-		if !(qty > 0) {
+		if !(perPoint > 0) {
 			return math.NaN()
 		}
-		p = entry + dir*value/qty
+		p = entry + dir*value/perPoint
 	case unitPercent:
 		p = entry * (1 + dir*value/100)
 	default:
@@ -505,7 +508,24 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 		if tk.unit.Value != unitPrice && !hasEntry {
 			return nil, errors.New("There is no price for " + ticker(tk.symbol) + " to count the " + name + " from")
 		}
-		p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, tick, qty)
+		perPoint := 0.0
+		if tk.unit.Value == unitMoney {
+			pp, err := s.tkPerPoint()
+			if err != nil {
+				return nil, err
+			}
+			perPoint = qty * pp
+		}
+		p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, tick, perPoint)
+		// An amount under half a tick rounds to the entry, which no exit can be at: said here, with what a
+		// tick is worth in money, rather than refused by the engine for being on the wrong side.
+		if tk.unit.Value != unitPrice && p == entry && tick > 0 {
+			worth := ""
+			if tk.unit.Value == unitMoney {
+				worth = " (" + strconv.FormatFloat(math.Round(tick*perPoint*100)/100, 'f', 2, 64) + s.tkMoneyCode() + ")"
+			}
+			return nil, errors.New("The " + name + " is less than one tick" + worth + " from the entry")
+		}
 		return &p, nil
 	}
 	var err error
@@ -577,6 +597,47 @@ func (s *Shell) tkSlide() {
 	}
 }
 
+// tkPerPoint is what a move of 1 in the ticket's symbol's price is worth for one unit, in the money the
+// ticket's Money unit is in: the live account's dollars, at the symbol's point value (a futures contract's
+// multiplier, which its P&L is counted at) and the rate of its currency, or the replay account's own money
+// at the point value (paper.Account.MoneyPerPoint). Without a rate, or a currency, there is none, and why.
+func (s *Shell) tkPerPoint() (float64, error) {
+	tk := &s.tradingOf().ticket
+	a, _ := s.tkAccount()
+	if v, ok := a.MoneyPerPoint(tk.symbol); ok {
+		return v, nil
+	}
+	if cur := a.MarketTerms(tk.symbol).Currency; cur != "" && cur != paper.Unknown {
+		return 0, errors.New("Waiting for the " + cur + " rate to count the exits in " + pmCurrencyOf(&a))
+	}
+	return 0, errors.New("The currency of " + ticker(tk.symbol) + "'s prices isn't known: enter the exits as a price, in ticks or in percent")
+}
+
+// tkPerPointOr0 is tkPerPoint, 0 where there is none: a money exit is then no price.
+func (s *Shell) tkPerPointOr0() float64 {
+	v, _ := s.tkPerPoint()
+	return v
+}
+
+// tkMoneyCode is the code after an amount of the ticket's Money unit: " USD" for the live account, none for
+// the replay's, which counts each symbol in its own money.
+func (s *Shell) tkMoneyCode() string {
+	if s.tradingOf().ticket.replay {
+		return ""
+	}
+	a := s.account()
+	return " " + pmCurrencyOf(&a)
+}
+
+// tkMoneyUnit is the Money unit's name in the ticket's select: the live account's currency, "USD", as
+// TradingView names it; "Money" for the replay account, whose money is each symbol's own.
+func (s *Shell) tkMoneyUnit() string {
+	if c := strings.TrimSpace(s.tkMoneyCode()); c != "" {
+		return c
+	}
+	return bracketUnits[unitMoney]
+}
+
 // tkTick is the least step of the ticket's symbol's prices (symbolTick).
 func (s *Shell) tkTick(entry float64) float64 {
 	return s.symbolTick(s.tradingOf().ticket.symbol, entry)
@@ -594,12 +655,12 @@ func (s *Shell) tkExitDefault(takeProfit bool) {
 	if strings.TrimSpace(f.Text()) != "" || !ok || !(entry > 0) {
 		return
 	}
-	qty, _ := ticketNumber(&tk.qty)
-	f.SetText(s.tkExitText(entry, takeProfit, bracketPrice(entry, tk.side, takeProfit, ticks, unitTicks, s.tkTick(entry), qty), tk.unit.Value))
+	f.SetText(s.tkExitText(entry, takeProfit, bracketPrice(entry, tk.side, takeProfit, ticks, unitTicks, s.tkTick(entry), 0), tk.unit.Value))
 }
 
 // tkExitText is the text of an exit at price, for an order from entry, in unit: the price itself, or how far
-// it is from the entry on the exit's side in ticks, in money for the ticket's quantity, or in percent.
+// it is from the entry on the exit's side in ticks, in money for the ticket's quantity (tkPerPoint; "" while
+// it can't be counted), or in percent. A distance of 0 reads 0, not -0.
 func (s *Shell) tkExitText(entry float64, takeProfit bool, price float64, unit int) string {
 	tk := &s.tradingOf().ticket
 	tick := s.tkTick(entry)
@@ -610,9 +671,13 @@ func (s *Shell) tkExitText(entry float64, takeProfit bool, price float64, unit i
 	}
 	switch unit {
 	case unitTicks:
-		return qtyText(math.Round(d / tick))
+		return qtyText(math.Round(d/tick) + 0)
 	case unitMoney:
-		return strconv.FormatFloat(math.Round(d*qty*100)/100, 'f', 2, 64)
+		pp, err := s.tkPerPoint()
+		if err != nil {
+			return ""
+		}
+		return strconv.FormatFloat(math.Round(d*qty*pp*100)/100+0, 'f', 2, 64)
 	case unitPercent:
 		return strconv.FormatFloat(math.Round(d/entry*100*1e4)/1e4, 'f', -1, 64)
 	}
@@ -637,7 +702,7 @@ func (s *Shell) tkConvertExits(from int) {
 		if !ok || !(v > 0) {
 			continue
 		}
-		p := bracketPrice(entry, tk.side, e.takeProfit, v, from, s.tkTick(entry), qty)
+		p := bracketPrice(entry, tk.side, e.takeProfit, v, from, s.tkTick(entry), qty*s.tkPerPointOr0())
 		if math.IsNaN(p) || !(p > 0) {
 			continue
 		}
@@ -658,7 +723,7 @@ func (s *Shell) tkExit(takeProfit bool) (float64, bool) {
 		return 0, false
 	}
 	qty, _ := ticketNumber(&tk.qty)
-	p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, s.tkTick(entry), qty)
+	p := bracketPrice(entry, tk.side, takeProfit, v, tk.unit.Value, s.tkTick(entry), qty*s.tkPerPointOr0())
 	return p, !math.IsNaN(p) && p > 0
 }
 
@@ -1375,6 +1440,7 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	tkText(gtx, th, pad, y+(rowH-us.Y)/2, tkLabelExits, kit.Heavy, th.Text)
 	uw := dp(96)
 	tk.unit.Width = unit.Dp(float32(uw) / gtx.Metric.PxPerDp)
+	tk.unit.Options[unitMoney] = s.tkMoneyUnit()
 	put(inner-uw, y, uw, func(gtx layout.Context) layout.Dimensions { return tk.unit.Layout(gtx, th) })
 	y += rowH + dp(8)
 	for _, b := range []struct {
