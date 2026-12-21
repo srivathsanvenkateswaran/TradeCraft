@@ -205,3 +205,25 @@ func TestStockDaysCountInSessions(t *testing.T) {
 		t.Errorf("a load from 9 Dec has bars at %s and %s, want 8 and 11 Dec", time.Unix(part[0].Time, 0).UTC(), time.Unix(part[1].Time, 0).UTC())
 	}
 }
+
+// Binance's own 3d klines open on 13, 16 and 19 Dec 2026; TradingView's 3D bars on 15, 18 and 21 Dec. A 3D chart
+// is built from Binance's days.
+func TestBinanceThreeDaysAreBuiltFromDays(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	setHandler(binanceKlines(dayAt("2025-06-01"), 86400))
+	ch, err := LoadCandles(context.Background(), "BINANCE:BTCUSDT", "3D", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range requestsTo("binance-a.test") {
+		if iv := query(t, u, "interval"); iv != "1d" {
+			t.Fatalf("Binance was asked for interval %s", iv)
+		}
+	}
+	for _, b := range ch.Candles {
+		if b.Time != series.BucketStart(b.Time, series.MustParseTf("3D")) {
+			t.Fatalf("a 3D bar at %s", time.Unix(b.Time, 0).UTC())
+		}
+	}
+}
