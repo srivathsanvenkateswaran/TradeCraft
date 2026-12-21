@@ -303,3 +303,59 @@ func TestAReplayOnAStocksThreeDaysStartsAfterItsSessions(t *testing.T) {
 		t.Errorf("the replay starts at %v, want 2026-12-16", time.Unix(got, 0).UTC())
 	}
 }
+
+// Stepping a replay across Apple's 3D bar of 11 Dec 2026, which holds the sessions of 11, 14 and 15 Dec, never shows
+// the 15 Dec close before 16 Dec: with no update interval the bar comes whole at 16 Dec, and with 1D it forms from
+// the days that have ended.
+func TestAReplayStepsAcrossAStocksThreeDaysInSessions(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	const late = 1515 // the 15 Dec close, and so the 11 Dec 3D bar's
+	bar := func(day string, c float64) series.Candle {
+		return series.Candle{Time: d(day), Open: c, High: c, Low: c, Close: c, Volume: 1}
+	}
+	for _, step := range []string{"", "1D"} {
+		t.Run("step "+step, func(t *testing.T) {
+			ts := openTestShellWith(t, `{"panes":[{"symbol":"US:AAPL","tf":"3D"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+				cfg.Now = func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) }
+				f.tfBars = map[string][]series.Candle{
+					"3D": {bar("2026-12-08", 10), {Time: d("2026-12-11"), Open: 11, High: late, Low: 11, Close: late, Volume: 3}, bar("2026-12-16", 16)},
+					"1D": {bar("2026-12-08", 8), bar("2026-12-09", 9), bar("2026-12-10", 10), bar("2026-12-11", 11),
+						bar("2026-12-14", 14), bar("2026-12-15", late), bar("2026-12-16", 16)},
+				}
+			})
+			waitForAll(t, ts)
+			ts.replayFrom(d("2026-12-11"), 0) // the 8 Dec bar's end
+			ts.rp.sess.Step = step
+			waitReplay(t, ts)
+			for range 10 {
+				at := ts.rp.sess.At
+				r, _ := ts.chart.Replay()
+				shown := series.Candle{}
+				if r.Forming != nil {
+					shown = *r.Forming
+				} else {
+					for _, b := range ts.chart.Data().Bars {
+						if b.Time == r.End {
+							shown = b
+						}
+					}
+				}
+				if at < d("2026-12-16") && (shown.Close == late || shown.High == late) {
+					t.Fatalf("at %v the chart shows %+v, with the 15 Dec close", time.Unix(at, 0).UTC(), shown)
+				}
+				if at >= d("2026-12-16") {
+					if shown.Time != d("2026-12-11") || shown.Close != late {
+						t.Fatalf("at %v the chart shows %+v, want the whole 11 Dec bar", time.Unix(at, 0).UTC(), shown)
+					}
+					return
+				}
+				ts.stepForward()
+				waitReplay(t, ts)
+			}
+			t.Fatalf("the replay never reached 16 Dec: it is at %v", time.Unix(ts.rp.sess.At, 0).UTC())
+		})
+	}
+}

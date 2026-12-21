@@ -33,7 +33,7 @@ func TestEveryChartIsCutAtTheMoment(t *testing.T) {
 	at := bars["4h"][450].Time + 4*3600 + 3*3600 // three hours into a 4h bar, which hasn't ended
 	ts.startAtMoment(t, at, 0)
 	for i, tf := range []string{"1h", "4h", "1D"} {
-		want, _ := replay.Cut(ts.slots[i].chart.Data().Bars, tf, at)
+		want, _ := replay.Cut(ts.slots[i].chart.Data().Bars, "", tf, at)
 		if end, ok := ts.cutOf(i); !ok || end != want {
 			t.Errorf("the %s chart is cut at %v %v, want its last finished bar %v", tf, time.Unix(end, 0).UTC(), ok, time.Unix(want, 0).UTC())
 		}
@@ -191,7 +191,7 @@ func TestAChartAddedToTheGridDuringReplayIsCut(t *testing.T) {
 	if len(ts.slots) != 2 {
 		t.Fatalf("%d charts", len(ts.slots))
 	}
-	want, _ := replay.Cut(ts.slots[1].chart.Data().Bars, slotTf(ts.slots[1]), at)
+	want, _ := replay.Cut(ts.slots[1].chart.Data().Bars, "", slotTf(ts.slots[1]), at)
 	if end, ok := ts.cutOf(1); !ok || end != want {
 		t.Errorf("the added chart is cut at %d %v, want %d", end, ok, want)
 	}

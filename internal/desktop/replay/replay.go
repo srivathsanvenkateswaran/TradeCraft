@@ -2,7 +2,8 @@
 // an update interval's bars, which update intervals a layout's charts offer, and how a start is chosen. It
 // draws nothing and holds no Gio, so that the shell, the page and the tests share it.
 //
-// Times are UTC seconds. A bar's moment of ending is its open time plus its interval (End): a replay at a
+// Times are UTC seconds. A bar's moment of ending is its open time plus its interval (End), or for a stock's bar
+// of several days the end of its last session (EndAt): a replay at a
 // moment shows the bars that have ended by then, and builds the bar that is still forming from the lower
 // interval's bars that have.
 package replay
@@ -13,6 +14,7 @@ import (
 	"slices"
 
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 // Session is a replay of one layout.
@@ -181,18 +183,34 @@ func after(bars []series.Candle, t int64) int {
 	return i
 }
 
-// CutIndex is the index of the last bar of bars that has ended by at, and false when none has.
-func CutIndex(bars []series.Candle, tf string, at int64) (int, bool) {
+// EndAt is when bar k of bars, a chart of symbol on tf, ends: End, except that a stock's bar of several days,
+// counted in its sessions, ends after its last session (ta.EndOf), or where the next bar starts when that is
+// sooner, as indicators' barEnd has it. AAPL's 3D bar of 11 Dec 2026 holds 11, 14 and 15 Dec and ends at 16 Dec.
+func EndAt(bars []series.Candle, k int, symbol, tf string) int64 {
+	t, ok := parse(tf)
+	if !ok || t.Unit != "D" || t.N < 2 {
+		return End(bars[k].Time, tf)
+	}
+	end := ta.EndOf(symbol, bars[k].Time, tf)
+	if k+1 < len(bars) {
+		end = min(end, bars[k+1].Time)
+	}
+	return end
+}
+
+// CutIndex is the index of the last bar of bars, a chart of symbol on tf, that has ended by at (EndAt), and
+// false when none has.
+func CutIndex(bars []series.Candle, symbol, tf string, at int64) (int, bool) {
 	k := after(bars, at-1) - 1 // the last bar that opened before at
-	for k >= 0 && End(bars[k].Time, tf) > at {
+	for k >= 0 && EndAt(bars, k, symbol, tf) > at {
 		k--
 	}
 	return k, k >= 0
 }
 
 // Cut is the open time of the last bar of bars that has ended by at, and false when none has.
-func Cut(bars []series.Candle, tf string, at int64) (open int64, ok bool) {
-	k, ok := CutIndex(bars, tf, at)
+func Cut(bars []series.Candle, symbol, tf string, at int64) (open int64, ok bool) {
+	k, ok := CutIndex(bars, symbol, tf, at)
 	if !ok {
 		return 0, false
 	}
@@ -202,15 +220,15 @@ func Cut(bars []series.Candle, tf string, at int64) (open int64, ok bool) {
 // Next is the moment after at by one step over bars of tf: within the first bar that ends after at, the next
 // multiple of step from its open, at most the bar's end; with step "" or as long as the bar, the bar's end.
 // So a stock's weekend or a night without bars is passed in one step. Past the last bar it is at plus a
-// step.
-func Next(bars []series.Candle, tf string, at int64, step string) int64 {
+// step. A bar ends at EndAt.
+func Next(bars []series.Candle, symbol, tf string, at int64, step string) int64 {
 	stepSec := int64(0)
 	if st, ok := parse(step); ok && step != tf && !longBars(st) {
 		stepSec = st.Seconds
 	}
 	// The first bar that ends after at: the one at or after the last that opened before at.
 	k := max(after(bars, at-1)-1, 0)
-	for k < len(bars) && End(bars[k].Time, tf) <= at {
+	for k < len(bars) && EndAt(bars, k, symbol, tf) <= at {
 		k++
 	}
 	if k == len(bars) {
@@ -219,7 +237,7 @@ func Next(bars []series.Candle, tf string, at int64, step string) int64 {
 		}
 		return at + Duration(tf)
 	}
-	b, end := bars[k].Time, End(bars[k].Time, tf)
+	b, end := bars[k].Time, EndAt(bars, k, symbol, tf)
 	if stepSec == 0 || stepSec >= end-b {
 		return end
 	}
