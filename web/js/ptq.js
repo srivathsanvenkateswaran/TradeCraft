@@ -187,7 +187,7 @@ export async function renderPtqTab(el, app, tried = false) {
       ${errLine(pf)}
     </div><div class="right">
       <h4 style="margin-top:0">Positions</h4>
-      <table class="t"><thead><tr><th>Market</th><th>Qty</th><th>Entry</th><th>Value</th><th>P&amp;L</th></tr></thead><tbody>${(pf.positions || []).map((p) => `<tr><td><b>${esc(p.instrument || p.symbol || "")}</b></td><td>${fmtNum(p.qty, 4)}</td><td>${fmtPrice(p.avgPrice ?? p.entry ?? p.avgEntryPrice)}</td><td>${fmtPrice(p.marketValue ?? p.value)}</td><td class="${(p.unrealizedPnl ?? p.pnl ?? 0) >= 0 ? "up" : "down"}">${fmtPrice(p.unrealizedPnl ?? p.pnl)}</td></tr>`).join("") || '<tr><td colspan="5" class="l muted">No open positions.</td></tr>'}</tbody></table>
+      <table class="t"><thead><tr><th>Market</th><th>Qty</th><th>Entry</th><th>Value</th><th>P&amp;L</th></tr></thead><tbody>${(pf.positions || []).map((p) => `<tr><td><b>${esc(p.instrument || p.symbol || "")}</b></td><td>${fmtNum(p.qty, 4)}</td><td>${fmtPrice(p.avgPrice ?? p.entry ?? p.avgEntryPrice, p.instrument || p.symbol)}</td><td>${fmtPrice(p.marketValue ?? p.value)}</td><td class="${(p.unrealizedPnl ?? p.pnl ?? 0) >= 0 ? "up" : "down"}">${fmtPrice(p.unrealizedPnl ?? p.pnl)}</td></tr>`).join("") || '<tr><td colspan="5" class="l muted">No open positions.</td></tr>'}</tbody></table>
       <h4>Armed strategies</h4>
       <table class="t"><thead><tr><th>Strategy</th><th>Markets</th><th>Max per order</th><th>Confirm trades</th><th>Expires</th><th></th></tr></thead><tbody>${arms.map((a) => `<tr><td><b>${esc(a.strategyName || a.strategyId)}</b>${a.halted ? ` <span class="down">halted${a.haltedReason ? `: ${esc(a.haltedReason)}` : ""}</span>` : ""}</td><td>${esc((a.scope?.symbols || []).join(", "))}</td><td>${fmtNum(a.scope?.maxNotional, 2)}</td><td>${a.requirePerTradeConfirm ? "Yes" : "No (unattended)"}</td><td>${when(a.scope?.expiresAt)}</td><td>${a.armed ? `<button class="btn small danger" data-disarm="${esc(a.strategyId)}">Disarm</button>` : '<span class="muted">disarmed</span>'}</td></tr>`).join("") || '<tr><td colspan="6" class="l muted">Nothing armed. Run "Check with PTQ" in the Strategy tester tab to send a strategy over.</td></tr>'}</tbody></table>
       ${errLine(o.arms)}
@@ -197,7 +197,7 @@ export async function renderPtqTab(el, app, tried = false) {
           .slice(0, 25)
           .map(
             (j) =>
-              `<tr><td>${when(j.ts)}</td><td>${esc(j.instrument || "")}</td><td>${esc(j.direction || "")}</td><td>${fmtNum(j.filledQty ?? j.qty, 4)}</td><td>${fmtPrice(j.fillPrice ?? j.limitPrice)}</td><td class="${j.status === "rejected" ? "down" : ""}">${esc(j.status || "")}${j.simulated ? " (simulated)" : j.live ? " (live)" : ""}</td></tr>`,
+              `<tr><td>${when(j.ts)}</td><td>${esc(j.instrument || "")}</td><td>${esc(j.direction || "")}</td><td>${fmtNum(j.filledQty ?? j.qty, 4)}</td><td>${fmtPrice(j.fillPrice ?? j.limitPrice, j.instrument)}</td><td class="${j.status === "rejected" ? "down" : ""}">${esc(j.status || "")}${j.simulated ? " (simulated)" : j.live ? " (live)" : ""}</td></tr>`,
           )
           .join("") ||
         '<tr><td colspan="6" class="l muted">No orders yet.</td></tr>'

@@ -897,7 +897,7 @@ class App {
     });
     es.addEventListener("paper", (m) => {
       const x = JSON.parse(m.data);
-      this.toast(`Paper ${x.side} ${fmtNum(x.qty, 4)} ${ticker(x.symbol)} at ${fmtPrice(x.price)}${x.delayed ? " (delayed price)" : ""}`);
+      this.toast(`Paper ${x.side} ${fmtNum(x.qty, 4)} ${ticker(x.symbol)} at ${fmtPrice(x.price, x.symbol)}${x.delayed ? " (delayed price)" : ""}`);
     });
   }
 
