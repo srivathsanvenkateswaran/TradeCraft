@@ -1391,14 +1391,33 @@ export function initPanels(app) {
     // In the pre- and post-market a US stock's market order fills at the extended-hours trade (the app's
     // engine.priceOf), not at the regular close that a chart without extended hours ends on; a chart with
     // extended hours has a newer trade of its own.
-    const q = quotes[s], p = app.prices[s];
-    if (q?.extPrice && (q.session === "pre" || q.session === "post") && !marketShut(s) && (p === undefined || p === q.price)) return q.extPrice;
+    const q = quotes[s], p = app.prices[s], ext = sessionTrade(s);
+    if (ext && (p === undefined || p === q.price)) return ext;
     return p;
   };
-  // marketShut is whether s's market says it is closed (overnight, a weekend, a holiday): the live account's
-  // orders on it then wait for the next session, as TradingView's paper account holds them.
+  // marketOf is what s's market is doing for the live paper account: the session the server's engine sends
+  // with the quote ("open", "pre", "post", "closed"), or Nasdaq's status where a server sends none.
+  function marketOf(s) {
+    const q = quotes[s];
+    if (q?.market !== undefined) return q.market;
+    return /closed/i.test(String(q?.status || "")) ? "closed" : "";
+  }
+  // marketShut is whether s's market is closed (overnight, a weekend, a holiday): the live account's orders on
+  // it then wait for the next session, as TradingView's paper account holds them.
   function marketShut(s) {
-    return /closed/i.test(String(quotes[s]?.status || ""));
+    return marketOf(s) === "closed";
+  }
+  // sessionTrade is the pre- or post-market trade a market order on s fills at now, or null: the engine takes
+  // Nasdaq's trade only when Nasdaq's status names the session its tables say (providers.SessionTrade).
+  function sessionTrade(s) {
+    const q = quotes[s], m = marketOf(s), said = String(q?.status || "");
+    const names = m === "pre" ? /pre/i.test(said) : m === "post" ? /after|post/i.test(said) : false;
+    return names && q?.extPrice ? q.extPrice : null;
+  }
+  // noTradeYet is whether s is in its pre- or post-market with no trade yet: a market order waits for one.
+  function noTradeYet(s) {
+    const m = marketOf(s);
+    return (m === "pre" || m === "post") && !sessionTrade(s);
   }
   // liveOrders is the live account's working orders: those the page knows, and market orders that wait for
   // their market to open.
@@ -1533,7 +1552,7 @@ export function initPanels(app) {
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
-      ${!replayPane() && marketShut(sym) ? `<p class="hint-text" id="ppWaits">The market is closed: a market order waits and fills at the next session's first price, and a limit or stop works from the next session.</p>` : ""}
+      ${replayPane() ? "" : marketShut(sym) ? `<p class="hint-text" id="ppWaits">The market is closed: a market order waits and fills at the next session's first price, and a limit or stop works from the session's first bar after it.</p>` : noTradeYet(sym) ? `<p class="hint-text" id="ppWaits">The session has no trade yet: a market order waits and fills at its first price.</p>` : ""}
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
@@ -1593,9 +1612,9 @@ export function initPanels(app) {
         }
         if (sl > 0) order.stopLoss = entry * (1 - (dir * sl) / 100);
         if (tp > 0) order.takeProfit = entry * (1 + (dir * tp) / 100);
-        const waits = marketShut(sym);
+        const waits = marketShut(sym) ? "the market is closed, so it fills at the next session's first price" : noTradeYet(sym) ? "the session has no trade yet, so it fills at the first one" : "";
         if ((await paperRoute(() => placeOrder(api.post, order))) && (type !== "market" || waits))
-          app.toast(type === "market" ? `Market ${side} order placed: the market is closed, so it fills at the next session's first price.` : `${type} ${side} order placed.`);
+          app.toast(type === "market" ? `Market ${side} order placed: ${waits}.` : `${type} ${side} order placed.`);
         return;
       }
       // A position opened before point values counted can be closed or reversed, not added to, as on the

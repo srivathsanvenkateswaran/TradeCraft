@@ -157,3 +157,16 @@ func TestAWaitingOrderWaitsForTheMissedBars(t *testing.T) {
 		t.Errorf("history %+v: want the 09:30 open 341.10 once the bars came", a.History)
 	}
 }
+
+// The engine's session, which /api/quotes sends to the classic page: what its orders do.
+func TestTheEnginesMarket(t *testing.T) {
+	for _, c := range []struct{ at, sym, want string }{
+		{"2026-12-21 07:05", aapl, "pre"}, {"2026-12-21 11:00", aapl, "open"}, {"2026-12-21 17:30", aapl, "post"},
+		{"2026-12-19 12:00", aapl, "closed"}, {"2026-12-25 11:00", aapl, "closed"}, {"2026-12-19 12:00", "BINANCE:BTCUSDT", ""},
+	} {
+		r := newExtRig(t, nyAt(t, c.at))
+		if got := r.e.Market(c.sym); got != c.want {
+			t.Errorf("%s at %s: %q, want %q", c.sym, c.at, got, c.want)
+		}
+	}
+}

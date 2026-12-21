@@ -35,7 +35,11 @@ type Quote struct {
 	ExtChangePct float64
 	Session      string
 	Status       json.RawMessage // Nasdaq's market status, when it sent one
-	Error        string
+	// Market is what the paper account's session tables say the market is doing ("open", "pre", "post",
+	// "closed"), for a US stock: the server sets it on /api/quotes, so that a page says what the account
+	// does with an order, whose own status (Nasdaq's) can lag the tables at a session's change.
+	Market string
+	Error  string
 	// Fresh is how current the price is, as the source that served it declares: the watchlist's data-mode
 	// letter. Zero when nothing said so (the offline fixture, an imported file).
 	Fresh series.Freshness
@@ -71,6 +75,11 @@ func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Status != nil {
 		b.WriteString(`,"status":`)
 		b.Write(q.Status)
+	}
+	if q.Market != "" {
+		m, _ := json.Marshal(q.Market)
+		b.WriteString(`,"market":`)
+		b.Write(m)
 	}
 	if q.Fresh != (series.Freshness{}) {
 		f, err := json.Marshal(q.Fresh)

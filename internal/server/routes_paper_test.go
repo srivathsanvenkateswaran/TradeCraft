@@ -62,10 +62,12 @@ func TestPaperRoutes(t *testing.T) {
 	if st, b := do("DELETE", "/api/paper/orders/none", ""); st != 400 {
 		t.Errorf("cancel of none: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/orders", `{"symbol":"US:AAPL","side":"buy","type":"market","qty":1e9}`); st != 400 {
+	// The market orders are on a market without pre- and post-market hours: a US stock's waits for its session's
+	// trade (engine.priceOf), which the offline fixtures, daily bars, never have.
+	if st, b := do("POST", "/api/paper/orders", `{"symbol":"FX:EURUSD","side":"buy","type":"market","qty":1e9}`); st != 400 {
 		t.Errorf("over the buying power: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/orders", `{"symbol":"US:AAPL","side":"buy","type":"market","qty":2}`); st != 200 || !strings.Contains(string(b), `"US:AAPL":{"qty":2`) {
+	if st, b := do("POST", "/api/paper/orders", `{"symbol":"FX:EURUSD","side":"buy","type":"market","qty":2}`); st != 200 || !strings.Contains(string(b), `"FX:EURUSD":{"qty":2`) {
 		t.Fatalf("market: %d %s", st, b)
 	}
 	// The position's exits, TradingView's modify_position: both set, one moved and the other cancelled, and
@@ -79,22 +81,22 @@ func TestPaperRoutes(t *testing.T) {
 		json.Unmarshal(b, &acct)
 		last = acct.History[0].Price
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v,"stopLoss":%v}`, last*2, last/2)); st != 200 ||
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/exits", fmt.Sprintf(`{"takeProfit":%v,"stopLoss":%v}`, last*2, last/2)); st != 200 ||
 		!strings.Contains(string(b), `"note":"take profit"`) || !strings.Contains(string(b), `"note":"stop loss"`) ||
-		!strings.Contains(string(b), "Modify position for symbol US:AAPL with SL ") {
+		!strings.Contains(string(b), "Modify position for symbol FX:EURUSD with SL ") {
 		t.Fatalf("exits: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v}`, last*3)); st != 200 ||
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/exits", fmt.Sprintf(`{"takeProfit":%v}`, last*3)); st != 200 ||
 		strings.Contains(string(b), `"note":"stop loss"`) || !strings.Contains(string(b), fmt.Sprintf(`"price":%v`, last*3)) {
 		t.Errorf("exits moved and cancelled: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", fmt.Sprintf(`{"takeProfit":%v}`, last/2)); st != 400 || !strings.Contains(string(b), "take profit must be above") {
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/exits", fmt.Sprintf(`{"takeProfit":%v}`, last/2)); st != 400 || !strings.Contains(string(b), "take profit must be above") {
 		t.Errorf("a take profit under the price: %d %s", st, b)
 	}
 	if st, b := do("POST", "/api/paper/positions/US:MSFT/exits", `{"takeProfit":1}`); st != 400 {
 		t.Errorf("exits of no position: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/exits", `{}`); st != 200 || !strings.Contains(string(b), `"orders":[]`) {
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/exits", `{}`); st != 200 || !strings.Contains(string(b), `"orders":[]`) {
 		t.Errorf("exits taken off: %d %s", st, b)
 	}
 	// A group: the entry and its waiting brackets move by as much.
@@ -112,13 +114,13 @@ func TestPaperRoutes(t *testing.T) {
 		t.Errorf("group of none: %d %s", st, b)
 	}
 	do("DELETE", "/api/paper/orders/"+g.Orders[0].ID, "")
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/reverse", ""); st != 200 || !strings.Contains(string(b), `"US:AAPL":{"qty":-2`) {
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/reverse", ""); st != 200 || !strings.Contains(string(b), `"FX:EURUSD":{"qty":-2`) {
 		t.Errorf("reverse: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/close", `{"qty":1}`); st != 200 || !strings.Contains(string(b), `"US:AAPL":{"qty":-1`) {
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/close", `{"qty":1}`); st != 200 || !strings.Contains(string(b), `"FX:EURUSD":{"qty":-1`) {
 		t.Errorf("close 1: %d %s", st, b)
 	}
-	if st, b := do("POST", "/api/paper/positions/US:AAPL/close", `{}`); st != 200 || strings.Contains(string(b), `"US:AAPL":{`) {
+	if st, b := do("POST", "/api/paper/positions/FX:EURUSD/close", `{}`); st != 200 || strings.Contains(string(b), `"FX:EURUSD":{`) {
 		t.Errorf("close all: %d %s", st, b)
 	}
 	if st, b := do("POST", "/api/paper/reset", `{"initial":5000}`); st != 200 || !strings.Contains(string(b), `"balance":5000`) || strings.Contains(string(b), `"history":[{`) {
@@ -201,7 +203,7 @@ func TestThePaperEventCarriesTheExecution(t *testing.T) {
 			lines <- sc.Text()
 		}
 	}()
-	if st, b := do("POST", "/api/paper/orders", `{"symbol":"US:AAPL","side":"buy","type":"market","qty":1,"cid":"ev"}`); st != 200 {
+	if st, b := do("POST", "/api/paper/orders", `{"symbol":"FX:EURUSD","side":"buy","type":"market","qty":1,"cid":"ev"}`); st != 200 {
 		t.Fatalf("%d %s", st, b)
 	}
 	var typ string
@@ -212,7 +214,7 @@ func TestThePaperEventCarriesTheExecution(t *testing.T) {
 				typ = strings.TrimPrefix(l, "event: ")
 			}
 			if typ == "paper" && strings.HasPrefix(l, "data: ") {
-				if !strings.Contains(l, `"symbol":"US:AAPL"`) || !strings.Contains(l, `"cid":"ev"`) || !strings.Contains(l, `"qty":1`) {
+				if !strings.Contains(l, `"symbol":"FX:EURUSD"`) || !strings.Contains(l, `"cid":"ev"`) || !strings.Contains(l, `"qty":1`) {
 					t.Errorf("the event: %s", l)
 				}
 				return

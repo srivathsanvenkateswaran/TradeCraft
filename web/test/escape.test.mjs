@@ -364,3 +364,26 @@ test("a market order that waits for the open is listed, and the ticket says why"
     globalThis.fetch = was;
   }
 });
+
+// The ticket goes by the engine's session that /api/quotes sends (`market`), not Nasdaq's status, which lags the
+// tables at a session's change: at 04:00 Nasdaq can still say "Closed" with Friday's after-hours trade.
+test("the ticket says what the engine does with the order, by its session", async () => {
+  const was = globalThis.fetch;
+  for (const [quote, want] of [
+    [{ price: 337.76, status: "Market Open", market: "closed" }, /The market is closed: a market order waits/],
+    [{ price: 337.76, extPrice: 337.5, session: "post", status: "Closed", market: "pre" }, /The session has no trade yet: a market order waits/],
+  ]) {
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": quote } : []), { headers: { "Content-Type": "application/json" } });
+    const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [] };
+    const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL" }, bars: [{ close: 337.76 }] } };
+    try {
+      const html = await drawn(app, async (p) => {
+        await new Promise((r) => setTimeout(r, 10));
+        p.showBottom("paper");
+      });
+      assert.match(html, want);
+    } finally {
+      globalThis.fetch = was;
+    }
+  }
+});

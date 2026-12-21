@@ -670,6 +670,24 @@ func (e *Engine) session(symbol string) sessions.State {
 	return sessions.Open
 }
 
+// Market is what symbol's market is doing for the paper account, in a page's words: "open", "pre", "post" or
+// "closed" for a US stock (a holiday is closed), "" for a market without pre- and post-market hours, which
+// trades as it always did.
+func (e *Engine) Market(symbol string) string {
+	if !sessions.For(symbol).ExtendedHours() {
+		return ""
+	}
+	switch e.session(symbol) {
+	case sessions.PreMarket:
+		return "pre"
+	case sessions.PostMarket:
+		return "post"
+	case sessions.Closed, sessions.Holiday:
+		return "closed"
+	}
+	return "open"
+}
+
 // nasdaqFresh is the freshness of a fill at Nasdaq's trade (Options.Extended).
 var nasdaqFresh = series.Freshness{Kind: series.Live, Source: "Nasdaq"}
 

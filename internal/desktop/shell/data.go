@@ -92,7 +92,7 @@ type Quote struct {
 }
 
 // Last is the price of the last trade in any session: the extended-hours one when there is one. Paper trading
-// values and fills at it, as tradingview.com's paper account trades pre-market.
+// values a position at it; what an order fills at is the engine's (tradingPrice).
 func (q Quote) Last() float64 {
 	if q.ExtPrice > 0 {
 		return q.ExtPrice

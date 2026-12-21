@@ -93,3 +93,54 @@ func TestAPreMarketTicketHasTheExtendedTrade(t *testing.T) {
 		t.Errorf("the button says %q %q", first, second)
 	}
 }
+
+// At 09:30, before the chart has a bar of the session, the ticket's price is the quote's trade, which the engine
+// fills at (engine.priceOf), not Friday's close that the chart ends on; with Nasdaq still in its pre-market,
+// the pre-market trade.
+func TestATicketAtTheOpenHasTheSessionsTrade(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	at := time.Date(2026, 12, 21, 9, 30, 10, 0, ny)
+	for _, c := range []struct {
+		q    Quote
+		want float64
+	}{
+		{Quote{Price: 337.76, ExtPrice: 345, Session: "pre"}, 345},
+		{Quote{Price: 339.05}, 339.05},
+	} {
+		ts := ticketShellAt(t, at, map[string]Quote{"US:AAPL": c.q})
+		ts.setPrice("US:AAPL", 337.76) // the chart's last bar, Friday's close
+		ts.openTicket("US:AAPL", paper.Buy, paper.Market, 0, "")
+		end := time.Now().Add(5 * time.Second)
+		for {
+			ts.w.Frame()
+			ts.settleTrading(t)
+			if p, _ := ts.tradingPrice("US:AAPL"); p == c.want {
+				break
+			}
+			if time.Now().After(end) {
+				p, _ := ts.tradingPrice("US:AAPL")
+				t.Fatalf("with %+v the ticket's price is %v, want %v", c.q, p, c.want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := ts.ticketWaits(); got != "" {
+			t.Errorf("with %+v the ticket says %q", c.q, got)
+		}
+	}
+}
+
+// In the pre-market with no trade from Nasdaq yet the market order waits, and the ticket says so.
+func TestAPreMarketTicketWithNoTradeSaysItWaits(t *testing.T) {
+	ny, _ := time.LoadLocation("America/New_York")
+	ts := ticketShellAt(t, time.Date(2026, 12, 21, 4, 1, 0, 0, ny), map[string]Quote{"US:AAPL": {Price: 337.76}})
+	ts.openTicket("US:AAPL", paper.Buy, paper.Market, 0, "")
+	end := time.Now().Add(5 * time.Second)
+	for ts.ticketWaits() != ticketWaitsTrade {
+		if time.Now().After(end) {
+			t.Fatalf("the ticket says %q, want %q", ts.ticketWaits(), ticketWaitsTrade)
+		}
+		ts.w.Frame()
+		ts.settleTrading(t)
+		time.Sleep(5 * time.Millisecond)
+	}
+}

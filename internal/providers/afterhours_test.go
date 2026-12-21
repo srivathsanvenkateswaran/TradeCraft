@@ -322,3 +322,13 @@ func TestASessionTradeIsOfTheSessionNasdaqNames(t *testing.T) {
 		}
 	}
 }
+
+func TestQuoteJSONHasTheEnginesMarket(t *testing.T) {
+	b, _ := json.Marshal(Quote{Price: 1, Market: "pre"})
+	if !strings.Contains(string(b), `"market":"pre"`) {
+		t.Errorf("%s", b)
+	}
+	if b, _ := json.Marshal(Quote{Price: 1}); strings.Contains(string(b), "market") {
+		t.Errorf("a quote with no market: %s", b)
+	}
+}

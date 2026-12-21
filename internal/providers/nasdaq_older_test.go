@@ -216,6 +216,11 @@ func TestAUSDailyChartGoesBackToTheFirstTrade(t *testing.T) {
 // once, for about as many days as it wants.
 func TestOnlyAChartThatWantsOlderDaysAsksYahoo(t *testing.T) {
 	resetState()
+	// A fresh limiter: the fill's load is turned away (ErrBusy) when the shared Nasdaq bucket that the tests
+	// before drew on has too little room, which says nothing of what this test is about.
+	old := ActiveLimiter()
+	SetLimiter(NewLimiter(nil))
+	t.Cleanup(func() { SetLimiter(old) })
 	net := newOlderNet(t)
 	setHandler(net.handle(t))
 	if ch := aaplChart(t, context.Background(), "1D", 2000); len(ch.Candles) != 2000 || ch.Candles[0].Time < nqFirstDay {

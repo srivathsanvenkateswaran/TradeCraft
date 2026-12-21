@@ -774,19 +774,36 @@ func (s *Shell) tkStopReached() bool {
 // but waits for the next session, as on TradingView's paper account. "" for any other.
 func (s *Shell) ticketWaits() string {
 	tk := &s.tradingOf().ticket
-	if tk.replay || !s.marketShut(tk.symbol) {
+	if tk.replay {
 		return ""
 	}
-	if tk.orderType() == paper.Market {
-		return ticketWaitsMarket
+	if s.marketShut(tk.symbol) {
+		if tk.orderType() == paper.Market {
+			return ticketWaitsMarket
+		}
+		return ticketWaitsOrder
 	}
-	return ticketWaitsOrder
+	if tk.orderType() != paper.Market {
+		return ""
+	}
+	// Outside the regular session, or at its open before its first bar, a market order fills at the session's
+	// trade, and waits for one while there is none yet (engine.priceOf). Only a quote that answered says so.
+	reg, ext, session, quoted := s.tickQuote(tk.symbol)
+	switch {
+	case !quoted:
+	case s.extSession(tk.symbol) && !(ext > 0):
+		return ticketWaitsTrade
+	case s.beforeFirstBar(tk.symbol) && !(session == "pre" && ext > 0) && !(session == "" && reg > 0):
+		return ticketWaitsTrade
+	}
+	return ""
 }
 
-// The ticket's words while the market is closed.
+// The ticket's words while the order can't fill now: the market is closed, or its session has no trade yet.
 const (
 	ticketWaitsMarket = "The market is closed: the order waits and fills at the next session's first price"
-	ticketWaitsOrder  = "The market is closed: the order works from the next session"
+	ticketWaitsOrder  = "The market is closed: the order works from the session's first bar after it"
+	ticketWaitsTrade  = "The session has no trade yet: the order waits and fills at its first price"
 )
 
 // fuTicketNonTradable is whether the live ticket can't place an order: its symbol isn't one the paper account
