@@ -15,6 +15,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
+import { priceDecimals } from "./paper.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, withRR, keptByRemoveAll, draggable, draggedHandle, draggedBody } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume, outputColour } from "../lib/look.js";
@@ -186,7 +187,7 @@ export class ChartPane {
         timeVisible: true,
         secondsVisible: false,
       },
-      localization: { priceFormatter: (p) => fmtPrice(p) },
+      localization: { priceFormatter: (p) => fmtPrice(p, this.cfg.symbol) },
     });
     this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));
     this.chart.subscribeClick((p) => {
@@ -367,7 +368,7 @@ export class ChartPane {
   }
 
   formatPrice(v) {
-    return fmtPrice(v);
+    return fmtPrice(v, this.cfg.symbol);
   }
 
   // ---------- data ----------
@@ -496,7 +497,7 @@ export class ChartPane {
     this.shown = this.visibleBars();
     this.times = this.shown.map((b) => this.toChart(b.time));
     const last = this.shown.at(-1)?.close || 1;
-    const precision = last >= 100 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
+    const precision = priceDecimals(last, this.cfg.symbol);
     this.main.applyOptions({
       priceFormat: { type: "price", precision, minMove: 1 / 10 ** precision },
     });
@@ -784,7 +785,7 @@ export class ChartPane {
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf} · ${this.provider || exchange(this.cfg.symbol)}`;
     let html = `<div class="row"><span class="title" data-act="symbol">${esc(name)}</span>`;
     if (b)
-      html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span>${legendVolume(this.app.settings.look, b)}</span>`;
+      html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open, this.cfg.symbol)}</span><span><b>H</b>${fmtPrice(b.high, this.cfg.symbol)}</span><span><b>L</b>${fmtPrice(b.low, this.cfg.symbol)}</span><span><b>C</b>${fmtPrice(b.close, this.cfg.symbol)}</span><span>${fmtPct(chg)}</span>${legendVolume(this.app.settings.look, b)}</span>`;
     html += "</div>";
     for (const sym of this.cfg.compare) {
       html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="Remove">${ICON.x}</button></span></div>`;

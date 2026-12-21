@@ -398,7 +398,7 @@ export function initPanels(app) {
     const row = (s, l) => {
       const q = quotes[s] || {};
       const live = app.prices[s] ?? q.price;
-      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live, s)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
     };
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
@@ -888,7 +888,7 @@ export function initPanels(app) {
         .slice(0, 300)
         .map(
           (t) =>
-            `<tr data-t="${t.entryTime}"><td>${t.side}</td><td>${new Date(t.entryTime * 1000).toLocaleString()}</td><td>${new Date(t.exitTime * 1000).toLocaleString()}</td><td>${fmtPrice(t.entryPrice)}</td><td>${fmtPrice(t.exitPrice)}</td><td class="${t.pnl >= 0 ? "up" : "down"}">${t.pnlPct.toFixed(2)}%</td><td>${t.bars}</td><td class="l">${esc(t.exitReason)}</td></tr>`,
+            `<tr data-t="${t.entryTime}"><td>${t.side}</td><td>${new Date(t.entryTime * 1000).toLocaleString()}</td><td>${new Date(t.exitTime * 1000).toLocaleString()}</td><td>${fmtPrice(t.entryPrice, r.symbol)}</td><td>${fmtPrice(t.exitPrice, r.symbol)}</td><td class="${t.pnl >= 0 ? "up" : "down"}">${t.pnlPct.toFixed(2)}%</td><td>${t.bars}</td><td class="l">${esc(t.exitReason)}</td></tr>`,
         )
         .join("")}</tbody></table>`;
     $("#tCsv").onclick = () =>
@@ -1412,7 +1412,7 @@ export function initPanels(app) {
     syncBrackets(p, sym);
     app.persist();
     app.toast(
-      `Paper ${side} ${fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px)}`,
+      `Paper ${side} ${fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px, sym)}`,
     );
   }
   app.priceListeners.add((sym, px) => {
@@ -1458,7 +1458,7 @@ export function initPanels(app) {
               pnl = rate ? quote * rate : quote,
               // In the account's dollars; without a rate, in the symbol's own currency, said so.
               unit = !isMargin(p) ? "" : rate ? ` ${esc(ccy(p))}` : ` ${esc(x.currency)}`;
-            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)}${unit} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td>${replayPane() || app.state.settings?.trading?.reverse === false ? "" : `<button class="btn small" data-reverse="${esc(s)}" title="Reverse position">Reverse</button> `}<button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
+            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg, s)}</td><td>${fmtPrice(px, s)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)}${unit} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td>${replayPane() || app.state.settings?.trading?.reverse === false ? "" : `<button class="btn small" data-reverse="${esc(s)}" title="Reverse position">Reverse</button> `}<button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
           })
           .join("") ||
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
@@ -1473,7 +1473,7 @@ export function initPanels(app) {
     if (p.balance === undefined) return "";
     return trades(p).slice(0, 100).map((t) => {
       const unit = !t.converted ? ` ${esc(t.currency)}` : replayPane() ? "" : ` ${esc(ccy(p))}`;
-      return `<tr><td><b>${esc(ticker(t.symbol))}</b></td><td>${t.long ? "LONG" : "SHORT"}</td><td class="muted">Exit<br>Entry</td><td>${when(t.exitTime)}<br>${when(t.entryTime)}</td><td>${fmtPrice(t.exitPrice)}<br>${t.entryPrice ? fmtPrice(t.entryPrice) : "—"}</td><td>${fmtNum(t.qty, 4)}<br><span class="muted">${t.value ? money(t.value) + unit : "—"}</span></td><td class="${tone(t.net)}">${signed(t.net)}${unit}</td><td class="${tone(t.net)}">${t.value ? fmtPct(t.ret) : "—"}</td></tr>`;
+      return `<tr><td><b>${esc(ticker(t.symbol))}</b></td><td>${t.long ? "LONG" : "SHORT"}</td><td class="muted">Exit<br>Entry</td><td>${when(t.exitTime)}<br>${when(t.entryTime)}</td><td>${fmtPrice(t.exitPrice, t.symbol)}<br>${t.entryPrice ? fmtPrice(t.entryPrice, t.symbol) : "—"}</td><td>${fmtNum(t.qty, 4)}<br><span class="muted">${t.value ? money(t.value) + unit : "—"}</span></td><td class="${tone(t.net)}">${signed(t.net)}${unit}</td><td class="${tone(t.net)}">${t.value ? fmtPct(t.ret) : "—"}</td></tr>`;
     }).join("") || '<tr><td colspan="8" class="l muted">No closed trades yet.</td></tr>';
   };
   const balanceRows = (acct) => {
@@ -1507,7 +1507,7 @@ export function initPanels(app) {
     const sym = app.active?.cfg.symbol || "";
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
     bottom.innerHTML = `<div class="tester"><div class="left">
-      <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
+      <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px, sym)}</span>` : ""}</h4>
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
@@ -1515,7 +1515,7 @@ export function initPanels(app) {
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price, made by the app as prices arrive, also with this page closed. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price, o.symbol)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
       <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
       <h4>Analytics</h4>${analyticsHTML(p)}
@@ -1525,7 +1525,7 @@ export function initPanels(app) {
         .slice(0, 100)
         .map(
           (h) =>
-            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(h.side)}</td><td>${fmtNum(h.qty, 4)}</td><td>${h.cancelled ? "—" : fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) + (h.currency && !h.rate ? ` ${esc(h.currency)}` : "") : ""}</td><td class="muted">${h.currency && h.rate ? `${esc(h.currency)} at ${h.rate.toFixed(6)}` : h.currency ? `no ${esc(h.currency)} rate` : ""}${h.priceKind ? ` · ${h.priceKind === "last" ? "last price" : esc(h.priceKind)}` : ""}${h.cancelled ? esc(h.note) : ""}</td></tr>`,
+            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(h.side)}</td><td>${fmtNum(h.qty, 4)}</td><td>${h.cancelled ? "—" : fmtPrice(h.price, h.symbol)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) + (h.currency && !h.rate ? ` ${esc(h.currency)}` : "") : ""}</td><td class="muted">${h.currency && h.rate ? `${esc(h.currency)} at ${h.rate.toFixed(6)}` : h.currency ? `no ${esc(h.currency)} rate` : ""}${h.priceKind ? ` · ${h.priceKind === "last" ? "last price" : esc(h.priceKind)}` : ""}${h.cancelled ? esc(h.note) : ""}</td></tr>`,
         )
         .join("")}</tbody></table>
     </div></div>`;
@@ -1707,7 +1707,7 @@ export function initPanels(app) {
     if (kind === "reverse" && replay) return;
     if (oneClick()) return doTrade(kind, sym, id, replay, 0);
     const long = pos?.qty > 0, asked = pos?.qty; // the dialog names this quantity: another at Confirm is refused
-    const held = pos ? `${long ? "Long" : "Short"} ${qtyText(pos.qty)} @ ${fmtPrice(pos.avg)}` : "";
+    const held = pos ? `${long ? "Long" : "Short"} ${qtyText(pos.qty)} @ ${fmtPrice(pos.avg, sym)}` : "";
     let title = "Close position", body = `<p><b>${esc(sym)}</b></p><p>${esc(held)}</p><label><input type="checkbox" id="taPartial"> Partial close</label><label class="field hidden" id="taQtyRow">Quantity<input id="taQty" type="number" step="any" value="${exactQty(pos?.qty || 0)}"></label>`;
     if (kind === "reverse") {
       title = "Reverse position";
@@ -1717,7 +1717,7 @@ export function initPanels(app) {
       title = "Cancel order";
       const name = order.note === "stop loss" ? "Stop loss" : order.note === "take profit" ? "Take profit" : order.type === "limit" ? "Limit" : "Stop";
       const brackets = knownOrders(p).some((o) => o.parent === order.id);
-      body = `<p><b>${esc(sym)}</b></p><p>${order.side === "sell" ? "Sell" : "Buy"} ${name} ${qtyText(order.qty)} @ ${fmtPrice(order.price)}</p>${brackets ? '<p class="muted">Its take profit and stop loss are cancelled with it.</p>' : ""}`;
+      body = `<p><b>${esc(sym)}</b></p><p>${order.side === "sell" ? "Sell" : "Buy"} ${name} ${qtyText(order.qty)} @ ${fmtPrice(order.price, sym)}</p>${brackets ? '<p class="muted">Its take profit and stop loss are cancelled with it.</p>' : ""}`;
     }
     const card = app.modal(title, `<div class="trade-ask">${body}<p class="err hidden" id="taErr"></p></div>`, {
       foot: '<button class="btn" id="taDiscard">Discard</button><button class="btn primary" id="taConfirm">Confirm</button>',
@@ -1816,11 +1816,11 @@ export function initPanels(app) {
       },
       drag: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close), live: true };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close, pane.cfg.symbol), live: true };
       },
       drop: (id, price) => {
         if (lineDrag?.sent) return;
-        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close) };
+        lineDrag = { id: orderOf(id), replay, price: dropPrice(price, pane.shown.at(-1)?.close, pane.cfg.symbol) };
         if (oneClick()) sendDrag();
       },
       // The browser took the gesture away: the line is back at the order's price and nothing is sent.
