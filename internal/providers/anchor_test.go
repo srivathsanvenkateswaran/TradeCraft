@@ -2,6 +2,8 @@ package providers
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"net/http"
 	"strings"
 	"testing"
@@ -227,5 +229,108 @@ func TestBinanceThreeDaysAreBuiltFromDays(t *testing.T) {
 		if b.Time != series.BucketStart(b.Time, series.MustParseTf("3D")) {
 			t.Fatalf("a 3D bar at %s", time.Unix(b.Time, 0).UTC())
 		}
+	}
+}
+
+// sessionDays is a stock's days from 2020 to 18 Dec 2026, weekdays without holidays, and the 2022 holidays the
+// holiday tables don't know: those of New York's 2022 that fall on a weekday.
+func sessionDays() []int64 {
+	off := map[string]bool{}
+	for _, s := range []string{"2022-01-17", "2022-02-21", "2022-04-15", "2022-05-30", "2022-06-20", "2022-07-04",
+		"2022-09-05", "2022-11-24", "2022-12-26", "2023-01-02", "2023-01-16"} {
+		off[s] = true
+	}
+	var out []int64
+	for d := dayAt("2020-01-02"); d <= dayAt("2026-12-18"); d += 86400 {
+		u := time.Unix(d, 0).UTC()
+		if wd := u.Weekday(); wd == time.Saturday || wd == time.Sunday || off[u.Format(time.DateOnly)] || u.Format("01-02") == "01-01" || u.Format("01-02") == "12-25" {
+			continue
+		}
+		if d >= dayAt("2025-01-01") && !sessions.For("NASDAQ:AAPL").TradesOn(d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// yahooDays answers Yahoo's chart with the days, stamped at 09:30 New York, and nothing else.
+func yahooDays(days []int64) func(r *http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		if !strings.Contains(r.URL.Host, "yahoo") {
+			return status(r, 404, "not mocked"), nil
+		}
+		q := r.URL.Query()
+		p1, p2 := int64(0), int64(1)<<62
+		if v := q.Get("period2"); v != "" {
+			p2, _ = strconv.ParseInt(v, 10, 64)
+			p1, _ = strconv.ParseInt(q.Get("period1"), 10, 64)
+		}
+		var ts []int64
+		var px []float64
+		for i, d := range days {
+			if at := d + 14*3600 + 1800; at >= p1 && at < p2 {
+				ts, px = append(ts, d+14*3600+1800), append(px, 100+float64(i))
+			}
+		}
+		quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+		res := map[string]any{"meta": map[string]any{"gmtoffset": -18000, "exchangeTimezoneName": "America/New_York"},
+			"timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+		return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+	}
+}
+
+// A 3D chart that starts in 2022, a year no holiday table covers, counts that year's sessions from the days
+// themselves, and so does the page of the bars before it: each bar opens with the 1st, 4th, 7th, ... session of
+// its year, and a page ends with a whole bar.
+func TestStockDaysCountTheRealSessionsBackToNewYear(t *testing.T) {
+	resetState()
+	writeFeeds(t, nil)
+	withBarStore(t, nil) // which asks the source for as many days as the bars take, not 20 years
+	days := sessionDays()
+	setHandler(yahooDays(days))
+	nth := map[int64]int{}
+	year, k := 0, 0
+	for _, d := range days {
+		if y := time.Unix(d, 0).UTC().Year(); y != year {
+			year, k = y, 0
+		}
+		nth[d] = k
+		k++
+	}
+	check := func(what string, bars []series.Candle) {
+		t.Helper()
+		if len(bars) == 0 {
+			t.Fatalf("%s: no bars", what)
+		}
+		for _, b := range bars {
+			n, ok := nth[b.Time]
+			if !ok || n%3 != 0 {
+				t.Fatalf("%s: a 3D bar opens on %s, session %d of its year", what, time.Unix(b.Time, 0).UTC().Format(time.DateOnly), n)
+			}
+		}
+	}
+	ch, err := LoadCandles(context.Background(), "US:AAPL", "3D", 380)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if y := time.Unix(ch.Candles[0].Time, 0).UTC().Year(); y != 2022 {
+		t.Fatalf("the chart starts in %d, want 2022", y)
+	}
+	check("the load", ch.Candles)
+	older, err := CandlesBefore(context.Background(), "US:AAPL", "3D", ch.Candles[0].Time, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("the page before", older.Candles)
+	// A page before a time inside a bar (the second session of the first) ends with the bar before.
+	mid := days[slices.Index(days, ch.Candles[0].Time)+1]
+	inside, err := CandlesBefore(context.Background(), "US:AAPL", "3D", mid+86400, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("the page before a time inside a bar", inside.Candles)
+	if n := len(inside.Candles); inside.Candles[n-1].Time >= ch.Candles[0].Time {
+		t.Fatalf("the page before %s ends with the bar of %s", time.Unix(mid+86400, 0).UTC().Format(time.DateOnly), time.Unix(inside.Candles[n-1].Time, 0).UTC().Format(time.DateOnly))
 	}
 }

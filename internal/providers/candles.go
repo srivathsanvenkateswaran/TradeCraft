@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"time"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/imports"
 	"tradecraft/internal/series"
@@ -80,6 +81,37 @@ func markLimited(ctx context.Context) {
 	}
 }
 
+// sessionsYear is about how many sessions a stock exchange has in a year.
+const sessionsYear = 260
+
+// endKey is the context's key of the end of a request for the bars before a time, when it counts (loadCandles).
+type endKey struct{}
+
+// wholeLast is bars, a stock's bars of n sessions made of days, without the last one when the days stop inside it
+// though its year goes on: a page of the bars before a time ends with a whole bar, which the page after it goes
+// on from, never a bar of the sessions before the time alone.
+func wholeLast(bars, days []series.Candle, n int64, trades func(day int64) bool) []series.Candle {
+	if len(bars) == 0 || len(days) == 0 {
+		return bars
+	}
+	start := bars[len(bars)-1].Time
+	in := int64(0)
+	for i := len(days) - 1; i >= 0 && days[i].Time >= start; i-- {
+		in++
+	}
+	if in >= n {
+		return bars
+	}
+	lastDay := days[len(days)-1].Time / 86400 * 86400
+	year := time.Unix(lastDay, 0).UTC().Year()
+	for d := lastDay + 86400; time.Unix(d, 0).UTC().Year() == year; d += 86400 {
+		if trades(d) {
+			return bars[:len(bars)-1] // a session of the same bar, or of the next, is still to come this year
+		}
+	}
+	return bars
+}
+
 // finishFor is finishTf for ctx's request, and notes how late the bars it builds are.
 func finishFor(ctx context.Context, out []series.Candle, base, tf string, limit int) []series.Candle {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok && base != tf {
@@ -88,7 +120,12 @@ func finishFor(ctx context.Context, out []series.Candle, base, tf string, limit 
 	if base == tf {
 		return last(out, limit)
 	}
-	return last(series.ResampleAt(out, series.MustParseTf(tf), gridOf(ctx)), limit)
+	g := gridOf(ctx)
+	bars := series.ResampleAt(out, series.MustParseTf(tf), g)
+	if end, _ := ctx.Value(endKey{}).(int64); end > 0 && g.Trades != nil {
+		bars = wholeLast(bars, out, series.MustParseTf(tf).N, g.Trades)
+	}
+	return last(bars, limit)
 }
 
 type chainResult struct {
@@ -412,7 +449,18 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 // end time for the bars that opened before it, and is ErrNoHistory when there are none.
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
 	ctx = context.WithValue(ctx, extKey{}, extendedFor(ctx, s, tf))
-	ctx = context.WithValue(ctx, gridKey{}, requestGrid(ctx, s, tf))
+	grid := requestGrid(ctx, s, tf)
+	ctx = context.WithValue(ctx, gridKey{}, grid)
+	asked := limit
+	if grid.Trades != nil {
+		// A stock's bars of several days count the sessions from 1 January (series.Grid.Trades), which only the
+		// days themselves say in a year without a holiday table: a year of days more than the chart shows is
+		// asked for, so that its first bar's year is counted from its start, and the rest are left out.
+		limit = min(limit+sessionsYear/int(series.MustParseTf(tf).N)+2, series.MaxBars)
+		if end > 0 {
+			ctx = context.WithValue(ctx, endKey{}, end)
+		}
+	}
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
@@ -534,6 +582,9 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
+	if len(res.candles) > asked {
+		res.candles, reached = res.candles[len(res.candles)-asked:], false
+	}
 	if depth.short {
 		notes = append(notes, "Older bars than these didn't load just now; they are asked for again later.")
 	}
