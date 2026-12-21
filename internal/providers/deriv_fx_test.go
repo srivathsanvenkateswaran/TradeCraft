@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -511,5 +512,111 @@ func TestYahooForexDaysSayTheyArentTheDays(t *testing.T) {
 	setHandler(yahooChartAnswer(946684800, 3600))
 	if h := candles(t, "FX:NZDCAD", "1h", 50); hasNote(h.Notes, `Yahoo's forex days`) {
 		t.Fatalf("an hourly chart's notes %q", h.Notes)
+	}
+}
+
+// oandaDays answers OANDA's daily candles before `to`, and fails every request while *down is set.
+func oandaDays(down *atomic.Bool) func(r *http.Request) (*http.Response, error) {
+	return func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "api-fxpractice.oanda.com" {
+			return status(r, 404, ""), nil
+		}
+		if down.Load() {
+			return status(r, 500, "down"), nil
+		}
+		q := r.URL.Query()
+		to, err := time.Parse(time.RFC3339, q.Get("to"))
+		if err != nil {
+			return status(r, 400, `{"errorMessage":"no to"}`), nil
+		}
+		n, _ := strconv.Atoi(q.Get("count"))
+		var rows []map[string]any
+		for at := to.Unix()/day*day - day*int64(n-1); at <= to.Unix(); at += day {
+			rows = append(rows, map[string]any{"time": time.Unix(at, 0).UTC().Format(time.RFC3339Nano), "volume": 5, "complete": true,
+				"mid": map[string]string{"o": "1", "h": "2", "l": "0.5", "c": "1.5"}})
+		}
+		return jsonResp(r, 200, map[string]any{"candles": rows}), nil
+	}
+}
+
+// An OANDA token's older days go back to 2005: OANDA failing once on a 2023 page isn't the pair's first bar,
+// so the page fails and is asked again, rather than end the chart at Deriv's year.
+func TestOandaFailingOnAnOlderForexDayDoesntEndTheChart(t *testing.T) {
+	asked := withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
+	feedKeysFile(t, "oanda")
+	down := &atomic.Bool{}
+	down.Store(true)
+	setHandler(oandaDays(down))
+	end := utc("2023-06-01 00:00")
+	ch, err := CandlesBefore(context.Background(), "FX:EURUSD", "1D", end, 100)
+	if err == nil && (ch.Reached || len(ch.Candles) == 0) {
+		t.Fatalf("OANDA down: %d bars, reached %v, notes %q; want an error", len(ch.Candles), ch.Reached, ch.Notes)
+	}
+	if n := len(histories(asked)); n != 0 {
+		t.Errorf("asked Deriv %d times before its year", n)
+	}
+	down.Store(false)
+	httpx.Shared = httpx.NewCache(400)
+	ch, err = CandlesBefore(context.Background(), "FX:EURUSD", "1D", end, 100)
+	if err != nil || ch.Provider != "OANDA" || len(ch.Candles) != 100 || ch.Reached {
+		t.Fatalf("OANDA back: %v, %q, %d bars, reached %v", err, ch.Provider, len(ch.Candles), ch.Reached)
+	}
+
+	// Within Deriv's year, OANDA failing leaves Deriv to serve, but Deriv's start isn't the chart's.
+	down.Store(true)
+	httpx.Shared = httpx.NewCache(400)
+	ch, err = CandlesBefore(context.Background(), "FX:EURUSD", "1D", utc("2026-01-10 00:00"), 100)
+	if err == nil && ch.Reached {
+		t.Fatalf("OANDA down inside Deriv's year: %q, %d bars, reached", ch.Provider, len(ch.Candles))
+	}
+}
+
+// An hourly page before Deriv's year comes from Yahoo without saying Deriv isn't answering: Deriv isn't asked.
+func TestForexHoursBeforeDerivsYearDontBlameDeriv(t *testing.T) {
+	asked := withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
+	setHandler(yahooChartAnswer(946684800, 3600))
+	ch, err := CandlesBefore(context.Background(), "FX:EURUSD", "1h", utc("2025-01-01 00:00"), 100)
+	if err != nil || ch.Provider != "Yahoo" || hasNote(ch.Notes, "isn't answering") {
+		t.Fatalf("%v, %q, notes %q", err, ch.Provider, ch.Notes)
+	}
+	if n := len(histories(asked)); n != 0 {
+		t.Errorf("asked Deriv %d times before its year", n)
+	}
+}
+
+// A 4h chart is on New York's 17:00 like a day: its older pages end at Deriv's first rather than join
+// Yahoo's 4h bars, which are on UTC's hours.
+func TestForexFourHoursEndAtDerivsFirst(t *testing.T) {
+	withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
+	ch := candles(t, "FX:EURUSD", "4h", 5000)
+	if !ch.Reached || ch.Provider != "Deriv" {
+		t.Fatalf("provider %q, reached %v", ch.Provider, ch.Reached)
+	}
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("asked %s", r.URL)
+		return status(r, 404, ""), nil
+	})
+	for _, end := range []int64{ch.Candles[0].Time, utc("2025-06-01 00:00")} {
+		httpx.Shared = httpx.NewCache(400)
+		older, err := CandlesBefore(context.Background(), "FX:EURUSD", "4h", end, 100)
+		if err != nil || len(older.Candles) != 0 || !older.Reached {
+			t.Fatalf("before %v: %v, %d bars, reached %v", time.Unix(end, 0).UTC(), err, len(older.Candles), older.Reached)
+		}
+	}
+}
+
+// Once the kept year has run out, an open weekly chart's poll (10 weeks: 1,680 hours, a window in Deriv's
+// expensive bucket) asks the year again and keeps it, so the next polls ask only the newest hours.
+func TestForexWeeklyPollKeepsTheYearAgain(t *testing.T) {
+	asked := withFakeDerivFX(t, fakeDerivFX{now: utc("2026-12-21 08:00")})
+	candles(t, "FX:EURUSD", "1W", 10)
+	if _, ok := derivHoursOf("frxEURUSD"); !ok {
+		t.Fatal("the year isn't kept after a weekly poll")
+	}
+	*asked = nil
+	httpx.Shared = httpx.NewCache(400)
+	candles(t, "FX:EURUSD", "1W", 10)
+	if h := histories(asked); len(h) != 1 || h[0]["end"] != "latest" {
+		t.Fatalf("the next poll asked %v", h)
 	}
 }

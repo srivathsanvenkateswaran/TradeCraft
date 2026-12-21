@@ -52,7 +52,10 @@ var (
 // a8492458 by the review's probe): the sources asked in order, or the source that served. Since 21 Dec 2026
 // a forex pair Deriv lists asks Deriv after an OANDA token and before Yahoo, whose forex is wrong
 // (declare_deriv.go): FX:EURUSD's lines have Deriv added, and its older days no Yahoo: they end at Deriv's
-// first, or OANDA's, and an end before Deriv's year (1700000000, Nov 2023) is a chart without bars.
+// first, or OANDA's, and an end before Deriv's year (1700000000, Nov 2023) is a chart without bars. Since
+// then too, a key source that fails before a source with nothing before the end (Alpaca, then Yahoo's 60 days
+// of 5m; OANDA, then Deriv's year) is a 502 naming both, not an empty chart that says it reached the first
+// bar: the key's history goes further back.
 func TestEveryChainIsMains(t *testing.T) {
 	want := mainChains(t, time.Now())
 	ak := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]}

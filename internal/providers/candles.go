@@ -410,12 +410,26 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	chain := barsChain(barsAsk{ctx: ctx, s: s, class: class, tf: tf, limit: limit, end: end})
 	if end > 0 {
 		chain = historyChain(chain)
-		if class == Forex && s.Exchange == "FX" && derivForex[t] && !series.IsIntraday(tf) {
-			// Older days, weeks and months of a pair Deriv serves end at Deriv's first, or OANDA's with a token:
-			// Yahoo's forex days close where they open (declare_deriv.go).
-			chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "yahoo" })
+		derivBefore := false // the end is before Deriv's year and Deriv was left out
+		if class == Forex && s.Exchange == "FX" && derivForex[t] {
+			if fxSessionHours(series.MustParseTf(tf)) {
+				// Older New York sessions (days, weeks, months, 2h, 4h) of a pair Deriv serves end at Deriv's
+				// first, or OANDA's with a token: Yahoo's forex days close where they open, and its hours are on
+				// UTC's grid, not 17:00 New York's (declare_deriv.go).
+				chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "yahoo" })
+			}
+			if end <= derivYearStart() {
+				// Deriv has nothing before its year: asking it would say "no data" and name it as not answering.
+				n := len(chain)
+				chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "deriv" })
+				derivBefore = len(chain) < n
+			}
 		}
 		if len(chain) == 0 {
+			if derivBefore {
+				// The pair's first bar is Deriv's: an end before it has no bars.
+				return series.Chart{Symbol: s.ID, Tf: tf, Provider: "Deriv", Candles: []series.Candle{}, Notes: notes, Reached: true}, nil
+			}
 			return series.Chart{}, ErrNoHistory
 		}
 	}
@@ -425,12 +439,21 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	// symbol's own sources after it says nothing of the symbol's start either: Alpaca's 2016 and OANDA's 2005
 	// are theirs, and Yahoo after them goes further back.
 	last := len(chain) - 1
+	// failed: a source before the last failed (not "no history"). Asked for bars before a time, the last
+	// source's start is then not the symbol's: OANDA's 2005 is further back than Deriv's year.
+	failed := false
 	for i := range chain {
 		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
 			depth.ranOut, depth.late, depth.short, depth.limited = false, 0, false, false
 			bars, err := fn()
 			if forget {
+				depth.ranOut = false
+			}
+			if end > 0 && i < last && err != nil && !errors.Is(err, ErrNoHistory) {
+				failed = true
+			}
+			if end > 0 && i == last && failed {
 				depth.ranOut = false
 			}
 			return bars, err
@@ -442,10 +465,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		// is told with Reached rather than an error it would ask again after. An empty answer from a source
 		// before it goes on to the next.
 		emptyOK = func(i int) bool {
-			if i == last {
+			if i == last && !failed {
 				depth.ranOut = true
 			}
-			return i == last
+			return i == last && !failed
 		}
 	}
 	res, err := tryChain(chain, emptyOK)

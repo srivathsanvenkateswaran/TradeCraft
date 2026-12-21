@@ -270,8 +270,9 @@ type derivHistory struct {
 // bars. So a short page isn't the end of the history, nor is an empty one: an empty stretch is stepped over,
 // as a whole page's worth, for up to derivGap. Deriv's history is a year back from now at every granularity
 // (derivYear), and an end before it is answered with the newest bars, which are left out. A load that gets to
-// the year's start has reached Deriv's first bar: a forex pair's daily, weekly and monthly charts end there
-// (ranOut), its charts within the day go on from Yahoo.
+// the year's start has reached Deriv's first bar: a forex pair's charts on New York's sessions (daily, weekly,
+// monthly, 2h, 4h and the other whole hours of fxSessionHours) end there (ranOut), its others within the day
+// go on from Yahoo.
 func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, fx bool) ([]series.Candle, error) {
 	base := series.NativeBase(tf, derivOrder)
 	want := series.MustParseTf(tf)
@@ -284,12 +285,12 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 	}
 	step := derivNative[base]
 	now := derivNow().Unix()
-	yearStart := now - derivYear
+	yearStart := derivYearStart()
 	budget := derivMayWait(ctx, limit)
 	// reached: the bars go back to Deriv's first, whose New York day, week or month isn't whole.
 	reached := false
 	if end > 0 && end <= yearStart {
-		if want.Seconds >= 86400 && session {
+		if session {
 			ranOut(ctx)
 		}
 		return nil, nil // before Deriv's year: nothing to ask
@@ -354,6 +355,12 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 			per = int(math.Ceil(float64(want.Seconds) / float64(step)))
 		}
 		total := min(limit*per, series.MaxBars)
+		if session && end == 0 && int64(total)*step > derivCheap {
+			// A window that starts more than 60 days back is in Deriv's expensive bucket whatever its length,
+			// so it asks the whole year, which is then kept: an open weekly chart's poll (1,680 hours) costs a
+			// year's pages once every six hours, not an expensive request a minute.
+			total = series.MaxBars
+		}
 		var pages [][]series.Candle
 		got := 0
 		before := end
@@ -411,11 +418,18 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 		// the bar of end's own day, week or month, which has hours before end
 		bars = slices.DeleteFunc(bars, func(b series.Candle) bool { return b.Time >= end })
 	}
-	if reached && want.Seconds >= 86400 {
-		ranOut(ctx) // a forex pair's days go back to Deriv's first: Yahoo's before it close where they open
+	if reached {
+		ranOut(ctx) // a forex pair's sessions go back to Deriv's first: Yahoo's days close where they open, and its hours are on UTC's grid
 	}
 	return last(bars, limit), nil
 }
+
+// derivYearStart is the first time Deriv's history has, a year back from now (derivYear).
+func derivYearStart() int64 { return derivNow().Unix() - derivYear }
+
+// derivCheap is how far back a window may start and stay out of Deriv's "ticks_history_expensive" bucket,
+// 30 requests a minute (developers.deriv.com/docs/limits): 60 days.
+const derivCheap = 60 * 86400
 
 // derivYear is how far back Deriv's history goes at every granularity: frxEURUSD's from Monday 22 Dec 2025 on
 // 21 Dec 2026, the first trading day after a year back. derivGap is the most of empty stretches stepped over
