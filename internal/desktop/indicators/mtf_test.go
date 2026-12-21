@@ -249,3 +249,27 @@ func TestStockThreeDaysArriveOnTheirLastSession(t *testing.T) {
 		}
 	}
 }
+
+// In 2022 the holiday table has no dates, so the sessions can't be counted: the 3D bar of 14 Jan holds 14, 18 and
+// 19 Jan (17 Jan was Martin Luther King Day), and its value must not show before the 19th, the next bar's start
+// being its end.
+func TestStockThreeDaysBeforeTheTableWaitForTheNextBar(t *testing.T) {
+	d := func(s string) int64 {
+		at, _ := time.Parse(time.DateOnly, s)
+		return at.Unix()
+	}
+	var cb []series.Candle
+	for _, s := range []string{"2022-01-11", "2022-01-12", "2022-01-13", "2022-01-14", "2022-01-18", "2022-01-19", "2022-01-20", "2022-01-21", "2022-01-24"} {
+		cb = append(cb, series.Candle{Time: d(s)})
+	}
+	hb := []series.Candle{{Time: d("2022-01-11")}, {Time: d("2022-01-14")}, {Time: d("2022-01-20")}}
+	res := &ta.Result{Series: map[string][]float64{"value": {1, 2, 3}}}
+	got := MapToChart(res, Bars{List: hb, Tf: "3D", Symbol: "NASDAQ:AAPL"}, Bars{List: cb, Tf: "1D", Symbol: "NASDAQ:AAPL"}, true, d("2023-01-01"))
+	v := got.Shown.Series["value"]
+	want := []float64{none, none, 1, none, none, 2, none, none, 3}
+	for i := range want {
+		if math.IsNaN(want[i]) != math.IsNaN(v[i]) || !math.IsNaN(want[i]) && want[i] != v[i] {
+			t.Fatalf("values on the daily bars %v, want %v", v, want)
+		}
+	}
+}

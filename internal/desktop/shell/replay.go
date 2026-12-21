@@ -203,7 +203,7 @@ func (s *Shell) replayPicks() {
 			if d := sl.chart.Data(); d != nil && d.Tf != "" {
 				tf = d.Tf
 			}
-			s.replayFrom(replay.End(t, tf), i)
+			s.replayFrom(ta.EarliestEndOf(sl.shown.Symbol, t, tf), i)
 			return
 		}
 	}
@@ -297,7 +297,7 @@ func (s *Shell) restartReplay(at int64) {
 	if !rs.window || d == nil {
 		return
 	}
-	if len(d.Bars) > 0 && at >= replay.End(d.Bars[0].Time, d.Tf) && (rs.joined || at <= rs.to) {
+	if len(d.Bars) > 0 && at >= ta.EarliestEndOf(d.Symbol, d.Bars[0].Time, d.Tf) && (rs.joined || at <= rs.to) {
 		return
 	}
 	s.older.stop()
@@ -1154,7 +1154,7 @@ func (s *Shell) replayRun(raw []series.Candle, tf string, mtf indicators.MTF, wh
 	if n := len(cut); n > 0 && r.Forming == nil {
 		// The newest bar is whole, with whatever prices it has from after its interval: what had closed by the
 		// last of them shows on it, as it does on the same bar once the replay has gone on.
-		at = max(at, ta.EndOf(when.Symbol, cut[n-1].Time, tf)+when.ChartLate)
+		at = max(at, ta.EarliestEndOf(when.Symbol, cut[n-1].Time, tf)+when.ChartLate)
 	}
 	late := when.Late
 	when.AsOf = func(string) int64 { return at }

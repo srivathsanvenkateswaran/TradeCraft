@@ -101,7 +101,7 @@ func MapToChart(res *ta.Result, higher, shown Bars, wait bool, asOf int64) OnCha
 		}
 		return OnChart{Shown: spread(res, len(hb), on, on), Through: through, Known: spread(res, len(hb), known, arrives)}
 	}
-	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < ta.EndOf(shown.Symbol, cb[n-1].Time, shown.Tf) {
+	if n := len(cb); n > 0 && closed < len(hb) && hb[closed].Time < ta.EarliestEndOf(shown.Symbol, cb[n-1].Time, shown.Tf) {
 		known[n-1], arrives[n-1] = closed, closed
 	}
 	out := spread(res, len(hb), known, arrives)

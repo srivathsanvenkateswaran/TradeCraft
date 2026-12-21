@@ -283,41 +283,73 @@ func CloseOf(symbol string, open, end int64) (int64, bool) {
 // counted in an exchange's sessions (sessions.GridFor: AAPL's 3D bar of 11 Dec 2026 holds the sessions of 11,
 // 14 and 15 Dec) ends where the next one starts: at the midnight, UTC, of the date of the session after its N-th,
 // or at the new year, when the next bar starts again. The days after the last session in it are no part of it:
-// CloseOf with this end is the close of its N-th session. An interval that can't be read is a minute.
+// CloseOf with this end is the close of its N-th session.
+//
+// Where the exchange's holiday table doesn't cover the dates (AAPL before 2025, NSE from 2027), the sessions can't
+// be counted, and EndOf is a bound the bar can't end after: 2N+4 days on, or the new year if that is sooner. A
+// caller that has the next bar takes its start when that is sooner, which is exact. EarliestEndOf is the other
+// bound. An interval that can't be read is a minute.
 func EndOf(symbol string, open int64, tf string) int64 {
+	end, exact, t := sessionEnd(symbol, open, tf)
+	if exact {
+		return end
+	}
+	start := open - open%86400
+	return min(max(end, start+(2*t.N+4)*86400), newYearAfter(open))
+}
+
+// EarliestEndOf is EndOf, except that where the holiday table doesn't cover the dates it counts every weekday the
+// exchange keeps as a session, holidays included: the bar can't end before then. It is for what must not show
+// a price from after the moment it names, such as where a replay starts, and for a countdown, which can only guess.
+func EarliestEndOf(symbol string, open int64, tf string) int64 {
+	end, _, _ := sessionEnd(symbol, open, tf)
+	return end
+}
+
+// sessionEnd is EarliestEndOf, whether it is exact (the holiday table covers every date it counted, or the bar
+// isn't counted in sessions), and tf read.
+func sessionEnd(symbol string, open int64, tf string) (int64, bool, series.TF) {
 	t, err := series.ParseTf(tf)
 	if err != nil {
-		return open + 60
+		return open + 60, true, t
 	}
 	end := series.BarEnd(open, t)
 	if t.Unit != "D" || t.N < 2 {
-		return end
+		return end, true, t
 	}
 	ex := sessions.GridFor(symbol)
 	if !ex.HasHours() {
-		return end
+		return end, true, t
 	}
-	newYear := time.Date(time.Unix(open, 0).UTC().Year()+1, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	newYear := newYearAfter(open)
 	start := open - open%86400
-	seen := int64(0)
+	seen, exact := int64(0), true
 	for d := start; d < newYear && d < start+(t.N*3+30)*86400; d += 86400 {
+		exact = exact && ex.Known(time.Unix(d+43200, 0))
 		if ex.TradesOn(d) {
 			if seen == t.N {
-				return d
+				return d, exact, t
 			}
 			seen++
 		}
 	}
-	return newYear
+	return newYear, exact, t
 }
 
-// Closes is CloseOf each of bars, 0 where it isn't known, for the classic page. It is nil for bars shorter than a
-// day, and when none is known.
+func newYearAfter(open int64) int64 {
+	return time.Date(time.Unix(open, 0).UTC().Year()+1, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+}
+
+// Closes is, for the classic page, when each of bars has its last price: CloseOf, or for a bar of several days
+// counted in sessions whose close isn't known, its end (EndOf, or the next bar's start when that is sooner), so the
+// page never takes its N calendar days for one; 0 where neither is known. It is nil for bars shorter than a day,
+// and when none is known.
 func Closes(bars []series.Candle, on On) []int64 {
 	tf, err := series.ParseTf(on.Tf)
 	if err != nil || tf.Seconds < 86400 {
 		return nil
 	}
+	counted := tf.Unit == "D" && tf.N > 1 && sessions.GridFor(on.Symbol).HasHours()
 	out, any := make([]int64, len(bars)), false
 	for i, b := range bars {
 		end := EndOf(on.Symbol, b.Time, on.Tf)
@@ -326,6 +358,8 @@ func Closes(bars []series.Candle, on On) []int64 {
 		}
 		if at, ok := CloseOf(on.Symbol, b.Time, end); ok {
 			out[i], any = at, true
+		} else if counted {
+			out[i], any = end, true
 		}
 	}
 	if !any {

@@ -97,7 +97,7 @@ func (c *Chart) countdown(f *frame) (string, bool) {
 	open := c.data.Bars[len(c.data.Bars)-1].Time
 	if c.tf.Unit == "D" && c.tf.N > 1 {
 		// A stock's bar of several days closes with the last session in it.
-		end := ta.EndOf(c.data.Symbol, open, c.data.Tf)
+		end := ta.EarliestEndOf(c.data.Symbol, open, c.data.Tf)
 		if at, ok := ta.CloseOf(c.data.Symbol, open, end); ok {
 			end = at
 		}

@@ -21,6 +21,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/replay"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/ta"
 )
 
 // The header's Replay button and the replay toolbar.
@@ -329,7 +330,7 @@ func (s *Shell) pickStart(row int) {
 			t, ok = replay.Random(d.Bars, rp.rand)
 		}
 		if ok {
-			s.replayFrom(replay.End(t, d.Tf), s.active)
+			s.replayFrom(ta.EarliestEndOf(d.Symbol, t, d.Tf), s.active)
 		}
 	}
 }
@@ -767,10 +768,10 @@ func (s *Shell) layoutSelectDate(gtx layout.Context) layout.Dimensions {
 // bars, at t on its interval: the window of older bars is asked for then (replaypages.go).
 func (s *Shell) replayFromTime(t int64) {
 	tf := slotTf(s.slot)
-	at := replay.End(t, tf)
+	at := ta.EarliestEndOf(s.slot.shown.Symbol, t, tf)
 	if d := s.chart.Data(); d != nil && len(d.Bars) > 0 && t >= d.Bars[0].Time {
 		if open, ok := replay.StartOfBar(d.Bars, t); ok {
-			at = replay.End(open, tf)
+			at = ta.EarliestEndOf(s.slot.shown.Symbol, open, tf)
 		}
 	}
 	idx := s.indexOf(s.slot)
