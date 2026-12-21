@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/theme"
 
 	"tradecraft/internal/paper"
@@ -159,5 +161,57 @@ func TestTheChartsBooksAreOneRequest(t *testing.T) {
 		if want := d.books[sl.shown.Symbol]; k.book.Bid != want.Bid || k.book.Ask != want.Ask {
 			t.Errorf("%s's buttons have %+v, want %+v", sl.shown.Symbol, k.book, want)
 		}
+	}
+}
+
+// countedBooks is pmBookData that counts how often it is asked.
+type countedBooks struct {
+	pmBookData
+	asked atomic.Int32
+}
+
+func (d *countedBooks) Spread(ctx context.Context, symbol string) (Spread, error) {
+	d.asked.Add(1)
+	return d.pmBookData.Spread(ctx, symbol)
+}
+
+// On a chart that draws no frames, the book the buttons show goes when it is old: one frame comes for it,
+// and that frame asks for nothing (re-review of fix/trading-ticket), so a quiet page stays quiet after it.
+func TestAStaleBookLeavesTheButtonsOfAQuietChart(t *testing.T) {
+	ft := newTradingFake()
+	data := &countedBooks{}
+	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
+		c.Trading = ft
+		data.pmBookData = pmBookData{fakeData: f, books: map[string]paper.Price{btc: {Bid: 46014.41, Ask: 46014.42}}}
+		c.Data = data
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.setPrice(btc, 46014)
+	ts.w.Frame()
+	ts.settleTrading(t)
+	ts.w.Frame()
+	bs := func() []chart.LegendButton { return ts.tradingOf().bs.set[ts.cur().id] }
+	if b := bs(); len(b) != 2 || b[0].Sub != "46,014.41" {
+		t.Fatalf("the buttons are %+v, want the book's", b)
+	}
+	st := ts.tradingOf()
+	if want := st.bookAt[btc].Add(pmBooksLast); !st.bookDrop.Equal(want) {
+		t.Fatalf("the drop is at %v, want the book's age limit %v", st.bookDrop, want)
+	}
+	// The test's chart draws its clock every second; a quiet one draws none. Its stretch is the stamps moved
+	// back: the book, the last poll and the drop, all past, as at the frame the drop asked for.
+	back := -pmBooksLast - time.Second
+	st.bookAt[btc], st.booksAt, st.bookDrop = st.bookAt[btc].Add(back), st.booksAt.Add(back), st.bookDrop.Add(back)
+	asked := data.asked.Load()
+	ts.w.Frame() // the frame the drop asked for; a quiet chart draws no other
+	last := ts.priceLabel(btc, 46014)
+	if b := bs(); b[0].Sub != last || b[1].Sub != last {
+		t.Errorf("an old book's buttons say %s / %s, want the last %s", b[0].Sub, b[1].Sub, last)
+	}
+	if n := data.asked.Load(); n != asked {
+		t.Errorf("the frame that dropped the book asked for it again (%d asks, was %d)", n, asked)
+	}
+	if !st.bookDrop.IsZero() {
+		t.Errorf("with no fresh book a drop is still asked for at %v", st.bookDrop)
 	}
 }

@@ -94,6 +94,9 @@ type tradingState struct {
 	booksAt time.Time
 	booking bool
 	bookAt  map[string]time.Time // when each book came: one older than pmBooksLast is left unused
+	// bookDrop is when the legend's buttons alone ask for books and the first one they show goes stale: a
+	// frame comes then to drop it for the last price, without asking again (on the Config's clock).
+	bookDrop time.Time
 
 	panel  tradingPanel
 	ticket orderTicket
@@ -763,6 +766,34 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 	})
 }
 
+// pmBookDrop keeps a stale book off the legend's buttons on a chart that draws no frames: while they alone
+// ask, one frame is asked for when the first book they show grows old, and in it nothing is asked again,
+// so a quiet page draws that one frame and no more. It is whether this is that frame.
+func (s *Shell) pmBookDrop(gtx layout.Context, syms []string, money bool) bool {
+	st := s.tradingOf()
+	now := s.cfg.Now()
+	if money {
+		st.bookDrop = time.Time{}
+		return false
+	}
+	if !st.bookDrop.IsZero() && !now.Before(st.bookDrop) {
+		st.bookDrop = time.Time{}
+		return true
+	}
+	var drop time.Time
+	for _, sym := range syms {
+		if t, ok := st.bookAt[sym]; ok {
+			if at := t.Add(pmBooksLast); at.After(now) && (drop.IsZero() || at.Before(drop)) {
+				drop = at
+			}
+		}
+	}
+	if st.bookDrop = drop; !drop.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(drop.Sub(now))})
+	}
+	return false
+}
+
 // pmBooks asks for the bid and ask of the live positions' symbols, of the open ticket's and of the charts
 // that show Buy and Sell, where the binary's Data quotes spreads (Spreads), while the Trading panel, the
 // ticket or the buttons show and the tab isn't hidden: TradingView fills a buy at the ask and a sell at the
@@ -801,6 +832,9 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 	}
 	slices.Sort(syms)
 	syms = slices.Compact(syms)
+	if s.pmBookDrop(gtx, syms, money) {
+		return
+	}
 	due := st.booksAt.Add(tradingQuoteEvery)
 	if st.booking || (!st.booksAt.IsZero() && gtx.Now.Before(due)) {
 		if !st.booking && money {
