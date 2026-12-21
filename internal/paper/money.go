@@ -81,8 +81,13 @@ type Rate struct {
 }
 
 // Price is what the market offers for a symbol: its last trade, and its bid and ask when a source gives a
-// quote (0 when none does).
-type Price struct{ Last, Bid, Ask float64 }
+// quote (0 when none does). Waits is a market that is closed (overnight, a weekend, a holiday): a market order
+// placed then waits, and fills at the first price of the next session (Account.OnOpen), as TradingView's paper
+// account does with a US stock; Last is then only what the order is checked against for buying power.
+type Price struct {
+	Last, Bid, Ask float64
+	Waits          bool
+}
 
 // Quoted is whether p has a usable bid and ask.
 func (p Price) Quoted() bool { return p.Bid > 0 && p.Ask >= p.Bid }

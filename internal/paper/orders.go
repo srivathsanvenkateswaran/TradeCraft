@@ -9,9 +9,15 @@ import (
 )
 
 // known is whether this model fills o. An order of another side or type is from a later version, or not
-// from a page at all: it stays in the account, and is never filled (today's knownOrders).
+// from a page at all: it stays in the account, and is never filled (today's knownOrders). A market order is
+// one only while it waits for its market to open (Price.Waits).
 func known(o *Order) bool {
-	return o.odd == nil && (o.Side == Buy || o.Side == Sell) && (o.Type == Limit || o.Type == Stop || o.Type == StopLimit)
+	return o.odd == nil && (o.Side == Buy || o.Side == Sell) && (o.Type == Limit || o.Type == Stop || o.Type == StopLimit || o.Type == Market)
+}
+
+// AtOpen is whether symbol has a market order that waits for its market to open.
+func (a *Account) AtOpen(symbol string) bool {
+	return slices.ContainsFunc(a.Orders, func(o Order) bool { return o.odd == nil && o.Symbol == symbol && o.Type == Market })
 }
 
 // working is whether an order with this id is in the account.
@@ -42,11 +48,18 @@ type fillMode int
 const (
 	atLimit fillMode = iota // at its own price: a path inside a bar that went through it
 	atStart                 // at that price, the better one: a bar that opens through it, an order placed through it, or a live price that reached it through it (TradingView, measurements 50.1)
+	atOpen                  // a waiting market order, at the first price of its market's session; nothing else acts
 )
 
 // trigger says whether o acts on the move from cur to to, how far along it (0 where it begins), and at what
 // price it fills there.
 func trigger(o *Order, cur, to float64, mode fillMode) (dist, px float64, ok bool) {
+	if (o.Type == Market) != (mode == atOpen) {
+		return 0, 0, false
+	}
+	if o.Type == Market {
+		return 0, cur, true
+	}
 	l, ok := level(o)
 	if !ok {
 		return 0, 0, false
@@ -209,6 +222,32 @@ func (a *Account) OnPrice(symbol string, px float64, at int64, f series.Freshnes
 	return a.move(symbol, px, px, atStart, "", at, f, false, nil)
 }
 
+// OnOpen fills symbol's market orders that wait for their market to open (Price.Waits) and were placed by
+// at (Unix ms): a buy at px's ask and a sell at its bid, or both at its last price. The engine calls it with
+// the first price of a pre- or post-market session; a regular session's first bar fills them by its open
+// (OnBar, OnBars, OnForming).
+func (a *Account) OnOpen(symbol string, px Price, at int64, f series.Freshness) []Execution {
+	return a.opened(symbol, px, at, at, f, false)
+}
+
+// opened fills symbol's waiting market orders placed by since (Unix ms) at px, with time at.
+func (a *Account) opened(sym string, px Price, since, at int64, f series.Freshness, gap bool) []Execution {
+	if !a.AtOpen(sym) {
+		return nil
+	}
+	var out []Execution
+	for _, side := range []Side{Buy, Sell} {
+		p, kind := px.For(side)
+		if !(p > 0) {
+			continue
+		}
+		out = append(out, a.move(sym, p, p, atOpen, kind, at, f, gap, func(o *Order) bool {
+			return o.Type == Market && o.Side == side && o.Placed <= since
+		})...)
+	}
+	return out
+}
+
 // OnBar is OnPrice along a bar's path: its open, the extreme nearer the open, the farther one, its close. A
 // bar that opens through an order fills it at the open; otherwise at the order's price. The fills have the
 // bar's time.
@@ -236,8 +275,11 @@ func (a *Account) OnBars(symbol string, bars []series.Candle, f series.Freshness
 func (a *Account) bar(sym string, b series.Candle, end, at int64, f series.Freshness, gap bool) []Execution {
 	// An order placed after the bar opened wasn't there for its path.
 	only := func(o *Order) bool { return o.Placed <= b.Time*1000 }
+	// A market order that waited for its market fills at the open of the first bar after it was placed: the
+	// session's first price.
+	out := a.opened(sym, Price{Last: b.Open}, b.Time*1000, at, f, gap)
 	// The open is a price with a time, the bar's: it fills what it reaches, and expires what was over by then.
-	out := a.move(sym, b.Open, b.Open, atStart, "", at, f, gap, only)
+	out = append(out, a.move(sym, b.Open, b.Open, atStart, "", at, f, gap, only)...)
 	// Of the rest of a bar that is over only the path is known, not when in it a price came: an order whose
 	// time in force ends inside the bar is cancelled before the path, since a fill on it could be from after
 	// its expiry. The bar that is forming, and one whose end isn't known, expire by the time of their prices
@@ -448,12 +490,12 @@ func (a *Account) followed() map[string]bool {
 }
 
 // limited refuses an order past MaxWorkingOrders or MaxSymbols.
-func (a *Account) limited(o *Order, children int) error {
+func (a *Account) limited(o *Order, children int, waits bool) error {
 	if err := a.CanFollow(o.Symbol); err != nil {
 		return err
 	}
 	add := children // a market order's brackets are working orders too
-	if o.Type != Market {
+	if o.Type != Market || waits {
 		add++
 	}
 	if add == 0 {
@@ -479,7 +521,8 @@ func (a *Account) Place(o Order, last float64, at int64, f series.Freshness) ([]
 // PlaceAt places o, with the brackets it asks for, at time at (Unix ms) while the symbol's price is px, and
 // returns what filled at once. A market order fills at the ask for a buy and the bid for a sell, or at the
 // last price when px has no quote; a limit or stop order that that price is already through fills at it, as
-// TradingView fills a marketable order. A Place whose CID the account has seen, in a working order or in the
+// TradingView fills a marketable order. While px.Waits (the market is closed) nothing fills at once: a market
+// order waits for the next session's first price and a limit or stop for that session's first bar. A Place whose CID the account has seen, in a working order or in the
 // history, changes nothing and returns nothing: it is a retry of that one. An order past the buying power is
 // ErrRejected, and one that can't be placed as it is ErrInvalid.
 func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Execution, error) {
@@ -513,7 +556,8 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	if err != nil {
 		return nil, err
 	}
-	if err := a.limited(&o, len(children)); err != nil {
+	waits := o.Type == Market && px.Waits && !o.IsBracket
+	if err := a.limited(&o, len(children), waits); err != nil {
 		return nil, err
 	}
 	if !o.IsBracket {
@@ -539,7 +583,7 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	if !o.IsBracket {
 		a.log(at, "%s", placeText(o, children))
 	}
-	if o.Type == Market {
+	if o.Type == Market && !waits {
 		if len(children) > 0 && a.Positions[o.Symbol].Qty != 0 && (a.Positions[o.Symbol].Qty > 0) == (o.Side == Buy) {
 			// The position's exits that the order's replace go before its fill, as TradingView logs it.
 			kinds := map[OrderType]bool{}
@@ -569,7 +613,9 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	for _, c := range children {
 		a.log(at, "Order %s successfully placed", c.ID)
 	}
-	if !(last > 0) {
+	if !(last > 0) || px.Waits {
+		// Nothing trades while the market is closed: a market order waits for the next session's first price
+		// (OnOpen), and a limit or stop that the last price is through for the first bar of that session.
 		return nil, nil
 	}
 	id := o.ID
@@ -794,7 +840,7 @@ func (a *Account) MarketableAt(id string, px Price, at int64, f series.Freshness
 		return nil
 	}
 	last, kind := px.For(a.Orders[i].Side)
-	if !(last > 0) {
+	if !(last > 0) || px.Waits { // a closed market fills nothing
 		return nil
 	}
 	return a.move(a.Orders[i].Symbol, last, last, atStart, kind, at, f, false, func(x *Order) bool { return x.ID == id || x.Parent == id })

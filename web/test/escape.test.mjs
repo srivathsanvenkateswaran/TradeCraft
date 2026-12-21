@@ -343,3 +343,24 @@ test("the webhook test's answer", () => {
   assert.equal(webhookAnswer({ ok: false, status: 404 }), "Webhook replied HTTP 404");
   assert.match(webhookAnswer({ ok: false, status: 301, redirectsTo: "https://hooks.example/new" }), /redirects to https:\/\/hooks\.example\/new/);
 });
+
+// A US stock's market order placed while its market is closed waits on the server for the next session: the
+// live account lists it, and the ticket says that orders wait, as TradingView's paper account holds them.
+test("a market order that waits for the open is listed, and the ticket says why", async () => {
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": { price: 337.76, changePct: 2.75, status: "Closed" } } : []), { headers: { "Content-Type": "application/json" } });
+  const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [{ id: "m1", symbol: "US:AAPL", side: "buy", type: "market", qty: 1, placed: 1 }] };
+  const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL" }, bars: [{ close: 337.76 }] } };
+  try {
+    const html = await drawn(app, async (p) => {
+      await new Promise((r) => setTimeout(r, 10)); // the quotes
+      p.showBottom("paper");
+    });
+    assert.match(html, /data-cancel="m1"/);
+    assert.match(html, /next session/);
+    assert.match(html, /The market is closed: a market order waits and fills at the next session's first price/);
+  } finally {
+    globalThis.fetch = was;
+  }
+});

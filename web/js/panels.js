@@ -1387,12 +1387,28 @@ export function initPanels(app) {
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;
-    return rp ? null : app.prices[s];
+    if (rp) return null;
+    // In the pre- and post-market a US stock's market order fills at the extended-hours trade (the app's
+    // engine.priceOf), not at the regular close that a chart without extended hours ends on; a chart with
+    // extended hours has a newer trade of its own.
+    const q = quotes[s], p = app.prices[s];
+    if (q?.extPrice && (q.session === "pre" || q.session === "post") && !marketShut(s) && (p === undefined || p === q.price)) return q.extPrice;
+    return p;
   };
+  // marketShut is whether s's market says it is closed (overnight, a weekend, a holiday): the live account's
+  // orders on it then wait for the next session, as TradingView's paper account holds them.
+  function marketShut(s) {
+    return /closed/i.test(String(quotes[s]?.status || ""));
+  }
+  // liveOrders is the live account's working orders: those the page knows, and market orders that wait for
+  // their market to open.
+  function liveOrders(p) {
+    return p.orders.filter((o) => knownOrders({ orders: [o] }).length || (o?.type === "market" && (o.side === "buy" || o.side === "sell")));
+  }
   function paperSymbols() {
     const p = app.state.paper;
     return p
-      ? [...Object.keys(p.positions), ...knownOrders(p).map((o) => o.symbol)]
+      ? [...Object.keys(p.positions), ...liveOrders(p).map((o) => o.symbol), ...(app.active ? [app.active.cfg.symbol] : [])]
       : [];
   }
   // fill is a fill in the replay account, at the replayed bar's time.
@@ -1517,6 +1533,7 @@ export function initPanels(app) {
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
+      ${!replayPane() && marketShut(sym) ? `<p class="hint-text" id="ppWaits">The market is closed: a market order waits and fills at the next session's first price, and a limit or stop works from the next session.</p>` : ""}
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
@@ -1524,7 +1541,7 @@ export function initPanels(app) {
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price, made by the app as prices arrive, also with this page closed. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${(replayPane() ? knownOrders(p) : liveOrders(p)).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${o.type === "market" ? '<span class="muted">next session</span>' : fmtPrice(o.price)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
       <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
       <h4>Analytics</h4>${analyticsHTML(p)}
@@ -1576,7 +1593,9 @@ export function initPanels(app) {
         }
         if (sl > 0) order.stopLoss = entry * (1 - (dir * sl) / 100);
         if (tp > 0) order.takeProfit = entry * (1 + (dir * tp) / 100);
-        if ((await paperRoute(() => placeOrder(api.post, order))) && type !== "market") app.toast(`${type} ${side} order placed.`);
+        const waits = marketShut(sym);
+        if ((await paperRoute(() => placeOrder(api.post, order))) && (type !== "market" || waits))
+          app.toast(type === "market" ? `Market ${side} order placed: the market is closed, so it fills at the next session's first price.` : `${type} ${side} order placed.`);
         return;
       }
       // A position opened before point values counted can be closed or reversed, not added to, as on the

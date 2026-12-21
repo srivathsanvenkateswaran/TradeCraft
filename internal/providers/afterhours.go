@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -106,13 +107,26 @@ func extendedQuote(symbol string, q Quote, net, pcp float64, netOK bool, session
 }
 
 // Last is the price of the last trade, in any session: the extended-hours one when there is one. It is what the
-// details' second line shows; a paper order fills at it only while the market is in its pre- or post-market
-// hours (paper.ExtendedFill).
+// details' second line shows.
 func (q Quote) Last() float64 {
 	if q.ExtPrice > 0 {
 		return q.ExtPrice
 	}
 	return q.Price
+}
+
+// ExtendedTrade is symbol's last pre- or post-market trade, the price a paper market order on a US stock
+// fills at outside the regular session. An error is a market in its regular session or closed, or a source
+// that didn't say.
+func ExtendedTrade(ctx context.Context, symbol string) (float64, error) {
+	var q Quote
+	for _, v := range GetQuotes(ctx, []string{symbol}) { // keyed by the resolved id, the only one
+		q = v
+	}
+	if !(q.ExtPrice > 0) {
+		return 0, fmt.Errorf("there is no pre- or post-market trade of %s", symbol)
+	}
+	return q.ExtPrice, nil
 }
 
 // sessionRetry is how long a symbol whose daily bars failed waits before they are asked for again.

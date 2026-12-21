@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
@@ -25,6 +26,14 @@ import (
 
 // testServer runs the real server offline (every symbol serves the BTC daily fixture, as
 // QT_OFFLINE=1 does for the Node tests) with a fresh data folder and the alert loop stopped.
+// regularSession is a clock that runs from a Monday's regular session in New York: a US stock's paper market
+// order fills at once there, whatever the hour the tests run at.
+func regularSession() func() time.Time {
+	ny, _ := time.LoadLocation("America/New_York")
+	base, start := time.Date(2026, 12, 21, 11, 0, 0, 0, ny), time.Now()
+	return func() time.Time { return base.Add(time.Since(start)) }
+}
+
 func testServer(t *testing.T) (*httptest.Server, func(method, path, body string) (int, []byte)) {
 	t.Helper()
 	httpx.Offline = true
@@ -34,7 +43,7 @@ func testServer(t *testing.T) (*httptest.Server, func(method, path, body string)
 	t.Cleanup(func() { httpx.Offline = false; store.DataDir = oldDir })
 	m := alerts.Default()
 	m.Load()
-	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, Root: root})
+	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, Root: root, PaperNow: regularSession()})
 	m.Stop() // checks run when the tests ask
 	// The paper engine's orders subscribe the hub, whose pollers read the sources' globals: they end first.
 	t.Cleanup(func() { s.Hub().Close(); <-s.Hub().Done() })

@@ -57,6 +57,9 @@ type Config struct {
 	// CustomChanged is called after a custom indicator was saved or deleted, on the request's goroutine:
 	// the desktop app's window then lists it without a restart. nil does nothing.
 	CustomChanged func()
+	// PaperNow is the paper engine's clock, which says whether a US stock's market is open for a market
+	// order: nil is the wall's. Tests set it to a regular session.
+	PaperNow func() time.Time
 	// HostNames are more names the server answers to besides its own addresses: pi.local, or the name a
 	// reverse proxy forwards. Any other Host is refused, which stops DNS rebinding.
 	HostNames []string
@@ -175,7 +178,7 @@ func New(cfg Config) *Server {
 	if s.state != nil {
 		s.capBars() // the bar store's size is the user's (settings.barStoreGB)
 		s.unwatch = s.state.Subscribe(s.stateChanged)
-		s.paper = engine.New(s.state, s.hub, nil)
+		s.paper = engine.New(s.state, s.hub, cfg.PaperNow)
 		s.paper.OnExecution(func(x paper.Execution) { s.events.Broadcast("paper", x) })
 	}
 	if s.market = cfg.Market; s.market == nil {

@@ -20,6 +20,7 @@ import (
 	"tradecraft/internal/paper"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 	"tradecraft/internal/state"
 )
 
@@ -52,6 +53,10 @@ type Options struct {
 	// Quote asks for a symbol's bid and ask (providers.GetSpread in the app); an error is no quote, and
 	// the order fills at the last price. Nil asks for none.
 	Quote func(ctx context.Context, symbol string) (bid, ask float64, err error)
+	// Extended asks for a US stock's last pre- or post-market trade (providers.ExtendedTrade in the app):
+	// what a market order fills at outside the regular session, as on TradingView's paper account. An error
+	// is none, and the order waits for the next price. Nil asks for none.
+	Extended func(ctx context.Context, symbol string) (float64, error)
 }
 
 // rateEvery is how old a currency's rate may be before it is asked for again: while the account holds or
@@ -125,7 +130,7 @@ type sub struct {
 // exchanges for bids and asks, and LoadRate for the currencies' rates.
 func New(st *state.Store, h *hub.Hub, now func() time.Time) *Engine {
 	return NewWith(st, Options{Feed: HubFeed(h), Candles: providers.LoadCandles, Now: now,
-		Terms: paper.TermsOf, Rate: LoadRate, Quote: spreadQuote})
+		Terms: paper.TermsOf, Rate: LoadRate, Quote: spreadQuote, Extended: providers.ExtendedTrade})
 }
 
 // spreadQuote is providers.GetSpread's bid and ask.
@@ -266,7 +271,7 @@ func (e *Engine) Account() paper.Account {
 func symbols(a *paper.Account) []string {
 	var out []string
 	for _, o := range a.Orders {
-		if (o.Side == paper.Buy || o.Side == paper.Sell) && (o.Type == paper.Limit || o.Type == paper.Stop || o.Type == paper.StopLimit) && o.Symbol != "" {
+		if (o.Side == paper.Buy || o.Side == paper.Sell) && (o.Type == paper.Limit || o.Type == paper.Stop || o.Type == paper.StopLimit || o.Type == paper.Market) && o.Symbol != "" {
 			out = append(out, o.Symbol)
 		}
 	}
@@ -342,6 +347,7 @@ func with(bars []series.Candle, now series.Candle) []series.Candle {
 // update fills what an update of symbol's stream reaches. The bars missed in a gap or while the app was
 // stopped are asked for without mu, so that the routes and Stop don't wait for the source.
 func (e *Engine) update(symbol string, s *sub, u hub.Update) {
+	e.opened(symbol, s, u)
 	e.mu.Lock()
 	if e.stopped || e.subs[symbol] != s {
 		e.mu.Unlock()
@@ -455,6 +461,30 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		e.resync(nil)
 	}
 	e.refreshRates()
+}
+
+// opened fills symbol's market orders that waited for its market (paper.Price.Waits) once its pre- or
+// post-market session has a trade, at that trade: the stream's bars are the regular session's, which fill
+// them by their first bar's open (paper.Account.OnBar). It is called without mu, before the update's bars.
+func (e *Engine) opened(symbol string, s *sub, u hub.Update) {
+	e.mu.Lock()
+	waiting := !e.stopped && e.subs[symbol] == s && e.bad == nil && e.acct.AtOpen(symbol)
+	e.mu.Unlock()
+	if !waiting || len(u.Bars) == 0 {
+		return
+	}
+	if st := e.session(symbol); st != sessions.PreMarket && st != sessions.PostMarket {
+		return
+	}
+	ext, ok := e.extended(symbol)
+	if !ok {
+		return // asked again with the next update
+	}
+	if _, err := e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		return a.OnOpen(symbol, paper.Price{Last: ext}, at, u.Fresh), nil
+	}); err != nil {
+		log.Printf("paper trading couldn't fill the market orders of %s that waited for its market: %v", symbol, err)
+	}
 }
 
 // refreshRates asks again for the rates of the currencies the account holds or waits in that are older than
@@ -586,6 +616,32 @@ func (e *Engine) announce(ex []paper.Execution) {
 // ErrStopped is a change asked of an engine that has stopped.
 var ErrStopped = errors.New("paper trading has stopped: TradeCraft is closing")
 
+// session is what symbol's market is doing now, for a market order: sessions.Open for a market without pre-
+// and post-market hours (crypto, forex, futures, the exchanges outside the US), whose orders fill as they
+// always did, and for a day the tables don't cover.
+func (e *Engine) session(symbol string) sessions.State {
+	ex := sessions.For(symbol)
+	if !ex.ExtendedHours() {
+		return sessions.Open
+	}
+	switch st := ex.StatusAt(e.now()).State; st {
+	case sessions.PreMarket, sessions.PostMarket, sessions.Closed, sessions.Holiday:
+		return st
+	}
+	return sessions.Open
+}
+
+// extended is symbol's last pre- or post-market trade, or false when there is none. It is called without mu.
+func (e *Engine) extended(symbol string) (float64, bool) {
+	if e.opts.Extended == nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p, err := e.opts.Extended(providers.WithPriority(ctx, providers.PriorityLive), symbol)
+	return p, err == nil && p > 0 && !math.IsInf(p, 0)
+}
+
 // last is symbol's last price and its freshness: the hub's, or the source's last close when the engine
 // holds none. It is called without mu.
 func (e *Engine) last(symbol string) (float64, series.Freshness, error) {
@@ -611,10 +667,23 @@ func (e *Engine) last(symbol string) (float64, series.Freshness, error) {
 }
 
 // priceOf is symbol's last price with its bid and ask when a source has a quote, and the freshness of the
-// last price. It is called without mu.
+// last price. A US stock outside its regular session trades as on TradingView's paper account: in the pre-
+// and post-market at the last extended-hours trade, and while its market is closed not at all (Price.Waits:
+// a market order waits for the next session's first price). It is called without mu.
 func (e *Engine) priceOf(symbol string) (paper.Price, series.Freshness, error) {
 	last, f, err := e.last(symbol)
 	px := paper.Price{Last: last}
+	switch e.session(symbol) {
+	case sessions.PreMarket, sessions.PostMarket:
+		// The bars are the regular session's: their last close is the last regular trade, not the price now.
+		if ext, ok := e.extended(symbol); ok {
+			px.Last, err = ext, nil
+		} else {
+			px.Waits = true // no extended-hours trade yet: the order waits for one
+		}
+	case sessions.Closed, sessions.Holiday:
+		px.Waits = true
+	}
 	if e.opts.Quote != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		bid, ask, qerr := e.opts.Quote(providers.WithPriority(ctx, providers.PriorityLive), symbol)
@@ -746,6 +815,9 @@ func (e *Engine) Cancel(id string) (paper.Account, error) {
 // Close closes qty of symbol's position at the last price, all of it for 0.
 func (e *Engine) Close(symbol string, qty float64) (paper.Account, error) {
 	px, f, err := e.priceOf(symbol)
+	if err == nil && px.Waits {
+		err = closedErr(symbol)
+	}
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
 	}
@@ -757,10 +829,19 @@ func (e *Engine) Close(symbol string, qty float64) (paper.Account, error) {
 // Reverse turns symbol's position the other way at the last price.
 func (e *Engine) Reverse(symbol string) (paper.Account, error) {
 	px, f, err := e.priceOf(symbol)
+	if err == nil && px.Waits {
+		err = closedErr(symbol)
+	}
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
 	}
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.ReverseAt(symbol, px, at, f) })
+}
+
+// closedErr is a close or reverse asked while symbol's market is closed: it has no price to fill at, and a
+// market order the other way waits for the next session instead.
+func closedErr(symbol string) error {
+	return fmt.Errorf("%s's market is closed: place a market order the other way, which fills at the next session's first price", symbol)
 }
 
 // Reset empties the account with initial in cash (paper.DefaultInitial for 0), keeping its commission.
