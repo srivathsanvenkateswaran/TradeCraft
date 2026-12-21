@@ -1214,3 +1214,43 @@ func TestSwitchingToAnIndicatorTakesItsCurrentValue(t *testing.T) {
 		t.Errorf("back on the price the value box is %q, want %s", got, fmtNum(200, d.dec))
 	}
 }
+
+// An alert that opened on a compare symbol (its seed's price is the compare's) and goes back to the chart's
+// own price gets the chart's price, not the compare's: "BTCUSDT Crossing 400" can never fire.
+func TestBackToThePriceFromACompareTakesTheChartsPrice(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	sd := seedBase(ts.cur())
+	sd.Left = json.RawMessage(`{"symbol":"NASDAQ:MSFT","field":"close"}`)
+	sd.Price = 400
+	d := ts.openAlert(t, sd)
+	want := fmtNum(ts.lastCloseOf(ts.cur()), d.dec)
+	if want == fmtNum(0, d.dec) || want == fmtNum(400, d.dec) {
+		t.Fatalf("the chart's price is %s", want)
+	}
+	if got := d.conds[0].value.Text(); got != fmtNum(400, d.dec) {
+		t.Fatalf("the compare's alert opens with %q, want 400", got)
+	}
+	d.setLeft(0, 0)
+	if got := d.conds[0].value.Text(); got != want {
+		t.Errorf("back on the chart's price the value box is %q, want %s", got, want)
+	}
+}
+
+// A study seed has a price to go back to, and an
+// indicator's value has the decimals of the legend, not of the price.
+func TestAStudysValueHasTheLegendsDecimals(t *testing.T) {
+	ts, _ := dialogShell(t, &alertsFake{})
+	d := ts.openAlert(t, ts.seedFromStudy(ts.cur(), "u1"))
+	if d.price == 0 {
+		t.Errorf("an alert from a study has no price to go back to")
+	}
+	c := &d.conds[0]
+	for _, x := range c.lefts {
+		if x.Kind == "study" && x.Precision != 0 && x.HasLast {
+			d.setLeft(0, slices.IndexFunc(c.lefts, func(y alertSource) bool { return y.Name == x.Name }))
+			if got, want := c.value.Text(), fmtNum(x.Last, x.Precision); got != want {
+				t.Errorf("%s fills %q, want %q", x.Name, got, want)
+			}
+		}
+	}
+}
