@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"image"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -758,6 +759,10 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 		return
 	}
 	var syms []string
+	// Money counts on the books while the panel or the ticket shows: they are asked for on time. The legend's
+	// buttons alone take them when a frame comes anyway, as a live chart's price draws one, and their answer
+	// wakes the window only when it changes what the buttons say; an idle page draws nothing for them.
+	money := s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay
 	if s.tradingSettings().buySell {
 		for _, sl := range s.slots {
 			if _, replay := s.slotAccount(sl); !replay && sl.shown.Symbol != "" {
@@ -765,7 +770,7 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 			}
 		}
 	}
-	if s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay {
+	if money {
 		for sym, p := range st.acct.Positions {
 			if p.Qty != 0 {
 				syms = append(syms, sym)
@@ -782,14 +787,21 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 	syms = slices.Compact(syms)
 	due := st.booksAt.Add(tradingQuoteEvery)
 	if st.booking || (!st.booksAt.IsZero() && gtx.Now.Before(due)) {
-		if !st.booking {
+		if !st.booking && money {
 			gtx.Execute(op.InvalidateCmd{At: due})
 		}
 		return
 	}
 	st.booking, st.booksAt = true, gtx.Now
-	now := s.cfg.Now
-	s.askTrading(func(ctx context.Context) func(*Shell) {
+	now, was := s.cfg.Now, maps.Clone(st.books)
+	// A book that the buttons had and that has gone stale meanwhile is shown again when it comes, unchanged.
+	stale := false
+	for _, sym := range syms {
+		if t, ok := st.bookAt[sym]; ok && now().Sub(t) >= pmBooksLast {
+			stale = true
+		}
+	}
+	s.askTradingQuietly(func(ctx context.Context) (func(*Shell), bool) {
 		// Each book is stamped when it came, so one that a slow request kept waiting isn't counted fresh
 		// for as long as the last one. A Data that reads several at once (ManySpreads) is asked once.
 		got, at := map[string]paper.Price{}, map[string]time.Time{}
@@ -817,6 +829,6 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 			st := s.tradingOf()
 			st.booking = false
 			st.books, st.bookAt = got, at
-		}
+		}, money || stale || !maps.Equal(got, was)
 	})
 }
