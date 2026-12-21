@@ -161,6 +161,15 @@ func TestSpreadOfAStockAndACoinHasBars(t *testing.T) {
 	if len(ch.Candles) == 0 {
 		t.Fatal("no bars")
 	}
+	// With extended hours on, AAPL counts from 04:00 New York and the S&P 500, which has no pre-market, from
+	// 09:30: they go on the plain grid too.
+	ch, err = LoadCandles(series.WithExtended(context.Background()), "US:AAPL/YAHOO:^GSPC", "2h", 100)
+	if err != nil {
+		t.Fatalf("AAPL/^GSPC with extended hours: %v", err)
+	}
+	if len(ch.Candles) == 0 {
+		t.Fatal("AAPL/^GSPC with extended hours: no bars")
+	}
 }
 
 func dayAt(s string) int64 {

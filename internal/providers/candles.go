@@ -197,10 +197,14 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int, end int6
 	var errs [2]error
 	var wg sync.WaitGroup
 	legGrid := func(x string) string {
-		if r, err := Resolve(ctx, x); err == nil {
-			return gridID(r.ID)
+		r, err := Resolve(ctx, x)
+		if err != nil {
+			return gridID(x)
 		}
-		return gridID(x)
+		if id := gridID(r.ID); id != "" && extendedFor(ctx, r, tf) {
+			return id + ":eth" // counted from the pre-market's start, not the open (gridFor)
+		}
+		return gridID(r.ID)
 	}
 	if !isNumStr(sp.a) && !isNumStr(sp.b) && legGrid(sp.a) != legGrid(sp.b) {
 		// Legs counted on different grids (AAPL's 2h bars at 09:30 New York, BTCUSDT's on the hour) have no
