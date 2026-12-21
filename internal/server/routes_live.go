@@ -9,6 +9,7 @@ import (
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/hub"
+	"tradecraft/internal/jsonx"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 )
@@ -270,15 +271,16 @@ func liveEvent(u hub.Update) []byte {
 	return []byte(fmt.Sprintf("event: live\ndata: %s\n\n", data))
 }
 
-// liveQuote is a "quote" subscription's price and the day's change, as /api/quotes has them.
+// liveQuote is a "quote" subscription's price and the day's change, as /api/quotes has them: a change that
+// isn't known (NaN, a Binance pair whose daily bars failed) is null, which encoding/json can't write of a float.
 type liveQuote struct {
-	Price     float64 `json:"price"`
-	ChangePct float64 `json:"changePct"`
+	Price     jsonx.F `json:"price"`
+	ChangePct jsonx.F `json:"changePct"`
 }
 
 func quoteOf(u hub.Update) *liveQuote {
 	if u.Quote == nil {
 		return nil
 	}
-	return &liveQuote{Price: u.Quote.Price, ChangePct: u.Quote.ChangePct}
+	return &liveQuote{Price: jsonx.F(u.Quote.Price), ChangePct: jsonx.F(u.Quote.ChangePct)}
 }
