@@ -669,3 +669,200 @@ func TestTheExitsKeepTheirLevelsWhenTheUnitChanges(t *testing.T) {
 		levels("after the change to unit " + strconv.Itoa(c.unit))
 	}
 }
+
+// A take profit or a stop loss entered in money on a futures contract counts the contract's multiplier, as
+// TradingView's ticket does: 100 USD on one ES contract, which is worth 50 USD a point, is 2 points from the
+// entry, not 100. Shown back in money after a change of unit, the same exit is 100.00 again.
+func TestMoneyExitsOnFuturesCountThePointValue(t *testing.T) {
+	const es = "CME_MINI:ES1!"
+	ts, ft := ticketShell(t, paper.Limit, 100)
+	ft.acct.Market = paper.TermsOf
+	acct := ts.tradingOf().acct
+	acct.Market = paper.TermsOf
+	ts.setAccount(acct)
+	ts.openTicket(es, paper.Buy, paper.Limit, 5000, "")
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	tk.price.SetText("5000")
+	tk.qty.SetText("1")
+	tk.tpOn.On, tk.slOn.On = true, true
+	tk.unit.Value = unitMoney
+	tk.tp.SetText("100")
+	tk.sl.SetText("50")
+	o, err := ts.ticketOrder()
+	if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 5002 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 4999 {
+		t.Fatalf("100 and 50 USD on 1 ES from 5000 are %+v, %v, want 5002 and 4999", o.Bracket, err)
+	}
+	// 2 ES contracts: 100 USD is 1 point.
+	tk.qty.SetText("2")
+	if o, _ := ts.ticketOrder(); o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 5001 {
+		t.Errorf("100 USD on 2 ES from 5000 is %v, want 5001", o.Bracket.TakeProfit)
+	}
+	tk.qty.SetText("1")
+	for _, c := range []struct {
+		unit   int
+		tp, sl string
+	}{
+		{unitTicks, "8", "4"}, // ES's tick is 0.25
+		{unitPrice, "5002.00", "4999.00"},
+		{unitMoney, "100.00", "50.00"},
+	} {
+		from := tk.unit.Value
+		tk.unit.Value = c.unit
+		ts.tkConvertExits(from)
+		if tk.tp.Text() != c.tp || tk.sl.Text() != c.sl {
+			t.Errorf("from unit %d to %d the exits read %q and %q, want %q and %q", from, c.unit, tk.tp.Text(), tk.sl.Text(), c.tp, c.sl)
+		}
+	}
+	// The default exits, 75 and 25 ticks, written in money: 18.75 and 6.25 points of 50 USD.
+	tk.tp.SetText("")
+	tk.sl.SetText("")
+	ts.tkExitDefault(true)
+	ts.tkExitDefault(false)
+	if tk.tp.Text() != "937.50" || tk.sl.Text() != "312.50" {
+		t.Errorf("the default exits in money read %q and %q, want 937.50 and 312.50", tk.tp.Text(), tk.sl.Text())
+	}
+	// Micro contracts have their own: 100 USD on one MNQ (2 USD a point) is 50 points.
+	ts.openTicket("CME_MINI:MNQ1!", paper.Buy, paper.Limit, 20000, "")
+	ts.w.Frame()
+	tk.price.SetText("20000")
+	tk.qty.SetText("1")
+	tk.tpOn.On, tk.unit.Value = true, unitMoney
+	tk.tp.SetText("100")
+	if o, _ := ts.ticketOrder(); o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 20050 {
+		t.Errorf("100 USD on 1 MNQ from 20000 is %v, want 20050", o.Bracket.TakeProfit)
+	}
+}
+
+// moneyTicket is a limit ticket on symbol at price for qty, its exits on and in money, on an account that
+// trades each symbol on its terms (paper.TermsOf), with rates.
+func moneyTicket(t *testing.T, symbol string, side paper.Side, price float64, qty string, rates map[string]float64, held map[string]paper.Position) (*testShell, *orderTicket) {
+	t.Helper()
+	ts, ft := ticketShell(t, paper.Limit, 100)
+	acct := ts.tradingOf().acct
+	acct.Market = paper.TermsOf
+	for c, r := range rates {
+		acct.SetRate(c, paper.Rate{Rate: r})
+	}
+	for sym, p := range held {
+		acct.Positions[sym] = p
+	}
+	ft.acct = acct.Clone()
+	ts.setAccount(acct)
+	ts.openTicket(symbol, side, paper.Limit, price, "")
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	tk.price.SetText(strconv.FormatFloat(price, 'f', -1, 64))
+	tk.qty.SetText(qty)
+	tk.tpOn.On, tk.slOn.On = true, true
+	tk.unit.Value = unitMoney
+	return ts, tk
+}
+
+// exitsOf is the take profit and stop loss the ticket sends for money tp and sl, or the refusal.
+func exitsOf(t *testing.T, ts *testShell, tk *orderTicket, tp, sl string) (float64, float64, error) {
+	t.Helper()
+	tk.tp.SetText(tp)
+	tk.sl.SetText(sl)
+	o, err := ts.ticketOrder()
+	if err != nil {
+		return 0, 0, err
+	}
+	if o.Bracket.TakeProfit == nil || o.Bracket.StopLoss == nil {
+		t.Fatalf("the brackets are %+v", o.Bracket)
+	}
+	return *o.Bracket.TakeProfit, *o.Bracket.StopLoss, nil
+}
+
+// Money exits on futures sold, and on a quantity that doesn't divide them: a sell of 1 ES from 5000 with
+// 100 and 50 USD is 4998 and 5001; 3 ES are 150 USD a point, so 100 USD is 0.67 points, on the tick 0.75.
+func TestMoneyExitsOnFuturesSoldAndOnThreeContracts(t *testing.T) {
+	const es = "CME_MINI:ES1!"
+	for _, c := range []struct {
+		side   paper.Side
+		qty    string
+		tp, sl float64
+		back   [2]string
+	}{
+		{paper.Sell, "1", 4998, 5001, [2]string{"100.00", "50.00"}},
+		{paper.Buy, "3", 5000.75, 4999.75, [2]string{"112.50", "37.50"}},
+		{paper.Sell, "3", 4999.25, 5000.25, [2]string{"112.50", "37.50"}},
+	} {
+		ts, tk := moneyTicket(t, es, c.side, 5000, c.qty, nil, nil)
+		tp, sl, err := exitsOf(t, ts, tk, "100", "50")
+		if err != nil || tp != c.tp || sl != c.sl {
+			t.Errorf("%s %s ES: 100/50 USD are %v/%v, %v, want %v/%v", c.side, c.qty, tp, sl, err, c.tp, c.sl)
+		}
+		tk.unit.Value = unitTicks
+		ts.tkConvertExits(unitMoney)
+		tk.unit.Value = unitMoney
+		ts.tkConvertExits(unitTicks)
+		if got := [2]string{tk.tp.Text(), tk.sl.Text()}; got != c.back {
+			t.Errorf("%s %s ES: back in money the exits read %q, want %q", c.side, c.qty, got, c.back)
+		}
+	}
+}
+
+// The ticket's exits protect what the order opens, on today's terms: a sell of 2 ES beside a long of 1 held
+// from before point values (counted at 1 a point) leaves a short at 50 USD a point, so 100 USD is 2 points.
+func TestMoneyExitsBesideAPositionHeldOnOldTerms(t *testing.T) {
+	const es = "CME_MINI:ES1!"
+	ts, tk := moneyTicket(t, es, paper.Sell, 5000, "2", nil, map[string]paper.Position{es: {Qty: 1, Avg: 4990}})
+	if !ts.tradingOf().acct.OldTerms(es) {
+		t.Fatal("the held position isn't on old terms")
+	}
+	if tp, sl, err := exitsOf(t, ts, tk, "100", "50"); err != nil || tp != 4999 || sl != 5000.5 {
+		t.Errorf("sell 2 ES beside an old long: 100/50 USD are %v/%v, %v, want 4999 and 5000.5", tp, sl, err)
+	}
+}
+
+// Money is the account's dollars, as every other figure in the ticket: 100 USD on 10,000 USDJPY at a yen of
+// 1/150 USD is 1.50 yen; on 1 BTCUSDT at a USDT of 0.8 USD, 125 USDT. The unit says USD. While the
+// currency has no rate the ticket waits for it, as its box does.
+func TestMoneyExitsAreInTheAccountsDollars(t *testing.T) {
+	ts, tk := moneyTicket(t, "FX:USDJPY", paper.Buy, 150, "10000", map[string]float64{"JPY": 1.0 / 150}, nil)
+	if tp, sl, err := exitsOf(t, ts, tk, "100", "50"); err != nil || math.Abs(tp-151.5) > 1e-9 || math.Abs(sl-149.25) > 1e-9 {
+		t.Errorf("10,000 USDJPY from 150: 100/50 USD are %v/%v, %v, want 151.5 and 149.25", tp, sl, err)
+	}
+	ts.w.Frame()
+	if got := tk.unit.Options[unitMoney]; got != "USD" {
+		t.Errorf("the money unit reads %q, want USD", got)
+	}
+	tk.unit.Value = unitPrice
+	ts.tkConvertExits(unitMoney)
+	tk.unit.Value = unitMoney
+	ts.tkConvertExits(unitPrice)
+	if tk.tp.Text() != "100.00" || tk.sl.Text() != "50.00" {
+		t.Errorf("back in money the USDJPY exits read %q and %q, want 100.00 and 50.00", tk.tp.Text(), tk.sl.Text())
+	}
+
+	// A USDT of 0.8 USD (the test chart's tick is 1): 100 USD is 125 USDT, 40 USD 50 USDT.
+	ts, tk = moneyTicket(t, "BINANCE:BTCUSDT", paper.Buy, 45000, "1", map[string]float64{"USDT": 0.8}, nil)
+	if tp, sl, err := exitsOf(t, ts, tk, "100", "40"); err != nil || tp != 45125 || sl != 44950 {
+		t.Errorf("1 BTCUSDT from 45000: 100/40 USD are %v/%v, %v, want 45125 and 44950", tp, sl, err)
+	}
+
+	ts, tk = moneyTicket(t, "FX:USDJPY", paper.Buy, 150, "10000", nil, nil)
+	if _, _, err := exitsOf(t, ts, tk, "100", "50"); err == nil || !strings.Contains(err.Error(), "JPY rate") {
+		t.Errorf("without a JPY rate the money exits are refused with %v, want a wait for the JPY rate", err)
+	}
+	tk.unit.Value = unitPrice
+	if _, _, err := exitsOf(t, ts, tk, "151", "149"); err != nil {
+		t.Errorf("without a rate exits as prices are refused: %v", err)
+	}
+}
+
+// An amount worth less than a tick isn't an exit: the ticket says so in its words, with what a tick is
+// worth, rather than send one at the entry. In money or ticks a distance of 0 reads 0, not -0.
+func TestAMoneyExitUnderATickIsRefused(t *testing.T) {
+	ts, tk := moneyTicket(t, "CME_MINI:ES1!", paper.Buy, 5000, "1", nil, nil)
+	_, _, err := exitsOf(t, ts, tk, "5", "50")
+	if err == nil || !strings.Contains(err.Error(), "less than one tick") || !strings.Contains(err.Error(), "12.50 USD") {
+		t.Errorf("5 USD on 1 ES is refused with %v, want less than one tick (12.50 USD)", err)
+	}
+	for _, unit := range []int{unitMoney, unitTicks} {
+		if got := ts.tkExitText(5000, false, 5000, unit); got != "0" && got != "0.00" {
+			t.Errorf("an exit at the entry in unit %d reads %q", unit, got)
+		}
+	}
+}
