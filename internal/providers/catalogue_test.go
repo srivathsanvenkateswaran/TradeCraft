@@ -31,11 +31,12 @@ func TestCataloguesMergeIntoSearch(t *testing.T) {
 	})
 	got := Search(context.Background(), "RELIANCE")
 	syms := symbolsOf(got)
-	yahoo, nse := slices.Index(syms, "YAHOO:RELIANCE.NS"), slices.Index(syms, "NSE:RELIANCE")
-	if yahoo < 0 || nse < yahoo {
-		t.Fatalf("today's first, the catalogue's after them: %v", syms)
+	// Yahoo's RELIANCE.NS is NSE:RELIANCE, the catalogue's symbol, listed once and first.
+	nse := slices.Index(syms, "NSE:RELIANCE")
+	if nse != 0 || slices.Contains(syms, "YAHOO:RELIANCE.NS") || slices.Index(syms[1:], "NSE:RELIANCE") >= 0 {
+		t.Fatalf("NSE:RELIANCE once and first: %v", syms)
 	}
-	if got[nse] != (SearchResult{"NSE:RELIANCE", "RELIANCE INDUSTRIES LTD", "stock", "NSE"}) {
+	if got[nse] != (SearchResult{"NSE:RELIANCE", "RELIANCE INDUSTRIES", "stock", "NSE"}) {
 		t.Errorf("%+v", got[nse])
 	}
 	// The ticker's own match before the names', stocks and indices only.
@@ -51,7 +52,7 @@ func TestCataloguesMergeIntoSearch(t *testing.T) {
 	clear(ks)
 	KeyChanged("upstox")
 	resetCalls()
-	if syms := symbolsOf(Search(context.Background(), "RELIANCE")); slices.Contains(syms, "NSE:RELIANCE") {
+	if syms := symbolsOf(Search(context.Background(), "RELIANCE")); slices.Contains(syms, "NSE:RPOWER") {
 		t.Errorf("%v", syms)
 	}
 	for _, c := range callList() {

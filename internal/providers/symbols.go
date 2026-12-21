@@ -185,6 +185,10 @@ func Resolve(ctx context.Context, raw string) (Symbol, error) {
 	if derivBareRe.MatchString(input) {
 		return sym("DERIV", input), nil
 	}
+	// SPX, TVC:DJI, YAHOO:^GSPC: the index under TradingView's symbol (indices.go).
+	if x, ok := resolveIndex(input); ok {
+		return x, nil
+	}
 	if strings.Contains(input, ":") {
 		parts := strings.Split(input, ":")
 		return sym(parts[0], parts[1]), nil

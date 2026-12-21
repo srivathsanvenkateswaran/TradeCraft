@@ -209,6 +209,10 @@ func (t *Table) room(gtx layout.Context, c int) int {
 	return max(0, t.edges[c+1]-t.edges[c]-2*gtx.Dp(cellPad))
 }
 
+// CellX is where content of that width starts in column c, in device pixels from the table's left, as of the
+// last Layout: a cell's own origin, for a cell that draws outside itself.
+func (t *Table) CellX(gtx layout.Context, c, width int) int { return t.cellX(gtx, c, width) }
+
 // cellX is where content of that width starts in column c.
 func (t *Table) cellX(gtx layout.Context, c, width int) int {
 	if t.Cols[c].Right {

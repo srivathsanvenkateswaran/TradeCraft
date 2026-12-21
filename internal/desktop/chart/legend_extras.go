@@ -32,7 +32,11 @@ type LegendMark struct {
 // over Text (the name) in capitals, both in Color.
 type LegendButton struct {
 	ID, Text, Sub string
-	Color         color.NRGBA
+	// Before is a small text between this button and the one before it, in the legend's colour: the spread
+	// between Sell and Buy, as tradingview.com draws it ("0.01", 10/10 at 400, #dbdbdb / #000, 8 at each side,
+	// measured 2026-12-21). The first button has none.
+	Before string
+	Color  color.NRGBA
 	// Over and OverLight are the box's fill under the pointer in the dark and the light theme, and OverLine its
 	// line there; the texts keep Color (tradingview.com's Sell and Buy, measurements 48). A button without
 	// them looks the same under the pointer.
@@ -72,7 +76,7 @@ const (
 	extraGap         = 4.0 // between two extras, and between them and what is before them (P)
 	// The buttons, as measured on TradingView Desktop (47.2): 34 high with corners of 6 and a line of 1, 10
 	// between the line and the texts, the price 12/16 at 600 over the name 11/12 in capitals, 4 over and under
-	// the line of buttons, 8 between a button and the spread, which TradeCraft has none of: 8 between two (P).
+	// the line of buttons, 8 between a button and the spread (Before), and 8 between two without one (P).
 	extraButtonH     = 34.0
 	extraButtonPad   = 11.0 // the line and the 10 inside it
 	extraButtonR     = 6.0
@@ -83,6 +87,7 @@ const (
 	extraButtonNameH = 12.0 // the name's line
 	extraButtonSub   = 12   // sp, the price
 	extraButtonName  = 11   // sp, the name
+	extraButtonOn    = 10   // sp, the text between two buttons (Before)
 	extraMarkAlpha   = 0.15 // the tint of a mark's colour in the light theme, 0.20 in the dark one (32.1)
 	extraMarkAlphaDk = 0.20
 )
@@ -253,14 +258,25 @@ owners:
 			inner := max(subSize.X, mainSize.X)
 			w := inner + 2*f.px(extraButtonPad)
 			gap := 0
+			var before op.CallOp
+			var beforeSize image.Point
 			if !first {
 				gap = f.px(extraButtonGap)
+				if b.Before != "" {
+					before, beforeSize = c.text(gtx, b.Before, unit.Sp(extraButtonOn), c.Theme.Legend, font.Normal)
+					gap += beforeSize.X + f.px(extraButtonGap)
+				}
 			}
 			if x+gap+w > x1 {
 				if first {
 					return y
 				}
 				break owners
+			}
+			if beforeSize.X > 0 {
+				at := image.Pt(x+f.px(extraButtonGap), top+(bh-beforeSize.Y)/2)
+				l.drew(piece{call: before, size: beforeSize, text: b.Before}, at)
+				drawAt(ops, before, at)
 			}
 			x += gap
 			first = false

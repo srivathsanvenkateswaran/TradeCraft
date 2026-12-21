@@ -36,7 +36,7 @@ const (
 
 // searchHint is TradeCraft's own: where its data comes from.
 const searchHint = "Crypto: Binance (falls back to Coinbase and Kraken). US stocks and ETFs: Nasdaq. Forex: Kraken. " +
-	"Global indices, futures and non-US stocks use Yahoo symbols (YAHOO:^FTSE, YAHOO:GC=F) when Yahoo is reachable."
+	"Indices (SPX, NIFTY, DAX), futures and non-US stocks: Yahoo, whose own symbols work too (YAHOO:^STOXX50E, YAHOO:GC=F)."
 
 // searchPlaceholder is what the empty field says. TradingView's offers ISIN and CUSIP, which TradeCraft's
 // search doesn't take; this is today's browser version's.

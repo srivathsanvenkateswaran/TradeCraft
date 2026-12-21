@@ -434,6 +434,13 @@ func (b *Button) ring(gtx layout.Context, th *Theme, radius int) {
 
 // Layout draws the button. It is as wide as its icon and label with the kind's padding, or as wide as the
 // constraints say, with the label cut off or the content in the middle. Its height is the kind's.
+// Fits is whether a button of a label alone shows all of it in width px: its words and the room at their
+// sides. A caller with a shorter wording for a narrow place asks it first.
+func (b *Button) Fits(gtx layout.Context, th *Theme, width int) bool {
+	m := b.metrics()
+	return th.Measure(gtx, b.Label, m.text).X+2*gtx.Dp(m.pad) <= width
+}
+
 func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	b.read(gtx, th)
 	m := b.metrics()

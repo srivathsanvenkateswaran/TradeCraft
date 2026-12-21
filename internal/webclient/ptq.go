@@ -94,4 +94,14 @@ func (c *Client) Spread(ctx context.Context, symbol string) (shell.Spread, error
 	return sp, err
 }
 
-var _ shell.Spreads = (*Client)(nil)
+// SpreadsOf is GET /api/spread with several symbols: each one's bid and ask, or why there is none.
+func (c *Client) SpreadsOf(ctx context.Context, symbols []string) (map[string]shell.SpreadAnswer, error) {
+	out := map[string]shell.SpreadAnswer{}
+	err := c.get(ctx, "/api/spread", url.Values{"symbols": {strings.Join(symbols, ",")}}, &out)
+	return out, err
+}
+
+var (
+	_ shell.Spreads     = (*Client)(nil)
+	_ shell.ManySpreads = (*Client)(nil)
+)

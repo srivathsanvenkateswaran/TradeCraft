@@ -38,15 +38,15 @@ const (
 var comparePills = [3]string{"Same % scale", "New price scale", "New pane"}
 
 // compareDefaults are what the empty field offers after the compares added last: TradingView's SPX, NDX, DJI,
-// NI225, DEU30 and UKX are indices that its data has, and these are the nearest that TradeCraft's sources
-// give (P, until the data design names them).
+// NI225, DEU30 and UKX. TradeCraft has DEU30, a CFD, as the index itself, XETR:DAX; the names and exchanges are
+// what its symbol search gives (providers' indices.go), and their bars come from Yahoo.
 var compareDefaults = []Symbol{
-	{ID: "YAHOO:^GSPC", Name: "S&P 500", Type: "index", Exchange: "Yahoo"},
-	{ID: "YAHOO:^NDX", Name: "Nasdaq 100", Type: "index", Exchange: "Yahoo"},
-	{ID: "YAHOO:^DJI", Name: "Dow Jones Industrial Average", Type: "index", Exchange: "Yahoo"},
-	{ID: "YAHOO:^N225", Name: "Nikkei 225", Type: "index", Exchange: "Yahoo"},
-	{ID: "YAHOO:^GDAXI", Name: "DAX Performance Index", Type: "index", Exchange: "Yahoo"},
-	{ID: "YAHOO:^FTSE", Name: "FTSE 100", Type: "index", Exchange: "Yahoo"},
+	{ID: "SP:SPX", Name: "S&P 500", Type: "index", Exchange: "SP"},
+	{ID: "NASDAQ:NDX", Name: "NASDAQ-100 Index", Type: "index", Exchange: "NASDAQ"},
+	{ID: "DJ:DJI", Name: "Dow Jones Industrial Average", Type: "index", Exchange: "DJ"},
+	{ID: "TVC:NI225", Name: "Japan 225 Index", Type: "index", Exchange: "TVC"},
+	{ID: "XETR:DAX", Name: "DAX Index", Type: "index", Exchange: "XETR"},
+	{ID: "FTSE:UKX", Name: "FTSE 100 Index", Type: "index", Exchange: "FTSE"},
 }
 
 // initCompare adds the Compare button to the header, after the symbol.
