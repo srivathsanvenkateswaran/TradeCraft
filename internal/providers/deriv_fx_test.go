@@ -102,7 +102,7 @@ func TestForexDaysAreNewYorkSessionsFromDeriv(t *testing.T) {
 	type day struct{ o, h, l, c float64 }
 	want := map[int64]*day{}
 	var dates []int64
-	for h := utc("2026-11-23 01:00"); h <= now; h += 3600 { // the floor's first hour isn't whole
+	for h := utc("2026-11-23 22:00"); h <= now; h += 3600 { // the day the floor is in isn't whole, so the first is Tuesday's
 		if !fxOpen(h) {
 			continue
 		}
@@ -248,5 +248,44 @@ func TestForexDaysAskTheNewestPageOnceTheYearIsKept(t *testing.T) {
 	}
 	if w := week.Candles[len(week.Candles)-1]; w.Close != fxPrice(f.now)+0.0002 {
 		t.Fatalf("this week closes %v", w.Close)
+	}
+}
+
+// A short chart's first day is a whole day too: the watchlist's change is of the last 3 daily bars
+// (GetQuotes), and a day cut at the start of the hours asked for would open at the wrong price.
+func TestForexShortChartsFirstDayIsWhole(t *testing.T) {
+	withFakeDerivFX(t, fakeDerivFX{floor: utc("2026-10-01 00:00"), now: utc("2026-12-21 08:00"), span: 30 * 86400})
+	for _, limit := range []int{3, 10, 15} {
+		resetState()
+		ch := candles(t, "FX:EURUSD", "1D", limit)
+		if len(ch.Candles) < limit {
+			t.Fatalf("limit %d: %d days", limit, len(ch.Candles))
+		}
+		for _, c := range ch.Candles {
+			day := time.Unix(c.Time, 0).UTC()
+			first := utc(day.AddDate(0, 0, -1).Format(time.DateOnly) + " 22:00")
+			if day.Weekday() == time.Monday {
+				first = c.Time // the fake, as Deriv, has no Sunday hours
+			}
+			if c.Open != fxPrice(first) {
+				t.Errorf("limit %d: %s opens %v, want the hour of %v's %v", limit, day.Format(time.DateOnly), c.Open, time.Unix(first, 0).UTC(), fxPrice(first))
+			}
+		}
+	}
+}
+
+// Deriv's year starts at 00:00 UTC, two hours into that day's New York session: the day, week or month it
+// starts in isn't whole and isn't shown.
+func TestForexFirstBarAtDerivsFloorIsLeftOut(t *testing.T) {
+	floor := utc("2026-11-24 00:00") // a Tuesday; its day began at 22:00 on Monday
+	withFakeDerivFX(t, fakeDerivFX{floor: floor, now: utc("2026-12-21 08:00"), span: 10 * 86400})
+	for _, c := range []struct {
+		tf    string
+		first int64
+	}{{"1D", utc("2026-11-25 00:00")}, {"1W", utc("2026-11-30 00:00")}, {"4h", utc("2026-11-24 02:00")}} {
+		ch := candles(t, "FX:EURUSD", c.tf, 2000)
+		if got := ch.Candles[0].Time; got != c.first {
+			t.Errorf("%s starts %v, want %v", c.tf, time.Unix(got, 0).UTC(), time.Unix(c.first, 0).UTC())
+		}
 	}
 }

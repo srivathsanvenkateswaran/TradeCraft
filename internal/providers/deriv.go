@@ -235,6 +235,8 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 	if base == "" {
 		return nil, fmt.Errorf("Deriv can't build a %s chart", tf)
 	}
+	// fromFloor: the hours start at Deriv's first, 00:00 UTC, which is inside a New York day.
+	fromFloor := false
 	out, err := func() ([]series.Candle, error) {
 		symbol := ticker
 		if d, ok := derivSymbols(ctx).byKey[ticker]; ok && d.symbol != "" {
@@ -272,11 +274,11 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 					}
 					hours := derivAligned(append(older, page...), 3600)
 					derivHoursKeep(symbol, hours)
+					fromFloor = true
 					return hours, nil
 				}
 			}
 		}
-		whole := false
 		for got < total {
 			count := min(derivPage, total-got)
 			var at any = "latest"
@@ -295,7 +297,7 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 				page = slices.DeleteFunc(page, func(b series.Candle) bool { return b.Time >= before })
 			}
 			if len(page) == 0 {
-				whole = true
+				fromFloor = true
 				break
 			}
 			pages = append(pages, page)
@@ -303,7 +305,7 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 			before = page[0].Time
 		}
 		bars := derivAligned(joinPages(pages), derivNative[base])
-		if keep && whole && len(bars) > 0 {
+		if keep && fromFloor && len(bars) > 0 {
 			derivHoursKeep(symbol, bars)
 		}
 		return bars, nil
@@ -314,7 +316,11 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 	}
 	mark("deriv", true, nil)
 	if session {
-		return last(fxResample(out, want), limit), nil
+		bars := fxResample(out, want)
+		if fromFloor && len(bars) > 0 {
+			bars = bars[1:] // the first day, week or month without its first hours
+		}
+		return last(bars, limit), nil
 	}
 	return finishFor(ctx, out, base, tf, limit), nil
 }
