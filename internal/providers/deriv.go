@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -249,6 +250,33 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 		before := end
 		c := newDerivConn()
 		defer c.close()
+		// A forex pair's hours for days, weeks and months are its whole year (derivHours): its newest page
+		// joins the kept hours.
+		keep := session && end == 0
+		if keep {
+			if kept, ok := derivHoursOf(symbol); ok {
+				data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", 3600, derivPage, "latest"})
+				if err != nil {
+					return nil, err
+				}
+				page, err := parseDeriv(data)
+				if err != nil {
+					return nil, errors.New("Deriv sent something unreadable")
+				}
+				if len(page) > 0 && page[0].Time <= kept[len(kept)-1].Time {
+					older := kept[:0:0]
+					for _, b := range kept {
+						if b.Time < page[0].Time {
+							older = append(older, b)
+						}
+					}
+					hours := derivAligned(append(older, page...), 3600)
+					derivHoursKeep(symbol, hours)
+					return hours, nil
+				}
+			}
+		}
+		whole := false
 		for got < total {
 			count := min(derivPage, total-got)
 			var at any = "latest"
@@ -267,13 +295,18 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, 
 				page = slices.DeleteFunc(page, func(b series.Candle) bool { return b.Time >= before })
 			}
 			if len(page) == 0 {
+				whole = true
 				break
 			}
 			pages = append(pages, page)
 			got += len(page)
 			before = page[0].Time
 		}
-		return derivAligned(joinPages(pages), derivNative[base]), nil
+		bars := derivAligned(joinPages(pages), derivNative[base])
+		if keep && whole && len(bars) > 0 {
+			derivHoursKeep(symbol, bars)
+		}
+		return bars, nil
 	}()
 	if err != nil {
 		mark("deriv", false, err)
@@ -312,4 +345,37 @@ func derivAligned(bars []series.Candle, step int64) []series.Candle {
 		}
 	}
 	return out
+}
+
+// derivHours is each forex pair's hourly bars of Deriv's whole year, kept six hours from when they were all
+// asked for, so that a daily, weekly or monthly chart asks only the newest page again (one request, not the
+// five a year of hours takes). Deriv refuses a run of long histories ("You have reached the rate limit for
+// ticks_history_expensive", 21 Dec 2026), and those charts load again every minute.
+var derivHours sync.Map // symbol -> derivKept
+
+type derivKept struct {
+	bars  []series.Candle
+	since time.Time
+}
+
+func derivHoursOf(symbol string) ([]series.Candle, bool) {
+	v, ok := derivHours.Load(symbol)
+	if !ok {
+		return nil, false
+	}
+	k := v.(derivKept)
+	if time.Since(k.since) > sixHours || len(k.bars) == 0 {
+		derivHours.Delete(symbol)
+		return nil, false
+	}
+	return k.bars, true
+}
+
+// derivHoursKeep keeps bars, the whole year, for symbol: from now when it wasn't kept, else from when it was.
+func derivHoursKeep(symbol string, bars []series.Candle) {
+	since := time.Now()
+	if v, ok := derivHours.Load(symbol); ok {
+		since = v.(derivKept).since
+	}
+	derivHours.Store(symbol, derivKept{bars, since})
 }

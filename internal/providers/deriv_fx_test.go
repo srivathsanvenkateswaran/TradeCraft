@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/series"
 )
 
@@ -207,5 +208,45 @@ func TestForexWeeksAreOfNewYorkDays(t *testing.T) {
 	prev := ch.Candles[len(ch.Candles)-2]
 	if prev.Close != fxPrice(utc("2026-12-18 20:00"))+0.0002 {
 		t.Fatalf("week of 14 Dec closes %v", prev.Close)
+	}
+}
+
+// A forex pair's year of hours is kept: the next daily, weekly or monthly chart asks Deriv for its newest page
+// only, and has the hours since.
+func TestForexDaysAskTheNewestPageOnceTheYearIsKept(t *testing.T) {
+	f := fakeDerivFX{floor: utc("2026-09-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
+	asked := withFakeDerivFX(t, f)
+	histories := func() int {
+		n := 0
+		for _, m := range *asked {
+			if m["ticks_history"] != nil {
+				n++
+			}
+		}
+		return n
+	}
+	first := candles(t, "FX:EURUSD", "1D", 300)
+	full := histories()
+	if full < 10 {
+		t.Fatalf("%d requests for the year", full)
+	}
+	// An hour on, through a fresh fake that knows it, with the chart cache emptied but the hours kept.
+	f.now += 3600
+	f.mu, f.asked = &sync.Mutex{}, asked
+	newDerivConn = func() derivConn { return f }
+	httpx.Shared = httpx.NewCache(400)
+	week := candles(t, "FX:EURUSD", "1W", 30)
+	if n := histories() - full; n != 1 {
+		t.Fatalf("%d requests for the weekly chart once the year is kept", n)
+	}
+	again := candles(t, "FX:EURUSD", "1D", 300)
+	if len(again.Candles) != len(first.Candles) || again.Candles[0] != first.Candles[0] {
+		t.Fatalf("%d days from %v, were %d from %v", len(again.Candles), again.Candles[0], len(first.Candles), first.Candles[0])
+	}
+	if got, want := again.Candles[len(again.Candles)-1].Close, fxPrice(f.now)+0.0002; got != want {
+		t.Fatalf("today closes %v, want the new hour's %v", got, want)
+	}
+	if w := week.Candles[len(week.Candles)-1]; w.Close != fxPrice(f.now)+0.0002 {
+		t.Fatalf("this week closes %v", w.Close)
 	}
 }
