@@ -46,7 +46,9 @@ func init() {
 	})
 }
 
-// derivForex is the pairs of Deriv's forex market (active_symbols, 21 Dec 2026), as FX: tickers. Yahoo's forex
+// derivForex is the pairs of Deriv's forex market (active_symbols, 21 Dec 2026), as FX: tickers, and four that
+// ticks_history answers though active_symbols doesn't list them: CADJPY, CHFJPY, CADCHF and NZDCHF, whose 15m
+// and 1h bars were within a pip of tradingview.com's at the median that day (NZDCAD is "Invalid symbol"). Yahoo's forex
 // is wrong where Deriv's matches tradingview.com's FX: feed, measured that day:
 //
 //   - Yahoo's daily bars close where they open, every pair and every year back to 2016 (EURUSD=X: a median of
@@ -64,6 +66,7 @@ var derivForex = map[string]bool{
 	"AUDCAD": true, "AUDCHF": true, "AUDJPY": true, "AUDNZD": true, "AUDUSD": true,
 	"EURAUD": true, "EURCAD": true, "EURCHF": true, "EURGBP": true, "EURJPY": true, "EURNZD": true, "EURUSD": true,
 	"GBPAUD": true, "GBPCAD": true, "GBPCHF": true, "GBPJPY": true, "GBPNZD": true, "GBPUSD": true,
-	"NZDJPY": true, "NZDUSD": true,
+	"NZDCHF": true, "NZDJPY": true, "NZDUSD": true,
+	"CADCHF": true, "CADJPY": true, "CHFJPY": true,
 	"USDCAD": true, "USDCHF": true, "USDJPY": true, "USDMXN": true, "USDPLN": true,
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -417,29 +418,29 @@ func TestForexFirstBarAtDerivsFloorIsLeftOut(t *testing.T) {
 // refusingDeriv refuses its first n history requests as Deriv does a run of long ones.
 type refusingDeriv struct {
 	fakeDerivFX
-	left *int
+	left *atomic.Int64
 }
 
 func (f refusingDeriv) ask(ctx context.Context, msg any) ([]byte, error) {
 	raw, _ := json.Marshal(msg)
-	if strings.Contains(string(raw), "ticks_history") && *f.left > 0 {
-		*f.left--
+	if strings.Contains(string(raw), "ticks_history") && f.left.Add(-1) >= 0 {
 		return []byte(`{"error":{"code":"RateLimit","message":"You have reached the rate limit for ticks_history_expensive."}}`), nil
 	}
 	return f.fakeDerivFX.ask(ctx, msg)
 }
 
-func withRefusingDeriv(t *testing.T, refusals int) *int {
+func withRefusingDeriv(t *testing.T, refusals int64) *atomic.Int64 {
 	t.Helper()
 	prevWait := derivRateWait
 	derivRateWait = time.Millisecond
 	t.Cleanup(func() { derivRateWait = prevWait })
 	f := fakeDerivFX{now: utc("2026-12-21 08:00")}
 	withFakeDerivFX(t, f)
-	left := refusals
+	left := &atomic.Int64{}
+	left.Store(refusals)
 	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
-	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
-	return &left
+	newDerivConn = func() derivConn { return refusingDeriv{f, left} }
+	return left
 }
 
 // Deriv's refusal of a run of long histories passes in a moment: a chart waits for it rather than showing
@@ -447,8 +448,8 @@ func withRefusingDeriv(t *testing.T, refusals int) *int {
 func TestForexWaitsOutDerivsRateLimit(t *testing.T) {
 	left := withRefusingDeriv(t, 5) // 2, 4, 8, 16 and 30 waits: a minute of Deriv's
 	ch := candles(t, "FX:EURUSD", "1D", 300)
-	if ch.Provider != "Deriv" || *left != 0 {
-		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, *left, ch.Notes)
+	if ch.Provider != "Deriv" || left.Load() > 0 {
+		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, left.Load(), ch.Notes)
 	}
 }
 
@@ -460,7 +461,7 @@ func TestForexGivesUpOnDerivAfterAMinute(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Deriv: You have reached the rate limit") || strings.Contains(err.Error(), "Deriv: Deriv") {
 		t.Fatalf("err %v", err)
 	}
-	if asked := 1000 - *left; asked != 6 {
+	if asked := 1000 - max(left.Load(), 0); asked != 6 {
 		t.Fatalf("asked %d times, want 6: one and five more", asked)
 	}
 }
@@ -493,7 +494,7 @@ func TestForexQuotesDontWaitOutDerivsRateLimit(t *testing.T) {
 			t.Fatalf("priority %d: %v after %v", p, err, time.Since(start))
 		}
 	}
-	if *left == 1000000 {
+	if left.Load() == 1000000 {
 		t.Fatal("Deriv wasn't asked")
 	}
 }
