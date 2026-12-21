@@ -114,19 +114,26 @@ func (h *Hub) quoteMessage(e *entry, data []byte) {
 	}
 }
 
-// dayChangeLocked gives q, a ticker of e's stream, the day's change, and is whether it has one to give: when
-// the close before today isn't known yet it is asked for, q waits in e.waiting, and the newest waiting ticker
-// is handed out once the close came (NaN when its bars failed).
+// dayChangeLocked gives q, a ticker of e's stream, the day's change, and is whether it has one to give. Only
+// while nothing of today's close is kept (the day's first ticker) does q wait, in e.waiting, for the close to be
+// asked for; the newest waiting ticker is handed out once it came (NaN when its bars failed). A close that is
+// due to be asked for again, provisional or failed, goes with q at once while it is asked for in the
+// background, so a slow or failing REST host never holds the stream's prices.
 func (h *Hub) dayChangeLocked(e *entry, q *providers.Quote) bool {
 	now := h.now()
 	if prev, known := h.closes.Cached(e.sub.Symbol, now); known {
 		q.ChangePct, q.PrevClose = providers.ChangeFrom(q.Price, prev), zeroIfNaN(prev)
 		return true
 	}
-	w := *q
-	e.waiting = &w
+	prev, kept := h.closes.Last(e.sub.Symbol, now)
+	if kept {
+		q.ChangePct, q.PrevClose = providers.ChangeFrom(q.Price, prev), zeroIfNaN(prev)
+	} else {
+		w := *q
+		e.waiting = &w
+	}
 	if e.asking {
-		return false
+		return kept
 	}
 	e.asking = true
 	sym, ctx := e.sub.Symbol, providers.WithPriority(e.ctx, providers.PriorityWatchlist)
@@ -149,7 +156,7 @@ func (h *Hub) dayChangeLocked(e *entry, q *providers.Quote) bool {
 	}) {
 		e.asking = false
 	}
-	return false
+	return kept
 }
 
 func (b *quoteBatch) lastOf() map[*entry]providers.Quote {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -267,6 +268,68 @@ func TestAStreamSharesTheClosesItIsGiven(t *testing.T) {
 		}
 		if loads != 1 || candles != 0 {
 			t.Errorf("the close was asked for %d times by the closes and %d by Candles, want once and none", loads, candles)
+		}
+		sub.Cancel()
+		synctest.Wait()
+	})
+}
+
+// Tickers wait for the close only while nothing of the day's close is kept. Once the bars have failed, a
+// ticker goes out at once with no change while the close is asked for again in the background, however long
+// that takes, and the ticker after the close came has the change.
+func TestARetriedCloseDoesntHoldTheTickers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var mu sync.Mutex
+		loads := 0
+		closes := &providers.DayCloses{Load: func(ctx context.Context, sym, tf string, n int) (series.Chart, error) {
+			mu.Lock()
+			loads++
+			first := loads == 1
+			mu.Unlock()
+			if first {
+				return series.Chart{}, errors.New("Binance is resting")
+			}
+			select { // the retry is slow: it answers only when the test lets it
+			case <-release:
+			case <-ctx.Done():
+				return series.Chart{}, ctx.Err()
+			}
+			return dailyBars(ctx, sym, tf, n)
+		}}
+		f, qa := hubtest.NewBinance(), &quotesAsked{}
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Closes: closes})
+		defer shut(t, h)
+		g := &got{}
+		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		synctest.Wait()
+		tick := func(price string) *providers.Quote {
+			t.Helper()
+			f.PushData("btcusdt@ticker", strings.Replace(tickerEvent, `"c":"97250.50000000"`, `"c":"`+price+`"`, 1))
+			synctest.Wait()
+			us := g.all()
+			return us[len(us)-1].Quote
+		}
+		if q := tick("97250.50000000"); q == nil || q.Price != 97250.5 || !math.IsNaN(q.ChangePct) {
+			t.Fatalf("after failed bars the quote is %+v, want the price and no change", q)
+		}
+		time.Sleep(31 * time.Second) // the failure is due to be asked for again
+		synctest.Wait()
+		if q := tick("97100.00000000"); q == nil || q.Price != 97100 || !math.IsNaN(q.ChangePct) {
+			t.Errorf("while the close is asked for again the quote is %+v, want 97,100 at once and no change", q)
+		}
+		if q := tick("97000.00000000"); q == nil || q.Price != 97000 || !math.IsNaN(q.ChangePct) {
+			t.Errorf("the next ticker is %+v, want 97,000 at once", q)
+		}
+		mu.Lock()
+		if loads != 2 {
+			t.Errorf("the bars were asked for %d times, want once more for the retry", loads)
+		}
+		mu.Unlock()
+		close(release)
+		synctest.Wait()
+		if q := tick("96900.00000000"); q == nil || q.Price != 96900 || q.ChangePct != (96900.0-98461)/98461*100 || q.PrevClose != 98461 {
+			t.Errorf("after the close came the quote is %+v, want its change from 98,461", q)
 		}
 		sub.Cancel()
 		synctest.Wait()
