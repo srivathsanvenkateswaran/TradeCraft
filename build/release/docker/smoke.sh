@@ -119,7 +119,8 @@ st=$(status "$work/host" GET /api/health)
 [ "$st" = 200 ] || fail "the host's browser, /api/health: $st"
 st=$(status "$work/host" GET /api/pairing)
 [ "$st" = 200 ] || fail "the host's browser, /api/pairing: $st"
-curl -s -b "$work/host" -H "Host: localhost:$port" "$base/api/sources" | grep -q '"host":true' ||
+sources=$(curl -s -b "$work/host" -H "Host: localhost:$port" "$base/api/sources")
+grep -q '"host":true' <<<"$sources" ||
   fail "the host's browser isn't told it may enter keys"
 ok "the browser that typed the host code is the host"
 
