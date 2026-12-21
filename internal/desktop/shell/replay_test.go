@@ -513,7 +513,7 @@ func TestAnIntervalChangeKeepsTheMoment(t *testing.T) {
 		t.Errorf("the moment moved from %d to %d", at, ts.rp.sess.At)
 	}
 	four := ts.slots[0].chart.Data().Bars
-	want, _ := replay.Cut(four, "4h", at)
+	want, _ := replay.Cut(four, "", "4h", at)
 	if end, ok := ts.cutOf(0); !ok || end != want {
 		t.Errorf("the 4h chart is cut at %d %v, want %d", end, ok, want)
 	}

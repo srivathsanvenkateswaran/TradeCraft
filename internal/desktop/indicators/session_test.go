@@ -131,7 +131,7 @@ func TestAStocksHigherTimeframeNeverLooksAhead(t *testing.T) {
 						same("then", values(cb3, hb3, Times{AsOf: at(close), Late: late(hLate), ChartLate: chartLate}), len(cb3)-1)
 						// A replay cut at the bar has the higher bars that ended by then, out of all of them. Its newest
 						// bar may wait for a higher bar whose hours aren't over, and doesn't go by what comes after it.
-						if k, ok := replay.CutIndex(hb, htf, close-hLate); ok {
+						if k, ok := replay.CutIndex(hb, "", htf, close-hLate); ok {
 							when := Times{AsOf: at(close), Late: late(hLate), ChartLate: chartLate}
 							got := values(cb[:i+1], hb[:k+1], when)
 							same("replay", got, i)
