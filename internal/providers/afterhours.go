@@ -115,18 +115,32 @@ func (q Quote) Last() float64 {
 	return q.Price
 }
 
-// ExtendedTrade is symbol's last pre- or post-market trade, the price a paper market order on a US stock
-// fills at outside the regular session. An error is a market in its regular session or closed, or a source
-// that didn't say.
-func ExtendedTrade(ctx context.Context, symbol string) (float64, error) {
+// SessionTrade is symbol's last trade in the session st that the session tables say the market is in, from
+// Nasdaq's quote: the price a paper market order on a US stock fills at when the engine's 1m bars don't have
+// it (the pre- and post-market, and the regular session before its first bar). A quote counts only when
+// Nasdaq's own status names that session ("Pre Market" for sessions.PreMarket, "After Hours" for PostMarket,
+// "Market Open" for Open): a status that lags the tables ("Closed" at 04:00) or that isn't known says nothing,
+// and its last trade may be days old. In the first seconds of the regular session Nasdaq can still say "Pre
+// Market": its pre-market trade is then the last trade there is. An error is no such trade.
+func SessionTrade(ctx context.Context, symbol string, st sessions.State) (float64, error) {
 	var q Quote
 	for _, v := range GetQuotes(ctx, []string{symbol}) { // keyed by the resolved id, the only one
 		q = v
 	}
-	if !(q.ExtPrice > 0) {
-		return 0, fmt.Errorf("there is no pre- or post-market trade of %s", symbol)
+	var status string
+	json.Unmarshal(q.Status, &status)
+	said := nqSession(q.Status)
+	switch {
+	case st == sessions.PreMarket && said == "pre", st == sessions.PostMarket && said == "post", st == sessions.Open && said == "pre":
+		if q.ExtPrice > 0 {
+			return q.ExtPrice, nil
+		}
+	case st == sessions.Open && said == "" && strings.Contains(strings.ToLower(status), "open"):
+		if q.Price > 0 && !math.IsNaN(q.Price) {
+			return q.Price, nil
+		}
 	}
-	return q.ExtPrice, nil
+	return 0, fmt.Errorf("Nasdaq has no trade of %s in this session yet (its status: %q)", symbol, status)
 }
 
 // sessionRetry is how long a symbol whose daily bars failed waits before they are asked for again.

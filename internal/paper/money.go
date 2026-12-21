@@ -87,6 +87,9 @@ type Rate struct {
 type Price struct {
 	Last, Bid, Ask float64
 	Waits          bool
+	// Why is what the market waits for, said in the Activity log of an order that waits ("the market is
+	// closed", "Nasdaq has no pre-market trade of US:AAPL yet").
+	Why string
 }
 
 // Quoted is whether p has a usable bid and ask.

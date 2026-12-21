@@ -11,6 +11,7 @@ import (
 	"tradecraft/internal/paper"
 	"tradecraft/internal/paper/engine"
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 	"tradecraft/internal/state"
 )
 
@@ -46,7 +47,7 @@ func newExtRig(t *testing.T, at time.Time) *extRig {
 	r.st = st
 	r.e = engine.NewWith(st, engine.Options{Feed: r.feed, Candles: r.src.candles,
 		Now: func() time.Time { return time.UnixMilli(r.now.Load()) },
-		Extended: func(context.Context, string) (float64, error) {
+		Extended: func(context.Context, string, sessions.State) (float64, error) {
 			r.asked.Add(1)
 			if p := r.ext.Load().(float64); p > 0 {
 				return p, nil
@@ -101,9 +102,6 @@ func TestAWeekendOrderWaitsForTheNextSession(t *testing.T) {
 	}
 	if len(a.History) != 0 || len(a.Orders) != 1 || a.Orders[0].Type != paper.Market {
 		t.Fatalf("history %+v, orders %+v: want the order waiting", a.History, a.Orders)
-	}
-	if _, err := r.e.Close(aapl, 0); err == nil {
-		t.Errorf("a close while the market is closed was made")
 	}
 	// The weekend's polls repeat Friday's last bar: nothing fills.
 	r.feed.send(aapl, hub.Update{Bars: []series.Candle{flat(friday, 337.76)}})

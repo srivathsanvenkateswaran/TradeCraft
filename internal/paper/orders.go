@@ -309,8 +309,26 @@ func (a *Account) bar(sym string, b series.Candle, end, at int64, f series.Fresh
 // fills at it. A now that is another bar than prev is its whole path (OnBar). at is the time of the fills, in
 // Unix ms.
 func (a *Account) OnForming(symbol string, prev, now series.Candle, at int64, f series.Freshness) []Execution {
+	return a.forming(symbol, prev, now, math.MaxInt64/1000, at, f, nil)
+}
+
+// OnFormingBy is OnForming for a bar that ended at by (Unix ms) and is seen again: a poll of a market that
+// is closed, or between its sessions, repeats its last bar. An order placed after the bar ended doesn't act
+// on it, as no price of the bar came after the order; it waits for the next bar.
+func (a *Account) OnFormingBy(symbol string, prev, now series.Candle, at int64, f series.Freshness, by int64) []Execution {
+	return a.forming(symbol, prev, now, by/1000, at, f, func(o *Order) bool { return o.Placed <= by })
+}
+
+// OnPriceBy is OnPrice with the close of a bar that ended at by (Unix ms): only orders placed by then act.
+func (a *Account) OnPriceBy(symbol string, px float64, at int64, f series.Freshness, by int64) []Execution {
+	return a.move(symbol, px, px, atStart, "", at, f, false, func(o *Order) bool { return o.Placed <= by })
+}
+
+// forming is OnForming for a bar that ends at end (Unix seconds), with only, when not nil, picking the
+// orders of the move within one bar.
+func (a *Account) forming(symbol string, prev, now series.Candle, end, at int64, f series.Freshness, only func(*Order) bool) []Execution {
 	if prev.Time != now.Time || prev == (series.Candle{}) {
-		return a.bar(symbol, now, math.MaxInt64/1000, at, f, false) // its close is the price now
+		return a.bar(symbol, now, end, at, f, false) // its close is the price now
 	}
 	var path []float64
 	// A new extreme that is the close is the last price, not a wick: the price went there last.
@@ -328,16 +346,16 @@ func (a *Account) OnForming(symbol string, prev, now series.Candle, at int64, f 
 	var out []Execution
 	cur := prev.Close
 	for _, p := range path {
-		out = append(out, a.move(symbol, cur, p, atLimit, "", at, f, false, nil)...)
+		out = append(out, a.move(symbol, cur, p, atLimit, "", at, f, false, only)...)
 		cur = p
 	}
 	// From the last wick to the close the price went through a limit or a stop on the way; from the last
 	// update's close, with no wick between, it was seen only where it is now, which fills a limit that it is
 	// through at that better price.
 	if len(path) > 0 {
-		out = append(out, a.move(symbol, cur, now.Close, atLimit, "", at, f, false, nil)...)
+		out = append(out, a.move(symbol, cur, now.Close, atLimit, "", at, f, false, only)...)
 	}
-	return append(out, a.move(symbol, now.Close, now.Close, atStart, "", at, f, false, nil)...)
+	return append(out, a.move(symbol, now.Close, now.Close, atStart, "", at, f, false, only)...)
 }
 
 func invalid(format string, args ...any) error {
@@ -612,6 +630,13 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 	a.log(at, "Order %s successfully placed", o.ID)
 	for _, c := range children {
 		a.log(at, "Order %s successfully placed", c.ID)
+	}
+	if waits {
+		why := px.Why
+		if why == "" {
+			why = "the market is closed"
+		}
+		a.log(at, "Order %s waits: %s; it fills at the next price of the market's session", o.ID, why)
 	}
 	if !(last > 0) || px.Waits {
 		// Nothing trades while the market is closed: a market order waits for the next session's first price

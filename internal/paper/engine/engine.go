@@ -53,10 +53,11 @@ type Options struct {
 	// Quote asks for a symbol's bid and ask (providers.GetSpread in the app); an error is no quote, and
 	// the order fills at the last price. Nil asks for none.
 	Quote func(ctx context.Context, symbol string) (bid, ask float64, err error)
-	// Extended asks for a US stock's last pre- or post-market trade (providers.ExtendedTrade in the app):
-	// what a market order fills at outside the regular session, as on TradingView's paper account. An error
-	// is none, and the order waits for the next price. Nil asks for none.
-	Extended func(ctx context.Context, symbol string) (float64, error)
+	// Extended asks for a US stock's last trade in the session st that the tables say its market is in
+	// (providers.SessionTrade in the app, Nasdaq's): what a market order fills at in the pre- and post-market,
+	// as on TradingView's paper account, and in the regular session before its first 1m bar. An error is
+	// none, and the order waits for the next price. Nil asks for none.
+	Extended func(ctx context.Context, symbol string, st sessions.State) (float64, error)
 }
 
 // rateEvery is how old a currency's rate may be before it is asked for again: while the account holds or
@@ -105,6 +106,8 @@ type Engine struct {
 	watchSeq  int
 	stopped   bool
 	seen      bool            // an update came since the account was last written
+	seenAt    int64           // when the last update's bars were applied (Unix ms)
+	upTo      int64           // when not 0, the time write records as checked to, in place of now (Stop)
 	rating    map[string]bool // the currencies whose rate is being asked for
 	// rateFails is, by currency, how often in a row its rate couldn't be had, rateRetry when it is asked for
 	// again (Unix ms), and rateLogged when a failure was last logged.
@@ -118,6 +121,7 @@ type sub struct {
 	cancel  func()
 	last    series.Candle    // the forming bar as the last update had it; zero before the first
 	price   float64          // the last price, 0 before the first update
+	priceAt int64            // the time of its bar (Unix seconds)
 	fresh   series.Freshness // how current that is
 	missed  int64            // at start: the time (Unix ms) since which the bars weren't seen; 0 after
 	gapNext bool             // an update without bars said Gap: the next one with bars is one
@@ -130,7 +134,7 @@ type sub struct {
 // exchanges for bids and asks, and LoadRate for the currencies' rates.
 func New(st *state.Store, h *hub.Hub, now func() time.Time) *Engine {
 	return NewWith(st, Options{Feed: HubFeed(h), Candles: providers.LoadCandles, Now: now,
-		Terms: paper.TermsOf, Rate: LoadRate, Quote: spreadQuote, Extended: providers.ExtendedTrade})
+		Terms: paper.TermsOf, Rate: LoadRate, Quote: spreadQuote, Extended: providers.SessionTrade})
 }
 
 // spreadQuote is providers.GetSpread's bid and ask.
@@ -347,7 +351,24 @@ func with(bars []series.Candle, now series.Candle) []series.Candle {
 // update fills what an update of symbol's stream reaches. The bars missed in a gap or while the app was
 // stopped are asked for without mu, so that the routes and Stop don't wait for the source.
 func (e *Engine) update(symbol string, s *sub, u hub.Update) {
+	e.apply(symbol, s, u)
+	// After the bars: an order that waited fills at the first price the engine can know of after it, and
+	// after a restart or a gap that is in the bars missed (a regular session's first bar), not the trade now.
 	e.opened(symbol, s, u)
+}
+
+// ended is, for a US stock, when b ended (Unix ms) and whether that was by at: a poll between the sessions
+// repeats the regular session's last bar, whose prices are from before an order placed since.
+func (e *Engine) ended(symbol string, b series.Candle, at int64) (int64, bool) {
+	if !sessions.For(symbol).ExtendedHours() {
+		return 0, false
+	}
+	end := (b.Time + 60) * 1000
+	return end, end <= at
+}
+
+// apply fills what an update's bars reach (update).
+func (e *Engine) apply(symbol string, s *sub, u hub.Update) {
 	e.mu.Lock()
 	if e.stopped || e.subs[symbol] != s {
 		e.mu.Unlock()
@@ -395,7 +416,7 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 			// Nothing fills until the bars missed are had, which are asked for again later. Meanwhile a
 			// market order takes the stream's price.
 			s.gapNext = s.gapNext || u.Gap
-			s.price, s.fresh = now.Close, u.Fresh
+			s.price, s.priceAt, s.fresh = now.Close, now.Time, u.Fresh
 			return
 		}
 		log.Printf("paper trading goes on with %s's live prices without the bars it missed: the source didn't give them for %v", symbol, giveUp)
@@ -430,13 +451,21 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 		ex = append(ex, work.OnBars(symbol, missed, u.Fresh, true)...)
 	case s.last.Time == 0:
 		// A new subscription: the price now. What came before the order is no path of it.
-		ex = work.OnPrice(symbol, now.Close, at, u.Fresh)
+		if by, over := e.ended(symbol, now, at); over {
+			ex = work.OnPriceBy(symbol, now.Close, at, u.Fresh, by)
+		} else {
+			ex = work.OnPrice(symbol, now.Close, at, u.Fresh)
+		}
 	default:
 		// A poll has the bars since the last one: the rest of the bar last seen, then the newer ones.
 		prev := s.last
 		for _, b := range u.Bars {
 			if b.Time >= prev.Time {
-				ex = append(ex, work.OnForming(symbol, prev, b, at, u.Fresh)...)
+				if by, over := e.ended(symbol, b, at); over {
+					ex = append(ex, work.OnFormingBy(symbol, prev, b, at, u.Fresh, by)...)
+				} else {
+					ex = append(ex, work.OnForming(symbol, prev, b, at, u.Fresh)...)
+				}
 				prev = b
 			}
 		}
@@ -454,8 +483,8 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	if now.Time >= s.last.Time {
 		s.last = now
 	}
-	s.price, s.fresh = now.Close, u.Fresh
-	e.seen = true
+	s.price, s.priceAt, s.fresh = now.Close, now.Time, u.Fresh
+	e.seen, e.seenAt = true, at
 	if len(ex) > 0 || cancelled {
 		e.announce(ex)
 		e.resync(nil)
@@ -463,25 +492,32 @@ func (e *Engine) update(symbol string, s *sub, u hub.Update) {
 	e.refreshRates()
 }
 
-// opened fills symbol's market orders that waited for its market (paper.Price.Waits) once its pre- or
-// post-market session has a trade, at that trade: the stream's bars are the regular session's, which fill
-// them by their first bar's open (paper.Account.OnBar). It is called without mu, before the update's bars.
+// opened fills symbol's market orders that waited for its market (paper.Price.Waits) once its session has a
+// trade the 1m bars don't: in the pre- and post-market, and in the regular session before its first bar, at
+// Nasdaq's trade (Options.Extended). A regular session's bars fill them by their first bar's open
+// (paper.Account.OnBar). Nothing fills while bars missed in a gap or while the app was stopped are still to be
+// had: they come first. It is called without mu, after the update's bars.
 func (e *Engine) opened(symbol string, s *sub, u hub.Update) {
 	e.mu.Lock()
-	waiting := !e.stopped && e.subs[symbol] == s && e.bad == nil && e.acct.AtOpen(symbol)
+	waiting := !e.stopped && e.subs[symbol] == s && e.bad == nil && e.acct.AtOpen(symbol) && s.missed == 0 && !s.gapNext
+	barAt := s.priceAt
 	e.mu.Unlock()
 	if !waiting || len(u.Bars) == 0 {
 		return
 	}
-	if st := e.session(symbol); st != sessions.PreMarket && st != sessions.PostMarket {
+	st := e.session(symbol)
+	switch {
+	case st == sessions.PreMarket, st == sessions.PostMarket:
+	case st == sessions.Open && sessions.For(symbol).ExtendedHours() && e.beforeOpen(symbol, barAt):
+	default:
 		return
 	}
-	ext, ok := e.extended(symbol)
+	p, f, ok := e.extended(symbol, st)
 	if !ok {
 		return // asked again with the next update
 	}
 	if _, err := e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
-		return a.OnOpen(symbol, paper.Price{Last: ext}, at, u.Fresh), nil
+		return a.OnOpen(symbol, paper.Price{Last: p}, at, f), nil
 	}); err != nil {
 		log.Printf("paper trading couldn't fill the market orders of %s that waited for its market: %v", symbol, err)
 	}
@@ -580,6 +616,9 @@ func (e *Engine) write(work *paper.Account) error {
 	// The bars up to now were seen, but for a symbol whose missed bars are still to be checked: its own
 	// time counts, so that the next start checks them.
 	checked := e.now().UnixMilli()
+	if e.upTo > 0 {
+		checked = min(checked, e.upTo)
+	}
 	for _, s := range e.subs {
 		switch {
 		case s.missed > 0:
@@ -631,39 +670,51 @@ func (e *Engine) session(symbol string) sessions.State {
 	return sessions.Open
 }
 
-// extended is symbol's last pre- or post-market trade, or false when there is none. It is called without mu.
-func (e *Engine) extended(symbol string) (float64, bool) {
+// nasdaqFresh is the freshness of a fill at Nasdaq's trade (Options.Extended).
+var nasdaqFresh = series.Freshness{Kind: series.Live, Source: "Nasdaq"}
+
+// extended is symbol's last trade in the session st from Options.Extended, with its freshness, or false when
+// there is none. It is called without mu.
+func (e *Engine) extended(symbol string, st sessions.State) (float64, series.Freshness, bool) {
 	if e.opts.Extended == nil {
-		return 0, false
+		return 0, series.Freshness{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	p, err := e.opts.Extended(providers.WithPriority(ctx, providers.PriorityLive), symbol)
-	return p, err == nil && p > 0 && !math.IsInf(p, 0)
+	p, err := e.opts.Extended(providers.WithPriority(ctx, providers.PriorityLive), symbol, st)
+	return p, nasdaqFresh, err == nil && p > 0 && !math.IsInf(p, 0)
+}
+
+// beforeOpen is whether a bar at barAt (Unix seconds; 0 for none) is from before the regular session that is
+// open now: at 09:30 the 1m feed still has Friday's 15:59 bar until the session's first one comes.
+func (e *Engine) beforeOpen(symbol string, barAt int64) bool {
+	day, ok := sessions.For(symbol).DayAt(e.now())
+	return ok && barAt*1000 < day.Open.UnixMilli()
 }
 
 // last is symbol's last price and its freshness: the hub's, or the source's last close when the engine
 // holds none. It is called without mu.
-func (e *Engine) last(symbol string) (float64, series.Freshness, error) {
+func (e *Engine) last(symbol string) (float64, int64, series.Freshness, error) {
 	e.mu.Lock()
 	if s := e.subs[symbol]; s != nil && s.price > 0 {
 		defer e.mu.Unlock()
-		return s.price, s.fresh, nil
+		return s.price, s.priceAt, s.fresh, nil
 	}
 	e.mu.Unlock()
 	if e.opts.Candles == nil {
-		return 0, series.Freshness{}, fmt.Errorf("there is no price for %s", symbol)
+		return 0, 0, series.Freshness{}, fmt.Errorf("there is no price for %s", symbol)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	c, err := e.opts.Candles(providers.WithPriority(ctx, providers.PriorityLive), symbol, TF, 2)
 	if err != nil {
-		return 0, series.Freshness{}, fmt.Errorf("couldn't get a price for %s: %w", symbol, err)
+		return 0, 0, series.Freshness{}, fmt.Errorf("couldn't get a price for %s: %w", symbol, err)
 	}
 	if len(c.Candles) == 0 {
-		return 0, series.Freshness{}, fmt.Errorf("there is no price for %s", symbol)
+		return 0, 0, series.Freshness{}, fmt.Errorf("there is no price for %s", symbol)
 	}
-	return c.Candles[len(c.Candles)-1].Close, c.Freshness, nil
+	b := c.Candles[len(c.Candles)-1]
+	return b.Close, b.Time, c.Freshness, nil
 }
 
 // priceOf is symbol's last price with its bid and ask when a source has a quote, and the freshness of the
@@ -671,18 +722,30 @@ func (e *Engine) last(symbol string) (float64, series.Freshness, error) {
 // and post-market at the last extended-hours trade, and while its market is closed not at all (Price.Waits:
 // a market order waits for the next session's first price). It is called without mu.
 func (e *Engine) priceOf(symbol string) (paper.Price, series.Freshness, error) {
-	last, f, err := e.last(symbol)
+	last, barAt, f, err := e.last(symbol)
 	px := paper.Price{Last: last}
-	switch e.session(symbol) {
+	switch st := e.session(symbol); st {
 	case sessions.PreMarket, sessions.PostMarket:
 		// The bars are the regular session's: their last close is the last regular trade, not the price now.
-		if ext, ok := e.extended(symbol); ok {
-			px.Last, err = ext, nil
+		if p, pf, ok := e.extended(symbol, st); ok {
+			px.Last, f, err = p, pf, nil
 		} else {
 			px.Waits = true // no extended-hours trade yet: the order waits for one
+			px.Why = fmt.Sprintf("Nasdaq has no %s trade of %s yet", sessionWords(st), symbol)
 		}
 	case sessions.Closed, sessions.Holiday:
-		px.Waits = true
+		px.Waits, px.Why = true, "the market is closed"
+	case sessions.Open:
+		// The regular session's first seconds: the stream's last bar is the session before's, and its close
+		// isn't the price now. Nasdaq's quote is, or its pre-market trade while it still says so.
+		if sessions.For(symbol).ExtendedHours() && (err != nil || e.beforeOpen(symbol, barAt)) {
+			if p, pf, ok := e.extended(symbol, st); ok {
+				px.Last, f, err = p, pf, nil
+			} else {
+				px.Waits = true
+				px.Why = fmt.Sprintf("the session has no trade of %s yet", symbol)
+			}
+		}
 	}
 	if e.opts.Quote != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -815,8 +878,8 @@ func (e *Engine) Cancel(id string) (paper.Account, error) {
 // Close closes qty of symbol's position at the last price, all of it for 0.
 func (e *Engine) Close(symbol string, qty float64) (paper.Account, error) {
 	px, f, err := e.priceOf(symbol)
-	if err == nil && px.Waits {
-		err = closedErr(symbol)
+	if px.Waits {
+		return e.queue(symbol, qty, false, px, f)
 	}
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
@@ -829,8 +892,8 @@ func (e *Engine) Close(symbol string, qty float64) (paper.Account, error) {
 // Reverse turns symbol's position the other way at the last price.
 func (e *Engine) Reverse(symbol string) (paper.Account, error) {
 	px, f, err := e.priceOf(symbol)
-	if err == nil && px.Waits {
-		err = closedErr(symbol)
+	if px.Waits {
+		return e.queue(symbol, 0, true, px, f)
 	}
 	if err != nil {
 		return e.Account(), fmt.Errorf("%w: %v", paper.ErrInvalid, err)
@@ -838,10 +901,35 @@ func (e *Engine) Reverse(symbol string) (paper.Account, error) {
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) { return a.ReverseAt(symbol, px, at, f) })
 }
 
-// closedErr is a close or reverse asked while symbol's market is closed: it has no price to fill at, and a
-// market order the other way waits for the next session instead.
-func closedErr(symbol string) error {
-	return fmt.Errorf("%s's market is closed: place a market order the other way, which fills at the next session's first price", symbol)
+// queue is a close of qty of symbol's position (all of it for 0), or a reverse, while its market waits
+// (paper.Price.Waits): a market order the other way for that much, twice the position for a reverse, that
+// waits with the others for the next session's first price.
+func (e *Engine) queue(symbol string, qty float64, reverse bool, px paper.Price, f series.Freshness) (paper.Account, error) {
+	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
+		pos := a.Positions[symbol].Qty
+		if pos == 0 {
+			return nil, fmt.Errorf("%w: there is no position in %s", paper.ErrInvalid, symbol)
+		}
+		o := paper.Order{Symbol: symbol, Side: paper.Buy, Type: paper.Market, Qty: math.Abs(pos), Note: "closed"}
+		if pos > 0 {
+			o.Side = paper.Sell
+		}
+		switch {
+		case reverse:
+			o.Qty, o.Note = 2*math.Abs(pos), "reversed"
+		case qty > 0 && qty < o.Qty:
+			o.Qty = qty
+		}
+		return a.PlaceAt(o, px, at, f)
+	})
+}
+
+// sessionWords is a pre- or post-market session as a sentence says it.
+func sessionWords(st sessions.State) string {
+	if st == sessions.PreMarket {
+		return "pre-market"
+	}
+	return "post-market"
 }
 
 // Reset empties the account with initial in cash (paper.DefaultInitial for 0), keeping its commission.
@@ -875,7 +963,10 @@ func (e *Engine) Stop() {
 	defer e.mu.Unlock()
 	e.stopped = true
 	if e.seen && e.bad == nil {
-		// The bars up to now were seen: the next start checks those after them, not those since the last fill.
+		// The bars up to the last update were seen: the next start checks those after them, not those since
+		// the last fill. Not those up to now: a machine that slept from Saturday to Monday evening saw none of
+		// Monday's.
+		e.upTo = e.seenAt
 		if work := e.acct.Clone(); e.write(work) == nil {
 			e.acct = work
 		}

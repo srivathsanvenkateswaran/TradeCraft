@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 )
 
 // nasdaqPreMarket is Nasdaq's watchlist reply at 07:04 New York on Monday 21 Dec 2026, pre-market: lastSalePrice
@@ -290,5 +291,34 @@ func TestAOneShotQuoteHasTheChange(t *testing.T) {
 	q := GetQuotesOnce(context.Background(), []string{"US:SPY"})["US:SPY"]
 	if !near(q.ChangePct, 8.25/719.14*100) || !near(q.ExtPrice, 731.4459) {
 		t.Errorf("a one-shot SPY is %+v, want +1.15%% and the pre-market trade", q)
+	}
+}
+
+// A paper order's trade outside the 1m bars is Nasdaq's only when Nasdaq's status names the session the tables
+// say the market is in: at 04:00 a "Closed" reply's after-hours print is Friday's, 56 hours old.
+func TestASessionTradeIsOfTheSessionNasdaqNames(t *testing.T) {
+	for _, c := range []struct {
+		status string
+		want   sessions.State
+		price  float64 // 0: none
+	}{
+		{"Pre Market", sessions.PreMarket, 2.20},
+		{"Closed", sessions.PreMarket, 0},
+		{"Closed", sessions.PostMarket, 0}, // the post-market that the figures make of "Closed" isn't Nasdaq's word
+		{"After Hours", sessions.PostMarket, 2.20},
+		{"After Hours", sessions.PreMarket, 0},
+		{"Market Open", sessions.Open, 2.20},
+		{"Pre Market", sessions.Open, 2.20}, // the open's first seconds
+		{"Market Open", sessions.PreMarket, 0},
+		{"", sessions.Open, 0},
+	} {
+		resetState()
+		atNY(t, 2026, 12, 21, 7, 0)
+		withSessionCloses(t, barsOf(map[string][]series.Candle{"US:LOW": {{Time: stamp(2026, 12, 17), Close: 2.10}, {Time: stamp(2026, 12, 18), Close: 2.15}}}, nil))
+		setHandler(nasdaqWatchlist(`{"data":[{"symbol":"LOW","lastSalePrice":"$2.20","netChange":"+0.05","volume":"1","previousClosePrice":2.10,"marketStatus":"` + c.status + `"}]}`))
+		p, err := SessionTrade(context.Background(), "US:LOW", c.want)
+		if c.price == 0 && err == nil || c.price > 0 && (err != nil || !near(p, c.price)) {
+			t.Errorf("status %q in %s: %v, %v; want %v", c.status, c.want, p, err, c.price)
+		}
 	}
 }
