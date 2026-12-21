@@ -135,6 +135,13 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			a.changes++
 			continue
 		}
+		var kids []string
+		for i := range a.Orders {
+			if x := &a.Orders[i]; x.odd == nil && x.Parent == o.ID {
+				kids = append(kids, x.ID)
+			}
+		}
+		a.entryExits(at, sym, o.Side, kids)
 		a.Orders = slices.DeleteFunc(a.Orders, func(x Order) bool { return x.odd == nil && x.ID == o.ID })
 		if o.OCO != "" {
 			a.drop(at, func(x *Order) bool { return x.OCO == o.OCO && known(x) })
@@ -533,6 +540,16 @@ func (a *Account) PlaceAt(o Order, px Price, at int64, f series.Freshness) ([]Ex
 		a.log(at, "%s", placeText(o, children))
 	}
 	if o.Type == Market {
+		if len(children) > 0 && a.Positions[o.Symbol].Qty != 0 && (a.Positions[o.Symbol].Qty > 0) == (o.Side == Buy) {
+			// The position's exits that the order's replace go before its fill, as TradingView logs it.
+			kinds := map[OrderType]bool{}
+			for _, c := range children {
+				kinds[c.Type] = true
+			}
+			a.drop(at, func(x *Order) bool {
+				return x.Symbol == o.Symbol && known(x) && isExit(x) && kinds[x.Type] && a.active(x) && a.closing(x)
+			})
+		}
 		ex := []Execution{a.ordered(a.fill(o.Symbol, o.Side, o.Qty, last, kind, o.Note, o.CID, at, f, false), o.ID)}
 		if len(children) > 0 {
 			a.Orders = append(a.Orders, children...)

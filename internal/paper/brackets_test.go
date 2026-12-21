@@ -2,6 +2,8 @@ package paper
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -235,5 +237,57 @@ func TestASavedHalfCoveredPositionIsCoveredWhenRead(t *testing.T) {
 	a.OnPrice(btc, 45400, 3, live)
 	if q := a.Positions[btc].Qty; q != 0 || len(a.Orders) != 0 {
 		t.Errorf("after the stop: %v held, orders %+v", q, a.Orders)
+	}
+}
+
+// Two bracketed buy limits fill out of the order they were placed in (the review's probe of 2026-12-21): B
+// at 45,000 placed first, C at 45,500 second; the price falls through C, then B. B filled last, so its
+// levels are the position's, for all 2, as TradingView gives the levels of the entry that filled last.
+func TestTheEntryThatFilledLastGivesTheLevels(t *testing.T) {
+	a := Fresh(1_000_000)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(45000), Bracket: Bracket{TakeProfit: f64(46000), StopLoss: f64(44000)}}, 46000, 1)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Limit, Qty: 1, Price: f64(45500), Bracket: Bracket{TakeProfit: f64(47000), StopLoss: f64(44500)}}, 46000, 2)
+	a.OnPrice(btc, 45400, 3, live)
+	a.OnPrice(btc, 44900, 4, live)
+	if q := a.Positions[btc].Qty; q != 2 {
+		t.Fatalf("held %v", q)
+	}
+	tp, sl, ntp, nsl := exitsOf(a, btc)
+	if ntp != 1 || nsl != 1 || tp != 2 || sl != 2 {
+		t.Fatalf("exits TP %v (%d) SL %v (%d): %+v", tp, ntp, sl, nsl, a.Orders)
+	}
+	for _, o := range a.Orders {
+		if want := map[OrderType]float64{Limit: 46000, Stop: 44000}[o.Type]; *o.Price != want {
+			t.Errorf("the %s is at %v, want B's %v", o.Note, *o.Price, want)
+		}
+	}
+}
+
+// The Activity log of a bracketed market buy into a bracketed position is TradingView's order (measured
+// 2026-12-21): the position's old exits cancelled, the fill, then the new exits placed.
+func TestTheLogCancelsTheOldExitsBeforeTheFill(t *testing.T) {
+	a := Fresh(1_000_000)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 1, Bracket: Bracket{TakeProfit: f64(45700), StopLoss: f64(44800)}}, 45000, 1)
+	from := len(a.Activity)
+	mustPlace(t, a, Order{Symbol: btc, Side: Buy, Type: Market, Qty: 0.5, Bracket: Bracket{TakeProfit: f64(46000), StopLoss: f64(44500)}}, 45000, 2)
+	var kinds []string
+	added := slices.Clone(a.Activity[:len(a.Activity)-from]) // the log is newest first
+	slices.Reverse(added)
+	for _, l := range added {
+		switch {
+		case strings.HasSuffix(l.Text, "successfully cancelled"):
+			kinds = append(kinds, "cancelled")
+		case strings.Contains(l.Text, "has been executed"):
+			kinds = append(kinds, "filled")
+		case strings.HasSuffix(l.Text, "successfully placed"):
+			kinds = append(kinds, "placed")
+		}
+	}
+	if want := []string{"cancelled", "cancelled", "filled", "placed", "placed"}; !slices.Equal(kinds, want) {
+		t.Errorf("the log is %q, want %q", kinds, want)
+	}
+	tp, sl, ntp, nsl := exitsOf(a, btc)
+	if ntp != 1 || nsl != 1 || tp != 1.5 || sl != 1.5 {
+		t.Errorf("exits TP %v (%d) SL %v (%d)", tp, ntp, sl, nsl)
 	}
 }

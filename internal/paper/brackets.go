@@ -131,3 +131,35 @@ func (a *Account) SyncAllBrackets() bool {
 	after, err2 := json.Marshal(a.Orders)
 	return err != nil || err2 != nil || string(before) != string(after)
 }
+
+// entryExits makes way for the take profit and stop loss of an entry on side in symbol that fills now, as
+// TradingView does: they become the position's, so the position's working exits of the same kinds are
+// cancelled before the fill (its log says so before the fill's line), and the entry's own, ids, are moved to
+// the end of the orders, where SyncBrackets keeps the newest. Newest is the entry that filled last, not the
+// one placed last. An entry on the side that closes the position replaces nothing: its exits would open.
+func (a *Account) entryExits(at int64, symbol string, side Side, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if pos := a.Positions[symbol].Qty; pos != 0 && (pos > 0) == (side == Buy) {
+		kinds := map[OrderType]bool{}
+		for i := range a.Orders {
+			if o := &a.Orders[i]; slices.Contains(ids, o.ID) {
+				kinds[o.Type] = true
+			}
+		}
+		a.drop(at, func(o *Order) bool {
+			return o.Symbol == symbol && known(o) && isExit(o) && kinds[o.Type] && !slices.Contains(ids, o.ID) &&
+				a.active(o) && a.closing(o)
+		})
+	}
+	var mine, rest []Order
+	for _, o := range a.Orders {
+		if o.odd == nil && slices.Contains(ids, o.ID) {
+			mine = append(mine, o)
+		} else {
+			rest = append(rest, o)
+		}
+	}
+	a.Orders = append(rest, mine...)
+}
