@@ -201,7 +201,7 @@ func TestTheCommittedPageHasItsParts(t *testing.T) {
 	}
 	for _, part := range []string{`id="giowindow"`, `id="load"`, `id="msg"`, `Loading TradeCraft…`, `<svg`,
 		`<script defer src="/app/wasm_exec.js"></script>`, `<script defer src="/app/boot.js"></script>`,
-		`<a href="/">Open the classic version</a>`} {
+		`<a href="/classic">Open the classic version</a>`} {
 		if !bytes.Contains(index, []byte(part)) {
 			t.Errorf("index.html has no %s", part)
 		}

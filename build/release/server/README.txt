@@ -11,7 +11,8 @@ Start it
 
     ./tradecraft-server
 
-and open http://localhost:3777/app on the same computer (/ is the classic version). It keeps its data in
+and open http://localhost:3777/app on the same computer; / goes there too. The classic version, deprecated,
+is at /classic for this release. It keeps its data in
 the user's TradeCraft folder (~/.config/TradeCraft on Linux); TRADECRAFT_ROOT=/some/folder puts it there.
 PORT=4000 or -port 4000 picks another port.
 
@@ -28,7 +29,7 @@ a public address that is the whole internet, so put a firewall or a VPN in front
 pi.local, has to be listed: -host-name pi.local (or TC_HOST_NAME=pi.local).
 
 Only this computer may enter data keys, change custom indicators, pair and revoke browsers and stop the
-server. A browser on this computer that opens http://localhost:3777 is this computer's. One that can't
+server. A browser on this computer that opens http://localhost:3777/app is this computer's. One that can't
 (a remote desktop, a container) can pair with the host code instead: start the server with -host-pairing
 (TC_HOST_PAIRING=1) and it prints the host code under the pairing code. The browser that types it on
 /pair is paired as this computer's own. A host code pairs one browser and lasts 15 minutes; for a new one,

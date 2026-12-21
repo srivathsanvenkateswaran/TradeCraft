@@ -38,6 +38,8 @@ var accessTable = []access{
 	{pattern: "GET /{$}", method: get, path: "/", paired: shared},
 	{pattern: "/", method: get, path: "/js/app.js", paired: shared},
 	{pattern: "GET /app", method: get, path: "/app", paired: shared},
+	{pattern: "GET /classic", method: get, path: "/classic", paired: shared},
+	{pattern: "GET /classic/", method: get, path: "/classic/", paired: shared},
 	{pattern: "GET /app/", method: get, path: "/app/boot.js", paired: shared},
 	{pattern: "GET /custom/", method: get, path: "/custom/none.js", paired: shared},
 	{method: get, path: "/licenses", paired: shared, open: true},

@@ -671,7 +671,7 @@ func TestClassicVersionEntry(t *testing.T) {
 		}
 		if web {
 			press(t, ts.w, "Classic version")
-			if !slices.Equal(opened, []string{"/"}) {
+			if !slices.Equal(opened, []string{"/classic"}) {
 				t.Errorf("it opened %v", opened)
 			}
 			press(t, ts.w, "Main menu")
