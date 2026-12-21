@@ -526,6 +526,11 @@ func (a *Account) InAccount(symbol string, points float64) (float64, bool) {
 	return amount, false
 }
 
+// PointValueOf is what a move of 1 in symbol's price is worth for one unit on a, in the symbol's currency:
+// a futures contract's multiplier (50 for ES, 2 for MNQ), 1 for a symbol that has none. An open position
+// keeps the one it was opened on (TermsFor).
+func (a *Account) PointValueOf(symbol string) float64 { return a.TermsFor(symbol).pointValue() }
+
 // InAccountOr is InAccount's amount, whether or not there was a rate.
 func (a *Account) InAccountOr(symbol string, amount float64) float64 {
 	v, _ := a.InAccount(symbol, amount)

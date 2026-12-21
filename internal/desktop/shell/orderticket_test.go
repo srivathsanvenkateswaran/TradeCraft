@@ -669,3 +669,67 @@ func TestTheExitsKeepTheirLevelsWhenTheUnitChanges(t *testing.T) {
 		levels("after the change to unit " + strconv.Itoa(c.unit))
 	}
 }
+
+// A take profit or a stop loss entered in money on a futures contract counts the contract's multiplier, as
+// TradingView's ticket does: 100 USD on one ES contract, which is worth 50 USD a point, is 2 points from the
+// entry, not 100. Shown back in money after a change of unit, the same exit is 100.00 again.
+func TestMoneyExitsOnFuturesCountThePointValue(t *testing.T) {
+	const es = "CME_MINI:ES1!"
+	ts, ft := ticketShell(t, paper.Limit, 100)
+	ft.acct.Market = paper.TermsOf
+	acct := ts.tradingOf().acct
+	acct.Market = paper.TermsOf
+	ts.setAccount(acct)
+	ts.openTicket(es, paper.Buy, paper.Limit, 5000, "")
+	ts.w.Frame()
+	tk := &ts.tradingOf().ticket
+	tk.price.SetText("5000")
+	tk.qty.SetText("1")
+	tk.tpOn.On, tk.slOn.On = true, true
+	tk.unit.Value = unitMoney
+	tk.tp.SetText("100")
+	tk.sl.SetText("50")
+	o, err := ts.ticketOrder()
+	if err != nil || o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 5002 || o.Bracket.StopLoss == nil || *o.Bracket.StopLoss != 4999 {
+		t.Fatalf("100 and 50 USD on 1 ES from 5000 are %+v, %v, want 5002 and 4999", o.Bracket, err)
+	}
+	// 2 ES contracts: 100 USD is 1 point.
+	tk.qty.SetText("2")
+	if o, _ := ts.ticketOrder(); o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 5001 {
+		t.Errorf("100 USD on 2 ES from 5000 is %v, want 5001", o.Bracket.TakeProfit)
+	}
+	tk.qty.SetText("1")
+	for _, c := range []struct {
+		unit   int
+		tp, sl string
+	}{
+		{unitTicks, "8", "4"}, // ES's tick is 0.25
+		{unitPrice, "5002.00", "4999.00"},
+		{unitMoney, "100.00", "50.00"},
+	} {
+		from := tk.unit.Value
+		tk.unit.Value = c.unit
+		ts.tkConvertExits(from)
+		if tk.tp.Text() != c.tp || tk.sl.Text() != c.sl {
+			t.Errorf("from unit %d to %d the exits read %q and %q, want %q and %q", from, c.unit, tk.tp.Text(), tk.sl.Text(), c.tp, c.sl)
+		}
+	}
+	// The default exits, 75 and 25 ticks, written in money: 18.75 and 6.25 points of 50 USD.
+	tk.tp.SetText("")
+	tk.sl.SetText("")
+	ts.tkExitDefault(true)
+	ts.tkExitDefault(false)
+	if tk.tp.Text() != "937.50" || tk.sl.Text() != "312.50" {
+		t.Errorf("the default exits in money read %q and %q, want 937.50 and 312.50", tk.tp.Text(), tk.sl.Text())
+	}
+	// Micro contracts have their own: 100 USD on one MNQ (2 USD a point) is 50 points.
+	ts.openTicket("CME_MINI:MNQ1!", paper.Buy, paper.Limit, 20000, "")
+	ts.w.Frame()
+	tk.price.SetText("20000")
+	tk.qty.SetText("1")
+	tk.tpOn.On, tk.unit.Value = true, unitMoney
+	tk.tp.SetText("100")
+	if o, _ := ts.ticketOrder(); o.Bracket.TakeProfit == nil || *o.Bracket.TakeProfit != 20050 {
+		t.Errorf("100 USD on 1 MNQ from 20000 is %v, want 20050", o.Bracket.TakeProfit)
+	}
+}

@@ -411,3 +411,19 @@ func TestAnOldPositionsWorkingOrderIsCancelledWhenReached(t *testing.T) {
 		t.Errorf("the new short: %+v", p)
 	}
 }
+
+// PointValueOf is the multiplier the money of a position in a symbol is counted at: ES's 50, MNQ's 2, a
+// share's 1; an open position keeps the one it was opened on.
+func TestPointValueOf(t *testing.T) {
+	a := Fresh(100000)
+	a.Market = TermsOf
+	for sym, want := range map[string]float64{"CME_MINI:ES1!": 50, "CME_MINI:MNQ1!": 2, "NYMEX:CL1!": 1000, "COMEX:GC1!": 100, "COMEX:SI1!": 5000, "NASDAQ:AAPL": 1, "BINANCE:BTCUSDT": 1} {
+		if got := a.PointValueOf(sym); got != want {
+			t.Errorf("%s: %v, want %v", sym, got, want)
+		}
+	}
+	a.Positions["CME:ES1!"] = Position{Qty: 1, Avg: 5000} // opened before point values: counted at 1
+	if got := a.PointValueOf("CME:ES1!"); got != 1 {
+		t.Errorf("an ES position opened at a point value of 1 is counted at %v", got)
+	}
+}
