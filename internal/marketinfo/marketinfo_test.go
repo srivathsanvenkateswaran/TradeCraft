@@ -67,10 +67,10 @@ func fakeNetwork(w http.ResponseWriter, r *http.Request) {
 		switch q.Get("q") {
 		case "aapl|stocks":
 			send(`{"data":{"rows":[
-			 {"title":"Apple up","created":"Dec 6, 2026","ago":"5 hours ago","publisher":"Barchart","url":"/articles/apple-up","description":"S&P"},
-			 {"title":"Apple elsewhere","created":"nonsense","publisher":"Reuters","url":"https://reuters.com/x"}]}}`)
+			 {"title":"Apple up","created":"Dec 6, 2026","ago":"5 hours ago","publisher":"Barchart","url":"/articles/apple-up","description":"S&P","related_symbols":["nvda|stocks","aapl|stocks"]},
+			 {"title":"Apple elsewhere","created":"nonsense","publisher":"Reuters","url":"https://reuters.com/x","related_symbols":["aapl|stocks"]}]}}`)
 		case "spy|etf":
-			send(`{"data":{"rows":[{"title":"SPY flat","created":"Dec 5, 2026","url":"/articles/spy"}]}}`)
+			send(`{"data":{"rows":[{"title":"SPY flat","created":"Dec 5, 2026","url":"/articles/spy","related_symbols":["spy|etf"]}]}}`)
 		default:
 			send(`{"data":{"rows":[]}}`)
 		}
