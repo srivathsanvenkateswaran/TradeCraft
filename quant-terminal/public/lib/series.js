@@ -50,6 +50,9 @@ export function dayFolder(tf) {
   let seeded = false, bucket = 0, prior = null, cur = null;
   const merge = (a, b) => (a ? { ...a, high: Math.max(a.high, b.high), low: Math.min(a.low, b.low), close: b.close, volume: (a.volume || 0) + (b.volume || 0) } : { ...b });
   return {
+    get seeded() {
+      return seeded;
+    },
     seed(days) {
       if (!days?.length) return;
       cur = days.at(-1);
@@ -68,6 +71,23 @@ export function dayFolder(tf) {
       cur = d;
       return { ...merge(prior, d), time: bucket };
     },
+  };
+}
+
+// A function that asks load() for the days of folder (dayFolder) while it has none: when called, unless a request
+// is under way or one went out less than `every` ms ago. A failed request leaves the folder as it was, and the next
+// call, on the stream's next day, asks again.
+export function seeder(folder, load, every = 5000, now = () => Date.now()) {
+  let pending = false,
+    at = -Infinity;
+  return () => {
+    if (folder.seeded || pending || now() - at < every) return;
+    pending = true;
+    at = now();
+    return Promise.resolve()
+      .then(load)
+      .then((days) => folder.seed(days), () => {})
+      .finally(() => (pending = false));
   };
 }
 

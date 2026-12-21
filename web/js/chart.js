@@ -4,6 +4,7 @@ import { BY_ID, barDays, compute } from "../lib/indicators.js";
 import {
   barEnd,
   dayFolder,
+  seeder,
   mapToChart,
   parseTf,
   isIntraday,
@@ -1064,17 +1065,19 @@ export class ChartPane {
     const ws = new WebSocket(`${hosts[hostIdx]}${sym}@kline_${interval}`);
     this.ws = ws;
     const folder = this.folder;
+    // The days of the forming bar, which the stream's days are folded with: asked for when the socket opens, and
+    // again on the stream's next days while they haven't come.
+    const seed = folder && seeder(folder, () => api.candles(this.cfg.symbol, "1D", parseTf(this.cfg.tf).n + 1).then((r) => (this.ws === ws ? r.candles : null)));
     ws.onopen = () => {
       opened = true;
       this.app.setStatus("ok");
-      // The days of the forming bar, which the stream's days are folded with.
-      if (folder) api.candles(this.cfg.symbol, "1D", parseTf(this.cfg.tf).n + 1).then((r) => folder.seed(r.candles), () => {});
+      if (seed) seed();
     };
     ws.onmessage = (m) => {
       const k = JSON.parse(m.data).k;
       if (!k) return;
       let bar = { time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
-      if (folder && !(bar = folder.fold(bar))) return;
+      if (folder && !(bar = folder.fold(bar))) return void seed();
       this.merge([bar]);
     };
     ws.onclose = () => {
