@@ -38,6 +38,8 @@ func Search(ctx context.Context, q string) []SearchResult {
 	if query == "" {
 		return results
 	}
+	indexFirst, indexMore := searchIndices(query)
+	results = append(results, indexFirst...)
 	for _, f := range imports.ListImports() {
 		if f.Error == "" && (strings.Contains(f.Name, csvPrefix.ReplaceAllString(query, "")) || query == "CSV") {
 			results = append(results, SearchResult{f.Symbol, "Your file, " + commas(f.Bars) + " " + f.Tf + " bars", "your data", "CSV"})
@@ -182,14 +184,29 @@ func Search(ctx context.Context, q string) []SearchResult {
 			}
 		}
 		wg.Wait()
+		// The listings whose ticker is the query first, as TradingView lists NSE:RELIANCE before Reliance,
+		// Inc.'s RS: in the chain's order, then the indices the query starts, then the rest.
+		var listed []SearchResult
 		for _, f := range found {
-			results = append(results, f...)
+			listed = append(listed, f...)
 		}
+		sort.SliceStable(listed, func(i, j int) bool {
+			return tickerIs(listed[i], query) && !tickerIs(listed[j], query)
+		})
+		n := 0
+		for n < len(listed) && tickerIs(listed[n], query) {
+			n++
+		}
+		results = append(results, listed[:n]...)
+		results = append(results, indexMore...)
+		indexMore = nil
+		results = append(results, listed[n:]...)
 		// Then what the providers of the user's keys list.
 		for _, c := range Catalogues() {
 			results = append(results, c.search(ctx, query)...)
 		}
 	}
+	results = append(results, indexMore...) // offline: after the rest
 	seen := map[string]bool{}
 	out := results[:0]
 	for _, r := range results {
@@ -199,6 +216,12 @@ func Search(ctx context.Context, q string) []SearchResult {
 		}
 	}
 	return out[:min(30, len(out))]
+}
+
+// tickerIs is whether r's ticker is query (in capitals): NSE:RELIANCE's is RELIANCE.
+func tickerIs(r SearchResult, query string) bool {
+	_, t, _ := strings.Cut(r.Symbol, ":")
+	return t == query
 }
 
 // lookups are the symbol searches of the catalogue's chain, by provider id.
@@ -230,6 +253,11 @@ func nasdaqLookup(ctx context.Context, q string) []SearchResult {
 		if typ == "" {
 			typ = "stock"
 		}
+		// Nasdaq lists some of the indices TradeCraft knows by TradingView's symbol: US:NDX is NASDAQ:NDX.
+		if x := worldIndexBy[r.Symbol]; x != nil && strings.EqualFold(typ, "index") {
+			out = append(out, SearchResult{x.id, x.name, "index", x.exchange})
+			continue
+		}
 		ex := r.Exchange
 		if ex == "" {
 			ex = "US"
@@ -256,6 +284,21 @@ func yahooLookup(ctx context.Context, q string) []SearchResult {
 	var out []SearchResult
 	for _, r := range j.Quotes {
 		if r.Symbol == "" || upperOnly.MatchString(r.Symbol) || r.QuoteType == "CRYPTOCURRENCY" {
+			continue
+		}
+		// An index TradeCraft knows by TradingView's name is that symbol (^GSPC is SP:SPX), and a share of India's
+		// exchanges is NSE:X or BSE:X, named in full, as TradingView lists them.
+		if x := worldIndexBy["YAHOO:"+r.Symbol]; x != nil {
+			out = append(out, SearchResult{x.id, x.name, "index", x.exchange})
+			continue
+		}
+		if id := indiaID(Symbol{ID: "YAHOO:" + r.Symbol, Exchange: "YAHOO", Ticker: r.Symbol}); id != "YAHOO:"+r.Symbol && r.QuoteType == "EQUITY" {
+			name := r.Longname
+			if name == "" {
+				name = r.Shortname
+			}
+			ex, _, _ := strings.Cut(id, ":")
+			out = append(out, SearchResult{id, name, "stock", ex})
 			continue
 		}
 		name := r.Shortname

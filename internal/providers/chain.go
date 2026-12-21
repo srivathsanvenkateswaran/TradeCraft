@@ -94,6 +94,8 @@ func classOf(s Symbol) AssetClass {
 		return CMEFutures
 	case s.Exchange == "US":
 		return USStock
+	case worldIndexOf(s.ID) != nil && !isIndiaIndexID(s.ID): // SP:SPX, XETR:DAX (India's go with its shares)
+		return USIndex
 	case isIndia(s):
 		return INStock
 	}
