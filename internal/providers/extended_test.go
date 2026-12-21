@@ -175,3 +175,52 @@ func TestExtendedHoursKeepAlpacasPrePost(t *testing.T) {
 		t.Fatalf("without extended hours %d bars are outside the session", outside(ch))
 	}
 }
+
+// With extended hours, AAPL's 2h bar of 08:00 New York (13:00 UTC on Monday 14 Dec 2026) ends at 10:00: it is
+// made of Yahoo's 30m bars, and holds no price of 10:00 to 10:30, which Yahoo's hour of 09:30 has. Each fake bar
+// closes at its own end, in minutes of the UTC day.
+func TestExtendedTwoHoursAreMadeOfHalfHours(t *testing.T) {
+	resetState()
+	writeFeeds(t, nil)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		var stamps []int64
+		var ends []int64
+		switch r.URL.Query().Get("interval") {
+		case "30m":
+			for at := extDay + 9*3600; at < extDay+25*3600; at += 1800 {
+				stamps, ends = append(stamps, at), append(ends, at+1800)
+			}
+		default: // Yahoo's hours: on the hour, the half hour from 09:00 to 09:30 New York, then at :30
+			for _, h := range []float64{9, 10, 11, 12, 13, 14, 14.5, 15.5, 16.5, 17.5, 18.5, 19.5, 20.5, 21, 22, 23, 24} {
+				at := extDay + int64(h*3600)
+				end := at + 3600
+				if h == 14 || h == 20.5 {
+					end = at + 1800
+				}
+				stamps, ends = append(stamps, at), append(ends, end)
+			}
+		}
+		px := make([]float64, len(stamps))
+		for i := range px {
+			px[i] = float64((ends[i] - extDay) / 60)
+		}
+		quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+		res := map[string]any{"meta": map[string]any{"gmtoffset": -18000, "exchangeTimezoneName": "America/New_York",
+			"currentTradingPeriod": map[string]any{"regular": map[string]any{"start": extDay + 14*3600 + 1800}}},
+			"timestamp": stamps, "indicators": map[string]any{"quote": []any{quote}}}
+		return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+	})
+	ch, err := LoadCandles(series.WithExtended(context.Background()), "US:AAPL", "2h", 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range ch.Candles {
+		if b.Time == extDay+13*3600 {
+			if b.Close != 15*60 || b.High != 15*60 {
+				t.Fatalf("the 2h bar of 08:00 New York closes at %v, high %v: want the price of 10:00 (minute 900)", b.Close, b.High)
+			}
+			return
+		}
+	}
+	t.Fatalf("no 2h bar at 13:00 UTC among %v", ch.Candles)
+}

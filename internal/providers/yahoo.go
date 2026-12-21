@@ -125,7 +125,7 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 	if !YahooAvailable() {
 		return nil, errors.New("Yahoo is rate limiting this connection (retrying in a few minutes)")
 	}
-	base := series.NativeBase(tf, yahooOrder)
+	base := yahooBase(ctx, tf, limit, end)
 	if base == "" {
 		return nil, errors.New("Yahoo can't build a " + tf + " chart")
 	}
@@ -170,6 +170,25 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 		ranOut(ctx)
 	}
 	return finishFor(ctx, out, base, tf, limit), nil
+}
+
+// yahooBase is the native interval Yahoo's bars of tf are made of. With extended hours on, Yahoo's hours open
+// at 04:00, ..., 08:00, 09:00 (half an hour long), 09:30, 10:30 New York, so a bar of 2h or more counted from
+// 04:00 (gridFor) would hold the 09:30 hour's prices in the bar before 10:00: such bars are made of Yahoo's 30m
+// bars, which split at 09:30 and 16:00, as far back as Yahoo keeps them (60 days). A page before a time that
+// reaches further back is made of hours, as it was.
+func yahooBase(ctx context.Context, tf string, limit int, end int64) string {
+	base := series.NativeBase(tf, yahooOrder)
+	if base != "1h" || !extended(ctx) || series.MustParseTf(tf).Seconds%1800 != 0 {
+		return base
+	}
+	if end > 0 {
+		want := limit*ratioFor(tf, "30m") + ratioFor(tf, "30m")
+		if end-int64(spanDays("30m", want))*86400 < time.Now().Unix()-yahooDepth["30m"]+3600 {
+			return base
+		}
+	}
+	return "30m"
 }
 
 // yahooBefore is yahooCandles' bars of the native interval base before end, in windows from period1 to
