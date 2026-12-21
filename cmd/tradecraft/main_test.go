@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,8 @@ func launch(t *testing.T, cmd *exec.Cmd) (port string, rest <-chan string) {
 	defer hung.Stop()
 	for sc := bufio.NewScanner(out); sc.Scan(); {
 		if m := openLine.FindStringSubmatch(sc.Text()); m != nil {
-			if m[2] != pagePath() {
+			// -dev reads the page from its checkout's dist, which the test's checkout hasn't built.
+			if !slices.Contains(cmd.Args, "-dev") && m[2] != pagePath() {
 				t.Errorf("the server printed %q, and the page's program is built: %v", sc.Text(), pagePath() != "")
 			}
 			lines := make(chan string, 100) // more than it prints
