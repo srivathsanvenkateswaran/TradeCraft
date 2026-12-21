@@ -50,7 +50,7 @@ func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)`)
+var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)/app\n`)
 
 // start runs the server on dir and returns once it has printed its address.
 func start(t *testing.T, dir string) (cmd *exec.Cmd, port string) {
@@ -201,7 +201,7 @@ func TestSecondInterruptEndsAStop(t *testing.T) {
 func TestOpenShowsTheRunningServer(t *testing.T) {
 	dir := t.TempDir()
 	port, rest := launch(t, command(t, dir, "-open"))
-	browser := "browser: http://localhost:" + port
+	browser := "browser: http://localhost:" + port + "/app"
 	opened := ""
 	for opened == "" {
 		select {
@@ -326,7 +326,8 @@ func TestDevNextToTheDataFolder(t *testing.T) {
 	}
 	cmd.Env = append(cmd.Env, "TRADECRAFT_ROOT=")
 	port, _ := launch(t, cmd)
-	res, err := http.Get("http://127.0.0.1:" + port + "/")
+	// The classic page, which / no longer is.
+	res, err := http.Get("http://127.0.0.1:" + port + "/classic")
 	if err != nil {
 		t.Fatal(err)
 	}

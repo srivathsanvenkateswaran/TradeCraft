@@ -109,10 +109,10 @@ func TestOpenURL(t *testing.T) {
 	})
 	js.Global().Set("open", fake)
 	t.Cleanup(func() { js.Global().Set("open", was) })
-	openURL("/")
+	openURL("/classic")
 	openURL("https://example.com/")
 	here := js.Global().Get("location").Get("assigned")
-	if here.Length() != 1 || here.Index(0).String() != "/" || !slices.Equal(tabs, []string{"https://example.com/ _blank noopener,noreferrer"}) {
+	if here.Length() != 1 || here.Index(0).String() != "/classic" || !slices.Equal(tabs, []string{"https://example.com/ _blank noopener,noreferrer"}) {
 		t.Errorf("%d in this tab, and the tabs %q", here.Length(), tabs)
 	}
 }

@@ -138,7 +138,7 @@ func run() error {
 			}
 		case *open && held.Known:
 			if ok, _ := instance.Serves(context.Background(), held.Info.URL, home.DataDir, 2*time.Second); ok {
-				openBrowser(held.Info.PageURL())
+				openBrowser(held.Info.AppURL())
 			}
 		}
 		return err
@@ -208,12 +208,12 @@ func run() error {
 	}
 
 	url = info.PageURL()
-	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", version.Short(), url, store.DataDir)
+	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", version.Short(), info.AppURL(), store.DataDir)
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
 		for _, a := range server.LANAddresses() {
 			if strings.Contains(a, ".") && a != "127.0.0.1" {
-				lan = append(lan, fmt.Sprintf("http://%s:%d", a, p))
+				lan = append(lan, fmt.Sprintf("http://%s:%d/app", a, p))
 			}
 		}
 		fmt.Printf("  Also on your network: %s\n", strings.Join(lan, "  "))
@@ -230,7 +230,7 @@ func run() error {
 	}
 	fmt.Println()
 	if *open {
-		openBrowser(url)
+		openBrowser(info.AppURL())
 	}
 
 	failed := make(chan error, 1)

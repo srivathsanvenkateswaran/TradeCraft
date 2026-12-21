@@ -563,6 +563,16 @@ var mime = map[string]string{
 	".woff2": "font/woff2",
 }
 
+// redirect sends the browser to to with r's query, by a 302: a later version may put something else at the old
+// address, so the browser mustn't keep the answer.
+func redirect(w http.ResponseWriter, r *http.Request, to string) {
+	if r.URL.RawQuery != "" {
+		to += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
 func serveFile(w http.ResponseWriter, fsys fs.FS, rel string) {
 	rel = path.Clean("/" + rel)[1:]
 	if rel == "" || !fs.ValidPath(rel) {
@@ -596,9 +606,24 @@ func serveFile(w http.ResponseWriter, fsys fs.FS, rel string) {
 // ---------- core routes ----------
 
 func (s *Server) routesCore() {
-	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, s.cfg.Web, "index.html") })
-	if s.cfg.App != nil {
-		// The new version, while it is incomplete. / stays today's.
+	// The classic page, deprecated: what /app doesn't do yet stays in reach here for this release. Its
+	// scripts and styles stay at /css/, /js/, /lib/ and /vendor/, which its relative addresses name, so
+	// /classic/ goes to /classic.
+	classic := func(w http.ResponseWriter, r *http.Request) { serveFile(w, s.cfg.Web, "index.html") }
+	s.mux.HandleFunc("GET /classic", classic)
+	s.mux.HandleFunc("GET /classic/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/classic/" {
+			sendText(w, 404, "Not found")
+			return
+		}
+		redirect(w, r, "/classic")
+	})
+	if s.cfg.App == nil {
+		// A server without the page (some tests) keeps the classic one at /.
+		s.mux.HandleFunc("GET /{$}", classic)
+	} else {
+		// The page at /app is what a browser gets: / goes there with its query, so /?symbol=AAPL still opens AAPL.
+		s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/app") })
 		app := webapp.Handler(s.cfg.App)
 		s.mux.Handle("GET /app", app)
 		s.mux.Handle("GET /app/", app)
@@ -611,7 +636,16 @@ func (s *Server) routesCore() {
 			sendJSON(w, 404, map[string]string{"error": "Unknown endpoint"})
 			return
 		}
-		serveFile(w, s.cfg.Web, strings.TrimPrefix(r.URL.Path, "/"))
+		rel := strings.TrimPrefix(r.URL.Path, "/")
+		// TradingView's addresses with this server's host, /chart/<id>/ or /screener/, are the page's under
+		// /app. A file of the classic page's comes first.
+		if s.cfg.App != nil && webapp.IsPage("/app"+r.URL.Path) {
+			if _, err := fs.Stat(s.cfg.Web, path.Clean("/" + rel)[1:]); err != nil {
+				redirect(w, r, "/app"+r.URL.Path)
+				return
+			}
+		}
+		serveFile(w, s.cfg.Web, rel)
 	})
 
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

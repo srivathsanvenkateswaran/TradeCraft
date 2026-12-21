@@ -83,12 +83,15 @@ func newRunning(held *instance.Held, headless bool, openURL func(string)) *runni
 	r.open = kit.Button{Kind: kit.Primary, Size: kit.Compact, Label: "Open in browser"}
 	r.quit = kit.Button{Kind: kit.Plain, Size: kit.Compact, Label: "Quit"}
 	if headless {
-		r.text, r.url = runningText, held.Info.PageURL()
+		r.text, r.url = runningText, held.Info.AppURL()
 	} else {
 		// A process that hasn't said where it is or didn't answer, or a TradeCraft from before the lock:
 		// Held's own words, which name the URL when there is one.
 		r.text = sentence(held.Error())
-		if held.Known {
+		switch {
+		case held.Known && held.Locked:
+			r.url = held.Info.AppURL()
+		case held.Known: // a TradeCraft from before the lock may have no /app
 			r.url = held.Info.PageURL()
 		}
 	}

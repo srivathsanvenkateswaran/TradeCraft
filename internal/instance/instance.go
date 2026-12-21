@@ -41,6 +41,10 @@ func (i Info) PageURL() string {
 	return i.URL
 }
 
+// AppURL is the address a person opens: the page at /app on PageURL. URL and PageURL stay the server's base,
+// which programs add /api/... to.
+func (i Info) AppURL() string { return i.PageURL() + "/app" }
+
 // Path is the running-app file in dataDir.
 func Path(dataDir string) string { return filepath.Join(dataDir, File) }
 
