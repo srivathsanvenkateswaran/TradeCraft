@@ -220,6 +220,12 @@ func TermsOf(symbol string) Terms {
 		}
 		return usd(StockLeverage) // a US listing
 	}
+	if strings.HasSuffix(ticker, "!") || strings.HasSuffix(ticker, "=F") {
+		// A futures contract on an exchange the table doesn't cover (CBOE:VX1!, EUREX:FDAX1!): its multiplier and
+		// currency are unknown, so it isn't traded and the tester says it counts 1 a point, rather than counting
+		// it as a share in silence.
+		return Terms{Currency: Unknown, Leverage: FuturesLeverage, PointValue: UnknownPointValue}
+	}
 	return Terms{Currency: Unknown, Leverage: 1}
 }
 

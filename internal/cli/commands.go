@@ -706,6 +706,7 @@ type statsView struct {
 	ExposurePct     *float64 `json:"exposurePct"`
 	FeesAndSlippage string   `json:"feesAndSlippage"`
 	Fills           string   `json:"fills"`
+	Unfilled        int      `json:"unfilled,omitempty"`
 }
 
 type quantView struct {
@@ -774,6 +775,9 @@ func runBacktest(e *env, a args) error {
 	}
 	if st.Fills != "" {
 		t.row("Fills", st.Fills)
+	}
+	if u := backtest.UnfilledNote(st.Unfilled, st.TotalTrades > 0 || s.OpenTrade != nil, backtest.PointValueOf(s.Symbol)); u != "" {
+		t.row("Unfilled", u)
 	}
 	t.flush()
 	if len(s.QuantChecks) > 0 && string(s.QuantChecks) != "null" {

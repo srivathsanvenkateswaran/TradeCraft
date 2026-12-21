@@ -133,9 +133,11 @@ jobs:
 
   # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the menu bar,
   # the scroll phases and the window's view. The repository is public, so a macOS runner costs nothing.
+  # The job takes about two minutes, but the time limit counts the wait for a runner too, and the free plan
+  # runs few macOS jobs at once: with several pull requests open, 20 minutes cancelled it before it began.
   macos:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

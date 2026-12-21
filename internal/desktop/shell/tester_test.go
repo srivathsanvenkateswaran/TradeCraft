@@ -725,7 +725,7 @@ func TestExportTradesIsTodaysCSV(t *testing.T) {
 	if name != "BTCUSDT-1h-trades.csv" {
 		t.Errorf("the file is %q, want BTCUSDT-1h-trades.csv", name)
 	}
-	if want := backtest.TradesCSV(listedTrades(ts.testerRun().Result)); string(data) != want || !strings.HasSuffix(want, ",Open") || !strings.HasPrefix(want, "side,entry_time,") {
+	if want := backtest.TradesCSV(listedTrades(ts.testerRun().Result)); string(data) != want || !strings.HasSuffix(want, ",Open,1") || !strings.HasPrefix(want, "side,entry_time,") {
 		t.Errorf("the file has\n%s\nwant\n%s", data, want)
 	}
 	ts.w.Frame()
@@ -822,5 +822,38 @@ func TestTheTesterSaysItRecalculates(t *testing.T) {
 	}
 	if _, ok := ts.w.Find(testerRecalculating); ok {
 		t.Error("the cue is on screen after the run")
+	}
+}
+
+// A futures trade's value in the list of trades is its contracts' notional, price × point value, as
+// TradingView's Size column: one ES at 5,000 is 250,000 USD.
+func TestATradesValueCountsThePointValue(t *testing.T) {
+	tr := backtest.Trade{Side: "long", EntryTime: 86400, ExitTime: 2 * 86400, EntryPrice: 5000, ExitPrice: 5010, Qty: 1,
+		PnL: 500, PnLPct: 0.2, Bars: 1, EntryReason: "Long", ExitReason: "Exit long", PointValue: 50}
+	l := tradeRow(tr, 1, false, "1D", true)
+	if l.Cells[4] != "1" || l.Cells[5] != "+500.00" || l.Value != "250,000.00" {
+		t.Errorf("the row is %q with %q", l.Cells, l.Value)
+	}
+	if l.Orders[0].Size != "250,500.00" || l.Orders[1].Size != "250,000.00" {
+		t.Errorf("the orders are %+v", l.Orders)
+	}
+}
+
+// A futures run whose order size never came to one contract says so where the report would be.
+func TestNoTradesSaysTheSizeWasUnderOneContract(t *testing.T) {
+	s := &Shell{}
+	run := statsFixture()
+	run.Result.Trades, run.Result.Open = nil, nil
+	s.testerRows(run)
+	if s.tester.empty != tlNoTradesMore {
+		t.Errorf("a run without trades says %q", s.tester.empty)
+	}
+	run = statsFixture()
+	run.Result.Trades, run.Result.Open = nil, nil
+	run.Result.Stats.Unfilled = 49 // a condition true on 49 bars: the note doesn't call them 49 trades
+	run.Symbol = "CME_MINI:ES1!"
+	s.testerRows(run)
+	if want := "No entry was filled: one contract (its price × 50) is worth more than the order size. Raise the initial capital or the order size."; s.tester.empty != want {
+		t.Errorf("a run of unfilled entries says %q, want %q", s.tester.empty, want)
 	}
 }

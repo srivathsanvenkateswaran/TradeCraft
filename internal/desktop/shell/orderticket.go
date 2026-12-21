@@ -1355,6 +1355,8 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	// Units, with the margin they take.
 	beside := ""
 	switch cur := cost.Currency; {
+	case cost.PointValue == paper.UnknownPointValue:
+		beside = "point value unknown: not traded"
 	case !cost.OK && cur == paper.Unknown:
 		beside = "no rate for its currency"
 	case !cost.OK: // the rate's line under the box says the ticket waits for it
@@ -1389,6 +1391,8 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	var rows []boxRow
 	code := pmCurrencyOf(&a)
 	switch {
+	case tk.replay && cost.PointValue == paper.UnknownPointValue:
+		rows = []boxRow{{labelValue, "—", ""}, {labelFee, "—", ""}}
 	case tk.replay:
 		rows = []boxRow{{labelValue, amount(cost.Value), ""}, {labelFee, amount(cost.Fee), ""}}
 	case !cost.OK:
