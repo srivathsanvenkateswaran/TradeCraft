@@ -105,6 +105,8 @@ func TestNseHoursAreNotLate(t *testing.T) {
 	for _, h := range []string{"03:45", "04:45", "05:45", "06:45", "07:45", "08:45", "09:45"} {
 		hourly = append(hourly, series.Candle{Time: utc("2026-12-18T" + h), Open: 1, High: 1, Low: 1, Close: 1})
 	}
+	// Yahoo's hour of 13:15 Mumbai on the Muhurat day of 2025, whose session opens at 13:45.
+	hourly = append([]series.Candle{{Time: utc("2025-10-21T07:45"), Open: 1, High: 1, Low: 1, Close: 1}}, hourly...)
 	for _, tf := range []string{"2h", "3h", "4h"} {
 		if late := series.LateAt(hourly, series.MustParseTf("1h"), series.MustParseTf(tf), gridFor("NSE:RELIANCE", tf, false)); late != 0 {
 			t.Errorf("%s: late %d, want 0", tf, late)

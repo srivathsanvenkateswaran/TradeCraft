@@ -237,6 +237,15 @@ func LateAt(bars []Candle, base, tf TF, g Grid) int64 {
 		}
 	}
 	for _, b := range bars {
+		if a != nil {
+			// A bar whose start and last moment count from different opens, or that opens before its day's, is
+			// a day's odd one (Yahoo's 13:15 Mumbai hour on NSE's Muhurat day of 2025, whose session ran from
+			// 13:45 to 14:45): it says nothing of the grid the other days' bars are on.
+			open, ok := a(b.Time)
+			if end, eok := a(b.Time + base.Seconds - 1); ok && (!eok || end != open || b.Time < open) {
+				continue
+			}
+		}
 		// The last moment of the bar is in the next bucket when the bar goes past the end of its own.
 		if next := BucketStartAt(b.Time+base.Seconds-1, tf, a); next > BucketStartAt(b.Time, tf, a) {
 			late = max(late, b.Time+base.Seconds-next)
