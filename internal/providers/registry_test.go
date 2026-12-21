@@ -67,7 +67,7 @@ func TestChainForFollowsRankAndKeys(t *testing.T) {
 		{CryptoPerp, Bars, "1D", []string{"binance-futures", "bybit", "blofin"}},
 		{USStock, Bars, "1D", []string{"nasdaq", "yahoo"}},
 		{USStock, Bars, "5m", []string{"yahoo", "nasdaq"}},
-		{Forex, Bars, "1D", []string{"yahoo", "binance", "coinbase", "kraken"}},
+		{Forex, Bars, "1D", []string{"deriv", "yahoo", "binance", "coinbase", "kraken"}},
 		{CMEFutures, Bars, "1D", []string{"yahoo"}},
 		{Synthetic, Bars, "1D", []string{"deriv"}},
 		{CSV, Bars, "1D", []string{"csv"}},

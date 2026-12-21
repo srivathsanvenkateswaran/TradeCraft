@@ -480,7 +480,26 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	chain := barsChain(barsAsk{ctx: ctx, s: s, class: class, tf: tf, limit: limit, end: end})
 	if end > 0 {
 		chain = historyChain(chain)
+		derivBefore := false // the end is before Deriv's year and Deriv was left out
+		if class == Forex && s.Exchange == "FX" && derivForex[t] {
+			if fxSessionHours(series.MustParseTf(tf)) {
+				// Older New York sessions (days, weeks, months, 2h, 4h) of a pair Deriv serves end at Deriv's
+				// first, or OANDA's with a token: Yahoo's forex days close where they open, and its hours are on
+				// UTC's grid, not 17:00 New York's (declare_deriv.go).
+				chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "yahoo" })
+			}
+			if end <= derivYearStart() {
+				// Deriv has nothing before its year: asking it would say "no data" and name it as not answering.
+				n := len(chain)
+				chain = slices.DeleteFunc(chain, func(l link) bool { return l.source == "deriv" })
+				derivBefore = len(chain) < n
+			}
+		}
 		if len(chain) == 0 {
+			if derivBefore {
+				// The pair's first bar is Deriv's: an end before it has no bars.
+				return series.Chart{Symbol: s.ID, Tf: tf, Provider: "Deriv", Candles: []series.Candle{}, Notes: notes, Reached: true}, nil
+			}
 			return series.Chart{}, ErrNoHistory
 		}
 	}
@@ -490,12 +509,21 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	// symbol's own sources after it says nothing of the symbol's start either: Alpaca's 2016 and OANDA's 2005
 	// are theirs, and Yahoo after them goes further back.
 	last := len(chain) - 1
+	// failed: a source before the last failed (not "no history"). Asked for bars before a time, the last
+	// source's start is then not the symbol's: OANDA's 2005 is further back than Deriv's year.
+	failed := false
 	for i := range chain {
 		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
 			depth.ranOut, depth.late, depth.short, depth.limited = false, 0, false, false
 			bars, err := fn()
 			if forget {
+				depth.ranOut = false
+			}
+			if end > 0 && i < last && err != nil && !errors.Is(err, ErrNoHistory) {
+				failed = true
+			}
+			if end > 0 && i == last && failed {
 				depth.ranOut = false
 			}
 			return bars, err
@@ -507,10 +535,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		// is told with Reached rather than an error it would ask again after. An empty answer from a source
 		// before it goes on to the next.
 		emptyOK = func(i int) bool {
-			if i == last {
+			if i == last && !failed {
 				depth.ranOut = true
 			}
-			return i == last
+			return i == last && !failed
 		}
 	}
 	res, err := tryChain(chain, emptyOK)
@@ -577,6 +605,12 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
 	}
+	if class == Forex && s.Exchange == "FX" && !isMetal && res.served.source == "yahoo" && !series.IsIntraday(tf) {
+		notes = append(notes, yahooForexDaysNote)
+	}
+	if class == Forex && res.served.source == "deriv" && series.MustParseTf(tf).Unit == "W" {
+		notes = append(notes, derivWeekNote)
+	}
 	if class == INStock && res.served.source == "yahoo" {
 		for _, p := range loginProviders() {
 			if st := KeyStateOf(p); st.State == StateExpired {
@@ -598,6 +632,15 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached, Late: depth.late, Short: depth.short, Limited: depth.limited,
 		Freshness: linkFreshness(res.served, s, class, tf)}, nil
 }
+
+// yahooForexDaysNote is on a forex pair's daily, weekly or monthly chart from Yahoo (a pair Deriv doesn't
+// serve, or Deriv refusing): Yahoo's forex days open where they close and their highs and lows aren't the
+// day's (declare_deriv.go).
+const yahooForexDaysNote = "Yahoo's forex days aren't the day's real prices: each opens where it closes, and its high and low aren't the day's."
+
+// derivWeekNote is on a forex pair's weekly chart from Deriv, whose week opens at 00:00 UTC on Monday, two
+// hours after tradingview.com's (22:00 on Sunday, 21:00 in New York's summer).
+const derivWeekNote = "Deriv's forex week opens at 00:00 UTC on Monday, two hours after the market's Sunday opening, so each week's open can differ from TradingView's by a few pips."
 
 // historyChain is the sources of chain that are asked for bars before a time: those that take an end time,
 // and of them the symbol's own, never a stand-in for another instrument, whose bars would join the chart's
