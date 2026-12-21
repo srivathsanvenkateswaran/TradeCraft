@@ -26,7 +26,10 @@ const (
 	BelowRight                  // under its anchor, their right edges in line; above it when there is no room below
 	RightOf                     // to the right of its anchor, their tops in line; to its left when there is no room
 	Above                       // over its anchor, their left edges in line; below it when there is no room above
-	Centered                    // in the middle of the window: a dialog
+	// AboveStart is Above with the tooltip's left edge in line with the anchor's, not centred on it: for a
+	// tip that must not reach over what is above and to the right of its anchor.
+	AboveStart
+	Centered // in the middle of the window: a dialog
 	// AtPoint has its top left corner on its anchor's, and moves up and left to fit the window: a right-click
 	// menu at the pointer (30.12).
 	AtPoint
@@ -494,21 +497,21 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 	fitsY := func(y int) bool { return y >= margin && y+size.Y <= window.Y-margin }
 	var at image.Point
 	switch pl {
-	case Below, BelowRight, Above:
+	case Below, BelowRight, Above, AboveStart:
 		at.X = anchor.Min.X
 		if pl == BelowRight {
 			at.X = anchor.Max.X - size.X
 		}
 		below, above := anchor.Max.Y+gap, anchor.Min.Y-gap-size.Y
 		at.Y = below
-		if pl == Above {
+		if pl == Above || pl == AboveStart {
 			at.Y = above
 		}
 		switch {
 		case fitsY(at.Y):
-		case pl == Above && fitsY(below):
+		case (pl == Above || pl == AboveStart) && fitsY(below):
 			at.Y = below
-		case pl != Above && fitsY(above):
+		case pl != Above && pl != AboveStart && fitsY(above):
 			at.Y = above
 		}
 	case RightOf:

@@ -219,6 +219,7 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 		hangs.Min.Y = (t.hangs.Min.Y + t.hangs.Max.Y - size.Y) / 2
 	case Above:
 		hangs.Min.X = (t.hangs.Min.X + t.hangs.Max.X - size.X) / 2
+	case AboveStart: // left edges in line, as place() has them
 	default:
 		side = Below
 		hangs.Min.X = (t.hangs.Min.X + t.hangs.Max.X - size.X) / 2
