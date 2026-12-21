@@ -726,7 +726,7 @@ func TestQuotesAreMeasuredOnTheGoroutine(t *testing.T) {
 			t.Errorf("%s's texts were measured for %v, want the window's %v", sym, q.measured, gtx.Metric)
 		}
 		for c := wlLast; c < wlCols; c++ {
-			if want := ts.th.MeasureFigures(gtx, q.text[c], kit.Roomy); q.width[c] != want {
+			if want := ts.th.MeasureFigures(gtx, q.text[c], kit.Quote); q.width[c] != want {
 				t.Errorf("%s's %q is %d px wide as the goroutine measured it, want %d", sym, q.text[c], q.width[c], want)
 			}
 		}

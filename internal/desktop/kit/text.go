@@ -33,6 +33,11 @@ const (
 	Heavy                     // 14 sp, semi-bold: the name in the head of TradingView's side panel
 	Ten                       // 10 sp: the Save button's second line, which marks unsaved changes
 	TenBold                   // 10 sp, bold: the watchlist's data-mode letter
+	// Quote is Roomy whose digits Figures puts in cells of quoteCell em, as narrow as tradingview.com's
+	// watchlist's: its figures are the system font's tabular ones, "45,528.99" 66.7 px at 14 px (measured
+	// 21 Dec 2026), where Inter's widest digit makes 72 px. Inter's own tabular digits are wider still (9.08
+	// px). Inter's digits have room in it: their widest ink, of "4", is under 8 px.
+	Quote
 
 	// The kit's own widgets draw with these.
 	heading // 20 sp, semi-bold: a dialog's title
@@ -57,7 +62,7 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight, size = font.SemiBold, 15
 	case Emphasis:
 		f.Weight = font.SemiBold
-	case Roomy:
+	case Roomy, Quote:
 		size = 14
 	case Large:
 		size = 16
@@ -351,8 +356,17 @@ func (th *Theme) MeasureFigures(gtx layout.Context, s string, st TextStyle) int 
 	return pen.Ceil()
 }
 
+// quoteCell is the Quote style's cell of a digit, in em: tradingview.com's tabular digits at 14 px are 8.4 px.
+const quoteCell = 0.6
+
+// styleCount is how many TextStyles there are.
+const styleCount = int(keyCap) + 1
+
+// figureSet is the figures of each style.
+type figureSet [styleCount]figures
+
 // figures is how wide the characters of numbers are alone, in one font at one size: what Figures places
-// them by. cell is the widest digit.
+// them by. cell is the widest digit, or Quote's cell.
 type figures struct {
 	font  font.Font
 	px    fixed.Int26_6
@@ -366,13 +380,16 @@ func (th *Theme) figureWidths(gtx layout.Context, s string, st TextStyle) *figur
 	f, size := th.face(st)
 	px := fixed.I(gtx.Sp(size))
 	if th.figs == nil { // a theme that NewTheme didn't make
-		th.figs = &figures{}
+		th.figs = &figureSet{}
 	}
-	fig := th.figs
+	fig := &th.figs[st]
 	if fig.alone == nil || fig.font != f || fig.px != px {
 		*fig = figures{font: f, px: px, alone: map[rune]fixed.Int26_6{}}
 		for r := '0'; r <= '9'; r++ {
 			fig.cell = max(fig.cell, fig.width(th, gtx, st, r))
+		}
+		if st == Quote {
+			fig.cell = fixed.Int26_6(float64(px)*quoteCell + 0.5)
 		}
 	}
 	for _, r := range s {

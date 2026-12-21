@@ -287,7 +287,7 @@ func (f *quoteFeed) measurer() func(*wlQuote) {
 func (q *wlQuote) measure(th *kit.Theme, m unit.Metric) {
 	gtx := layout.Context{Metric: m}
 	for c := wlLast; c < wlCols; c++ {
-		q.width[c] = th.MeasureFigures(gtx, q.text[c], kit.Roomy)
+		q.width[c] = th.MeasureFigures(gtx, q.text[c], kit.Quote)
 	}
 	q.measured = m
 }

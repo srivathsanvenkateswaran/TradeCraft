@@ -252,9 +252,10 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 	}
 	row := &wl.rows[sc.from+i]
 	if col == wlSymbol {
-		// A ticker that has no room is cut off where the column ends, without a "…", as tradingview.com's: the
-		// three dots would take the place of two letters.
-		room := max(0, gtx.Constraints.Max.X-indent)
+		// A ticker that has no room is cut off wlNameGap before its row's price, without a "…", as
+		// tradingview.com's: the three dots would take the place of two letters. A price narrower than the
+		// column's widest leaves the ticker its room (nameSlack).
+		room := max(0, gtx.Constraints.Max.X-indent+dp(wlCellPad)-dp(wlNameGap)+wl.nameSlack(gtx, row))
 		lgtx := gtx
 		lgtx.Constraints.Max.X = 1 << 20
 		if f := wl.flagIdx[row.sym]; f != "" {
@@ -285,7 +286,7 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 			mark = cols.down
 		}
 	}
-	d := th.Figures(gtx, text, kit.Roomy, colour, from, mark)
+	d := th.Figures(gtx, text, kit.Quote, colour, from, mark)
 	if col == wlPct && st.Hovered {
 		// The remove button, over the number's end: its right edge is wlRemoveRight from the row's, and
 		// the number's is wlCellPad from it.
