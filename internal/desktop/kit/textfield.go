@@ -49,7 +49,7 @@ type TextField struct {
 	// Secret shows a dot for each letter, as a browser's password field, and gives the clipboard nothing: Copy
 	// and Cut do nothing in it. Text is still what was typed.
 	Secret bool
-	Whole  bool    // a Numeric field that takes no decimal point
+	Whole  bool // a Numeric field that takes no decimal point
 	// Places, above 0, is how many digits a Numeric field takes after its point: an edit that would put more
 	// there is refused, as a price field at its symbol's tick (the order ticket's). SetText isn't held to it.
 	Places int
