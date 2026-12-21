@@ -276,10 +276,10 @@ func TestTheStoreChangesNoChart(t *testing.T) {
 			}
 			same("the first load", 0, c.limit)
 			asked, without := same("the second load", 0, c.limit)
-			// Binance's 2h, 3D and 4h bars are its own, Yahoo's weekly and hourly ones aren't kept, and Coinbase
-			// never says where a symbol begins.
+			// Binance's 2h and 4h bars are its own (its 3D ones are built from the kept days), Yahoo's weekly and
+			// hourly ones aren't kept, and Coinbase never says where a symbol begins.
 			kept := !slices.Contains([]string{"4h", "1W"}, tf) && !(c.symbol == "FX:EURUSD" && tf == "1h") &&
-				!(strings.HasPrefix(c.symbol, "BINANCE:") && slices.Contains([]string{"2h", "3D"}, tf)) && c.symbol != "COINBASE:YOUNG-USD"
+				!(strings.HasPrefix(c.symbol, "BINANCE:") && tf == "2h") && c.symbol != "COINBASE:YOUNG-USD"
 			kept = kept && !c.noSave && !strings.HasSuffix(tf, "5m") && !(strings.HasPrefix(c.symbol, "FX:XAU") && tf == "1h")
 			if c.noSave {
 				// nothing to say of the requests

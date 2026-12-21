@@ -126,3 +126,12 @@ func TestPercentAndIndexedFormat(t *testing.T) {
 		t.Error("NaN or Inf")
 	}
 }
+
+// BTCUSDT's 3D bar of 30 Dec 2026 is the year's short last one: it closes on 1 Jan.
+func TestCountdownOfTheYearsLastDays(t *testing.T) {
+	open := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC).Unix()
+	s, ok := Countdown(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC), open, series.MustParseTf("3D"))
+	if !ok || s != "12:00:00" {
+		t.Fatalf("countdown %q, want 12:00:00 to 1 Jan", s)
+	}
+}

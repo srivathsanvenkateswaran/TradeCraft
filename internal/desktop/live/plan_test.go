@@ -18,7 +18,9 @@ func TestPlanFor(t *testing.T) {
 	}{
 		{"BINANCE:BTCUSDT", "Binance", "1h", Plan{Socket, spot, "btcusdt@kline_1h", 3 * time.Second}},
 		{"BINANCE:BTCUSDT", "Binance", "1D", Plan{Socket, spot, "btcusdt@kline_1d", 3 * time.Second}},
-		{"BINANCE:BTCUSDT", "Binance", "3D", Plan{Socket, spot, "btcusdt@kline_3d", 3 * time.Second}},
+		// Binance's 3d bars open on other days than TradingView's: a 3D chart streams the days and folds them.
+		{"BINANCE:BTCUSDT", "Binance", "3D", Plan{Socket, spot, "btcusdt@kline_1d", 3 * time.Second}},
+		{"BINANCE:BTCUSDT", "Binance", "5D", Plan{Socket, spot, "btcusdt@kline_1d", 3 * time.Second}},
 		{"BINANCE:BTCUSDT", "Binance", "1W", Plan{Socket, spot, "btcusdt@kline_1w", 3 * time.Second}},
 		{"BINANCE:BTCUSDT", "Binance", "1M", Plan{Socket, spot, "btcusdt@kline_1M", 3 * time.Second}},
 		{"BINANCE:BTCUSDT", "Binance", "1s", Plan{Socket, spot, "btcusdt@kline_1s", 3 * time.Second}},

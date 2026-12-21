@@ -338,7 +338,7 @@ func TestAHigherIntervalIndicatorUsesOnlyFinishedBars(t *testing.T) {
 		t.Errorf("the 4h EMA has a bar that ends at %v, after the moment %v", time.Unix(end, 0).UTC(), time.Unix(at, 0).UTC())
 	}
 	all := replayBars()["4h"]
-	if want, _ := replay.Cut(all, "4h", at); four[len(four)-1].Time != want {
+	if want, _ := replay.Cut(all, "", "4h", at); four[len(four)-1].Time != want {
 		t.Errorf("the 4h EMA's last bar is %v, want the last finished one %v", time.Unix(four[len(four)-1].Time, 0).UTC(), time.Unix(want, 0).UTC())
 	}
 }
