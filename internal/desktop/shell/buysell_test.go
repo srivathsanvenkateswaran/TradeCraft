@@ -1,8 +1,11 @@
 package shell
 
 import (
+	"context"
 	"image"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"tradecraft/internal/desktop/theme"
@@ -93,7 +96,7 @@ func TestBuySellFollowTheBookWithTheTicketClosed(t *testing.T) {
 	}
 	// Once the book is old the buttons say the last price, not a gone bid.
 	st := ts.tradingOf()
-	st.booksGot = st.booksGot.Add(-pmBooksLast - time.Second)
+	st.bookAt[btc] = st.bookAt[btc].Add(-pmBooksLast - time.Second)
 	ts.setPrice(btc, 45990)
 	ts.w.Frame()
 	last := ts.priceLabel(btc, 45990)
@@ -102,5 +105,59 @@ func TestBuySellFollowTheBookWithTheTicketClosed(t *testing.T) {
 	}
 	if bs := ts.tradingOf().bs.set[ts.cur().id]; bs[1].Before != "" {
 		t.Errorf("without a book the legend has the spread %q", bs[1].Before)
+	}
+}
+
+// manyBookData is pmBookData that also reads several books at once, counting how often it is asked.
+type manyBookData struct {
+	pmBookData
+	mu    sync.Mutex
+	asked [][]string
+}
+
+func (d *manyBookData) SpreadsOf(_ context.Context, symbols []string) (map[string]SpreadAnswer, error) {
+	d.mu.Lock()
+	d.asked = append(d.asked, slices.Clone(symbols))
+	d.mu.Unlock()
+	out := map[string]SpreadAnswer{}
+	for _, s := range symbols {
+		if b, ok := d.books[s]; ok {
+			out[s] = SpreadAnswer{Spread: Spread{Symbol: s, Bid: b.Bid, Ask: b.Ask}}
+		} else {
+			out[s] = SpreadAnswer{Err: "no book"}
+		}
+	}
+	return out, nil
+}
+
+// Two charts with Buy and Sell ask for their books in one request, not one each, and each button says its
+// own symbol's bid and ask.
+func TestTheChartsBooksAreOneRequest(t *testing.T) {
+	ft := newTradingFake()
+	eth := "BINANCE:ETHUSDT"
+	var d *manyBookData
+	js := `{"layout":"2h","active":0,"panes":[{"symbol":"` + btc + `","tf":"1h"},{"symbol":"` + eth + `","tf":"1h"}]}`
+	ts := openTestShellWith(t, js, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
+		c.Trading = ft
+		d = &manyBookData{pmBookData: pmBookData{fakeData: f, books: map[string]paper.Price{btc: {Bid: 100, Ask: 100.5}, eth: {Bid: 50, Ask: 50.25}}}}
+		c.Data = d
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.setPrice(btc, 100.2) // the last trades, beside the books
+	ts.setPrice(eth, 50.1)
+	ts.settleTrading(t)
+	ts.w.Frame()
+	ts.settleTrading(t)
+	d.mu.Lock()
+	asked := slices.Clone(d.asked)
+	d.mu.Unlock()
+	if len(asked) != 1 || !slices.Equal(asked[0], []string{btc, eth}) {
+		t.Fatalf("the books were asked for as %q, want one request for both", asked)
+	}
+	for _, sl := range ts.slots {
+		k := ts.buySellOf(sl)
+		if want := d.books[sl.shown.Symbol]; k.book.Bid != want.Bid || k.book.Ask != want.Ask {
+			t.Errorf("%s's buttons have %+v, want %+v", sl.shown.Symbol, k.book, want)
+		}
 	}
 }

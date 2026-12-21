@@ -104,3 +104,17 @@ func TestImportsAndSpreadOverHTTP(t *testing.T) {
 		t.Errorf("the requests are %+v", got)
 	}
 }
+
+// Several books are one GET /api/spread with symbols, answered by symbol, each with its error.
+func TestSpreadsOfIsOneRequest(t *testing.T) {
+	c, asked := askedOf(func(r Request) (int, string) {
+		return 200, `{"BINANCE:BTCUSDT":{"symbol":"BINANCE:BTCUSDT","bid":100,"ask":100.5,"spreadPct":0.4987,"source":"Binance"},"US:AAPL":{"symbol":"","bid":0,"ask":0,"spreadPct":0,"source":"","error":"A live spread is only published for crypto"}}`
+	})
+	got, err := c.SpreadsOf(context.Background(), []string{"BINANCE:BTCUSDT", "US:AAPL"})
+	if err != nil || got["BINANCE:BTCUSDT"].Ask != 100.5 || got["US:AAPL"].Err == "" {
+		t.Errorf("SpreadsOf is %+v, %v", got, err)
+	}
+	if a := *asked; len(a) != 1 || a[0].Path != "/api/spread?symbols=BINANCE%3ABTCUSDT%2CUS%3AAAPL" {
+		t.Errorf("the requests are %+v", a)
+	}
+}

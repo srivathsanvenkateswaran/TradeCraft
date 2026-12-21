@@ -138,11 +138,11 @@ func TestPmAnOldOrFarBookIsntUsed(t *testing.T) {
 	if q, _ := ts.pmQuote(btc); !q.Quoted() {
 		t.Fatalf("the fresh book isn't used: %+v", q)
 	}
-	st.booksGot = st.booksGot.Add(-pmBooksLast - time.Second)
+	st.bookAt[btc] = st.bookAt[btc].Add(-pmBooksLast - time.Second)
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("an old book is used: %+v", q)
 	}
-	st.books[btc], st.booksGot = paper.Price{Bid: 48100, Ask: 48100.5}, ts.cfg.Now()
+	st.books[btc], st.bookAt[btc] = paper.Price{Bid: 48100, Ask: 48100.5}, ts.cfg.Now()
 	if q, _ := ts.pmQuote(btc); q.Quoted() {
 		t.Errorf("a book 5%% from the last price is used: %+v", q)
 	}

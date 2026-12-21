@@ -91,7 +91,7 @@ type tradingState struct {
 	books    map[string]paper.Price
 	booksAt  time.Time
 	booking  bool
-	booksGot time.Time // when the last answer came: books older than pmBooksLast are left unused
+	bookAt   map[string]time.Time // when each book came: one older than pmBooksLast is left unused
 
 	panel  tradingPanel
 	ticket orderTicket
@@ -353,7 +353,7 @@ func (s *Shell) pmQuote(symbol string) (paper.Price, bool) {
 	// A book is used while it is fresh, and while it is near the last price: one from before a fast move,
 	// or of another market than the chart's, would value the position at a price that is gone.
 	st := s.tradingOf()
-	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.booksGot) < pmBooksLast &&
+	if b, has := st.books[symbol]; has && b.Quoted() && s.cfg.Now().Sub(st.bookAt[symbol]) < pmBooksLast &&
 		(!ok || math.Abs((b.Bid+b.Ask)/2-last) <= pmBookNear*last) {
 		px.Bid, px.Ask = b.Bid, b.Ask
 		if !ok {
@@ -768,20 +768,35 @@ func (s *Shell) pmBooks(gtx layout.Context) {
 		return
 	}
 	st.booking, st.booksAt = true, gtx.Now
+	now := s.cfg.Now
 	s.askTrading(func(ctx context.Context) func(*Shell) {
-		got := map[string]paper.Price{}
-		for _, sym := range syms {
-			c, cancel := context.WithTimeout(ctx, loadTimeout)
-			r, err := sp.Spread(c, sym)
+		// Each book is stamped when it came, so one that a slow request kept waiting isn't counted fresh
+		// for as long as the last one. A Data that reads several at once (ManySpreads) is asked once.
+		got, at := map[string]paper.Price{}, map[string]time.Time{}
+		if many, ok := sp.(ManySpreads); ok && len(syms) > 1 {
+			c, cancel := context.WithTimeout(ctx, pmBooksLast)
+			answers, err := many.SpreadsOf(c, syms)
 			cancel()
-			if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && q.Quoted() {
-				got[sym] = q
+			came := now()
+			for sym, r := range answers {
+				if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && r.Err == "" && q.Quoted() {
+					got[sym], at[sym] = q, came
+				}
+			}
+		} else {
+			for _, sym := range syms {
+				c, cancel := context.WithTimeout(ctx, pmBooksLast)
+				r, err := sp.Spread(c, sym)
+				cancel()
+				if q := (paper.Price{Bid: r.Bid, Ask: r.Ask}); err == nil && q.Quoted() {
+					got[sym], at[sym] = q, now()
+				}
 			}
 		}
 		return func(s *Shell) {
 			st := s.tradingOf()
 			st.booking = false
-			st.books, st.booksGot = got, s.cfg.Now()
+			st.books, st.bookAt = got, at
 		}
 	})
 }
