@@ -19,13 +19,13 @@ test("a request with a timeout is sent at once, as it is without one", async (t)
   assert.deepEqual([url, method, body, keepalive, headers["x-qt"]], ["/api/state", "PATCH", '{"a":1}', true, "1"]);
 });
 
-test("a page whose browser is no longer paired goes to the pairing page", async (t) => {
+test("a page whose browser is no longer paired goes to the pairing page, and back to /classic after it", async (t) => {
   const went = [];
-  globalThis.location = { pathname: "/", search: "?symbol=AAPL", assign: (u) => went.push(u) };
+  globalThis.location = { pathname: "/classic", search: "?symbol=AAPL", assign: (u) => went.push(u) };
   t.after(() => delete globalThis.location);
   t.mock.method(globalThis, "fetch", async () => new Response('{"error":"This browser isn\'t paired"}', { status: 401 }));
   await assert.rejects(api.get("/api/health"), /isn't paired/);
-  assert.deepEqual(went, ["/pair?next=%2F%3Fsymbol%3DAAPL"]);
+  assert.deepEqual(went, ["/pair?next=%2Fclassic%3Fsymbol%3DAAPL"]);
 });
 
 test("a request's own headers go with the one every write has", async (t) => {

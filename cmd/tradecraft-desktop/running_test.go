@@ -41,7 +41,7 @@ func click(t *testing.T, w *kittest.Window, button string) {
 
 func TestRunningWindowOpensTheServersPage(t *testing.T) {
 	w, opened, done := openRunning(t, heldBy("http://127.0.0.1:3790"), true)
-	for _, s := range []string{runningText, "http://localhost:3790"} {
+	for _, s := range []string{runningText, "http://localhost:3790/app"} {
 		r, ok := w.Find(s)
 		if !ok {
 			t.Fatalf("%q isn't shown: %v", s, w.Texts())
@@ -59,7 +59,7 @@ func TestRunningWindowOpensTheServersPage(t *testing.T) {
 		t.Fatal("done before a click")
 	}
 	click(t, w, "Open in browser")
-	if len(*opened) != 1 || (*opened)[0] != "http://localhost:3790" || !*done {
+	if len(*opened) != 1 || (*opened)[0] != "http://localhost:3790/app" || !*done {
 		t.Errorf("Open in browser opened %v and the window is done: %v", *opened, *done)
 	}
 }
@@ -111,7 +111,7 @@ func TestRunningWindowWithAWriterThatDidntAnswer(t *testing.T) {
 		t.Errorf("%q isn't shown: %v", want, w.Texts())
 	}
 	click(t, w, "Open in browser")
-	if len(*opened) != 1 || (*opened)[0] != "http://localhost:3790" || !*done {
+	if len(*opened) != 1 || (*opened)[0] != "http://localhost:3790/app" || !*done {
 		t.Errorf("Open in browser opened %v and the window is done: %v", *opened, *done)
 	}
 }

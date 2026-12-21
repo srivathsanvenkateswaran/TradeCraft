@@ -50,7 +50,7 @@ func command(t *testing.T, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)/app\n`)
+var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)/app(?:\s|$)`)
 
 // start runs the server on dir and returns once it has printed its address.
 func start(t *testing.T, dir string) (cmd *exec.Cmd, port string) {
