@@ -91,6 +91,8 @@ type Feed struct {
 	// lastPoll is the bars the last poll handed out since the feed started polling, which an equal poll
 	// doesn't hand out again. Only the feed's own goroutine uses it.
 	lastPoll []series.Candle
+	// folder makes a chart of several days' bars of the stream's days (FoldsDays); nil for another chart.
+	folder *Folder
 
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -125,6 +127,9 @@ func Start(ctx context.Context, symbol, tf string, p Plan, d Deps, out func(Upda
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	f := &Feed{symbol: symbol, tf: tf, plan: p, deps: d, out: out, cancel: cancel, done: make(chan struct{})}
+	if p.Kind == Socket && FoldsDays(tf) {
+		f.folder = NewFolder(tf)
+	}
 	go func() {
 		defer close(f.done)
 		defer cancel()
@@ -201,6 +206,14 @@ func (f *Feed) repair(ctx context.Context) {
 	get := f.deps.Repair
 	if get == nil {
 		get = f.deps.Candles
+	}
+	if f.folder != nil {
+		// The days of the forming bar, which the stream's days are folded with. Without them the stream's
+		// messages are left out, and the polls' bars are what moves the chart until the socket opens again.
+		f.folder = NewFolder(f.tf)
+		if days, err := get(pctx, f.symbol, "1D", SeedDays(f.tf)); err == nil {
+			f.folder.Seed(days.Candles)
+		}
 	}
 	ch, err := get(pctx, f.symbol, f.tf, pollBars)
 	if err != nil || len(ch.Candles) == 0 {
@@ -302,6 +315,11 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 			// longer has a deadline (its answer is still read, and a failed ping still closes the socket).
 			silence, pongBy = f.deps.After(silentFor), nil
 			if b, ok := ParseKline(m); ok {
+				if f.folder != nil {
+					if b, ok = f.folder.Fold(b); !ok {
+						continue
+					}
+				}
 				f.emit(ctx, Update{Bars: []series.Candle{b}, State: Streaming})
 			}
 		}

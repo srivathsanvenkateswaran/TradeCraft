@@ -121,3 +121,21 @@ test("a bar of several days ends at the new year, where the server starts the ne
   assert.equal(barEnd(dec30, "3D"), Date.UTC(2027, 0, 1) / 1000);
   assert.equal(barEnd(Date.UTC(2026, 11, 18) / 1000, "3D"), Date.UTC(2026, 11, 21) / 1000);
 });
+
+test("a 3D chart folds the stream's days into its bar, and starts again on 1 January", async () => {
+  const { dayFolder, bucketStart } = await import("../lib/series.js");
+  const d = (s) => Date.parse(s + "T00:00:00Z") / 1000;
+  assert.equal(bucketStart(d("2026-12-20"), "3D"), d("2026-12-18"));
+  assert.equal(bucketStart(d("2027-01-02"), "3D"), d("2027-01-01"));
+  const f = dayFolder("3D");
+  assert.equal(f.fold({ time: d("2026-12-19"), open: 1, high: 1, low: 1, close: 1, volume: 1 }), null);
+  f.seed([
+    { time: d("2026-12-18"), open: 10, high: 12, low: 9, close: 11, volume: 5 },
+    { time: d("2026-12-19"), open: 11, high: 13, low: 10, close: 12, volume: 3 },
+  ]);
+  assert.deepEqual(f.fold({ time: d("2026-12-19"), open: 11, high: 15, low: 10, close: 14, volume: 4 }),
+    { time: d("2026-12-18"), open: 10, high: 15, low: 9, close: 14, volume: 9 });
+  assert.deepEqual(f.fold({ time: d("2026-12-20"), open: 14, high: 14, low: 8, close: 9, volume: 2 }),
+    { time: d("2026-12-18"), open: 10, high: 15, low: 8, close: 9, volume: 11 });
+  assert.equal(f.fold({ time: d("2026-12-21"), open: 9, high: 9, low: 9, close: 9, volume: 1 }).time, d("2026-12-21"));
+});

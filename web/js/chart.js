@@ -3,6 +3,7 @@ import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
 import { BY_ID, barDays, compute } from "../lib/indicators.js";
 import {
   barEnd,
+  dayFolder,
   mapToChart,
   parseTf,
   isIntraday,
@@ -1041,7 +1042,12 @@ export class ChartPane {
     this.stopLive();
     if (this.replay || !this.bars.length) return;
     const ex = exchange(this.cfg.symbol);
-    const wsTf = BINANCE_WS_TF[this.cfg.tf];
+    // A chart of several days streams the days and folds them into its bars: Binance's own 3d bars open on
+    // other days than TradingView's.
+    const { n, unit } = parseTf(this.cfg.tf);
+    const days = unit === "D" && n > 1;
+    const wsTf = days ? "1d" : BINANCE_WS_TF[this.cfg.tf];
+    this.folder = days ? dayFolder(this.cfg.tf) : null;
     if (ex === "BINANCE" && this.provider === "Binance" && wsTf)
       this.openSocket(ticker(this.cfg.symbol).toLowerCase(), wsTf, 0);
     else if (ex === "BINANCE" && this.provider === "Binance futures" && wsTf && wsTf !== "1s")
@@ -1057,23 +1063,19 @@ export class ChartPane {
     let opened = false;
     const ws = new WebSocket(`${hosts[hostIdx]}${sym}@kline_${interval}`);
     this.ws = ws;
+    const folder = this.folder;
     ws.onopen = () => {
       opened = true;
       this.app.setStatus("ok");
+      // The days of the forming bar, which the stream's days are folded with.
+      if (folder) api.candles(this.cfg.symbol, "1D", parseTf(this.cfg.tf).n + 1).then((r) => folder.seed(r.candles), () => {});
     };
     ws.onmessage = (m) => {
       const k = JSON.parse(m.data).k;
-      if (k)
-        this.merge([
-          {
-            time: k.t / 1000,
-            open: +k.o,
-            high: +k.h,
-            low: +k.l,
-            close: +k.c,
-            volume: +k.v,
-          },
-        ]);
+      if (!k) return;
+      let bar = { time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
+      if (folder && !(bar = folder.fold(bar))) return;
+      this.merge([bar]);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;

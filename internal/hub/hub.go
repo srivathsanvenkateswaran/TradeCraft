@@ -145,6 +145,9 @@ type entry struct {
 	unstream  func() // ends the pool's subscription
 	poller    *poller
 	repairing bool // a request for the last bars is under way
+	// folder makes a chart of several days' bars of the stream's days (live.FoldsDays), seeded by each repair;
+	// nil for another chart. Guarded by Hub.mu.
+	folder *live.Folder
 
 	// The watch for a stream that is open and says nothing (watch). heard is when it last spoke or started,
 	// looked when its last bars were last asked for because of its silence, and quiet how long it may be
@@ -352,6 +355,9 @@ func (h *Hub) addEntryLocked(s Sub) *entry {
 		id, class = "binance-futures", providers.CryptoPerp
 	}
 	e.fresh = providers.BarsFreshness(id, class)
+	if live.FoldsDays(s.TF) {
+		e.folder = live.NewFolder(s.TF)
+	}
 	e.pool = h.poolLocked(id, e.plan.Hosts)
 	stream := e.plan.Stream
 	e.unstream, e.state, e.epoch = e.pool.join(stream, func(data []byte) { h.message(e, data) }, func() { h.streamChanged(e) })
@@ -549,6 +555,13 @@ func (h *Hub) message(e *entry, data []byte) {
 		// Before the SUBSCRIBE's answer, or after the stream's end: the state says what the subscribers get.
 		return
 	}
+	if e.folder != nil {
+		// A day of a chart of several days: the bar it is in. Before the repair has the bar's days it is left
+		// out; the repair's bars are newer than it.
+		if bar, ok = e.folder.Fold(bar); !ok {
+			return
+		}
+	}
 	// While one connection takes over from another both send the stream: the older message is left out.
 	if at != 0 {
 		if at < e.lastE {
@@ -637,11 +650,24 @@ func (h *Hub) repair(e *entry, prio providers.Priority) {
 			break // the stream dropped meanwhile: its next start asks again
 		}
 	}
+	var days series.Chart
+	var daysErr error = errNoFolder
+	if e.folder != nil {
+		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, prio)), pingWait)
+		days, daysErr = h.opts.Candles(withSessions(ctx, e.sub.Extended), e.sub.Symbol, "1D", live.SeedDays(e.sub.TF))
+		cancel()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e.repairing = false
 	if e.dead {
 		return
+	}
+	if e.folder != nil {
+		e.folder = live.NewFolder(e.sub.TF)
+		if daysErr == nil {
+			e.folder.Seed(days.Candles)
+		}
 	}
 	if n := len(ch.Candles); err == nil && n > 0 && ch.Candles[n-1].Time >= e.last.Time && e.state == live.Streaming {
 		e.last = ch.Candles[n-1]
@@ -669,6 +695,9 @@ func (h *Hub) repair(e *entry, prio providers.Priority) {
 	}
 	h.repairLocked(e)
 }
+
+// errNoFolder is the days' error of a repair for a chart that doesn't fold them.
+var errNoFolder = errors.New("no folder")
 
 // postLocked puts u in sub's mailbox and starts its delivery unless it runs. The update's Sub, a stream's
 // freshness and the subscriber's Gap are filled in here.

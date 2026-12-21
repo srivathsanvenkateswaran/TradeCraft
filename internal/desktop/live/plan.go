@@ -31,7 +31,8 @@ type Plan struct {
 var cryptoExchanges = series.CryptoExchanges
 
 // binanceIntervals are the timeframes Binance streams, with the interval its stream names use. Not 3D: Binance's
-// 3d bars open on other days than TradingView's (series.BucketStart), so a 3D chart is built from days and polls.
+// 3d bars open on other days than TradingView's (series.BucketStart), so a chart of several days streams the
+// days (kline_1d) and folds them into its bars (Folder).
 var binanceIntervals = map[string]string{
 	"1s": "1s", "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
 	"1h": "1h", "2h": "2h", "4h": "4h", "6h": "6h", "8h": "8h", "12h": "12h",
@@ -59,6 +60,9 @@ func PlanFor(symbol, provider, tf string) Plan {
 		}
 	}
 	interval, streamed := binanceIntervals[tf]
+	if FoldsDays(tf) {
+		interval, streamed = "1d", true
+	}
 	if ex != "BINANCE" || !streamed {
 		return Plan{Kind: Poll, Every: every}
 	}
