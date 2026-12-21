@@ -77,6 +77,45 @@ func TestAClosesSourceIsTheSymbolsOwn(t *testing.T) {
 	}
 }
 
+// The closes are asked of Binance's main host first, and then its mirror, whichever host Binance's other
+// requests start at: after a moment when only Binance.US answered them, the closes still come from Binance,
+// and the host the other requests start at stays as it was.
+func TestTheClosesAskBinanceItself(t *testing.T) {
+	resetState()
+	binanceHostIdx.Store(int32(len(binanceHosts) - 1)) // Binance.US answered last
+	binanceKnownGood.Store(true)
+	var asked []string
+	mainDown := false
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Host)
+		switch {
+		case r.URL.Path != "/api/v3/klines":
+		case r.URL.Host == "api.binance.com" && !mainDown, r.URL.Host == "data-api.binance.vision":
+			return status(r, 200, `[[0,"1","1","1","46442.97","1",0,"0",1,"0","0","0"],[86400000,"1","1","1","45870.41","1",0,"0",1,"0","0","0"]]`), nil
+		case r.URL.Host == "api.binance.us":
+			return status(r, 200, `[[0,"1","1","1","1","1",0,"0",1,"0","0","0"],[86400000,"1","1","1","1","1",0,"0",1,"0","0","0"]]`), nil
+		}
+		return status(r, 500, `{}`), nil
+	})
+	ch, err := BinanceDailyBars(context.Background(), "BINANCE:BTCUSDT", "1D", 3)
+	if err != nil || len(ch.Candles) != 2 || ch.Candles[0].Close != 46442.97 {
+		t.Fatalf("the bars are %+v, %v; want Binance's own", ch, err)
+	}
+	if len(asked) != 1 || asked[0] != "api.binance.com" {
+		t.Errorf("asked %q, want Binance's main host alone", asked)
+	}
+	asked, mainDown = nil, true
+	if ch, err := BinanceDailyBars(context.Background(), "BINANCE:BTCUSDT", "1D", 3); err != nil || ch.Candles[0].Close != 46442.97 {
+		t.Errorf("with the main host down the bars are %+v, %v; want the mirror's", ch, err)
+	}
+	if len(asked) != 2 || asked[0] != "api.binance.com" || asked[1] != "data-api.binance.vision" {
+		t.Errorf("asked %q, want the main host and then the mirror", asked)
+	}
+	if i := binanceHostIdx.Load(); !binanceUS(int(i)) || !binanceKnownGood.Load() {
+		t.Errorf("the other requests now start at host %d", i)
+	}
+}
+
 // A fetch given up (its caller went) isn't kept as a failure: the next caller asks again at once.
 func TestAGivenUpFetchIsNotKept(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

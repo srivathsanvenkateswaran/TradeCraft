@@ -71,6 +71,19 @@ func (d *DayCloses) Cached(symbol string, now time.Time) (prev float64, known bo
 	return c.prev, true
 }
 
+// Last is what is kept of symbol's close for now's UTC day, also when it is due to be asked for again: a close
+// that is provisional, or NaN for bars that failed. ok is false when nothing of today is kept. A caller that
+// mustn't hold a price for the bars (the hub's ticker stream) shows this meanwhile.
+func (d *DayCloses) Last(symbol string, now time.Time) (prev float64, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.m[symbol]
+	if !ok || c.day != utcDay(now) {
+		return 0, false
+	}
+	return c.prev, true
+}
+
 // Fetch is Cached, asking for the daily bars when it isn't known. A close it can't have is NaN.
 func (d *DayCloses) Fetch(ctx context.Context, symbol string, now time.Time) float64 {
 	if p, ok := d.Cached(symbol, now); ok {
@@ -134,27 +147,46 @@ func (d *DayCloses) Busy() int {
 	return len(d.inflight)
 }
 
-// BinanceDailyBars is the last limit daily bars of a BINANCE: spot pair from Binance itself: its main host or
-// its market-data mirror, never Binance.US, another exchange with its own prices, nor another source of the
-// chain. The day's change of a Binance quote is from them (SharedDayCloses).
+// BinanceDailyBars is the last limit daily bars of a BINANCE: spot pair from Binance itself: its main host,
+// then its market-data mirror, never Binance.US, another exchange with its own prices, nor another source of
+// the chain. The day's change of a Binance quote is from them (SharedDayCloses). It asks the two hosts itself,
+// main first, and neither reads nor moves the host the other Binance requests start at (binanceHostIdx): a
+// moment when only Binance.US answered them doesn't keep the closes from Binance afterwards.
 func BinanceDailyBars(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	pair, ok := strings.CutPrefix(symbol, "BINANCE:")
 	if !ok || tf != "1D" || pair == "" || strings.HasSuffix(pair, ".P") {
 		return series.Chart{}, fmt.Errorf("%s has no Binance spot daily bars", symbol)
 	}
 	path := "/api/v3/klines?symbol=" + url.QueryEscape(pair) + "&interval=1d&limit=" + strconv.Itoa(max(1, limit))
-	raw, host, err := binanceGetAt(ctx, path)
+	raw, err := binanceOwnGet(ctx, path)
 	if err != nil {
-		return series.Chart{}, err
-	}
-	if binanceUS(host) {
-		return series.Chart{}, fmt.Errorf("only Binance.US answered for %s", symbol)
+		return series.Chart{}, fmt.Errorf("Binance's daily bars of %s: %w", symbol, err)
 	}
 	bars, err := scanCandles(raw, path, 1000, 5, nil)
 	if err != nil {
 		return series.Chart{}, err
 	}
 	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Binance", Candles: bars}, nil
+}
+
+// binanceOwnGet asks Binance's own hosts for p, the main one first and then its mirror, and stops at a 400 (a
+// bad symbol, which the mirror wouldn't know either).
+func binanceOwnGet(ctx context.Context, p string) ([]byte, error) {
+	var lastErr error
+	for i, host := range binanceHosts {
+		if binanceUS(i) {
+			break
+		}
+		b, err := getRaw(ctx, host+p, nil)
+		if err == nil {
+			return b, nil
+		}
+		lastErr = err
+		if errStatus(err) == 400 || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
 }
 
 // closeBefore is the close of the last of bars before day: the bar before the last when the last is day's,
