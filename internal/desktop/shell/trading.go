@@ -88,10 +88,10 @@ type tradingState struct {
 	quoting  bool
 	// books is the bid and ask of the positions' and the ticket's symbols where a source quotes them,
 	// asked for as quotes is; booksAt and booking as quotesAt and quoting.
-	books    map[string]paper.Price
-	booksAt  time.Time
-	booking  bool
-	bookAt   map[string]time.Time // when each book came: one older than pmBooksLast is left unused
+	books   map[string]paper.Price
+	booksAt time.Time
+	booking bool
+	bookAt  map[string]time.Time // when each book came: one older than pmBooksLast is left unused
 
 	panel  tradingPanel
 	ticket orderTicket
