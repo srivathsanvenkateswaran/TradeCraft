@@ -185,6 +185,7 @@ func fakeMarket(r *http.Request) (*http.Response, error) {
 // the first load, which fills the store, the second, which reads it, and pages older than what is stored
 // and within it. Each is the same series, with the same Reached.
 func TestTheStoreChangesNoChart(t *testing.T) {
+	allowLonger(t, 5*time.Minute) // about a minute under -race on a laptop
 	freshBinance(t)
 	st := withBarStore(t, nil)
 	cases := []struct {

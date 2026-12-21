@@ -64,8 +64,10 @@ func (b *bucket) until(w float64) time.Duration {
 	return time.Duration(math.Ceil((w - b.tokens) / float64(b.lim.N) * float64(b.lim.Per)))
 }
 
-// waiter is one request waiting for its source.
+// waiter is one request waiting for its source. p is ctx's priority when the queue was last sorted; a chart
+// joining the request's shared fetch raises ctx's (priorityBox), and the next sort reads it.
 type waiter struct {
+	ctx context.Context
 	p   Priority
 	seq uint64
 }
@@ -85,6 +87,22 @@ type sourceState struct {
 func (s *sourceState) wake() {
 	close(s.kick)
 	s.kick = make(chan struct{})
+}
+
+// resort orders the queue by each waiter's priority as it is now, so whichever waiter looks next sees a raise
+// at once, not only after the raised waiter has run. A new first waiter is woken to set its own timer.
+func (s *sourceState) resort() {
+	if len(s.queue) == 0 {
+		return
+	}
+	first := s.queue[0]
+	for _, w := range s.queue {
+		w.p = PriorityOf(w.ctx)
+	}
+	slices.SortStableFunc(s.queue, byPriority)
+	if s.queue[0] != first {
+		s.wake()
+	}
 }
 
 func (s *sourceState) remove(w *waiter) {
@@ -204,18 +222,15 @@ func (l *Limiter) wait(ctx context.Context, source, host string, weight int) err
 		return err
 	}
 	l.seq++
-	w := &waiter{p: p, seq: l.seq}
+	w := &waiter{ctx: ctx, p: p, seq: l.seq}
 	at, _ := slices.BinarySearchFunc(st.queue, w, byPriority)
 	st.queue = slices.Insert(st.queue, at, w)
 	st.wake() // a new first waiter sets its own timer
 	for {
 		now = l.clock.Now()
 		st = l.sources[source]
-		// A chart that joined this request's shared fetch raises its priority (priorityBox).
-		if np := PriorityOf(ctx); np < w.p {
-			w.p, p = np, np
-			slices.SortStableFunc(st.queue, byPriority)
-		}
+		st.resort()
+		p = w.p
 		var timer <-chan time.Time
 		if st.queue[0] == w {
 			var d time.Duration

@@ -101,6 +101,47 @@ func TestAJoinedChartRaisesTheFetch(t *testing.T) {
 	setMode(map[string]any{})
 }
 
+// A raise counts from the moment it is made: a live poll whose turn comes before the raised waiter has run
+// again still sees the raise and lets it go first (the gap TestAJoinedChartRaisesTheFetch once hung in).
+func TestARaiseCountsBeforeTheRaisedWaiterRuns(t *testing.T) {
+	registerLimited(t, "raised", Limit{Per: time.Second, N: 1})
+	c := newFakeClock()
+	l := newLimiter(nil, c)
+	ctx := context.Background()
+	if err := l.Wait(ctx, "raised", 1); err != nil {
+		t.Fatal(err)
+	}
+	box := &priorityBox{}
+	box.p.Store(int32(PriorityAlerts))
+	alertDone := make(chan error, 1)
+	go func() { alertDone <- l.Wait(context.WithValue(ctx, boxKey{}, box), "raised", 1) }()
+	eventually(t, "the alert queueing", func() bool { return l.queued("raised") == 1 })
+	liveDone := make(chan error, 1)
+	go func() { liveDone <- l.Wait(WithPriority(ctx, PriorityLive), "raised", 1) }()
+	eventually(t, "the live poll queueing", func() bool { return l.queued("raised") == 2 })
+	box.p.Store(int32(PriorityChart)) // a chart joins; nobody is woken
+	c.Advance(time.Second)
+	select {
+	case err := <-alertDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case err := <-liveDone:
+		t.Fatalf("the live poll went before the raised fetch: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("nobody went")
+	}
+	c.Advance(time.Second)
+	select {
+	case err := <-liveDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the live poll never went")
+	}
+}
+
 // A Yahoo 429 that says to wait an hour rests it an hour, not ten minutes.
 func TestYahooKeepsALongerRetryAfter(t *testing.T) {
 	resetState()
