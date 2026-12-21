@@ -70,5 +70,8 @@ if [ "$got" != "302 $url/app" ]; then
   exit 1
 fi
 echo "ok: / sends the browser to /app"
-curl -fsS --max-time 10 "$url/classic" | grep -qi '<title>' || { echo "/classic did not answer with a page" >&2; exit 1; }
+# Read the whole page first: grep -q stops at its first match, and under pipefail
+# the curl it cut off would fail the check.
+classic=$(curl -fsS --max-time 10 "$url/classic") || { echo "/classic did not answer" >&2; exit 1; }
+grep -qi '<title>' <<<"$classic" || { echo "/classic did not answer with a page" >&2; exit 1; }
 echo "ok: /classic serves the classic page"

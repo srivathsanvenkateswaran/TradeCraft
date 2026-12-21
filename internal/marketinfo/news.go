@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -198,6 +199,26 @@ func lowerASCII(s string) string {
 	}, s)
 }
 
+// coinHeadlines is the headlines of all that mention the coin, by name or ticker, as whole words.
+func coinHeadlines(all []NewsItem, base string) []NewsItem {
+	words, ok := coinNames[base]
+	if !ok {
+		words = []string{strings.ToLower(base)}
+	}
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(lowerASCII(w))
+	}
+	re := regexp.MustCompile(`\b(` + strings.Join(quoted, "|") + `)\b`)
+	hits := []NewsItem{}
+	for _, n := range all {
+		if re.MatchString(lowerASCII(toString(n.Title) + " " + toString(n.Summary))) {
+			hits = append(hits, n)
+		}
+	}
+	return hits
+}
+
 // GetNews is the headlines for a symbol: crypto headlines mentioning the coin (or the latest
 // crypto headlines when few do), Nasdaq's headlines for a US stock or fund, and nothing for
 // other markets.
@@ -214,21 +235,7 @@ func GetNews(ctx context.Context, symbol string) (News, error) {
 	case "BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN":
 		base := coinBase(sym.Ticker)
 		all := cryptoNews(ctx)
-		words, ok := coinNames[base]
-		if !ok {
-			words = []string{strings.ToLower(base)}
-		}
-		quoted := make([]string, len(words))
-		for i, w := range words {
-			quoted[i] = regexp.QuoteMeta(lowerASCII(w))
-		}
-		re := regexp.MustCompile(`\b(` + strings.Join(quoted, "|") + `)\b`)
-		hits := []NewsItem{}
-		for _, n := range all {
-			if re.MatchString(lowerASCII(toString(n.Title) + " " + toString(n.Summary))) {
-				hits = append(hits, n)
-			}
-		}
+		hits := coinHeadlines(all, base)
 		if len(hits) >= 3 {
 			return News{Items: hits[:min(30, len(hits))], Note: "Headlines mentioning " + base}, nil
 		}
@@ -271,6 +278,13 @@ func usNews(ctx context.Context, ticker string) ([]NewsItem, error) {
 		if len(arr) == 0 {
 			continue
 		}
+		// For a symbol it has no news for, Nasdaq answers its latest headlines of any company (fallback=false
+		// changes nothing, measured 2026-12-21), so only rows that tag the ticker are the symbol's. A class
+		// with none of its own goes on to the next.
+		arr = slices.DeleteFunc(slices.Clone(arr), func(r any) bool { return !tagsTicker(r, ticker, cls) })
+		if len(arr) == 0 {
+			continue
+		}
 		return rowsOf(arr, func(r any) (NewsItem, error) {
 			f, err := fields(r, "title", "url", "publisher", "created", "ago", "description")
 			if err != nil {
@@ -299,6 +313,30 @@ func usNews(ctx context.Context, ticker string) ([]NewsItem, error) {
 		})
 	}
 	return []NewsItem{}, nil
+}
+
+// tagsTicker is whether a Nasdaq headline row names ticker in class cls among the symbols it is about: related_symbols is
+// an array like ["nvda|stocks","aapl|stocks"] (a comma-joined string is read the same). A row that names none
+// is no one's. The whole tag counts: the generic rows of a stocks query for an ETF include market wraps that
+// tag "spy|etf", and stopping at those would keep the ETF from its own class.
+func tagsTicker(row any, ticker, cls string) bool {
+	var tags []string
+	switch rs := opt(row, "related_symbols").(type) {
+	case string:
+		tags = strings.Split(rs, ",")
+	case []any:
+		for _, t := range rs {
+			if s, ok := t.(string); ok {
+				tags = append(tags, s)
+			}
+		}
+	}
+	for _, t := range tags {
+		if strings.EqualFold(strings.TrimSpace(t), ticker+"|"+cls) {
+			return true
+		}
+	}
+	return false
 }
 
 // encodeURIComponent escapes s as JavaScript's encodeURIComponent does.
@@ -357,11 +395,11 @@ func symbolNews(ctx context.Context, sym providers.Symbol, class providers.Asset
 	t := sym.Ticker
 	switch {
 	case providers.KindOf(sym.ID) == "crypto":
-		n, err := GetNews(ctx, sym.ID)
-		if err != nil {
-			return market.NewsPage{Missing: &market.Missing{What: "Headlines", Why: "The news feeds didn't answer: " + providers.RedactText(err.Error())}}
+		// Only what mentions the coin: the classic page's "latest crypto headlines instead" would be other coins'.
+		if offline() {
+			return market.NewsPage{}
 		}
-		return market.NewsPage{Items: fromFeed(n.Items), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
+		return market.NewsPage{Items: fromFeed(coinHeadlines(cryptoNews(shared(ctx)), coinBase(t))), Fresh: providers.FreshnessOf("rss", providers.Crypto, providers.News)}
 	case class == providers.USStock:
 		return newsPage(class, ask(ctx, chainOf(class, providers.News, true), map[string]func(context.Context) ([]market.NewsItem, error){
 			"finnhub": func(ctx context.Context) ([]market.NewsItem, error) {
