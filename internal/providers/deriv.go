@@ -102,24 +102,30 @@ func (w *wsConn) close() {
 	}
 }
 
-// derivRateWait is how long derivAsk waits after Deriv's rate limit before asking again, twice at most. Deriv
-// refused a few of a run of forex years ("You have reached the rate limit for ticks_history_expensive", 21
-// Dec 2026, about one load in eight while 23 pairs loaded one after another), and the same request asked
-// again a moment later was answered.
+// derivRateWait is how long derivAsk first waits after Deriv's rate limit before asking again; each wait after
+// is twice the one before, up to 30 times it, a minute in all. Deriv counts long histories ("You have reached
+// the rate limit for ticks_history_expensive") a minute at a time: on 21 Dec 2026 a request asked every 3
+// seconds beside a run of 23 forex years was refused for up to 35 seconds at a time, and answered again
+// from the same second of each minute. The chart waits rather than showing Yahoo's forex days, which close
+// where they open.
 var derivRateWait = 2 * time.Second
 
 // derivAsk sends one message and checks the reply for Deriv's own error.
 func derivAsk(ctx context.Context, c derivConn, msg any) ([]byte, error) {
-	for tries := 0; ; tries++ {
+	wait := derivRateWait
+	for waited := time.Duration(0); ; {
 		data, err := derivAskOnce(ctx, c, msg)
-		if err == nil || tries == 2 || !strings.Contains(err.Error(), "rate limit") {
+		if err == nil || waited >= 30*derivRateWait || !strings.Contains(err.Error(), "rate limit") {
 			return data, err
 		}
+		wait = min(wait, 30*derivRateWait-waited)
 		select {
 		case <-ctx.Done():
 			return nil, err
-		case <-time.After(derivRateWait):
+		case <-time.After(wait):
 		}
+		waited += wait
+		wait *= 2
 	}
 }
 

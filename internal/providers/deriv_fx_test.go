@@ -314,11 +314,30 @@ func TestForexWaitsOutDerivsRateLimit(t *testing.T) {
 	t.Cleanup(func() { derivRateWait = prevWait })
 	f := fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
 	withFakeDerivFX(t, f)
-	left := 2
+	left := 5 // 2, 4, 8, 16 and 30 waits: a minute of Deriv's
 	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
 	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
 	ch := candles(t, "FX:EURUSD", "1D", 300)
 	if ch.Provider != "Deriv" || left != 0 {
 		t.Fatalf("provider %q, %d refusals left, notes %q", ch.Provider, left, ch.Notes)
+	}
+}
+
+// Past a minute of refusals the chart goes on to the next source.
+func TestForexGivesUpOnDerivAfterAMinute(t *testing.T) {
+	prevWait := derivRateWait
+	derivRateWait = time.Millisecond
+	t.Cleanup(func() { derivRateWait = prevWait })
+	f := fakeDerivFX{floor: utc("2026-12-01 00:00"), now: utc("2026-12-21 08:00"), span: 10 * 86400}
+	withFakeDerivFX(t, f)
+	left := 1000
+	f.mu, f.asked = &sync.Mutex{}, &[]map[string]any{}
+	newDerivConn = func() derivConn { return refusingDeriv{f, &left} }
+	_, err := GetCandles(context.Background(), "FX:EURUSD", "1D", 300)
+	if err == nil || !strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("err %v", err)
+	}
+	if asked := 1000 - left; asked != 6 {
+		t.Fatalf("asked %d times, want 6: one and five more", asked)
 	}
 }
