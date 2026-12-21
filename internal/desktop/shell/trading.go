@@ -726,20 +726,30 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 	})
 }
 
-// pmBooks asks for the bid and ask of the live positions' symbols and of the open ticket's, where the
-// binary's Data quotes spreads (Spreads), while the Trading panel or the ticket shows and the tab isn't
-// hidden: TradingView fills a buy at the ask and a sell at the bid, and values a long at the bid and a short
-// at the ask (measurements 50.1). A symbol that no source quotes has none, and its last price is used.
+// pmBooks asks for the bid and ask of the live positions' symbols, of the open ticket's and of the charts
+// that show Buy and Sell, where the binary's Data quotes spreads (Spreads), while the Trading panel, the
+// ticket or the buttons show and the tab isn't hidden: TradingView fills a buy at the ask and a sell at the
+// bid, values a long at the bid and a short at the ask (measurements 50.1), and its buttons always say the
+// bid and the ask. A symbol that no source quotes has none, and its last price is used.
 func (s *Shell) pmBooks(gtx layout.Context) {
 	st := s.tradingOf()
 	sp, ok := s.cfg.Data.(Spreads)
-	if !ok || s.Hidden() || !(s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay) {
+	if !ok || s.Hidden() {
 		return
 	}
 	var syms []string
-	for sym, p := range st.acct.Positions {
-		if p.Qty != 0 {
-			syms = append(syms, sym)
+	if s.tradingSettings().buySell {
+		for _, sl := range s.slots {
+			if _, replay := s.slotAccount(sl); !replay && sl.shown.Symbol != "" {
+				syms = append(syms, sl.shown.Symbol)
+			}
+		}
+	}
+	if s.bottomOpen() == tradingTab || st.ticket.open && !st.ticket.replay {
+		for sym, p := range st.acct.Positions {
+			if p.Qty != 0 {
+				syms = append(syms, sym)
+			}
 		}
 	}
 	if st.ticket.open && !st.ticket.replay && st.ticket.symbol != "" {

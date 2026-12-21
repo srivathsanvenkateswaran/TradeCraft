@@ -61,8 +61,10 @@ func (s *Shell) buySellOf(sl *slot) buySellKey {
 	k.last, k.has = s.tradingPrice(k.symbol)
 	if _, k.replay = s.slotAccount(sl); k.replay {
 		k.last, k.has = s.replayPrice(k.symbol)
-	} else if b := s.tradingOf().books[k.symbol]; b.Quoted() {
-		k.book = b
+	} else if q, _ := s.pmQuote(k.symbol); q.Quoted() {
+		// Only a fresh book near the last price, as the account's money takes it: one kept from when the
+		// ticket was last open is a bid that is gone (dogfood 2026-12-21, S1-5).
+		k.book = paper.Price{Bid: q.Bid, Ask: q.Ask}
 	}
 	return k
 }

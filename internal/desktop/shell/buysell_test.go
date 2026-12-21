@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"image"
 	"strings"
 	"testing"
+	"time"
 	"tradecraft/internal/desktop/theme"
 
 	"tradecraft/internal/paper"
@@ -46,5 +48,52 @@ func TestBuySellButtonsInTheStatusLine(t *testing.T) {
 	ts.w.Frame()
 	if bs := ts.buySellButtons(ts.cur()); len(bs) != 0 || len(ts.tradingOf().bs.set[ts.cur().id]) != 0 {
 		t.Errorf("with Buy/sell buttons off the chart has %+v", bs)
+	}
+}
+
+// The dogfood run of 2026-12-21 (S1-5): with the ticket closed and the Trading panel shut, the buttons kept
+// the bid and ask they had when the ticket closed, $25 from the market, for minutes. They show the book
+// while it is fresh and asked for again as the ticket's is, and the last price when there is none.
+func TestBuySellFollowTheBookWithTheTicketClosed(t *testing.T) {
+	ft := newTradingFake()
+	books := map[string]paper.Price{btc: {Bid: 46014.41, Ask: 46014.42}}
+	ts := openTestShellWith(t, btcChart+`}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, c *Config) {
+		c.Trading = ft
+		c.Data = &pmBookData{fakeData: f, books: books}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.setPrice(btc, 46014)
+	ts.settleTrading(t)
+	ts.openTicket(btc, paper.Buy, paper.Market, 0, "")
+	ts.w.Frame()
+	ts.settleTrading(t)
+	ts.closeTicket()
+	ts.w.Frame()
+	subs := func() (string, string) {
+		bs := ts.tradingOf().bs.set[ts.cur().id]
+		if len(bs) != 2 {
+			t.Fatalf("the chart has %+v", bs)
+		}
+		return bs[0].Sub, bs[1].Sub
+	}
+	if sell, buy := subs(); sell != "46,014.41" || buy != "46,014.42" {
+		t.Fatalf("the buttons say %s / %s, want the book's 46,014.41 / 46,014.42", sell, buy)
+	}
+	// The market moves; the ticket stays closed.
+	books[btc] = paper.Price{Bid: 45993.74, Ask: 45993.75}
+	ts.setPrice(btc, 45994)
+	ts.w.Advance(tradingQuoteEvery + time.Second)
+	ts.settleTrading(t)
+	if sell, buy := subs(); sell != "45,993.74" || buy != "45,993.75" {
+		t.Errorf("after the move the buttons say %s / %s, want 45,993.74 / 45,993.75", sell, buy)
+	}
+	// Once the book is old the buttons say the last price, not a gone bid.
+	st := ts.tradingOf()
+	st.booksGot = st.booksGot.Add(-pmBooksLast - time.Second)
+	ts.setPrice(btc, 45990)
+	ts.w.Frame()
+	last := ts.priceLabel(btc, 45990)
+	if sell, buy := subs(); sell != last || buy != last {
+		t.Errorf("with an old book the buttons say %s / %s, want the last %s", sell, buy, last)
 	}
 }
