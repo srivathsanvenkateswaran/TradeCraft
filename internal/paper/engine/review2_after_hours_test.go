@@ -79,6 +79,28 @@ func TestRR2QueuedReverseTurnsThePosition(t *testing.T) {
 	}
 }
 
+// A reverse queued on Saturday for a long 3, behind a waiting buy of 100 placed before it: the buy fills first, and
+// the reverse sells no more than the 6 its funds were checked for, so it can't open a short of 103 unchecked.
+func TestAQueuedReverseIsNeverMoreThanWasChecked(t *testing.T) {
+	r := newExtRig(t, nyAt(t, "2026-12-18 11:00"))
+	r.src.set(aapl, flat(nyAt(t, "2026-12-18 10:59").Unix(), 337))
+	r.e.Place(paper.Order{Symbol: aapl, Side: paper.Buy, Type: paper.Market, Qty: 3})
+	r.now.Store(nyAt(t, "2026-12-19 12:00").UnixMilli())
+	if _, err := r.e.Place(paper.Order{Symbol: aapl, Side: paper.Buy, Type: paper.Market, Qty: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.Reverse(aapl); err != nil {
+		t.Fatal(err)
+	}
+	open := nyAt(t, "2026-12-21 09:30").Unix()
+	r.now.Store(open*1000 + 20000)
+	r.feed.send(aapl, hub.Update{Bars: []series.Candle{flat(nyAt(t, "2026-12-18 15:59").Unix(), 337.76)}})
+	r.feed.send(aapl, hub.Update{Bars: []series.Candle{bar(open, 340.5, 341, 340, 340.8)}})
+	if q := r.e.Account().Positions[aapl].Qty; q != 97 {
+		t.Errorf("long 103 after the buy, then a reverse checked for 6: ends at %v, want 97", q)
+	}
+}
+
 // Bracketed long, Close pressed at 09:30:10 with no session trade (it waits); the stop loss fills in the 09:30
 // bar; the queued close then finds nothing to close and is cancelled with a line in the history.
 func TestRR2QueuedCloseAfterTheStopFilled(t *testing.T) {

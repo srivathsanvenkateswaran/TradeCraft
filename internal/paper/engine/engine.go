@@ -834,6 +834,7 @@ func (e *Engine) change(fn func(a *paper.Account, at int64) ([]paper.Execution, 
 
 // Place places an order: a market order at the last price, the others to wait for theirs.
 func (e *Engine) Place(o paper.Order) (paper.Account, error) {
+	o.Closes = "" // only the engine's own Close and Reverse queue one
 	e.mu.Lock()
 	full := e.acct.CanFollow(o.Symbol)
 	e.mu.Unlock()

@@ -134,7 +134,9 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 				continue
 			}
 			if o.Closes == ReverseOrder {
-				o.Qty = 2 * math.Abs(held)
+				// Never more than the reverse the funds were checked for when it was placed: a position that
+				// grew since is turned only as far as that allows.
+				o.Qty = math.Min(o.Qty, 2*math.Abs(held))
 			} else {
 				o.Qty = math.Min(o.Qty, math.Abs(held))
 			}
