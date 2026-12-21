@@ -134,6 +134,9 @@ const (
 	tkLabelRisk    = "Risk/Reward"
 	tkLabelStart   = "Start creating order"
 	tkLabelNoQuote = "last" // between Sell and Buy where no source quotes a bid and an ask
+	// tkRateWaiting is the rate's line before the symbol's currency has a rate to the account's: orders
+	// that open a position wait for it (README, Paper trading).
+	tkRateWaiting = "waiting for it"
 )
 
 // orderTicket is what a shell keeps of its ticket.
@@ -153,6 +156,7 @@ type orderTicket struct {
 	tpOn, slOn       kit.Switch
 	tp, sl           kit.TextField
 	unit, force      kit.Select
+	unitWas          int // the exits' unit as of the last frame: a change converts the exits from it
 	slider           kit.Slider
 	body             kit.ScrollArea
 	bodyH            int // the fields' height as drawn last, in px
@@ -412,9 +416,31 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 		return value
 	}
 	if tick > 0 {
-		p = math.Round(p/tick) * tick // a price the chart has
+		return onTick(p, tick) // a price the chart has
 	}
 	return math.Round(p*1e10) / 1e10
+}
+
+// tkPriceOf is the price in a price field of the ticket at the symbol's nearest tick, as TradingView prices
+// the order while the field still holds more digits (45800.129 is 45800.13), and whether there is one.
+func (s *Shell) tkPriceOf(f *kit.TextField) (float64, bool) {
+	p, ok := ticketNumber(f)
+	if !ok {
+		return 0, false
+	}
+	return onTick(p, s.symbolTick(s.tradingOf().ticket.symbol, p)), true
+}
+
+// tkRoundField writes a price field's text at the symbol's tick, as TradingView does when the field is left
+// or Enter is pressed in it. A text that is no price, or is one at the tick, stays as it was typed.
+func (s *Shell) tkRoundField(f *kit.TextField) {
+	p, ok := s.tkPriceOf(f)
+	if !ok || !(p > 0) {
+		return
+	}
+	if v, _ := ticketNumber(f); v != p {
+		f.SetText(s.priceText(s.tradingOf().ticket.symbol, p))
+	}
 }
 
 // ticketNumber is the number in f, and whether it is one.
@@ -431,7 +457,7 @@ func (s *Shell) ticketEntry() (float64, bool) {
 		px, _, ok := s.pmTicketSidePrice(tk.side)
 		return px, ok
 	}
-	return ticketNumber(&tk.price)
+	return s.tkPriceOf(&tk.price)
 }
 
 // ticketOrder is the order as the ticket has it, or what is missing in the ticket's words.
@@ -444,14 +470,14 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 	}
 	o.Qty = qty
 	if o.Type != paper.Market {
-		p, ok := ticketNumber(&tk.price)
+		p, ok := s.tkPriceOf(&tk.price)
 		if !ok || !(p > 0) {
 			return o, errors.New("Enter a price above 0")
 		}
 		o.Price = &p
 	}
 	if o.Type == paper.StopLimit {
-		p, ok := ticketNumber(&tk.stop)
+		p, ok := s.tkPriceOf(&tk.stop)
 		if !ok || !(p > 0) {
 			return o, errors.New("Enter a stop price above 0")
 		}
@@ -467,7 +493,7 @@ func (s *Shell) ticketOrder() (paper.Order, error) {
 		}
 	}
 	entry, hasEntry := s.ticketEntry()
-	tick := math.Pow(10, -float64(s.symbolDecimals(tk.symbol, entry)))
+	tick := s.tkTick(entry)
 	bracket := func(on *kit.Switch, f *kit.TextField, takeProfit bool, name string) (*float64, error) {
 		if !on.On {
 			return nil, nil
@@ -551,9 +577,9 @@ func (s *Shell) tkSlide() {
 	}
 }
 
-// tkTick is the least step of the ticket's symbol's prices: the last decimal the chart writes them with.
+// tkTick is the least step of the ticket's symbol's prices (symbolTick).
 func (s *Shell) tkTick(entry float64) float64 {
-	return math.Pow(10, -float64(s.symbolDecimals(s.tradingOf().ticket.symbol, entry)))
+	return s.symbolTick(s.tradingOf().ticket.symbol, entry)
 }
 
 // tkExitDefault fills in an exit that was just switched on and has no value: TradingView's 75 ticks from
@@ -568,17 +594,54 @@ func (s *Shell) tkExitDefault(takeProfit bool) {
 	if strings.TrimSpace(f.Text()) != "" || !ok || !(entry > 0) {
 		return
 	}
+	qty, _ := ticketNumber(&tk.qty)
+	f.SetText(s.tkExitText(entry, takeProfit, bracketPrice(entry, tk.side, takeProfit, ticks, unitTicks, s.tkTick(entry), qty), tk.unit.Value))
+}
+
+// tkExitText is the text of an exit at price, for an order from entry, in unit: the price itself, or how far
+// it is from the entry on the exit's side in ticks, in money for the ticket's quantity, or in percent.
+func (s *Shell) tkExitText(entry float64, takeProfit bool, price float64, unit int) string {
+	tk := &s.tradingOf().ticket
 	tick := s.tkTick(entry)
 	qty, _ := ticketNumber(&tk.qty)
-	switch tk.unit.Value {
+	d := price - entry
+	if (tk.side == paper.Sell) == takeProfit {
+		d = -d
+	}
+	switch unit {
 	case unitTicks:
-		f.SetText(qtyText(ticks))
+		return qtyText(math.Round(d / tick))
 	case unitMoney:
-		f.SetText(strconv.FormatFloat(ticks*tick*qty, 'f', 2, 64))
+		return strconv.FormatFloat(math.Round(d*qty*100)/100, 'f', 2, 64)
 	case unitPercent:
-		f.SetText(strconv.FormatFloat(math.Round(ticks*tick/entry*100*1e4)/1e4, 'f', -1, 64))
-	default:
-		f.SetText(s.priceText(tk.symbol, bracketPrice(entry, tk.side, takeProfit, ticks, unitTicks, tick, qty)))
+		return strconv.FormatFloat(math.Round(d/entry*100*1e4)/1e4, 'f', -1, 64)
+	}
+	return s.priceText(tk.symbol, price)
+}
+
+// tkConvertExits writes the exits that were entered in unit from in the ticket's unit now, as TradingView
+// shows the same take profit and stop loss when the unit is changed. An exit that can't be priced, as one
+// in ticks without an entry, stays as it is.
+func (s *Shell) tkConvertExits(from int) {
+	tk := &s.tradingOf().ticket
+	entry, ok := s.ticketEntry()
+	if !ok || !(entry > 0) || from == tk.unit.Value {
+		return
+	}
+	qty, _ := ticketNumber(&tk.qty)
+	for _, e := range []struct {
+		f          *kit.TextField
+		takeProfit bool
+	}{{&tk.tp, true}, {&tk.sl, false}} {
+		v, ok := ticketNumber(e.f)
+		if !ok || !(v > 0) {
+			continue
+		}
+		p := bracketPrice(entry, tk.side, e.takeProfit, v, from, s.tkTick(entry), qty)
+		if math.IsNaN(p) || !(p > 0) {
+			continue
+		}
+		e.f.SetText(s.tkExitText(entry, e.takeProfit, p, tk.unit.Value))
 	}
 }
 
@@ -603,7 +666,7 @@ func (s *Shell) tkExit(takeProfit bool) (float64, bool) {
 // TradingView writes it beside the field: "Ask", "Ask − 1153", "Bid + 1"; "Last" where no source quotes.
 func (s *Shell) tkOffset(f *kit.TextField) string {
 	tk := &s.tradingOf().ticket
-	p, ok := ticketNumber(f)
+	p, ok := s.tkPriceOf(f)
 	ref, kind, has := s.pmTicketSidePrice(tk.side)
 	if !ok || !has || kind == "" {
 		return ""
@@ -787,7 +850,7 @@ func (s *Shell) submitTicket() {
 func (s *Shell) submitWords() (first, second string) {
 	tk := &s.tradingOf().ticket
 	what := strings.TrimSpace(tk.qty.Text()) + " " + ticker(tk.symbol)
-	price := grouped(strings.TrimSpace(tk.price.Text()))
+	price := s.tkPriceWords(&tk.price)
 	switch tk.orderType() {
 	case paper.Market:
 		what += " MARKET"
@@ -796,12 +859,22 @@ func (s *Shell) submitWords() (first, second string) {
 	case paper.Stop:
 		what += " @ " + price + " STOP"
 	default:
-		what += " @ " + grouped(strings.TrimSpace(tk.stop.Text())) + " STOP LIMIT"
+		what += " @ " + s.tkPriceWords(&tk.stop) + " STOP LIMIT"
 	}
 	if tk.modify != "" {
 		return modifyLabel, orderSide(tk.side) + " " + what
 	}
 	return orderSide(tk.side), what
+}
+
+// tkPriceWords is a price field's price as the button says it: at the nearest tick in the symbol's
+// decimals, its thousands apart, as TradingView's button reads "@ 45,990.00" while the field holds
+// 45990.0045800. A text that is no price is said as it is.
+func (s *Shell) tkPriceWords(f *kit.TextField) string {
+	if p, ok := s.tkPriceOf(f); ok {
+		return s.priceLabel(s.tradingOf().ticket.symbol, p)
+	}
+	return grouped(strings.TrimSpace(f.Text()))
 }
 
 // submitLabel is the button's name: what it sends, on one line.
@@ -868,7 +941,9 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 	}
 	if tk.unit.Changed(gtx) {
 		touched = true
+		s.tkConvertExits(tk.unitWas)
 	}
+	tk.unitWas = tk.unit.Value
 	if tk.force.Changed(gtx) {
 		touched = true
 	}
@@ -903,8 +978,13 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		if f.Changed(gtx) {
 			touched = true
 		}
-		if _, ok := f.Submitted(gtx); ok {
+		_, entered := f.Submitted(gtx)
+		if entered {
 			submit = true
+		}
+		price := f == &tk.price || f == &tk.stop || ((f == &tk.tp || f == &tk.sl) && tk.unit.Value == unitPrice)
+		if left := f.Blurred(gtx); price && (left || entered) {
+			s.tkRoundField(f)
 		}
 		if f.Escaped(gtx) {
 			if tk.modify != "" {
@@ -1173,8 +1253,7 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	switch cur := cost.Currency; {
 	case !cost.OK && cur == paper.Unknown:
 		beside = "no rate for its currency"
-	case !cost.OK:
-		beside = "no " + cur + " rate"
+	case !cost.OK: // the rate's line under the box says the ticket waits for it
 	case cost.Value > 0:
 		beside = money(cost.Margin)
 	}
@@ -1209,11 +1288,9 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 	case tk.replay:
 		rows = []boxRow{{labelValue, amount(cost.Value), ""}, {labelFee, amount(cost.Fee), ""}}
 	case !cost.OK:
-		in := cost.Currency
-		if in == paper.Unknown {
-			in = "(symbol's currency)"
-		}
-		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), in}, {pmLabelFunds, amount(cost.Available), code}}
+		// Without the rate the value has no figure in the account's money: a dash, not the symbol's figure
+		// beside dollars.
+		rows = []boxRow{{tkTradeLabel(cost.Leverage), "—", code}, {pmLabelFunds, amount(cost.Available), code}}
 	case cost.Leverage != 1:
 		rows = []boxRow{{tkTradeLabel(cost.Leverage), amount(cost.Value), code}, {pmLabelFunds, amount(cost.Available), code}}
 	}
@@ -1248,6 +1325,8 @@ func (s *Shell) layoutTicketFields(gtx layout.Context, pad, inner int) int {
 				text += " · " + paper.Age(age) + " ago"
 			}
 			notes = append(notes, [2]string{cur + " rate", text})
+		} else if !cost.OK && cur != "" && cur != paper.Unknown && cur != code {
+			notes = append(notes, [2]string{cur + " rate", tkRateWaiting})
 		}
 	}
 	for _, n := range notes {

@@ -437,6 +437,18 @@ type Spread struct {
 	Source    string  `json:"source"`
 }
 
+// SpreadAnswer is one symbol's answer of ManySpreads: its spread, or Err.
+type SpreadAnswer struct {
+	Spread
+	Err string `json:"error,omitempty"`
+}
+
+// ManySpreads is a Spreads that reads several symbols' at once, as GET /api/spread?symbols= does: the
+// Buy and Sell buttons' and the panel's bids and asks in one request.
+type ManySpreads interface {
+	SpreadsOf(ctx context.Context, symbols []string) (map[string]SpreadAnswer, error)
+}
+
 // Spreads is a Data that also reads a symbol's live spread, as GET /api/spread does. The dialog's Live
 // spread is there when the binary's Data is one.
 type Spreads interface {

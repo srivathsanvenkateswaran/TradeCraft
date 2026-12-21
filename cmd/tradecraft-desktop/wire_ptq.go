@@ -90,8 +90,17 @@ func (i deskImports) Signal(ctx context.Context, name string, csv []byte) (json.
 	return raw(r.Strategy)
 }
 
-// Spread is providers.GetSpread, the live bid and ask of GET /api/spread.
+// Spread is providers.GetSpreadShared, the live bid and ask of GET /api/spread.
 func (*providerData) Spread(ctx context.Context, symbol string) (shell.Spread, error) {
-	sp, err := providers.GetSpread(ctx, symbol)
+	sp, err := providers.GetSpreadShared(ctx, symbol)
 	return shell.Spread{Symbol: sp.Symbol, Bid: sp.Bid, Ask: sp.Ask, SpreadPct: sp.SpreadPct, Source: sp.Source}, err
+}
+
+// SpreadsOf is providers.GetSpreads, GET /api/spread with several symbols.
+func (*providerData) SpreadsOf(ctx context.Context, symbols []string) (map[string]shell.SpreadAnswer, error) {
+	out := map[string]shell.SpreadAnswer{}
+	for sym, a := range providers.GetSpreads(ctx, symbols) {
+		out[sym] = shell.SpreadAnswer{Spread: shell.Spread{Symbol: a.Symbol, Bid: a.Bid, Ask: a.Ask, SpreadPct: a.SpreadPct, Source: a.Source}, Err: a.Err}
+	}
+	return out, nil
 }

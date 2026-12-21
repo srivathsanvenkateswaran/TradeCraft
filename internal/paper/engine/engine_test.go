@@ -560,3 +560,22 @@ func TestAStopDuringAGapsLoadKeepsIt(t *testing.T) {
 		t.Error("the dip to 94 in the gap was never checked after the restart")
 	}
 }
+
+// An account saved with a 0.5 stop and target on a 1.5 long (before exits followed the position) is read
+// with both for 1.5, and written so, before any bar is checked.
+func TestTheEngineCoversASavedHalfCoveredPosition(t *testing.T) {
+	r := &rig{dir: t.TempDir(), feed: &feed{}, src: &source{bars: map[string][]series.Candle{}}, now: &atomic.Int64{}}
+	r.now.Store(t0*1000 + 5000)
+	saved := `{"paper":{"balance":100000,"positions":{"X":{"qty":1.5,"avg":100}},"orders":[
+		{"id":"o2s","symbol":"X","side":"sell","type":"stop","price":95,"qty":0.5,"bracket":true,"oco":"ocoo2","note":"stop loss","placed":2},
+		{"id":"o2t","symbol":"X","side":"sell","type":"limit","price":110,"qty":0.5,"bracket":true,"oco":"ocoo2","note":"take profit","placed":2}],"history":[]}}`
+	if err := os.WriteFile(filepath.Join(r.dir, state.File), []byte(saved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.open(t)
+	for name, a := range map[string]paper.Account{"in memory": r.e.Account(), "on disk": r.saved(t)} {
+		if len(a.Orders) != 2 || a.Orders[0].Qty != 1.5 || a.Orders[1].Qty != 1.5 {
+			t.Errorf("%s the exits are %+v, want both for 1.5", name, a.Orders)
+		}
+	}
+}

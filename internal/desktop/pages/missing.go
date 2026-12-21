@@ -28,6 +28,15 @@ func KeyLink(provider string) string {
 	return "Add a key for " + provider + " in Settings"
 }
 
+// KeyLinkShort is KeyLink for a place too narrow for it, such as the details under the watchlist: "Add a
+// Finnhub key". The link opens Settings all the same.
+func KeyLinkShort(provider string) string {
+	if name := ProviderName(provider); name != "" {
+		provider = name
+	}
+	return "Add a " + provider + " key"
+}
+
 // backAt is the line for a source that rests until t.
 func backAt(t time.Time) string { return "Back at " + t.Local().Format("15:04") + "." }
 
@@ -63,8 +72,16 @@ func (v *MissingView) Layout(gtx layout.Context, th *kit.Theme, m market.Missing
 		add(func() layout.Dimensions { return th.Wrapped(lg, backAt(m.Until), kit.Body, th.Muted) })
 	}
 	if m.Provider != "" {
+		// The link's words show whole: in the panel's room, and in fewer words where even that is too narrow
+		// ("Add a key for Finnhub in Sett…" in the details column, dogfood 2026-12-21).
+		room := max(0, size.X-2*pad)
 		v.link.Kind, v.link.Label = kit.Plain, KeyLink(m.Provider)
-		add(func() layout.Dimensions { return v.link.Layout(lg, th) })
+		if !v.link.Fits(gtx, th, room) {
+			v.link.Label = KeyLinkShort(m.Provider)
+		}
+		kg := gtx
+		kg.Constraints = layout.Constraints{Max: image.Pt(room, 1<<20)}
+		add(func() layout.Dimensions { return v.link.Layout(kg, th) })
 	}
 	total := 0
 	for i, p := range parts {
