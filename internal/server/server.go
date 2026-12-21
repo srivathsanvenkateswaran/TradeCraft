@@ -87,6 +87,7 @@ type Config struct {
 // Server holds the routes and shared state.
 type Server struct {
 	cfg    Config
+	app    bool // / goes to /app: the server has the page with its program, decided at New
 	mux    *routeMux
 	events *Events
 	hub    *hub.Hub       // the live streams, once for the desktop's charts, every page, alerts and fills
@@ -158,7 +159,8 @@ func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: &routeMux{ServeMux: http.NewServeMux()}, events: NewEvents(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
+	s := &Server{cfg: cfg, mux: &routeMux{ServeMux: http.NewServeMux()}, events: NewEvents(), state: cfg.State, dataDirID: instance.DirID(store.DataDir),
+		app: webapp.Built(cfg.App)}
 	// Before the areas: their routes, and later the alert checker and the paper engine, have the hub.
 	live := hub.Options{Dial: hub.Dial, Candles: providers.LoadCandles, Quotes: providers.GetQuotes}
 	if cfg.Live != nil {
@@ -618,12 +620,15 @@ func (s *Server) routesCore() {
 		}
 		redirect(w, r, "/classic")
 	})
-	if s.cfg.App == nil {
-		// A server without the page (some tests) keeps the classic one at /.
-		s.mux.HandleFunc("GET /{$}", classic)
-	} else {
+	if s.app {
 		// The page at /app is what a browser gets: / goes there with its query, so /?symbol=AAPL still opens AAPL.
 		s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/app") })
+	} else {
+		// A server built without the program (go generate failed or wasn't run) keeps the classic page at /,
+		// which works, rather than send the browser to a page that only says how to build it.
+		s.mux.HandleFunc("GET /{$}", classic)
+	}
+	if s.cfg.App != nil {
 		app := webapp.Handler(s.cfg.App)
 		s.mux.Handle("GET /app", app)
 		s.mux.Handle("GET /app/", app)
@@ -639,7 +644,7 @@ func (s *Server) routesCore() {
 		rel := strings.TrimPrefix(r.URL.Path, "/")
 		// TradingView's addresses with this server's host, /chart/<id>/ or /screener/, are the page's under
 		// /app. A file of the classic page's comes first.
-		if s.cfg.App != nil && webapp.IsPage("/app"+r.URL.Path) {
+		if s.app && webapp.IsPage("/app"+r.URL.Path) {
 			if _, err := fs.Stat(s.cfg.Web, path.Clean("/" + rel)[1:]); err != nil {
 				redirect(w, r, "/app"+r.URL.Path)
 				return
@@ -747,6 +752,10 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
+
+// AppBuilt is whether / goes to /app: whether the server was built with the page's program. Without it the
+// address to open is the server's base, where the classic page is.
+func (s *Server) AppBuilt() bool { return s.app }
 
 // Paper is the paper engine, nil without a state: the desktop process notifies about its executions.
 func (s *Server) Paper() *engine.Engine { return s.paper }

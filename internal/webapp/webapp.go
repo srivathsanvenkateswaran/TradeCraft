@@ -103,6 +103,16 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Built is whether files has the compiled program, app.wasm.gz: a server built without go generate has only
+// index.html and boot.js, and its /app says how to build the rest.
+func Built(files fs.FS) bool {
+	if files == nil {
+		return false
+	}
+	_, err := fs.Stat(files, "app.wasm.gz")
+	return err == nil
+}
+
 // IsPage is whether path is an address of the page itself: /app, a layout's /app/chart/<id>/ or another page's
 // address under /app. The server sends / and those addresses without /app (TradingView's own paths) here.
 func IsPage(path string) bool {

@@ -29,6 +29,9 @@ type Info struct {
 	DataDir string `json:"dataDir"`
 	Version string `json:"version,omitempty"`
 	Started string `json:"started,omitempty"`
+	// App is whether the server sends / to the page at /app, which it does when it was built with the page's
+	// program. A record without it (a server from before, or one built without the program) is opened at /.
+	App bool `json:"app,omitempty"`
 }
 
 // PageURL is URL for a browser: with localhost for 127.0.0.1. A browser keeps the sizes of the page's
@@ -41,9 +44,14 @@ func (i Info) PageURL() string {
 	return i.URL
 }
 
-// AppURL is the address a person opens: the page at /app on PageURL. URL and PageURL stay the server's base,
-// which programs add /api/... to.
-func (i Info) AppURL() string { return i.PageURL() + "/app" }
+// AppURL is the address a person opens: the page at /app on PageURL when the server has it (App), else
+// PageURL, where the classic page is. URL and PageURL stay the server's base, which programs add /api/... to.
+func (i Info) AppURL() string {
+	if i.App {
+		return i.PageURL() + "/app"
+	}
+	return i.PageURL()
+}
 
 // Path is the running-app file in dataDir.
 func Path(dataDir string) string { return filepath.Join(dataDir, File) }
