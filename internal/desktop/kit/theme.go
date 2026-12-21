@@ -21,11 +21,11 @@ type Theme struct {
 	// window has one theme. When it switches themes, the new one gets the old one's host.
 	Host *Host
 
-	// figs is what Figures knows of the font's widths. Copies of the theme share it.
-	figs *figures
+	// figs is what Figures knows of the font's widths, by style. Copies of the theme share it.
+	figs *figureSet
 }
 
 // NewTheme is the kit's theme for a set of tokens. shaper has the fonts of package fonts.
 func NewTheme(t theme.Tokens, shaper *text.Shaper) *Theme {
-	return &Theme{Tokens: t, Shaper: shaper, Font: font.Font{Typeface: fonts.Typeface}, SmallWeight: font.Normal, figs: &figures{}}
+	return &Theme{Tokens: t, Shaper: shaper, Font: font.Font{Typeface: fonts.Typeface}, SmallWeight: font.Normal, figs: &figureSet{}}
 }

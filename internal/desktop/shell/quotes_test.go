@@ -462,9 +462,10 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	ts.awaitQuotes(t)
 	// The chart's feed brings BTCUSDT a newer price.
 	ts.feedTick(t, 48000)
-	// The quote's percent, worked out for the feed's price: 48,000 − 48,000 / 0.98.
+	// The change from the quote's close before (47,000 / 0.98 = 47,959.18), worked out for the feed's price:
+	// the row's change follows the chart's price, as the legend's does, and doesn't keep the quote's percent.
 	want := map[string][]string{
-		"BTCUSDT": {"BTCUSDT", "48,000.00", "−979.59", "−2.00%"},
+		"BTCUSDT": {"BTCUSDT", "48,000.00", "40.82", "0.09%"},
 		"ETHUSDT": {"ETHUSDT", "1,500.00", "14.85", "1.00%"},
 		"AAPL":    {"AAPL", "—", "—", "—"},
 	}
@@ -489,7 +490,7 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.feedTick(t, 351.5)
 	want["AAPL"] = []string{"AAPL", "351.50", "—", "—"}
-	want["BTCUSDT"] = []string{"BTCUSDT", "47,990.00", "−979.39", "−2.00%"}
+	want["BTCUSDT"] = []string{"BTCUSDT", "47,990.00", "30.82", "0.06%"}
 	for ticker, want := range want {
 		if got := ts.rowTexts(t, ticker); !slices.Equal(got, want) {
 			t.Errorf("with the chart on AAPL the row of %s says %q, want %q", ticker, got, want)
@@ -725,7 +726,7 @@ func TestQuotesAreMeasuredOnTheGoroutine(t *testing.T) {
 			t.Errorf("%s's texts were measured for %v, want the window's %v", sym, q.measured, gtx.Metric)
 		}
 		for c := wlLast; c < wlCols; c++ {
-			if want := ts.th.MeasureFigures(gtx, q.text[c], kit.Roomy); q.width[c] != want {
+			if want := ts.th.MeasureFigures(gtx, q.text[c], kit.Quote); q.width[c] != want {
 				t.Errorf("%s's %q is %d px wide as the goroutine measured it, want %d", sym, q.text[c], q.width[c], want)
 			}
 		}
@@ -845,4 +846,23 @@ func TestQuotesAreAskedAtOnceWhenTheWindowShows(t *testing.T) {
 	ts.asked(t)
 	ts.w.Frame()
 	ts.noRequest(t, "a second frame after it showed")
+}
+
+// A quote whose source sends its close has the change from it: Nasdaq rounds AAPL's percent to 1.26 where the
+// day's is 1.2652 % (+4.22 at 337.76), and the change worked back from the percent would say 4.20.
+func TestAQuoteTakesItsSourcesClose(t *testing.T) {
+	got := newWlQuote("US:AAPL", Quote{Price: 337.76, ChangePct: 1.26, PrevClose: 333.54}, nil)
+	if got.text[wlChg] != "4.22" || got.text[wlPct] != "1.27%" || got.prev != 333.54 {
+		t.Errorf("with the close 333.54 the row says %q %q (close %v), want 4.22 1.27%%", got.text[wlChg], got.text[wlPct], got.prev)
+	}
+	if got := newWlQuote("US:AAPL", Quote{Price: 337.76, ChangePct: 1.26}, nil); got.text[wlChg] != "4.20" {
+		t.Errorf("without a close the row says %q, want the 4.20 the percent gives", got.text[wlChg])
+	}
+	// The same close and price are the same quote, though the percent is worked out again.
+	last := map[string]*wlQuote{"US:AAPL": got}
+	q := Quote{Price: 337.76, ChangePct: 1.26, PrevClose: 333.54}
+	first, _ := makeQuotes([]string{"US:AAPL"}, []string{"US:AAPL"}, map[string]Quote{"US:AAPL": q}, last, nil)
+	if _, changed := makeQuotes([]string{"US:AAPL"}, []string{"US:AAPL"}, map[string]Quote{"US:AAPL": q}, first, nil); changed {
+		t.Error("the same quote with its close is a new one")
+	}
 }

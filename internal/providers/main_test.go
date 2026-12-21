@@ -131,5 +131,8 @@ func resetState() {
 	feedMemo.path = ""
 	feedMu.Unlock()
 	resetCalls()
+	dayCloses.mu.Lock()
+	dayCloses.m = nil
+	dayCloses.mu.Unlock()
 	setHandler(nil)
 }

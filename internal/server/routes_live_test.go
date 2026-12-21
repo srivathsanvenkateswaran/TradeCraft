@@ -372,7 +372,12 @@ func TestSubscribeAnswersUnreachable(t *testing.T) {
 // A page's watchlist rows subscribe their quotes: a BINANCE symbol's comes on Binance's ticker stream, the
 // others in the hub's one batch, as "live" events with a quote (stage 4, PR 13).
 func TestAPagesQuotesComeOnTheStream(t *testing.T) {
-	srv, _, f, _ := liveServer(t)
+	srv, _, f, c := liveServer(t)
+	// Yesterday's daily close, which the day's change is from: not the ticker's rolling 24 hours.
+	day := time.Now().Unix() / 86400 * 86400
+	c.Mu.Lock()
+	c.Bars["BINANCE:BTCUSDT"] = []series.Candle{{Time: day - 86400, Close: 98461}, {Time: day, Close: 97250.5}}
+	c.Mu.Unlock()
 	p := openPage(t, srv, "p1")
 	ask(t, srv, "POST", "/api/live/subscribe", subsJSON("p1",
 		`{"symbol":"BINANCE:BTCUSDT","provider":"Binance","kind":"quote","priority":"watchlist"}`), 200)
@@ -381,7 +386,7 @@ func TestAPagesQuotesComeOnTheStream(t *testing.T) {
 		return f.PushData("btcusdt@ticker", `{"e":"24hrTicker","c":"97250.5","P":"-1.23"}`) == 1
 	})
 	l := p.live(t, "the quote", func(l liveEvent) bool { return l.Quote != nil })
-	if l.Symbol != "BINANCE:BTCUSDT" || l.Quote.Price != 97250.5 || l.Quote.ChangePct != -1.23 {
+	if want := (97250.5 - 98461) / 98461 * 100; l.Symbol != "BINANCE:BTCUSDT" || l.Quote.Price != 97250.5 || l.Quote.ChangePct != want {
 		t.Errorf("the event is %+v with %+v", l, *l.Quote)
 	}
 }

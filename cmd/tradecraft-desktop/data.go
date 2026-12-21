@@ -185,7 +185,7 @@ func quotesOf(qs map[string]providers.Quote) map[string]shell.Quote {
 		if q.Error != "" {
 			out[id] = shell.Quote{Err: q.Error}
 		} else {
-			out[id] = shell.Quote{Price: q.Price, ChangePct: q.ChangePct, Fresh: q.Fresh}
+			out[id] = shell.Quote{Price: q.Price, ChangePct: q.ChangePct, PrevClose: q.PrevClose, Fresh: q.Fresh}
 		}
 	}
 	return out

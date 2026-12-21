@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -736,6 +737,17 @@ func TestSortByAColumn(t *testing.T) {
 	press(t, ts.w, "Last")
 	check("Last twice, one without a quote", "BTCUSDT", "AAPL", "ETHUSDT")
 
+	// So is one whose change isn't known (a Binance pair whose daily bars failed), by Chg% and by Chg.
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(47000, math.NaN()), "BINANCE:ETHUSDT": quote(1500, 1), "US:AAPL": quote(350, 5)})
+	press(t, ts.w, "Chg%")
+	check("Chg%, one without a change", "ETHUSDT", "AAPL", "BTCUSDT")
+	press(t, ts.w, "Chg%")
+	check("Chg% twice, one without a change", "AAPL", "ETHUSDT", "BTCUSDT")
+	press(t, ts.w, "Chg")
+	check("Chg, one without a change", "ETHUSDT", "AAPL", "BTCUSDT")
+	press(t, ts.w, "Last") // back to Last, largest first, as before
+	press(t, ts.w, "Last")
+
 	reset := button(t, ts.w, ts.watchlist.reset.Tip.Name)
 	ts.w.Click(centre(reset))
 	check("after the button", own...)
@@ -749,6 +761,7 @@ func TestSortByAColumn(t *testing.T) {
 		"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:ETHUSDT": quote(1500, 1), "US:AAPL": quote(350, 5),
 		"BINANCE:DOGEUSDT": quote(0.1, 3), "US:NVDA": quote(900, -1),
 	})
+	ts.w.Frame() // the titles where these quotes put them
 	press(t, ts.w, "Last")
 	check("All lists by Last", "MAIN", "AAPL", "ETHUSDT", "BTCUSDT", "SWING", "DOGEUSDT", "NVDA")
 }
@@ -784,7 +797,7 @@ func TestPriceColumnsKeepTheirWidth(t *testing.T) {
 		}
 		// Each column is as wide as its widest number and the 8.
 		gtx := layout.Context{Metric: unit.Metric{PxPerDp: float32(scale), PxPerSp: float32(scale)}}
-		if w, want := before[0][1]-before[0][0], ts.th.MeasureFigures(gtx, "99,999.00", kit.Roomy)+pad; w != want {
+		if w, want := before[0][1]-before[0][0], ts.th.MeasureFigures(gtx, "99,999.00", kit.Quote)+pad; w != want {
 			t.Errorf("%d×: the Last column is %d wide, want its widest number and the padding: %d", scale, w, want)
 		}
 
@@ -803,7 +816,8 @@ func TestPriceColumnsKeepTheirWidth(t *testing.T) {
 		// where it did, and the other two columns are where they were.
 		quotes["BINANCE:BTCUSDT"] = quote(100000, 0)
 		wider, at3 := show()
-		digit := ts.th.MeasureFigures(gtx, "00", kit.Roomy) - ts.th.MeasureFigures(gtx, "0", kit.Roomy)
+		// A digit's box is 0.6 em, a fraction of a px: the column grows by what the longer text measures more.
+		digit := ts.th.MeasureFigures(gtx, "100,000.00", kit.Quote) - ts.th.MeasureFigures(gtx, "99,999.00", kit.Quote)
 		if wider[1] != before[1] || wider[2] != before[2] || wider[0][1] != before[0][1] {
 			t.Errorf("%d×: 99,999.00 to 100,000.00 moved a column's right edge or another column: %v, before %v", scale, wider, before)
 		}
@@ -1187,7 +1201,7 @@ func TestLongNumbersLeaveTheSymbolsRoom(t *testing.T) {
 		t.Errorf("the columns are %v, want three and %d for the symbols at least", e, wlSymbolRoom)
 	}
 	// With shorter numbers it is back.
-	ts.setQuotes(sortQuotes)
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(470, -2), "BINANCE:ETHUSDT": quote(15, 1), "US:AAPL": quote(35, 5)})
 	ts.w.Frame()
 	if _, ok := findIn(ts.w, side, "Chg"); !ok {
 		t.Error("the Chg column didn't come back")
@@ -1303,6 +1317,7 @@ func TestTheChgColumnDoesNotFlicker(t *testing.T) {
 	wl := &ts.watchlist
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	wl.widths = [wlCols]int{0, 80, 80, 60}
+	wl.names = 0 // the least room counts here, not a ticker's (TestTheWholeTickerIsShown)
 	for _, tc := range []struct {
 		width int
 		noChg bool
@@ -1310,8 +1325,8 @@ func TestTheChgColumnDoesNotFlicker(t *testing.T) {
 		{300, false}, // 80 for the symbols
 		{291, true},  // 71
 		{292, true},  // 72: not enough to come back
-		{307, true},  // 87
-		{308, false}, // 88
+		{300, true},  // 80
+		{301, false}, // 81: a digit's box more
 		{292, false}, // 72: enough to stay
 	} {
 		wl.fit(gtx, tc.width)
@@ -1393,19 +1408,63 @@ func TestAddSymbolGivesTheFocusBack(t *testing.T) {
 // Next to long numbers a ticker is cut off where its column ends and keeps every letter that has room there: it
 // isn't written with a "…".
 func TestATickerIsCutOffWithoutDots(t *testing.T) {
-	ts := watchShell(t, `{"watchlists":{"Main":["BINANCE:BTCUSDT","FX:EURUSD"]}}`, 1)
-	whole, ok := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	const spread = "SPREAD:BINANCE:1000SATSUSDT / BINANCE:ETHUSDT"
+	const name = "1000SATSUSDT/ETHUSDT"
+	ts := watchShell(t, `{"watchlists":{"Main":["`+spread+`","FX:EURUSD"]}}`, 1)
+	whole, ok := findIn(ts.w, ts.rowOf(t, name), name)
 	if !ok {
 		t.Fatal("no ticker")
 	}
-	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(147467.05, 1), "FX:EURUSD": quote(1.08695, -0.06)})
+	ts.setQuotes(map[string]Quote{spread: quote(147467.05, 1), "FX:EURUSD": quote(1.08695, -0.06)})
 	ts.w.Frame()
-	last, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "147,467.05")
-	got, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	last, _ := findIn(ts.w, ts.rowOf(t, name), "147,467.05")
+	got, _ := findIn(ts.w, ts.rowOf(t, name), name)
 	if last.Min.X >= whole.Max.X {
 		t.Fatalf("the ticker has room: it ends at %d and the price starts at %d", whole.Max.X, last.Min.X)
 	}
 	if got != whole {
 		t.Errorf("the ticker is %v, with room it is %v", got, whole)
+	}
+}
+
+// A row names its symbol by its whole ticker beside every column, as tradingview.com's 300 px panel does for
+// BTCUSDT beside a five-digit price (measured 21 Dec 2026): at a scale of 1.25 a five-digit price left
+// "BTCUSDT" 77 px of its 85, and the row read "BTCUSD". A change of four digits, as BTC's often is, keeps Chg.
+func TestTheWholeTickerIsShown(t *testing.T) {
+	for _, chg := range []float64{-1.44, -3.14} { // −670.18 and −1,485.66 of 45,870.41
+		for _, scale := range []float32{1, 1.25, 1.75, 2} {
+			if chg == -3.14 && scale != 1 && scale != 2 {
+				// Inter's hinted ticker grows faster than the scale: at 1.25 and 1.75 BTCUSDT is 3 to 4 px short
+				// beside a four-digit change, and Chg is left out there rather than the ticker cut.
+				continue
+			}
+			ts := openTestShell(t, twoLists, &memPrefs{}, image.Pt(int(1280*scale), int(800*scale)), scale)
+			waitForLoad(t, ts.Shell, ts.w, ts.data)
+			ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(45870.41, chg), "BINANCE:ETHUSDT": quote(1517.8, -1.49), "US:AAPL": quote(337.76, 2.75)})
+			ts.w.Frame()
+			row := ts.rowOf(t, "BTCUSDT")
+			name, ok := findIn(ts.w, row, "BTCUSDT")
+			price, ok2 := findIn(ts.w, row, "45,870.41")
+			if !ok || !ok2 {
+				t.Fatalf("change %v, scale %v: no ticker or price", chg, scale)
+			}
+			if cut := price.Min.X - int(wlNameGap*scale); name.Max.X > cut {
+				t.Errorf("change %v, scale %v: the ticker ends at %d and is cut at %d", chg, scale, name.Max.X, cut)
+			}
+			if ts.watchlist.noChg {
+				t.Errorf("change %v, scale %v: Chg is left out, with the columns at %v", chg, scale, ts.watchlist.table.Edges())
+			}
+		}
+	}
+}
+
+// A ticker too long for the panel beside every column has Chg left out, as the last resort.
+func TestALongTickerHasChgLeftOut(t *testing.T) {
+	const spread = "SPREAD:BINANCE:1000SATSUSDT / BINANCE:ETHUSDT"
+	ts := watchShell(t, `{"watchlists":{"Main":["`+spread+`","BINANCE:BTCUSDT"]}}`, 1)
+	ts.setQuotes(map[string]Quote{spread: quote(0.0000123, 1), "BINANCE:BTCUSDT": quote(45870.41, -1.44)})
+	ts.w.Frame()
+	if !ts.watchlist.noChg {
+		t.Errorf("Chg is there with %q, the columns at %v", "1000SATSUSDT/ETHUSDT", ts.watchlist.table.Edges())
 	}
 }

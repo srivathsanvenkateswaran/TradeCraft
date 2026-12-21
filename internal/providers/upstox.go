@@ -312,7 +312,7 @@ func upstoxQuotes(ctx context.Context, keys []string) (map[string]Quote, error) 
 		for _, r := range j.Data {
 			q := Quote{Price: r.Last, Volume: r.Volume}
 			if r.Close != 0 {
-				q.ChangePct = (r.Last - r.Close) / r.Close * 100
+				q.ChangePct, q.PrevClose = (r.Last-r.Close)/r.Close*100, r.Close
 			}
 			out[r.Key] = q
 		}

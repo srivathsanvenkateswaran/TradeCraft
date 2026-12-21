@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -795,6 +796,16 @@ func TestThePagesQuotes(t *testing.T) {
 	c.LiveEvent([]byte(`{"symbol":"US:AAPL","kind":"quote","state":"polling","quote":{"price":201.5,"changePct":1.2},"fresh":{"delayMin":15}}`))
 	if got := q.of("US:AAPL"); got.Price != 201.5 || got.ChangePct != 1.2 || got.Fresh.DelayMin != 15 {
 		t.Errorf("AAPL's quote is %+v", got)
+	}
+	// A change that isn't known comes as null, and is no number.
+	c.LiveEvent([]byte(`{"symbol":"BINANCE:BTCUSDT","kind":"quote","state":"streaming","quote":{"price":45870.41,"changePct":null}}`))
+	if got := q.of("BINANCE:BTCUSDT"); got.Price != 45870.41 || !math.IsNaN(got.ChangePct) {
+		t.Errorf("BTCUSDT's quote without a change is %+v", got)
+	}
+	// The close the change is from comes with it.
+	c.LiveEvent([]byte(`{"symbol":"BINANCE:BTCUSDT","kind":"quote","state":"streaming","quote":{"price":45870.41,"changePct":-1.2,"prevClose":46442.97}}`))
+	if got := q.of("BINANCE:BTCUSDT"); got.PrevClose != 46442.97 {
+		t.Errorf("BTCUSDT's quote with its close is %+v", got)
 	}
 	// The stream breaks for 15 s: the page polls its quotes.
 	c.LiveClosed()
