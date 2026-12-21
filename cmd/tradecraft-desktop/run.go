@@ -361,7 +361,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, m
 	// For the others that find the lock held: a second launch asks this URL to raise the window, and
 	// tradecraft-cli sends its alert changes here.
 	d.info = instance.Info{Port: p, URL: server.LocalURL(host, p), DataDir: home.DataDir,
-		Version: version.Short(), Started: time.Now().UTC().Format(time.RFC3339)}
+		Version: version.Short(), Started: time.Now().UTC().Format(time.RFC3339), App: d.srv.AppBuilt()}
 	if err := writer.Announce(d.info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}

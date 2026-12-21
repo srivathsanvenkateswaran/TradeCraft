@@ -67,10 +67,16 @@ func fakeNetwork(w http.ResponseWriter, r *http.Request) {
 		switch q.Get("q") {
 		case "aapl|stocks":
 			send(`{"data":{"rows":[
-			 {"title":"Apple up","created":"Dec 6, 2026","ago":"5 hours ago","publisher":"Barchart","url":"/articles/apple-up","description":"S&P"},
-			 {"title":"Apple elsewhere","created":"nonsense","publisher":"Reuters","url":"https://reuters.com/x"}]}}`)
+			 {"title":"Apple up","created":"Dec 6, 2026","ago":"5 hours ago","publisher":"Barchart","url":"/articles/apple-up","description":"S&P","related_symbols":["nvda|stocks","aapl|stocks"]},
+			 {"title":"Apple elsewhere","created":"nonsense","publisher":"Reuters","url":"https://reuters.com/x","related_symbols":["aapl|stocks"]}]}}`)
+		case "spy|stocks":
+			// What Nasdaq really answers a stocks query for an ETF: its latest headlines of any company,
+			// among them a market wrap that tags the ETF by its own class.
+			send(`{"data":{"rows":[
+			 {"title":"Novartis misses","created":"Dec 5, 2026","url":"/articles/nvs","related_symbols":["nvs|stocks"]},
+			 {"title":"Stocks finish higher","created":"Dec 5, 2026","url":"/articles/wrap","related_symbols":["spy|etf","qqq|etf","aapl|stocks"]}]}}`)
 		case "spy|etf":
-			send(`{"data":{"rows":[{"title":"SPY flat","created":"Dec 5, 2026","url":"/articles/spy"}]}}`)
+			send(`{"data":{"rows":[{"title":"SPY flat","created":"Dec 5, 2026","url":"/articles/spy","related_symbols":["spy|etf"]}]}}`)
 		default:
 			send(`{"data":{"rows":[]}}`)
 		}
@@ -325,7 +331,7 @@ func TestNews(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", body, want)
 	}
 	// An ETF falls through to Nasdaq's etf class; a symbol with no news says so.
-	if n, _ = read("/api/news?symbol=US:SPY"); n.Note != "Headlines for SPY from Nasdaq" || len(n.Items) != 1 {
+	if n, _ = read("/api/news?symbol=US:SPY"); n.Note != "Headlines for SPY from Nasdaq" || len(n.Items) != 1 || n.Items[0]["title"] != "SPY flat" {
 		t.Fatalf("%+v", n)
 	}
 	if _, body = read("/api/news?symbol=US:ZZZZ"); body != `{"items":[],"note":"No headlines found for ZZZZ"}` {
