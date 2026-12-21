@@ -436,6 +436,18 @@ type quote struct {
 	ChangePct *float64 `json:"changePct"`
 	Volume    *float64 `json:"volume"`
 	Error     string   `json:"error"`
+	// The trade outside a US stock's regular hours, when there is one (providers.Quote).
+	ExtPrice     *float64 `json:"extPrice"`
+	ExtChangePct *float64 `json:"extChangePct"`
+	Session      string   `json:"session"`
+}
+
+// extText is q's trade outside the regular session for the table: "337.67 -0.03% pre", "" without one.
+func (q quote) extText() string {
+	if q.ExtPrice == nil {
+		return ""
+	}
+	return fmtNum(*q.ExtPrice) + " " + fmtPctP(q.ExtChangePct) + " " + q.Session
 }
 
 func runQuote(e *env, a args) error {
@@ -472,15 +484,29 @@ func runQuote(e *env, a args) error {
 		}
 		return fail
 	}
+	// PRICE and CHANGE are the regular session's; a US stock outside its regular hours has the pre- or
+	// post-market trade in EXT HOURS, with its change from that close, as --json has it (extPrice).
+	ext := false
+	for _, q := range qs {
+		ext = ext || q.ExtPrice != nil
+	}
 	t := newTable(e.out)
-	t.row("SYMBOL", "PRICE", "CHANGE", "VOLUME")
+	if ext {
+		t.row("SYMBOL", "PRICE", "CHANGE", "VOLUME", "EXT HOURS")
+	} else {
+		t.row("SYMBOL", "PRICE", "CHANGE", "VOLUME")
+	}
 	for _, k := range keys {
 		q := qs[k]
 		if q.Error != "" {
 			t.row(k, "-", "-", "-", q.Error)
 			continue
 		}
-		t.row(k, fmtNumP(q.Price), fmtPctP(q.ChangePct), fmtBigP(q.Volume))
+		if ext {
+			t.row(k, fmtNumP(q.Price), fmtPctP(q.ChangePct), fmtBigP(q.Volume), q.extText())
+		} else {
+			t.row(k, fmtNumP(q.Price), fmtPctP(q.ChangePct), fmtBigP(q.Volume))
+		}
 	}
 	t.flush()
 	return fail

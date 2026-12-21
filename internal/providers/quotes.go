@@ -173,6 +173,30 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 	return out
 }
 
+// onceWait bounds how long GetQuotesOnce waits for the closes that its first answer asked for.
+const onceWait = 8 * time.Second
+
+// GetQuotesOnce is GetQuotes for a caller that asks once and goes, such as the CLI's and the MCP server's quote:
+// a change that the background closes (a Binance pair's day close, a US stock's daily bars outside regular hours)
+// will give is waited for, up to onceWait, and the quotes are asked for again, so that the answer has it.
+func GetQuotesOnce(ctx context.Context, symbols []string) map[string]Quote {
+	out := GetQuotes(ctx, symbols)
+	pending := false
+	for _, q := range out {
+		if q.Error == "" && math.IsNaN(q.ChangePct) {
+			pending = true
+		}
+	}
+	if !pending {
+		return out
+	}
+	deadline := time.Now().Add(onceWait)
+	for (sessCloses.Busy() > 0 || dayCloses.Busy() > 0) && time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return GetQuotes(ctx, symbols)
+}
+
 // quoteBatches are the sources that quote many symbols in one request, by provider id. Each fills out for the
 // symbols it serves that out doesn't have yet.
 var quoteBatches = map[string]func(ctx context.Context, symbols []*Symbol, out map[string]Quote){
