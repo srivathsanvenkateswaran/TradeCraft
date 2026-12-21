@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -214,8 +215,22 @@ type derivHistory struct {
 	End          any    `json:"end"`
 }
 
-func derivCandles(ctx context.Context, ticker, tf string, limit int) ([]series.Candle, error) {
+// derivCandles is up to limit bars of ticker on tf; with end (UTC seconds, 0 for none), the bars that opened
+// before it. A forex pair (fx) has its 2h, 4h, daily and longer bars made from hourly ones on New York's day,
+// as tradingview.com's are (fxsession.go): Deriv's own daily bars are UTC days.
+//
+// Deriv sends no more than a stretch of time a request, whatever count asks (21 Dec 2026: 1,389 hourly bars
+// of frxEURUSD, 83 days, for a count of 2,000 or 5,000), so a page short of count isn't the end of the
+// history. Its history is a year at every granularity (from 22 Dec 2025 that day), and an end before it is
+// answered with the newest bars, which are left out: the page is empty and the loading stops there, without
+// saying that the first bar was reached, so that a forex pair goes on from Yahoo.
+func derivCandles(ctx context.Context, ticker, tf string, limit int, end int64, fx bool) ([]series.Candle, error) {
 	base := series.NativeBase(tf, derivOrder)
+	want := series.MustParseTf(tf)
+	session := fx && fxSessionHours(want)
+	if session {
+		base = "1h"
+	}
 	if base == "" {
 		return nil, fmt.Errorf("Deriv can't build a %s chart", tf)
 	}
@@ -226,17 +241,21 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 		}
 		per := 1
 		if base != tf {
-			per = int(math.Ceil(float64(series.MustParseTf(tf).Seconds) / float64(derivNative[base])))
+			per = int(math.Ceil(float64(want.Seconds) / float64(derivNative[base])))
 		}
-		want := min(limit*per, series.MaxBars)
+		total := min(limit*per, series.MaxBars)
 		var pages [][]series.Candle
 		got := 0
-		var end any = "latest"
+		before := end
 		c := newDerivConn()
 		defer c.close()
-		for got < want {
-			count := min(derivPage, want-got)
-			data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", derivNative[base], count, end})
+		for got < total {
+			count := min(derivPage, total-got)
+			var at any = "latest"
+			if before > 0 {
+				at = before - 1
+			}
+			data, err := derivAsk(ctx, c, derivHistory{symbol, "candles", derivNative[base], count, at})
 			if err != nil {
 				return nil, err
 			}
@@ -244,19 +263,53 @@ func derivCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 			if err != nil {
 				return nil, errors.New("Deriv sent something unreadable")
 			}
-			pages = append(pages, page)
-			got += len(page)
-			if len(page) < count {
+			if before > 0 {
+				page = slices.DeleteFunc(page, func(b series.Candle) bool { return b.Time >= before })
+			}
+			if len(page) == 0 {
 				break
 			}
-			end = page[0].Time - 1
+			pages = append(pages, page)
+			got += len(page)
+			before = page[0].Time
 		}
-		return dedupe(joinPages(pages)), nil
+		return derivAligned(joinPages(pages), derivNative[base]), nil
 	}()
 	if err != nil {
 		mark("deriv", false, err)
 		return nil, err
 	}
 	mark("deriv", true, nil)
+	if session {
+		return last(fxResample(out, want), limit), nil
+	}
 	return finishFor(ctx, out, base, tf, limit), nil
+}
+
+// derivAligned is ascending bars of a page or pages with each bar at the start of its granularity's step.
+// The first bar of a Deriv answer is stamped with the start of the stretch it sends, 08:41:18 for a day, and
+// has only the prices from then: it is joined to the bar of its step from the page before, or left out when
+// there is none, as it lacks the step's beginning.
+func derivAligned(bars []series.Candle, step int64) []series.Candle {
+	out := make([]series.Candle, 0, len(bars))
+	for _, b := range bars {
+		start := floorDiv(b.Time, step) * step
+		n := len(out)
+		switch {
+		case n > 0 && out[n-1].Time == start:
+			c := &out[n-1]
+			c.High = max(c.High, b.High)
+			c.Low = min(c.Low, b.Low)
+			c.Close = b.Close
+			c.Volume += b.Volume
+		case n > 0 && out[n-1].Time > start:
+			// out of order: a repeat of a bar there is
+		case start != b.Time && n == 0:
+			// the stretch's beginning, without the start of its step
+		default:
+			b.Time = start
+			out = append(out, b)
+		}
+	}
+	return out
 }

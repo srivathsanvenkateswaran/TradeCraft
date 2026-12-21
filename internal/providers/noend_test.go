@@ -27,6 +27,7 @@ var noEndRequests = []string{
 	"COINBASE:BTC-USD 1h https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=3600&start=<t>&end=<t>",
 	"KRAKEN:XBTUSD 1D https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440",
 	"FX:EURUSD 1h https://api-fxpractice.oanda.com/v3/instruments/EUR_USD/candles?count=301&granularity=H1&price=M",
+	"FX:EURUSD 1h https://api.derivws.com/trading/v1/options/ws/public",
 	"FX:EURUSD 1h https://api.kraken.com/0/public/OHLC?pair=EURUSD&interval=60",
 	"FX:EURUSD 1h https://query1.finance.yahoo.com/v8/finance/chart/EURUSD%3DX?interval=60m&range=730d&includePrePost=false",
 	"FX:XAUUSD 1D https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/candles?alignmentTimezone=UTC&count=301&dailyAlignment=0&granularity=D&price=M",
