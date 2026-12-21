@@ -304,6 +304,44 @@ func TestNewsChainUS(t *testing.T) {
 	}
 }
 
+// Nasdaq answers a symbol it has no news for with its latest headlines of any company. Those tag other
+// symbols, so a headline is kept only when it names the one asked for: US:ZZZZ gets nothing, not AAPL's.
+func TestNewsDropsHeadlinesOfOtherSymbols(t *testing.T) {
+	l, _ := localWith(t, nil, "nasdaq news")
+	p, err := l.News(context.Background(), market.NewsQuery{Symbol: "US:ZZZZ"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != 0 || p.Missing == nil {
+		t.Errorf("headlines of other symbols shown: %+v", p)
+	}
+	// MSFT is among the symbols the recorded headline tags.
+	p, err = l.News(context.Background(), market.NewsQuery{Symbol: "US:MSFT"})
+	if err != nil || len(p.Items) != 1 {
+		t.Errorf("a tagged symbol: %+v %v", p, err)
+	}
+}
+
+// A coin the feeds don't mention has no headlines. The classic page's "latest crypto headlines instead" line
+// is its own; a symbol's panel shows only what is about the coin.
+func TestCryptoNewsIsOnlyAboutTheCoin(t *testing.T) {
+	l, _ := localWith(t, nil)
+	p, err := l.News(context.Background(), market.NewsQuery{Symbol: "BINANCE:SOLUSDT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != 1 || p.Items[0].Title != "Solana outage" {
+		t.Errorf("SOL: %+v", p.Items)
+	}
+	p, err = l.News(context.Background(), market.NewsQuery{Symbol: "BINANCE:ZZZQUSDT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != 0 || p.Missing == nil {
+		t.Errorf("an unmentioned coin shows headlines: %+v", p)
+	}
+}
+
 func TestNewsForIndiaIsMissing(t *testing.T) {
 	l, net := localWith(t, finnhubKey)
 	p, err := l.News(context.Background(), market.NewsQuery{Symbol: "YAHOO:RELIANCE.NS"})
