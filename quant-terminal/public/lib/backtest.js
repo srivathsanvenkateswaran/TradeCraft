@@ -494,7 +494,7 @@ const csvField = (v) => {
 // an entry's name can have, is quoted.
 export function tradesCsv(trades) {
   const head =
-    "side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason";
+    "side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason,point_value";
   const iso = (t) => new Date(t * 1000).toISOString();
   return [
     head,
@@ -511,6 +511,7 @@ export function tradesCsv(trades) {
         t.bars,
         csvField(t.entryReason),
         csvField(t.exitReason),
+        t.pointValue ?? 1, // a futures contract's: qty × price × point_value is a side's value
       ].join(","),
     ),
   ].join("\n");

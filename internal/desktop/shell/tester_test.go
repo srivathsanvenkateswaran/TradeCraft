@@ -725,7 +725,7 @@ func TestExportTradesIsTodaysCSV(t *testing.T) {
 	if name != "BTCUSDT-1h-trades.csv" {
 		t.Errorf("the file is %q, want BTCUSDT-1h-trades.csv", name)
 	}
-	if want := backtest.TradesCSV(listedTrades(ts.testerRun().Result)); string(data) != want || !strings.HasSuffix(want, ",Open") || !strings.HasPrefix(want, "side,entry_time,") {
+	if want := backtest.TradesCSV(listedTrades(ts.testerRun().Result)); string(data) != want || !strings.HasSuffix(want, ",Open,1") || !strings.HasPrefix(want, "side,entry_time,") {
 		t.Errorf("the file has\n%s\nwant\n%s", data, want)
 	}
 	ts.w.Frame()
@@ -850,9 +850,10 @@ func TestNoTradesSaysTheSizeWasUnderOneContract(t *testing.T) {
 	}
 	run = statsFixture()
 	run.Result.Trades, run.Result.Open = nil, nil
-	run.Result.Stats.Unfilled = 2
+	run.Result.Stats.Unfilled = 49 // a condition true on 49 bars: the note doesn't call them 49 trades
+	run.Symbol = "CME_MINI:ES1!"
 	s.testerRows(run)
-	if want := "2 entries weren't filled: their order size came to less than one contract. Raise the initial capital or the order size."; s.tester.empty != want {
+	if want := "No entry was filled: one contract (its price × 50) is worth more than the order size. Raise the initial capital or the order size."; s.tester.empty != want {
 		t.Errorf("a run of unfilled entries says %q, want %q", s.tester.empty, want)
 	}
 }

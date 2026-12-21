@@ -104,7 +104,7 @@ func TestBacktestCommand(t *testing.T) {
 
 	// A futures contract counts its point value, and says when no entry bought one contract.
 	out, errOut, code = run(t, "", "backtest", "CME_MINI:ES1!", "--strategy", file)
-	if code != 0 || !strings.Contains(out, "50 a point") || !strings.Contains(out, "less than one contract") {
+	if code != 0 || !strings.Contains(out, "50 a point") || !strings.Contains(out, "No entry was filled: one contract (its price × 50) is worth more than the order size") {
 		t.Errorf("ES: %d %s %s", code, out, errOut)
 	}
 

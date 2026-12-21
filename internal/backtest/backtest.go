@@ -603,16 +603,23 @@ func (o Options) pointValue() (pv float64, note string, whole bool) {
 	return pv, NumString(pv) + " a point", true
 }
 
-// UnfilledNote is what a run says of n entries of a futures contract that weren't filled because the order
-// size came to less than one contract, or "" for none.
-func UnfilledNote(n int) string {
-	switch {
-	case n <= 0:
+// UnfilledNote is what a run says when a futures contract's entries weren't filled because one contract was
+// worth more than the order size: unfilled is Stats.Unfilled, traded whether any entry was filled, and pv the
+// symbol's point value (PointValueOf). It is "" when every entry was filled. The count isn't in it: it counts
+// the signal bars that wanted an entry, and a condition that stays true asks again on every bar, so it isn't
+// a number of trades missed.
+func UnfilledNote(unfilled int, traded bool, pv float64) string {
+	if unfilled <= 0 {
 		return ""
-	case n == 1:
-		return "1 entry wasn't filled: its order size came to less than one contract. Raise the initial capital or the order size."
 	}
-	return strconv.Itoa(n) + " entries weren't filled: their order size came to less than one contract. Raise the initial capital or the order size."
+	worth := "one contract"
+	if pv > 0 && pv != 1 {
+		worth += " (its price × " + NumString(pv) + ")"
+	}
+	if traded {
+		return "Some entries weren't filled: " + worth + " was worth more than the order size then. Raise the initial capital or the order size."
+	}
+	return "No entry was filled: " + worth + " is worth more than the order size. Raise the initial capital or the order size."
 }
 
 // wholeTol is how far under a whole number of contracts an order size may be and still be that number: the
@@ -1269,18 +1276,26 @@ func csvField(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
+// csvPointValue is a trade's point value in the CSV: 1 for one without (a share's, a coin's).
+func csvPointValue(pv float64) float64 {
+	if pv == 0 {
+		return 1
+	}
+	return pv
+}
+
 // TradesCSV is the trade list as CSV, one row per trade. A field with a comma, a quote or a line break, as
 // an entry's name can have, is quoted (csvField).
 func TradesCSV(trades []Trade) string {
 	var b strings.Builder
-	b.WriteString("side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason")
+	b.WriteString("side,entry_time,exit_time,entry_price,exit_price,qty,pnl,pnl_pct,bars,entry_reason,exit_reason,point_value")
 	iso := func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02T15:04:05.000Z") }
 	for _, t := range trades {
 		b.WriteByte('\n')
 		b.WriteString(strings.Join([]string{
 			t.Side, iso(t.EntryTime), iso(t.ExitTime), NumString(t.EntryPrice), NumString(t.ExitPrice),
 			NumString(t.Qty), ToFixed(t.PnL, 2), ToFixed(t.PnLPct, 2), NumString(float64(t.Bars)),
-			csvField(t.EntryReason), csvField(t.ExitReason),
+			csvField(t.EntryReason), csvField(t.ExitReason), NumString(csvPointValue(t.PointValue)),
 		}, ","))
 	}
 	return b.String()

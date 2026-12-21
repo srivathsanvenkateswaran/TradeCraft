@@ -475,7 +475,7 @@ func (s *Shell) testerRows(run *strategyRun) {
 	}
 	t.rowAreas = nil
 	t.empty = tlNoTradesMore
-	if n := backtest.UnfilledNote(run.Result.Stats.Unfilled); n != "" {
+	if n := backtest.UnfilledNote(run.Result.Stats.Unfilled, len(run.Result.Trades) > 0 || run.Result.Open != nil, backtest.PointValueOf(run.Symbol)); n != "" {
 		t.empty = n // a futures contract worth more than the order size
 	}
 	list := listedTrades(run.Result)

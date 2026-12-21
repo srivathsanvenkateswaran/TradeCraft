@@ -625,7 +625,7 @@ func (s *Shell) reportPage(gtx layout.Context, run *strategyRun, top int, draw b
 		if run.Note != "" {
 			note += " · " + run.Note
 		}
-		if u := backtest.UnfilledNote(run.Result.Stats.Unfilled); u != "" {
+		if u := backtest.UnfilledNote(run.Result.Stats.Unfilled, len(run.Result.Trades) > 0 || run.Result.Open != nil, backtest.PointValueOf(run.Symbol)); u != "" {
 			note += " · " + u
 		}
 		ngtx := gtx

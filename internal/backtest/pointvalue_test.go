@@ -141,3 +141,31 @@ func TestFuturesSizeIsTruncatedToWholeContracts(t *testing.T) {
 	r = mustBacktest(t, oneTrade(5000, 5010, 5010), with(t, s, `{"initialCapital":100000}`), backtest.Options{Symbol: "NASDAQ:AAPL"})
 	near(t, "shares", r.Trades[0].Qty, 20, 1e-9)
 }
+
+func TestFuturesOnAnUnlistedExchangeSayTheirPointValueIsUnknown(t *testing.T) {
+	// CBOE's VX is 1,000 a point, which the table doesn't have: counted as 1, in whole contracts, and said.
+	s := obj(t, `{"initialCapital":1000,"feePct":0,"slippagePct":0,`+longAt+`}`)
+	r := mustBacktest(t, oneTrade(15.5, 16, 16), s, backtest.Options{Symbol: "CBOE:VX1!"})
+	near(t, "contracts", r.Trades[0].Qty, 64, 0)
+	if !strings.Contains(r.Stats.FeesAndSlippage, "point value unknown") {
+		t.Errorf("the costs line %q", r.Stats.FeesAndSlippage)
+	}
+}
+
+func TestUnfilledNoteDoesNotCountTrades(t *testing.T) {
+	for _, c := range []struct {
+		n      int
+		traded bool
+		pv     float64
+		want   string
+	}{
+		{0, false, 50, ""},
+		{49, false, 50, "No entry was filled: one contract (its price × 50) is worth more than the order size. Raise the initial capital or the order size."},
+		{3, true, 1000, "Some entries weren't filled: one contract (its price × 1000) was worth more than the order size then. Raise the initial capital or the order size."},
+		{1, false, -1, "No entry was filled: one contract is worth more than the order size. Raise the initial capital or the order size."},
+	} {
+		if got := backtest.UnfilledNote(c.n, c.traded, c.pv); got != c.want {
+			t.Errorf("UnfilledNote(%d, %v, %v) = %q, want %q", c.n, c.traded, c.pv, got, c.want)
+		}
+	}
+}
