@@ -240,8 +240,10 @@ func angelQuotes(ctx context.Context, tokens []string) (map[string]Quote, error)
 		}
 		for _, r := range j.Data.Fetched {
 			q := Quote{Price: r.Ltp, ChangePct: r.PercentChange, Volume: r.TradeVolume}
-			if r.Close > 0 { // the percent is rounded to 2 decimals; the close is exact
-				q.ChangePct, q.PrevClose = (r.Ltp-r.Close)/r.Close*100, r.Close
+			// The percent is rounded to 2 decimals and the close is exact, when they agree: a close that doesn't
+			// (today's, say, after the session) leaves the percent as it is.
+			if q.PrevClose = prevCloseOf(r.Ltp, r.Ltp-r.Close, r.PercentChange); q.PrevClose > 0 {
+				q.ChangePct = (r.Ltp - q.PrevClose) / q.PrevClose * 100
 			}
 			out[r.Exchange+":"+r.SymbolToken] = q
 		}

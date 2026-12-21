@@ -177,6 +177,10 @@ func TestAngelOneCandles(t *testing.T) {
 	if r := q["NSE:2885"]; err != nil || r.Price != 1555.5 || r.PrevClose != 1541 || r.ChangePct != (1555.5-1541)/1541*100 {
 		t.Errorf("%+v, %v", q, err)
 	}
+	// A close that disagrees with the percent (here the day's own, as after the session) isn't taken.
+	if r := q["NSE:1594"]; r.Price != 1612.4 || r.PrevClose != 0 || r.ChangePct != 1.2 {
+		t.Errorf("a close that disagrees with the percent: %+v", r)
+	}
 	if syms := symbolsOf(Search(context.Background(), "RELIANCE")); !slices.Contains(syms, "NSE:RELIANCE") || slices.ContainsFunc(syms, func(s string) bool { return strings.Contains(s, "FUT") }) {
 		t.Errorf("%v", syms)
 	}
