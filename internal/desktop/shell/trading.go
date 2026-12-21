@@ -6,6 +6,7 @@ import (
 	"image"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -591,12 +592,27 @@ func (s *Shell) symbolTick(symbol string, px float64) float64 {
 	return step
 }
 
-// onTick is px at the nearest of tick's steps, as an order is priced.
+// onTick is px at the nearest of tick's steps, as an order is priced, a half step up (away from 0), as
+// TradingView rounds 45800.125 to 45800.13. It counts in the decimals px and tick are written with, not in
+// their binary forms, in which 1.005 is a little under 1.005 and would go down to 1.00.
 func onTick(px, tick float64) float64 {
-	if !(tick > 0) {
+	if !(tick > 0) || math.IsNaN(px) || math.IsInf(px, 0) {
 		return px
 	}
-	return math.Round(math.Round(px/tick)*tick*1e10) / 1e10
+	p, okP := new(big.Rat).SetString(strconv.FormatFloat(px, 'g', -1, 64))
+	t, okT := new(big.Rat).SetString(strconv.FormatFloat(tick, 'g', -1, 64))
+	if !okP || !okT {
+		return px
+	}
+	q := new(big.Rat).Quo(new(big.Rat).Abs(p), t)
+	q.Add(q, big.NewRat(1, 2))
+	n := new(big.Int).Quo(q.Num(), q.Denom()) // the floor of a positive number
+	r := new(big.Rat).Mul(new(big.Rat).SetInt(n), t)
+	if p.Sign() < 0 {
+		r.Neg(r)
+	}
+	v, _ := r.Float64()
+	return v
 }
 
 // priceText is a price of symbol in its decimals, as a field takes it.

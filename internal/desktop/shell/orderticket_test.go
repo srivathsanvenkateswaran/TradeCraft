@@ -579,6 +579,28 @@ func TestThePriceFieldIsPricedAtTheTick(t *testing.T) {
 	if tk.price.Text() != "95.13" {
 		t.Errorf("after Enter the field reads %q, want 95.13", tk.price.Text())
 	}
+	// A half tick goes up whatever its binary form: 1.005 is a hair under 1.005 as a float.
+	focus()
+	tk.price.SetText("1.005")
+	ts.w.Frame()
+	if _, second := ts.submitWords(); second != "1 BTCUSDT @ 1.01 LIMIT" {
+		t.Errorf("for 1.005 the button says %q", second)
+	}
+}
+
+// onTick rounds to the nearest step, a half step up, in decimals: TradingView's 45800.125 → 45800.13, and the
+// halves whose floats are a little under them (1.005, 1.08245) go up too (re-review of fix/trading-ticket).
+func TestOnTickRoundsHalfUp(t *testing.T) {
+	for _, c := range []struct{ px, tick, want float64 }{
+		{45800.125, 0.01, 45800.13}, {45800.129, 0.01, 45800.13}, {45800.124, 0.01, 45800.12},
+		{1.005, 0.01, 1.01}, {2.675, 0.01, 2.68}, {1.08245, 0.0001, 1.0825}, {1.08244, 0.0001, 1.0824},
+		{5000.125, 0.25, 5000.25}, {5000.12, 0.25, 5000}, {5000.375, 0.25, 5000.5}, {117.015625, 1.0 / 64, 117.015625},
+		{117.0234375, 1.0 / 32, 117.03125}, {95.0045800, 0.01, 95}, {96.5, 1, 97}, {7, 0, 7},
+	} {
+		if got := onTick(c.px, c.tick); got != c.want {
+			t.Errorf("onTick(%v, %v) = %v, want %v", c.px, c.tick, got, c.want)
+		}
+	}
 }
 
 // A futures contract is priced at its own tick, not its last decimal: ES in quarters, as TradingView's ticket

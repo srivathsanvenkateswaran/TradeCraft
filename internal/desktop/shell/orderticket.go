@@ -416,7 +416,7 @@ func bracketPrice(entry float64, side paper.Side, takeProfit bool, value float64
 		return value
 	}
 	if tick > 0 {
-		p = math.Round(p/tick) * tick // a price the chart has
+		return onTick(p, tick) // a price the chart has
 	}
 	return math.Round(p*1e10) / 1e10
 }
