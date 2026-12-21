@@ -49,7 +49,9 @@ var (
 
 // TestEveryChainIsMains asks 23 symbols on 8 sets of keys, on 1D and 5m, without and with an end, and
 // compares each answer with what main gave before the registry (testdata/chains-main.txt, recorded at
-// a8492458 by the review's probe): the sources asked in order, or the source that served.
+// a8492458 by the review's probe): the sources asked in order, or the source that served. Since 21 Dec 2026
+// a forex pair Deriv lists asks Deriv after an OANDA token and before Yahoo, whose forex is wrong
+// (declare_deriv.go): FX:EURUSD's lines have Deriv added.
 func TestEveryChainIsMains(t *testing.T) {
 	want := mainChains(t, time.Now())
 	ak := map[string]string{"keyId": feedKeys["keyId"], "secretKey": feedKeys["secretKey"]}
@@ -151,7 +153,7 @@ func triedOrServed(s Symbol, tf string, end int64) string {
 }
 
 // TestChainsAreTodays pins each symbol's sources, in order, to the lists today's hand-written loadCandles
-// asked (recorded on main at a8492458, before the registry).
+// asked (recorded on main at a8492458, before the registry), with Deriv added for a forex pair it lists.
 func TestChainsAreTodays(t *testing.T) {
 	cases := []struct {
 		s    Symbol
@@ -175,8 +177,8 @@ func TestChainsAreTodays(t *testing.T) {
 		{sym("US", "AAPL"), "1D", 0, polygonOnly, []string{"Polygon", "Nasdaq", "Yahoo"}},
 		{sym("YAHOO", "RELIANCE.NS"), "1D", 0, nil, []string{"Yahoo"}},
 		{sym("YAHOO", "^FTSE"), "1D", 0, nil, []string{"Yahoo"}},
-		{sym("FX", "EURUSD"), "1D", 0, nil, []string{"Yahoo", "Kraken"}},
-		{sym("FX", "EURUSD"), "1D", 0, alpacaAndOanda, []string{"OANDA", "Yahoo", "Kraken"}},
+		{sym("FX", "EURUSD"), "1D", 0, nil, []string{"Deriv", "Yahoo", "Kraken"}},
+		{sym("FX", "EURUSD"), "1D", 0, alpacaAndOanda, []string{"OANDA", "Deriv", "Yahoo", "Kraken"}},
 		{sym("OANDA", "EUR_USD"), "1D", 0, alpacaAndOanda, []string{"OANDA"}},
 		{sym("FX", "XAUUSD"), "1D", 0, nil, []string{"Yahoo", "Binance", "Coinbase"}},
 		{sym("FX", "XAUUSD"), "1D", 0, alpacaAndOanda, []string{"OANDA", "Yahoo", "Binance", "Coinbase"}},
@@ -186,7 +188,7 @@ func TestChainsAreTodays(t *testing.T) {
 		{sym("US", "AAPL"), "1D", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Nasdaq", "Yahoo"}},
 		{sym("US", "AAPL"), "5m", 0, alpacaAndPolygon, []string{"Alpaca (IEX)", "Polygon", "Yahoo", "Nasdaq"}},
 		{sym("US", "AAPL"), "1D", 1700000000, alpacaAndPolygon, []string{"Alpaca (IEX)", "Yahoo"}},
-		{sym("FX", "EURUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA", "Yahoo"}},
+		{sym("FX", "EURUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA", "Deriv", "Yahoo"}},
 		{sym("FX", "XAUUSD"), "1D", 1700000000, alpacaAndOanda, []string{"OANDA"}},
 		{sym("CME", "NQ1!"), "1D", 0, nil, []string{"Yahoo (delayed)"}},
 		{sym("CME", "NQ1!"), "1D", 0, polygonOnly, []string{"Polygon " + frontContract("NQ", time.Now()), "Yahoo (delayed)"}},
