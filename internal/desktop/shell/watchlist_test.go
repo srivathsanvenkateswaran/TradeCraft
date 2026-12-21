@@ -1187,7 +1187,7 @@ func TestLongNumbersLeaveTheSymbolsRoom(t *testing.T) {
 		t.Errorf("the columns are %v, want three and %d for the symbols at least", e, wlSymbolRoom)
 	}
 	// With shorter numbers it is back.
-	ts.setQuotes(sortQuotes)
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(470, -2), "BINANCE:ETHUSDT": quote(15, 1), "US:AAPL": quote(35, 5)})
 	ts.w.Frame()
 	if _, ok := findIn(ts.w, side, "Chg"); !ok {
 		t.Error("the Chg column didn't come back")
@@ -1303,6 +1303,7 @@ func TestTheChgColumnDoesNotFlicker(t *testing.T) {
 	wl := &ts.watchlist
 	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	wl.widths = [wlCols]int{0, 80, 80, 60}
+	wl.names = 0 // the least room counts here, not a ticker's (TestTheWholeTickerIsShown)
 	for _, tc := range []struct {
 		width int
 		noChg bool
@@ -1393,19 +1394,44 @@ func TestAddSymbolGivesTheFocusBack(t *testing.T) {
 // Next to long numbers a ticker is cut off where its column ends and keeps every letter that has room there: it
 // isn't written with a "…".
 func TestATickerIsCutOffWithoutDots(t *testing.T) {
-	ts := watchShell(t, `{"watchlists":{"Main":["BINANCE:BTCUSDT","FX:EURUSD"]}}`, 1)
-	whole, ok := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	const spread = "SPREAD:BINANCE:1000SATSUSDT / BINANCE:ETHUSDT"
+	const name = "1000SATSUSDT/ETHUSDT"
+	ts := watchShell(t, `{"watchlists":{"Main":["`+spread+`","FX:EURUSD"]}}`, 1)
+	whole, ok := findIn(ts.w, ts.rowOf(t, name), name)
 	if !ok {
 		t.Fatal("no ticker")
 	}
-	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(147467.05, 1), "FX:EURUSD": quote(1.08695, -0.06)})
+	ts.setQuotes(map[string]Quote{spread: quote(147467.05, 1), "FX:EURUSD": quote(1.08695, -0.06)})
 	ts.w.Frame()
-	last, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "147,467.05")
-	got, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	last, _ := findIn(ts.w, ts.rowOf(t, name), "147,467.05")
+	got, _ := findIn(ts.w, ts.rowOf(t, name), name)
 	if last.Min.X >= whole.Max.X {
 		t.Fatalf("the ticker has room: it ends at %d and the price starts at %d", whole.Max.X, last.Min.X)
 	}
 	if got != whole {
 		t.Errorf("the ticker is %v, with room it is %v", got, whole)
+	}
+}
+
+// A row names its symbol by its whole ticker, as tradingview.com's does: at a scale of 1.25 a five-digit
+// price left "BTCUSDT" 77 px of its 85, and the row read "BTCUSD". The Chg column makes way instead.
+func TestTheWholeTickerIsShown(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.75, 2} {
+		ts := openTestShell(t, twoLists, &memPrefs{}, image.Pt(int(1280*scale), int(800*scale)), scale)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(45870.41, -1.44), "BINANCE:ETHUSDT": quote(1517.8, -1.49), "US:AAPL": quote(337.76, 2.75)})
+		ts.w.Frame()
+		name, ok := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+		if !ok {
+			t.Fatalf("scale %v: no ticker", scale)
+		}
+		e := ts.watchlist.table.Edges()
+		clipAt := ts.regions.side.Min.X + e[1] - int(wlCellPad*scale)
+		if name.Max.X > clipAt {
+			t.Errorf("scale %v: the ticker ends at %d and is cut at %d", scale, name.Max.X, clipAt)
+		}
+		if _, ok := findIn(ts.w, ts.regions.side, "−1.44%"); !ok {
+			t.Errorf("scale %v: the change in percent is gone", scale)
+		}
 	}
 }

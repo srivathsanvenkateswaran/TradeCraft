@@ -13,6 +13,7 @@ import (
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/state"
@@ -82,9 +83,10 @@ const (
 	// and that.
 	wlRowHeight = 30
 	wlCellPad   = 8
-	// wlSymbolRoom is TradeCraft's own: what the symbols' column keeps. When the numbers leave it less,
-	// as prices with eight decimals do in a narrow panel, the Chg column is left out. tradingview.com
-	// wasn't seen in that state.
+	// wlSymbolRoom is TradeCraft's own: the least the symbols' column keeps. It keeps more when a ticker
+	// on screen, with its data letter, needs more: tradingview.com shows a ticker whole ("BTCUSDT") in its
+	// panel's widths. When the numbers leave the column less, as prices with eight decimals do in a narrow
+	// panel, or a five-digit price at a scale of 1.25 does beside "BTCUSDT", the Chg column is left out.
 	wlSymbolRoom = 72
 	// wlSymbolSlack is how much more than that the symbols must have before Chg comes back, so that a
 	// price that ticks between two lengths doesn't make the column come and go.
@@ -185,6 +187,10 @@ type watchlist struct {
 	widths     [wlCols]int
 	titleW     [wlCols]int
 	dash       int
+	// names is how wide the widest ticker on screen is in px with its data letter, and nameW each ticker's
+	// text, for metric: the symbols' column keeps room for names (fit).
+	names      int
+	nameW      map[string]int
 	metric     unit.Metric
 	unmeasured bool
 
@@ -444,6 +450,7 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 	if wl.metric != gtx.Metric {
 		wl.metric, wl.unmeasured = gtx.Metric, true
 		wl.dash = th.MeasureFigures(gtx, wlNoQuote, kit.Roomy)
+		clear(wl.nameW)
 		for c, title := range wlTitles {
 			wl.titleW[c] = th.Measure(gtx, title, kit.Roomy).X
 		}
@@ -453,8 +460,13 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 	}
 	wl.unmeasured = false
 	widest := [wlCols]int{}
+	if wl.nameW == nil {
+		wl.nameW = map[string]int{}
+	}
+	wl.names = 0
 	for i := range wl.rows {
 		q := wl.rows[i].q
+		wl.names = max(wl.names, wl.nameWidth(gtx, th, &wl.rows[i]))
 		if q == nil {
 			for c := wlLast; c < wlCols; c++ {
 				widest[c] = max(widest[c], wl.dash)
@@ -474,15 +486,37 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 	}
 }
 
+// nameWidth is how wide row's ticker is in px, with its data letter when it has one (watchletter.go).
+func (wl *watchlist) nameWidth(gtx layout.Context, th *kit.Theme, row *wlRow) int {
+	w, ok := wl.nameW[row.ticker]
+	if !ok {
+		w = th.Measure(gtx, row.ticker, kit.Roomy).X
+		wl.nameW[row.ticker] = w
+	}
+	if row.q != nil {
+		if letter, show := pages.FreshMark(row.q.fresh); show {
+			w += gtx.Dp(wlLetterGap) + th.Measure(gtx, letter, wlLetterStyle).X
+		}
+	}
+	return w
+}
+
+// symbolRoom is how wide the symbols' column must be in px: wlSymbolRoom, or more for the widest ticker
+// on screen, which starts wlSymbolLeft into the column and is clipped wlCellPad before its end.
+func (wl *watchlist) symbolRoom(gtx layout.Context) int {
+	return max(gtx.Dp(wlSymbolRoom), wl.names+gtx.Dp(wlSymbolLeft)+gtx.Dp(wlCellPad))
+}
+
 // fit gives the table its columns in a panel of width px: all of them, or without Chg when the symbols
-// would have less than wlSymbolRoom beside the numbers. Chg comes back when they would have wlSymbolSlack
+// would have less than symbolRoom beside the numbers. Chg comes back when they would have wlSymbolSlack
 // more than that.
 func (wl *watchlist) fit(gtx layout.Context, width int) {
 	room := width - wl.widths[wlLast] - wl.widths[wlChg] - wl.widths[wlPct]
+	need := wl.symbolRoom(gtx)
 	switch {
-	case room < gtx.Dp(wlSymbolRoom):
+	case room < need:
 		wl.noChg = true
-	case room >= gtx.Dp(wlSymbolRoom)+gtx.Dp(wlSymbolSlack):
+	case room >= need+gtx.Dp(wlSymbolSlack):
 		wl.noChg = false
 	}
 	wl.shown = wlAllCols
