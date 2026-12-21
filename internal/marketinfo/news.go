@@ -281,7 +281,7 @@ func usNews(ctx context.Context, ticker string) ([]NewsItem, error) {
 		// For a symbol it has no news for, Nasdaq answers its latest headlines of any company (fallback=false
 		// changes nothing, measured 2026-12-21), so only rows that tag the ticker are the symbol's. A class
 		// with none of its own goes on to the next.
-		arr = slices.DeleteFunc(slices.Clone(arr), func(r any) bool { return !tagsTicker(r, ticker) })
+		arr = slices.DeleteFunc(slices.Clone(arr), func(r any) bool { return !tagsTicker(r, ticker, cls) })
 		if len(arr) == 0 {
 			continue
 		}
@@ -315,10 +315,11 @@ func usNews(ctx context.Context, ticker string) ([]NewsItem, error) {
 	return []NewsItem{}, nil
 }
 
-// tagsTicker is whether a Nasdaq headline row names ticker among the symbols it is about: related_symbols is
+// tagsTicker is whether a Nasdaq headline row names ticker in class cls among the symbols it is about: related_symbols is
 // an array like ["nvda|stocks","aapl|stocks"] (a comma-joined string is read the same). A row that names none
-// is no one's.
-func tagsTicker(row any, ticker string) bool {
+// is no one's. The whole tag counts: the generic rows of a stocks query for an ETF include market wraps that
+// tag "spy|etf", and stopping at those would keep the ETF from its own class.
+func tagsTicker(row any, ticker, cls string) bool {
 	var tags []string
 	switch rs := opt(row, "related_symbols").(type) {
 	case string:
@@ -331,7 +332,7 @@ func tagsTicker(row any, ticker string) bool {
 		}
 	}
 	for _, t := range tags {
-		if strings.EqualFold(strings.TrimSpace(strings.SplitN(t, "|", 2)[0]), ticker) {
+		if strings.EqualFold(strings.TrimSpace(t), ticker+"|"+cls) {
 			return true
 		}
 	}
