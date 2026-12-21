@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/market"
 )
 
@@ -51,7 +52,12 @@ func TestTheMissingViewOpensDataSettings(t *testing.T) {
 	if _, ok := ts.w.Find(m.What); !ok {
 		t.Fatal("the view doesn't say what is missing")
 	}
-	press(t, ts.w, "Add a key for Finnhub in Settings")
+	// The rail's panel is too narrow for "Add a key for Finnhub in Settings": the link says it in fewer words.
+	link := pages.KeyLink("finnhub")
+	if _, ok := ts.w.FindButton(link); !ok {
+		link = pages.KeyLinkShort("finnhub")
+	}
+	press(t, ts.w, link)
 	ts.w.Frame()
 	ts.w.Frame()
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
