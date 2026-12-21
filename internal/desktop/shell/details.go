@@ -596,6 +596,7 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		cw := s.detailsBig(gtx, x, y, detailsMinus(watch.FormatChangeAs(chg, last)), 16, font.SemiBold, col, 24).X
 		s.detailsBig(gtx, x+cw+dp(8), y, detailsMinus(watch.FormatPct(pct)), 16, font.SemiBold, col, 24)
 		y += dp(24)
+		y += s.detailsExtended(gtx, x, y, sym, d.Currency)
 	}
 	// The session, as the market's tables say now: the legend's market item's (marketstatus.go).
 	if st, _ := s.statusFor(sym, s.cfg.Now()); detailsSessionWords[st].word != "" {
@@ -672,6 +673,40 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 	y += s.layoutSeasonals(gtx, y, width)
 	return y + dp(detailsGap)
 }
+
+// detailsExtended draws, at x, y, the last trade of sym outside the regular session when its quote has one, and
+// returns the height it took: as tradingview.com's details have it in pre-market (measured 21 Dec 2026), 12
+// under the regular change, the price in 20 semibold on a line of 24, the currency in 12 4 after it, then the
+// change from the regular close and its percent in 16 semibold, 8 apart. The session's line under it says
+// which hours they are.
+func (s *Shell) detailsExtended(gtx layout.Context, x, y int, sym, currency string) int {
+	q := s.watchlist.quotes[sym]
+	if q == nil || q.ext <= 0 {
+		return 0
+	}
+	th, dp := s.th, gtx.Dp
+	y += dp(detailsExtGap)
+	last := priceText(sym, q.ext)
+	cx := x + s.detailsBig(gtx, x, y, last, 20, font.SemiBold, th.Text, 24).X + dp(4)
+	if currency != "" {
+		cx += s.detailsLine(gtx, cx, y+dp(6), currency, kit.Small, th.Text, 16).X
+	}
+	col := th.Text
+	switch {
+	case q.extPct > 0:
+		col = theme.Hex("#22ab94")
+	case q.extPct < 0:
+		col = th.Down
+	}
+	chg := q.ext - q.price
+	cx += dp(8)
+	cw := s.detailsBig(gtx, cx, y, detailsMinus(watch.FormatChangeAs(chg, last)), 16, font.SemiBold, col, 24).X
+	s.detailsBig(gtx, cx+cw+dp(8), y, detailsMinus(watch.FormatPct(q.extPct)), 16, font.SemiBold, col, 24)
+	return dp(detailsExtGap) + dp(24)
+}
+
+// detailsExtGap is the space over the details' extended-hours line (measured, see detailsExtended).
+const detailsExtGap = 12
 
 // detailsQuote is the price and the day's change the details show of sym, and whether there is a price: the
 // watchlist row's (Shell.rowQuote), whose price is the chart's live one when the chart has it, so that the

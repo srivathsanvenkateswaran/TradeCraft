@@ -397,8 +397,10 @@ export function initPanels(app) {
     const cur = app.active?.cfg.symbol;
     const row = (s, l) => {
       const q = quotes[s] || {};
-      const live = app.prices[s] ?? q.price;
-      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+      // Outside regular hours the row is the regular session's close and change, as tradingview.com's is; the
+      // trade after the close (or before the open) is q.extPrice, which only paper trading uses.
+      const live = q.extPrice ? q.price : (app.prices[s] ?? q.price);
+      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))}${marketDot(q)} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
     };
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
@@ -409,6 +411,13 @@ export function initPanels(app) {
       })
       .join("");
   }
+  // marketDot is tradingview.com's dot after a symbol whose market is in its pre- or post-market hours: orange
+  // before the open, blue after the close. A market that is closed has none.
+  function marketDot(q) {
+    if (!q.extPrice || /closed/i.test(String(q.status || ""))) return "";
+    const pre = q.session === "pre";
+    return `<span class="mkt-dot ${pre ? "pre" : "post"}" title="${pre ? "Pre-market" : "Post-market"}"></span>`;
+  }
   async function refreshQuotes() {
     const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => listSymbols(app.state.watchlists[l]));
     const syms = [...new Set([...shown, ...paperSymbols()])];
@@ -417,7 +426,7 @@ export function initPanels(app) {
       const q = await api.quotes(syms);
       Object.assign(quotes, q);
       for (const [s, v] of Object.entries(q))
-        if (v.price) app.onPrice(s, v.price);
+        if (v.price) app.onPrice(s, v.extPrice || v.price); // the last trade, in any session: paper trading's price
       if (sideTab === "watchlist") drawRows();
     } catch {
       /* offline */

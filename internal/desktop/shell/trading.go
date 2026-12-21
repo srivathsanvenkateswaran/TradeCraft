@@ -293,7 +293,13 @@ func (s *Shell) modifyOrder(id string, o paper.Order, done func(refused string))
 // tradingPrice is symbol's last price as the shell knows it: a chart's or a quote's (Shell.price), else the
 // last close of a chart that shows it, else the one the panel asked for.
 func (s *Shell) tradingPrice(symbol string) (float64, bool) {
-	if p, ok := s.price(symbol); ok && p > 0 {
+	p, ok := s.price(symbol)
+	if q := s.watchlist.quotes[symbol]; q != nil && q.ext > 0 && (!ok || p == q.price) {
+		// Outside regular hours the last trade is the pre- or post-market one, which tradingview.com's paper
+		// account trades at, not the regular close that a chart without extended hours ends on.
+		return q.ext, true
+	}
+	if ok && p > 0 {
 		return p, true
 	}
 	// A chart that shows it and has had no live bar yet: its last bar's close. That is the series' last bar,
@@ -304,7 +310,7 @@ func (s *Shell) tradingPrice(symbol string) (float64, bool) {
 			return d.Bars[len(d.Bars)-1].Close, true
 		}
 	}
-	p, ok := s.tradingOf().quotes[symbol]
+	p, ok = s.tradingOf().quotes[symbol]
 	return p, ok && p > 0
 }
 
@@ -718,8 +724,8 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 				st.quotes = map[string]float64{}
 			}
 			for sym, v := range q {
-				if v.Err == "" && v.Price > 0 {
-					st.quotes[sym] = v.Price
+				if v.Err == "" && v.Last() > 0 {
+					st.quotes[sym] = v.Last()
 				}
 			}
 		}

@@ -37,6 +37,7 @@ func (s *Shell) layoutWatchList(gtx layout.Context, r image.Rectangle) {
 	size := r.Size()
 	gtx.Constraints = layout.Constraints{Max: size}
 	cols := watchColoursOf(th)
+	s.markDots()
 	wl.measure(gtx, th)
 	wl.fit(gtx, size.X)
 
@@ -268,6 +269,7 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		defer clip.Rect{Max: image.Pt(room, gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
 		s.layoutWatchLetter(lgtx, row, d.Size)
+		s.layoutWatchDot(lgtx, row, d.Size)
 		return layout.Dimensions{Size: image.Pt(indent+min(room, d.Size.X), d.Size.Y)}
 	}
 	text, colour, from, mark := wlNoQuote, th.Text, -1, th.Text
