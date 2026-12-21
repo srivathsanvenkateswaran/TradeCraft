@@ -78,6 +78,7 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 	type quote struct {
 		Price     *float64 `json:"price"`
 		ChangePct *float64 `json:"changePct"`
+		PrevClose float64  `json:"prevClose"` // 0: the source didn't say
 		Error     string   `json:"error"`
 
 		Fresh series.Freshness `json:"fresh"` // how current the price is, for the watchlist's letter
@@ -100,7 +101,7 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 				if q.Error != "" {
 					out[id] = shell.Quote{Err: q.Error}
 				} else {
-					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct), Fresh: q.Fresh}
+					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct), PrevClose: q.PrevClose, Fresh: q.Fresh}
 				}
 			}
 		})

@@ -847,3 +847,22 @@ func TestQuotesAreAskedAtOnceWhenTheWindowShows(t *testing.T) {
 	ts.w.Frame()
 	ts.noRequest(t, "a second frame after it showed")
 }
+
+// A quote whose source sends its close has the change from it: Nasdaq rounds AAPL's percent to 1.26 where the
+// day's is 1.2652 % (+4.22 at 337.76), and the change worked back from the percent would say 4.20.
+func TestAQuoteTakesItsSourcesClose(t *testing.T) {
+	got := newWlQuote("US:AAPL", Quote{Price: 337.76, ChangePct: 1.26, PrevClose: 333.54}, nil)
+	if got.text[wlChg] != "4.22" || got.text[wlPct] != "1.27%" || got.prev != 333.54 {
+		t.Errorf("with the close 333.54 the row says %q %q (close %v), want 4.22 1.27%%", got.text[wlChg], got.text[wlPct], got.prev)
+	}
+	if got := newWlQuote("US:AAPL", Quote{Price: 337.76, ChangePct: 1.26}, nil); got.text[wlChg] != "4.20" {
+		t.Errorf("without a close the row says %q, want the 4.20 the percent gives", got.text[wlChg])
+	}
+	// The same close and price are the same quote, though the percent is worked out again.
+	last := map[string]*wlQuote{"US:AAPL": got}
+	q := Quote{Price: 337.76, ChangePct: 1.26, PrevClose: 333.54}
+	first, _ := makeQuotes([]string{"US:AAPL"}, []string{"US:AAPL"}, map[string]Quote{"US:AAPL": q}, last, nil)
+	if _, changed := makeQuotes([]string{"US:AAPL"}, []string{"US:AAPL"}, map[string]Quote{"US:AAPL": q}, first, nil); changed {
+		t.Error("the same quote with its close is a new one")
+	}
+}

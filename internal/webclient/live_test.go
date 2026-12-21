@@ -802,6 +802,11 @@ func TestThePagesQuotes(t *testing.T) {
 	if got := q.of("BINANCE:BTCUSDT"); got.Price != 45870.41 || !math.IsNaN(got.ChangePct) {
 		t.Errorf("BTCUSDT's quote without a change is %+v", got)
 	}
+	// The close the change is from comes with it.
+	c.LiveEvent([]byte(`{"symbol":"BINANCE:BTCUSDT","kind":"quote","state":"streaming","quote":{"price":45870.41,"changePct":-1.2,"prevClose":46442.97}}`))
+	if got := q.of("BINANCE:BTCUSDT"); got.PrevClose != 46442.97 {
+		t.Errorf("BTCUSDT's quote with its close is %+v", got)
+	}
 	// The stream breaks for 15 s: the page polls its quotes.
 	c.LiveClosed()
 	w.fire(t, liveDown)

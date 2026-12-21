@@ -276,11 +276,12 @@ func liveEvent(u hub.Update) []byte {
 type liveQuote struct {
 	Price     jsonx.F `json:"price"`
 	ChangePct jsonx.F `json:"changePct"`
+	PrevClose jsonx.F `json:"prevClose,omitzero"` // the close the change is from, when the source says it
 }
 
 func quoteOf(u hub.Update) *liveQuote {
 	if u.Quote == nil {
 		return nil
 	}
-	return &liveQuote{Price: jsonx.F(u.Quote.Price), ChangePct: jsonx.F(u.Quote.ChangePct)}
+	return &liveQuote{Price: jsonx.F(u.Quote.Price), ChangePct: jsonx.F(u.Quote.ChangePct), PrevClose: jsonx.F(u.Quote.PrevClose)}
 }

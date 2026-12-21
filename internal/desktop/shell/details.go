@@ -673,7 +673,6 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 	return y + dp(detailsGap)
 }
 
-// detailsMissing draws m in the column at y and returns its height.
 // detailsQuote is the price and the day's change the details show of sym, and whether there is a price: the
 // watchlist row's (Shell.rowQuote), whose price is the chart's live one when the chart has it, so that the
 // details, the row, the chart's price line and its legend say the same, as tradingview.com's do. The source's
@@ -689,6 +688,11 @@ func (s *Shell) detailsQuote(sym string, d market.Details) (price, chg, pct floa
 		if q != nil { // the chart's live price, without a change of its own
 			price = q.price
 		}
+		if d.Change == 0 && d.ChangePct != 0 {
+			// CoinGecko's figures, which stand in when the daily bars failed: a percent of the rolling 24
+			// hours and no close, so no day's change rather than another basis's.
+			return price, math.NaN(), math.NaN(), fresh, true
+		}
 		prev := d.Price - d.Change
 		return price, price - prev, (price - prev) / prev * 100, fresh, true
 	}
@@ -698,6 +702,7 @@ func (s *Shell) detailsQuote(sym string, d market.Details) (price, chg, pct floa
 	return 0, 0, 0, series.Freshness{}, false
 }
 
+// detailsMissing draws m in the column at y and returns its height.
 func (s *Shell) detailsMissing(gtx layout.Context, y, width int, m market.Missing) int {
 	h := gtx.Dp(120)
 	t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)

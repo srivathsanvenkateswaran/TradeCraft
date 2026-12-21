@@ -486,3 +486,19 @@ func TestALiveTickMovesTheDetails(t *testing.T) {
 		}
 	}
 }
+
+// Details that CoinGecko filled, when the daily bars failed, have a percent of the rolling 24 hours and no
+// close: the details show the price and no day's change, rather than live − snapshot or 0.00.
+func TestCoinGeckosFiguresHaveNoDaysChange(t *testing.T) {
+	m := newDetailsMarket()
+	m.details["BINANCE:BTCUSDT"] = market.Details{Symbol: "BINANCE:BTCUSDT", Name: "Bitcoin / TetherUS", Currency: "USDT", Price: 97250.5, ChangePct: -1.23}
+	ts, _ := detailsShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D"}],"watchlists":{"Main":["US:AAPL"]},"activeWatchlist":"Main"}`, m, nil)
+	ts.feedTick(t, 97000)
+	ts.w.Frame()
+	ts.detailsText(t, "97,000.00")
+	for _, wrong := range []string{"−250.50", "0.00", "−1.23%", "−0.26%"} {
+		if _, ok := findIn(ts.w, ts.detailsRect(), wrong); ok {
+			t.Errorf("the details show %q", wrong)
+		}
+	}
+}

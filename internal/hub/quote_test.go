@@ -196,8 +196,8 @@ func TestABinanceQuoteIsStreamed(t *testing.T) {
 		synctest.Wait()
 		us := g.all()
 		want := (97250.5 - 98461) / 98461 * 100
-		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != want {
-			t.Errorf("the quote is %+v, want a change of %v%% (the ticker's 24 hours say -1.23%%)", q, want)
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != want || q.PrevClose != 98461 {
+			t.Errorf("the quote is %+v, want a change of %v%% from 98,461 (the ticker's 24 hours say -1.23%%)", q, want)
 		}
 		// The next ticker has the close at once.
 		f.PushData("btcusdt@ticker", strings.Replace(tickerEvent, `"c":"97250.50000000"`, `"c":"97000.00000000"`, 1))
@@ -237,4 +237,38 @@ func TestRowsTakeTheSlotsLeft(t *testing.T) {
 	for _, r := range releases {
 		r()
 	}
+}
+
+// The hub takes a streamed quote's close from the closes it is given, which the polled quotes share: a pair's
+// close is asked for once, and not again through Candles.
+func TestAStreamSharesTheClosesItIsGiven(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loads := 0
+		closes := &providers.DayCloses{Load: func(ctx context.Context, sym, tf string, n int) (series.Chart, error) {
+			loads++
+			return dailyBars(ctx, sym, tf, n)
+		}}
+		closes.Fetch(t.Context(), "BINANCE:BTCUSDT", time.Now())
+		candles := 0
+		f, qa := hubtest.NewBinance(), &quotesAsked{}
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Closes: closes, Candles: func(context.Context, string, string, int) (series.Chart, error) {
+			candles++
+			return series.Chart{}, errors.New("not asked")
+		}})
+		defer shut(t, h)
+		g := &got{}
+		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		synctest.Wait()
+		f.PushData("btcusdt@ticker", tickerEvent)
+		synctest.Wait()
+		us := g.all()
+		if q := us[len(us)-1].Quote; q == nil || q.PrevClose != 98461 {
+			t.Errorf("the quote is %+v", q)
+		}
+		if loads != 1 || candles != 0 {
+			t.Errorf("the close was asked for %d times by the closes and %d by Candles, want once and none", loads, candles)
+		}
+		sub.Cancel()
+		synctest.Wait()
+	})
 }

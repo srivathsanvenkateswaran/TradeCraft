@@ -478,6 +478,7 @@ func nasdaqLiveQuotes(ctx context.Context, tickers []string, defaultClass string
 					Symbol           string          `json:"symbol"`
 					LastSalePrice    json.RawMessage `json:"lastSalePrice"`
 					PercentageChange json.RawMessage `json:"percentageChange"`
+					NetChange        json.RawMessage `json:"netChange"`
 					Volume           json.RawMessage `json:"volume"`
 					MarketStatus     json.RawMessage `json:"marketStatus"`
 				} `json:"data"`
@@ -488,12 +489,15 @@ func nasdaqLiveQuotes(ctx context.Context, tickers []string, defaultClass string
 			}
 			mu.Lock()
 			for _, r := range j.Data {
-				out[r.Symbol] = Quote{
-					Price:     nqNum(r.LastSalePrice),
-					ChangePct: nqNum(r.PercentageChange),
-					Volume:    nqNum(r.Volume),
-					Status:    r.MarketStatus,
+				price, pct := nqNum(r.LastSalePrice), nqNum(r.PercentageChange)
+				q := Quote{Price: price, ChangePct: pct, Volume: nqNum(r.Volume), Status: r.MarketStatus}
+				if len(r.NetChange) > 0 && string(r.NetChange) != "null" {
+					// The percent is rounded to 2 decimals; the net change is in the price's own steps.
+					if q.PrevClose = prevCloseOf(price, nqNum(r.NetChange), pct); q.PrevClose > 0 {
+						q.ChangePct = (price - q.PrevClose) / q.PrevClose * 100
+					}
 				}
+				out[r.Symbol] = q
 			}
 			mu.Unlock()
 		})

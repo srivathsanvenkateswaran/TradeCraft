@@ -90,6 +90,11 @@ func TestQuotes(t *testing.T) {
 	if q := got["C"]; q.Price != 3 || !math.IsNaN(q.ChangePct) || q.Err != "" {
 		t.Errorf("C: %+v", q)
 	}
+	// The source's previous close comes with a quote that has one.
+	e := serve(t, map[string]any{"/api/quotes?symbols=E": map[string]providers.Quote{"E": {Price: 102, ChangePct: 2, PrevClose: 100}}})
+	if q, err := e.Quotes(context.Background(), []string{"E"}); err != nil || q["E"] != (shell.Quote{Price: 102, ChangePct: 2, PrevClose: 100}) {
+		t.Errorf("a quote with its close: %+v, %v", q, err)
+	}
 }
 
 // longList is 250 symbols: the server answers for the first 200 of a request.

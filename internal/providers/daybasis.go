@@ -2,7 +2,11 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,14 +24,23 @@ import (
 // is unknown meanwhile, not the rolling one.
 const dayCloseRetry = 30 * time.Second
 
+// dayCloseTimeout bounds a fetch that Start begins, and dayCloseAtOnce is how many run at once.
+const (
+	dayCloseTimeout = 15 * time.Second
+	dayCloseAtOnce  = 8
+)
+
 // DayCloses keeps each symbol's close of the day before, by UTC day, as Load's daily bars have it. Its methods
-// may be called from any goroutine.
+// may be called from any goroutine. Bars of a stand-in (another instrument, Freshness.Kind StandIn) are no
+// close of the symbol's: they count as failed, so the change is unknown rather than another market's.
 type DayCloses struct {
-	// Load asks for the last daily bars: GetCandles, or the hub's Options.Candles.
+	// Load asks for the last daily bars: BinanceDailyBars, or the hub's Options.Candles in its tests.
 	Load func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
 
-	mu sync.Mutex
-	m  map[string]dayClose
+	mu       sync.Mutex
+	m        map[string]dayClose
+	inflight map[string]bool // what Start has under way
+	sem      chan struct{}
 }
 
 type dayClose struct {
@@ -65,9 +78,12 @@ func (d *DayCloses) Fetch(ctx context.Context, symbol string, now time.Time) flo
 	}
 	prev, provisional := math.NaN(), false
 	if d.Load != nil {
-		if ch, err := d.Load(ctx, symbol, "1D", 3); err == nil {
+		if ch, err := d.Load(ctx, symbol, "1D", 3); err == nil && ch.Freshness.Kind != series.StandIn {
 			prev, provisional = closeBefore(ch.Candles, utcDay(now))
 		}
+	}
+	if ctx.Err() != nil { // given up, not failed: the next caller asks again
+		return math.NaN()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -76,6 +92,69 @@ func (d *DayCloses) Fetch(ctx context.Context, symbol string, now time.Time) flo
 	}
 	d.m[symbol] = dayClose{day: utcDay(now), prev: prev, provisional: provisional, at: now}
 	return prev
+}
+
+// Start has the close of symbol fetched in the background when it isn't known and isn't under way, at most
+// dayCloseAtOnce at a time: a caller that mustn't wait for the bars, such as the quotes' first request of the
+// day for a long list, shows the price at once and the change at its next request.
+func (d *DayCloses) Start(symbol string, now time.Time) {
+	if _, ok := d.Cached(symbol, now); ok {
+		return
+	}
+	d.mu.Lock()
+	if d.inflight[symbol] {
+		d.mu.Unlock()
+		return
+	}
+	if d.inflight == nil {
+		d.inflight = map[string]bool{}
+	}
+	if d.sem == nil {
+		d.sem = make(chan struct{}, dayCloseAtOnce)
+	}
+	d.inflight[symbol] = true
+	sem := d.sem
+	d.mu.Unlock()
+	go func() {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		ctx, cancel := context.WithTimeout(WithPriority(context.Background(), PriorityWatchlist), dayCloseTimeout)
+		d.Fetch(ctx, symbol, now)
+		cancel()
+		d.mu.Lock()
+		delete(d.inflight, symbol)
+		d.mu.Unlock()
+	}()
+}
+
+// Busy is how many fetches Start has under way.
+func (d *DayCloses) Busy() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.inflight)
+}
+
+// BinanceDailyBars is the last limit daily bars of a BINANCE: spot pair from Binance itself: its main host or
+// its market-data mirror, never Binance.US, another exchange with its own prices, nor another source of the
+// chain. The day's change of a Binance quote is from them (SharedDayCloses).
+func BinanceDailyBars(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	pair, ok := strings.CutPrefix(symbol, "BINANCE:")
+	if !ok || tf != "1D" || pair == "" || strings.HasSuffix(pair, ".P") {
+		return series.Chart{}, fmt.Errorf("%s has no Binance spot daily bars", symbol)
+	}
+	path := "/api/v3/klines?symbol=" + url.QueryEscape(pair) + "&interval=1d&limit=" + strconv.Itoa(max(1, limit))
+	raw, host, err := binanceGetAt(ctx, path)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	if binanceUS(host) {
+		return series.Chart{}, fmt.Errorf("only Binance.US answered for %s", symbol)
+	}
+	bars, err := scanCandles(raw, path, 1000, 5, nil)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Binance", Candles: bars}, nil
 }
 
 // closeBefore is the close of the last of bars before day: the bar before the last when the last is day's,
@@ -101,5 +180,8 @@ func ChangeFrom(price, prev float64) float64 {
 	return (price - prev) / prev * 100
 }
 
-// dayCloses is the quotes' (binanceQuotes).
-var dayCloses = &DayCloses{Load: GetCandles}
+// dayCloses is the process's: the quotes' (binanceQuotes) and the hub's, which the server gives it.
+var dayCloses = &DayCloses{Load: BinanceDailyBars}
+
+// SharedDayCloses is the closes binanceQuotes uses, for the hub to share: one fetch of a pair's close a day.
+func SharedDayCloses() *DayCloses { return dayCloses }

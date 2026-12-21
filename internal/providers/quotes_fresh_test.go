@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,6 +42,8 @@ func TestAQuotesJSON(t *testing.T) {
 		want string
 	}{
 		{Quote{Price: 1.5, ChangePct: -2, Volume: 3}, `{"price":1.5,"changePct":-2,"volume":3}`},
+		{Quote{Price: 1.5, ChangePct: -2, Volume: 3, PrevClose: 1.53}, `{"price":1.5,"changePct":-2,"volume":3,"prevClose":1.53}`},
+		{Quote{Price: 1.5, ChangePct: math.NaN(), Volume: 3}, `{"price":1.5,"changePct":null,"volume":3}`},
 		{Quote{Price: 1.5, ChangePct: -2, Volume: 3, Status: json.RawMessage(`"Open"`)}, `{"price":1.5,"changePct":-2,"volume":3,"status":"Open"}`},
 		{Quote{Price: 1.5, ChangePct: -2, Volume: 3, Fresh: series.Freshness{Kind: series.Delayed, DelayMin: 10, Source: "Yahoo", Reason: "CME charges for live futures data", Fix: "massive"}},
 			`{"price":1.5,"changePct":-2,"volume":3,"fresh":{"kind":"delayed","delayMin":10,"source":"Yahoo","reason":"CME charges for live futures data","fix":"massive"}}`},

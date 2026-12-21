@@ -88,6 +88,10 @@ type Options struct {
 	// Quotes is the last price and the day's change of symbols, for the quotes that aren't streamed
 	// (providers.GetQuotes). nil: they are never polled.
 	Quotes func(ctx context.Context, symbols []string) map[string]providers.Quote
+	// Closes is where a streamed Binance quote's close before today comes from, shared with the polled
+	// quotes' (providers.SharedDayCloses), so that a pair's close is asked for once a day. nil: a cache of the
+	// hub's own over Candles, as the tests have it.
+	Closes *providers.DayCloses
 }
 
 const (
@@ -127,7 +131,7 @@ type Hub struct {
 	seq     uint64
 	quotes  quoteBatch // the quotes that are polled (quote.go)
 	// closes is the close before today of each streamed quote, which its day's change is from (quote.go).
-	closes providers.DayCloses
+	closes *providers.DayCloses
 }
 
 // entry is one Sub with its subscribers and what feeds it.
@@ -197,7 +201,10 @@ func New(o Options) *Hub {
 		}
 	}
 	h := &Hub{opts: o, entries: map[Sub]*entry{}, pollers: map[pollKey]*poller{}, pools: map[string]*binancePool{}}
-	h.closes.Load = o.Candles
+	h.closes = o.Closes
+	if h.closes == nil {
+		h.closes = &providers.DayCloses{Load: o.Candles}
+	}
 	h.ctx, h.stop = context.WithCancel(context.Background())
 	h.tasks.idle = make(chan struct{})
 	return h

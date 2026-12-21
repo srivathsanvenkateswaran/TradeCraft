@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"image/color"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -438,10 +439,22 @@ func (wl *watchlist) compare(a, b wlRow) int {
 		return 0
 	case wl.sortBy == wlLast:
 		c = cmp.Compare(a.q.price, b.q.price)
-	case wl.sortBy == wlChg:
-		c = cmp.Compare(a.q.change, b.q.change)
 	default:
-		c = cmp.Compare(a.q.pct, b.q.pct)
+		x, y := a.q.pct, b.q.pct
+		if wl.sortBy == wlChg {
+			x, y = a.q.change, b.q.change
+		}
+		// A change that isn't known (a Binance pair whose daily bars failed) goes last, as a row without a
+		// quote does, in either order: cmp.Compare would put NaN below every number.
+		switch nx, ny := math.IsNaN(x), math.IsNaN(y); {
+		case nx && ny:
+			return 0
+		case nx:
+			return 1
+		case ny:
+			return -1
+		}
+		c = cmp.Compare(x, y)
 	}
 	if wl.desc {
 		return -c

@@ -320,7 +320,7 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 				delete(next, sym)
 				changed = true
 			}
-		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct) && old.fresh == q.Fresh:
+		case old != nil && sameQuoteAs(old, q):
 			next[sym] = old
 		default:
 			n := newWlQuote(sym, q, old)
@@ -331,6 +331,18 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 		}
 	}
 	return next, changed
+}
+
+// sameQuoteAs is whether q shows what old shows: the same price, the same close before (the source's, or
+// for a source without one the same percent) and the same freshness.
+func sameQuoteAs(old *wlQuote, q Quote) bool {
+	if !sameNumber(old.price, q.Price) || old.fresh != q.Fresh {
+		return false
+	}
+	if q.PrevClose > 0 && !math.IsNaN(q.ChangePct) {
+		return old.prev == q.PrevClose
+	}
+	return sameNumber(old.pct, q.ChangePct)
 }
 
 // sameNumber is whether a and b are the same number, or both not one: a source that has no change for a
@@ -366,6 +378,9 @@ type wlQuote struct {
 // close the day's change is from is the one the percent says of the price. The texts are tradingview.com's:
 // no sign for a rise, and a minus sign, not a hyphen, for a fall.
 func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
+	if q.PrevClose > 0 && !math.IsNaN(q.ChangePct) { // the source's own close: exact, where a percent is rounded
+		return quoteFrom(sym, q.Price, q.PrevClose, (q.Price-q.PrevClose)/q.PrevClose*100, q.Fresh, old)
+	}
 	prev := q.Price / (1 + q.ChangePct/100)
 	if math.IsNaN(prev) || math.IsInf(prev, 0) || prev == 0 {
 		prev = math.NaN()

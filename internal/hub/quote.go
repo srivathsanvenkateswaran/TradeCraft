@@ -120,7 +120,7 @@ func (h *Hub) quoteMessage(e *entry, data []byte) {
 func (h *Hub) dayChangeLocked(e *entry, q *providers.Quote) bool {
 	now := h.now()
 	if prev, known := h.closes.Cached(e.sub.Symbol, now); known {
-		q.ChangePct = providers.ChangeFrom(q.Price, prev)
+		q.ChangePct, q.PrevClose = providers.ChangeFrom(q.Price, prev), zeroIfNaN(prev)
 		return true
 	}
 	w := *q
@@ -141,7 +141,7 @@ func (h *Hub) dayChangeLocked(e *entry, q *providers.Quote) bool {
 		if w == nil || e.dead || e.state != live.Streaming {
 			return
 		}
-		w.ChangePct = providers.ChangeFrom(w.Price, prev)
+		w.ChangePct, w.PrevClose = providers.ChangeFrom(w.Price, prev), zeroIfNaN(prev)
 		h.quotes.lastOf()[e] = *w
 		for _, sub := range e.subs {
 			h.postLocked(sub, Update{State: e.state, Quote: w})
@@ -289,8 +289,16 @@ func (h *Hub) pollQuotes() {
 	}
 }
 
+// zeroIfNaN is v, 0 for NaN: a Quote's PrevClose without one.
+func zeroIfNaN(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
 // sameQuote is whether a and b show the same.
 func sameQuote(a, b providers.Quote) bool {
 	same := a.ChangePct == b.ChangePct || math.IsNaN(a.ChangePct) && math.IsNaN(b.ChangePct)
-	return a.Price == b.Price && same && a.Fresh == b.Fresh
+	return a.Price == b.Price && same && a.PrevClose == b.PrevClose && a.Fresh == b.Fresh
 }

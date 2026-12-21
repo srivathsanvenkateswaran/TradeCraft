@@ -23,4 +23,10 @@ func TestAQuoteWithoutAChangeIsAnEvent(t *testing.T) {
 	if !strings.Contains(ev, `"quote":{"price":45870.41,"changePct":-1.44}`) {
 		t.Errorf("the event is %q", ev)
 	}
+	// The close the change is from goes with it when the source said it.
+	q.PrevClose = 46442.97
+	ev = string(liveEvent(hub.Update{Sub: hub.Sub{Symbol: "BINANCE:BTCUSDT", Kind: hub.QuoteKind}, State: live.Streaming, Quote: &q}))
+	if !strings.Contains(ev, `"quote":{"price":45870.41,"changePct":-1.44,"prevClose":46442.97}`) {
+		t.Errorf("the event is %q", ev)
+	}
 }

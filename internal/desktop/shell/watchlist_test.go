@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -736,6 +737,17 @@ func TestSortByAColumn(t *testing.T) {
 	press(t, ts.w, "Last")
 	check("Last twice, one without a quote", "BTCUSDT", "AAPL", "ETHUSDT")
 
+	// So is one whose change isn't known (a Binance pair whose daily bars failed), by Chg% and by Chg.
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(47000, math.NaN()), "BINANCE:ETHUSDT": quote(1500, 1), "US:AAPL": quote(350, 5)})
+	press(t, ts.w, "Chg%")
+	check("Chg%, one without a change", "ETHUSDT", "AAPL", "BTCUSDT")
+	press(t, ts.w, "Chg%")
+	check("Chg% twice, one without a change", "AAPL", "ETHUSDT", "BTCUSDT")
+	press(t, ts.w, "Chg")
+	check("Chg, one without a change", "ETHUSDT", "AAPL", "BTCUSDT")
+	press(t, ts.w, "Last") // back to Last, largest first, as before
+	press(t, ts.w, "Last")
+
 	reset := button(t, ts.w, ts.watchlist.reset.Tip.Name)
 	ts.w.Click(centre(reset))
 	check("after the button", own...)
@@ -749,6 +761,7 @@ func TestSortByAColumn(t *testing.T) {
 		"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:ETHUSDT": quote(1500, 1), "US:AAPL": quote(350, 5),
 		"BINANCE:DOGEUSDT": quote(0.1, 3), "US:NVDA": quote(900, -1),
 	})
+	ts.w.Frame() // the titles where these quotes put them
 	press(t, ts.w, "Last")
 	check("All lists by Last", "MAIN", "AAPL", "ETHUSDT", "BTCUSDT", "SWING", "DOGEUSDT", "NVDA")
 }
