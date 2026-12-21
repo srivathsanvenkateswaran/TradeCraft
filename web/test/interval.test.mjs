@@ -115,3 +115,50 @@ test("the legend leaves out what 365 becomes on weekly charts", () => {
   assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: {} }), "10 365");
   assert.equal(pane.indicatorParamsLabel({ id: "hv", uid: "h", params: { length: 20, weekly: "365" } }), "20 365");
 });
+
+test("a bar of several days ends at the new year, where the server starts the next one", () => {
+  const dec30 = Date.UTC(2026, 11, 30) / 1000;
+  assert.equal(barEnd(dec30, "3D"), Date.UTC(2027, 0, 1) / 1000);
+  assert.equal(barEnd(Date.UTC(2026, 11, 18) / 1000, "3D"), Date.UTC(2026, 11, 21) / 1000);
+});
+
+test("a 3D chart folds the stream's days into its bar, and starts again on 1 January", async () => {
+  const { dayFolder, bucketStart } = await import("../lib/series.js");
+  const d = (s) => Date.parse(s + "T00:00:00Z") / 1000;
+  assert.equal(bucketStart(d("2026-12-20"), "3D"), d("2026-12-18"));
+  assert.equal(bucketStart(d("2027-01-02"), "3D"), d("2027-01-01"));
+  const f = dayFolder("3D");
+  assert.equal(f.fold({ time: d("2026-12-19"), open: 1, high: 1, low: 1, close: 1, volume: 1 }), null);
+  f.seed([
+    { time: d("2026-12-18"), open: 10, high: 12, low: 9, close: 11, volume: 5 },
+    { time: d("2026-12-19"), open: 11, high: 13, low: 10, close: 12, volume: 3 },
+  ]);
+  assert.deepEqual(f.fold({ time: d("2026-12-19"), open: 11, high: 15, low: 10, close: 14, volume: 4 }),
+    { time: d("2026-12-18"), open: 10, high: 15, low: 9, close: 14, volume: 9 });
+  assert.deepEqual(f.fold({ time: d("2026-12-20"), open: 14, high: 14, low: 8, close: 9, volume: 2 }),
+    { time: d("2026-12-18"), open: 10, high: 15, low: 8, close: 9, volume: 11 });
+  assert.equal(f.fold({ time: d("2026-12-21"), open: 9, high: 9, low: 9, close: 9, volume: 1 }).time, d("2026-12-21"));
+});
+
+test("a 3D chart's folder asks for its days again after a failure, at most every 5 seconds", async () => {
+  const { dayFolder, seeder } = await import("../lib/series.js");
+  const d = (s) => Date.parse(s + "T00:00:00Z") / 1000;
+  const f = dayFolder("3D");
+  let clock = 0, asked = 0;
+  const seed = seeder(f, () => {
+    if (++asked === 1) throw new Error("Binance is busy");
+    return [{ time: d("2026-12-18"), open: 10, high: 12, low: 9, close: 11, volume: 5 }, { time: d("2026-12-19"), open: 11, high: 13, low: 10, close: 12, volume: 3 }];
+  }, 5000, () => clock);
+  await seed(); // the socket opens: the request fails
+  assert.equal(f.seeded, false);
+  clock = 1000;
+  assert.equal(seed(), undefined); // the next day, too soon: nothing is asked
+  assert.equal(asked, 1);
+  clock = 6000;
+  await seed();
+  assert.equal(asked, 2);
+  assert.equal(f.seeded, true);
+  assert.equal(f.fold({ time: d("2026-12-19"), open: 11, high: 15, low: 10, close: 14, volume: 4 }).close, 14);
+  assert.equal(seed(), undefined); // seeded: nothing more is asked
+  assert.equal(asked, 2);
+});

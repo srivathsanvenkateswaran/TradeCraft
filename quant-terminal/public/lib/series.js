@@ -35,7 +35,60 @@ export function bucketStart(t, tf) {
     return (monday - (week % n) * 7) * 86400;
   }
   const size = n * UNIT_SEC[unit];
+  if (unit === "D" && n > 1) {
+    // Bars of several days count from 1 January, UTC, as the server's and TradingView's do.
+    const jan1 = Date.UTC(new Date(t * 1000).getUTCFullYear(), 0, 1) / 1000;
+    return jan1 + Math.floor((t - jan1) / size) * size;
+  }
   return Math.floor(t / size) * size;
+}
+
+// A chart of several days kept up to date with a stream of days (Binance's kline_1d), as the desktop's
+// live.Folder does: seed(days) with the forming bar's days, then fold(day) is the chart's bar that the day
+// updates, or null before the seed and for an older day.
+export function dayFolder(tf) {
+  let seeded = false, bucket = 0, prior = null, cur = null;
+  const merge = (a, b) => (a ? { ...a, high: Math.max(a.high, b.high), low: Math.min(a.low, b.low), close: b.close, volume: (a.volume || 0) + (b.volume || 0) } : { ...b });
+  return {
+    get seeded() {
+      return seeded;
+    },
+    seed(days) {
+      if (!days?.length) return;
+      cur = days.at(-1);
+      bucket = bucketStart(cur.time, tf);
+      prior = null;
+      for (const d of days.slice(0, -1)) if (bucketStart(d.time, tf) === bucket) prior = merge(prior, d);
+      seeded = true;
+    },
+    fold(d) {
+      if (!seeded || d.time < cur.time) return null;
+      if (d.time > cur.time) {
+        const b = bucketStart(d.time, tf);
+        if (b === bucket) prior = merge(prior, cur);
+        else (bucket = b), (prior = null);
+      }
+      cur = d;
+      return { ...merge(prior, d), time: bucket };
+    },
+  };
+}
+
+// A function that asks load() for the days of folder (dayFolder) while it has none: when called, unless a request
+// is under way or one went out less than `every` ms ago. A failed request leaves the folder as it was, and the next
+// call, on the stream's next day, asks again.
+export function seeder(folder, load, every = 5000, now = () => Date.now()) {
+  let pending = false,
+    at = -Infinity;
+  return () => {
+    if (folder.seeded || pending || now() - at < every) return;
+    pending = true;
+    at = now();
+    return Promise.resolve()
+      .then(load)
+      .then((days) => folder.seed(days), () => {})
+      .finally(() => (pending = false));
+  };
 }
 
 // Merge bars into a larger timeframe. Bars must be sorted ascending.
@@ -391,9 +444,11 @@ export function pointFigure(bars, box = 0, reversal = 3) {
   }));
 }
 
-// When the bar that opens at t ends: its interval later, a month by the calendar.
+// When the bar that opens at t ends: its interval later, a month by the calendar, and a bar of several days at
+// the new year when that is sooner (the server counts them from 1 January, as TradingView does).
 export function barEnd(t, tf) {
   const { n, unit, seconds } = parseTf(tf);
+  if (unit === "D" && n > 1) return Math.min(t + seconds, Date.UTC(new Date(t * 1000).getUTCFullYear() + 1, 0, 1) / 1000);
   if (unit !== "M") return t + seconds;
   const d = new Date(t * 1000);
   d.setUTCMonth(d.getUTCMonth() + n);

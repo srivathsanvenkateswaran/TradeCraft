@@ -1,6 +1,9 @@
 package sessions
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Day is one trade date of an exchange: the stretch of time whose bars belong to it, as an anchored indicator
 // such as VWAP starts over at its Start.
@@ -152,4 +155,46 @@ func (s *spec) finalAfter(date string) time.Duration {
 		}
 	}
 	return time.Duration(after) * time.Minute
+}
+
+// TradesOn reports whether the exchange has a regular session on the date whose UTC midnight is day (the stamp of
+// a daily bar). In a year the holiday table covers, the table says; in another, every weekday the exchange
+// keeps is taken to trade, holidays included. Crypto trades every day; an exchange without hours never.
+func (e Exchange) TradesOn(day int64) bool {
+	s := e.s
+	if s == nil {
+		return false
+	}
+	if s.always {
+		return true
+	}
+	u := time.Unix(day, 0).UTC()
+	d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, s.loc)
+	segs, _ := s.day(d, !s.known(d))
+	for _, g := range segs {
+		if g.st == Open {
+			return true
+		}
+	}
+	return false
+}
+
+// gridExchanges are the exchanges whose bars TradingView counts in their sessions: an intraday bar longer than
+// the source's from the session's open, a bar of several days in sessions from the year's first.
+var gridExchanges = map[string]bool{"US": true, "NSE": true}
+
+// usIndices are Yahoo's US indices, which keep New York's regular hours (TradingView's SPX bars start at 09:30
+// too) though For gives them none.
+var usIndices = map[string]bool{"^GSPC": true, "^NDX": true, "^DJI": true, "^RUT": true, "^VIX": true, "^IXIC": true}
+
+// GridFor is the exchange whose sessions count the bars of symbol id, or the zero Exchange when they are counted
+// on the plain grid (the epoch's hours, and days from 1 January, UTC).
+func GridFor(id string) Exchange {
+	if ex, tick, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(id)), ":"); ok && ex == "YAHOO" && usIndices[tick] {
+		return Exchange{us}
+	}
+	if ex := For(id); gridExchanges[ex.ID()] {
+		return ex
+	}
+	return Exchange{}
 }
