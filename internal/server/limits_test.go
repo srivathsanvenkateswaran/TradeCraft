@@ -530,8 +530,8 @@ func TestASlowUploadLeavesTheHostRoom(t *testing.T) {
 func TestThePagesPolicies(t *testing.T) {
 	s := accessServer(t)
 	for page, also := range map[string][]string{
-		"/":    {"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;", "font-src 'self' https://fonts.gstatic.com;"},
-		"/app": {"style-src 'self' 'unsafe-inline';"},
+		"/classic": {"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;", "font-src 'self' https://fonts.gstatic.com;"},
+		"/app":     {"style-src 'self' 'unsafe-inline';"},
 	} {
 		csp := host.do(s, "GET", page, "").Header().Get("Content-Security-Policy")
 		for _, want := range append(also, "default-src 'self';", "script-src 'self'", "object-src 'none';", "frame-ancestors 'none'") {

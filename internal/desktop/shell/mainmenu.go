@@ -16,7 +16,7 @@ const (
 )
 
 // classicURL is the server's page of the classic version, which a page's main menu opens.
-const classicURL = "/"
+const classicURL = "/classic"
 
 // mainMenu is the menu of the button at the header's left: Help, in a page the classic version, and the
 // theme's switch. TradingView's has its account entries, its own pages and a switch for the drawings panel
