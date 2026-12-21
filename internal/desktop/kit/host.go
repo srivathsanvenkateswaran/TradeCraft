@@ -26,9 +26,9 @@ const (
 	BelowRight                  // under its anchor, their right edges in line; above it when there is no room below
 	RightOf                     // to the right of its anchor, their tops in line; to its left when there is no room
 	Above                       // over its anchor, their left edges in line; below it when there is no room above
-	// AboveStart is Above with the tooltip's left edge in line with the anchor's, not centred on it: for a
-	// tip that must not reach over what is above and to the right of its anchor.
-	AboveStart
+	// LeftOf is to the left of its anchor, level with it; to its right when there is no room: for a tip that
+	// must stay in its anchor's row, clear of what is above it.
+	LeftOf
 	Centered // in the middle of the window: a dialog
 	// AtPoint has its top left corner on its anchor's, and moves up and left to fit the window: a right-click
 	// menu at the pointer (30.12).
@@ -497,27 +497,32 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 	fitsY := func(y int) bool { return y >= margin && y+size.Y <= window.Y-margin }
 	var at image.Point
 	switch pl {
-	case Below, BelowRight, Above, AboveStart:
+	case Below, BelowRight, Above:
 		at.X = anchor.Min.X
 		if pl == BelowRight {
 			at.X = anchor.Max.X - size.X
 		}
 		below, above := anchor.Max.Y+gap, anchor.Min.Y-gap-size.Y
 		at.Y = below
-		if pl == Above || pl == AboveStart {
+		if pl == Above {
 			at.Y = above
 		}
 		switch {
 		case fitsY(at.Y):
-		case (pl == Above || pl == AboveStart) && fitsY(below):
+		case pl == Above && fitsY(below):
 			at.Y = below
-		case pl != Above && pl != AboveStart && fitsY(above):
+		case pl != Above && fitsY(above):
 			at.Y = above
 		}
 	case RightOf:
 		at = image.Pt(anchor.Max.X+gap, anchor.Min.Y)
 		if left := anchor.Min.X - gap - size.X; !fitsX(at.X) && fitsX(left) {
 			at.X = left
+		}
+	case LeftOf:
+		at = image.Pt(anchor.Min.X-gap-size.X, anchor.Min.Y)
+		if right := anchor.Max.X + gap; !fitsX(at.X) && fitsX(right) {
+			at.X = right
 		}
 	case AtPoint:
 		at = anchor.Min

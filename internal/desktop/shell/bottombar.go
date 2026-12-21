@@ -454,10 +454,11 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	}
 
 	b.clock.Open = b.zoneMenu.IsOpen(&s.host)
-	// The replay bar's exit sits right over the clock: its tip stands left of that, not centred over it.
+	// The replay bar's exit sits right over the clock: while it shows, the tip goes left of the clock, in the
+	// bottom bar's row, so it never covers the exit however wide the clock's text is.
 	b.clock.Tip.Side = kit.Above
 	if !s.rp.bar.rect.Empty() {
-		b.clock.Tip.Side = kit.AboveStart
+		b.clock.Tip.Side = kit.LeftOf
 	}
 	at(clockX, func() {
 		box := image.Rect(0, 0, clockW, height)
