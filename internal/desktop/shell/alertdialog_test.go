@@ -242,6 +242,10 @@ func TestFinancialOperandListsOnlyValuationMetrics(t *testing.T) {
 		}
 	}
 	d.setLeft(0, slices.Index(left, "P/E"))
+	if got := d.conds[0].value.Text(); got != "" {
+		t.Errorf("after picking P/E the value box holds %q, the price it had; want it empty", got)
+	}
+	d.conds[0].value.SetText("25")
 	a := built(t, d)
 	if l, _ := json.Marshal(a["left"]); string(l) != `{"financial":"price_earnings","period":"TTM"}` {
 		t.Errorf("P/E is sent as %s", l)
