@@ -49,7 +49,7 @@ func TestAcquire(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("Acquire under an app that answers took %v", d)
 	}
-	if text := held.Error(); text != "TradeCraft is already running on this data folder: "+info.PageURL() {
+	if text := held.Error(); text != "TradeCraft is already running on this data folder: "+info.AppURL() {
 		t.Fatal(text)
 	}
 	w.Release()

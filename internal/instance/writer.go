@@ -54,7 +54,7 @@ func (h *Held) Error() string {
 	case h.silent:
 		return fmt.Sprintf("another TradeCraft process is using %s. It is stopping or not answering at %s (pid %d)", h.dataDir, h.Info.URL, h.Info.PID)
 	}
-	return "TradeCraft is already running on this data folder: " + h.Info.PageURL()
+	return "TradeCraft is already running on this data folder: " + h.Info.AppURL()
 }
 
 // Writer is the right to write a data folder.

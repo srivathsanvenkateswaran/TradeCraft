@@ -4,8 +4,9 @@
 #   smoke.sh <binary> <version> <commit> <page-build.json>
 #
 #   -version prints the version and the first 12 characters of the commit;
+#   the Open: line names the page at /app (a server without the page's program names its base);
 #   /app/build.json, which the server sends from the page inside it, has the page job's sha256;
-#   / answers with the classic page.
+#   / sends the browser to /app, and /classic answers with the classic page.
 #
 # It starts the server with an empty home of its own, whatever the caller's environment says, and stops it.
 set -euo pipefail
@@ -47,6 +48,13 @@ for _ in $(seq 1 100); do
 done
 if [ -z "$url" ]; then cat "$log" >&2; echo "the server printed no address" >&2; exit 1; fi
 url=${url%/}
+# The Open: line is the address a person opens. The checks below go to the server's base.
+case $url in
+  */app) base=${url%/app} ;;
+  *) cat "$log" >&2; echo "the server prints $url, not its page at /app: it was built without the page's program" >&2; exit 1 ;;
+esac
+echo "ok: the server prints $url"
+url=$base
 
 wantsha=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' "$page" | head -1)
 gotsha=$(curl -fsS --max-time 10 "$url/app/build.json" | sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' | head -1)
@@ -56,5 +64,11 @@ if [ -z "$wantsha" ] || [ "$wantsha" != "$gotsha" ]; then
 fi
 echo "ok: /app/build.json has the page's sha256 $wantsha"
 
-curl -fsS --max-time 10 "$url/" | grep -qi '<title>' || { echo "/ did not answer with a page" >&2; exit 1; }
-echo "ok: / serves the classic page"
+got=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "$url/")
+if [ "$got" != "302 $url/app" ]; then
+  echo "/ answers '$got', expected '302 $url/app'" >&2
+  exit 1
+fi
+echo "ok: / sends the browser to /app"
+curl -fsS --max-time 10 "$url/classic" | grep -qi '<title>' || { echo "/classic did not answer with a page" >&2; exit 1; }
+echo "ok: /classic serves the classic page"
