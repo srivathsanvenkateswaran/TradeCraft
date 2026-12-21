@@ -83,12 +83,12 @@ func markLimited(ctx context.Context) {
 // finishFor is finishTf for ctx's request, and notes how late the bars it builds are.
 func finishFor(ctx context.Context, out []series.Candle, base, tf string, limit int) []series.Candle {
 	if d, ok := ctx.Value(depthKey{}).(*depth); ok && base != tf {
-		d.late = series.LateAt(out, series.MustParseTf(base), series.MustParseTf(tf), anchorOf(ctx))
+		d.late = series.LateAt(out, series.MustParseTf(base), series.MustParseTf(tf), gridOf(ctx))
 	}
 	if base == tf {
 		return last(out, limit)
 	}
-	return last(series.ResampleAt(out, series.MustParseTf(tf), anchorOf(ctx)), limit)
+	return last(series.ResampleAt(out, series.MustParseTf(tf), gridOf(ctx)), limit)
 }
 
 type chainResult struct {
@@ -159,6 +159,17 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int, end int6
 	var sides [2]spreadSide
 	var errs [2]error
 	var wg sync.WaitGroup
+	legGrid := func(x string) string {
+		if r, err := Resolve(ctx, x); err == nil {
+			return gridID(r.ID)
+		}
+		return gridID(x)
+	}
+	if !isNumStr(sp.a) && !isNumStr(sp.b) && legGrid(sp.a) != legGrid(sp.b) {
+		// Legs counted on different grids (AAPL's 2h bars at 09:30 New York, BTCUSDT's on the hour) have no
+		// times in common: both go on the plain grid.
+		ctx = context.WithValue(ctx, plainGridKey{}, true)
+	}
 	for i, x := range []string{sp.a, sp.b} {
 		wg.Go(func() {
 			if isNumStr(x) {
@@ -363,6 +374,9 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	if extendedFor(ctx, s, tf) {
 		key += ":eth" // other bars than the regular session's: kept apart from them
 	}
+	if plain, _ := ctx.Value(plainGridKey{}).(bool); plain && gridID(s.ID) != "" {
+		key += ":plain" // a spread's leg on another grid than the symbol's own
+	}
 	if end > 0 {
 		key += ":before:" + strconv.FormatInt(end, 10)
 	}
@@ -398,7 +412,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 // end time for the bars that opened before it, and is ErrNoHistory when there are none.
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
 	ctx = context.WithValue(ctx, extKey{}, extendedFor(ctx, s, tf))
-	ctx = context.WithValue(ctx, anchorKey{}, anchorFor(s.ID, tf))
+	ctx = context.WithValue(ctx, gridKey{}, requestGrid(ctx, s, tf))
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}

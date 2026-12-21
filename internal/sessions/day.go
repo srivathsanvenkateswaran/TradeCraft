@@ -153,3 +153,25 @@ func (s *spec) finalAfter(date string) time.Duration {
 	}
 	return time.Duration(after) * time.Minute
 }
+
+// TradesOn reports whether the exchange has a regular session on the date whose UTC midnight is day (the stamp of
+// a daily bar). In a year the holiday table covers, the table says; in another, every weekday the exchange
+// keeps is taken to trade, holidays included. Crypto trades every day; an exchange without hours never.
+func (e Exchange) TradesOn(day int64) bool {
+	s := e.s
+	if s == nil {
+		return false
+	}
+	if s.always {
+		return true
+	}
+	u := time.Unix(day, 0).UTC()
+	d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, s.loc)
+	segs, _ := s.day(d, !s.known(d))
+	for _, g := range segs {
+		if g.st == Open {
+			return true
+		}
+	}
+	return false
+}
