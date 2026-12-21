@@ -312,7 +312,7 @@ func (s *Shell) trExitDefault(symbol string, pos paper.Position, takeProfit bool
 		ticks = tkTakeProfitTicks
 	}
 	tick := s.symbolTick(symbol, pos.Avg)
-	return bracketPrice(pos.Avg, side, takeProfit, ticks, unitTicks, tick, math.Abs(pos.Qty))
+	return bracketPrice(pos.Avg, side, takeProfit, ticks, unitTicks, tick, 0) // ticks need no money
 }
 
 // trFormExits is the exits as the form has them, or what is missing in it.

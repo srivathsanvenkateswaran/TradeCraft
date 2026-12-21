@@ -526,6 +526,23 @@ func (a *Account) InAccount(symbol string, points float64) (float64, bool) {
 	return amount, false
 }
 
+// MoneyPerPoint is what a move of 1 in symbol's price is worth for one unit of a new position, in the
+// account's currency: the market's point value (50 for ES, 2 for MNQ, 1 for a symbol without one) at the
+// rate of the symbol's currency, and whether there is one. It is the market's terms, not those of a
+// position held from before point values: an order only adds to a position on today's terms (afford), so
+// what an order's exit protects is counted on them. False while the currency has no rate, or isn't known.
+func (a *Account) MoneyPerPoint(symbol string) (float64, bool) {
+	t := a.MarketTerms(symbol)
+	if t.Currency == Unknown {
+		return 0, false
+	}
+	r, ok := a.RateOf(t.Currency)
+	if !ok {
+		return 0, false
+	}
+	return t.pointValue() * r, true
+}
+
 // InAccountOr is InAccount's amount, whether or not there was a rate.
 func (a *Account) InAccountOr(symbol string, amount float64) float64 {
 	v, _ := a.InAccount(symbol, amount)
