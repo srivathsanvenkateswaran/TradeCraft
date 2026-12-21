@@ -817,12 +817,16 @@ func TestAKeyProviderIsntTheStartOfTheHistory(t *testing.T) {
 		{"AAPL four days into Alpaca's history", "US:AAPL", floor + 4*day, 4, "Alpaca (IEX)"},
 		{"AAPL before 2016", "US:AAPL", floor - 30*day, 300, "Yahoo"},
 		{"a ticker Alpaca doesn't carry", "US:NOTONIEX", 1717200000, 300, "Yahoo"}, // June 2024
-		{"EURUSD before 2005", "FX:EURUSD", 1072915200, 300, "Yahoo"},              // 1 Jan 2004
 	} {
 		ch := before(t, tc.symbol, "1D", tc.end, 300)
 		if len(ch.Candles) != tc.n || ch.Reached || ch.Provider != tc.provider {
 			t.Errorf("%s: %d bars from %s, reached %v; want %d from %s, not reached", tc.name, len(ch.Candles), ch.Provider, ch.Reached, tc.n, tc.provider)
 		}
+	}
+	// A forex pair's days before OANDA's 2005 end there: Yahoo's forex days close where they open, and Deriv's
+	// year is long after (declare_deriv.go).
+	if ch := before(t, "FX:EURUSD", "1D", 1072915200, 300); len(ch.Candles) != 0 || !ch.Reached { // 1 Jan 2004
+		t.Errorf("EURUSD before 2005: %d bars from %s, reached %v; want none, reached", len(ch.Candles), ch.Provider, ch.Reached)
 	}
 }
 

@@ -1,6 +1,8 @@
 // Paper trading: keeps a position's stop loss and take profit orders the same size as the position.
 // Scale out of part of a position and its stop and target shrink to what's left; close it and they go.
 
+import { fxDecimals } from "./api.js";
+
 const isExit = (o) => o.bracket || o.note === "stop loss" || o.note === "take profit";
 
 export function syncBrackets(acct, sym) {
@@ -596,12 +598,12 @@ export function partialQty(text, held) {
   return { qty: all ? held : q, all, error: "" };
 }
 
-// priceDecimals is how many decimals the page's chart of a symbol whose last price is last has on its
-// scale (chart.js's precision), which is the symbol's tick here.
-export const priceDecimals = (last) => (last >= 100 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8);
+// priceDecimals is how many decimals the page's chart of symbol, whose last price is last, has on its
+// scale (chart.js's precision), which is the symbol's tick here: a forex pair's market's, else by its size.
+export const priceDecimals = (last, symbol) => fxDecimals(symbol) ?? (last >= 100 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8);
 
-// dropPrice is the price a dragged line is dropped at: the pointer's, on the tick of the chart it was
-// dragged on, whose last price is last.
-export function dropPrice(px, last) {
-  return Number(px.toFixed(priceDecimals(Number.isFinite(last) ? last : Math.abs(px))));
+// dropPrice is the price a dragged line is dropped at: the pointer's, on the tick of the chart of symbol it
+// was dragged on, whose last price is last.
+export function dropPrice(px, last, symbol) {
+  return Number(px.toFixed(priceDecimals(Number.isFinite(last) ? last : Math.abs(px), symbol)));
 }

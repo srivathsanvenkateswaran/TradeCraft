@@ -74,8 +74,22 @@ export function download(name, content, type = "text/csv") {
   }, 1000);
 }
 
-export function fmtPrice(v) {
+// CURRENCIES are those of a forex pair, as internal/series/decimals.go has them.
+const CURRENCIES = new Set("USD EUR GBP JPY CHF AUD NZD CAD SEK NOK DKK PLN CZK HUF TRY ZAR MXN SGD HKD CNH CNY INR KRW BRL ILS THB".split(" "));
+
+// fxDecimals is how many decimals a forex pair's price has on tradingview.com: 5, or 3 against the yen
+// (series.MarketDecimals). null for any other symbol.
+export function fxDecimals(symbol) {
+  const pair = typeof symbol === "string" && symbol.startsWith("FX:") ? symbol.slice(3) : "";
+  if (pair.length !== 6 || !CURRENCIES.has(pair.slice(0, 3)) || !CURRENCIES.has(pair.slice(3))) return null;
+  return pair.endsWith("JPY") ? 3 : 5;
+}
+
+// fmtPrice writes a price; with its symbol, a forex pair's has its market's decimals.
+export function fmtPrice(v, symbol) {
   if (v == null || !Number.isFinite(v)) return "—";
+  const fx = fxDecimals(symbol);
+  if (fx != null) return v.toLocaleString(undefined, { minimumFractionDigits: fx, maximumFractionDigits: fx });
   const a = Math.abs(v);
   if (a >= 1e6) return fmtNum(v);
   const d = a >= 1000 ? 2 : a >= 1 ? (a >= 100 ? 2 : 4) : a >= 0.01 ? 6 : 8;
