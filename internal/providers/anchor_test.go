@@ -2,9 +2,9 @@ package providers
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strconv"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
