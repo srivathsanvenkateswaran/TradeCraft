@@ -90,7 +90,7 @@ func TestTheEmptyDialogOffersRecentsAndDefaults(t *testing.T) {
 	if _, ok := ts.w.Find("RECENT SYMBOLS"); !ok {
 		t.Fatal("no Recent symbols")
 	}
-	for _, tk := range []string{"^GSPC", "^NDX", "^DJI", "^N225", "^GDAXI", "^FTSE"} {
+	for _, tk := range []string{"SPX", "NDX", "DJI", "NI225", "DAX", "UKX"} {
 		if _, ok := ts.w.Find(tk); !ok {
 			t.Errorf("no default %s", tk)
 		}
@@ -98,7 +98,7 @@ func TestTheEmptyDialogOffersRecentsAndDefaults(t *testing.T) {
 	ts.addCompare(ts.cur(), "BINANCE:ETHUSDT", chart.ComparePercent)
 	ts.w.Frame()
 	first, ok1 := ts.w.Find("ETHUSDT")
-	second, ok2 := ts.w.Find("^GSPC")
+	second, ok2 := ts.w.Find("SPX")
 	if !ok1 || !ok2 || first.Min.Y >= second.Min.Y {
 		t.Errorf("the last compare isn't first: %v %v", first, second)
 	}

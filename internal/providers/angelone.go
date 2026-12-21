@@ -230,6 +230,7 @@ func angelQuotes(ctx context.Context, tokens []string) (map[string]Quote, error)
 					Exchange, SymbolToken string
 					Ltp                   float64
 					PercentChange         float64
+					Close                 float64 // the day before's, which the percent is of
 					TradeVolume           float64
 				}
 			}
@@ -238,7 +239,13 @@ func angelQuotes(ctx context.Context, tokens []string) (map[string]Quote, error)
 			return nil, err
 		}
 		for _, r := range j.Data.Fetched {
-			out[r.Exchange+":"+r.SymbolToken] = Quote{Price: r.Ltp, ChangePct: r.PercentChange, Volume: r.TradeVolume}
+			q := Quote{Price: r.Ltp, ChangePct: r.PercentChange, Volume: r.TradeVolume}
+			// The percent is rounded to 2 decimals and the close is exact, when they agree: a close that doesn't
+			// (today's, say, after the session) leaves the percent as it is.
+			if q.PrevClose = prevCloseOf(r.Ltp, r.Ltp-r.Close, r.PercentChange); q.PrevClose > 0 {
+				q.ChangePct = (r.Ltp - q.PrevClose) / q.PrevClose * 100
+			}
+			out[r.Exchange+":"+r.SymbolToken] = q
 		}
 	}
 	return out, nil

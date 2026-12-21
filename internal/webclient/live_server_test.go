@@ -19,6 +19,7 @@ import (
 	"tradecraft/internal/hub"
 	"tradecraft/internal/hub/hubtest"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
 )
@@ -230,7 +231,7 @@ func TestASecondChartOnThePagesStreamGetsTheLastBars(t *testing.T) {
 // symbol from Binance's ticker, the others from the hub's one request, and the page asks /api/quotes nothing.
 func TestQuotesComeOnTheEventStream(t *testing.T) {
 	var asked atomic.Int32
-	srv, s, f, _ := hubServerWith(t, func(_ context.Context, syms []string) map[string]providers.Quote {
+	srv, s, f, cs := hubServerWith(t, func(_ context.Context, syms []string) map[string]providers.Quote {
 		asked.Add(1)
 		out := map[string]providers.Quote{}
 		for _, sym := range syms {
@@ -240,6 +241,11 @@ func TestQuotesComeOnTheEventStream(t *testing.T) {
 		}
 		return out
 	})
+	// Yesterday's daily close, which BTCUSDT's change is from: not the ticker's rolling 24 hours.
+	day := time.Now().Unix() / 86400 * 86400
+	cs.Mu.Lock()
+	cs.Bars["BINANCE:BTCUSDT"] = []series.Candle{{Time: day - 86400, Close: 98461}, {Time: day, Close: 97250.5}}
+	cs.Mu.Unlock()
 	var quotesAsked atomic.Int32
 	c := &Client{ClientID: "page1"}
 	inner := httpFetcher{srv.URL, "page1"}
@@ -260,7 +266,7 @@ func TestQuotesComeOnTheEventStream(t *testing.T) {
 		f.PushData("btcusdt@ticker", `{"e":"24hrTicker","s":"BTCUSDT","c":"97250.5","P":"-1.23"}`)
 		return q.of("BINANCE:BTCUSDT").Price == 97250.5
 	})
-	if got := q.of("BINANCE:BTCUSDT"); got.ChangePct != -1.23 {
+	if got := q.of("BINANCE:BTCUSDT"); got.ChangePct != (97250.5-98461)/98461*100 {
 		t.Errorf("BTCUSDT's quote is %+v", got)
 	}
 	// A second feed of the page on a symbol the first has: it gets the last quote at once, and one

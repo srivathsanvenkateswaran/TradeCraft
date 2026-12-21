@@ -3,7 +3,10 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -12,6 +15,7 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/hub/hubtest"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 )
 
 // tickerEvent is BINANCE:BTCUSDT's 24-hour ticker as Binance's stream sends it, and tickerRest the same
@@ -164,12 +168,22 @@ func TestAJoinedQuoteIsAskedAlone(t *testing.T) {
 	})
 }
 
+// dailyBars is a fake Options.Candles: yesterday's bar closed at 98,461.00 and today's is at its last price.
+func dailyBars(_ context.Context, _, tf string, _ int) (series.Chart, error) {
+	if tf != "1D" {
+		return series.Chart{}, errors.New("only daily bars")
+	}
+	day := time.Now().Unix() / 86400 * 86400
+	return series.Chart{Candles: []series.Candle{{Time: day - 86400, Close: 98461}, {Time: day, Close: 97250.5}}}, nil
+}
+
 // A Binance symbol's quote comes on its ticker stream, on the hub's combined connection, and nothing is
-// polled for it.
+// polled for it. Its change is the day's, from yesterday's daily close, and not the ticker's rolling 24 hours,
+// as tradingview.com's change of BINANCE:BTCUSDT is.
 func TestABinanceQuoteIsStreamed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, qa := hubtest.NewBinance(), &quotesAsked{}
-		h := New(Options{Dial: dialOf(f), Quotes: qa.get})
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Candles: dailyBars})
 		defer shut(t, h)
 		g := &got{}
 		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
@@ -182,8 +196,16 @@ func TestABinanceQuoteIsStreamed(t *testing.T) {
 		}
 		synctest.Wait()
 		us := g.all()
-		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != -1.23 {
-			t.Errorf("the quote is %+v", q)
+		want := (97250.5 - 98461) / 98461 * 100
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != want || q.PrevClose != 98461 {
+			t.Errorf("the quote is %+v, want a change of %v%% from 98,461 (the ticker's 24 hours say -1.23%%)", q, want)
+		}
+		// The next ticker has the close at once.
+		f.PushData("btcusdt@ticker", strings.Replace(tickerEvent, `"c":"97250.50000000"`, `"c":"97000.00000000"`, 1))
+		synctest.Wait()
+		us = g.all()
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97000 || q.ChangePct != (97000.0-98461)/98461*100 {
+			t.Errorf("the next quote is %+v", q)
 		}
 		time.Sleep(3 * quoteEvery)
 		synctest.Wait()
@@ -216,4 +238,100 @@ func TestRowsTakeTheSlotsLeft(t *testing.T) {
 	for _, r := range releases {
 		r()
 	}
+}
+
+// The hub takes a streamed quote's close from the closes it is given, which the polled quotes share: a pair's
+// close is asked for once, and not again through Candles.
+func TestAStreamSharesTheClosesItIsGiven(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loads := 0
+		closes := &providers.DayCloses{Load: func(ctx context.Context, sym, tf string, n int) (series.Chart, error) {
+			loads++
+			return dailyBars(ctx, sym, tf, n)
+		}}
+		closes.Fetch(t.Context(), "BINANCE:BTCUSDT", time.Now())
+		candles := 0
+		f, qa := hubtest.NewBinance(), &quotesAsked{}
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Closes: closes, Candles: func(context.Context, string, string, int) (series.Chart, error) {
+			candles++
+			return series.Chart{}, errors.New("not asked")
+		}})
+		defer shut(t, h)
+		g := &got{}
+		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		synctest.Wait()
+		f.PushData("btcusdt@ticker", tickerEvent)
+		synctest.Wait()
+		us := g.all()
+		if q := us[len(us)-1].Quote; q == nil || q.PrevClose != 98461 {
+			t.Errorf("the quote is %+v", q)
+		}
+		if loads != 1 || candles != 0 {
+			t.Errorf("the close was asked for %d times by the closes and %d by Candles, want once and none", loads, candles)
+		}
+		sub.Cancel()
+		synctest.Wait()
+	})
+}
+
+// Tickers wait for the close only while nothing of the day's close is kept. Once the bars have failed, a
+// ticker goes out at once with no change while the close is asked for again in the background, however long
+// that takes, and the ticker after the close came has the change.
+func TestARetriedCloseDoesntHoldTheTickers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var mu sync.Mutex
+		loads := 0
+		closes := &providers.DayCloses{Load: func(ctx context.Context, sym, tf string, n int) (series.Chart, error) {
+			mu.Lock()
+			loads++
+			first := loads == 1
+			mu.Unlock()
+			if first {
+				return series.Chart{}, errors.New("Binance is resting")
+			}
+			select { // the retry is slow: it answers only when the test lets it
+			case <-release:
+			case <-ctx.Done():
+				return series.Chart{}, ctx.Err()
+			}
+			return dailyBars(ctx, sym, tf, n)
+		}}
+		f, qa := hubtest.NewBinance(), &quotesAsked{}
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Closes: closes})
+		defer shut(t, h)
+		g := &got{}
+		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
+		synctest.Wait()
+		tick := func(price string) *providers.Quote {
+			t.Helper()
+			f.PushData("btcusdt@ticker", strings.Replace(tickerEvent, `"c":"97250.50000000"`, `"c":"`+price+`"`, 1))
+			synctest.Wait()
+			us := g.all()
+			return us[len(us)-1].Quote
+		}
+		if q := tick("97250.50000000"); q == nil || q.Price != 97250.5 || !math.IsNaN(q.ChangePct) {
+			t.Fatalf("after failed bars the quote is %+v, want the price and no change", q)
+		}
+		time.Sleep(31 * time.Second) // the failure is due to be asked for again
+		synctest.Wait()
+		if q := tick("97100.00000000"); q == nil || q.Price != 97100 || !math.IsNaN(q.ChangePct) {
+			t.Errorf("while the close is asked for again the quote is %+v, want 97,100 at once and no change", q)
+		}
+		if q := tick("97000.00000000"); q == nil || q.Price != 97000 || !math.IsNaN(q.ChangePct) {
+			t.Errorf("the next ticker is %+v, want 97,000 at once", q)
+		}
+		mu.Lock()
+		if loads != 2 {
+			t.Errorf("the bars were asked for %d times, want once more for the retry", loads)
+		}
+		mu.Unlock()
+		close(release)
+		synctest.Wait()
+		if q := tick("96900.00000000"); q == nil || q.Price != 96900 || q.ChangePct != (96900.0-98461)/98461*100 || q.PrevClose != 98461 {
+			t.Errorf("after the close came the quote is %+v, want its change from 98,461", q)
+		}
+		sub.Cancel()
+		synctest.Wait()
+	})
 }

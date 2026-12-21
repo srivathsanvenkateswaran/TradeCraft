@@ -561,8 +561,9 @@ func (c *Client) LiveEvent(data []byte) {
 		Source   string          `json:"source"`
 		Gap      bool            `json:"gap"`
 		Quote    *struct {
-			Price     float64 `json:"price"`
-			ChangePct float64 `json:"changePct"`
+			Price     float64  `json:"price"`
+			ChangePct *float64 `json:"changePct"` // null: the change isn't known
+			PrevClose float64  `json:"prevClose"`
 		} `json:"quote"`
 		Fresh series.Freshness `json:"fresh"`
 	}
@@ -571,7 +572,7 @@ func (c *Client) LiveEvent(data []byte) {
 	}
 	if ev.Kind == "quote" {
 		if ev.Quote != nil {
-			c.live.quoteEvent(ev.Symbol, shell.Quote{Price: ev.Quote.Price, ChangePct: ev.Quote.ChangePct, Fresh: ev.Fresh})
+			c.live.quoteEvent(ev.Symbol, shell.Quote{Price: ev.Quote.Price, ChangePct: orNaN(ev.Quote.ChangePct), PrevClose: ev.Quote.PrevClose, Fresh: ev.Fresh})
 		}
 		return
 	}
