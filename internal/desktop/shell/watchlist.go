@@ -183,10 +183,10 @@ type watchlist struct {
 	// The numbers' columns in px, measured for metric; unmeasured is whether they have to be measured
 	// again. dash is how wide the text of a symbol without a quote is, and titleW the titles. shown is
 	// the columns the table has, which are all of them unless the panel has no room for Chg.
-	shown      []int
-	widths     [wlCols]int
-	titleW     [wlCols]int
-	dash       int
+	shown  []int
+	widths [wlCols]int
+	titleW [wlCols]int
+	dash   int
 	// names is how wide the widest ticker on screen is in px with its data letter, and nameW each ticker's
 	// text, for metric: the symbols' column keeps room for names (fit).
 	names      int

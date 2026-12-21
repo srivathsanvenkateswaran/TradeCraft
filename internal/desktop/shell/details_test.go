@@ -340,7 +340,7 @@ func TestHeadlinesUnderTheStats(t *testing.T) {
 // India's news has no source: the news section says so, and the price still shows.
 func TestAMissingSectionSaysWhy(t *testing.T) {
 	ts, _ := detailsShell(t, `{"panes":[{"symbol":"NSE:RELIANCE","tf":"1D"}]}`, newDetailsMarket(), nil)
-	ts.detailsText(t, "1,250.40")
+	ts.detailsText(t, "1,250.4") // NSE's one decimal from 1,000 on, as the watchlist and the chart write it
 	ts.scrollDetailsTo(t, "News for NSE stocks")
 	ts.detailsText(t, "No free source has news for Indian stocks yet.")
 	// A symbol without any details: the price comes from the quotes, and the details say why they are missing.
@@ -445,3 +445,44 @@ func TestNoDetailsWithoutAMarket(t *testing.T) {
 }
 
 var _ = kittest.Text{}
+
+// The details' price and change follow the chart's live price, as tradingview.com's do, and say what the
+// watchlist's row says: they stayed at the source's figures of when they were asked for (45,921.34, −521.63,
+// −1.12%) while the chart and the row moved on (45,870.41, −671.13, −1.44%). The change is from the close
+// before today's bar: 98,461.00 here, whether a quote or the source's figures say it.
+func TestALiveTickMovesTheDetails(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		state := `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D"}],"watchlists":{"Main":["US:AAPL"]},"activeWatchlist":"Main"}`
+		if listed {
+			state = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D"}],"watchlists":{"Main":["BINANCE:BTCUSDT"]},"activeWatchlist":"Main"}`
+		}
+		ts, _ := detailsShell(t, state, newDetailsMarket(), nil)
+		if listed {
+			ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(97250.5, (97250.5-98461)/98461*100)})
+			ts.w.Frame()
+		}
+		ts.feedTick(t, 97000)
+		ts.w.Frame()
+		for _, text := range []string{"97,000.00", "−1,461.00", "−1.48%"} {
+			if _, ok := findIn(ts.w, ts.detailsRect(), text); !ok {
+				var all []string
+				for _, x := range ts.w.Texts() {
+					if x.Bounds.In(ts.detailsRect()) {
+						all = append(all, x.Text)
+					}
+				}
+				t.Errorf("listed %v: after a tick to 97,000.00 the details have no %q: %q", listed, text, all[:min(len(all), 8)])
+			}
+		}
+		if listed {
+			// A change of eight characters leaves Chg no room beside "BTCUSDT" in a panel of 300 (watchlist.go's fit).
+			want := []string{"BTCUSDT", "97,000.00", "−1,461.00", "−1.48%"}
+			if ts.watchlist.noChg {
+				want = slices.Delete(want, 2, 3)
+			}
+			if got := ts.rowTexts(t, "BTCUSDT"); !slices.Equal(got, want) {
+				t.Errorf("the row says %q", got)
+			}
+		}
+	}
+}

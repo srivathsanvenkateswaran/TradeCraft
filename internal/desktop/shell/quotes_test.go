@@ -462,9 +462,10 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	ts.awaitQuotes(t)
 	// The chart's feed brings BTCUSDT a newer price.
 	ts.feedTick(t, 48000)
-	// The quote's percent, worked out for the feed's price: 48,000 − 48,000 / 0.98.
+	// The change from the quote's close before (47,000 / 0.98 = 47,959.18), worked out for the feed's price:
+	// the row's change follows the chart's price, as the legend's does, and doesn't keep the quote's percent.
 	want := map[string][]string{
-		"BTCUSDT": {"BTCUSDT", "48,000.00", "−979.59", "−2.00%"},
+		"BTCUSDT": {"BTCUSDT", "48,000.00", "40.82", "0.09%"},
 		"ETHUSDT": {"ETHUSDT", "1,500.00", "14.85", "1.00%"},
 		"AAPL":    {"AAPL", "—", "—", "—"},
 	}
@@ -489,7 +490,7 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.feedTick(t, 351.5)
 	want["AAPL"] = []string{"AAPL", "351.50", "—", "—"}
-	want["BTCUSDT"] = []string{"BTCUSDT", "47,990.00", "−979.39", "−2.00%"}
+	want["BTCUSDT"] = []string{"BTCUSDT", "47,990.00", "30.82", "0.06%"}
 	for ticker, want := range want {
 		if got := ts.rowTexts(t, ticker); !slices.Equal(got, want) {
 			t.Errorf("with the chart on AAPL the row of %s says %q, want %q", ticker, got, want)

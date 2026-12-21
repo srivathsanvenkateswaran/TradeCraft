@@ -341,8 +341,11 @@ func sameNumber(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNa
 // arrives and not in a frame.
 type wlQuote struct {
 	price, change, pct float64
-	text               [wlCols]string // wlLast, wlChg and wlPct
-	dir                int            // of the change: 1, -1 or 0
+	// prev is the close the change is from, NaN when it isn't known: a price of the chart's feed has its
+	// change worked out from it (feedQuote), so that the change follows the price.
+	prev float64
+	text [wlCols]string // wlLast, wlChg and wlPct
+	dir  int            // of the change: 1, -1 or 0
 	// flashFrom is the rune of Last's text from which it is coloured once the flash is due, -1 for
 	// none, and rose whether it is in the colour of a rise. lit is whether it is coloured from the start:
 	// the price is the one before, whose flash was over.
@@ -359,24 +362,32 @@ type wlQuote struct {
 	fresh series.Freshness
 }
 
-// newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The day's
-// change in the price's unit is what the percent says of the price before it. The texts are
-// tradingview.com's: no sign for a rise, and a minus sign, not a hyphen, for a fall.
+// newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The
+// close the day's change is from is the one the percent says of the price. The texts are tradingview.com's:
+// no sign for a rise, and a minus sign, not a hyphen, for a fall.
 func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
-	w := &wlQuote{price: q.Price, pct: q.ChangePct, flashFrom: -1, fresh: q.Fresh}
-	w.change = q.Price - q.Price/(1+q.ChangePct/100)
+	prev := q.Price / (1 + q.ChangePct/100)
+	if math.IsNaN(prev) || math.IsInf(prev, 0) || prev == 0 {
+		prev = math.NaN()
+	}
+	return quoteFrom(sym, q.Price, prev, q.ChangePct, q.Fresh, old)
+}
+
+// quoteFrom is the row of sym with the price p, whose change is from prev (NaN: none) and is pct in percent.
+func quoteFrom(sym string, p, prev, pct float64, fresh series.Freshness, old *wlQuote) *wlQuote {
+	w := &wlQuote{price: p, prev: prev, pct: pct, change: p - prev, flashFrom: -1, fresh: fresh}
 	if math.IsNaN(w.change) || math.IsInf(w.change, 0) {
 		w.change = math.NaN()
 	}
 	switch {
-	case q.ChangePct > 0:
+	case pct > 0:
 		w.dir = 1
-	case q.ChangePct < 0:
+	case pct < 0:
 		w.dir = -1
 	}
-	w.text[wlLast] = priceText(sym, q.Price)
+	w.text[wlLast] = priceText(sym, p)
 	w.text[wlChg] = signed(watch.FormatChangeAs(w.change, w.text[wlLast]))
-	w.text[wlPct] = signed(watch.FormatPct(q.ChangePct))
+	w.text[wlPct] = signed(watch.FormatPct(pct))
 	w.flashAfter(old)
 	return w
 }
@@ -509,12 +520,12 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 		delete(wl.fed, sym)
 		return q
 	}
-	pct := math.NaN()
+	prev := math.NaN()
 	if q != nil {
-		pct = q.pct
+		prev = q.prev
 	}
 	old := wl.fed[sym]
-	if old != nil && old.price == p && sameNumber(old.pct, pct) && (q == nil || old.fresh == q.fresh) {
+	if old != nil && old.price == p && sameNumber(old.prev, prev) && (q == nil || old.fresh == q.fresh) {
 		return old
 	}
 	shown := old
@@ -532,13 +543,14 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	return f
 }
 
-// feedQuote is the row of sym, whose price p is the chart's: q's change in percent, when there is a
-// quote, worked out for p; without one, the price alone. shown is what the row showed before.
+// feedQuote is the row of sym, whose price p is the chart's: the change from q's close before, when there is
+// a quote that has one, worked out for p, as tradingview.com's row and its chart's legend move together;
+// without one, the price alone. shown is what the row showed before.
 func feedQuote(sym string, p float64, q, shown *wlQuote) *wlQuote {
 	if q != nil {
-		return newWlQuote(sym, Quote{Price: p, ChangePct: q.pct, Fresh: q.fresh}, shown)
+		return quoteFrom(sym, p, q.prev, (p-q.prev)/q.prev*100, q.fresh, shown)
 	}
-	f := &wlQuote{price: p, change: math.NaN(), pct: math.NaN(), flashFrom: -1}
+	f := &wlQuote{price: p, prev: math.NaN(), change: math.NaN(), pct: math.NaN(), flashFrom: -1}
 	f.text = [wlCols]string{wlLast: priceText(sym, p), wlChg: wlNoQuote, wlPct: wlNoQuote}
 	f.flashAfter(shown)
 	return f

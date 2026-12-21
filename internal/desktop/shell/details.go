@@ -569,18 +569,12 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 		y += s.detailsLine(gtx, x, y, strings.Join(sector, " · "), kit.Small, theme.Hex("#9c9c9c"), 17).Y
 	}
 
-	// The price with its currency and the data's letter, then the change. Without the source's figures the
-	// price is the watchlist's quote of the symbol.
-	price, chg, pct, fresh, ok := d.Price, d.Change, d.ChangePct, d.Fresh, d.Price != 0
-	if !ok {
-		if q := s.rowQuote(sym); q != nil {
-			price, pct, ok = q.price, q.pct, true
-			chg = q.change
-		}
-	}
+	// The price with its currency and the data's letter, then the change: the watchlist row's, which follow
+	// the chart's live price (detailsQuote).
+	price, chg, pct, fresh, ok := s.detailsQuote(sym, d)
 	y += dp(8)
 	if ok {
-		last := watch.FormatPrice(price)
+		last := priceText(sym, price)
 		w := s.detailsBig(gtx, x, y, last, 28, font.SemiBold, th.Text, 36).X
 		// After the price, two lines of 16: the data's letter over the currency (47.3).
 		cx := x + w + dp(4)
@@ -680,6 +674,30 @@ func (s *Shell) layoutDetailsColumn(gtx layout.Context, width int) int {
 }
 
 // detailsMissing draws m in the column at y and returns its height.
+// detailsQuote is the price and the day's change the details show of sym, and whether there is a price: the
+// watchlist row's (Shell.rowQuote), whose price is the chart's live one when the chart has it, so that the
+// details, the row, the chart's price line and its legend say the same, as tradingview.com's do. The source's
+// figures d, which are asked for once in detailsRefresh, give only what the row hasn't: the close the change
+// is from, when the symbol has no quote of its own, and the price, when there is no live one either.
+func (s *Shell) detailsQuote(sym string, d market.Details) (price, chg, pct float64, fresh series.Freshness, ok bool) {
+	q := s.rowQuote(sym)
+	if q != nil && !math.IsNaN(q.pct) {
+		return q.price, q.change, q.pct, q.fresh, true
+	}
+	if d.Price != 0 {
+		price, fresh = d.Price, d.Fresh
+		if q != nil { // the chart's live price, without a change of its own
+			price = q.price
+		}
+		prev := d.Price - d.Change
+		return price, price - prev, (price - prev) / prev * 100, fresh, true
+	}
+	if q != nil {
+		return q.price, q.change, q.pct, q.fresh, true
+	}
+	return 0, 0, 0, series.Freshness{}, false
+}
+
 func (s *Shell) detailsMissing(gtx layout.Context, y, width int, m market.Missing) int {
 	h := gtx.Dp(120)
 	t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
