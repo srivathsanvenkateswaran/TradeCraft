@@ -87,6 +87,7 @@ var btc []series.Candle
 var realTransport http.RoundTripper
 
 func TestMain(m *testing.M) {
+	go watchTests()
 	httpx.Timeout = 300 * time.Millisecond
 	realTransport = httpx.Client.Transport
 	httpx.Client.Transport = fakeRT{}
