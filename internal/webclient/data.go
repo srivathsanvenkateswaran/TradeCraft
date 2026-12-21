@@ -80,6 +80,10 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 		ChangePct *float64 `json:"changePct"`
 		PrevClose float64  `json:"prevClose"` // 0: the source didn't say
 		Error     string   `json:"error"`
+		// The trade outside the regular session, when there is one.
+		ExtPrice     float64 `json:"extPrice"`
+		ExtChangePct float64 `json:"extChangePct"`
+		Session      string  `json:"session"`
 
 		Fresh series.Freshness `json:"fresh"` // how current the price is, for the watchlist's letter
 	}
@@ -101,7 +105,8 @@ func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell
 				if q.Error != "" {
 					out[id] = shell.Quote{Err: q.Error}
 				} else {
-					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct), PrevClose: q.PrevClose, Fresh: q.Fresh}
+					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct), PrevClose: q.PrevClose, Fresh: q.Fresh,
+						ExtPrice: q.ExtPrice, ExtChangePct: q.ExtChangePct, Session: q.Session}
 				}
 			}
 		})

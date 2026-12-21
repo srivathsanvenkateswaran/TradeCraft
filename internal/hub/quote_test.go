@@ -335,3 +335,22 @@ func TestARetriedCloseDoesntHoldTheTickers(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+// A quote whose pre-market trade moved is a change to hand out, though the regular close and its change are the
+// same: the details panel shows the trade on a line of its own.
+func TestAnExtendedTradeIsAChange(t *testing.T) {
+	a := providers.Quote{Price: 337.76, ChangePct: 2.75, PrevClose: 328.73, ExtPrice: 337.67, ExtChangePct: -0.03, Session: "pre"}
+	b := a
+	if !sameQuote(a, b) {
+		t.Fatal("the same quote differs")
+	}
+	b.ExtPrice, b.ExtChangePct = 337.70, -0.02
+	if sameQuote(a, b) {
+		t.Error("a new pre-market trade is no change")
+	}
+	b = a
+	b.Session = "post"
+	if sameQuote(a, b) {
+		t.Error("a new session is no change")
+	}
+}
