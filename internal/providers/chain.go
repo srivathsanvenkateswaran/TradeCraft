@@ -92,6 +92,8 @@ func classOf(s Symbol) AssetClass {
 		return Forex
 	case s.Exchange == "CME" && isFutureTicker(t):
 		return CMEFutures
+	case indexOf(s) != nil && !isIndiaIndexID(s.ID): // SP:SPX, XETR:DAX, a saved US:SPX (India's go with its shares)
+		return USIndex
 	case s.Exchange == "US":
 		return USStock
 	case isIndia(s):
