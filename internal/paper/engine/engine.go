@@ -106,8 +106,7 @@ type Engine struct {
 	watchSeq  int
 	stopped   bool
 	seen      bool            // an update came since the account was last written
-	seenAt    int64           // when the last update's bars were applied (Unix ms)
-	upTo      int64           // when not 0, the time write records as checked to, in place of now (Stop)
+	seenAt    int64           // when the last update's bars were applied (Unix ms); write records no later time
 	rating    map[string]bool // the currencies whose rate is being asked for
 	// rateFails is, by currency, how often in a row its rate couldn't be had, rateRetry when it is asked for
 	// again (Unix ms), and rateLogged when a failure was last logged.
@@ -473,7 +472,10 @@ func (e *Engine) apply(symbol string, s *sub, u hub.Update) {
 	// An order cancelled when it was reached (paper.Account.Changes) is a change to save too.
 	cancelled := work.Changes() != e.acct.Changes()
 	if len(ex) > 0 || cancelled {
+		seen := e.seenAt
+		e.seenAt = at // this update's bars are written as checked with their fills
 		if err := e.write(work); err != nil {
+			e.seenAt = seen
 			log.Printf("paper trading couldn't save a fill of %s, so it isn't made: %v", symbol, err)
 			return // the same path is tried again with the next update
 		}
@@ -492,11 +494,13 @@ func (e *Engine) apply(symbol string, s *sub, u hub.Update) {
 	e.refreshRates()
 }
 
-// opened fills symbol's market orders that waited for its market (paper.Price.Waits) once its session has a
-// trade the 1m bars don't: in the pre- and post-market, and in the regular session before its first bar, at
-// Nasdaq's trade (Options.Extended). A regular session's bars fill them by their first bar's open
-// (paper.Account.OnBar). Nothing fills while bars missed in a gap or while the app was stopped are still to be
-// had: they come first. It is called without mu, after the update's bars.
+// opened fills symbol's market orders that waited for its market (paper.Price.Waits) at the first price after
+// them. In the pre- and post-market, and in the regular session before its first bar, that is Nasdaq's trade
+// (Options.Extended), which the 1m bars don't have. In the regular session it is the forming bar's close: an
+// order placed at 09:30:10, with no trade yet, fills at the 09:30 bar's price at 09:30:20, not the 09:31 open
+// (a regular session's first bar fills those placed before it at its open, paper.Account.OnBar). Nothing
+// fills while bars missed in a gap or while the app was stopped are still to be had: they come first. It is
+// called without mu, after the update's bars.
 func (e *Engine) opened(symbol string, s *sub, u hub.Update) {
 	e.mu.Lock()
 	waiting := !e.stopped && e.subs[symbol] == s && e.bad == nil && e.acct.AtOpen(symbol) && s.missed == 0 && !s.gapNext
@@ -506,15 +510,23 @@ func (e *Engine) opened(symbol string, s *sub, u hub.Update) {
 		return
 	}
 	st := e.session(symbol)
+	var p float64
+	var f series.Freshness
 	switch {
-	case st == sessions.PreMarket, st == sessions.PostMarket:
-	case st == sessions.Open && sessions.For(symbol).ExtendedHours() && e.beforeOpen(symbol, barAt):
+	case st == sessions.PreMarket, st == sessions.PostMarket,
+		st == sessions.Open && sessions.For(symbol).ExtendedHours() && e.beforeOpen(symbol, barAt):
+		var ok bool
+		if p, f, ok = e.extended(symbol, st); !ok {
+			return // asked again with the next update
+		}
+	case st == sessions.Open:
+		now := u.Bars[len(u.Bars)-1]
+		if _, over := e.ended(symbol, now, e.now().UnixMilli()); over || !(now.Close > 0) {
+			return // a bar that ended before the order: the next bar's open fills it
+		}
+		p, f = now.Close, u.Fresh
 	default:
 		return
-	}
-	p, f, ok := e.extended(symbol, st)
-	if !ok {
-		return // asked again with the next update
 	}
 	if _, err := e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
 		return a.OnOpen(symbol, paper.Price{Last: p}, at, f), nil
@@ -613,11 +625,12 @@ func (e *Engine) write(work *paper.Account) error {
 	if work.Extra == nil {
 		work.Extra = map[string]json.RawMessage{}
 	}
-	// The bars up to now were seen, but for a symbol whose missed bars are still to be checked: its own
-	// time counts, so that the next start checks them.
+	// The bars up to the last update were seen, not those up to now: a route that writes (an order, a
+	// rate) after the machine slept from Saturday to Monday evening saw none of Monday's, which the next
+	// start checks. A symbol whose missed bars are still to be checked counts its own time.
 	checked := e.now().UnixMilli()
-	if e.upTo > 0 {
-		checked = min(checked, e.upTo)
+	if e.seenAt > 0 {
+		checked = min(checked, e.seenAt)
 	}
 	for _, s := range e.subs {
 		switch {
@@ -920,21 +933,31 @@ func (e *Engine) Reverse(symbol string) (paper.Account, error) {
 }
 
 // queue is a close of qty of symbol's position (all of it for 0), or a reverse, while its market waits
-// (paper.Price.Waits): a market order the other way for that much, twice the position for a reverse, that
-// waits with the others for the next session's first price.
+// (paper.Price.Waits): a reduce-only market order the other way (paper.Order.Closes) that waits with the others
+// for the next session's first price, and is sized then from what is held. While one waits, another close or
+// reverse is refused: the position still shows, as nothing has filled, and a second press is no second order.
 func (e *Engine) queue(symbol string, qty float64, reverse bool, px paper.Price, f series.Freshness) (paper.Account, error) {
 	return e.changeAt(symbol, func(a *paper.Account, at int64) ([]paper.Execution, error) {
 		pos := a.Positions[symbol].Qty
 		if pos == 0 {
 			return nil, fmt.Errorf("%w: there is no position in %s", paper.ErrInvalid, symbol)
 		}
-		o := paper.Order{Symbol: symbol, Side: paper.Buy, Type: paper.Market, Qty: math.Abs(pos), Note: "closed"}
+		for _, w := range a.Orders {
+			if w.Symbol == symbol && w.Closes != "" {
+				what := "close"
+				if w.Closes == paper.ReverseOrder {
+					what = "reverse"
+				}
+				return nil, fmt.Errorf("%w: a %s of %s already waits for the market (order %s): cancel it to place another", paper.ErrInvalid, what, symbol, w.ID)
+			}
+		}
+		o := paper.Order{Symbol: symbol, Side: paper.Buy, Type: paper.Market, Qty: math.Abs(pos), Note: "closed", Closes: paper.CloseOrder}
 		if pos > 0 {
 			o.Side = paper.Sell
 		}
 		switch {
 		case reverse:
-			o.Qty, o.Note = 2*math.Abs(pos), "reversed"
+			o.Qty, o.Note, o.Closes = 2*math.Abs(pos), "reversed", paper.ReverseOrder
 		case qty > 0 && qty < o.Qty:
 			o.Qty = qty
 		}
@@ -981,10 +1004,8 @@ func (e *Engine) Stop() {
 	defer e.mu.Unlock()
 	e.stopped = true
 	if e.seen && e.bad == nil {
-		// The bars up to the last update were seen: the next start checks those after them, not those since
-		// the last fill. Not those up to now: a machine that slept from Saturday to Monday evening saw none of
-		// Monday's.
-		e.upTo = e.seenAt
+		// The bars up to the last update were seen (write): the next start checks those after them, not
+		// those since the last fill.
 		if work := e.acct.Clone(); e.write(work) == nil {
 			e.acct = work
 		}

@@ -115,6 +115,30 @@ func (a *Account) move(sym string, from, to float64, mode fillMode, kind string,
 			stopped = o.ID
 			continue
 		}
+		if o.Closes != "" {
+			// A close or a reverse queued while the market waited: for what is held now, never more. It opens
+			// nothing: one with nothing to close (a stop filled first, a second close) is cancelled.
+			held := a.Positions[sym].Qty
+			if held == 0 || (held > 0) == (o.Side == Buy) {
+				what := "close"
+				if o.Closes == ReverseOrder {
+					what = "reverse"
+				}
+				a.drop(at, func(x *Order) bool { return x.ID == o.ID || x.Parent == o.ID })
+				a.History = append([]Execution{{Time: at, Symbol: sym, Side: o.Side, Qty: o.Qty, Price: cur, Cancelled: true, CID: o.CID, OrderID: o.ID,
+					Note: fmt.Sprintf("%s %s cancelled: there is no position to %s", o.Side, o.Type, what)}}, a.History...)
+				if len(a.History) > maxHistory {
+					a.History = a.History[:maxHistory]
+				}
+				a.changes++
+				continue
+			}
+			if o.Closes == ReverseOrder {
+				o.Qty = 2 * math.Abs(held)
+			} else {
+				o.Qty = math.Min(o.Qty, math.Abs(held))
+			}
+		}
 		clamped := ""
 		if a.untradable(sym) {
 			// Such a symbol is only closed: an order is filled for no more than what is held, and one with

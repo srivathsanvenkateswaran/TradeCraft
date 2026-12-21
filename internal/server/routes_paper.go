@@ -70,7 +70,7 @@ func init() {
 				return nil, err
 			}
 			// What the account sets itself is not a request's to set.
-			o.ID, o.IsBracket, o.Parent, o.OCO, o.Placed = "", false, "", "", 0
+			o.ID, o.IsBracket, o.Parent, o.OCO, o.Placed, o.Closes = "", false, "", "", 0, ""
 			return account(p.Place(o))
 		})
 		s.api("PATCH /api/paper/orders/{id}", func(r *http.Request) (any, error) {
