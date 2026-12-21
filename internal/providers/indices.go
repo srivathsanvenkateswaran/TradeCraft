@@ -65,6 +65,21 @@ func worldIndexOf(id string) *worldIndex {
 	return nil
 }
 
+// indexOf is the index whose bars s's are: SP:SPX's own, or an id saved before indices had TradingView's symbols
+// (savedAsUS), US:SPX.
+func indexOf(s Symbol) *worldIndex {
+	if s.Exchange == "US" && savedAsUS[s.Ticker] {
+		return worldIndexBy[s.Ticker]
+	}
+	return worldIndexOf(s.ID)
+}
+
+// savedAsUS are the index tickers that Resolve made US:<ticker> before indices had TradingView's symbols, which
+// no US listing has and no source served. A watchlist or layout saved with US:SPX keeps its id and gets
+// SP:SPX's bars, so that its watchlist row, whose quote is asked and answered under that id, has a price too.
+// US:NDX isn't one: Nasdaq serves it as it always has. Nor is DAX: US:DAX is Global X's ETF.
+var savedAsUS = map[string]bool{"SPX": true, "DJI": true, "RUT": true, "VIX": true, "UKX": true, "NI225": true, "HSI": true}
+
 // resolveIndex is the index that what a person typed names (SPX, TVC:DJI, N225), in capitals without spaces.
 // Yahoo's codes stay Yahoo's symbols (YAHOO:^GSPC, ^FTSE), as saved charts and lists have them.
 func resolveIndex(input string) (Symbol, bool) {
@@ -80,46 +95,43 @@ func isIndiaIndexID(id string) bool {
 	return strings.HasPrefix(id, "NSE:") || strings.HasPrefix(id, "BSE:")
 }
 
-// searchIndices is the indices that query (in capitals) names. exact are those it names in full (SPX, TVC:DJI,
-// S&P 500, NIKKEI), which TradingView lists before anything else; more are those whose ticker or name it starts
-// (NIF, DOW), which go after a listing whose ticker is the query (Dow Inc.'s DOW).
-func searchIndices(query string) (exact, more []SearchResult) {
+// searchIndices is the indices that query (in capitals) names, in the three places tradingview.com lists them
+// (measured 21 Dec 2026). exact are those it names in full (SPX, TVC:DJI, S&P 500, NIKKEI), listed before
+// anything else. ticker are those whose ticker, or another of its tickers, it starts (DJ, NIF, SEN, HS), listed
+// after the listings whose ticker is the query. late are those whose name only it starts (NAS, RUS, HAN, DOW),
+// which TradingView lists nowhere near the top: they go after everything else.
+func searchIndices(query string) (exact, ticker, late []SearchResult) {
 	q := strings.Join(strings.Fields(query), " ")
 	if q == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	for _, x := range worldIndices {
 		_, tk, _ := strings.Cut(x.id, ":")
 		row := SearchResult{x.id, x.name, "index", x.exchange}
 		names := []string{tk}
 		for _, a := range x.also {
-			_, t, _ := strings.Cut(a, ":")
-			if t == "" {
-				t = a
+			if _, t, ok := strings.Cut(a, ":"); ok {
+				a = t
 			}
-			names = append(names, t)
+			names = append(names, a)
 		}
-		hit, first := false, false
+		full, starts, named := q == x.id || q == "YAHOO:"+x.yahoo, false, false
 		for _, n := range names {
-			if n == q || q == x.id || q == "YAHOO:"+x.yahoo {
-				hit, first = true, true
-			} else if jsLen(q) >= 3 && strings.HasPrefix(n, q) {
-				hit = true
-			}
+			full = full || n == q
+			starts = starts || jsLen(q) >= 2 && strings.HasPrefix(n, q)
 		}
 		for _, w := range append(x.words, strings.ToUpper(x.name)) {
-			if w == q {
-				hit, first = true, true
-			} else if jsLen(q) >= 3 && strings.HasPrefix(w, q) {
-				hit = true
-			}
+			full = full || w == q
+			named = named || jsLen(q) >= 3 && strings.HasPrefix(w, q)
 		}
 		switch {
-		case first:
+		case full:
 			exact = append(exact, row)
-		case hit:
-			more = append(more, row)
+		case starts:
+			ticker = append(ticker, row)
+		case named:
+			late = append(late, row)
 		}
 	}
-	return exact, more
+	return exact, ticker, late
 }

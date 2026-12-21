@@ -76,7 +76,7 @@ func yahooBars(a barsAsk) []link {
 		y := yahooUS(t) // BRK.B is BRK-B there
 		return []link{{name: "Yahoo", fn: ask(y, false), store: yahooStore(y)}}
 	case USIndex:
-		x := worldIndexOf(a.s.ID)
+		x := indexOf(a.s)
 		if x == nil {
 			return nil
 		}

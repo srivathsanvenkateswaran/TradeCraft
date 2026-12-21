@@ -168,6 +168,9 @@ func TermsOf(symbol string) Terms {
 	}
 	ticker = strings.ToUpper(ticker)
 	usd := func(lev float64) Terms { return Terms{Currency: AccountCurrency, Leverage: lev} }
+	if series.WorldIndices[symbol] { // NASDAQ:NDX is an index, as SP:SPX is, not a Nasdaq share
+		return Terms{Currency: Unknown, Leverage: 1}
+	}
 	switch {
 	case slices.Contains(series.CryptoExchanges, ex):
 		t := strings.NewReplacer("-", "", "/", "").Replace(strings.TrimSuffix(ticker, ".P"))
@@ -212,11 +215,12 @@ func TermsOf(symbol string) Terms {
 	return Terms{Currency: Unknown, Leverage: 1}
 }
 
-// Stock is whether symbol is a share, by its id alone: a listing of a stock exchange, or one of Yahoo's that
-// is no pair, future, index or coin. TradingView's ticket counts those in "Shares" and the rest in "Units".
+// Stock is whether symbol is a share, by its id alone: a listing of a stock exchange that is no index (NASDAQ:NDX,
+// BSE:SENSEX), or one of Yahoo's that is no pair, future, index or coin. TradingView's ticket counts those in
+// "Shares" and the rest in "Units".
 func Stock(symbol string) bool {
 	ex, ticker, ok := strings.Cut(symbol, ":")
-	if !ok {
+	if !ok || series.IsIndex(symbol) {
 		return false
 	}
 	ticker = strings.ToUpper(ticker)

@@ -38,7 +38,7 @@ func Search(ctx context.Context, q string) []SearchResult {
 	if query == "" {
 		return results
 	}
-	indexFirst, indexMore := searchIndices(query)
+	indexFirst, indexMore, indexLate := searchIndices(query)
 	results = append(results, indexFirst...)
 	for _, f := range imports.ListImports() {
 		if f.Error == "" && (strings.Contains(f.Name, csvPrefix.ReplaceAllString(query, "")) || query == "CSV") {
@@ -207,6 +207,7 @@ func Search(ctx context.Context, q string) []SearchResult {
 		}
 	}
 	results = append(results, indexMore...) // offline: after the rest
+	results = append(results, indexLate...)
 	seen := map[string]bool{}
 	out := results[:0]
 	for _, r := range results {

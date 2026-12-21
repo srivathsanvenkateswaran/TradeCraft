@@ -418,7 +418,9 @@ func TestMoveGroupKeepsTheBracketsDistances(t *testing.T) {
 func TestStock(t *testing.T) {
 	for sym, want := range map[string]bool{"NASDAQ:AAPL": true, "NYSE:BRK.B": true, "NSE:RELIANCE": true, "YAHOO:SAP.DE": true,
 		"BINANCE:BTCUSDT": false, "FX:EURUSD": false, "CME_MINI:ES1!": false, "YAHOO:EURUSD=X": false, "YAHOO:ES=F": false, "YAHOO:^GSPC": false,
-		"YAHOO:BTC-USD": false, "AAPL": false} {
+		"YAHOO:BTC-USD": false, "AAPL": false,
+		// Indices are counted in units, NASDAQ:NDX as SP:SPX, whatever their exchange's shares are.
+		"NASDAQ:NDX": false, "SP:SPX": false, "XETR:DAX": false, "BSE:SENSEX": false, "NSE:NIFTY": false} {
 		if got := Stock(sym); got != want {
 			t.Errorf("Stock(%q) = %v", sym, got)
 		}

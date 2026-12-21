@@ -284,7 +284,7 @@ func YahooName(s Symbol) string {
 	case classOf(s) == USStock:
 		return yahooUS(s.Ticker)
 	case classOf(s) == USIndex:
-		return worldIndexOf(s.ID).yahoo
+		return indexOf(s).yahoo
 	}
 	return s.Ticker
 }

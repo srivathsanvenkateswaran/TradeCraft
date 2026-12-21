@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"tradecraft/internal/series"
 )
 
 // What tradingview.com's symbol search listed first on 21 Dec 2026 (signed out, symbol-search.tradingview.com):
@@ -60,6 +62,8 @@ func TestSearchFindsTheWorldIndicesFirst(t *testing.T) {
 		{"nasdaq 100", "NASDAQ:NDX", "NASDAQ-100 Index", "NASDAQ"},
 		{"RUT", "TVC:RUT", "US Small Cap 2000 Index", "TVC"},
 		{"russell 2000", "TVC:RUT", "US Small Cap 2000 Index", "TVC"},
+		{"DJ", "DJ:DJI", "Dow Jones Industrial Average", "DJ"}, // the start of its ticker, with nothing listed as DJ
+		{"VI", "CBOE:VIX", "CBOE Volatility Index", "CBOE"},
 		{"VIX", "CBOE:VIX", "CBOE Volatility Index", "CBOE"},
 		{"NIFTY", "NSE:NIFTY", "Nifty 50 Index", "NSE"},
 		{"nifty 50", "NSE:NIFTY", "Nifty 50 Index", "NSE"},
@@ -120,6 +124,8 @@ func TestIndicesResolve(t *testing.T) {
 		{"TVC:VIX", "CBOE:VIX"}, {"UKX", "FTSE:UKX"}, {"TVC:UKX", "FTSE:UKX"}, {"DAX", "XETR:DAX"},
 		{"N225", "TVC:NI225"}, {"NI225", "TVC:NI225"}, {"HSI", "HSI:HSI"},
 		{"NIFTY", "NSE:NIFTY"}, {"BANKNIFTY", "NSE:BANKNIFTY"}, {"SENSEX", "BSE:SENSEX"},
+		// Ids saved before indices had TradingView's symbols keep their ids and load the index (TestIndicesLoadFromYahoo).
+		{"US:SPX", "US:SPX"}, {"US:NDX", "US:NDX"}, {"US:DAX", "US:DAX"},
 		// What isn't an index stays as it was.
 		{"YAHOO:^GSPC", "YAHOO:^GSPC"}, {"YAHOO:^FTSE", "YAHOO:^FTSE"}, {"AAPL", "US:AAPL"}, {"YAHOO:^STOXX50E", "YAHOO:^STOXX50E"}, {"YAHOO:^NSEI", "YAHOO:^NSEI"}, {"NSE:RELIANCE", "NSE:RELIANCE"},
 	} {
@@ -135,7 +141,10 @@ func TestIndicesResolve(t *testing.T) {
 func TestIndicesLoadFromYahoo(t *testing.T) {
 	ctx := context.Background()
 	for id, code := range map[string]string{
-		"SP:SPX": "%5EGSPC", "DJ:DJI": "%5EDJI", "NASDAQ:NDX": "%5ENDX", "TVC:RUT": "%5ERUT", "CBOE:VIX": "%5EVIX",
+		"SP:SPX": "%5EGSPC", "DJ:DJI": "%5EDJI",
+		// Saved before indices had TradingView's symbols, when nothing could load them.
+		"US:SPX": "%5EGSPC", "US:DJI": "%5EDJI", "US:RUT": "%5ERUT", "US:VIX": "%5EVIX", "US:UKX": "%5EFTSE",
+		"US:NI225": "%5EN225", "US:HSI": "%5EHSI", "NASDAQ:NDX": "%5ENDX", "TVC:RUT": "%5ERUT", "CBOE:VIX": "%5EVIX",
 		"FTSE:UKX": "%5EFTSE", "XETR:DAX": "%5EGDAXI", "TVC:NI225": "%5EN225", "HSI:HSI": "%5EHSI",
 		"NSE:NIFTY": "%5ENSEI", "NSE:BANKNIFTY": "%5ENSEBANK", "BSE:SENSEX": "%5EBSESN",
 	} {
@@ -147,7 +156,7 @@ func TestIndicesLoadFromYahoo(t *testing.T) {
 			if strings.Contains(c.url, "query1.finance.yahoo.com/v8/finance/chart/"+code+"?") {
 				asked = true
 			}
-			if strings.Contains(c.url, "api.nasdaq.com") && !strings.HasPrefix(id, "NSE:") && !strings.HasPrefix(id, "BSE:") {
+			if strings.Contains(c.url, "api.nasdaq.com/api/quote/") && !strings.HasPrefix(id, "NSE:") && !strings.HasPrefix(id, "BSE:") {
 				t.Errorf("%s asked Nasdaq: %s", id, c.url)
 			}
 		}
@@ -156,4 +165,56 @@ func TestIndicesLoadFromYahoo(t *testing.T) {
 		}
 	}
 	resetState()
+}
+
+// tradingview.com, 21 Dec 2026: a query that only starts an index's name lists no index near the top (NAS: three
+// NAS listings, then crypto; RUS: Russel Metals, RUSC; HAN: four HAN listings; DOW: DOW CFD, Dow Inc.; BAN: BAN
+// and crypto), where one that starts its ticker does, after the listings of that ticker (NIF: NIU, NIF, then
+// NSE:NIFTY; SEN: SEN, SEN, then BSE:SENSEX; HS: HS, HS, HS, then HSI:HSI).
+func TestAnIndexWhoseNameTheQueryStartsComesLast(t *testing.T) {
+	resetState()
+	t.Cleanup(resetState)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := strings.ToUpper(r.URL.Query().Get("search"))
+		if strings.Contains(r.URL.Host, "nasdaq.com") && q != "" {
+			return jsonResp(r, 200, map[string]any{"data": []map[string]string{
+				{"symbol": q, "name": q + " Corp.", "exchange": "NYSE", "asset": "STOCKS"},
+				{"symbol": q + "X", "name": q + "X Inc.", "exchange": "NASDAQ", "asset": "STOCKS"},
+			}}), nil
+		}
+		return indexSearchNet(r)
+	})
+	ctx := context.Background()
+	for q, id := range map[string]string{"NAS": "NASDAQ:NDX", "RUS": "TVC:RUT", "HAN": "HSI:HSI", "DOW": "DJ:DJI"} {
+		got := symbolsOf(Search(ctx, q))
+		if len(got) < 3 || got[len(got)-1] != id {
+			t.Errorf("%s: %v, want the listings and then %s last", q, got, id)
+		}
+	}
+	for q, id := range map[string]string{"NIF": "NSE:NIFTY", "SEN": "BSE:SENSEX", "HS": "HSI:HSI"} {
+		got := symbolsOf(Search(ctx, q))
+		if len(got) < 3 || got[0] != "US:"+q || got[1] != id {
+			t.Errorf("%s: %v, want US:%s and then %s", q, got, q, id)
+		}
+	}
+}
+
+// series.WorldIndices, which the paper account reads, is this table without India's indices.
+func TestSeriesKnowsTheWorldIndices(t *testing.T) {
+	n := 0
+	for _, x := range worldIndices {
+		if isIndiaIndexID(x.id) {
+			if !series.IsIndex(x.id) {
+				t.Errorf("series doesn't know %s as an index", x.id)
+			}
+			continue
+		}
+		n++
+		if !series.WorldIndices[x.id] {
+			t.Errorf("series.WorldIndices lacks %s", x.id)
+		}
+	}
+	if n != len(series.WorldIndices) {
+		t.Errorf("series.WorldIndices has %d, the table %d", len(series.WorldIndices), n)
+	}
 }

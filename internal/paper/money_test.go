@@ -41,6 +41,13 @@ func TestTermsOf(t *testing.T) {
 			t.Errorf("TermsOf(%s) = %+v, want %+v", sym, got, w)
 		}
 	}
+	// The world's indices under TradingView's symbols have no terms of their own: NASDAQ:NDX isn't a Nasdaq
+	// share with a share's leverage, but an index as SP:SPX is.
+	for _, sym := range []string{"NASDAQ:NDX", "SP:SPX", "DJ:DJI", "XETR:DAX"} {
+		if got := TermsOf(sym); got != (Terms{Currency: Unknown, Leverage: 1}) {
+			t.Errorf("TermsOf(%s) = %+v, want an index's", sym, got)
+		}
+	}
 }
 
 // TestTradingViewsFillsInDollars is measurements 50.1's four trades, at TradingView's own fills, bids and
