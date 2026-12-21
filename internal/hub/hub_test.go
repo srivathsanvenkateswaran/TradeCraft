@@ -864,3 +864,31 @@ func TestThreeDaysFoldTheStreamsDays(t *testing.T) {
 		}
 	})
 }
+
+// When the repair's request for the days fails, the folder has none and the stream's days are left out; the next
+// message asks for them again, and the one after it moves the bar.
+func TestThreeDaysSeedAgainAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const d18, d19 = 1797552000, 1797638400
+		f, c := hubtest.NewBinance(), hubtest.NewCandles()
+		c.Set("BINANCE:BTCUSDT", hubtest.Bar(d18, 5), hubtest.Bar(d19, 6))
+		c.Fails["1D"] = 1
+		h := testHub(f, c)
+		defer shut(t, h)
+		g, _ := listenTo(h, btc("3D"))
+		synctest.Wait()
+		f.Push("btcusdt@kline_1d", d19, 9, 1)
+		synctest.Wait()
+		f.Push("btcusdt@kline_1d", d19, 10, 2)
+		synctest.Wait()
+		var bars []series.Candle
+		for _, u := range g.all() {
+			if !u.Poll {
+				bars = append(bars, u.Bars...)
+			}
+		}
+		if len(bars) != 1 || bars[0].Time != d18 || bars[0].Close != 10 || bars[0].High != 10 {
+			t.Fatalf("the stream's bars %+v, want the 3D bar of 18 Dec closing at 10", bars)
+		}
+	})
+}

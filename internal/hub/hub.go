@@ -102,6 +102,8 @@ const (
 	// the subscribers are told Gap without them.
 	repairTries = 3
 	repairRetry = 2 * time.Second
+	// seedRetry is how long a folder that has no days waits before they are asked for again (seedLocked).
+	seedRetry = 5 * time.Second
 	// silentAfter is how long an open stream may say nothing before its last bars are asked for, to see
 	// whether the source traded meanwhile. It is longer than a minute, in which a 1m stream sends its closing
 	// bar even without a trade, a little late at times. A symbol that didn't is asked again after twice as long each
@@ -148,6 +150,9 @@ type entry struct {
 	// folder makes a chart of several days' bars of the stream's days (live.FoldsDays), seeded by each repair;
 	// nil for another chart. Guarded by Hub.mu.
 	folder *live.Folder
+	// seeding is that seedLocked's request is under way, seededAt when it was last made.
+	seeding  bool
+	seededAt time.Time
 
 	// The watch for a stream that is open and says nothing (watch). heard is when it last spoke or started,
 	// looked when its last bars were last asked for because of its silence, and quiet how long it may be
@@ -555,19 +560,21 @@ func (h *Hub) message(e *entry, data []byte) {
 		// Before the SUBSCRIBE's answer, or after the stream's end: the state says what the subscribers get.
 		return
 	}
-	if e.folder != nil {
-		// A day of a chart of several days: the bar it is in. Before the repair has the bar's days it is left
-		// out; the repair's bars are newer than it.
-		if bar, ok = e.folder.Fold(bar); !ok {
-			return
-		}
-	}
-	// While one connection takes over from another both send the stream: the older message is left out.
+	// While one connection takes over from another both send the stream: the older message is left out, before
+	// it can reach the folder.
 	if at != 0 {
 		if at < e.lastE {
 			return
 		}
 		e.lastE = at
+	}
+	if e.folder != nil {
+		// A day of a chart of several days: the bar it is in. Before the folder has the bar's days it is left
+		// out, the repair's bars being newer, and the days are asked for again.
+		if bar, ok = e.folder.Fold(bar); !ok {
+			h.seedLocked(e)
+			return
+		}
 	}
 	if bar.Time >= e.last.Time {
 		e.last = bar
@@ -694,6 +701,28 @@ func (h *Hub) repair(e *entry, prio providers.Priority) {
 		}
 	}
 	h.repairLocked(e)
+}
+
+// seedLocked asks again for the days of e's folder, which a repair couldn't have: at most once every seedRetry,
+// and not while a repair or another ask is under way, so a failed seed doesn't leave the bar still until the
+// stream reconnects.
+func (h *Hub) seedLocked(e *entry) {
+	if e.seeding || e.repairing || h.now().Sub(e.seededAt) < seedRetry {
+		return
+	}
+	e.seeding, e.seededAt = true, h.now()
+	folder := e.folder
+	go func() {
+		ctx, cancel := context.WithTimeout(providers.Fresh(providers.WithPriority(e.ctx, providers.PriorityLive)), pingWait)
+		days, err := h.opts.Candles(withSessions(ctx, e.sub.Extended), e.sub.Symbol, "1D", live.SeedDays(e.sub.TF))
+		cancel()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		e.seeding = false
+		if err == nil && !e.dead && e.folder == folder && !folder.Seeded() {
+			folder.Seed(days.Candles)
+		}
+	}()
 }
 
 // errNoFolder is the days' error of a repair for a chart that doesn't fold them.
