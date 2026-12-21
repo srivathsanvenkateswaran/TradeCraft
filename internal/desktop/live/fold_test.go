@@ -2,7 +2,9 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,5 +86,58 @@ func TestThreeDayFeedFoldsTheStreamsDays(t *testing.T) {
 	}
 	if dialled != spotHost1+"btcusdt@kline_1d" {
 		t.Errorf("dialled %s", dialled)
+	}
+}
+
+// When the repair's request for the days fails, the stream's days are left out and the days are asked for again:
+// once they come, the next day moves the bar.
+func TestThreeDayFeedSeedsAgainAfterAFailure(t *testing.T) {
+	c := newFakeConn()
+	never := make(chan time.Time)
+	updates := make(chan Update, 64)
+	var mu sync.Mutex
+	asked := 0
+	d := Deps{
+		Dial: func(ctx context.Context, url string) (Conn, error) { return c, nil },
+		Candles: func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+			if tf == "1D" {
+				mu.Lock()
+				asked++
+				first := asked == 1
+				mu.Unlock()
+				if first {
+					return series.Chart{}, errors.New("Binance is busy")
+				}
+				return series.Chart{Candles: []series.Candle{
+					{Time: day("2026-12-18"), Open: 10, High: 12, Low: 9, Close: 11, Volume: 5},
+					{Time: day("2026-12-19"), Open: 11, High: 13, Low: 10, Close: 12, Volume: 3},
+				}}, nil
+			}
+			return series.Chart{Candles: []series.Candle{{Time: day("2026-12-18"), Open: 10, High: 13, Low: 9, Close: 12, Volume: 8}}}, nil
+		},
+		After: func(time.Duration) <-chan time.Time { return never },
+	}
+	f := Start(context.Background(), "BINANCE:BTCUSDT", "3D", PlanFor("BINANCE:BTCUSDT", "Binance", "3D"), d, func(u Update) { updates <- u })
+	defer f.Stop()
+	for u := range updates {
+		if u.Poll {
+			break
+		}
+	}
+	msg := `{"e":"kline","k":{"t":` + fmt.Sprint(day("2026-12-19")*1000) + `,"o":"11","h":"15","l":"10","c":"14","v":"4"}}`
+	want := series.Candle{Time: day("2026-12-18"), Open: 10, High: 15, Low: 9, Close: 14, Volume: 9}
+	deadline := time.After(5 * time.Second)
+	for {
+		c.send(t, msg)
+		select {
+		case u := <-updates:
+			if len(u.Bars) != 1 || u.Bars[0] != want {
+				t.Fatalf("the stream's day reached the chart as %+v, want %+v", u.Bars, want)
+			}
+			return
+		case <-time.After(20 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("the bar never moved: the days weren't asked for again")
+		}
 	}
 }
