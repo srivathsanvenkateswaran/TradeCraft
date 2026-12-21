@@ -183,10 +183,20 @@ func binanceQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote)
 		PriceChangePercent jnum   `json:"priceChangePercent"`
 		QuoteVolume        jnum   `json:"quoteVolume"`
 	}
-	if json.Unmarshal(raw, &rows) == nil {
-		for _, r := range rows {
-			out["BINANCE:"+r.Symbol] = Quote{Price: float64(r.LastPrice), ChangePct: float64(r.PriceChangePercent), Volume: float64(r.QuoteVolume)}
-		}
+	if json.Unmarshal(raw, &rows) != nil {
+		return
+	}
+	// The ticker's change is of the rolling 24 hours; the day's is from the close before today's bar
+	// (daybasis.go). A pair whose daily bars can't be had has no change rather than the rolling one.
+	now := time.Now()
+	got := make([]Quote, len(rows))
+	parallel(len(rows), 8, func(i int) {
+		r := rows[i]
+		price := float64(r.LastPrice)
+		got[i] = Quote{Price: price, ChangePct: ChangeFrom(price, dayCloses.Fetch(ctx, "BINANCE:"+r.Symbol, now)), Volume: float64(r.QuoteVolume)}
+	})
+	for i, r := range rows {
+		out["BINANCE:"+r.Symbol] = got[i]
 	}
 }
 

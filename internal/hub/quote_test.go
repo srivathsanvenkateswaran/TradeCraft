@@ -3,7 +3,9 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -12,6 +14,7 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/hub/hubtest"
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 )
 
 // tickerEvent is BINANCE:BTCUSDT's 24-hour ticker as Binance's stream sends it, and tickerRest the same
@@ -164,12 +167,22 @@ func TestAJoinedQuoteIsAskedAlone(t *testing.T) {
 	})
 }
 
+// dailyBars is a fake Options.Candles: yesterday's bar closed at 98,461.00 and today's is at its last price.
+func dailyBars(_ context.Context, _, tf string, _ int) (series.Chart, error) {
+	if tf != "1D" {
+		return series.Chart{}, errors.New("only daily bars")
+	}
+	day := time.Now().Unix() / 86400 * 86400
+	return series.Chart{Candles: []series.Candle{{Time: day - 86400, Close: 98461}, {Time: day, Close: 97250.5}}}, nil
+}
+
 // A Binance symbol's quote comes on its ticker stream, on the hub's combined connection, and nothing is
-// polled for it.
+// polled for it. Its change is the day's, from yesterday's daily close, and not the ticker's rolling 24 hours,
+// as tradingview.com's change of BINANCE:BTCUSDT is.
 func TestABinanceQuoteIsStreamed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, qa := hubtest.NewBinance(), &quotesAsked{}
-		h := New(Options{Dial: dialOf(f), Quotes: qa.get})
+		h := New(Options{Dial: dialOf(f), Quotes: qa.get, Candles: dailyBars})
 		defer shut(t, h)
 		g := &got{}
 		sub := h.Subscribe(Sub{Symbol: "BINANCE:BTCUSDT", Provider: "Binance", Kind: QuoteKind}, providers.PriorityWatchlist, g.add)
@@ -182,8 +195,16 @@ func TestABinanceQuoteIsStreamed(t *testing.T) {
 		}
 		synctest.Wait()
 		us := g.all()
-		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != -1.23 {
-			t.Errorf("the quote is %+v", q)
+		want := (97250.5 - 98461) / 98461 * 100
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97250.5 || q.ChangePct != want {
+			t.Errorf("the quote is %+v, want a change of %v%% (the ticker's 24 hours say -1.23%%)", q, want)
+		}
+		// The next ticker has the close at once.
+		f.PushData("btcusdt@ticker", strings.Replace(tickerEvent, `"c":"97250.50000000"`, `"c":"97000.00000000"`, 1))
+		synctest.Wait()
+		us = g.all()
+		if q := us[len(us)-1].Quote; q == nil || q.Price != 97000 || q.ChangePct != (97000.0-98461)/98461*100 {
+			t.Errorf("the next quote is %+v", q)
 		}
 		time.Sleep(3 * quoteEvery)
 		synctest.Wait()
