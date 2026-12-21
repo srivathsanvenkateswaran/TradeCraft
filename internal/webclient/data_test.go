@@ -95,6 +95,13 @@ func TestQuotes(t *testing.T) {
 	if q, err := e.Quotes(context.Background(), []string{"E"}); err != nil || q["E"] != (shell.Quote{Price: 102, ChangePct: 2, PrevClose: 100}) {
 		t.Errorf("a quote with its close: %+v, %v", q, err)
 	}
+	// Outside regular hours the trade after them comes in fields of its own.
+	pre := providers.Quote{Price: 337.76, ChangePct: 2.75, PrevClose: 328.73, ExtPrice: 337.67, ExtChangePct: -0.03, Session: "pre"}
+	x := serve(t, map[string]any{"/api/quotes?symbols=X": map[string]providers.Quote{"X": pre}})
+	want := shell.Quote{Price: 337.76, ChangePct: 2.75, PrevClose: 328.73, ExtPrice: 337.67, ExtChangePct: -0.03, Session: "pre"}
+	if q, err := x.Quotes(context.Background(), []string{"X"}); err != nil || q["X"] != want {
+		t.Errorf("a pre-market quote: %+v, %v", q, err)
+	}
 }
 
 // longList is 250 symbols: the server answers for the first 200 of a request.

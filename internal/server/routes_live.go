@@ -277,11 +277,19 @@ type liveQuote struct {
 	Price     jsonx.F `json:"price"`
 	ChangePct jsonx.F `json:"changePct"`
 	PrevClose jsonx.F `json:"prevClose,omitzero"` // the close the change is from, when the source says it
+	// The trade outside the regular session, when there is one, as /api/quotes has it.
+	ExtPrice     jsonx.F `json:"extPrice,omitzero"`
+	ExtChangePct jsonx.F `json:"extChangePct,omitzero"`
+	Session      string  `json:"session,omitempty"`
 }
 
 func quoteOf(u hub.Update) *liveQuote {
 	if u.Quote == nil {
 		return nil
 	}
-	return &liveQuote{Price: jsonx.F(u.Quote.Price), ChangePct: jsonx.F(u.Quote.ChangePct), PrevClose: jsonx.F(u.Quote.PrevClose)}
+	q := &liveQuote{Price: jsonx.F(u.Quote.Price), ChangePct: jsonx.F(u.Quote.ChangePct), PrevClose: jsonx.F(u.Quote.PrevClose)}
+	if u.Quote.ExtPrice > 0 {
+		q.ExtPrice, q.ExtChangePct, q.Session = jsonx.F(u.Quote.ExtPrice), jsonx.F(u.Quote.ExtChangePct), u.Quote.Session
+	}
+	return q
 }

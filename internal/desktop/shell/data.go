@@ -83,6 +83,21 @@ type Quote struct {
 	PrevClose float64          `json:"prevClose,omitzero"`
 	Err       string           `json:"error"`
 	Fresh     series.Freshness `json:"fresh,omitzero"`
+	// ExtPrice is the last trade outside the regular session, 0 for none: Price and ChangePct are then the
+	// regular session's close and change, as tradingview.com's row shows them, and ExtChangePct the trade's
+	// change from that close. Session is "pre" or "post", which hours it is of.
+	ExtPrice     float64 `json:"extPrice,omitzero"`
+	ExtChangePct float64 `json:"extChangePct,omitzero"`
+	Session      string  `json:"session,omitempty"`
+}
+
+// Last is the price of the last trade in any session: the extended-hours one when there is one. Paper trading
+// values a position at it; what an order fills at is the engine's (tradingPrice).
+func (q Quote) Last() float64 {
+	if q.ExtPrice > 0 {
+		return q.ExtPrice
+	}
+	return q.Price
 }
 
 // Source is one data source's health, as /api/health's "providers" has it.

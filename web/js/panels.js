@@ -397,8 +397,10 @@ export function initPanels(app) {
     const cur = app.active?.cfg.symbol;
     const row = (s, l) => {
       const q = quotes[s] || {};
-      const live = app.prices[s] ?? q.price;
-      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live, s)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+      // Outside regular hours the row is the regular session's close and change, as tradingview.com's is; the
+      // trade after the close (or before the open) is q.extPrice, which only paper trading uses.
+      const live = q.extPrice ? q.price : (app.prices[s] ?? q.price);
+      return `<div class="wl-row ${s === cur ? "current" : ""}" draggable="true" data-sym="${esc(s)}" data-list="${esc(l)}" title="Drag to reorder"><span class="sym">${esc(ticker(s))}${marketDot(q)} <span class="ex">${esc(exchange(s))}</span></span><span class="px">${fmtPrice(live, s)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
     };
     const lists = app.state.watchlists;
     box.innerHTML = shownLists(lists, app.state.activeWatchlist, showAll())
@@ -409,6 +411,13 @@ export function initPanels(app) {
       })
       .join("");
   }
+  // marketDot is tradingview.com's dot after a symbol whose market is in its pre- or post-market hours: orange
+  // before the open, blue after the close. A market that is closed has none.
+  function marketDot(q) {
+    if (!q.extPrice || /closed/i.test(String(q.status || ""))) return "";
+    const pre = q.session === "pre";
+    return `<span class="mkt-dot ${pre ? "pre" : "post"}" title="${pre ? "Pre-market" : "Post-market"}"></span>`;
+  }
   async function refreshQuotes() {
     const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => listSymbols(app.state.watchlists[l]));
     const syms = [...new Set([...shown, ...paperSymbols()])];
@@ -417,7 +426,7 @@ export function initPanels(app) {
       const q = await api.quotes(syms);
       Object.assign(quotes, q);
       for (const [s, v] of Object.entries(q))
-        if (v.price) app.onPrice(s, v.price);
+        if (v.price) app.onPrice(s, v.extPrice || v.price); // the last trade, in any session: paper trading's price
       if (sideTab === "watchlist") drawRows();
     } catch {
       /* offline */
@@ -1380,12 +1389,69 @@ export function initPanels(app) {
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;
-    return rp ? null : app.prices[s];
+    if (rp) return null;
+    // In the pre- and post-market a US stock's market order fills at the extended-hours trade (the app's
+    // engine.priceOf), not at the regular close that a chart without extended hours ends on; a chart with
+    // extended hours has a newer trade of its own.
+    const q = quotes[s], p = app.prices[s], ext = sessionTrade(s);
+    if (ext && (p === undefined || p === q.price)) return ext;
+    // At the open, before the chart has a bar of the session, the chart ends on the session before's close:
+    // the engine fills at Nasdaq's quote, its pre-market trade while Nasdaq still says so.
+    if (q?.price && beforeTodaysBar(s)) return /pre/i.test(String(q.status || "")) && q.extPrice ? q.extPrice : q.price;
+    return p;
   };
+  // nyNow is New York's date ("2026-12-21") and the instant of its 09:30 (Unix ms) at now.
+  function nyNow(now = Date.now()) {
+    const f = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    const v = Object.fromEntries(f.formatToParts(new Date(now)).map((x) => [x.type, x.value]));
+    const offset = Date.UTC(+v.year, v.month - 1, +v.day, +v.hour, +v.minute, +v.second) - Math.floor(now / 1000) * 1000;
+    return { date: `${v.year}-${v.month}-${v.day}`, open: Date.UTC(+v.year, v.month - 1, +v.day, 9, 30) - offset };
+  }
+  // beforeTodaysBar is whether s's regular session is open (the engine's session) and a chart that shows it
+  // ends before the session: an intraday chart's last bar before today's 09:30 New York, a daily one's before
+  // today's date. A weekly or monthly bar can't tell, and a chart of another symbol says nothing.
+  function beforeTodaysBar(s) {
+    if (marketOf(s) !== "open") return false;
+    const pane = [app.active, ...(app.panes || [])].find((x) => x?.cfg?.symbol === s && x.bars?.at(-1)?.time);
+    if (!pane) return false;
+    const t = pane.bars.at(-1).time * 1000, tf = String(pane.cfg.tf || ""), ny = nyNow();
+    if (/^\d*D$/.test(tf)) return new Date(t).toISOString().slice(0, 10) < ny.date;
+    if (/[WM]$/.test(tf)) return false;
+    return t < ny.open;
+  }
+  // marketOf is what s's market is doing for the live paper account: the session the server's engine sends
+  // with the quote ("open", "pre", "post", "closed"), or Nasdaq's status where a server sends none.
+  function marketOf(s) {
+    const q = quotes[s];
+    if (q?.market !== undefined) return q.market;
+    return /closed/i.test(String(q?.status || "")) ? "closed" : "";
+  }
+  // marketShut is whether s's market is closed (overnight, a weekend, a holiday): the live account's orders on
+  // it then wait for the next session, as TradingView's paper account holds them.
+  function marketShut(s) {
+    return marketOf(s) === "closed";
+  }
+  // sessionTrade is the pre- or post-market trade a market order on s fills at now, or null: the engine takes
+  // Nasdaq's trade only when Nasdaq's status names the session its tables say (providers.SessionTrade).
+  function sessionTrade(s) {
+    const q = quotes[s], m = marketOf(s), said = String(q?.status || "");
+    const names = m === "pre" ? /pre/i.test(said) : m === "post" ? /after|post/i.test(said) : false;
+    return names && q?.extPrice ? q.extPrice : null;
+  }
+  // noTradeYet is whether s is in its pre- or post-market with no trade yet: a market order waits for one.
+  function noTradeYet(s) {
+    const m = marketOf(s);
+    return (m === "pre" || m === "post") && !sessionTrade(s);
+  }
+  // liveOrders is the live account's working orders: those the page knows, and market orders that wait for
+  // their market to open.
+  function liveOrders(p) {
+    return p.orders.filter((o) => knownOrders({ orders: [o] }).length || (o?.type === "market" && (o.side === "buy" || o.side === "sell")));
+  }
   function paperSymbols() {
     const p = app.state.paper;
     return p
-      ? [...Object.keys(p.positions), ...knownOrders(p).map((o) => o.symbol)]
+      ? [...Object.keys(p.positions), ...liveOrders(p).map((o) => o.symbol), ...(app.active ? [app.active.cfg.symbol] : [])]
       : [];
   }
   // fill is a fill in the replay account, at the replayed bar's time.
@@ -1510,6 +1576,7 @@ export function initPanels(app) {
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px, sym)}</span>` : ""}</h4>
+      ${replayPane() ? "" : marketShut(sym) ? `<p class="hint-text" id="ppWaits">The market is closed: a market order waits and fills at the next session's first price, and a limit or stop works from the session's first bar after it.</p>` : noTradeYet(sym) ? `<p class="hint-text" id="ppWaits">The session has no trade yet: a market order waits and fills at its first price.</p>` : ""}
       <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
@@ -1517,7 +1584,7 @@ export function initPanels(app) {
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price, made by the app as prices arrive, also with this page closed. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
-      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${knownOrders(p).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${fmtPrice(o.price, o.symbol)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
+      <h4>Working orders</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Price</th><th>Qty</th><th></th></tr></thead><tbody>${(replayPane() ? knownOrders(p) : liveOrders(p)).map((o) => `<tr><td><b>${esc(ticker(o.symbol))}</b></td><td>${esc(o.side)}</td><td>${esc(o.type)}${o.oco ? " (bracket)" : ""}</td><td>${o.type === "market" ? '<span class="muted">next session</span>' : fmtPrice(o.price, o.symbol)}</td><td>${fmtNum(o.qty, 4)}</td><td><button class="btn small" data-cancel="${esc(o.id)}">Cancel</button></td></tr>`).join("") || '<tr><td colspan="6" class="l muted">None.</td></tr>'}</tbody></table>
       <h4>Trade history</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th></th><th>Time</th><th>Price</th><th>Size</th><th>Net PnL</th><th>Return</th></tr></thead><tbody>${tradeRows(p)}</tbody></table>
       <h4>Balance history</h4><table class="t"><thead><tr><th>Time</th><th>Balance before</th><th>Balance after</th><th>Realized PnL</th><th class="l">Action</th></tr></thead><tbody>${balanceRows(p)}</tbody></table>
       <h4>Analytics</h4>${analyticsHTML(p)}
@@ -1569,7 +1636,9 @@ export function initPanels(app) {
         }
         if (sl > 0) order.stopLoss = entry * (1 - (dir * sl) / 100);
         if (tp > 0) order.takeProfit = entry * (1 + (dir * tp) / 100);
-        if ((await paperRoute(() => placeOrder(api.post, order))) && type !== "market") app.toast(`${type} ${side} order placed.`);
+        const waits = marketShut(sym) ? "the market is closed, so it fills at the next session's first price" : noTradeYet(sym) ? "the session has no trade yet, so it fills at the first one" : "";
+        if ((await paperRoute(() => placeOrder(api.post, order))) && (type !== "market" || waits))
+          app.toast(type === "market" ? `Market ${side} order placed: ${waits}.` : `${type} ${side} order placed.`);
         return;
       }
       // A position opened before point values counted can be closed or reversed, not added to, as on the

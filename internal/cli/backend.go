@@ -275,7 +275,8 @@ func (l *Local) Resolve(ctx context.Context, symbol string) (json.RawMessage, er
 
 func (l *Local) Quotes(ctx context.Context, symbols []string) (json.RawMessage, error) {
 	defer l.ask()()
-	return reply(providers.GetQuotes(ctx, symbols[:min(200, len(symbols))]), nil)
+	// One request and gone: the changes that the background closes give are waited for (GetQuotesOnce).
+	return reply(providers.GetQuotesOnce(ctx, symbols[:min(200, len(symbols))]), nil)
 }
 
 func (l *Local) Candles(ctx context.Context, symbol, tf string, limit int) (json.RawMessage, error) {

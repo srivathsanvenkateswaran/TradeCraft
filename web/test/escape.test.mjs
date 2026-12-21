@@ -343,3 +343,78 @@ test("the webhook test's answer", () => {
   assert.equal(webhookAnswer({ ok: false, status: 404 }), "Webhook replied HTTP 404");
   assert.match(webhookAnswer({ ok: false, status: 301, redirectsTo: "https://hooks.example/new" }), /redirects to https:\/\/hooks\.example\/new/);
 });
+
+// A US stock's market order placed while its market is closed waits on the server for the next session: the
+// live account lists it, and the ticket says that orders wait, as TradingView's paper account holds them.
+test("a market order that waits for the open is listed, and the ticket says why", async () => {
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": { price: 337.76, changePct: 2.75, status: "Closed" } } : []), { headers: { "Content-Type": "application/json" } });
+  const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [{ id: "m1", symbol: "US:AAPL", side: "buy", type: "market", qty: 1, placed: 1 }] };
+  const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL" }, bars: [{ close: 337.76 }] } };
+  try {
+    const html = await drawn(app, async (p) => {
+      await new Promise((r) => setTimeout(r, 10)); // the quotes
+      p.showBottom("paper");
+    });
+    assert.match(html, /data-cancel="m1"/);
+    assert.match(html, /next session/);
+    assert.match(html, /The market is closed: a market order waits and fills at the next session's first price/);
+  } finally {
+    globalThis.fetch = was;
+  }
+});
+
+// The ticket goes by the engine's session that /api/quotes sends (`market`), not Nasdaq's status, which lags the
+// tables at a session's change: at 04:00 Nasdaq can still say "Closed" with Friday's after-hours trade.
+test("the ticket says what the engine does with the order, by its session", async () => {
+  const was = globalThis.fetch;
+  for (const [quote, want] of [
+    [{ price: 337.76, status: "Market Open", market: "closed" }, /The market is closed: a market order waits/],
+    [{ price: 337.76, extPrice: 337.5, session: "post", status: "Closed", market: "pre" }, /The session has no trade yet: a market order waits/],
+  ]) {
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": quote } : []), { headers: { "Content-Type": "application/json" } });
+    const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [] };
+    const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL" }, bars: [{ close: 337.76 }] } };
+    try {
+      const html = await drawn(app, async (p) => {
+        await new Promise((r) => setTimeout(r, 10));
+        p.showBottom("paper");
+      });
+      assert.match(html, want);
+    } finally {
+      globalThis.fetch = was;
+    }
+  }
+});
+
+// At the open, before the chart has a bar of the session, the ticket's price is the quote's, which the engine
+// fills at, not the close of the session before that the chart ends on. A chart with a bar of today goes by its
+// own price, and a weekly chart can't tell.
+test("the ticket at the open has the quote's price until the chart has today's bar", async () => {
+  const was = globalThis.fetch;
+  const quote = { price: 339.05, status: "Market Open", market: "open" };
+  const later = Math.floor(Date.now() / 1000) + 86400 * 2;
+  for (const [tf, time, want] of [
+    ["5m", 1, /339\.05/],
+    ["1D", 1, /339\.05/],
+    ["5m", later, /337\.76/],
+    ["1D", later, /337\.76/],
+    ["1W", 1, /337\.76/],
+  ]) {
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("/api/quotes") ? { "US:AAPL": quote } : []), { headers: { "Content-Type": "application/json" } });
+    const paper = { initial: 1000, feePct: 0, cash: 1000, positions: {}, history: [], orders: [] };
+    const app = { ...bareApp({ paper }), active: { cfg: { symbol: "US:AAPL", tf }, bars: [{ time, close: 337.76 }] } };
+    app.prices["US:AAPL"] = 337.76;
+    try {
+      const html = await drawn(app, async (p) => {
+        await new Promise((r) => setTimeout(r, 10));
+        p.showBottom("paper");
+      });
+      const head = html.match(/Order ticket[^]*?<\/h4>/)?.[0] || "";
+      assert.match(head, want, `${tf} chart ending at ${time}`);
+    } finally {
+      globalThis.fetch = was;
+    }
+  }
+});

@@ -76,7 +76,17 @@ func init() {
 					symbols = append(symbols, s)
 				}
 			}
-			return providers.GetQuotes(r.Context(), symbols[:min(200, len(symbols))]), nil
+			qs := providers.GetQuotes(r.Context(), symbols[:min(200, len(symbols))])
+			if s.paper != nil {
+				// The paper account's session, which decides what an order does (the classic page's ticket).
+				for sym, q := range qs {
+					if q.Error == "" {
+						q.Market = s.paper.Market(sym)
+						qs[sym] = q
+					}
+				}
+			}
+			return qs, nil
 		})
 		s.api("GET /api/calendar", func(r *http.Request) (any, error) {
 			return providers.EconomicCalendar(r.Context())

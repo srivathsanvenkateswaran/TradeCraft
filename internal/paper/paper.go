@@ -60,6 +60,11 @@ type Order struct {
 	Expiry int64 `json:"expiry,omitempty"`
 	// CID is the client's id for this order: a second Place with the same CID is the first order.
 	CID string `json:"cid,omitempty"`
+	// Closes marks a market order that a Close (CloseOrder) or a Reverse (ReverseOrder) placed while its
+	// market waited (Price.Waits). It is reduce-only, as TradingView's Close is: it is sized when it fills, for
+	// what is held then on the other side (twice that for a reverse), and cancelled, with a history line, when
+	// nothing is. A request can't set it (the routes clear it).
+	Closes string `json:"closes,omitempty"`
 	// Extra is the fields that this model doesn't know, written back as they were.
 	Extra map[string]json.RawMessage `json:"-"`
 
@@ -475,7 +480,13 @@ type orderWire struct {
 	StopLoss   *float64 `json:"stopLoss,omitempty"`
 }
 
-var orderKeys = []string{"id", "symbol", "side", "type", "price", "stopPrice", "qty", "bracket", "parent", "oco", "note", "placed", "expiry", "cid", "takeProfit", "stopLoss"}
+var orderKeys = []string{"id", "symbol", "side", "type", "price", "stopPrice", "qty", "bracket", "parent", "oco", "note", "placed", "expiry", "cid", "closes", "takeProfit", "stopLoss"}
+
+// The values of Order.Closes.
+const (
+	CloseOrder   = "close"
+	ReverseOrder = "reverse"
+)
 
 func (o *Order) UnmarshalJSON(raw []byte) error {
 	var probe any

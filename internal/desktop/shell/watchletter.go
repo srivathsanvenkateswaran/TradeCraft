@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -12,6 +13,7 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pages"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/market"
 )
 
 // The watchlist's data-mode letter (measurements 6.1; overview H8): after a row's symbol, a letter that says
@@ -98,4 +100,102 @@ func (s *Shell) forgetWatchLetters() {
 			delete(wl.letters, key)
 		}
 	}
+	for key := range wl.dots {
+		if !wl.seenAll[key.sym] {
+			delete(wl.dots, key)
+		}
+	}
+}
+
+// The watchlist's market dot (measured on tradingview.com, 21 Dec 2026, pre-market): a row whose market is in
+// its pre- or post-market hours has a dot of 6 after its symbol and data letter, 4 from them, centred on the
+// symbol's line, #ff9800 before the open, titled "Pre-market". After the close the dot is blue, #2962ff, as the
+// legend's Post-market item is (P: not seen). A market that is open or closed has none. The row's numbers
+// are the regular session's meanwhile (Shell.rowQuote).
+const (
+	wlDotSize = 6
+	wlDotGap  = 4
+)
+
+var wlDotColours = map[market.MarketStatus]color.NRGBA{
+	market.PreMarket:  theme.Hex("#ff9800"),
+	market.PostMarket: theme.Hex("#2962ff"),
+}
+
+// wlDotNames are the dots' tooltips, tradingview.com's titles.
+var wlDotNames = map[market.MarketStatus]string{
+	market.PreMarket:  "Pre-market",
+	market.PostMarket: "Post-market",
+}
+
+// wlDot is a row's dot on screen, as wlLetter is its letter.
+type wlDot struct {
+	over bool
+	spot kit.Spot
+}
+
+// markDots works out which rows have a dot in this frame, as the market tables say at the shell's clock.
+func (s *Shell) markDots() {
+	wl := &s.watchlist
+	clear(wl.dotted)
+	now := s.cfg.Now()
+	for i := range wl.rows {
+		sym := wl.rows[i].sym
+		if sym == "" {
+			continue
+		}
+		if st, _ := s.statusFor(sym, now); wlDotColours[st] != (color.NRGBA{}) {
+			if wl.dotted == nil {
+				wl.dotted = map[string]market.MarketStatus{}
+			}
+			wl.dotted[sym] = st
+		}
+	}
+}
+
+// rowDot is the market state whose dot row has, "" for none.
+func (s *Shell) rowDot(row *wlRow) market.MarketStatus { return s.watchlist.dotted[row.sym] }
+
+// layoutWatchDot draws row's dot after its symbol, whose text is name px large and at the origin, and its data
+// letter, when it has one. The pointer passes through it to the row.
+func (s *Shell) layoutWatchDot(gtx layout.Context, row *wlRow, name image.Point) {
+	st := s.rowDot(row)
+	if st == "" {
+		return
+	}
+	wl, th := &s.watchlist, s.th
+	x := name.X
+	if row.q != nil {
+		if letter, ok := pages.FreshMark(row.q.fresh); ok {
+			x += gtx.Dp(wlLetterGap) + th.Measure(gtx, letter, wlLetterStyle).X
+		}
+	}
+	key := wlLetterKey{row.list, row.sym}
+	d := wl.dots[key]
+	if d == nil {
+		if wl.dots == nil {
+			wl.dots = map[wlLetterKey]*wlDot{}
+		}
+		d = &wlDot{}
+		wl.dots[key] = d
+	}
+	for {
+		e, ok := gtx.Event(pointer.Filter{Target: d, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
+		if !ok {
+			break
+		}
+		if p, ok := e.(pointer.Event); ok {
+			d.over = p.Kind == pointer.Enter
+		}
+	}
+	size := gtx.Dp(wlDotSize)
+	defer op.Offset(image.Pt(x+gtx.Dp(wlDotGap), (name.Y-size)/2)).Push(gtx.Ops).Pop()
+	box := image.Pt(size, size)
+	kit.Fill(gtx, image.Rectangle{Max: box}, size/2, wlDotColours[st])
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	area := clip.Rect{Max: box}.Push(gtx.Ops)
+	event.Op(gtx.Ops, d)
+	area.Pop()
+	pass.Pop()
+	d.spot.Layout(gtx, th, box, d.over, kit.Tip{Name: wlDotNames[st]})
 }

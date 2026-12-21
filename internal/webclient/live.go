@@ -564,6 +564,10 @@ func (c *Client) LiveEvent(data []byte) {
 			Price     float64  `json:"price"`
 			ChangePct *float64 `json:"changePct"` // null: the change isn't known
 			PrevClose float64  `json:"prevClose"`
+			// The trade outside the regular session, when there is one.
+			ExtPrice     float64 `json:"extPrice"`
+			ExtChangePct float64 `json:"extChangePct"`
+			Session      string  `json:"session"`
 		} `json:"quote"`
 		Fresh series.Freshness `json:"fresh"`
 	}
@@ -572,7 +576,8 @@ func (c *Client) LiveEvent(data []byte) {
 	}
 	if ev.Kind == "quote" {
 		if ev.Quote != nil {
-			c.live.quoteEvent(ev.Symbol, shell.Quote{Price: ev.Quote.Price, ChangePct: orNaN(ev.Quote.ChangePct), PrevClose: ev.Quote.PrevClose, Fresh: ev.Fresh})
+			c.live.quoteEvent(ev.Symbol, shell.Quote{Price: ev.Quote.Price, ChangePct: orNaN(ev.Quote.ChangePct), PrevClose: ev.Quote.PrevClose, Fresh: ev.Fresh,
+				ExtPrice: ev.Quote.ExtPrice, ExtChangePct: ev.Quote.ExtChangePct, Session: ev.Quote.Session})
 		}
 		return
 	}

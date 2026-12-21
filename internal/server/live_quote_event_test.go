@@ -29,4 +29,10 @@ func TestAQuoteWithoutAChangeIsAnEvent(t *testing.T) {
 	if !strings.Contains(ev, `"quote":{"price":45870.41,"changePct":-1.44,"prevClose":46442.97}`) {
 		t.Errorf("the event is %q", ev)
 	}
+	// Outside regular hours the trade after them goes in fields of its own, as /api/quotes has it.
+	pre := providers.Quote{Price: 337.76, ChangePct: 2.75, PrevClose: 328.73, ExtPrice: 337.67, ExtChangePct: -0.03, Session: "pre"}
+	ev = string(liveEvent(hub.Update{Sub: hub.Sub{Symbol: "US:AAPL", Kind: hub.QuoteKind}, State: live.Polling, Quote: &pre}))
+	if !strings.Contains(ev, `"quote":{"price":337.76,"changePct":2.75,"prevClose":328.73,"extPrice":337.67,"extChangePct":-0.03,"session":"pre"}`) {
+		t.Errorf("the pre-market event is %q", ev)
+	}
 }

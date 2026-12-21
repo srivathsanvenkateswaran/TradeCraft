@@ -336,7 +336,7 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 // sameQuoteAs is whether q shows what old shows: the same price, the same close before (the source's, or
 // for a source without one the same percent) and the same freshness.
 func sameQuoteAs(old *wlQuote, q Quote) bool {
-	if !sameNumber(old.price, q.Price) || old.fresh != q.Fresh {
+	if !sameNumber(old.price, q.Price) || old.fresh != q.Fresh || old.ext != q.ExtPrice || old.extPct != q.ExtChangePct || old.session != q.Session {
 		return false
 	}
 	if q.PrevClose > 0 && !math.IsNaN(q.ChangePct) {
@@ -372,20 +372,39 @@ type wlQuote struct {
 	flashAt time.Time
 	// fresh is how current the source said the price is: the row's data-mode letter (watchletter.go).
 	fresh series.Freshness
+	// ext is the last trade outside the regular session, 0 for none, extPct its change from price, the
+	// regular close, and session "pre" or "post": the details panel's second price (details.go). A row with
+	// one shows the regular session's numbers, whatever a chart with extended hours has as its last bar.
+	ext, extPct float64
+	session     string
+}
+
+// last is the price of the last trade in any session: what paper trading values a position at.
+func (w *wlQuote) last() float64 {
+	if w.ext > 0 {
+		return w.ext
+	}
+	return w.price
 }
 
 // newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The
 // close the day's change is from is the one the percent says of the price. The texts are tradingview.com's:
 // no sign for a rise, and a minus sign, not a hyphen, for a fall.
 func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
+	var w *wlQuote
 	if q.PrevClose > 0 && !math.IsNaN(q.ChangePct) { // the source's own close: exact, where a percent is rounded
-		return quoteFrom(sym, q.Price, q.PrevClose, (q.Price-q.PrevClose)/q.PrevClose*100, q.Fresh, old)
+		w = quoteFrom(sym, q.Price, q.PrevClose, (q.Price-q.PrevClose)/q.PrevClose*100, q.Fresh, old)
+	} else {
+		prev := q.Price / (1 + q.ChangePct/100)
+		if math.IsNaN(prev) || math.IsInf(prev, 0) || prev == 0 {
+			prev = math.NaN()
+		}
+		w = quoteFrom(sym, q.Price, prev, q.ChangePct, q.Fresh, old)
 	}
-	prev := q.Price / (1 + q.ChangePct/100)
-	if math.IsNaN(prev) || math.IsInf(prev, 0) || prev == 0 {
-		prev = math.NaN()
+	if q.ExtPrice > 0 {
+		w.ext, w.extPct, w.session = q.ExtPrice, q.ExtChangePct, q.Session
 	}
-	return quoteFrom(sym, q.Price, prev, q.ChangePct, q.Fresh, old)
+	return w
 }
 
 // quoteFrom is the row of sym with the price p, whose change is from prev (NaN: none) and is pct in percent.
@@ -462,7 +481,7 @@ func (s *Shell) applyQuotes(now time.Time, quotes map[string]*wlQuote) {
 		// A new price of a quote is the symbol's price from now on, until the chart's feed has a newer one:
 		// the browser's onPrice.
 		if q != wl.quotes[sym] {
-			s.setPrice(sym, q.price)
+			s.setPrice(sym, q.last())
 		}
 		if q.flashFrom >= 0 && !q.lit && q.flashAt.IsZero() {
 			q.flashAt = now.Add(wlFlashDelay)
@@ -531,7 +550,9 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	wl := &s.watchlist
 	q := wl.quotes[sym]
 	p, ok := s.price(sym)
-	if !ok || q != nil && q.price == p {
+	// Outside regular hours the row is the regular session's close and change, as tradingview.com's is also
+	// beside a chart with extended hours, whose last bar is a pre- or post-market trade.
+	if !ok || q != nil && (q.price == p || q.session != "") {
 		delete(wl.fed, sym)
 		return q
 	}

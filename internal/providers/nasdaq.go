@@ -413,7 +413,12 @@ func nasdaqScreener(ctx context.Context, kind string) ([]ScreenerRow, error) {
 			for _, k := range top {
 				r := &rows[k]
 				if l, ok := live[r.Ticker]; ok && l.Price != 0 && !math.IsNaN(l.Price) {
-					r.Price, r.ChangePct, r.Live = l.Price, l.ChangePct, true
+					// The regular session's price and change, also outside its hours (afterhours.go); a change
+					// that isn't known keeps the list's own.
+					r.Price, r.Live = l.Price, true
+					if !math.IsNaN(l.ChangePct) {
+						r.ChangePct = l.ChangePct
+					}
 					if l.Volume != 0 && !math.IsNaN(l.Volume) {
 						r.Volume = l.Volume
 					}
@@ -427,6 +432,12 @@ func nasdaqScreener(ctx context.Context, kind string) ([]ScreenerRow, error) {
 // nasdaqLiveQuotes gets live quotes for US symbols, 20 per request. defaultClass "" works the
 // class out per ticker.
 func nasdaqLiveQuotes(ctx context.Context, tickers []string, defaultClass string) (map[string]Quote, error) {
+	return nasdaqQuotesOf(ctx, tickers, defaultClass, false)
+}
+
+// nasdaqQuotesOf is nasdaqLiveQuotes; bars says whether an extended-hours quote's change may wait for the daily
+// bars, which are then asked for (afterhours.go): the watchlist's may, the screener's and heatmap's don't.
+func nasdaqQuotesOf(ctx context.Context, tickers []string, defaultClass string, bars bool) (map[string]Quote, error) {
 	etfs := map[string]bool{}
 	if defaultClass == "" {
 		if rows, err := nasdaqScreener(ctx, "etf"); err == nil {
@@ -480,6 +491,7 @@ func nasdaqLiveQuotes(ctx context.Context, tickers []string, defaultClass string
 					PercentageChange json.RawMessage `json:"percentageChange"`
 					NetChange        json.RawMessage `json:"netChange"`
 					Volume           json.RawMessage `json:"volume"`
+					PrevClosePrice   json.RawMessage `json:"previousClosePrice"`
 					MarketStatus     json.RawMessage `json:"marketStatus"`
 				} `json:"data"`
 			}
@@ -491,7 +503,15 @@ func nasdaqLiveQuotes(ctx context.Context, tickers []string, defaultClass string
 			for _, r := range j.Data {
 				price, pct := nqNum(r.LastSalePrice), nqNum(r.PercentageChange)
 				q := Quote{Price: price, ChangePct: pct, Volume: nqNum(r.Volume), Status: r.MarketStatus}
-				if len(r.NetChange) > 0 && string(r.NetChange) != "null" {
+				netOK := len(r.NetChange) > 0 && string(r.NetChange) != "null"
+				if session := nqSession(r.MarketStatus); session != "" {
+					// Outside regular hours the price is a pre- or post-market trade (afterhours.go).
+					if x, ok := extendedQuote("US:"+r.Symbol, q, nqNum(r.NetChange), nqNum(r.PrevClosePrice), netOK, session, bars); ok {
+						out[r.Symbol] = x
+						continue
+					}
+				}
+				if netOK {
 					// The percent is rounded to 2 decimals; the net change is in the price's own steps.
 					if q.PrevClose = prevCloseOf(price, nqNum(r.NetChange), pct); q.PrevClose > 0 {
 						q.ChangePct = (price - q.PrevClose) / q.PrevClose * 100

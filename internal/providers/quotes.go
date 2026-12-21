@@ -27,16 +27,27 @@ type Quote struct {
 	// source rounds to 2 decimals (Nasdaq's "1.26%"), the amount is off by up to 0.005 % of the price.
 	PrevClose float64
 	Volume    float64
-	Status    json.RawMessage // Nasdaq's market status, when it sent one
-	Error     string
+	// ExtPrice is the last trade outside the regular session, when the market is in its pre- or post-market
+	// hours or closed after them (afterhours.go), 0 otherwise; Price and ChangePct are then the regular
+	// session's close and change. ExtChangePct is the trade's change from that close, and Session "pre" or
+	// "post", which hours it is of.
+	ExtPrice     float64
+	ExtChangePct float64
+	Session      string
+	Status       json.RawMessage // Nasdaq's market status, when it sent one
+	// Market is what the paper account's session tables say the market is doing ("open", "pre", "post",
+	// "closed"), for a US stock: the server sets it on /api/quotes, so that a page says what the account
+	// does with an order, whose own status (Nasdaq's) can lag the tables at a session's change.
+	Market string
+	Error  string
 	// Fresh is how current the price is, as the source that served it declares: the watchlist's data-mode
 	// letter. Zero when nothing said so (the offline fixture, an imported file).
 	Fresh series.Freshness
 }
 
-// MarshalJSON writes {price, changePct, volume[, prevClose][, status][, fresh]} or {error}. The first three
-// are the Node app's; prevClose is left out without one, and fresh when it says nothing, so an answer nobody
-// marked reads as it did before.
+// MarshalJSON writes {price, changePct, volume[, prevClose][, extPrice, extChangePct, session][, status][, fresh]}
+// or {error}. The first three are the Node app's; prevClose is left out without one, the extended-hours trade
+// without one, and fresh when it says nothing, so an answer nobody marked reads as it did before.
 func (q Quote) MarshalJSON() ([]byte, error) {
 	if q.Error != "" {
 		return json.Marshal(map[string]string{"error": q.Error})
@@ -52,9 +63,23 @@ func (q Quote) MarshalJSON() ([]byte, error) {
 		b.WriteString(`,"prevClose":`)
 		b.Write(jsonx.Num(q.PrevClose))
 	}
+	if q.ExtPrice > 0 && !math.IsInf(q.ExtPrice, 0) {
+		b.WriteString(`,"extPrice":`)
+		b.Write(jsonx.Num(q.ExtPrice))
+		b.WriteString(`,"extChangePct":`)
+		b.Write(jsonx.Num(q.ExtChangePct))
+		s, _ := json.Marshal(q.Session)
+		b.WriteString(`,"session":`)
+		b.Write(s)
+	}
 	if q.Status != nil {
 		b.WriteString(`,"status":`)
 		b.Write(q.Status)
+	}
+	if q.Market != "" {
+		m, _ := json.Marshal(q.Market)
+		b.WriteString(`,"market":`)
+		b.Write(m)
 	}
 	if q.Fresh != (series.Freshness{}) {
 		f, err := json.Marshal(q.Fresh)
@@ -157,6 +182,30 @@ func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
 	return out
 }
 
+// onceWait bounds how long GetQuotesOnce waits for the closes that its first answer asked for.
+const onceWait = 8 * time.Second
+
+// GetQuotesOnce is GetQuotes for a caller that asks once and goes, such as the CLI's and the MCP server's quote:
+// a change that the background closes (a Binance pair's day close, a US stock's daily bars outside regular hours)
+// will give is waited for, up to onceWait, and the quotes are asked for again, so that the answer has it.
+func GetQuotesOnce(ctx context.Context, symbols []string) map[string]Quote {
+	out := GetQuotes(ctx, symbols)
+	pending := false
+	for _, q := range out {
+		if q.Error == "" && math.IsNaN(q.ChangePct) {
+			pending = true
+		}
+	}
+	if !pending {
+		return out
+	}
+	deadline := time.Now().Add(onceWait)
+	for (sessCloses.Busy() > 0 || dayCloses.Busy() > 0) && time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return GetQuotes(ctx, symbols)
+}
+
 // quoteBatches are the sources that quote many symbols in one request, by provider id. Each fills out for the
 // symbols it serves that out doesn't have yet.
 var quoteBatches = map[string]func(ctx context.Context, symbols []*Symbol, out map[string]Quote){
@@ -229,7 +278,7 @@ func nasdaqQuotes(ctx context.Context, symbols []*Symbol, out map[string]Quote) 
 	for i, r := range us {
 		tickers[i] = r.Ticker
 	}
-	if live, err := nasdaqLiveQuotes(ctx, tickers, ""); err == nil {
+	if live, err := nasdaqQuotesOf(ctx, tickers, "", true); err == nil {
 		for _, r := range us {
 			if q, ok := live[r.Ticker]; ok {
 				out[r.ID] = q

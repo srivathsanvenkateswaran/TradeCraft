@@ -807,6 +807,11 @@ func TestThePagesQuotes(t *testing.T) {
 	if got := q.of("BINANCE:BTCUSDT"); got.PrevClose != 46442.97 {
 		t.Errorf("BTCUSDT's quote with its close is %+v", got)
 	}
+	// A pre-market quote has the trade outside the session apart from the regular close.
+	c.LiveEvent([]byte(`{"symbol":"US:AAPL","kind":"quote","state":"polling","quote":{"price":337.76,"changePct":2.75,"prevClose":328.73,"extPrice":337.67,"extChangePct":-0.03,"session":"pre"}}`))
+	if got := q.of("US:AAPL"); got.Price != 337.76 || got.ExtPrice != 337.67 || got.ExtChangePct != -0.03 || got.Session != "pre" {
+		t.Errorf("AAPL's pre-market quote is %+v", got)
+	}
 	// The stream breaks for 15 s: the page polls its quotes.
 	c.LiveClosed()
 	w.fire(t, liveDown)

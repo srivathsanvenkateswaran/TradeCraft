@@ -307,5 +307,6 @@ func zeroIfNaN(v float64) float64 {
 // sameQuote is whether a and b show the same.
 func sameQuote(a, b providers.Quote) bool {
 	same := a.ChangePct == b.ChangePct || math.IsNaN(a.ChangePct) && math.IsNaN(b.ChangePct)
-	return a.Price == b.Price && same && a.PrevClose == b.PrevClose && a.Fresh == b.Fresh
+	return a.Price == b.Price && same && a.PrevClose == b.PrevClose && a.Fresh == b.Fresh &&
+		a.ExtPrice == b.ExtPrice && a.ExtChangePct == b.ExtChangePct && a.Session == b.Session
 }

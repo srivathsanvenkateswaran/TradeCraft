@@ -19,6 +19,8 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/paper"
+	"tradecraft/internal/series"
+	"tradecraft/internal/sessions"
 )
 
 // Paper trading in the shell (overview, decisions 3, 11 and 12). The account is the server's engine's
@@ -85,7 +87,10 @@ type tradingState struct {
 
 	// quotes is the last prices of the positions' symbols that no chart of the shell shows, asked for
 	// while the panel shows; quotesAt is when they were asked for last and quoting whether a request is out.
-	quotes   map[string]float64
+	quotes map[string]float64
+	// ext is, by symbol, the quote of the positions' and the ticket's US stocks outside regular hours and at
+	// the open, asked for with quotes: their regular price, the pre- or post-market trade and its session.
+	ext      map[string]Quote
 	quotesAt time.Time
 	quoting  bool
 	// books is the bid and ask of the positions' and the ticket's symbols where a source quotes them,
@@ -298,7 +303,11 @@ func (s *Shell) modifyOrder(id string, o paper.Order, done func(refused string))
 // tradingPrice is symbol's last price as the shell knows it: a chart's or a quote's (Shell.price), else the
 // last close of a chart that shows it, else the one the panel asked for.
 func (s *Shell) tradingPrice(symbol string) (float64, bool) {
-	if p, ok := s.price(symbol); ok && p > 0 {
+	p, ok := s.price(symbol)
+	if sp, has := s.sessionPrice(symbol, p, ok); has {
+		return sp, true
+	}
+	if ok && p > 0 {
 		return p, true
 	}
 	// A chart that shows it and has had no live bar yet: its last bar's close. That is the series' last bar,
@@ -309,8 +318,132 @@ func (s *Shell) tradingPrice(symbol string) (float64, bool) {
 			return d.Bars[len(d.Bars)-1].Close, true
 		}
 	}
-	p, ok := s.tradingOf().quotes[symbol]
+	p, ok = s.tradingOf().quotes[symbol]
 	return p, ok && p > 0
+}
+
+// tickQuote is symbol's quote as the paper account's price needs it: the regular price, the pre- or
+// post-market trade and its session, and the source that served it, from the watchlist's rows or else the
+// Trading panel's own quotes. ok is false when neither has answered for it.
+func (s *Shell) tickQuote(symbol string) (q sessionQuote, ok bool) {
+	if w := s.watchlist.quotes[symbol]; w != nil {
+		return sessionQuote{w.price, w.ext, w.session, w.fresh.Source}, true
+	}
+	if w, has := s.tradingOf().ext[symbol]; has {
+		return sessionQuote{w.Price, w.ExtPrice, w.Session, w.Fresh.Source}, true
+	}
+	return sessionQuote{}, false
+}
+
+// sessionQuote is tickQuote's answer.
+type sessionQuote struct {
+	reg, ext float64
+	session  string // "pre" or "post" while the quote's trade is of those hours
+	source   string // the source that served it: the engine asks only Nasdaq for the session's trade
+}
+
+// nasdaq is whether the quote is Nasdaq's, the source the engine asks for the session's trade
+// (providers.SessionTrade): another's says nothing of whether the engine finds one.
+func (q sessionQuote) nasdaq() bool { return q.source == "Nasdaq" }
+
+// sessionPrice is the price a US stock's paper market order fills at where the chart's live price isn't it,
+// as the engine has it (engine.priceOf): in the pre- and post-market the extended-hours trade, and at the open
+// before the session's first bar the quote's trade, the pre-market one while Nasdaq still says so. p is the
+// live price there is (ok). has is false where the live price is the one.
+func (s *Shell) sessionPrice(symbol string, p float64, ok bool) (float64, bool) {
+	q, quoted := s.tickQuote(symbol)
+	if !quoted {
+		return 0, false
+	}
+	switch {
+	case s.extSession(symbol):
+		// A chart with extended hours has a newer trade of its own than the quote's.
+		return q.ext, q.ext > 0 && (!ok || p == q.reg)
+	case s.beforeFirstBar(symbol):
+		if q.session == "pre" && q.ext > 0 {
+			return q.ext, true
+		}
+		return q.reg, q.session == "" && q.reg > 0
+	}
+	return 0, false
+}
+
+// beforeFirstBar is whether a US stock's regular session is open and has no trade yet as the shell can tell:
+// the 1m feed's last bar is the session before's until the first one comes (engine.beforeOpen). An intraday
+// chart that shows it says so by its last bar's time, a daily one by its last bar's date. Without one (a
+// weekly chart, or no chart) it is the session's first firstBarWithin, or longer while the quote still says
+// the pre-market: a liquid stock trades in its first seconds, and the ticket isn't kept on the quote's
+// 5-second price all session.
+func (s *Shell) beforeFirstBar(symbol string) bool {
+	ex := sessions.For(symbol)
+	now := s.cfg.Now()
+	if !ex.ExtendedHours() || ex.StatusAt(now).State != sessions.Open {
+		return false
+	}
+	day, ok := ex.DayAt(now)
+	if !ok {
+		return false
+	}
+	decided, before := false, false
+	for _, sl := range s.slots {
+		d := sl.chart.Data()
+		if sl.shown.Symbol != symbol || d == nil || d.Symbol != symbol || len(d.Bars) == 0 {
+			continue
+		}
+		tf, err := series.ParseTf(sl.shown.TF)
+		if err != nil {
+			continue
+		}
+		last := d.Bars[len(d.Bars)-1].Time
+		var traded bool
+		switch {
+		case tf.Seconds < 86400:
+			traded = last*1000 >= day.Open.UnixMilli()
+		case tf.Seconds == 86400:
+			// A daily bar is stamped with its date, at midnight UTC or at the open: the same date either way.
+			traded = time.Unix(last, 0).In(day.Open.Location()).Format("2006-01-02") == day.Date ||
+				time.Unix(last, 0).UTC().Format("2006-01-02") == day.Date
+		default:
+			continue // a week's or a month's bar has the days before today's in it
+		}
+		if traded {
+			return false
+		}
+		decided, before = true, true
+	}
+	if decided {
+		return before
+	}
+	if now.Sub(day.Open) < firstBarWithin {
+		return true
+	}
+	q, quoted := s.tickQuote(symbol)
+	return quoted && q.session == "pre"
+}
+
+// firstBarWithin is how long after the open beforeFirstBar holds without a chart that tells.
+const firstBarWithin = 2 * time.Minute
+
+// extSession is whether symbol's market is in its pre- or post-market hours by the session tables: a US
+// stock's paper market order then fills at the extended-hours trade (engine.priceOf).
+func (s *Shell) extSession(symbol string) bool {
+	ex := sessions.For(symbol)
+	if !ex.ExtendedHours() {
+		return false
+	}
+	st := ex.StatusAt(s.cfg.Now()).State
+	return st == sessions.PreMarket || st == sessions.PostMarket
+}
+
+// marketShut is whether symbol's market is closed (overnight, a weekend, a holiday) for a US stock, whose
+// paper orders then wait for the next session (paper.Price.Waits).
+func (s *Shell) marketShut(symbol string) bool {
+	ex := sessions.For(symbol)
+	if !ex.ExtendedHours() {
+		return false
+	}
+	st := ex.StatusAt(s.cfg.Now()).State
+	return st == sessions.Closed || st == sessions.Holiday
 }
 
 // accountSums is the account's summary (decision 12, measurements 50.3): the balance is the starting balance
@@ -721,22 +854,31 @@ func (s *Shell) tradingFrame(gtx layout.Context) {
 }
 
 // tradingQuotes asks for the prices of the positions that no chart of the shell shows, while the Trading
-// panel shows and the tab isn't hidden: a hidden tab asks for none.
+// panel shows and the tab isn't hidden: a hidden tab asks for none. In the pre- and post-market it asks for
+// the extended-hours trade of the positions' US stocks too, and of the live ticket's while it is open.
 func (s *Shell) tradingQuotes(gtx layout.Context) {
 	st := s.tradingOf()
-	if s.bottomOpen() != tradingTab || s.Hidden() {
+	tk := &st.ticket
+	ticket := tk.open && !tk.replay && (s.extSession(tk.symbol) || s.beforeFirstBar(tk.symbol))
+	if (s.bottomOpen() != tradingTab && !ticket) || s.Hidden() {
 		return
 	}
 	var syms []string
-	for sym, p := range st.acct.Positions {
-		if _, ok := s.price(sym); !ok && p.Qty != 0 {
-			syms = append(syms, sym)
+	if ticket {
+		syms = append(syms, tk.symbol)
+	}
+	if s.bottomOpen() == tradingTab {
+		for sym, p := range st.acct.Positions {
+			if _, ok := s.price(sym); (!ok || s.extSession(sym)) && p.Qty != 0 {
+				syms = append(syms, sym)
+			}
 		}
 	}
 	if len(syms) == 0 {
 		return
 	}
 	slices.Sort(syms)
+	syms = slices.Compact(syms)
 	due := st.quotesAt.Add(tradingQuoteEvery)
 	if st.quoting || (!st.quotesAt.IsZero() && gtx.Now.Before(due)) {
 		if !st.quoting {
@@ -757,9 +899,17 @@ func (s *Shell) tradingQuotes(gtx layout.Context) {
 			if st.quotes == nil {
 				st.quotes = map[string]float64{}
 			}
+			if st.ext == nil {
+				st.ext = map[string]Quote{}
+			}
 			for sym, v := range q {
-				if v.Err == "" && v.Price > 0 {
-					st.quotes[sym] = v.Price
+				if v.Err == "" && v.Last() > 0 {
+					st.quotes[sym] = v.Last()
+				}
+				if v.Err == "" {
+					st.ext[sym] = v
+				} else {
+					delete(st.ext, sym)
 				}
 			}
 		}

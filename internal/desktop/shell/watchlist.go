@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"tradecraft/internal/market"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -217,6 +218,10 @@ type watchlist struct {
 	drag wlDrag
 	// letters is the rows' data-mode letters that were drawn, by symbol (watchletter.go).
 	letters map[wlLetterKey]*wlLetter
+	// dots is the rows' market dots that were drawn (watchletter.go), and dotted the symbols that have one
+	// in this frame.
+	dots   map[wlLetterKey]*wlDot
+	dotted map[string]market.MarketStatus
 
 	named    nameDialog
 	confirm  confirmDialog
@@ -529,6 +534,9 @@ func (wl *watchlist) nameWidth(gtx layout.Context, th *kit.Theme, row *wlRow) in
 		if letter, show := pages.FreshMark(row.q.fresh); show {
 			w += gtx.Dp(wlLetterGap) + th.Measure(gtx, letter, wlLetterStyle).X
 		}
+	}
+	if wl.dotted[row.sym] != "" {
+		w += gtx.Dp(wlDotGap) + gtx.Dp(wlDotSize)
 	}
 	return w
 }

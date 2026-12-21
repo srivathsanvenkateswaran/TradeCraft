@@ -135,5 +135,13 @@ func resetState() {
 	dayCloses.mu.Lock()
 	dayCloses.m = nil
 	dayCloses.mu.Unlock()
+	// An extended-hours quote's daily bars load in the background (sessCloses): a test's loads end before the
+	// next test, whose requests they would otherwise share the sources' budget with, and none is kept.
+	for end := time.Now().Add(5 * time.Second); sessCloses.Busy() > 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	sessCloses.mu.Lock()
+	clear(sessCloses.m)
+	sessCloses.mu.Unlock()
 	setHandler(nil)
 }

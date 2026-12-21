@@ -770,6 +770,54 @@ func (s *Shell) tkStopReached() bool {
 	return p <= ref
 }
 
+// ticketWaits is what the live ticket says while its US stock's market is closed: its order doesn't fill now
+// but waits for the next session, as on TradingView's paper account. "" for any other.
+func (s *Shell) ticketWaits() string {
+	tk := &s.tradingOf().ticket
+	if tk.replay {
+		return ""
+	}
+	if s.marketShut(tk.symbol) {
+		if tk.orderType() == paper.Market {
+			return ticketWaitsMarket
+		}
+		return ticketWaitsOrder
+	}
+	if tk.orderType() != paper.Market {
+		return ""
+	}
+	// Outside the regular session, or at its open before its first bar, a market order fills at the session's
+	// trade, and waits for one while there is none yet (engine.priceOf). Only a quote that answered says so,
+	// and only Nasdaq's says what the engine finds: another source's trade may not be one Nasdaq has.
+	q, quoted := s.tickQuote(tk.symbol)
+	switch {
+	case !quoted:
+	case s.extSession(tk.symbol):
+		if !(q.ext > 0) {
+			return ticketWaitsTrade
+		}
+		if !q.nasdaq() {
+			return ticketMayWait
+		}
+	case s.beforeFirstBar(tk.symbol):
+		if !(q.session == "pre" && q.ext > 0) && !(q.session == "" && q.reg > 0) {
+			return ticketWaitsTrade
+		}
+		if !q.nasdaq() {
+			return ticketMayWait
+		}
+	}
+	return ""
+}
+
+// The ticket's words while the order can't fill now: the market is closed, or its session has no trade yet.
+const (
+	ticketWaitsMarket = "The market is closed: the order waits and fills at the next session's first price"
+	ticketWaitsOrder  = "The market is closed: the order works from the session's first bar after it"
+	ticketWaitsTrade  = "The session has no trade yet: the order waits and fills at its first price"
+	ticketMayWait     = "The quote isn't Nasdaq's: the order may wait for the session's first trade"
+)
+
 // fuTicketNonTradable is whether the live ticket can't place an order: its symbol isn't one the paper account
 // trades (paper.Tradable) and nothing is held to close on its side. TradingView says so on the ticket and
 // disables the button; the replay account trades any symbol.
@@ -1126,15 +1174,18 @@ func (s *Shell) layoutTicket(gtx layout.Context) {
 		btn.Min.Y = bottom - 2*dp(40) - dp(8)
 	}
 	bottom = btn.Min.Y - dp(ticketRow)
-	line := tk.refused
+	line, col := tk.refused, th.Down
 	if line == "" && s.fuTicketNonTradable() {
 		line = paper.NonTradable
+	}
+	if line == "" && tk.modify == "" {
+		line, col = s.ticketWaits(), th.Muted
 	}
 	if line != "" {
 		m := op.Record(gtx.Ops)
 		rg := gtx
 		rg.Constraints = layout.Constraints{Max: image.Pt(inner, r.Dy())}
-		rd := th.Wrapped(rg, line, kit.Small, th.Down)
+		rd := th.Wrapped(rg, line, kit.Small, col)
 		refused := m.Stop()
 		bottom -= rd.Size.Y
 		at := op.Offset(image.Pt(pad, bottom)).Push(gtx.Ops)

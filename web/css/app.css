@@ -646,6 +646,21 @@ table.t tbody tr:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* tradingview.com's market dot: 6 px, 4 after the symbol, orange in pre-market and blue after the close. */
+.wl-row .mkt-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.wl-row .mkt-dot.pre {
+  background: #ff9800;
+}
+.wl-row .mkt-dot.post {
+  background: #2962ff;
+}
 .wl-row .ex {
   color: var(--muted);
   font-size: 11px;

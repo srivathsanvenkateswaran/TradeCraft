@@ -350,6 +350,29 @@ func TestQuoteFailsWhenASymbolFails(t *testing.T) {
 	}
 }
 
+// extBackend has a US stock in pre-market beside a crypto pair.
+type extBackend struct{ *Local }
+
+func (extBackend) Quotes(ctx context.Context, s []string) (json.RawMessage, error) {
+	return json.RawMessage(`{"US:AAPL":{"price":337.76,"changePct":2.7469,"volume":146212119,"prevClose":328.73,"extPrice":337.67,"extChangePct":-0.0266,"session":"pre"},"BINANCE:BTCUSDT":{"price":45000,"changePct":-1.2,"volume":1}}`), nil
+}
+
+// The table has a US stock's regular close and change, and its pre-market trade in a column of its own, as
+// --json has it.
+func TestQuoteTableShowsTheExtendedTrade(t *testing.T) {
+	var out, errOut bytes.Buffer
+	e := &env{ctx: context.Background(), b: extBackend{testLocal()}, paths: testPaths(), out: &out, errOut: &errOut}
+	if err := runQuote(e, args{pos: []string{"aapl", "btc"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"EXT HOURS", "337.76", "+2.75%", "337.67 -0.03% pre"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the table has no %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestScreenerJSONIsNotTrimmedSilently(t *testing.T) {
 	var all []any
 	out, _, code := run(t, "", "screener", "crypto", "--json")

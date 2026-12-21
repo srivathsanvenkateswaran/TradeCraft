@@ -154,6 +154,11 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 			p.price = q.price
 		}
 	}
+	if p.quote != nil && p.quote.session != "" {
+		// Outside regular hours the title is the regular session's close and change, as tradingview.com's
+		// ("AAPL 337.76 ▲ +2.75%" in pre-market), also over a chart with extended hours.
+		p.price = p.quote.price
+	}
 	last := p.price
 	if math.IsNaN(last) {
 		last = fed
